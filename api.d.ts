@@ -1499,6 +1499,20 @@ export interface RecordedStreamOption {
     audioTrack?: AudioTrackSpecifier; // 再生する音声トラック (省略時は主音声)
 }
 
+/** 音声専用配信の設定 (画質プロファイルには依存しない) */
+export type AudioOnlyBitrate = 64 | 96 | 128 | 192;
+export interface LiveAudioStreamOption {
+    channelId: ChannelId;
+    audioTrack?: AudioTrackSpecifier;
+    bitrate?: AudioOnlyBitrate;
+}
+export interface RecordedAudioStreamOption {
+    videoFileId: VideoFileId;
+    playPosition: number;
+    audioTrack?: AudioTrackSpecifier;
+    bitrate?: AudioOnlyBitrate;
+}
+
 export interface SourceCapabilities {
     transport?: 'mpegts' | 'mmt-tlv' | 'mp4' | 'other';
     codec: 'mpeg2' | 'h264' | 'hevc' | 'av1' | 'unknown';

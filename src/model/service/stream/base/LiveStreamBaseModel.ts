@@ -22,6 +22,7 @@ import IAribId3Extractor from '../llhls/IAribId3Extractor';
 import IFmp4Packager, { Fmp4PackagerTrackRole } from '../llhls/IFmp4Packager';
 import AudioTrackUtil from '../util/AudioTrackUtil';
 import ISourceAnalyzer from '../../../stream/capability/ISourceAnalyzer';
+import { buildAudioOnlyCommand } from '../../../stream/builder/AudioOnlyCommandBuilder';
 import { replaceDeinterlacePlaceholder, toDeinterlaceInput } from '../../../../util/DeinterlaceUtil';
 import { colorConversionFor, replaceToneMapPlaceholder, TONEMAP_PLACEHOLDER } from '../../../../util/HDRToneMapUtil';
 import IHardwareEncoderDetector from '../../../encoder/IHardwareEncoderDetector';
@@ -148,9 +149,19 @@ export default abstract class LiveStreamBaseModel
 
         // tsreadex を通す cmd はデュアルモノラルが 2 本の音声 ES へ分離済みなので、
         // 副音声の選び方が変わる (置換前の cmd で判定する。%TSREADEX% は下で消える)
-        const isNormalizedByTsreadex = this.processOption.cmd.includes('%TSREADEX%');
+        const commandTemplate =
+            this.processOption.audioOnly === undefined
+                ? this.processOption.cmd
+                : buildAudioOnlyCommand({
+                      input: 'live',
+                      audioTrack: this.processOption.audioTrack,
+                      bitrate: this.processOption.audioOnly.bitrate,
+                      audioBoost: this.config.audioBoost,
+                      audioStreamCount: this.processOption.audioStreamCount,
+                  });
+        const isNormalizedByTsreadex = commandTemplate.includes('%TSREADEX%');
         this.isNormalizedByTsreadex = isNormalizedByTsreadex;
-        let cmd = this.processOption.cmd
+        let cmd = commandTemplate
             .replace(/%FFMPEG%/g, this.config.ffmpeg)
             .replace(/%TSREADEX%/g, typeof this.config.tsreadex === 'undefined' ? 'tsreadex' : this.config.tsreadex);
         cmd = await this.resolveDeinterlace(cmd);

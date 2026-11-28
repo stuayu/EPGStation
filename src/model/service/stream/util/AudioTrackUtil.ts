@@ -70,6 +70,7 @@ namespace AudioTrackUtil {
         // 引数を追加する前の直接呼び出しとの互換性のため、既定値は従来の主音声先頭を維持する。
         // 実際の配信経路は呼び出し側が container に応じて明示する。
         canSwitchAudioInStream: boolean = true,
+        singleAudio: boolean = false,
     ): string => {
         const hasMultipleAudioStreams = typeof audioStreamCount === 'number' && audioStreamCount >= 2;
         const canEmbedMultipleAudioStreams =
@@ -127,7 +128,9 @@ namespace AudioTrackUtil {
                         effectiveAudioTrack === undefined))) &&
             (isNormalizedByTsreadex === true || hasMultipleAudioStreams === true)
                 ? '-map "0:a:0?" -map "0:a:1?"'
-                : buildSelectedAudioMap(streamIndex ?? 0, false, canSwitchAudioInStream);
+                : singleAudio
+                  ? `-map "0:a:${streamIndex ?? 0}?"`
+                  : buildSelectedAudioMap(streamIndex ?? 0, false, canSwitchAudioInStream);
 
         return replaceCommandPlaceholder(
             replaceCommandPlaceholder(

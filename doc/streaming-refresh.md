@@ -2,6 +2,12 @@
 
 本ドキュメントは 2026-07 のストリーミング周りの改修内容と運用方法をまとめたもの。
 
+## 音声専用配信
+
+モバイルアプリのバックグラウンド再生向けに、`GET /api/streams/live/{channelId}/aac` と `GET /api/streams/recorded/{videoFileId}/aac` は音声を1本だけ ADTS (`audio/aac`) で返す。`audioTrack` は `main`、`sub`、音声 ES の数値インデックスを受け付け、`all` は受け付けない。`bitrate` は省略または 64 / 96 / 128 / 192 kbps、録画の `ss` は開始位置を秒で指定する。外部ネイティブプレイヤー向けに query token で認証できる。
+
+画質プロファイルとは独立した ffmpeg コマンドを使い、映像・字幕・データを出力しない。ビットレート未指定で音声フィルタやデュアルモノラルの分離が不要なら AAC をコピーし、それ以外は AAC に再エンコードする。音声の選択は既存の `AudioTrackUtil` を共用し、tsreadex を通した場合の副音声は分離済み ES を選択する。ライブは既存の `LiveStreamSourceManageModel` の受信を共有し、録画は既存の TS byte seek または encoded 入力のシークを使う。配信中はサーバー側で10秒ごとに keep し、レスポンスまたはストリームの終了時に停止する。Web UI の画質一覧や設定プロファイルには追加しない。
+
 ## ハードウェアエンコーダの自動判定
 
 `hardwareEncoder` は `auto` (既定) / `qsv` / `nvenc` / `vce` / `videotoolbox` /

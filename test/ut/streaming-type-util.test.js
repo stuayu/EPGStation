@@ -51,7 +51,8 @@ test('録画配信の API パス名は URL query の検証を通過する', () =
 const getStreamRouteTypes = routeDirectory =>
     fs
         .readdirSync(routeDirectory)
-        .filter(fileName => fileName.endsWith('.ts') && fileName !== 'playback-options.ts')
+        // AAC はネイティブ向け音声専用ルートであり、画質選択のコンテナではない。
+        .filter(fileName => fileName.endsWith('.ts') && !['playback-options.ts', 'aac.ts'].includes(fileName))
         .map(fileName => path.basename(fileName, '.ts'))
         .sort();
 
