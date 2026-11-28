@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -41,8 +42,23 @@ class MainActivity : BridgeActivity() {
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == RESULT_OK) onCloudflareLoginFinished()
         }
+    /** WebView の renderer が落ちた後の再起動で、ゲートウェイを閉じずに引き継ぐ。 */
+    private var recovering = false
+    /** renderer が落ちたが、前面に戻るまで再起動を保留している。 */
+    private var renderGonePending = false
+    /** 保留中の再起動で開き直す hash (引き継がない場合は null)。 */
+    private var pendingRestoreHash: String? = null
+    /** 前面にいるか (onResume から onPause まで)。 */
+    private var resumed = false
+    /** 直近に読み込まれた画面の hash。renderer が落ちた直後は WebView から取れないため保持する。 */
+    private var lastHash: String? = null
+    /** 再起動で引き継ぐ hash。Intent extra から読む。 */
+    private var restoreHash: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        restoreHash = relaunchRestoreHash?.takeIf { WebViewRecovery.isRestorableHash(it) }
+        relaunchRestoreHash = null
+        lastHash = restoreHash
         registerPlugin(BackgroundAudioPlugin::class.java)
         registerPlugin(io.github.stuayu.epgstation.codec.CodecPlugin::class.java)
         registerPlugin(EpgsAppPlugin::class.java)
@@ -53,6 +69,20 @@ class MainActivity : BridgeActivity() {
     override fun onStart() {
         super.onStart()
         BackgroundAudio.foreground(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        if (renderGonePending) {
+            renderGonePending = false
+            relaunchAfterRendererGone(pendingRestoreHash)
+        }
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
     }
 
     override fun onStop() {
@@ -94,27 +124,41 @@ class MainActivity : BridgeActivity() {
                     authProviders = authProviders(record),
                     expectedFingerprint = record.fingerprint.ifEmpty { null },
                 )
+            // renderer 復帰で作り直す場合は、閉じずに残したゲートウェイを引き継ぐ (ポート・秘密値・音声を保つ)。
+            val retainedGateway = retained
+            retained = null
+            val reused = retainedGateway?.takeIf { it.profileId == record.id }
+            retainedGateway?.takeIf { it.profileId != record.id }?.gateway?.close()
             val instance =
-                Gateway(
-                    profile,
-                    { path ->
-                        try {
-                            assets.open("public/$path")
-                        } catch (_: Exception) {
-                            null
-                        }
-                    },
-                    record.port,
-                )
+                reused?.gateway
+                    ?: Gateway(
+                        profile,
+                        { path ->
+                            try {
+                                assets.open("public/$path")
+                            } catch (_: Exception) {
+                                null
+                            }
+                        },
+                        record.port,
+                    )
             profileId = record.id
-            importStoredCookies(instance, record)
+            if (reused == null) importStoredCookies(instance, record)
             instance.onFingerprint = { fingerprint -> saveFingerprint(record.id, fingerprint) }
             instance.onAuthRequired = { runOnUiThread { onAuthRequired(record.id) } }
             gateway = instance
-            val port = instance.start()
-            if (port != record.port) {
-                store.update { list -> list.updateProfile(record.id) { it.copy(port = port) } }
-            }
+            val port =
+                if (reused != null) {
+                    instance.port
+                } else {
+                    instance.start().also { started ->
+                        if (started != record.port) {
+                            store.update { list ->
+                                list.updateProfile(record.id) { it.copy(port = started) }
+                            }
+                        }
+                    }
+                }
             registerNetworkCallback()
             val origin = "http://127.0.0.1:$port"
             config =
@@ -126,6 +170,26 @@ class MainActivity : BridgeActivity() {
             bridge.webView.stopLoading()
             bridge.setWebViewClient(
                 object : BridgeWebViewClient(bridge) {
+                    override fun doUpdateVisitedHistory(
+                        view: WebView,
+                        url: String?,
+                        isReload: Boolean,
+                    ) {
+                        super.doUpdateVisitedHistory(view, url, isReload)
+                        if (url != null && url.startsWith(origin))
+                            WebViewRecovery.hashOf(url)?.let { this@MainActivity.lastHash = it }
+                    }
+
+                    override fun onRenderProcessGone(
+                        view: WebView,
+                        detail: RenderProcessGoneDetail,
+                    ): Boolean {
+                        // Capacitor の既定処理 (リスナーへの通知) は残す。true を返すとアプリは落ちない。
+                        super.onRenderProcessGone(view, detail)
+                        onWebViewRendererGone(detail.didCrash())
+                        return true
+                    }
+
                     override fun shouldInterceptRequest(
                         view: WebView,
                         request: WebResourceRequest,
@@ -176,7 +240,8 @@ class MainActivity : BridgeActivity() {
             (bridge.getPlugin("EpgsNativePlayer")?.instance
                     as? io.github.stuayu.epgstation.player.EpgsNativePlayerPlugin)
                 ?.attachGateway(port, instance.secret)
-            bridge.webView.loadUrl(origin)
+            // 同じ origin (ポート) で開き直し、落ちる前の画面 (hash) を復元する。
+            bridge.webView.loadUrl(WebViewRecovery.buildRestoreUrl(origin, restoreHash))
         } catch (e: Exception) {
             Log.e("EPGS", "Gateway startup failed: ${e.javaClass.simpleName}")
             gateway?.close()
@@ -282,6 +347,52 @@ class MainActivity : BridgeActivity() {
         setContentView(TextView(this).apply { text = "ゲートウェイを起動できませんでした。" })
     }
 
+    /**
+     * WebView の renderer が落ちたときの処理。アプリ本体は落とさず、落ちた WebView は再利用できないため Activity
+     * を作り直す。前面にいない間は再起動を保留し、前面に戻ったときに行う (バックグラウンド音声を 保つため、背景からは再起動しない)。
+     *
+     * @param didCrash クラッシュによる終了なら true。false はシステムによる強制終了 (OOM など)
+     */
+    private fun onWebViewRendererGone(didCrash: Boolean) {
+        if (isFinishing || recovering) return
+        val now = SystemClock.elapsedRealtime()
+        val times = WebViewRecovery.pruneCrashTimes(renderGoneTimesMs, now)
+        val keepHash = WebViewRecovery.shouldRestoreHash(times, now)
+        renderGoneTimesMs = times + now
+        Log.w(
+            "EPGS",
+            "WebView renderer gone: ${if (didCrash) "crash" else "killed by system"}, " +
+                "count=${renderGoneTimesMs.size}, restoreHash=$keepHash",
+        )
+        val hash = if (keepHash) lastHash else null
+        if (resumed) {
+            mainHandler.post { relaunchAfterRendererGone(hash) }
+        } else {
+            pendingRestoreHash = hash
+            renderGonePending = true
+        }
+    }
+
+    /**
+     * 落ちた WebView を捨てて MainActivity を作り直す ([recreate])。ゲートウェイは閉じずに [retained] へ残し、 新しい Activity
+     * が同じポート・秘密値で引き継ぐ。バックグラウンド音声の停止も行わない。
+     *
+     * launchMode は singleTask のため、CLEAR_TOP で起動し直すと既存の Activity へ onNewIntent で届くだけで 作り直されない。そのため
+     * hash は Intent extra ではなくプロセス内の変数で次の Activity へ渡す。
+     *
+     * @param hash 開き直す hash。null なら トップから開く
+     */
+    private fun relaunchAfterRendererGone(hash: String?) {
+        if (isFinishing || recovering) return
+        recovering = true
+        val gw = gateway
+        val id = profileId
+        if (gw != null && id != null) retained = RetainedGateway(gw, id)
+        gateway = null
+        relaunchRestoreHash = hash
+        recreate()
+    }
+
     override fun onDestroy() {
         networkCallback?.let { callback ->
             getSystemService(ConnectivityManager::class.java)?.let {
@@ -294,13 +405,25 @@ class MainActivity : BridgeActivity() {
         }
         networkCallback = null
         mainHandler.removeCallbacks(reselectUpstream)
-        BackgroundAudio.release(this)
-        gateway?.close()
+        // renderer 復帰による作り直しでは、音声サービスとゲートウェイを止めない (次の Activity が引き継ぐ)
+        if (!recovering) {
+            BackgroundAudio.release(this)
+            gateway?.close()
+        }
         super.onDestroy()
     }
+
+    /** renderer 復帰で作り直す間だけ残すゲートウェイ。 */
+    private class RetainedGateway(val gateway: Gateway, val profileId: String)
 
     companion object {
         private const val RESELECT_DEBOUNCE_MS = 1000L
         private const val AUTH_PROMPT_INTERVAL_MS = 30_000L
+        /** 作り直しの間だけ使うゲートウェイ。UI スレッドでだけ読み書きする。 */
+        private var retained: RetainedGateway? = null
+        /** 作り直した直後の Activity が開き直す hash。onCreate で読んで消す。 */
+        private var relaunchRestoreHash: String? = null
+        /** 直近の renderer 停止時刻 (経過時間ミリ秒)。 */
+        private var renderGoneTimesMs: List<Long> = emptyList()
     }
 }

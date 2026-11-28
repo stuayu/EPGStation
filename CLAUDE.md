@@ -196,6 +196,7 @@ npm run test:ci        # ut + ita + itb
 - 上流の `Set-Cookie` は WebView へ渡さずネイティブの jar に入れる。別 origin へのリダイレクトはゲートウェイ内で追従しない (外部ページが Bridge 付き origin で動くため)
 - **iOS ゲートウェイ (URLSession) は `Accept-Encoding` を上流へ転送せず、応答の `Content-Encoding` を落とす**。URLSession は本文を必ず展開するため、ヘッダーが残ると WKWebView が `-1015` で全 API を失敗させる (小さい応答は圧縮されず curl では再現しない)。Android (OkHttp) は自分で付けた場合しか展開しないので逆に転送してよい
 - iOS の Web UI は safe area を扱わないので `capacitor.config.ts` の `ios.contentInset: 'always'` で収める。ネイティブのナビゲーションバーを重ねない (Web UI のメニューが隠れる)
+- **WebView の描画プロセス (renderer) が落ちてもアプリを落とさない**: Android は `onRenderProcessGone` で true を返して `recreate()` (ゲートウェイは同じポートで引き継ぐ)、iOS は `webViewWebContentProcessDidTerminate` で開き直す。処理しないとアプリごと終了する (耐久試験で実測)。Web 経路の MPEG-2 (mpeg2toh264) 再生は renderer が 700MB 前後を使う
 - Kotlin は `./gradlew spotlessApply` (ktfmt) で整形する。Swift は `xcrun swift-format format -i --recursive`
 
 ### スマホ・タブレット対応
