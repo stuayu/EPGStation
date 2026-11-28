@@ -34,4 +34,4 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift-format lint
 
 iOS の接続先設定は Keychain に保存されます。初回起動時に外部 URL と必要な認証情報を設定してください。ローカルゲートウェイを経由して同梱 Web UI と上流 API にアクセスします。平文 HTTP の接続先は入力時に検証されます。
 
-Android では初回起動時に接続先を登録します。ローカルゲートウェイ以外の平文 HTTP は Android のネットワークセキュリティ設定で禁止されます。LAN 接続先も HTTPS を使用してください。Cloudflare 経由の動画配信の利用条件は利用者自身で確認し、必要に応じて VPN / WARP / LAN 直結を使用してください。
+Android では初回起動時に接続先を登録します。LAN の EPGStation は `http://192.168.x.x:8888` のような平文 HTTP が普通なので、平文 HTTP は許可しています (`network_security_config.xml` の base-config)。ただし認証情報 (CF Service Token / Basic) を付けたまま公開ホストへ平文 HTTP で接続する設定は、保存時に拒否します (プライベート・ループバック・リンクローカル・`.local` は許可)。Cloudflare 経由の動画配信の利用条件は利用者自身で確認し、必要に応じて VPN / WARP / LAN 直結を使用してください。
