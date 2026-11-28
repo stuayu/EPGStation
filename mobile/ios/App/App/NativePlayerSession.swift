@@ -95,6 +95,11 @@ final class NativePlayerSession {
     return true
   }
 
+  /// 実際に再生中か (バッファ待ちで止まっている間は false)
+  var isPlaying: Bool {
+    player.timeControlStatus == .playing
+  }
+
   /// 現在の再生時計を返す。取れない値は NSNull
   func clock() -> [String: Any] {
     var durationValue: Any = NSNull()

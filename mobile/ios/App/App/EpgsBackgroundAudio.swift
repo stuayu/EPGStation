@@ -35,12 +35,17 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
   private var audioOnly = false
   private var startPosition = 0.0
   private var interruptedWhilePlaying = false
+  /// 背景移行後に背景音声へ切り替える予約 (PiP の開始を待つため)
+  private var backgroundTransportWork: DispatchWorkItem?
   private var commandTokens: [(MPRemoteCommand, Any)] = []
 
   init(gateway: Gateway, origin: String) {
     self.gateway = gateway
     self.origin = origin
     super.init()
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(pipStopped(_:)),
+      name: EpgsNativePlayer.pipDidStopNotification, object: nil)
     NotificationCenter.default.addObserver(
       self, selector: #selector(interruption(_:)),
       name: AVAudioSession.interruptionNotification, object: nil)
@@ -149,7 +154,42 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
   }
 
   func enterBackground() {
-    guard enabled, let context = context, player == nil,
+    // PiP 中 (または PiP へ自動で入る直前) は映像プレイヤーの PiP が再生を続けるので、すぐには切り替えない。
+    // PiP が始まらなかったときだけ、2 秒後に背景音声へ切り替える
+    if EpgsNativePlayer.suppressesBackgroundAudio {
+      scheduleBackgroundTransport()
+      return
+    }
+    startBackgroundTransport()
+  }
+
+  /// PiP の見込みがあるとき、2 秒後も PiP 中でなければ背景音声へ切り替える予約を入れる
+  private func scheduleBackgroundTransport() {
+    backgroundTransportWork?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self = self else { return }
+      self.backgroundTransportWork = nil
+      guard !EpgsNativePlayer.isPictureInPictureActive else { return }
+      self.startBackgroundTransport()
+    }
+    backgroundTransportWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+  }
+
+  /// PiP が閉じられたとき、アプリが背景に留まっていれば背景音声へ切り替える
+  @objc private func pipStopped(_ notification: Notification) {
+    DispatchQueue.main.async {
+      guard UIApplication.shared.applicationState == .background else { return }
+      self.backgroundTransportWork?.cancel()
+      self.backgroundTransportWork = nil
+      self.startBackgroundTransport()
+    }
+  }
+
+  /// 背景音声の再生を始める (既に再生中・設定無効・context 無しのときは何もしない)
+  private func startBackgroundTransport() {
+    guard enabled, let context = context,
+      player == nil,
       var components = URLComponents(string: origin + context.audioPath),
       components.scheme == "http", components.host == "127.0.0.1",
       let cookie = HTTPCookie(properties: [
@@ -200,6 +240,9 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
   }
 
   func enterForeground() {
+    // 背景へ移行する予約中に前面へ戻ったら、背景音声への切替はしない
+    backgroundTransportWork?.cancel()
+    backgroundTransportWork = nil
     let wasAudioOnly = audioOnly
     let position = startPosition + max(0, player?.currentTime().seconds.finiteOrZero ?? 0)
     let isRecorded = context?.kind == "recorded"

@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import Capacitor
 import EPGSGateway
 import UIKit
@@ -41,7 +42,15 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     CAPPluginMethod(name: "getClock", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "getStats", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "release", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "setPipEnabled", returnType: CAPPluginReturnPromise),
   ]
+
+  /// PiP 中かどうか。`EpgsBackgroundAudio` が PiP 中の背景音声への切替を避けるために読む (main スレッドで扱う)
+  private(set) static var isPictureInPictureActive = false
+  /// PiP が終わったことを知らせる通知 (EpgsBackgroundAudio が背景に留まっている場合の切替に使う)
+  static let pipDidStopNotification = Notification.Name("EpgsNativePlayerPipDidStop")
+  /// 生存中のプレイヤー。`EpgsBackgroundAudio` が背景移行時の判定に使う
+  private static weak var current: EpgsNativePlayer?
 
   private let gateway: Gateway
   private let origin: String
@@ -49,6 +58,9 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
   private weak var targetWebView: WKWebView?
   private var hostView: PlayerHostView?
   private var session: NativePlayerSession?
+  /// ホームへ戻ったときに PiP へ自動で入るか (既定 true、`setPipEnabled` で変える)
+  private var pipEnabled = true
+  private var pip: AVPictureInPictureController?
 
   /// - Parameters:
   ///   - gateway: 認証 secret を持つローカルゲートウェイ
@@ -59,10 +71,17 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     self.origin = origin
     self.targetWebView = webView
     super.init()
+    EpgsNativePlayer.current = self
   }
 
   deinit {
     session?.release()
+  }
+
+  /// バックグラウンド移行時に音声専用再生へ切り替えるべきでないか。
+  /// PiP 中、または PiP へ自動で入る条件 (再生中・有効・PiP 可能) が揃っているときは true
+  static var suppressesBackgroundAudio: Bool {
+    current?.shouldSuppressBackgroundAudio ?? false
   }
 
   /// HLS の再生入口を読み込む。既存のプレイヤーは破棄する。
@@ -108,6 +127,9 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
       }
       self.session = next
       host?.playerLayer.player = next.player
+      if let host = host {
+        self.ensurePictureInPicture(for: host)
+      }
       call.resolve()
     }
   }
@@ -232,8 +254,60 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     return host
   }
 
+  /// PiP の有効・無効を変える。無効にしたときは PiP 中なら閉じる
+  /// - Parameter call: `enabled` (既定 true)
+  @objc func setPipEnabled(_ call: CAPPluginCall) {
+    let enabled = call.getBool("enabled") ?? true
+    DispatchQueue.main.async {
+      self.pipEnabled = enabled
+      self.pip?.canStartPictureInPictureAutomaticallyFromInline = enabled
+      if !enabled, self.pip?.isPictureInPictureActive == true {
+        self.pip?.stopPictureInPicture()
+      }
+      call.resolve()
+    }
+  }
+
+  /// バックグラウンド移行時に音声専用再生へ切り替えるべきでないかの判定本体
+  private var shouldSuppressBackgroundAudio: Bool {
+    if EpgsNativePlayer.isPictureInPictureActive { return true }
+    // PiP は背景移行の直後に自動で始まり、その通知が届く前に背景音声の判定が走るため、開始条件も見る
+    guard pipEnabled, let pip = pip, pip.isPictureInPicturePossible else { return false }
+    return session?.isPlaying ?? false
+  }
+
+  /// 映像レイヤーに PiP コントローラを用意する (既にあれば何もしない)。
+  /// 非対応端末では何もしない (再生自体は続ける)
+  /// - Parameter host: 映像を載せる View
+  private func ensurePictureInPicture(for host: PlayerHostView) {
+    guard pip == nil, AVPictureInPictureController.isPictureInPictureSupported() else { return }
+    // PiP は再生カテゴリが無いと始まらないため、映像を読み込むときに設定する
+    try? AVAudioSession.sharedInstance().setCategory(.playback)
+    try? AVAudioSession.sharedInstance().setActive(true)
+    guard let controller = AVPictureInPictureController(playerLayer: host.playerLayer) else {
+      return
+    }
+    controller.delegate = self
+    controller.canStartPictureInPictureAutomaticallyFromInline = pipEnabled
+    pip = controller
+  }
+
+  /// PiP の開始・終了を記録し、変化があったときだけ `pip` イベントを送る
+  /// - Parameter active: PiP 中か
+  private func setPictureInPictureActive(_ active: Bool) {
+    guard EpgsNativePlayer.isPictureInPictureActive != active else { return }
+    EpgsNativePlayer.isPictureInPictureActive = active
+    notifyListeners("pip", data: ["active": active])
+  }
+
   /// 映像とプレイヤーを解放し、描画先を superview から外す
   private func releaseAll() {
+    if pip?.isPictureInPictureActive == true {
+      pip?.stopPictureInPicture()
+    }
+    pip?.delegate = nil
+    pip = nil
+    setPictureInPictureActive(false)
     session?.release()
     session = nil
     hostView?.playerLayer.player = nil
@@ -254,5 +328,23 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
       "decoderName": NSNull(), "videoFormat": NSNull(), "droppedFrames": NSNull(),
       "totalFrames": NSNull(), "bufferedSec": 0.0, "indicatedBitrate": NSNull(),
     ]
+  }
+}
+
+extension EpgsNativePlayer: AVPictureInPictureControllerDelegate {
+  /// PiP が始まった
+  func pictureInPictureControllerDidStartPictureInPicture(
+    _ pictureInPictureController: AVPictureInPictureController
+  ) {
+    setPictureInPictureActive(true)
+  }
+
+  /// PiP が終わった (閉じた、または全画面へ戻した)
+  func pictureInPictureControllerDidStopPictureInPicture(
+    _ pictureInPictureController: AVPictureInPictureController
+  ) {
+    setPictureInPictureActive(false)
+    // 背景に留まったまま閉じられた場合に、EpgsBackgroundAudio が音声専用再生へ切り替えられるよう知らせる
+    NotificationCenter.default.post(name: EpgsNativePlayer.pipDidStopNotification, object: nil)
   }
 }
