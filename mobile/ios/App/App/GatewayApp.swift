@@ -26,13 +26,50 @@ final class CookieGatedWebView: WKWebView {
   }
 }
 
+/// WebContent プロセス終了からの復帰判定。副作用を持たない純粋関数だけを置く
+enum WebContentRecovery {
+  /// 連続して落ちたとみなす時間窓 (秒)
+  static let windowSeconds: TimeInterval = 60
+  /// 時間窓の中でこの回数に達したら hash を引き継がず、トップを開く
+  static let hashDropThreshold = 3
+
+  /// 時間窓の外になった記録を捨てる
+  static func recentCrashes(_ times: [Date], now: Date) -> [Date] {
+    times.filter { now.timeIntervalSince($0) < windowSeconds }
+  }
+
+  /// 落ちる直前の hash を引き継ぐかどうか
+  static func shouldKeepHash(recentCrashCount: Int) -> Bool {
+    recentCrashCount < hashDropThreshold
+  }
+
+  /// 再読み込みする URL を決める。gateway (127.0.0.1:port) 上の URL だけを採用し、
+  /// hash を落とす場合はトップ (origin + "/") を返す
+  static func restoreURL(lastURL: URL?, origin: String, port: Int, keepHash: Bool) -> URL? {
+    guard keepHash, let last = lastURL else {
+      return URL(string: "\(origin)/")
+    }
+    guard last.scheme?.lowercased() == "http", last.host == "127.0.0.1", last.port == port else {
+      return URL(string: "\(origin)/")
+    }
+    return last
+  }
+}
+
 final class NavigationGate: NSObject, WKNavigationDelegate {
   weak var original: WKNavigationDelegate?
   let port: Int
+  /// WebContent プロセスが落ちたときに呼ぶ (復帰は GatewayViewController が行う)
+  var onContentProcessTerminated: ((WKWebView) -> Void)?
 
   init(original: WKNavigationDelegate?, port: Int) {
     self.original = original
     self.port = port
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    onContentProcessTerminated?(webView)
+    original?.webViewWebContentProcessDidTerminate?(webView)
   }
 
   override func responds(to selector: Selector!) -> Bool {
@@ -74,6 +111,9 @@ final class GatewayViewController: CAPBridgeViewController {
   private let gateway: Gateway
   private let origin: String
   private var navigationGate: NavigationGate?
+  /// 直近の WebContent プロセス終了時刻 (時間窓内の連続落ち判定に使う)
+  private var webContentCrashTimes: [Date] = []
+  private static let gatewayCookieName = "epgs_gw"
   private(set) var backgroundAudio: EpgsBackgroundAudio?
   /// 接続先の一覧を開くときに呼ぶ (3 本指の長押しと EpgsApp.openConnectionSettings の両方から使う)
   var onSettings: (() -> Void)?
@@ -120,6 +160,64 @@ final class GatewayViewController: CAPBridgeViewController {
     CookieGatedWebView(frame: frame, configuration: configuration)
   }
 
+  /// gateway の secret Cookie を作る (`capacitorDidLoad` の初回設定と復帰時の再設定で共有する)
+  static func gatewayCookie(secret: String) -> HTTPCookie? {
+    HTTPCookie(properties: [
+      .domain: "127.0.0.1",
+      .path: "/",
+      .name: gatewayCookieName,
+      .value: secret,
+      .init("HttpOnly"): "TRUE",
+      .init("SameSite"): "Strict",
+    ])
+  }
+
+  /// WebContent プロセスが落ちたときに、落ちる直前の URL を読み直す。
+  /// 時間窓内に閾値以上落ちた場合は hash を引き継がずトップを開く
+  private func recoverWebContent(_ webView: WKWebView) {
+    let now = Date()
+    webContentCrashTimes = WebContentRecovery.recentCrashes(webContentCrashTimes, now: now) + [now]
+    let keepHash = WebContentRecovery.shouldKeepHash(recentCrashCount: webContentCrashTimes.count)
+    guard
+      let target = WebContentRecovery.restoreURL(
+        lastURL: webView.url, origin: origin, port: Int(gateway.port), keepHash: keepHash)
+    else {
+      return
+    }
+    print(
+      "EPGS: WebContent プロセスが終了したため再読み込みします (時間窓内 \(webContentCrashTimes.count) 回, hash 維持: \(keepHash))"
+    )
+    ensureGatewayCookie(webView) {
+      webView.load(URLRequest(url: target))
+    }
+  }
+
+  /// secret Cookie が WKHTTPCookieStore に残っているか確認し、無ければ設定し直してから `completion` を呼ぶ。
+  /// Cookie の値はログに出さない
+  private func ensureGatewayCookie(_ webView: WKWebView, completion: @escaping () -> Void) {
+    let store = webView.configuration.websiteDataStore.httpCookieStore
+    let secret = gateway.secret
+    store.getAllCookies { cookies in
+      let present = cookies.contains {
+        $0.name == GatewayViewController.gatewayCookieName && $0.value == secret
+      }
+      DispatchQueue.main.async {
+        if present {
+          completion()
+          return
+        }
+        guard let cookie = GatewayViewController.gatewayCookie(secret: secret) else {
+          print("EPGS: gateway Cookie を作れませんでした")
+          completion()
+          return
+        }
+        store.setCookie(cookie) {
+          completion()
+        }
+      }
+    }
+  }
+
   override func capacitorDidLoad() {
     let audio = EpgsBackgroundAudio(gateway: gateway, origin: origin)
     backgroundAudio = audio
@@ -132,18 +230,12 @@ final class GatewayViewController: CAPBridgeViewController {
       return
     }
     let gate = NavigationGate(original: webView.navigationDelegate, port: Int(gateway.port))
+    gate.onContentProcessTerminated = { [weak self] terminated in
+      self?.recoverWebContent(terminated)
+    }
     navigationGate = gate
     webView.navigationDelegate = gate
-    guard
-      let cookie = HTTPCookie(properties: [
-        .domain: "127.0.0.1",
-        .path: "/",
-        .name: "epgs_gw",
-        .value: gateway.secret,
-        .init("HttpOnly"): "TRUE",
-        .init("SameSite"): "Strict",
-      ])
-    else {
+    guard let cookie = GatewayViewController.gatewayCookie(secret: gateway.secret) else {
       return
     }
     webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) {
