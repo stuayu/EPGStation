@@ -2,8 +2,8 @@ import type * as apid from '../../../api';
 
 /**
  * DLNA 機能の状態 (GET /api/dlna/status) を画面の出し分けと説明文へ変換する純粋関数群。
- * capability (dtcpSink / dtcpSource) は API に載っていないため、サーバの resolveDlnaCapability
- * (src/model/dlna/capability/DlnaCapability.ts) と同じ判定をここで再現する。判定を変えたら両方直すこと。
+ * capability (dtcpSink / dtcpSource) はサーバの resolveDlnaCapability (src/model/dlna/capability/DlnaCapability.ts) の
+ * 結果が GET /api/dlna/status に載るため、それを優先する。載っていない古い応答だけ同じ判定をここで再現する。
  */
 
 /** 画面の表示モード */
@@ -48,12 +48,30 @@ export const resolveDlnaViewMode = (status: apid.DlnaStatus | null, loadFailed: 
 };
 
 /**
- * 受信・送信の capability を状態から決める。
- * 送信 (EPGStation → 機器) は pydtcpip が受信専用のため常に利用不可 (保護コンテンツの Source 実装が無い)
+ * 受信・送信の capability を決める。サーバが返した capability (GET /api/dlna/status) があればそれを優先し、
+ * 無い応答 (古いサーバ) だけ状態から再現する。
+ * 再現側の送信は pydtcpip が受信専用のため常に利用不可 (保護コンテンツの Source 実装が無い)
  * @param status: apid.DlnaStatus | null
  * @return DlnaCapabilityView
  */
 export const resolveDlnaCapabilityView = (status: apid.DlnaStatus | null): DlnaCapabilityView => {
+    const server = status?.capability;
+    if (server !== undefined && server !== null) {
+        return {
+            sink: { enabled: server.dtcpSink === true, reason: server.dtcpSinkReason?.message ?? null },
+            source: { enabled: server.dtcpSource === true, reason: server.dtcpSourceReason?.message ?? null },
+        };
+    }
+
+    return resolveDlnaCapabilityViewFromStatus(status);
+};
+
+/**
+ * サーバの capability が無いときの再現 (サーバの resolveDlnaCapability と同じ判定)
+ * @param status: apid.DlnaStatus | null
+ * @return DlnaCapabilityView
+ */
+const resolveDlnaCapabilityViewFromStatus = (status: apid.DlnaStatus | null): DlnaCapabilityView => {
     let sinkReason: string | null = null;
     if (status === null) {
         sinkReason = 'DLNA の状態を取得できていないため、保護録画を受信できません';

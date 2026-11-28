@@ -38,6 +38,20 @@ export namespace DlnaCacheMapper {
 }
 
 /**
+ * DIDL の upnp:channelName を保存用の値にする。空白だけ・無い値は null (推測で埋めない)
+ * @param channelName: string | null | undefined sidecar が返した値
+ * @return string | null
+ */
+export const toChannelNameColumn = (channelName: string | null | undefined): string | null => {
+    if (typeof channelName !== 'string') {
+        return null;
+    }
+    const trimmed = channelName.trim();
+
+    return trimmed === '' ? null : trimmed;
+};
+
+/**
  * 機器の情報を保存用の列へ変換する
  * @param device: DlnaDevice sidecar が返した機器 (describe 済み)
  * @return DlnaDeviceFields
@@ -118,6 +132,12 @@ const toItemMetadataJson = (item: DlnaItem): string => {
         date: item.date,
         writeStatus: item.writeStatus,
         isBroadcast: item.isBroadcast,
+        channelNumber: item.channelNumber ?? null,
+        description: item.description ?? null,
+        longDescription: item.longDescription ?? null,
+        scheduledStartTime: item.scheduledStartTime ?? null,
+        scheduledEndTime: item.scheduledEndTime ?? null,
+        genres: item.genres ?? [],
         isProtected: item.isProtected,
         isMoveSupported: item.isMoveSupported,
         isTransactionMoveSupported: item.isTransactionMoveSupported,
@@ -170,7 +190,7 @@ export const toItemRow = (deviceId: number, parentId: string, object: DlnaObject
         resources: toResourcesJson(object.resources),
         durationSec: object.durationMs !== null ? Math.round(object.durationMs / 1000) : null,
         startAt: parseDlnaStartAt(object.date),
-        channelName: null,
+        channelName: toChannelNameColumn(object.channelName),
     };
 };
 

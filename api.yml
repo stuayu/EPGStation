@@ -69,7 +69,14 @@ paths:
             summary: 転送ジョブの一覧 (新しい順、管理者のみ)
             tags: [transfers]
             parameters:
-                - { name: state, in: query, required: false, schema: { type: array, items: { type: string } } }
+                # 単一値 (state=QUEUED) も複数値 (state=QUEUED&state=FAILED) も受ける。配列だけだと単一値が 400 になる
+                - name: state
+                  in: query
+                  required: false
+                  schema:
+                      oneOf:
+                          - { type: string }
+                          - { type: array, items: { type: string } }
                 - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
                 - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
             responses:
@@ -720,6 +727,14 @@ components:
                 lastDiscoverAt: { type: integer, nullable: true }
                 lastError: { type: object, nullable: true }
                 dtcpCredentialsConfigured: { type: boolean }
+                capability:
+                    type: object
+                    description: 保護コンテンツの受信 (dtcpSink) / 送信 (dtcpSource) が使えるか。false の理由は dtcpSinkReason / dtcpSourceReason
+                    properties:
+                        dtcpSink: { type: boolean }
+                        dtcpSinkReason: { type: object, nullable: true, additionalProperties: true }
+                        dtcpSource: { type: boolean }
+                        dtcpSourceReason: { type: object, nullable: true, additionalProperties: true }
         DlnaDevice:
             type: object
             additionalProperties: true

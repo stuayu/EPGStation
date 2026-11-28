@@ -65,7 +65,7 @@ import TransferReceivePanel from '@/components/transfer/TransferReceivePanel.vue
 import TitleBar from '@/components/titleBar/TitleBar.vue';
 import container from '@/model/ModelContainer';
 import IAuthApiModel from '@/model/api/auth/IAuthApiModel';
-import { TransferJobStatus, TransferJobView, TransferProgressPayload } from '@/model/api/transfer/TransferTypes';
+import { TransferJobView } from '@/model/api/transfer/TransferTypes';
 import IDlnaBrowseState from '@/model/state/dlna/IDlnaBrowseState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import ISocketIOModel from '@/model/socketio/ISocketIOModel';
@@ -74,13 +74,13 @@ import { DlnaViewMode, DlnaCapabilityView, resolveDlnaCapabilityView } from '@/u
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../api';
 
-/** 状態フィルタの選択肢。値は API の state クエリ (カンマ区切り) */
-const FILTER_STATES: Record<string, string | null> = {
+/** 状態フィルタの選択肢。値は API の state クエリ (繰り返し指定) に渡す状態の一覧。null は絞り込みなし */
+const FILTER_STATES: Record<string, apid.TransferState[] | null> = {
     all: null,
-    active: 'QUEUED,PREPARING,TRANSFERRING,VERIFYING,FINALIZING',
-    done: 'COMPLETED',
-    failed: 'FAILED,CANCELLED',
-    recovery: 'RECOVERY_REQUIRED',
+    active: ['QUEUED', 'PREPARING', 'TRANSFERRING', 'VERIFYING', 'FINALIZING'],
+    done: ['COMPLETED'],
+    failed: ['FAILED', 'CANCELLED'],
+    recovery: ['RECOVERY_REQUIRED'],
 };
 
 /** 一覧 1 回の件数 */
@@ -90,7 +90,7 @@ const PAGE_SIZE = 50;
 const REFRESH_DELAY_MS = 800;
 
 /** 進捗通知で一覧の取り直しが要るかを見る終了状態 */
-const TERMINAL_STATES: TransferJobStatus[] = ['COMPLETED', 'FAILED', 'CANCELLED', 'RECOVERY_REQUIRED'];
+const TERMINAL_STATES: apid.TransferState[] = ['COMPLETED', 'FAILED', 'CANCELLED', 'RECOVERY_REQUIRED'];
 
 @Component({
     components: {
@@ -152,8 +152,8 @@ class Transfers extends Vue {
         return this.dlnaBrowseState.getDevices();
     }
 
-    /** 状態フィルタを API のクエリ値にする */
-    get stateQuery(): string | null {
+    /** 状態フィルタを API の states (null は絞り込みなし) にする */
+    get stateQuery(): apid.TransferState[] | null {
         return FILTER_STATES[this.stateFilter] ?? null;
     }
 
@@ -211,9 +211,9 @@ class Transfers extends Vue {
 
     /**
      * Socket.IO の進捗を一覧へ反映する。一覧に無いジョブ・終了したジョブは取り直す
-     * @param payload: TransferProgressPayload
+     * @param payload: apid.TransferProgressEvent
      */
-    public onTransferProgress(payload: TransferProgressPayload): void {
+    public onTransferProgress(payload: apid.TransferProgressEvent): void {
         const found = this.transferJobState.applyProgress(payload);
         if (found === false || TERMINAL_STATES.includes(payload.state) === true) {
             this.scheduleRefresh();
@@ -260,7 +260,7 @@ class Transfers extends Vue {
         this.loadError = null;
         try {
             await this.transferJobState.fetchJobs(
-                { state: this.stateQuery, offset: append === true ? this.jobs.length : 0, limit: PAGE_SIZE },
+                { states: this.stateQuery, offset: append === true ? this.jobs.length : 0, limit: PAGE_SIZE },
                 append,
             );
         } catch (err) {

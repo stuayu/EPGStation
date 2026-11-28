@@ -28,7 +28,8 @@ get.apiDoc = {
     summary: '転送ジョブの一覧 (新しい順)',
     tags: ['transfers'],
     parameters: [
-        { name: 'state', in: 'query', required: false, schema: { type: 'array', items: { type: 'string' } } },
+        // 単一値 (state=QUEUED) も複数値 (state=QUEUED&state=FAILED) も受ける。配列だけだと単一値が 400 になる
+        { name: 'state', in: 'query', required: false, schema: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] } },
         { name: 'offset', in: 'query', required: false, schema: { type: 'integer', minimum: 0, default: 0 } },
         { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
     ],

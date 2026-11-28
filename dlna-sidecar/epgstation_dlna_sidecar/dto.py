@@ -169,6 +169,14 @@ def item(recording: Recording) -> dict[str, Any]:
         'remainingCopies': protection_value(protection.remaining_copy_count),
         'isMoveSupported': flag(protection.is_move_supported),
         'isTransactionMoveSupported': flag(protection.is_transaction_move_supported),
+        # シリーズ判定・放送局の特定に使う DIDL-Lite の番組情報 (機器が返さなければ null)
+        'channelName': recording.channel_name,
+        'channelNumber': recording.channel_number,
+        'description': recording.description,
+        'longDescription': recording.long_description,
+        'scheduledStartTime': recording.scheduled_start_time,
+        'scheduledEndTime': recording.scheduled_end_time,
+        'genres': list(recording.genres),
     }
 
 

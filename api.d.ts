@@ -3444,6 +3444,8 @@ export interface TransferPreviewOption { deviceId: number; objectIds: string[]; 
 export interface TransferCreateOption extends TransferPreviewOption { acknowledgeWarnings: boolean; }
 export interface TransferResolveOption { action: 'complete' | 'fail'; }
 export interface TransferReceiveStartOption { interface: string; }
+/** ダビング受信の状態 (受信中でなければ null)。port はサーバの transfer 設定値 */
+export type TransferReceiveStatus = import('./src/model/transfer/ITransferJobManageModel').TransferReceiveStatus;
 // ------------------------------------------------------------------
 // DLNA / DTCP-IP 認証情報 (機器証明書・秘密鍵の登録・管理。管理者限定)
 // ------------------------------------------------------------------

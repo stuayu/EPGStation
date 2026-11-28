@@ -34,11 +34,14 @@
                 <v-progress-linear v-if="previewLoading" indeterminate class="mb-2"></v-progress-linear>
                 <v-alert v-if="previewError !== null" type="error" density="compact" class="mb-2">{{ previewError }}</v-alert>
 
+                <v-alert v-if="preview !== null && preview.canCreate === false" type="error" density="compact" class="mb-2">
+                    転送できない録画があるため、転送を開始できません。下の理由を確認してください。
+                </v-alert>
                 <div v-if="preview !== null" class="entries mb-2">
-                    <div class="text-subtitle-2">転送する録画: {{ transferableCount }} 件</div>
-                    <div v-for="entry in preview" :key="entry.objectId" class="text-body-2 entry-row">
-                        <span class="entry-title">{{ entry.title }}</span>
-                        <span v-if="entry.excludedReason !== null" class="text-error"> ({{ entry.excludedReason }})</span>
+                    <div class="text-subtitle-2">転送できる録画: {{ transferableCount }} / {{ previewItems.length }} 件</div>
+                    <div v-for="item in previewItems" :key="item.objectId" class="text-body-2 entry-row">
+                        <span class="entry-title">{{ item.title }}</span>
+                        <span v-if="item.rejects.length > 0" class="text-error"> ({{ describeRejects(item.rejects) }})</span>
                     </div>
                 </div>
 
@@ -69,7 +72,7 @@
 import container from '@/model/ModelContainer';
 import { DlnaItemView } from '@/model/api/dlna/DlnaTypes';
 import ITransferApiModel from '@/model/api/transfer/ITransferApiModel';
-import { TransferPreviewEntry, TransferRequestBody } from '@/model/api/transfer/TransferTypes';
+import { TransferPreviewItem } from '@/model/api/transfer/TransferTypes';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { describeDlnaResource, getDefaultResourceIndex } from '@/util/DlnaItemUtil';
 import {
@@ -77,9 +80,11 @@ import {
     buildTransferWarnings,
     canSubmitTransfer,
     collectWarningCodes,
+    describeRejects,
     TransferWarningView,
 } from '@/util/TransferWarningUtil';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
+import type * as apid from '../../../../api';
 
 @Component({})
 class DlnaTransferDialog extends Vue {
@@ -99,7 +104,8 @@ class DlnaTransferDialog extends Vue {
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
 
     public resourceIndex: number | null = null;
-    public preview: TransferPreviewEntry[] | null = null;
+    /** サーバの事前確認の結果 (転送はしていない)。作成できるかは canCreate が決める */
+    public preview: apid.TransferPreviewResult | null = null;
     public previewLoading: boolean = false;
     public previewError: string | null = null;
     public acknowledged: boolean = false;
@@ -131,17 +137,22 @@ class DlnaTransferDialog extends Vue {
         return this.single.resources.map(resource => ({ title: describeDlnaResource(resource), value: resource.index }));
     }
 
-    get warnings(): TransferWarningView[] {
-        return buildTransferWarnings(collectWarningCodes(this.preview ?? []));
+    get previewItems(): TransferPreviewItem[] {
+        return this.preview?.items ?? [];
     }
 
+    get warnings(): TransferWarningView[] {
+        return buildTransferWarnings(collectWarningCodes(this.previewItems));
+    }
+
+    /** 拒否の無い録画の件数 (サーバは 1 件でも拒否があると作成全体を拒否する) */
     get transferableCount(): number {
-        return (this.preview ?? []).filter(entry => entry.excludedReason === null).length;
+        return this.previewItems.filter(item => item.rejects.length === 0).length;
     }
 
     get canSubmit(): boolean {
         return canSubmitTransfer({
-            entryCount: this.transferableCount,
+            entryCount: this.preview?.canCreate === true ? this.transferableCount : 0,
             warnings: this.warnings,
             acknowledged: this.acknowledged,
             busy: this.submitting || this.previewLoading,
@@ -170,10 +181,10 @@ class DlnaTransferDialog extends Vue {
 
     /**
      * 転送要求の本体。1 件だけのときは選んだ画質を添える (省略すると機器の既定 = 原本)
-     * @return TransferRequestBody
+     * @return apid.TransferPreviewOption
      */
-    public buildBody(): TransferRequestBody {
-        const body: TransferRequestBody = {
+    public buildBody(): apid.TransferPreviewOption {
+        const body: apid.TransferPreviewOption = {
             deviceId: this.deviceId,
             objectIds: this.items.map(item => item.objectId),
             mode: 'move',
@@ -195,7 +206,7 @@ class DlnaTransferDialog extends Vue {
         try {
             const result = await this.transferApi.preview(this.buildBody());
             if (generation === this.previewGeneration) {
-                this.preview = result.entries;
+                this.preview = result;
             }
         } catch (err) {
             console.error(err);
@@ -208,6 +219,15 @@ class DlnaTransferDialog extends Vue {
                 this.previewLoading = false;
             }
         }
+    }
+
+    /**
+     * 拒否理由を表示文にする
+     * @param rejects: 拒否コードの一覧
+     * @return string
+     */
+    public describeRejects(rejects: TransferPreviewItem['rejects']): string {
+        return describeRejects(rejects).join('、');
     }
 
     public async onSubmit(): Promise<void> {

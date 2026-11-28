@@ -8,6 +8,7 @@ import IDtcpCredentialProvider from '../credentials/IDtcpCredentialProvider';
 import { DlnaConfig, resolveDlnaConfig } from '../DlnaConfig';
 import IDlnaSidecarClient from '../sidecar/IDlnaSidecarClient';
 import { DLNA_SIDECAR_PROTOCOL_VERSION, DlnaSidecarError } from '../sidecar/DlnaSidecarProtocol';
+import { resolveDlnaCapability } from '../capability/DlnaCapability';
 import { DlnaCacheMapper, toDeviceFields, toItemRow } from './DlnaCacheMapper';
 import { planDlnaItemUpserts } from './DlnaItemSyncPlanner';
 import IDlnaSyncModel, { DlnaDiscoverResult, DlnaLastError, DlnaStatus, DlnaSyncResult } from './IDlnaSyncModel';
@@ -82,11 +83,14 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
                 if (protocolVersion !== DLNA_SIDECAR_PROTOCOL_VERSION) throw new Error('DLNA protocol version mismatch');
             } catch (error) { this.recordError(error); }
         }
+        const sidecarRunning = config.enabled && this.sidecar.isRunning();
         return { enabled: config.enabled, state: !config.enabled ? 'disabled' : !this.started ? (this.lastError ? 'error' : 'stopped') :
             !this.sidecar.isRunning() ? 'starting' : protocolVersion === DLNA_SIDECAR_PROTOCOL_VERSION ? 'running' : 'error',
-            sidecarRunning: config.enabled && this.sidecar.isRunning(), protocolVersion, pydtcpipVersion,
+            sidecarRunning, protocolVersion, pydtcpipVersion,
             restartCount: this.sidecar.restartCount, discoverIntervalSec: config.discoverIntervalSec,
-            lastDiscoverAt: this.lastDiscoverAt, lastError: this.lastError, dtcpCredentialsConfigured: this.credentialsConfigured };
+            lastDiscoverAt: this.lastDiscoverAt, lastError: this.lastError, dtcpCredentialsConfigured: this.credentialsConfigured,
+            // 送信用の認可済み実装はまだ無いため null (resolveDlnaCapability は未実装の理由を返す)
+            capability: resolveDlnaCapability({ sidecarRunning, dtcpCredentialsConfigured: this.credentialsConfigured, dtcpSourceProvider: null }) };
     }
 
     public discoverNow(): Promise<DlnaDiscoverResult> {

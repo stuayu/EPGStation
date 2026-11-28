@@ -105,35 +105,44 @@ test('要確認 (RECOVERY_REQUIRED) だけ手動解決できる', () => {
     assert.equal(transferUtil.getResolveAvailability({ state: 'FAILED' }).available, false);
 });
 
-test('受信の入力は IPv4 と 0.0.0.0 以外・ポート・名前・送信元を検証し、送信用の値にする', () => {
-    const ok = transferUtil.buildReceiveBody({ address: ' 192.168.0.10 ', port: '57000', name: ' EPGStation ', sources: '192.168.0.20, 192.168.0.21' });
+test('ダビング受信の開始は待受アドレスだけを検証し、サーバが受ける形にする (ポート・名前・送信元はサーバ側で決まる)', () => {
+    const ok = transferUtil.buildReceiveStartBody({ address: ' 192.168.0.10 ' });
     assert.equal(ok.error, null);
-    assert.deepEqual(ok.body, {
+    assert.deepEqual(ok.body, { interface: '192.168.0.10' });
+
+    assert.match(transferUtil.buildReceiveStartBody({ address: '0.0.0.0' }).error, /IPv4/u);
+    assert.match(transferUtil.buildReceiveStartBody({ address: '999.1.1.1' }).error, /IPv4/u);
+    assert.match(transferUtil.buildReceiveStartBody({ address: '' }).error, /IPv4/u);
+});
+
+test('受信状態は待受先・ポート・受け入れ台数を 1 行にする', () => {
+    const text = transferUtil.describeReceiveStatus({
+        receiveId: 'rcv-1',
         interface: '192.168.0.10',
         port: 57000,
-        name: 'EPGStation',
-        allowedSources: ['192.168.0.20', '192.168.0.21'],
+        baseUrl: null,
+        allowedSourceCount: 2,
+        startedAt: 0,
     });
-
-    assert.match(transferUtil.buildReceiveBody({ address: '0.0.0.0', port: '57000', name: 'a', sources: '192.168.0.20' }).error, /IPv4/u);
-    assert.match(transferUtil.buildReceiveBody({ address: '192.168.0.10', port: '70000', name: 'a', sources: '192.168.0.20' }).error, /ポート/u);
-    assert.match(transferUtil.buildReceiveBody({ address: '192.168.0.10', port: '57000', name: ' ', sources: '192.168.0.20' }).error, /名前/u);
-    assert.match(transferUtil.buildReceiveBody({ address: '192.168.0.10', port: '57000', name: 'a', sources: ' ' }).error, /1 つ以上/u);
-    assert.match(transferUtil.buildReceiveBody({ address: '192.168.0.10', port: '57000', name: 'a', sources: '999.1.1.1' }).error, /IPv4/u);
+    assert.equal(text, '待受 192.168.0.10:57000 ・ 登録済みの録画機 2 台から受け入れ中');
 });
 
 test('警告は既知のコードだけを定義順に並べ、同意が無ければ作成の acknowledgeWarnings は false', () => {
-    const entries = [
+    const items = [
         { warnings: ['PROTECTED_RECORDING', 'UNKNOWN_CODE'] },
-        { warnings: ['FINAL_MOVE'] },
-        { warnings: ['FINAL_MOVE'] },
+        { warnings: ['LAST_MOVE'] },
+        { warnings: ['LAST_MOVE', 'SIZE_UNKNOWN'] },
     ];
-    const codes = warningUtil.collectWarningCodes(entries);
-    assert.deepEqual(codes, ['FINAL_MOVE', 'PROTECTED_RECORDING']);
+    const codes = warningUtil.collectWarningCodes(items);
+    assert.deepEqual(codes, ['LAST_MOVE', 'PROTECTED_RECORDING', 'SIZE_UNKNOWN']);
 
     const warnings = warningUtil.buildTransferWarnings(codes);
-    assert.equal(warnings.length, 2);
+    assert.equal(warnings.length, 3);
     assert.match(warnings[0].title, /最後の移動/u);
+    assert.deepEqual(
+        warnings.map(warning => warning.code),
+        ['LAST_MOVE', 'PROTECTED_RECORDING', 'SIZE_UNKNOWN'],
+    );
 
     assert.equal(warningUtil.buildAcknowledgeWarnings(warnings, false), false);
     assert.equal(warningUtil.buildAcknowledgeWarnings(warnings, true), true);
@@ -163,6 +172,47 @@ test('受信 capability は sidecar と認証情報の有無で理由を分け�
     const source = statusView.resolveDlnaCapabilityView({ ...base }).source;
     assert.equal(source.enabled, false);
     assert.match(source.reason, /未実装/u);
+});
+
+test('サーバの capability (GET /api/dlna/status) があればそれを優先し、無い古い応答だけ状態から再現する', () => {
+    const serverNotReady = {
+        enabled: true,
+        state: 'running',
+        sidecarRunning: true,
+        dtcpCredentialsConfigured: false,
+        capability: {
+            dtcpSink: false,
+            dtcpSinkReason: { code: 'CREDENTIALS_MISSING', message: 'サーバの受信理由' },
+            dtcpSource: false,
+            dtcpSourceReason: { code: 'SOURCE_NOT_IMPLEMENTED', message: 'サーバの送信理由' },
+        },
+    };
+    const view = statusView.resolveDlnaCapabilityView(serverNotReady);
+    assert.equal(view.sink.enabled, false);
+    assert.equal(view.sink.reason, 'サーバの受信理由');
+    assert.equal(view.source.reason, 'サーバの送信理由');
+
+    // サーバが使えると返せば、画面の再現 (送信は常に無効) ではなくサーバの値になる
+    const serverReady = {
+        ...serverNotReady,
+        capability: { dtcpSink: true, dtcpSinkReason: null, dtcpSource: true, dtcpSourceReason: null },
+    };
+    const ready = statusView.resolveDlnaCapabilityView(serverReady);
+    assert.equal(ready.sink.enabled, true);
+    assert.equal(ready.sink.reason, null);
+    assert.equal(ready.source.enabled, true);
+    assert.equal(ready.source.reason, null);
+
+    const legacy = statusView.resolveDlnaCapabilityView({ enabled: true, state: 'running', sidecarRunning: true, dtcpCredentialsConfigured: false });
+    assert.match(legacy.sink.reason, /認証情報/u);
+    assert.equal(legacy.source.enabled, false);
+});
+
+test('事前確認の拒否理由を表示文にし、同じ理由は 1 つにする', () => {
+    assert.deepEqual(warningUtil.describeRejects(['INSUFFICIENT_SPACE', 'INSUFFICIENT_SPACE', 'NOT_AN_ITEM']), [
+        '保存先の空き容量が足りません',
+        'フォルダは転送できません',
+    ]);
 });
 
 test('機器探索と同期の結果を通知文にする (途中終了と失敗を完了と区別する)', () => {

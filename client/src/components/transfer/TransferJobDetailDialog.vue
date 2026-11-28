@@ -30,7 +30,7 @@
                     {{ job.error }}
                 </v-alert>
                 <v-alert v-if="job !== null && job.state === 'RECOVERY_REQUIRED'" type="warning" variant="tonal" density="compact" class="mb-3">
-                    最終化の結果を確認できませんでした。機器の録画が残っているかを確認し、確かめてから「手動で解決」を押してください。確認前に再転送すると二重に移動するおそれがあります。
+                    最終化の結果を確認できませんでした。機器の録画が残っているかを確認し、確かめてから「取り込む」か「失敗として閉じる」を選んでください。確認前に再転送すると二重に移動するおそれがあります。
                 </v-alert>
 
                 <div class="text-subtitle-2 mb-1">操作</div>
@@ -55,8 +55,16 @@
                         color="warning"
                         :disabled="resolveAvailability.available === false || acting"
                         :title="resolveAvailability.reason ?? ''"
-                        v-on:click="onResolve"
-                    >手動で解決</v-btn>
+                        v-on:click="onResolve('complete')"
+                    >取り込む (完了扱い)</v-btn>
+                    <v-btn
+                        variant="outlined"
+                        size="small"
+                        color="warning"
+                        :disabled="resolveAvailability.available === false || acting"
+                        :title="resolveAvailability.reason ?? ''"
+                        v-on:click="onResolve('fail')"
+                    >失敗として閉じる</v-btn>
                 </div>
                 <div v-if="job !== null" class="text-caption text-medium-emphasis mb-3">
                     <div v-if="cancelAvailability.reason !== null">取り消し: {{ cancelAvailability.reason }}</div>
@@ -83,7 +91,8 @@
 <script lang="ts">
 import container from '@/model/ModelContainer';
 import ITransferApiModel from '@/model/api/transfer/ITransferApiModel';
-import { TransferJob, TransferJobEvent, TransferJobStatus, TransferJobView } from '@/model/api/transfer/TransferTypes';
+import type * as apid from '../../../../api';
+import { TransferJobView } from '@/model/api/transfer/TransferTypes';
 import IDlnaBrowseState from '@/model/state/dlna/IDlnaBrowseState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import ITransferJobState from '@/model/state/transfer/ITransferJobState';
@@ -113,8 +122,8 @@ class TransferJobDetailDialog extends Vue {
     private transferApi: ITransferApiModel = container.get<ITransferApiModel>('ITransferApiModel');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
 
-    public detailJob: TransferJob | null = null;
-    public events: TransferJobEvent[] = [];
+    public detailJob: apid.TransferJob | null = null;
+    public events: apid.TransferEvent[] = [];
     public loading: boolean = false;
     public acting: boolean = false;
     public loadError: string | null = null;
@@ -135,7 +144,7 @@ class TransferJobDetailDialog extends Vue {
     /**
      * 表示するジョブ。一覧の進捗 (Socket.IO で更新される) を優先し、無ければ詳細の値
      */
-    get job(): TransferJobView | TransferJob | null {
+    get job(): TransferJobView | apid.TransferJob | null {
         if (this.jobId === null) {
             return null;
         }
@@ -147,6 +156,9 @@ class TransferJobDetailDialog extends Vue {
     get deviceName(): string {
         const job = this.job;
         if (job === null) {
+            return '—';
+        }
+        if (job.deviceId === null) {
             return '—';
         }
 
@@ -198,7 +210,7 @@ class TransferJobDetailDialog extends Vue {
         return formatDlnaTimestamp(at);
     }
 
-    public eventStateLabel(state: TransferJobStatus): string {
+    public eventStateLabel(state: apid.TransferState): string {
         return TRANSFER_STATUS_LABELS[state];
     }
 
@@ -250,25 +262,32 @@ class TransferJobDetailDialog extends Vue {
         await this.act(() => this.transferApi.retry(this.jobId as number), '再試行を開始しました');
     }
 
-    public async onResolve(): Promise<void> {
+    /**
+     * 要確認のジョブを手動で解決する。complete は保存済みファイルを取り込み、fail は失敗として閉じる
+     * @param action: 'complete' | 'fail'
+     */
+    public async onResolve(action: apid.TransferResolveOption['action']): Promise<void> {
         if (this.jobId === null || this.resolveAvailability.available === false) {
             return;
         }
         const confirmed = window.confirm(
-            '機器の録画が残っているかを確認しましたか？ 確認していない場合は押さないでください。このジョブを確定扱いにします。',
+            action === 'complete'
+                ? '機器の録画が残っているかを確認しましたか？ 保存済みのファイルを録画として取り込み、このジョブを完了扱いにします。'
+                : '機器の録画が残っているかを確認しましたか？ このジョブを失敗として閉じます (ファイルは取り込みません)。',
         );
         if (confirmed === false) {
             return;
         }
-        await this.act(() => this.transferApi.resolve(this.jobId as number), '要確認の状態を解決しました');
+        const successText = action === 'complete' ? '保存済みのファイルを取り込みました' : '要確認のジョブを失敗として閉じました';
+        await this.act(() => this.transferApi.resolve(this.jobId as number, action), successText);
     }
 
     /**
      * 操作を実行し、結果を通知して詳細を取り直す
-     * @param action: () => Promise<void>
+     * @param action: () => Promise<unknown>
      * @param successText: string
      */
-    private async act(action: () => Promise<void>, successText: string): Promise<void> {
+    private async act(action: () => Promise<unknown>, successText: string): Promise<void> {
         this.acting = true;
         try {
             await action();

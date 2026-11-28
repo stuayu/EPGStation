@@ -4,7 +4,6 @@ import ApiMutationNotifier from '../../util/ApiMutationNotifier';
 import Util from '../../util/Util';
 import IServerConfigModel from '../serverConfig/IServerConfigModel';
 import type * as apid from '../../../../api';
-import type { TransferProgressPayload } from '../api/transfer/TransferTypes';
 import ISocketIOModel, { ProgramStartingPayload, ProgramUpdatePayload, PowerSuspendingPayload } from './ISocketIOModel';
 
 type SocketCallback = (...args: any[]) => void;
@@ -361,17 +360,17 @@ class SocketIOModel implements ISocketIOModel {
 
     /**
      * 転送ジョブの進捗通知へのコールバック追加
-     * @param callback: (payload: TransferProgressPayload) => void
+     * @param callback: (payload: apid.TransferProgressEvent) => void
      */
-    public onTransferProgress(callback: (payload: TransferProgressPayload) => void): void {
+    public onTransferProgress(callback: (payload: apid.TransferProgressEvent) => void): void {
         this.addListener(SocketIOModel.TRANSFER_PROGRESS_EVENT, callback);
     }
 
     /**
      * 転送ジョブの進捗通知へのコールバック削除
-     * @param callback: (payload: TransferProgressPayload) => void
+     * @param callback: (payload: apid.TransferProgressEvent) => void
      */
-    public offTransferProgress(callback: (payload: TransferProgressPayload) => void): void {
+    public offTransferProgress(callback: (payload: apid.TransferProgressEvent) => void): void {
         this.removeListener(SocketIOModel.TRANSFER_PROGRESS_EVENT, callback);
     }
 }

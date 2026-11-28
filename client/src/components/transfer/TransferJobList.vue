@@ -61,7 +61,10 @@ class TransferJobList extends Vue {
     @Prop({ required: true })
     public devices!: apid.DlnaDevice[];
 
-    public deviceNameOf(deviceId: number): string {
+    public deviceNameOf(deviceId: number | null): string {
+        if (deviceId === null) {
+            return '—';
+        }
         const device = this.devices.find(candidate => candidate.id === deviceId);
 
         return device?.friendlyName ?? `機器 #${deviceId}`;

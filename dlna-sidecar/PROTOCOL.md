@@ -111,3 +111,7 @@ sidecar が返すコード (`error.code`)。`data` は値が文字列・数値�
 - `startMove` は FINALIZE を送信する前に取り消せる。送信後は `cancel` を拒否する (`finalizeSent` で判断できる)。
 - 認証情報 (`PYDTCPIP_CERTIFICATE` / `PYDTCPIP_PRIVATE_KEY`) は環境変数からだけ読み、例外・ログ・通知に値を出さない (ログ出力の段階でも値を伏せる)。
 - 受信 (`startReceive`) は明示的な開始でのみ動かし、指定された私的 IPv4 アドレスだけに bind する。`stopReceive` と sidecar 終了で閉じる。待受の開始・終了・接続元は標準エラーへ出る。
+
+### DlnaItem の番組情報 (追加)
+
+`channelName` / `channelNumber` / `description` / `longDescription` / `scheduledStartTime` / `scheduledEndTime` (いずれも string | null、機器の書式のまま) と `genres` (string[])。pydtcpip の `Recording` の同名項目をそのまま渡す。

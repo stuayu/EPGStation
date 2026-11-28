@@ -64,6 +64,12 @@ test('転送のルートは管理者限定で、状態の絞り込みは未知�
     assert.equal(parseStateQuery(undefined), undefined);
 });
 
+test('状態の絞り込みは単一値と繰り返し (state=A&state=B) を同じ配列にする', () => {
+    assert.deepEqual(parseStateQuery('QUEUED'), ['QUEUED'], '単一値 (state=QUEUED)');
+    assert.deepEqual(parseStateQuery(['QUEUED', 'FAILED']), ['QUEUED', 'FAILED'], '繰り返し (state=QUEUED&state=FAILED)');
+    assert.equal(parseStateQuery('QUEUED,FAILED'), undefined, 'カンマ区切りは解釈しない (未知の値として無視され全件になる)');
+});
+
 test('転送の失敗は既知のコードだけ、対応するステータスで返し、未知の内部エラーは詳細を出さない', () => {
     const captured = [];
     const res = {};

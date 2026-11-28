@@ -115,6 +115,18 @@ export interface DlnaItem {
     remainingCopies: DlnaProtectionValue;
     isMoveSupported: boolean;
     isTransactionMoveSupported: boolean;
+    /** 放送局名 (DIDL-Lite の upnp:channelName)。機器が返さなければ null */
+    channelName?: string | null;
+    /** チャンネル番号 (upnp:channelNr)。機器の書式のまま */
+    channelNumber?: string | null;
+    /** 番組概要 (dc:description) */
+    description?: string | null;
+    /** 番組詳細 (upnp:longDescription) */
+    longDescription?: string | null;
+    /** 放送予定の開始・終了 (upnp:scheduledStartTime / EndTime)。機器の書式のまま */
+    scheduledStartTime?: string | null;
+    scheduledEndTime?: string | null;
+    genres?: string[];
 }
 
 /** ContentDirectory の 1 件 (フォルダまたは録画) */

@@ -1,3 +1,5 @@
+import type { DlnaCapability } from '../capability/DlnaCapability';
+
 /** sidecar の状態 (API・画面の表示に使う) */
 export type DlnaSidecarState = 'disabled' | 'stopped' | 'starting' | 'running' | 'error';
 
@@ -22,6 +24,11 @@ export interface DlnaStatus {
     lastError: DlnaLastError | null;
     /** DTCP-IP の認証情報が設定されているか (中身は返さない) */
     dtcpCredentialsConfigured: boolean;
+    /**
+     * 保護コンテンツの受信・送信が使えるか (サーバ側の resolveDlnaCapability の結果)。
+     * 画面は再現せずこの値を優先する
+     */
+    capability: DlnaCapability;
 }
 
 /** 機器探索の結果 (POST /api/dlna/discover の応答) */
