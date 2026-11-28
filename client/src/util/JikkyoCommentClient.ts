@@ -22,7 +22,7 @@ export interface JikkyoCommentClientOption {
     serverUrl: string; // NX-Jikkyo サーバーの URL (例: https://nx-jikkyo.tsukumijima.net)
     jikkyoChannelId: string; // 実況チャンネル ID (例: jk9)
     onComment: (comment: JikkyoComment) => void; // コメント受信時に呼ばれる
-    onError?: (message: string) => void; // 復帰不能なエラー発生時に呼ばれる
+    onError?: (message: string) => void; // 再接続が繰り返し失敗したときに呼ばれる
 }
 
 export default class JikkyoCommentClient {
@@ -44,7 +44,8 @@ export default class JikkyoCommentClient {
     private state: JikkyoConnectionState = 'idle';
     private syncTimerId: ReturnType<typeof setTimeout> | null = null;
     private watchTimerId: ReturnType<typeof setTimeout> | null = null;
-    private commentTimerId: ReturnType<typeof setTimeout> | null = null;
+    private roomTimerId: ReturnType<typeof setTimeout> | null = null;
+    private retryErrorNotified = false;
     private seenComments = new Set<string>();
     private threadId: string = '';
     private readonly onOnline = (): void => {
@@ -55,7 +56,9 @@ export default class JikkyoCommentClient {
         this.connectWatchSession();
     };
     private static readonly SYNC_TIMEOUT_MS = 10_000;
-    private static readonly INACTIVITY_TIMEOUT_MS = 120_000;
+    private static readonly WATCH_INACTIVITY_TIMEOUT_MS = 90_000;
+    private static readonly ROOM_TIMEOUT_MS = 10_000;
+    private static readonly RETRY_ERROR_THRESHOLD = 5;
     private static readonly SEEN_LIMIT = 1000;
 
     // コメントコマンド (mail) の色指定 -> カラーコード変換テーブル
@@ -145,6 +148,7 @@ export default class JikkyoCommentClient {
         ws.onopen = () => {
             this.transition('watch-open');
             this.resetWatchTimer();
+            this.roomTimerId = setTimeout(() => this.scheduleReconnect(), JikkyoCommentClient.ROOM_TIMEOUT_MS);
 
             // 視聴開始要求
             ws.send(
@@ -229,13 +233,16 @@ export default class JikkyoCommentClient {
                     typeof message.data?.yourPostKey === 'string' && message.data.yourPostKey.length > 0
                         ? message.data.yourPostKey
                         : createJikkyoThreadKey(message.data?.hashedUserId);
-                if (typeof uri === 'string' && typeof threadId !== 'undefined') {
+                if (typeof uri === 'string' && uri.length > 0 && (typeof threadId === 'string' || typeof threadId === 'number') && String(threadId).length > 0) {
                     if (this.state === 'fetching-room') {
+                        if (this.roomTimerId !== null) clearTimeout(this.roomTimerId);
+                        this.roomTimerId = null;
                         this.transition('room');
                         this.connectCommentSession(uri, String(threadId));
                     }
                 } else {
                     console.warn('JikkyoCommentClient: comment room information is missing', message.data);
+                    if (this.state === 'fetching-room') this.scheduleReconnect();
                 }
                 break;
             }
@@ -281,6 +288,7 @@ export default class JikkyoCommentClient {
 
         this.isInitialCommentsReceived = false;
 
+        if (this.threadId !== threadId) this.seenComments.clear();
         this.threadId = threadId;
         let ws: WebSocket;
         try {
@@ -290,11 +298,9 @@ export default class JikkyoCommentClient {
             return;
         }
         this.commentSession = ws;
-        this.resetCommentTimer();
 
         ws.onopen = () => {
             this.transition('comment-open');
-            this.resetCommentTimer();
             this.syncTimerId = setTimeout(() => this.finishSync(), JikkyoCommentClient.SYNC_TIMEOUT_MS);
             // スレッドへの接続要求
             // res_from: -10 で直近 10 件の過去コメントを受信する (過去コメントは描画しない)
@@ -320,7 +326,6 @@ export default class JikkyoCommentClient {
             );
         };
         ws.onmessage = event => {
-            this.resetCommentTimer();
             this.onCommentSessionMessage(event);
         };
         ws.onclose = () => {
@@ -476,16 +481,12 @@ export default class JikkyoCommentClient {
         this.isInitialCommentsReceived = true;
         this.transition('synced');
         this.reconnectCount = 0;
+        this.retryErrorNotified = false;
     }
 
     private resetWatchTimer(): void {
         if (this.watchTimerId !== null) clearTimeout(this.watchTimerId);
-        this.watchTimerId = setTimeout(() => this.scheduleReconnect(), JikkyoCommentClient.INACTIVITY_TIMEOUT_MS);
-    }
-
-    private resetCommentTimer(): void {
-        if (this.commentTimerId !== null) clearTimeout(this.commentTimerId);
-        this.commentTimerId = setTimeout(() => this.scheduleReconnect(), JikkyoCommentClient.INACTIVITY_TIMEOUT_MS);
+        this.watchTimerId = setTimeout(() => this.scheduleReconnect(), JikkyoCommentClient.WATCH_INACTIVITY_TIMEOUT_MS);
     }
 
     /** 再接続を予約する。 */
@@ -494,6 +495,10 @@ export default class JikkyoCommentClient {
         this.cleanup();
         this.transition('failure');
         this.reconnectCount++;
+        if (this.reconnectCount >= JikkyoCommentClient.RETRY_ERROR_THRESHOLD && !this.retryErrorNotified) {
+            this.retryErrorNotified = true;
+            this.option.onError?.('実況サーバーへの再接続を試行中です');
+        }
         this.reconnectTimerId = setTimeout(
             () => {
                 this.reconnectTimerId = null;
@@ -511,8 +516,10 @@ export default class JikkyoCommentClient {
         for (const cancel of [...this.postWaiters]) cancel();
         if (this.syncTimerId !== null) clearTimeout(this.syncTimerId);
         if (this.watchTimerId !== null) clearTimeout(this.watchTimerId);
-        if (this.commentTimerId !== null) clearTimeout(this.commentTimerId);
-        this.syncTimerId = this.watchTimerId = this.commentTimerId = null;
+        if (this.roomTimerId !== null) clearTimeout(this.roomTimerId);
+        this.syncTimerId = this.watchTimerId = this.roomTimerId = null;
+        this.vposBaseTime = null;
+        this.yourPostKey = null;
         if (this.keepSeatIntervalId !== null) {
             clearInterval(this.keepSeatIntervalId);
             this.keepSeatIntervalId = null;

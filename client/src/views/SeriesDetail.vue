@@ -295,7 +295,7 @@
                 </div>
             </template>
 
-            <v-list v-else lines="three">
+            <v-list v-else-if="isSplitMode === true" lines="three">
                 <v-list-item v-for="item in displayedRecorded" :key="item.recordedId" :to="isSplitMode === true ? undefined : `/recorded/detail/${item.recordedId}`">
                     <template #prepend>
                         <v-checkbox v-if="isSplitMode === true" v-model="selectedRecordedIds" :value="item.recordedId" hide-details density="compact"></v-checkbox>
@@ -318,21 +318,14 @@
                         <v-chip v-if="item.airType === 'rerun'" color="orange" size="small">再放送</v-chip>
                         <v-chip v-else-if="item.airType === 'delayed'" color="purple" size="small">遅れ放送</v-chip>
                         <v-chip v-else-if="isDuplicate(item.recordedId)" color="blue" size="small">複数録画</v-chip>
-                        <!-- 話数が未確定の録画はエピソード行が無いのでコメントを付けられない -->
-                        <v-btn
-                            v-if="isSplitMode === false && item.episodeId !== null"
-                            icon
-                            variant="text"
-                            size="small"
-                            title="話数共通コメントを編集 (同じ話数の全録画に出ます)"
-                            @click.prevent.stop="openEpisodeCommentDialog(item)"
-                        >
-                            <v-icon size="small">mdi-comment-edit-outline</v-icon>
-                        </v-btn>
                     </template>
                 </v-list-item>
             </v-list>
-            <v-alert v-if="detail.recorded.length === 0" type="info">この放送局の録画はありません</v-alert>
+            <template v-else>
+                <v-progress-linear v-if="episodesLoading" indeterminate></v-progress-linear>
+                <v-alert v-else-if="episodesError" type="error">話数一覧を取得できませんでした。<v-btn variant="text" @click="loadEpisodes">再試行</v-btn></v-alert>
+                <SeriesEpisodeList v-else :episodes="displayedEpisodes" :expanded="expandedEpisodes" @toggle="toggleEpisode" @expand-all="expandAllEpisodes" @collapse-all="expandedEpisodes = []" @edit-comment="editEpisodeComment"></SeriesEpisodeList>
+            </template>
 
             <v-card v-if="isSplitMode === true" class="mt-3" variant="outlined">
                 <v-card-text>
@@ -434,6 +427,7 @@
 </template>
 <script lang="ts">
 import SeriesExternalLinks from '@/components/series/SeriesExternalLinks.vue';
+import SeriesEpisodeList from '@/components/series/SeriesEpisodeList.vue';
 import SeriesTitleDisplayMenu from '@/components/series/SeriesTitleDisplayMenu.vue';
 import SyobocalComment from '@/components/series/SyobocalComment.vue';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
@@ -445,6 +439,7 @@ import ISeriesApiModel, {
     SeriesBackfillResult,
 } from '@/model/api/series/ISeriesApiModel';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
+import IScrollPositionState from '@/model/state/IScrollPositionState';
 import SeriesDisplay from '@/util/SeriesDisplay';
 import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISettingStorageModel';
 import * as apid from '../../../api';
@@ -458,11 +453,12 @@ interface BulkEdit {
     airType: apid.SeriesAirType;
 }
 
-@Component({ components: { TitleBar, SeriesTitleDisplayMenu, SeriesExternalLinks, SyobocalComment } })
+@Component({ components: { TitleBar, SeriesTitleDisplayMenu, SeriesExternalLinks, SyobocalComment, SeriesEpisodeList } })
 class SeriesDetailView extends Vue {
     // 録画の再問い合わせ後に進捗を見に行く間隔と回数 (最大 2 分待って終わらなければ画面更新だけ行う)
     private static readonly BACKFILL_POLL_INTERVAL_MS = 2000;
     private static readonly BACKFILL_POLL_MAX = 60;
+    private scrollState: IScrollPositionState = container.get<IScrollPositionState>('IScrollPositionState');
 
     // スマホ・タブレットでは一括編集テーブルの列幅を縮め、放送局・放送日時列をタイトル下にまとめる
     get isMobile(): boolean {
@@ -470,6 +466,10 @@ class SeriesDetailView extends Vue {
     }
 
     detail: Detail | null = null;
+    episodes: apid.SeriesEpisodeGroup[] = [];
+    expandedEpisodes: string[] = [];
+    episodesLoading = false;
+    episodesError = false;
     channelId: number | null = null;
     annictSyncing = false;
     metadataSyncing = false;
@@ -614,9 +614,72 @@ class SeriesDetailView extends Vue {
         this.settingStorageModel.save();
     }
 
-    mounted() {
-        void this.load();
+    async mounted(): Promise<void> {
+        let scrollY: number | null = null;
+        try {
+            const saved = JSON.parse(sessionStorage.getItem(`series-detail-${this.id}`) || 'null');
+            if (Array.isArray(saved?.expanded)) this.expandedEpisodes = saved.expanded.filter((value: unknown) => typeof value === 'string');
+            if (typeof saved?.scrollY === 'number') scrollY = saved.scrollY;
+        } catch (err) { console.error(err); }
         void this.loadFutureProposals();
+        try {
+            await this.load();
+            await this.$nextTick();
+        } catch (err) {
+            console.error(err);
+        } finally {
+            await this.scrollState.emitDoneGetData();
+            if (scrollY !== null) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, scrollY!)));
+        }
+    }
+    beforeUnmount(): void {
+        try { sessionStorage.setItem(`series-detail-${this.id}`, JSON.stringify({ expanded: this.expandedEpisodes, scrollY: window.scrollY })); }
+        catch (err) { console.error(err); }
+    }
+    get displayedEpisodes(): apid.SeriesEpisodeGroup[] {
+        const channelRecordedIds = new Set(this.detail?.recorded.filter(row => row.channelId === this.channelId).map(row => row.recordedId));
+        const episodes = this.episodes.map(episode => ({
+            ...episode,
+            broadcasts: episode.broadcasts.map(broadcast => ({
+                ...broadcast,
+                recordings: this.channelId !== null && broadcast.broadcastId === null
+                    ? broadcast.recordings.filter(recording => channelRecordedIds.has(recording.recordedId)) : broadcast.recordings,
+            })).filter(broadcast => this.channelId === null || broadcast.channelId === this.channelId ||
+                (broadcast.broadcastId === null && broadcast.recordings.length > 0)),
+        })).filter(episode => episode.broadcasts.length > 0);
+        if (this.recordedSortOrder === 'episodeDesc') {
+            const known = episodes.filter(episode => episode.number !== null).reverse();
+            return [...known, ...episodes.filter(episode => episode.number === null)];
+        }
+        return episodes;
+    }
+    toggleEpisode(key: string): void {
+        this.expandedEpisodes = this.expandedEpisodes.includes(key) ? this.expandedEpisodes.filter(value => value !== key) : [...this.expandedEpisodes, key];
+    }
+    expandAllEpisodes(): void {
+        this.expandedEpisodes = this.displayedEpisodes.map(episode => episode.episodeId === null ? 'unknown' : String(episode.episodeId));
+    }
+    editEpisodeComment(id: number): void {
+        const item = this.detail?.recorded.find(row => row.episodeId === id);
+        if (item) this.openEpisodeCommentDialog(item);
+    }
+    async loadEpisodes(): Promise<void> {
+        this.episodesLoading = true;
+        this.episodesError = false;
+        try {
+            const episodes: apid.SeriesEpisodeGroup[] = [];
+            let total = 0;
+            do {
+                const result = await this.api.getEpisodes(this.id, episodes.length, 100);
+                episodes.push(...result.episodes);
+                total = result.total;
+                if (result.episodes.length === 0) break;
+            } while (episodes.length < total);
+            this.episodes = episodes;
+        } catch (err) {
+            console.error(err);
+            this.episodesError = true;
+        } finally { this.episodesLoading = false; }
     }
     async syncAnnict(): Promise<void> {
         this.annictSyncing = true;
@@ -704,6 +767,7 @@ class SeriesDetailView extends Vue {
 
     async load() {
         this.detail = await this.api.get(this.id, this.channelId ?? undefined);
+        await this.loadEpisodes();
     }
     /**
      * 作品コメントの編集ダイアログを開く

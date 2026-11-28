@@ -31,6 +31,7 @@ export default interface ISeriesBroadcastDB {
      * @return Promise<SeriesBroadcast | null>
      */
     findById(id: number): Promise<SeriesBroadcast | null>;
+    findByIds(ids: number[]): Promise<SeriesBroadcast[]>;
 
     /**
      * 放送局 + 放送開始時刻で放送回を保存する (無ければ作成、あれば内容を更新する)。

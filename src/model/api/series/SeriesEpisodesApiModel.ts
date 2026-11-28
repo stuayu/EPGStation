@@ -1,0 +1,106 @@
+import { inject, injectable } from 'inversify';
+import { constants, promises as fs } from 'fs';
+import * as apid from '../../../../api';
+import { selectSeriesRecordings } from '../../../util/SeriesRecordingSelector';
+import { isFeatureEnabled } from '../../FeatureFlags';
+import IConfiguration from '../../IConfiguration';
+import ISeriesDB from '../../db/ISeriesDB';
+import ISeriesBroadcastDB from '../../db/ISeriesBroadcastDB';
+import { resolveBroadcastComment } from '../../series/SeriesBroadcastComment';
+import ISeriesEpisodesApiModel from './ISeriesEpisodesApiModel';
+import IVideoUtil from '../video/IVideoUtil';
+import VideoFile from '../../../db/entities/VideoFile';
+
+@injectable()
+export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
+    constructor(
+        @inject('IConfiguration') private config: IConfiguration,
+        @inject('ISeriesDB') private db: ISeriesDB,
+        @inject('ISeriesBroadcastDB') private broadcasts: ISeriesBroadcastDB,
+        @inject('IVideoUtil') private videoUtil: IVideoUtil,
+    ) {}
+
+    /** 話数単位で録画候補を取得する */
+    public async list(seriesId: number, offset: number, limit: number): Promise<apid.SeriesEpisodesResult | null> {
+        if (!isFeatureEnabled(this.config.getConfig(), 'seriesLibrary')) throw new Error('SeriesLibraryFeatureIsDisabled');
+        if (!(await this.db.getSeries(seriesId))) return null;
+        offset = Math.max(0, Math.floor(offset));
+        limit = Math.min(100, Math.max(1, Math.floor(limit)));
+        const rows = await this.db.listRecorded(seriesId);
+        const groups = new Map<number | null, typeof rows>();
+        for (const row of rows) {
+            const key = row.episodeNumber == null ? null : Number(row.episodeId);
+            const list = groups.get(key) ?? [];
+            list.push(row);
+            groups.set(key, list);
+        }
+        const sorted = [...groups.entries()].sort(([a], [b]) => a === null ? 1 : b === null ? -1 : 0);
+        const page = sorted.slice(offset, offset + limit);
+        const pageRows = page.flatMap(([, values]) => values);
+        const [details, broadcastItems] = await Promise.all([
+            this.db.findEpisodeRecordingDetails(pageRows.map(row => row.recordedId)),
+            this.broadcasts.findByIds([...new Set(pageRows.flatMap(row => row.broadcastId == null ? [] : [row.broadcastId]))]),
+        ]);
+        // 保存先が切断・削除されているファイルを除き、同時アクセス数も制限する。
+        const files = details.recorded.flatMap(recorded => recorded.videoFiles ?? []);
+        const available = new Set<number>();
+        for (let i = 0; i < files.length; i += 16) {
+            await Promise.all(files.slice(i, i + 16).map(async file => {
+                if (await this.isAvailable(file)) available.add(file.id);
+            }));
+        }
+        for (const recorded of details.recorded) {
+            recorded.videoFiles = (recorded.videoFiles ?? []).filter(file => available.has(file.id));
+        }
+        const recordings = new Map(details.recorded.map(item => [Number(item.id), item]));
+        const byBroadcast = new Map(broadcastItems.map(item => [Number(item.id), item]));
+        const episodes: apid.SeriesEpisodeGroup[] = page.map(([key, items]) => {
+            const candidates = selectSeriesRecordings(items.flatMap(row => {
+                const rec = recordings.get(Number(row.recordedId));
+                return rec ? [{ recordedId: rec.id, source: 'local' as const, playable: (rec.videoFiles?.length ?? 0) > 0,
+                    online: true, dropLog: rec.dropLogFile ?? null, videoFiles: rec.videoFiles ?? [] }] : [];
+            }));
+            const ranked = new Map(candidates.map((candidate, index) => [candidate.recordedId, { candidate, index }]));
+            const broadcastGroups = new Map<number | null, apid.SeriesEpisodeBroadcast>();
+            for (const row of items) {
+                const selected = ranked.get(Number(row.recordedId));
+                const rec = recordings.get(Number(row.recordedId));
+                if (!selected || !rec) continue;
+                const broadcast = row.broadcastId == null ? undefined : byBroadcast.get(Number(row.broadcastId));
+                const id = broadcast?.id ?? null;
+                let group = broadcastGroups.get(id);
+                if (!group) {
+                    group = { broadcastId: id, channelId: broadcast ? Number(broadcast.channelId) : null,
+                        channelName: broadcast ? row.channelName : null, startAt: broadcast ? Number(broadcast.startAt) : null,
+                        airType: broadcast?.airType ?? 'unknown', broadcastComment: broadcast ? resolveBroadcastComment(broadcast) : null, recordings: [] };
+                    broadcastGroups.set(id, group);
+                }
+                group.recordings.push({ recordedId: rec.id, videoFiles: (rec.videoFiles ?? []).map(f => ({
+                    id: f.id, type: f.type, name: f.name, size: Number(f.size), width: f.width, height: f.height, bitRate: f.bitRate,
+                })),
+                    qualityLevel: selected.candidate.qualityLevel, source: 'local', reasons: selected.candidate.reasons });
+            }
+            for (const group of broadcastGroups.values()) group.recordings.sort((a, b) => ranked.get(a.recordedId)!.index - ranked.get(b.recordedId)!.index);
+            const ids = new Set(items.map(row => Number(row.recordedId)));
+            const histories = details.histories.filter(h => ids.has(Number(h.recordedId))).sort((a, b) => Number(b.updatedAt) - Number(a.updatedAt));
+            const first = items[0];
+            const best = candidates[0] && recordings.get(candidates[0].recordedId);
+            return { episodeId: key, number: key === null ? null : Number(first.episodeNumber), title: key === null ? null : first.episodeTitle,
+                comment: key === null ? null : first.episodeComment, thumbnail: best?.thumbnails?.[0] ? `./api/thumbnails/${best.thumbnails[0].id}` : null,
+                watchStatus: histories[0]?.status ?? null, broadcasts: [...broadcastGroups.values()] };
+        });
+        return { total: sorted.length, offset, limit, episodes };
+    }
+    private async isAvailable(file: VideoFile): Promise<boolean> {
+        try {
+            const filePath = this.videoUtil.getFullFilePathFromVideoFile(file);
+            if (filePath === null) return false;
+            const stat = await fs.stat(filePath);
+            if (!stat.isFile()) return false;
+            await fs.access(filePath, constants.R_OK);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+}

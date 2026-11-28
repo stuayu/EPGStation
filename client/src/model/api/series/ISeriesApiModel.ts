@@ -117,6 +117,7 @@ export default interface ISeriesApiModel {
     updateEpisodeComment(episodeId: number, comment: string | null): Promise<void>;
     getMissingEpisodeProposals(seriesId: number): Promise<MissingEpisodeProposal[]>;
     get(id: number, channelId?: number): Promise<SeriesDetail>;
+    getEpisodes(seriesId: number, offset?: number, limit?: number): Promise<apid.SeriesEpisodesResult>;
     getMapping(recordedId: number): Promise<SeriesMapping | null>;
     updateMapping(recordedId: number, value: UpdateSeriesMapping): Promise<SeriesMapping>;
     removeMapping(recordedId: number): Promise<void>;

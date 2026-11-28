@@ -9,13 +9,35 @@ import type { PlaybackFreezeKind } from '../../../src/util/PlaybackStallDetector
 export const PLAYBACK_FREEZE_MAX_RECOVERIES = 3;
 
 /**
- * 直前の復旧からこの時間以内に再び固まったものを同じ一件 (エピソード) とみなす。
- * 十分な時間正常に再生できたら、次の固まりは新しい一件として数え直す。
+ * 連続して正常再生したことを確認する時間。
  */
 export const PLAYBACK_FREEZE_EPISODE_MS = 60_000;
 
 /** buffered-freeze で最初に行う微小シークの量 (秒)。 */
 export const PLAYBACK_FREEZE_NUDGE_SEC = 0.1;
+
+export interface PlaybackFreezeHealthyPlaybackState {
+    since: number;
+    lastAt: number;
+    lastCurrentTime: number;
+}
+
+/** 正常な poll が連続した場合だけ復旧履歴のリセットを許可する。 */
+export const updatePlaybackFreezeHealthyPlayback = (
+    state: PlaybackFreezeHealthyPlaybackState | null,
+    observation: { at: number; currentTime: number; kind: PlaybackFreezeKind; paused: boolean; seeking: boolean; hidden: boolean; readyState: number },
+): { state: PlaybackFreezeHealthyPlaybackState | null; reset: boolean } => {
+    const { at, currentTime, kind, paused, seeking, hidden, readyState } = observation;
+    if (!Number.isFinite(at) || !Number.isFinite(currentTime) || kind !== 'none' || paused || seeking || hidden || readyState < 2) {
+        return { state: null, reset: false };
+    }
+    if (state === null) return { state: { since: at, lastAt: at, lastCurrentTime: currentTime }, reset: false };
+    if (at <= state.lastAt || at - state.lastAt > 2500 || currentTime - state.lastCurrentTime <= 0.05) {
+        return { state: null, reset: false };
+    }
+    const next = { since: state.since, lastAt: at, lastCurrentTime: currentTime };
+    return { state: next, reset: at - state.since >= PLAYBACK_FREEZE_EPISODE_MS };
+};
 
 export type PlaybackFreezeRecoveryAction = 'nudge' | 'reload' | 'give-up';
 
@@ -67,8 +89,7 @@ export const decidePlaybackFreezeRecovery = (
     state: PlaybackFreezeRecoveryState,
     now: number,
 ): PlaybackFreezeRecoveryDecision => {
-    const ongoing = state.lastRecoveryAt !== null && now - state.lastRecoveryAt < PLAYBACK_FREEZE_EPISODE_MS;
-    const base = ongoing ? state : createPlaybackFreezeRecoveryState();
+    const base = state;
 
     if (base.recoveries >= PLAYBACK_FREEZE_MAX_RECOVERIES) {
         return { action: 'give-up', state: base };

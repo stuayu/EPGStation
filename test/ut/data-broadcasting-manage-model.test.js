@@ -71,6 +71,18 @@ function makeMirakurunClientModel(streamFactory) {
     };
 }
 
+function makeRouter(streamFactory) {
+    return {
+        selectForStream: (channelId, purpose) => {
+            assert.equal(purpose, 'data-broadcasting');
+            return [{ getServiceStream: async req => {
+                assert.deepEqual(req, { channelId, priority: 0, decode: true, purpose });
+                return streamFactory();
+            } }];
+        },
+    };
+}
+
 function makeVideoUtil(pathResolver) {
     return {
         getFullFilePathFromId: async id => pathResolver(id),
@@ -116,6 +128,7 @@ function setupModel({ maxStreams, decodeTS, channel = { id: 1 }, filePath = '/tm
         makeChannelDB(channel),
         makeMirakurunClientModel(() => new PassThrough()),
         makeVideoUtil(() => filePath),
+        makeRouter(() => new PassThrough()),
     );
 
     return { model, capturedCallbacks };
@@ -212,6 +225,10 @@ test('closes the websocket when the source stream ends (e.g. recorded file EOF)'
             return readStream;
         }),
         makeVideoUtil(() => '/tmp/dummy.ts'),
+        makeRouter(() => {
+            readStream = new PassThrough();
+            return readStream;
+        }),
     );
 
     const ws = makeFakeWs();

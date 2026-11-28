@@ -15,6 +15,10 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- シリーズ詳細を話数・放送回・録画候補で表示 → 2026-11-28
+- Web 実況コメントの描画を有界スケジューラに集約 → 2026-11-28
+- マルチバックエンド抽象の差し込み口を追加 → 2026-11-28
+- KonomiTV 互換のキャプチャ EXIF を依存なしで生成・読み取り → 2026-11-28
 - 録画品質の評価と一覧の警告表示 → 2026-11-28
 - ライブのバッファプロファイルを追加 → 2026-11-28
 - ライブ TS の品質監視器を追加 → 2026-11-28
@@ -3222,13 +3226,13 @@ EPG の番組更新と EIT[p/f] 更新で保存済み番組情報を再取得し
 ## ライブ共有受信の枝ごとに有界キューを設ける (2026-11-28)
 
 同一局を共有するライブ配信では、遅い配信枝の backpressure が上流と他の視聴者へ波及しないようにした。
-枝ごとに最大 32 MiB のキューを設け、超過した枝だけを理由付きで切断して警告する。lease から送出バイト数、
+枝の上限は上流の移動平均バイトレートの 20 秒分と 32 MiB の大きい方 (最大 256 MiB) とする。全 source の枝の滞留合計が 1 GiB を超えた場合は、最も滞留の多い枝から別の理由を付けて切断する。lease から送出バイト数、
 キュー長とその最大値、切断理由を取得できる。最後の枝の解放時には従来どおり上流を閉じる。
 実装: `src/model/service/stream/manager/LiveStreamSourceManageModel.ts`、テスト: `test/ut/live-stream-source-manage.test.js`。
 
 ## 実況ライブコメントの接続復旧を状態管理 (2026-11-28)
 
-視聴 WebSocket 接続時ではなく、コメントの初期同期完了時に再試行回数をリセットする。指数バックオフとジッターで再試行を継続し、online イベントでも再接続する。接続・無通信の監視は 120 秒、初期同期の待機は 10 秒で、待機中のコメントは表示しない。スレッドとコメント番号または ID の組を最大 1000 件保持し、再送を除外する。`rf:0` を初期同期終了とみなす扱いは従来コードに基づく推定であり、実サーバー応答の検証は別途必要。実装: `client/src/util/JikkyoCommentClient.ts`, `client/src/util/JikkyoConnectionState.ts`。
+視聴 WebSocket 接続時ではなく、コメントの初期同期完了時に再試行回数をリセットする。指数バックオフとジッターで再試行を継続し、online イベントでも再接続する。無通信監視は視聴 WebSocket のみに適用し、コメントのない時間帯にコメント接続を切断しない。room 応答と初期同期の待機にはそれぞれ 10 秒の制限を設け、不正な room 応答も再試行する。連続失敗時は通知しながら再試行を続け、再接続時は投稿用情報を破棄する。スレッドとコメント番号または ID の組を最大 1000 件保持し、スレッド変更時には重複履歴を消す。`rf:0` を初期同期終了とみなす扱いは従来コードに基づく推定であり、実サーバー応答の検証は別途必要。実装: `client/src/util/JikkyoCommentClient.ts`, `client/src/util/JikkyoConnectionState.ts`。
 
 ## モバイル Gateway が録画直接再生を映像として分類するよう修正 (2026-11-28)
 
@@ -3240,10 +3244,14 @@ Android / iOS の通信分類で `/api/videos/{videoFileId}` 本体と `/origina
 
 **何をしたか**:
 - `classifyPlaybackFreeze()` を `src/util/PlaybackStallDetector.ts` に追加。`buffer-underrun` (従来判定) / `buffered-freeze` (前方バッファ 1.5 秒以上で 5 秒間 `currentTime` 無進行) / `video-frozen` (`currentTime` が半分以上進むのに表示フレーム数 `requestVideoFrameCallback` と復号フレーム数 `getVideoPlaybackQuality` が増えない、映像トラックあり) / `none` を返す。一時停止・シーク中・非表示・readyState 2 未満・音声のみは判定しない。
-- `client/src/util/PlaybackFreezeRecoveryUtil.ts` で復旧手順を決める。`buffered-freeze` は 1 回目だけ現在位置を 0.1 秒進める微小シーク、以降と `video-frozen` は同一画質の作り直し。60 秒以内の連続 3 回で打ち切り、自動復旧を止めて error snackbar を出す。
+- `client/src/util/PlaybackFreezeRecoveryUtil.ts` で復旧手順を決める。`buffered-freeze` は 1 回目だけ現在位置を 0.1 秒進める微小シーク、以降と `video-frozen` は同一画質の作り直し。正常再生が 60 秒連続する前に 3 回試しても復旧しなければ打ち切り、自動復旧を止めて error snackbar を出す。
 - `BaseVideo.reloadCurrentQuality()` を追加。現在の `qualityIndex` のまま画質切替の経路を通す。DPlayer の `switchQuality` は同じ index を無視するため、作り直し要求の間だけ `qualityIndex` を -1 にして通す。画質は変わらず、利用者の選択としても扱わない。
 - `VideoContainer.vue` は手動画質でも停滞監視を動かす。固まりの復旧は録画・ライブの配信だけが対象。画質の自動降格 (`buffer-underrun`) は従来どおり「おまかせ」時だけ。requestVideoFrameCallback の購読は監視停止・破棄・video 要素の付け替え時に必ず解除する。
 - 復旧は 10 秒のクールダウン、作り直した映像が canplay するまでの多重実行防止、画質を選び直したときのリセットを持つ。
+
+**独立レビューへの対応 (2026-11-28)**: 現在位置を含む連続バッファだけを前方量として扱い、範囲外は 0 秒とする。`timeupdate` は 250ms に間引き、waiting / poll を残して 30 秒の履歴を維持する。映像停止は停止前の 5 秒に同じフレーム計数器が平均 5 fps 超で増えた場合だけ判定する。復旧打ち切りは、可視・再生中に時刻が進み、分類 `none` の観測が 60 秒連続した場合に解除する。作り直し開始の拒否を検出し、30 秒待っても完了しない切替は世代を確認して DPlayer を再生成し、再試行・上限通知へ進む。
+
+**残る検証**: 切替タイムアウト時の DPlayer 再生成では、Recorded HLS の未完了の非同期ストリーム操作や録画位置、Live M2TS の画質引き継ぎを実ブラウザで確認できていない。単体テストとビルドは実機再生の成功を意味しない。
 
 **実装場所**: `src/util/PlaybackStallDetector.ts` (`classifyPlaybackFreeze`)、`client/src/util/PlaybackFreezeRecoveryUtil.ts`、`client/src/components/video/VideoContainer.vue` (`observePlaybackStall` / `recoverPlaybackFreeze`)、`client/src/components/video/BaseVideo.ts` (`reloadCurrentQuality`)。
 
@@ -3286,3 +3294,21 @@ Android / iOS の通信分類で `/api/videos/{videoFileId}` 本体と `/origina
 - ドロップログと録画結果から品質を評価し、録画一覧の異常に警告アイコンと判定根拠を表示する。ログがない場合の数値は不明として扱う。
 - スクランブルは 100 件以上、ドロップ・エラーは 10 件超を重大な異常として扱う。録画時間の差から欠落を推測しない。
 - 一覧 API は受信断の区間を返さず録画元も識別できないため、一覧で利用できるのは録画結果の状態とドロップログのみ。録画詳細のアイコン組み込みと実ブラウザでの動作は未検証。
+
+## KonomiTV 互換のキャプチャ EXIF を依存なしで生成・読み取り (2026-11-28)
+
+`src/util/CaptureExifUtil.ts` に KonomiTV のキャプチャメタデータと EPGStation 拡張の EXIF 読み書きを追加した。ブラウザー標準の `Uint8Array` / `DataView` のみを使い、JPEG APP1 / TIFF の生成と II・MM 両形式の安全な読み取りを行う。XPComment は UTF-16LE、UserComment は `UNICODE\0` + UTF-16LE の `EPGS1:` JSON とする。URL・内部 IPv4・既知形式のローカルパス・資格情報らしき値は KonomiTV メタデータ生成時と EPGStation 拡張の出力時に除去する。番組未取得時は仕様の「放送休止」sentinel を使う。既存 EXIF APP1 は置換する。検証: `test/ut/capture-exif-util.test.js`。
+
+## マルチバックエンド抽象の差し込み口を追加 (2026-11-28)
+
+既存の Mirakurun 互換接続を default Provider とし、ストリーム取得を Router / Provider 経由にした。優先度は要求ごとに渡し、共有クライアントの priority を変更しない。EPG・チャンネル・チューナー・状態の既存経路と channelId の意味は変更していない。旧ライブの直接組み立て経路では、既存の依存から局所的に Router と Provider を構成する。複数バックエンドの選択や実機での受信は未検証。
+
+## Web 実況コメントの描画を有界スケジューラに集約 (2026-11-28)
+
+Web のライブ実況と録画過去ログの描画待ちを `client/src/util/CommentScheduler.ts` に集約し、映像の再生状態を確認する 100 ms 周期のタイマーから DPlayer へ描画する。停止・待機・映像時刻の停滞中は描画を保留し、再開時の滞留分の一斉描画を抑える。既定 300 件の上限、表示予定から 4 秒を超えたコメントの破棄、ID による重複排除、描画結果の統計を設けた。シーク・手動遅延変更時は保留を破棄し、ライブの遅延補正と共通ミュート判定を維持する。ネイティブ側は変更していない。実ブラウザでの表示・同期は未検証。
+
+## シリーズ詳細を話数・放送回・録画候補で表示 (2026-11-28)
+
+シリーズ詳細に話数単位の一覧と、放送回ごとの録画候補を追加した。`GET /api/series/{seriesId}/episodes` は話数を分割せずページングし、放送回不明と話数不明も表示する。保存先に存在して読み取り可能な動画ファイルを候補とし、代表候補は品質・保存元・ファイル特性の順に選んで選択理由を返す。ファイル内容や端末のデコード可否は検査しない。品質判定はドロップログだけを使う暫定実装で、録画セッションの欠落は評価しない。共通の `RecordedQualityUtil` 統合時に置き換える。
+
+一覧では複数話の展開と一括展開・折りたたみができ、画面を離れる際の展開状態とスクロール位置を保持する。従来のシリーズ編集・分割などの入口も残す。

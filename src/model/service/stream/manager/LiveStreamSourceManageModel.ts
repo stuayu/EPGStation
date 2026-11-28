@@ -4,6 +4,7 @@ import * as apid from '../../../../../api';
 import ILogger from '../../../ILogger';
 import ILoggerModel from '../../../ILoggerModel';
 import IMirakurunClientModel from '../../../IMirakurunClientModel';
+import IBackendRouter from '../../../backend/IBackendRouter';
 import ILiveStreamSourceManageModel, {
     LiveStreamSourceBranchStats,
     LiveStreamSourceLease,
@@ -24,24 +25,38 @@ interface SharedSource {
     stream: internal.Readable;
     branches: Set<Branch>;
     closed: boolean;
+    samples: { time: number; bytes: number }[];
+    bufferLimit: number;
     onData: (chunk: Buffer) => void;
+}
+
+const MIB = 1024 * 1024;
+const RATE_WINDOW_MS = 5000;
+
+/** 直近 5 秒の受信量から 20 秒分の枝バッファ上限を求める。 */
+export function calculateLiveSourceBufferLimit(samples: ReadonlyArray<{ time: number; bytes: number }>, now: number): number {
+    const bytes = samples.reduce((sum, sample) => sum + (sample.time > now - RATE_WINDOW_MS && sample.time <= now ? sample.bytes : 0), 0);
+    return Math.min(256 * MIB, Math.max(32 * MIB, (bytes * 20 * 1000) / RATE_WINDOW_MS));
 }
 
 @injectable()
 export default class LiveStreamSourceManageModel implements ILiveStreamSourceManageModel {
-    private static readonly MAX_BRANCH_BUFFER_BYTES = 32 * 1024 * 1024;
+    private static readonly MAX_TOTAL_BUFFER_BYTES = 1024 * MIB;
+    private static readonly allBranches = new Map<Branch, { manager: LiveStreamSourceManageModel; source: SharedSource }>();
     private static readonly BUFFER_LIMIT_REASON = 'live source branch buffer limit exceeded';
+    private static readonly TOTAL_BUFFER_LIMIT_REASON = 'live source total buffer limit exceeded';
     private log: ILogger;
-    private mirakurunClientModel: IMirakurunClientModel;
+    private backendRouter: IBackendRouter;
     private sources = new Map<apid.ChannelId, SharedSource>();
     private openings = new Map<apid.ChannelId, Promise<SharedSource>>();
 
     constructor(
         @inject('ILoggerModel') logger: ILoggerModel,
-        @inject('IMirakurunClientModel') mirakurunClientModel: IMirakurunClientModel,
+        @inject('IMirakurunClientModel') _mirakurunClientModel: IMirakurunClientModel,
+        @inject('IBackendRouter') backendRouter: IBackendRouter,
     ) {
         this.log = logger.getLogger();
-        this.mirakurunClientModel = mirakurunClientModel;
+        this.backendRouter = backendRouter;
     }
 
     /**
@@ -82,6 +97,7 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
             stats: { sentBytes: 0, queuedBytes: 0, maxQueuedBytes: 0, disconnectReason: null },
         };
         source.branches.add(branch);
+        LiveStreamSourceManageModel.allBranches.set(branch, { manager: this, source });
         // エンコード経路など、利用側が error を購読しない場合にも未処理例外にしない。
         branch.stream.on('error', () => {});
         branch.stream.on('drain', () => this.flushBranch(branch));
@@ -112,21 +128,32 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
      * @return Promise<SharedSource>
      */
     private async open(channelId: apid.ChannelId, priority: number): Promise<SharedSource> {
-        const mirakurun = this.mirakurunClientModel.getClient();
-        mirakurun.priority = priority;
         this.log.stream.info(`get mirakurun service stream: ${channelId}`);
 
-        const stream = await mirakurun.getServiceStream(channelId, true, priority).catch(err => {
-            this.log.system.error(`get mirakurun service stream failed: ${channelId}`);
-            throw err;
-        });
+        const stream = await this.backendRouter
+            .selectForStream(channelId, 'live')[0]
+            .getServiceStream({ channelId, priority, decode: true, purpose: 'live' })
+            .catch(err => {
+                this.log.system.error(`get mirakurun service stream failed: ${channelId}`);
+                throw err;
+            });
         const source: SharedSource = {
             channelId,
             stream,
             branches: new Set(),
             closed: false,
+            samples: [],
+            bufferLimit: 32 * MIB,
             onData: (chunk: Buffer) => {
+                const now = Date.now();
+                const second = Math.floor(now / 1000) * 1000;
+                source.samples = source.samples.filter(sample => sample.time > now - RATE_WINDOW_MS);
+                const last = source.samples[source.samples.length - 1];
+                if (last != null && last.time === second) last.bytes += chunk.length;
+                else source.samples.push({ time: second, bytes: chunk.length });
+                source.bufferLimit = calculateLiveSourceBufferLimit(source.samples, now);
                 for (const branch of source.branches) this.writeBranch(source, branch, chunk);
+                this.enforceTotalLimit();
             },
         };
 
@@ -160,6 +187,7 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
         });
 
         this.sources.set(channelId, source);
+        // data の flow は次の tick から始まり、それまでに acquire の継続処理が最初の枝を同期的に追加する。
         stream.on('data', source.onData);
 
         return source;
@@ -172,6 +200,7 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
      */
     private release(source: SharedSource, branch: Branch): void {
         const removed = source.branches.delete(branch);
+        LiveStreamSourceManageModel.allBranches.delete(branch);
         branch.queue = [];
         branch.head = 0;
         branch.queuedBytes = 0;
@@ -209,7 +238,7 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
     private writeBranch(source: SharedSource, branch: Branch, chunk: Buffer): void {
         if (branch.stream.destroyed === true) return;
         if (branch.blocked === true) {
-            if (this.getQueuedBytes(branch) + chunk.length > LiveStreamSourceManageModel.MAX_BRANCH_BUFFER_BYTES) {
+            if (this.getQueuedBytes(branch) + chunk.length > source.bufferLimit) {
                 this.failBranch(source, branch);
                 return;
             }
@@ -220,17 +249,31 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
             branch.blocked = !branch.stream.write(chunk);
         }
         this.recordQueueSize(branch);
-        if (this.getQueuedBytes(branch) > LiveStreamSourceManageModel.MAX_BRANCH_BUFFER_BYTES) {
+        if (this.getQueuedBytes(branch) > source.bufferLimit) {
             this.failBranch(source, branch);
         }
     }
 
-    private failBranch(source: SharedSource, branch: Branch): void {
-        branch.stats.disconnectReason = LiveStreamSourceManageModel.BUFFER_LIMIT_REASON;
+    private enforceTotalLimit(): void {
+        let total = 0;
+        let largest: { branch: Branch; manager: LiveStreamSourceManageModel; source: SharedSource; bytes: number } | undefined;
+        for (const [branch, owner] of LiveStreamSourceManageModel.allBranches) {
+            const bytes = owner.manager.getQueuedBytes(branch);
+            total += bytes;
+            if (largest == null || bytes > largest.bytes) largest = { branch, ...owner, bytes };
+        }
+        if (total > LiveStreamSourceManageModel.MAX_TOTAL_BUFFER_BYTES && largest != null) {
+            largest.manager.failBranch(largest.source, largest.branch, LiveStreamSourceManageModel.TOTAL_BUFFER_LIMIT_REASON);
+            this.enforceTotalLimit();
+        }
+    }
+
+    private failBranch(source: SharedSource, branch: Branch, reason = LiveStreamSourceManageModel.BUFFER_LIMIT_REASON): void {
+        branch.stats.disconnectReason = reason;
         this.log.stream.warn(
-            `live source branch buffer limit exceeded: ${source.channelId} (queued: ${this.getQueuedBytes(branch)})`,
+            `${reason}: ${source.channelId} (queued: ${this.getQueuedBytes(branch)})`,
         );
-        branch.stream.destroy(new Error(LiveStreamSourceManageModel.BUFFER_LIMIT_REASON));
+        branch.stream.destroy(new Error(reason));
         this.release(source, branch);
     }
 

@@ -269,6 +269,16 @@ export default abstract class LiveStreamBaseModel
         // エンコードプロセスの生成が必要かチェック
         const poption = await this.createProcessOption(streamId);
         if (poption !== null) {
+            // 共有受信の枝が切断された (遅い枝の上限超過など) 場合、pipe は stdin を EOF にしないため
+            // エンコーダが入力待ちのまま残る。配信ごと止めて後始末を起動する。
+            // プロセス生成の await 中に切断されても取りこぼさないよう、生成より前に購読する
+            const sourceState = { failed: false }; // コールバック内の代入を TS の制御フロー解析に見せるためオブジェクトで持つ
+            this.stream.on('error', err => {
+                sourceState.failed = true;
+                this.log.stream.warn(`live source stream error: ${err.message}`);
+                this.emitExitStream();
+            });
+
             // エンコードプロセス生成
             this.log.stream.info(`create encode process: ${poption.cmd}`);
             this.streamProcess = await this.processManager.create(poption).catch(err => {
@@ -280,6 +290,12 @@ export default abstract class LiveStreamBaseModel
                 this.log.stream.error(`create encode process failed: ${poption.cmd}`);
                 throw err;
             });
+
+            // 生成待ちの間に入力が切断されていた場合、停止処理は既に走っているため生成したプロセスを即座に止める
+            if (sourceState.failed === true) {
+                await ProcessUtil.kill(this.streamProcess);
+                throw new Error('LiveSourceStreamFailed');
+            }
 
             // process 終了にイベントを発行する
             this.streamProcess.on('exit', () => {
@@ -295,13 +311,6 @@ export default abstract class LiveStreamBaseModel
                     this.log.stream.debug(String(data));
                 });
             }
-
-            // 共有受信の枝が切断された (遅い枝の上限超過など) 場合、pipe は stdin を EOF にしないため
-            // エンコーダが入力待ちのまま残る。配信ごと止めて後始末を起動する
-            this.stream.on('error', err => {
-                this.log.stream.warn(`live source stream error: ${err.message}`);
-                this.emitExitStream();
-            });
 
             // パイプ処理
             if (this.streamProcess.stdin !== null) {
@@ -508,13 +517,27 @@ export default abstract class LiveStreamBaseModel
             return;
         }
 
-        // 共有 source manager が無い旧式の直接組み立てでは従来経路を維持する。
-        const mirakurun = this.mirakurunClientModel.getClient();
-        mirakurun.priority = config.streamingPriority;
+        // DI 管理外の旧式の直接組み立てにも同じ Provider / Router 経由を適用する。
+        const Provider = (
+            require('../../../backend/MirakurunBackendProvider') as typeof import('../../../backend/MirakurunBackendProvider')
+        ).default;
+        const Registry = (
+            require('../../../backend/BackendRegistry') as typeof import('../../../backend/BackendRegistry')
+        ).default;
+        const Router = (require('../../../backend/BackendRouter') as typeof import('../../../backend/BackendRouter'))
+            .default;
+        const provider = new Provider(this.mirakurunClientModel, { getConfig: () => config } as IConfiguration);
+        const router = new Router(new Registry([provider]));
 
         this.log.stream.info(`get mirakurun service stream: ${this.processOption.channelId}`);
-        this.stream = await mirakurun
-            .getServiceStream(this.processOption.channelId, true, config.streamingPriority)
+        this.stream = await router
+            .selectForStream(this.processOption.channelId, 'live')[0]
+            .getServiceStream({
+                channelId: this.processOption.channelId,
+                priority: config.streamingPriority,
+                decode: true,
+                purpose: 'live',
+            })
             .catch(err => {
                 this.stream = null;
                 if (this.processOption !== null) {

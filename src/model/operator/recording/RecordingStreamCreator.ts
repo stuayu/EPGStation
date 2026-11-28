@@ -1,6 +1,5 @@
 import * as http from 'http';
 import { inject, injectable } from 'inversify';
-import Mirakurun from 'mirakurun';
 import { finished } from 'stream';
 import * as apid from '../../../../api';
 import * as mapid from '../../../../node_modules/mirakurun/api';
@@ -15,6 +14,8 @@ import { resolveRecordingTimingConfig } from './RecordingTimingConfig';
 import { toMirakurunPriority } from '../reservation/ReservationPriorityUtil';
 import RecordingSourceLeaseManager from './RecordingSourceLeaseManager';
 import TunerCompatibilityUtil from '../../../util/TunerCompatibilityUtil';
+import IBackendProvider from '../../backend/IBackendProvider';
+import IBackendRouter from '../../backend/IBackendRouter';
 
 interface TunerProgram {
     reserve: Reserve;
@@ -38,6 +39,7 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
     private log: ILogger;
     private configuration: IConfiguration;
     private mirakurunClientModel: IMirakurunClientModel;
+    private backendRouter: IBackendRouter;
     private tuners: TunerStatus[] = [];
     private cleanupTimer: NodeJS.Timeout | null = null;
     // tuner 割当が無い競合予約も含め、service stream の寿命を stream 実体単位で管理する
@@ -55,11 +57,13 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
         @inject('IConfiguration') configuration: IConfiguration,
         @inject('IMirakurunClientModel')
         mirakurunClientModel: IMirakurunClientModel,
+        @inject('IBackendRouter') backendRouter: IBackendRouter,
     ) {
         this.log = logger.getLogger();
         this.sourceLeaseManager = new RecordingSourceLeaseManager(message => this.log.system.info(message));
         this.configuration = configuration;
         this.mirakurunClientModel = mirakurunClientModel;
+        this.backendRouter = backendRouter;
     }
 
     /**
@@ -357,7 +361,7 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
      * @return Promise<http.IncomingMessage>
      */
     private getStream(reserve: Reserve, abortSignal?: AbortSignal): Promise<http.IncomingMessage> {
-        const mirakurun = this.mirakurunClientModel.getClient();
+        const provider = this.backendRouter.selectPrimaryForStream(reserve.channelId, 'record');
         const config = this.configuration.getConfig();
         const priority = toMirakurunPriority(
             reserve.isConflict ? config.conflictPriority : config.recPriority,
@@ -375,35 +379,37 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
         if (reserve.programId === null) {
             // 時刻指定予約
             if (config.recording?.shareUpstreamStream !== false) {
-                return this.getSharedServiceStream(reserve, mirakurun, priority, abortSignal);
+                return this.getSharedServiceStream(reserve, provider, priority, abortSignal);
             }
-            return this.getTimeSpecifiedStream(reserve, mirakurun, priority, abortSignal);
+            return this.getTimeSpecifiedStream(reserve, provider, priority, abortSignal);
         } else {
             // programId 予約も既定ではサービスストリームを使い、EIT 境界を Recorder 側で管理する。
             if (config.recording?.programStreamMode === 'program') {
-                return mirakurun.getProgramStream({
-                    id: reserve.programId,
+                return provider.getProgramStream({
+                    programId: reserve.programId,
                     decode: true,
                     priority: priority,
                     signal: abortSignal,
-                });
+                    purpose: 'record',
+                }) as Promise<http.IncomingMessage>;
             }
             if (config.recording?.shareUpstreamStream !== false) {
-                return this.getSharedServiceStream(reserve, mirakurun, priority, abortSignal);
+                return this.getSharedServiceStream(reserve, provider, priority, abortSignal);
             }
-            return mirakurun.getServiceStream({
-                id: reserve.channelId,
+            return provider.getServiceStream({
+                channelId: reserve.channelId,
                 decode: true,
                 priority: priority,
                 signal: abortSignal,
-            });
+                purpose: 'record',
+            }) as Promise<http.IncomingMessage>;
         }
     }
 
     /** 同じ channel / priority / decode 条件の service stream lease を取得する */
     private async getSharedServiceStream(
         reserve: Reserve,
-        mirakurun: Mirakurun,
+        provider: IBackendProvider,
         priority: number,
         abortSignal?: AbortSignal,
     ): Promise<http.IncomingMessage> {
@@ -411,11 +417,12 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
         const lease = await this.sourceLeaseManager.acquire(
             reserve.channelId,
             () =>
-                mirakurun.getServiceStream({
-                    id: reserve.channelId,
+                provider.getServiceStream({
+                    channelId: reserve.channelId,
                     decode: true,
                     priority,
-                }),
+                    purpose: 'record',
+                }) as Promise<http.IncomingMessage>,
             `priority:${priority}:decode:true`,
             { reserveId: reserve.id, priority },
         );
@@ -433,12 +440,12 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
     /**
      * 時刻指定予約の stream を返す
      * @param reserve: Reserve
-     * @param mirakurun: Mirakurun
+     * @param provider: IBackendProvider
      * @return Promise<http.IncomingMessage>
      */
     private async getTimeSpecifiedStream(
         reserve: Reserve,
-        mirakurun: Mirakurun,
+        provider: IBackendProvider,
         priority: number,
         abortSignal?: AbortSignal,
     ): Promise<http.IncomingMessage> {
@@ -448,8 +455,8 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
         }
 
         // mirakurun から channel stream を受け取る
-        const channelStream = await mirakurun
-            .getServiceStream({ id: reserve.channelId, decode: true, priority: priority, signal: abortSignal })
+        const channelStream = await provider
+            .getServiceStream({ channelId: reserve.channelId, decode: true, priority: priority, signal: abortSignal, purpose: 'record' })
             .catch(err => {
                 this.log.system.error(`stream get error ${reserve.channelId}`);
                 this.log.system.error(err);
@@ -459,7 +466,7 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
         // EDCB と同様、録画開始前にチャンネルを開いた状態で EIT[p/f] を取得する。
         // ここで予約時刻まで待つと、RecordingStartGate が前番組の延長や早始まりを
         // 判定できる時間がなくなる。呼び出し側がデータを消費しながら開始を判定する。
-        return channelStream;
+        return channelStream as http.IncomingMessage;
     }
 
     /**

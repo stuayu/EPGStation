@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { classifyPlaybackFreeze } = require('../../dist/util/PlaybackStallDetector');
+const { classifyPlaybackFreeze, getPlaybackBufferedAhead, appendPlaybackFreezeSample } = require('../../dist/util/PlaybackStallDetector');
 
 const T0 = 100_000;
 
@@ -73,16 +73,57 @@ test('低バッファの waiting が 3 回なら従来どおり buffer-underrun 
     });
 });
 
-test('currentTime は進むが表示フレーム数が 5 秒増えないと video-frozen になる', () => {
-    const samples = series(6, sec => ({ currentTime: 10 + sec, presentedFrames: 800 }));
+test('連続した映像の後 currentTime は進むが表示フレーム数が 5 秒増えないと video-frozen になる', () => {
+    const samples = series(11, sec => ({ currentTime: 10 + sec, presentedFrames: 800 + Math.min(sec, 5) * 30 }));
 
-    assert.deepEqual(classifyPlaybackFreeze(samples, T0 + 5000), { kind: 'video-frozen', reason: 'video-frozen' });
+    assert.deepEqual(classifyPlaybackFreeze(samples, T0 + 10000), { kind: 'video-frozen', reason: 'video-frozen' });
 });
 
 test('復号フレーム数だけ止まっている場合も video-frozen になる', () => {
-    const samples = series(6, sec => ({ currentTime: 10 + sec, totalVideoFrames: 1000 }));
+    const samples = series(11, sec => ({ currentTime: 10 + sec, totalVideoFrames: 1000 + Math.min(sec, 5) * 30 }));
 
-    assert.deepEqual(classifyPlaybackFreeze(samples, T0 + 5000), { kind: 'video-frozen', reason: 'video-frozen' });
+    assert.deepEqual(classifyPlaybackFreeze(samples, T0 + 10000), { kind: 'video-frozen', reason: 'video-frozen' });
+});
+
+test('静止フレームや直前の fps が 5 以下なら映像停止にしない', () => {
+    for (const fps of [0, 5]) {
+        const samples = series(11, sec => ({ currentTime: 10 + sec, presentedFrames: 800 + Math.min(sec, 5) * fps }));
+        assert.equal(classifyPlaybackFreeze(samples, T0 + 10000).kind, 'none');
+    }
+});
+
+test('直前の観測が不足、または停止窓と別の計数器しか進んでいなければ判定しない', () => {
+    const insufficient = series(6, sec => ({ currentTime: 10 + sec, presentedFrames: 800 }));
+    assert.equal(classifyPlaybackFreeze(insufficient, T0 + 5000).kind, 'none');
+    const differentCounters = series(11, sec => ({
+        currentTime: 10 + sec,
+        presentedFrames: sec < 5 ? null : 800,
+        totalVideoFrames: sec < 5 ? 1000 + sec * 30 : null,
+    }));
+    assert.equal(classifyPlaybackFreeze(differentCounters, T0 + 10000).kind, 'none');
+});
+
+test('不連続バッファは現在位置を含む範囲だけを前方バッファとし、穴なら 0 秒', () => {
+    const ranges = { length: 2, start: i => [0, 20][i], end: i => [5, 30][i] };
+    assert.equal(getPlaybackBufferedAhead(ranges, 4), 1);
+    assert.equal(getPlaybackBufferedAhead(ranges, 10), 0);
+    assert.equal(getPlaybackBufferedAhead(ranges, 20), 10);
+    assert.equal(getPlaybackBufferedAhead({ length: 0 }, 0), 0);
+    assert.equal(getPlaybackBufferedAhead({ length: 1, start() { throw new Error(); } }, 0), null);
+});
+
+test('高頻度 timeupdate でも必要な 10 秒の履歴を保ち waiting は失わない', () => {
+    let samples = [];
+    for (let ms = 0; ms <= 10_000; ms += 25) {
+        samples = appendPlaybackFreezeSample(samples, point(ms, {
+            currentTime: 10 + ms / 1000,
+            presentedFrames: 800 + Math.min(ms / 1000, 5) * 30,
+            event: ms === 2500 ? 'waiting' : 'timeupdate',
+        }));
+    }
+    assert.ok(samples.length < 90);
+    assert.ok(samples.some(sample => sample.event === 'waiting'));
+    assert.equal(classifyPlaybackFreeze(samples, T0 + 10000).kind, 'video-frozen');
 });
 
 test('表示フレーム数が増えていれば video-frozen にしない (通常再生)', () => {

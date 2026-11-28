@@ -1,3 +1,5 @@
+import Recorded from '../../db/entities/Recorded';
+import WatchHistory from '../../db/entities/WatchHistory';
 import RecordedSeriesLink, { SeriesAirType } from '../../db/entities/RecordedSeriesLink';
 import Series from '../../db/entities/Series';
 import SeriesAlias from '../../db/entities/SeriesAlias';
@@ -298,6 +300,8 @@ export default interface ISeriesDB {
     getSeries(id: number): Promise<Series | null>;
     listRecorded(seriesId: number, channelId?: number): Promise<SeriesRecordedRow[]>;
     listChannels(seriesId: number): Promise<SeriesChannelRow[]>;
+    /** 録画、動画、サムネイル、ドロップログと視聴履歴を一括取得する */
+    findEpisodeRecordingDetails(ids: number[]): Promise<{ recorded: Recorded[]; histories: WatchHistory[] }>;
     /**
      * 複数シリーズについて、代表となる録画サムネイルの相対パスを 1 クエリでまとめて引く
      * (一覧表示でシリーズごとに問い合わせると N+1 になるため)

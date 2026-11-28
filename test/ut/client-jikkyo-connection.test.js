@@ -60,7 +60,8 @@ test('同期完了とタイムアウト、再接続、重複を接続全体で�
     const timers = new Map(),
         sockets = [],
         listeners = new Map(),
-        comments = [];
+        comments = [],
+        errors = [];
     global.setTimeout = (fn, delay) => {
         const key = ++id;
         timers.set(key, { fn, at: now + delay });
@@ -114,6 +115,7 @@ test('同期完了とタイムアウト、再接続、重複を接続全体で�
             serverUrl: 'https://example.test',
             jikkyoChannelId: 'jk1',
             onComment: c => comments.push(c),
+            onError: e => errors.push(e),
         });
         const connect = () => {
             const watch = sockets.at(-1);
@@ -132,6 +134,7 @@ test('同期完了とタイムアウト、再接続、重複を接続全体で�
             assert.equal(client.reconnectCount, attempt);
             listeners.get('online')();
         }
+        assert.equal(errors.length, 1);
         let comment = connect();
         assert.equal(client.reconnectCount, 7);
         comment.message({ chat: { no: 1, content: '過去' } });
@@ -150,8 +153,45 @@ test('同期完了とタイムアウト、再接続、重複を接続全体で�
             comments.map(c => c.text),
             ['新着', '次'],
         );
-        tick(120000);
+        tick(80000);
+        sockets.at(-2).message({ type: 'ping' });
+        tick(40000);
+        assert.equal(client.getState(), 'live');
+        tick(50000);
         assert.equal(client.getState(), 'reconnecting');
+        listeners.get('online')();
+        let watch = sockets.at(-1);
+        watch.open();
+        tick(10000);
+        assert.equal(client.getState(), 'reconnecting');
+        listeners.get('online')();
+        watch = sockets.at(-1);
+        watch.open();
+        watch.message({ type: 'room', data: { uri: 'wss://example.test' } });
+        assert.equal(client.getState(), 'reconnecting');
+        assert.equal(client.vposBaseTime, null);
+        assert.equal(client.yourPostKey, null);
+        listeners.get('online')();
+        watch = sockets.at(-1);
+        watch.open();
+        watch.message({ type: 'room', data: { threadId: '1' } });
+        assert.equal(client.getState(), 'reconnecting');
+        listeners.get('online')();
+        watch = sockets.at(-1);
+        watch.open();
+        watch.message({ type: 'room', data: { uri: 'wss://example.test', threadId: '2', vposBaseTime: '2026-01-01T00:00:00Z', yourPostKey: 'key' } });
+        comment = sockets.at(-1);
+        comment.open();
+        comment.message({ ping: { content: 'rf:0' } });
+        assert.equal(client.seenComments.size, 0);
+        comment.fail();
+        assert.equal(client.vposBaseTime, null);
+        assert.equal(client.yourPostKey, null);
+        for (let attempt = 0; attempt < 5; attempt++) {
+            listeners.get('online')();
+            sockets.at(-1).fail();
+        }
+        assert.equal(errors.length, 2);
         client.destroy();
         assert.equal(client.getState(), 'closed');
         assert.equal(listeners.size, 0);

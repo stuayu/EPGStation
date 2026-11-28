@@ -238,3 +238,36 @@ test('broadcast rows are upserted per station and start time, respect manual loc
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('実 SQLite の話数 API は複数録画と放送回をページ単位で返す', async () => {
+    const Model = require('../../dist/model/api/series/SeriesEpisodesApiModel').default;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epgstation-episodes-'));
+    const ds = createDataSource(path.join(dir, 'database.db'));
+    await ds.initialize();
+    try {
+        await ds.runMigrations();
+        const op = { getConnection: async () => ds };
+        const db = new SeriesDB(op, logger);
+        const broadcasts = new SeriesBroadcastDB(op);
+        const series = await db.createSeries({ title: '作品', normalizedTitle: '作品', preferredChannelId: 20, createdAt: 1, updatedAt: 1 });
+        const episode = await db.createEpisode({ seriesId: series.id, seasonNumber: 1, episodeNumber: 1, episodeLabel: '第1話', title: '副題', airedAt: 1000, createdAt: 1, updatedAt: 1 });
+        const broadcast = await broadcasts.upsertFromSyobocal({ seriesId: series.id, episodeId: episode.id, channelId: 20, startAt: 1000, endAt: 2000, comment: '延長', airType: 'first', confidence: 0.9 }, 10);
+        for (const id of [1, 2, 3]) {
+            await insertRecorded(ds, id, 20, `録画${id}`, id * 1000);
+            fs.writeFileSync(path.join(dir, `${id}.ts`), 'fixture');
+            await ds.query('INSERT INTO video_file (id, parentDirectoryName, filePath, type, name, recordedId) VALUES (?, ?, ?, ?, ?, ?)', [id, 'test', `${id}.ts`, 'ts', `${id}.ts`, id]);
+            await db.saveLink(link(id, series.id, id === 3 ? null : episode.id, id === 1 ? broadcast.id : null));
+        }
+        const model = new Model({ getConfig: () => ({}) }, db, broadcasts, { getFullFilePathFromVideoFile: file => path.join(dir, file.filePath) });
+        const first = await model.list(series.id, 0, 1);
+        assert.equal(first.total, 2);
+        assert.equal(first.episodes[0].number, 1);
+        assert.equal(first.episodes[0].broadcasts.length, 2);
+        assert.equal(first.episodes[0].broadcasts.find(b => b.broadcastId === broadcast.id).broadcastComment, '延長');
+        assert.equal(first.episodes[0].broadcasts.find(b => b.broadcastId === null).recordings[0].recordedId, 2);
+        assert.equal((await model.list(series.id, 1, 1)).episodes[0].episodeId, null);
+    } finally {
+        await ds.destroy();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

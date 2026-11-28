@@ -7,6 +7,7 @@ import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import JikkyoCommentClient, { JikkyoComment } from '@/util/JikkyoCommentClient';
 import { getJikkyoLiveDelayMs, isJikkyoCommentMuted } from '@/util/JikkyoLiveCommentUtil';
 import JikkyoKakologClient from '@/util/JikkyoKakologClient';
+import { CommentScheduler } from '@/util/CommentScheduler';
 import VirtualTimeline from '@/components/video/VirtualTimeline';
 import IStreamApiModel from '@/model/api/streams/IStreamApiModel';
 import IVideoApiModel from '@/model/api/video/IVideoApiModel';
@@ -81,7 +82,9 @@ export default abstract class BaseVideo extends Vue {
     private virtualTimeline: VirtualTimeline | null = null;
     private jikkyoCommentClient: JikkyoCommentClient | null = null;
     private jikkyoKakologClient: JikkyoKakologClient | null = null;
-    private jikkyoCommentQueue: JikkyoComment[] = []; // 弾幕インスタンス生成前に届いたコメント
+    private commentScheduler: CommentScheduler<JikkyoComment> | null = null;
+    private commentSchedulerTimer: number | null = null;
+    private commentSchedulerCleanup: (() => void) | null = null;
     private isResolvingQuality: boolean = false; // 画質切替の url 解決中か
     private pendingQualityPlaybackReady: (() => void) | null = null;
     private qualitySwitchTrace: {
@@ -92,6 +95,7 @@ export default abstract class BaseVideo extends Vue {
         oldVideo: HTMLVideoElement;
     } | null = null;
     private qualitySwitchTraceId = 0;
+    private lastReadyQualitySwitchId: number | null = null;
     private isProgrammaticQualitySwitch: boolean = false; // 親から起こした画質切替か (ユーザー操作と区別する)
     private forceQualityReloadRequested: boolean = false; // 現在の画質を同じ画質のまま作り直す要求中か (映像停止からの復旧)
     private playbackContainer: PlaybackContainer | null = null;
@@ -142,8 +146,6 @@ export default abstract class BaseVideo extends Vue {
     // ライブ配信の放送時刻 (TDT / TOT)。実況コメントの遅延補正に使う
     private broadcastTime: apid.StreamBroadcastTime | null = null;
     private broadcastTimeTimerId: number | null = null;
-    // 遅延表示待ちのコメント。破棄時にまとめてキャンセルする
-    private jikkyoDelayTimerIds: number[] = [];
     private isJikkyoOnlineListenerRegistered = false;
     private compiledCommentMuteSettings: CompiledCommentMuteSettings | null = null;
     private isCommentMuteListenerRegistered = false;
@@ -174,7 +176,6 @@ export default abstract class BaseVideo extends Vue {
     // 録画とライブで同じ DPlayer 設定を共有しているため、ライブ側だけ持ち込まないようにする
     private static readonly DPLAYER_SPEED_STORAGE_KEY = 'dplayer-speed';
 
-    private static readonly JIKKYO_COMMENT_QUEUE_LIMIT = 100;
     // 放送時刻の取り直し間隔
     private static readonly BROADCAST_TIME_INTERVAL = 15 * 1000;
     // コマ送りの 1 回あたりの移動量 (秒)。29.97fps の 1 フレーム相当
@@ -286,6 +287,8 @@ export default abstract class BaseVideo extends Vue {
             });
         }
 
+        if (isLiveJikkyoEnabled || isKakologEnabled) this.startCommentScheduler(isLiveJikkyoEnabled);
+
         // ライブコメントまたは録画の過去ログ取得を開始する
         if (isLiveJikkyoEnabled === true && jikkyoChannelId !== null) {
             this.jikkyoCommentClient = new JikkyoCommentClient({
@@ -299,7 +302,7 @@ export default abstract class BaseVideo extends Vue {
             this.jikkyoKakologClient = new JikkyoKakologClient({
                 ...jikkyoKakologOption,
                 getCurrentTime: () => this.getJikkyoPlaybackTime(),
-                onComment: comment => this.drawJikkyoComment(comment),
+                onComment: comment => this.enqueueJikkyoComment(comment, 0),
                 onError: message => {
                     this.$emit('jikkyoError', message);
                     // 通常の録画視聴は従来どおりプレイヤー上に知らせる (親で jikkyoError を受けていない)。
@@ -850,11 +853,11 @@ export default abstract class BaseVideo extends Vue {
                 video.addEventListener('canplay', restore, { once: true });
             };
         }
-        dp.switchQuality = (index: number | string): void => {
+        dp.switchQuality = (index: number | string): boolean => {
             const mode = typeof index === 'string' ? parseInt(index, 10) : index;
             const quality = dp.options.video.quality;
             if (isNaN(mode) === true || typeof quality[mode] === 'undefined') {
-                return;
+                return false;
             }
             // 映像停止からの復旧で同じ画質を作り直す要求か (reloadCurrentQuality() が立てる)
             const forceReload = this.forceQualityReloadRequested;
@@ -870,12 +873,12 @@ export default abstract class BaseVideo extends Vue {
                     playPosition: this.getCurrentTime(),
                 } satisfies PlaybackContainerSwitchRequest);
 
-                return;
+                return true;
             }
 
             // 切替中の多重実行を防ぐ
             if (this.isResolvingQuality === true || dp.switchingQuality === true || (dp.qualityIndex === mode && forceReload === false)) {
-                return;
+                return false;
             }
 
             this.isResolvingQuality = true;
@@ -999,6 +1002,7 @@ export default abstract class BaseVideo extends Vue {
                 // playback-options が間に合わず作り直した項目では選択状態が更新されない
                 this.markCurrentQuality(mode);
             })();
+            return true;
         };
     }
 
@@ -1067,12 +1071,28 @@ export default abstract class BaseVideo extends Vue {
         this.isProgrammaticQualitySwitch = true;
         this.forceQualityReloadRequested = true;
         try {
-            dp.switchQuality(index);
+            return dp.switchQuality(index) === true;
         } finally {
             this.forceQualityReloadRequested = false;
             this.isProgrammaticQualitySwitch = false;
         }
+    }
 
+    /** 現在の画質切替世代。完了または失敗した場合は null。 */
+    public getActiveQualitySwitchId(): number | null {
+        return this.qualitySwitchTrace?.id ?? null;
+    }
+
+    /** 対象の画質切替が新 video の canplay に到達したか。 */
+    public isQualitySwitchReady(id: number): boolean {
+        return this.lastReadyQualitySwitchId === id;
+    }
+
+    /** 対象世代の切替が停止した場合、旧 DPlayer を破棄し新しく作り直す。 */
+    public cancelQualitySwitch(id: number): boolean {
+        if (this.qualitySwitchTrace?.id !== id || this.dp === null) return false;
+        this.destroyPlayer(true);
+        this.initVideoSetting();
         return true;
     }
 
@@ -1808,18 +1828,88 @@ export default abstract class BaseVideo extends Vue {
      * 遅れているため、そのまま描画すると映像より先にコメントが流れてしまう
      */
     private drawJikkyoCommentWithDelay(comment: JikkyoComment): void {
-        const delay = this.getJikkyoDelayMs();
-        if (delay <= 0) {
-            this.drawJikkyoComment(comment);
+        this.enqueueJikkyoComment(comment, this.getJikkyoDelayMs());
+    }
 
-            return;
-        }
+    /** 描画時刻を一つのキューに登録する。 */
+    private enqueueJikkyoComment(comment: JikkyoComment, delay: number): void {
+        this.commentScheduler?.enqueue(comment, Date.now() + delay);
+    }
 
-        const timerId = window.setTimeout(() => {
-            this.jikkyoDelayTimerIds = this.jikkyoDelayTimerIds.filter(id => id !== timerId);
-            this.drawJikkyoComment(comment);
-        }, delay);
-        this.jikkyoDelayTimerIds.push(timerId);
+    /** 映像の停止を検知し、描画可能なコメントだけを周期的に取り出す。 */
+    private startCommentScheduler(isLive: boolean): void {
+        if (this.dp === null) return;
+        this.stopCommentScheduler();
+        this.ensureCommentMuteSettings();
+        this.commentScheduler = markRaw(new CommentScheduler<JikkyoComment>({
+            isMuted: comment => isJikkyoCommentMuted(comment, this.compiledCommentMuteSettings),
+        }));
+        let video = this.dp.video;
+        let waiting = video.readyState < 3;
+        let lastTime = video.currentTime;
+        let lastProgress = Date.now();
+        let offset = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().jikkyoLiveOffsetSec;
+        const onWaiting = (): void => { waiting = true; };
+        const onPlaying = (): void => { waiting = false; lastProgress = Date.now(); };
+        const onSeeking = (): void => { this.commentScheduler?.reset(); lastProgress = Date.now(); };
+        const bindVideo = (): void => {
+            video.addEventListener('waiting', onWaiting);
+            video.addEventListener('playing', onPlaying);
+            video.addEventListener('seeking', onSeeking);
+        };
+        const unbindVideo = (): void => {
+            video.removeEventListener('waiting', onWaiting);
+            video.removeEventListener('playing', onPlaying);
+            video.removeEventListener('seeking', onSeeking);
+        };
+        bindVideo();
+        this.commentSchedulerCleanup = unbindVideo;
+        this.commentSchedulerTimer = window.setInterval(() => {
+            const now = Date.now();
+            if (this.dp !== null && video !== this.dp.video) {
+                unbindVideo();
+                video = this.dp.video;
+                bindVideo();
+                this.commentScheduler?.reset();
+                waiting = video.readyState < 3;
+                lastTime = video.currentTime;
+                lastProgress = now;
+            }
+            if (video.currentTime !== lastTime) {
+                lastTime = video.currentTime;
+                lastProgress = now;
+                if (video.readyState >= 3) waiting = false;
+            } else if (video.paused) {
+                lastProgress = now;
+            }
+            if (isLive) {
+                const nextOffset = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().jikkyoLiveOffsetSec;
+                if (offset !== nextOffset) {
+                    offset = nextOffset;
+                    this.commentScheduler?.reset();
+                }
+            }
+            // DPlayer の弾幕初期化前は取り出さず、期限またはキュー上限まで保持する。
+            const danmaku = this.dp === null ? null : (this.dp as any).danmaku;
+            const danmakuReady = danmaku !== null && typeof danmaku !== 'undefined' && typeof danmaku.draw === 'function';
+            const comments = this.commentScheduler?.tick(now, {
+                paused: video.paused || video.ended || video.seeking,
+                waiting: waiting || !danmakuReady,
+                stalled: !video.paused && now - lastProgress >= 1000,
+            }) ?? [];
+            for (const comment of comments) {
+                this.commentScheduler?.recordResult(this.drawJikkyoComment(comment));
+            }
+        }, 100);
+    }
+
+    private stopCommentScheduler(): void {
+        if (this.commentSchedulerTimer !== null) window.clearInterval(this.commentSchedulerTimer);
+        this.commentSchedulerTimer = null;
+        this.commentSchedulerCleanup?.();
+        this.commentSchedulerCleanup = null;
+        this.commentScheduler?.reset();
+        this.commentScheduler = null;
     }
 
     /**
@@ -1893,10 +1983,6 @@ export default abstract class BaseVideo extends Vue {
             window.clearInterval(this.broadcastTimeTimerId);
             this.broadcastTimeTimerId = null;
         }
-        for (const timerId of this.jikkyoDelayTimerIds) {
-            window.clearTimeout(timerId);
-        }
-        this.jikkyoDelayTimerIds = [];
         this.broadcastTime = null;
     }
 
@@ -1910,39 +1996,15 @@ export default abstract class BaseVideo extends Vue {
     /**
      * ニコニコ実況コメントを DPlayer の弾幕として描画する
      */
-    private drawJikkyoComment(comment: JikkyoComment): void {
-        // サブクラスの多くは mounted() を上書きして super を呼ばないため、ミュート設定の読み込みはここで遅延して行う
-        this.ensureCommentMuteSettings();
-        if (isJikkyoCommentMuted(comment, this.compiledCommentMuteSettings)) return;
-        // 右パネルのコメント一覧へ流す (描画タイミング = 遅延補正後なので弾幕と表示が揃う)
-        this.$emit('jikkyoComment', comment);
-
+    private drawJikkyoComment(comment: JikkyoComment): boolean {
+        // 自己投稿は従来どおり即時表示し、共通のミュート設定を適用する。
+        if (comment.isSelf === true) {
+            this.ensureCommentMuteSettings();
+            if (isJikkyoCommentMuted(comment, this.compiledCommentMuteSettings)) return true;
+        }
         const danmaku = this.dp === null ? null : (this.dp as any).danmaku;
-        if (danmaku === null || typeof danmaku === 'undefined' || typeof danmaku.draw !== 'function') {
-            // DPlayer の弾幕インスタンス生成前に届いたコメントは一時的に保持しておく
-            if (this.jikkyoCommentQueue.length < BaseVideo.JIKKYO_COMMENT_QUEUE_LIMIT) {
-                this.jikkyoCommentQueue.push(comment);
-            }
-
-            return;
-        }
-
-        // 保持していたコメントを先に描画する
-        if (this.jikkyoCommentQueue.length > 0) {
-            const queuedComments = this.jikkyoCommentQueue;
-            this.jikkyoCommentQueue = [];
-            for (const queuedComment of queuedComments) {
-                BaseVideo.drawDanmaku(danmaku, queuedComment);
-            }
-        }
-
-        BaseVideo.drawDanmaku(danmaku, comment);
-    }
-
-    /**
-     * DPlayer の弾幕インスタンスへコメントを描画する
-     */
-    private static drawDanmaku(danmaku: any, comment: JikkyoComment): void {
+        if (danmaku === null || typeof danmaku === 'undefined' || typeof danmaku.draw !== 'function') return false;
+        this.$emit('jikkyoComment', comment);
         try {
             danmaku.draw({
                 text: comment.text,
@@ -1951,14 +2013,16 @@ export default abstract class BaseVideo extends Vue {
                 size: comment.size,
                 border: comment.isSelf === true,
             });
+            return true;
         } catch (err) {
             console.error(err);
+            return false;
         }
     }
 
     /** 録画実況の表示中弾幕を消す (ライブ実況の遅延補正には触れない) */
     private clearRecordedJikkyoDanmaku(): void {
-        this.jikkyoCommentQueue = [];
+        this.commentScheduler?.reset();
         const danmaku = this.dp === null ? null : (this.dp as any).danmaku;
         if (danmaku === null || typeof danmaku === 'undefined' || typeof danmaku.clear !== 'function') {
             return;
@@ -2022,6 +2086,7 @@ export default abstract class BaseVideo extends Vue {
         this.screenshotClickHandler = null;
         this.destroyDataBroadcastingControl();
         this.stopJikkyoDelay();
+        this.stopCommentScheduler();
         if (this.jikkyoCommentClient !== null) {
             this.jikkyoCommentClient.destroy();
             this.jikkyoCommentClient = null;
@@ -2030,7 +2095,6 @@ export default abstract class BaseVideo extends Vue {
             this.jikkyoKakologClient.destroy();
             this.jikkyoKakologClient = null;
         }
-        this.jikkyoCommentQueue = [];
 
         this.isResolvingQuality = false;
         this.pendingQualityPlaybackReady = null;
@@ -2182,8 +2246,8 @@ export default abstract class BaseVideo extends Vue {
         });
 
         // 再生可能
-        dp.on('canplay', () => {
-            if (isCurrentPlayer()) this.onCanplay();
+        dp.on('canplay', (event?: Event) => {
+            if (isCurrentPlayer() && (event?.target == null || event.target === dp.video)) this.onCanplay();
         });
 
         // 終了
@@ -2354,12 +2418,17 @@ export default abstract class BaseVideo extends Vue {
     protected onCanplay(): void {
         const trace = this.qualitySwitchTrace;
         const currentVideo = this.dp?.video;
-        if (trace !== null && typeof currentVideo !== 'undefined' && (currentVideo !== trace.oldVideo || this.pendingQualityPlaybackReady !== null)) {
+        if (trace !== null && currentVideo === trace.oldVideo) {
+            this.$emit('canplay');
+            return;
+        }
+        if (trace !== null && typeof currentVideo !== 'undefined' && currentVideo !== trace.oldVideo) {
             BaseVideo.logQualitySwitchTrace('playback-ready', trace, {
                 elapsedMs: Math.round(performance.now() - trace.startedAt),
                 oldVideo: BaseVideo.getVideoTransitionState(trace.oldVideo),
                 newVideo: BaseVideo.getVideoTransitionState(currentVideo),
             });
+            this.lastReadyQualitySwitchId = trace.id;
             this.qualitySwitchTrace = null;
         }
         const onPlaybackReady = this.pendingQualityPlaybackReady;

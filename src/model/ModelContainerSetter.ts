@@ -57,6 +57,8 @@ import ReserveApiModel from './api/reserve/ReserveApiModel';
 import IRuleApiModel from './api/rule/IRuleApiModel';
 import RuleApiModel from './api/rule/RuleApiModel';
 import ISeriesApiModel from './api/series/ISeriesApiModel';
+import ISeriesEpisodesApiModel from './api/series/ISeriesEpisodesApiModel';
+import SeriesEpisodesApiModel from './api/series/SeriesEpisodesApiModel';
 import SeriesApiModel from './api/series/SeriesApiModel';
 import IAnnictSyncApiModel from './api/series/IAnnictSyncApiModel';
 import AnnictSyncApiModel from './api/series/AnnictSyncApiModel';
@@ -210,6 +212,12 @@ import IConnectionCheckModel from './IConnectionCheckModel';
 import IExecutionManagementModel from './IExecutionManagementModel';
 import ILoggerModel from './ILoggerModel';
 import IMirakurunClientModel from './IMirakurunClientModel';
+import IBackendProvider from './backend/IBackendProvider';
+import IBackendRegistry from './backend/IBackendRegistry';
+import IBackendRouter from './backend/IBackendRouter';
+import MirakurunBackendProvider from './backend/MirakurunBackendProvider';
+import BackendRegistry from './backend/BackendRegistry';
+import BackendRouter from './backend/BackendRouter';
 import IIPCClient from './ipc/IIPCClient';
 import IIPCServer from './ipc/IIPCServer';
 import IPCClient from './ipc/IPCClient';
@@ -503,6 +511,9 @@ export const set = (container: Container): void => {
     container.bind<IReserveOptionChecker>('IReserveOptionChecker').to(ReserveOptionChecker).inSingletonScope();
 
     container.bind<IMirakurunClientModel>('IMirakurunClientModel').to(MirakurunClientModel).inSingletonScope();
+    container.bind<IBackendProvider>('IBackendProvider').to(MirakurunBackendProvider).inSingletonScope();
+    container.bind<IBackendRegistry>('IBackendRegistry').to(BackendRegistry).inSingletonScope();
+    container.bind<IBackendRouter>('IBackendRouter').to(BackendRouter).inSingletonScope();
 
     container.bind<IEPGUpdateManageModel>('IEPGUpdateManageModel').to(EPGUpdateManageModel).inSingletonScope();
 
@@ -642,6 +653,7 @@ export const set = (container: Container): void => {
         .to(RecordingSessionApiModel)
         .inSingletonScope();
     container.bind<ISeriesApiModel>('ISeriesApiModel').to(SeriesApiModel).inSingletonScope();
+    container.bind<ISeriesEpisodesApiModel>('ISeriesEpisodesApiModel').to(SeriesEpisodesApiModel).inSingletonScope();
     container.bind<IAnnictSyncApiModel>('IAnnictSyncApiModel').to(AnnictSyncApiModel).inSingletonScope();
     container.bind<ISeriesMappingApiModel>('ISeriesMappingApiModel').to(SeriesMappingApiModel).inSingletonScope();
     container.bind<ISeriesPendingApiModel>('ISeriesPendingApiModel').to(SeriesPendingApiModel).inSingletonScope();

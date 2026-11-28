@@ -1,3 +1,4 @@
+import { In } from 'typeorm';
 import { inject, injectable } from 'inversify';
 import SeriesBroadcast from '../../db/entities/SeriesBroadcast';
 import IDBOperator from './IDBOperator';
@@ -13,6 +14,12 @@ export default class SeriesBroadcastDB implements ISeriesBroadcastDB {
     public async findById(id: number): Promise<SeriesBroadcast | null> {
         const c = await this.op.getConnection();
         return await c.getRepository(SeriesBroadcast).findOne({ where: { id } });
+    }
+
+    public async findByIds(ids: number[]): Promise<SeriesBroadcast[]> {
+        if (ids.length === 0) return [];
+        const c = await this.op.getConnection();
+        return await c.getRepository(SeriesBroadcast).find({ where: { id: In(ids) } });
     }
 
     /**

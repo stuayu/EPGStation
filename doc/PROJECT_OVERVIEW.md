@@ -74,6 +74,7 @@ flowchart TB
 | `src/db/migrations/{mysql,sqlite}/` | DB 種別ごとのマイグレーション (postgres は空 = 未対応) |
 | `src/lib/` `src/util/` | 汎用ライブラリ / 純粋関数ユーティリティ |
 | `src/model/ModelContainerSetter.ts` | **DI バインディングの中心。新規クラスは必ずここに登録** |
+| `src/model/backend/` | 受信バックエンドの Provider・Registry・Router (段階 1 は既定の Mirakurun 互換接続のみ) |
 | `src/model/db/` | TypeORM Repository をラップしたデータアクセス層 (`I*DB.ts` / `*DB.ts`) |
 | `src/model/operator/` | 録画エンジン本体: reservation / recording / recorded / rule / storage / thumbnail / externalCommand。`RecordingSessionTracker` が session / attempt の永続化・結果判定・telemetry span を管理し、`RecordingResumeCoordinator` が復帰状態を準備、`RecorderModel` が予約と録画の段取りを管理。`GET /api/recording-results` は開始前失敗を含むセッション結果を返し、録画データの無い結果は `recording.resultRetentionDays` 日保持する (既定 90 日) |
 | `src/model/epgUpdater/` | EPG 更新 (Mirakurun イベントストリーム購読 + 定期実行) |

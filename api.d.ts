@@ -3069,3 +3069,36 @@ export interface RecordedQualityInput {
     recordingResult: { status: RecordedItem['recordingStatus'] | null; gapSec: number | null } | null;
     source: 'local' | 'external' | null;
 }
+
+/** 話数ごとにページングした録画候補 */
+export interface SeriesEpisodesResult {
+    total: number;
+    offset: number;
+    limit: number;
+    episodes: SeriesEpisodeGroup[];
+}
+export interface SeriesEpisodeGroup {
+    episodeId: number | null;
+    number: number | null;
+    title: string | null;
+    comment: string | null;
+    thumbnail: string | null;
+    watchStatus: 'unwatched' | 'watching' | 'watched' | null;
+    broadcasts: SeriesEpisodeBroadcast[];
+}
+export interface SeriesEpisodeBroadcast {
+    broadcastId: number | null;
+    channelId: number | null;
+    channelName: string | null;
+    startAt: number | null;
+    airType: 'first' | 'rerun' | 'delayed' | 'unknown';
+    broadcastComment: string | null;
+    recordings: SeriesEpisodeRecording[];
+}
+export interface SeriesEpisodeRecording {
+    recordedId: number;
+    videoFiles: Array<{ id: number; type: string; name: string; size: number; width: number | null; height: number | null; bitRate: number | null }>;
+    qualityLevel: RecordedQualityLevel;
+    source: 'local';
+    reasons: string[];
+}

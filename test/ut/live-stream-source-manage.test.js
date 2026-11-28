@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { PassThrough } = require('node:stream');
 const LiveStreamSourceManageModel = require('../../dist/model/service/stream/manager/LiveStreamSourceManageModel').default;
+const LiveStreamBaseModel = require('../../dist/model/service/stream/base/LiveStreamBaseModel').default;
 
 const logger = {
     getLogger: () => ({
@@ -17,7 +18,17 @@ function makeManager(getServiceStream) {
     const mirakurun = { priority: 0, getServiceStream };
 
     return {
-        manager: new LiveStreamSourceManageModel(logger, { getClient: () => mirakurun }),
+        manager: new LiveStreamSourceManageModel(logger, { getClient: () => mirakurun }, {
+            selectForStream: (channelId, purpose) => {
+                assert.equal(purpose, 'live');
+                return [{ getServiceStream: req => {
+                    assert.equal(req.channelId, channelId);
+                    assert.equal(req.purpose, 'live');
+                    assert.equal(req.decode, true);
+                    return getServiceStream(req.channelId, req.decode, req.priority);
+                } }];
+            },
+        }),
         mirakurun,
     };
 }
@@ -26,10 +37,30 @@ function waitForData(stream) {
     return new Promise(resolve => stream.once('data', resolve));
 }
 
+test('共有マネージャが無い旧経路でも優先度を引数で渡し共有クライアントを変更しない', async () => {
+    const upstream = new PassThrough();
+    let request;
+    const client = { priority: 42, getServiceStream: async req => { request = req; return upstream; } };
+    const instance = {
+        processOption: { channelId: 123 },
+        liveStreamSourceManageModel: undefined,
+        mirakurunClientModel: { getClient: () => client },
+        log: logger.getLogger(),
+    };
+    await LiveStreamBaseModel.prototype.setMirakurunStream.call(instance, { streamingPriority: 7 });
+    assert.deepEqual(request, { id: 123, decode: true, priority: 7, signal: undefined });
+    assert.equal(client.priority, 42);
+    assert.equal(instance.stream, upstream);
+    upstream.destroy();
+});
+
 test('同じ channelId のライブ受信は1本を複数の配信枝へ分岐する', async () => {
     const upstream = new PassThrough();
     let calls = 0;
-    const { manager, mirakurun } = makeManager(async () => {
+    const { manager, mirakurun } = makeManager(async (id, decode, priority) => {
+        assert.equal(id, 101);
+        assert.equal(decode, true);
+        assert.equal(priority, 7);
         calls++;
 
         return upstream;
@@ -44,7 +75,7 @@ test('同じ channelId のライブ受信は1本を複数の配信枝へ分岐�
     assert.equal((await firstData).toString(), 'shared-ts');
     assert.equal((await secondData).toString(), 'shared-ts');
     assert.equal(calls, 1);
-    assert.equal(mirakurun.priority, 7);
+    assert.equal(mirakurun.priority, 0);
 
     first.release();
     first.release();
@@ -137,7 +168,9 @@ test('共有上流の終了後は新しいMirakurun受信を開く', async () =>
     second.release();
 });
 
-test('停滞枝だけが上限超過で異常終了し、上流と速い枝は全データを流し続ける', async () => {
+test('停滞枝だけが上限超過で異常終了し、上流と速い枝は全データを流し続ける', async t => {
+    let now = 100000;
+    t.mock.method(Date, 'now', () => now);
     const upstream = new PassThrough();
     const { manager } = makeManager(async () => upstream);
     const slow = await manager.acquire(601, 1);
@@ -155,6 +188,7 @@ test('停滞枝だけが上限超過で異常終了し、上流と速い枝は�
     const count = 550;
     try {
         for (let i = 0; i < count; i++) {
+            now += 100;
             upstream.write(chunk);
             await new Promise(resolve => setImmediate(resolve));
         }
@@ -251,5 +285,52 @@ test('枝が外部から破棄されたら lease を解放し最後の枝なら�
         first.release();
         second.release();
         upstream.destroy();
+    }
+});
+
+test('上流レートの直近5秒平均から枝の上限を求め、最小と最大を守る', () => {
+    const { calculateLiveSourceBufferLimit } = require('../../dist/model/service/stream/manager/LiveStreamSourceManageModel');
+    const mib = 1024 * 1024;
+    assert.equal(calculateLiveSourceBufferLimit([], 10000), 32 * mib);
+    assert.equal(calculateLiveSourceBufferLimit([{ time: 6000, bytes: 5 * mib }], 10000), 32 * mib);
+    assert.equal(calculateLiveSourceBufferLimit([{ time: 6000, bytes: 30 * mib }], 10000), 120 * mib);
+    assert.equal(calculateLiveSourceBufferLimit([{ time: 4999, bytes: 100 * mib }], 10000), 32 * mib);
+    assert.equal(calculateLiveSourceBufferLimit([{ time: 10000, bytes: 100 * mib }], 10000), 256 * mib);
+});
+
+test('接続前に届いた最初の chunk が最初の枝に届く', async () => {
+    const upstream = new PassThrough();
+    upstream.write(Buffer.from('first'));
+    const { manager } = makeManager(async () => upstream);
+    const lease = await manager.acquire(701, 1);
+    try {
+        assert.equal((await waitForData(lease.stream)).toString(), 'first');
+    } finally {
+        lease.release();
+    }
+});
+
+test('全 source の滞留が上限を超えると最大の枝を区別した理由で切断する', async () => {
+    const previous = LiveStreamSourceManageModel.MAX_TOTAL_BUFFER_BYTES;
+    LiveStreamSourceManageModel.MAX_TOTAL_BUFFER_BYTES = 1024 * 1024;
+    const upstreams = [];
+    const { manager } = makeManager(async () => {
+        const stream = new PassThrough();
+        upstreams.push(stream);
+        return stream;
+    });
+    const first = await manager.acquire(702, 1);
+    const second = await manager.acquire(703, 1);
+    try {
+        upstreams[0].write(Buffer.alloc(700 * 1024));
+        upstreams[1].write(Buffer.alloc(400 * 1024));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(first.stream.destroyed, true);
+        assert.equal(first.getStats().disconnectReason, 'live source total buffer limit exceeded');
+        assert.equal(second.stream.destroyed, false);
+    } finally {
+        first.release();
+        second.release();
+        LiveStreamSourceManageModel.MAX_TOTAL_BUFFER_BYTES = previous;
     }
 });

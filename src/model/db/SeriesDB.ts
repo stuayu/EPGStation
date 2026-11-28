@@ -497,6 +497,15 @@ export default class SeriesDB implements ISeriesDB {
             };
         });
     }
+    public async findEpisodeRecordingDetails(ids: number[]): Promise<{ recorded: Recorded[]; histories: WatchHistory[] }> {
+        if (ids.length === 0) return { recorded: [], histories: [] };
+        const c = await this.op.getConnection();
+        const [recorded, histories] = await Promise.all([
+            c.getRepository(Recorded).find({ where: { id: In(ids) }, relations: { videoFiles: true, thumbnails: true, dropLogFile: true } }),
+            c.getRepository(WatchHistory).find({ where: { recordedId: In(ids) } }),
+        ]);
+        return { recorded, histories };
+    }
     public async listChannels(seriesId: number): Promise<SeriesChannelRow[]> {
         const c = await this.op.getConnection();
         // channelId は recorded_series_link に非正規化済みのため recorded への JOIN 無しで集計できる (§4.2)

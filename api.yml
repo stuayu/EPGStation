@@ -9,6 +9,29 @@ info:
 servers: []
 
 paths:
+    /series/{seriesId}/episodes:
+        get:
+            summary: シリーズの話数別録画候補
+            tags: [series]
+            parameters:
+                - name: seriesId
+                  in: path
+                  required: true
+                  schema: { type: integer }
+                - name: offset
+                  in: query
+                  schema: { type: integer, minimum: 0, default: 0 }
+                - name: limit
+                  in: query
+                  schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+            responses:
+                '200':
+                    description: 話数単位のページ
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SeriesEpisodesResult'
+                '404': { description: シリーズが存在しない }
     /streams/live/{channelId}/aac:
         get:
             summary: ライブ AAC 音声ストリーム
@@ -323,6 +346,16 @@ paths:
 
 components:
     schemas:
+        SeriesEpisodesResult:
+            type: object
+            required: [total, offset, limit, episodes]
+            properties:
+                total: { type: integer }
+                offset: { type: integer }
+                limit: { type: integer }
+                episodes:
+                    type: array
+                    items: { type: object, additionalProperties: true }
         ClientSettingsResponse:
             type: object
             required: [settings, updatedAt]
