@@ -7,7 +7,9 @@ import java.security.SecureRandom
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** A single-profile loopback HTTP gateway. Close it when the hosting activity ends. */
 class Gateway(
@@ -40,7 +42,30 @@ class Gateway(
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .build()
     @Volatile private var upstream = profile.externalUrl
-    private val upstreamReady = CountDownLatch(1)
+    @Volatile private var upstreamReady = CountDownLatch(1)
+    /** 上流選択の世代。古い確認結果で新しい選択を上書きしないために使う。 */
+    private val selectionGeneration = AtomicInteger()
+
+    /**
+     * 認証用 WebView で得た Cookie を上流の jar へ入れる。 WebView へは渡さず、以後の上流要求へネイティブ側から付与される。
+     *
+     * @param url Cookie を発行した上流の URL (ドメイン・パスの照合に使う)
+     * @param setCookieHeaders `Set-Cookie` ヘッダーの値の並び
+     * @throws IllegalArgumentException url が不正な場合
+     */
+    fun importCookies(url: String, setCookieHeaders: List<String>) {
+        val target = url.toHttpUrl()
+        jar.saveFromResponse(target, setCookieHeaders.mapNotNull { Cookie.parse(target, it) })
+    }
+
+    /**
+     * CF Access のログインへのリダイレクトを検出したときに呼ばれる。 呼び出しはゲートウェイの接続処理スレッドで行われ、同時に複数回呼ばれ得る。 UI
+     * スレッドへの振り分けは呼び出し側で行う。
+     */
+    @Volatile var onAuthRequired: (() -> Unit)? = null
+
+    /** 接続先を確定した後、その上流から算出したサーバ指紋を通知する。 初回登録で保存する用途を想定する。通知は接続処理とは別のスレッドで行われ、取得失敗時は呼ばれない。 */
+    @Volatile var onFingerprint: ((String) -> Unit)? = null
     /** 起動中のループバックポート。未起動時は 0。 */
     val port: Int
         get() = server?.localPort ?: 0
@@ -69,37 +94,88 @@ class Gateway(
         return s.localPort
     }
 
+    /** LAN 疎通の確認をやり直して上流を選び直す (ネットワークの変化時に呼ぶ)。 確認中に来た要求は確認完了まで最大 2 秒待つ。起動前・停止後は何もしない。 */
+    fun reselectUpstream() {
+        if (server == null) return
+        startUpstreamSelection()
+    }
+
     private fun startUpstreamSelection() {
+        val generation = selectionGeneration.incrementAndGet()
+        val ready = CountDownLatch(1)
+        upstreamReady = ready
         pool.execute {
-            try {
-                upstream = chooseUpstream()
-            } finally {
-                upstreamReady.countDown()
-            }
+            val chosen =
+                try {
+                    chooseUpstream().also {
+                        if (selectionGeneration.get() == generation) upstream = it
+                    }
+                } finally {
+                    ready.countDown()
+                }
+            if (selectionGeneration.get() == generation) notifyFingerprint(chosen)
         }
     }
 
-    private fun awaitUpstream(): String =
-        if (upstreamReady.await(UPSTREAM_WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) upstream
-        else profile.externalUrl
+    private fun awaitUpstream(): String {
+        upstreamReady.await(UPSTREAM_WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        return upstream
+    }
 
     private fun chooseUpstream(): String {
         val lan = profile.lanUrl?.takeIf { it.isNotBlank() } ?: return profile.externalUrl
+        return if (probeLan(lan)) lan else profile.externalUrl
+    }
+
+    /** LAN が応答し、指紋の指定があれば一致するときだけ true を返す。 */
+    private fun probeLan(lan: String): Boolean {
         return try {
-            val h = authHeaders()
-            val b = Request.Builder().url(mapUrl(lan, "/api/version"))
-            h.forEach { (k, v) -> b.header(k, v) }
             val probe =
                 client
                     .newBuilder()
                     .callTimeout(LAN_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                     .connectTimeout(LAN_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                     .build()
-            probe.newCall(b.get().build()).execute().use {
-                if (it.isSuccessful) lan else profile.externalUrl
-            }
+            fetchText(probe, lan, "/api/version")
+            val expected = profile.expectedFingerprint ?: return true
+            serverFingerprint(fetchText(probe, lan, "/api/channels")) == expected
         } catch (_: Exception) {
-            profile.externalUrl
+            false
+        }
+    }
+
+    /** 選んだ上流の指紋を取得して [onFingerprint] へ渡す。取得失敗は無視する。 */
+    private fun notifyFingerprint(chosen: String) {
+        val callback = onFingerprint ?: return
+        val fingerprint =
+            try {
+                serverFingerprint(
+                    fetchText(client, chosen, "/api/channels", FINGERPRINT_TIMEOUT_MS)
+                )
+            } catch (_: Exception) {
+                return
+            }
+        callback(fingerprint)
+    }
+
+    /** 認証ヘッダー付きで GET し、成功時の本文を返す。失敗時は [IOException] を投げる。 */
+    private fun fetchText(
+        base: OkHttpClient,
+        upstreamBase: String,
+        target: String,
+        timeoutMs: Long = LAN_PROBE_TIMEOUT_MS,
+    ): String {
+        val b = Request.Builder().url(mapUrl(upstreamBase, target))
+        authHeaders().forEach { (k, v) -> b.header(k, v) }
+        val c =
+            base
+                .newBuilder()
+                .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .build()
+        return c.newCall(b.get().build()).execute().use {
+            if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
+            it.body?.string() ?: throw IOException("Empty body")
         }
     }
 
@@ -188,5 +264,6 @@ class Gateway(
 
 private const val SECRET_BYTES = 32
 private const val LAN_PROBE_TIMEOUT_MS = 1500L
+private const val FINGERPRINT_TIMEOUT_MS = 10000L
 private const val UPSTREAM_WAIT_TIMEOUT_MS = 2000L
 private const val REQUEST_TIMEOUT_MS = 30000

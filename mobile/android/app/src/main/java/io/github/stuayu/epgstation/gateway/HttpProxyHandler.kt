@@ -151,6 +151,7 @@ internal fun Gateway.proxy(input: InputStream, out: OutputStream, req: Incoming,
                         "{\"gatewayError\":\"authRequired\"}",
                         "application/json",
                     )
+                    onAuthRequired?.invoke()
                     return
                 }
                 responseStarted = true

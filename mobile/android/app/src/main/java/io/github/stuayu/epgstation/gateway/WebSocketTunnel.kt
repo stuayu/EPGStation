@@ -83,6 +83,7 @@ internal fun Gateway.websocket(
                 "{\"gatewayError\":\"authRequired\"}",
                 "application/json",
             )
+            onAuthRequired?.invoke()
             return
         }
         out.write("$status\r\n".toByteArray(Charsets.ISO_8859_1))

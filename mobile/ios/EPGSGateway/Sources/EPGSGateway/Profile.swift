@@ -50,9 +50,11 @@ public struct ServerProfile {
   public let subDirectory: String
   public let lanURL: String?
   public let authProviders: [AuthProvider]
+  /// 登録時に得たサーバ指紋 (`serverFingerprint`)。指定時は LAN の指紋が一致したときだけ LAN を採用する
+  public let expectedFingerprint: String?
   public init(
     id: String, externalURL: String, subDirectory: String = "", lanURL: String? = nil,
-    authProviders: [AuthProvider] = []
+    authProviders: [AuthProvider] = [], expectedFingerprint: String? = nil
   ) throws {
     guard authProviders.filter(\.authorization).count <= 1 else {
       throw GatewayError.invalidConfiguration
@@ -62,6 +64,7 @@ public struct ServerProfile {
     self.subDirectory = subDirectory
     self.lanURL = lanURL
     self.authProviders = authProviders
+    self.expectedFingerprint = expectedFingerprint
   }
 }
 

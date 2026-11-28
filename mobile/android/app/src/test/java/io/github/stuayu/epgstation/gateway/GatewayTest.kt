@@ -4,8 +4,10 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -420,5 +422,137 @@ class GatewayTest {
             "/socket.io/?EIO=4&transport=websocket",
             upstream.takeRequest(3, TimeUnit.SECONDS)!!.path,
         )
+    }
+
+    /** 指定した応答を返す LAN 側のサーバ。versionStatus は要求ごとに評価する。 */
+    private fun lanServer(versionStatus: () -> Int = { 200 }, channels: String? = null) =
+        MockWebServer().also { lan ->
+            lan.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse =
+                        when (request.path) {
+                            "/api/version" -> MockResponse().setResponseCode(versionStatus())
+                            "/api/channels" ->
+                                if (channels == null) MockResponse().setResponseCode(404)
+                                else MockResponse().setBody(channels)
+                            else -> MockResponse().setBody("lan")
+                        }
+                }
+            lan.start()
+        }
+
+    private fun startGateway(profile: ServerProfile, configure: (Gateway) -> Unit = {}) {
+        gateway = Gateway(profile, { null }).also(configure)
+        port = gateway.start()
+    }
+
+    @Test
+    fun `指紋が一致する LAN だけを採用する`() {
+        lanServer(channels = """[{"id":2},{"id":1}]""").use { lan ->
+            upstream.enqueue(MockResponse().setBody("external"))
+            startGateway(
+                ServerProfile(
+                    "test",
+                    upstream.url("/").toString(),
+                    lanUrl = lan.url("/").toString(),
+                    expectedFingerprint = serverFingerprint("""[{"id":1},{"id":2}]"""),
+                )
+            )
+            client.newCall(request("/api/items").build()).execute().use {
+                assertEquals("lan", it.body!!.string())
+            }
+            assertEquals(0, upstream.requestCount)
+        }
+    }
+
+    @Test
+    fun `指紋が一致しない LAN は採用せず external へ転送する`() {
+        lanServer(channels = """[{"id":1}]""").use { lan ->
+            upstream.enqueue(MockResponse().setBody("external"))
+            startGateway(
+                ServerProfile(
+                    "test",
+                    upstream.url("/").toString(),
+                    lanUrl = lan.url("/").toString(),
+                    expectedFingerprint = serverFingerprint("""[{"id":9}]"""),
+                )
+            )
+            client.newCall(request("/api/items").build()).execute().use {
+                assertEquals("external", it.body!!.string())
+            }
+            assertEquals("/api/items", upstream.takeRequest(3, TimeUnit.SECONDS)!!.path)
+        }
+    }
+
+    @Test
+    fun `reselectUpstream で LAN 復帰後に LAN へ切り替わる`() {
+        val lanVersion = AtomicInteger(503)
+        lanServer(versionStatus = { lanVersion.get() }).use { lan ->
+            upstream.enqueue(MockResponse().setBody("external"))
+            startGateway(
+                ServerProfile(
+                    "test",
+                    upstream.url("/").toString(),
+                    lanUrl = lan.url("/").toString(),
+                )
+            )
+            client.newCall(request("/api/before").build()).execute().use {
+                assertEquals("external", it.body!!.string())
+            }
+            lanVersion.set(200)
+            gateway.reselectUpstream()
+            client.newCall(request("/api/after").build()).execute().use {
+                assertEquals("lan", it.body!!.string())
+            }
+            assertEquals("/api/before", upstream.takeRequest(3, TimeUnit.SECONDS)!!.path)
+            assertEquals(1, upstream.requestCount)
+        }
+    }
+
+    @Test
+    fun `importCookies した Cookie は次の上流要求に付く`() {
+        upstream.enqueue(MockResponse().setBody("ok"))
+        start()
+        gateway.importCookies(
+            upstream.url("/").toString(),
+            listOf("CF_Authorization=token123; Path=/; HttpOnly"),
+        )
+        client.newCall(request("/api/items").build()).execute().close()
+        val received = upstream.takeRequest(3, TimeUnit.SECONDS)!!
+        assertTrue(received.getHeader("Cookie")!!.contains("CF_Authorization=token123"))
+    }
+
+    @Test
+    fun `Cloudflare Access のリダイレクトで onAuthRequired を呼ぶ`() {
+        upstream.enqueue(
+            MockResponse()
+                .setResponseCode(302)
+                .addHeader("Location", "https://team.cloudflareaccess.com/login")
+        )
+        val called = CountDownLatch(1)
+        val calls = AtomicInteger()
+        startGateway(ServerProfile("test", upstream.url("/").toString())) {
+            it.onAuthRequired = {
+                calls.incrementAndGet()
+                called.countDown()
+            }
+        }
+        client.newCall(request("/api/version").build()).execute().use { assertEquals(401, it.code) }
+        assertTrue("onAuthRequired が呼ばれなかった", called.await(3, TimeUnit.SECONDS))
+        assertEquals(1, calls.get())
+    }
+
+    @Test
+    fun `接続先確定後に上流のサーバ指紋を通知する`() {
+        upstream.enqueue(MockResponse().setBody("""[{"id":5},{"id":4}]"""))
+        val notified = LinkedBlockingQueue<String>()
+        startGateway(ServerProfile("test", upstream.url("/").toString())) {
+            it.onFingerprint = { fp -> notified.add(fp) }
+        }
+        assertEquals(
+            serverFingerprint("""[{"id":4},{"id":5}]"""),
+            notified.poll(3, TimeUnit.SECONDS),
+        )
+        assertEquals("/api/channels", upstream.takeRequest(3, TimeUnit.SECONDS)!!.path)
     }
 }

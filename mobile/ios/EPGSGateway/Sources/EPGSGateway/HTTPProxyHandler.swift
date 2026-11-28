@@ -66,6 +66,7 @@ extension ConnectionHandler {
         completionHandler(.cancel)
         self.reply(
           401, "Unauthorized", "{\"gatewayError\":\"authRequired\"}", type: "application/json")
+        self.gateway.onAuthRequired?()
         return
       }
       self.responseStarted = true
