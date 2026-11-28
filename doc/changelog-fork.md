@@ -15,6 +15,8 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- 視聴画面の NextUp シリーズタブを話数単位にし、次話を話数で判定する → 2026-11-28
+- 選別器の入力は API の応答から組み直す。API は `dropLog` を返さないため、表示用の `qualityLevel` から逆算している (`verified-normal` → 無事故、`drop-detected` → drop あり、`scramble-detected` → エラーあり)。`incomplete` と `unknown` は `dropLog: null` に写るため、実際より並びの順位が低く見えることがある。サーバ側の評価 (`evaluateQuality`) は `incomplete` を返さないので、現状の既定経路では起きない。
 - DLNA sidecar との JSON Lines RPC クライアントと機器 capability を追加 → 2026-11-28
 - シリーズ詳細を話数・放送回・録画候補で表示 → 2026-11-28
 - Web 実況コメントの描画を有界スケジューラに集約 → 2026-11-28
@@ -3337,3 +3339,26 @@ Web のライブ実況と録画過去ログの描画待ちを `client/src/util/C
 - 欠落秒数は `RecordingGapUtil.deriveRecordingGaps()` と同じ区間定義 (受信済み attempt の終了から次の初データまで) を使う。1 秒未満の欠落は切り上げて 1 秒として残す。
 - 録画結果の取得に失敗しても録画一覧は返し、付与だけ諦める (ログに残す)。
 - 未検証: 実ブラウザでの詳細画面のアイコン位置、本番 DB 上の大量録画での一覧応答時間。
+
+## 視聴画面の NextUp シリーズタブを話数単位にし、次話を話数で判定する (2026-11-28)
+
+**背景**: 視聴画面の「シリーズ」タブは録画を 1 本 1 行で並べ、同じ話数の別録画 (再放送・別局) がそのまま並んでいた。連続再生も放送開始時刻で次を決めていたため、同じ話数の別録画が「次」として再生されることがあった。シリーズ詳細 (`SeriesDetail`) は前コミットで話数単位になっており、視聴画面もそろえた。
+
+**何をしたか**:
+- シリーズタブは `GET /api/series/{seriesId}/episodes` を話数単位のページングで末尾まで取得し、`SeriesEpisodeGroup` で 1 話 1 行 (押下で放送回 = 放送局・日時別の録画候補を展開) を表示する。現在再生中の話数は左端の線で、視聴中の録画行は「再生中」、次に再生する録画行は「次」の印で示す。
+- 話数の並び順 (1 話順 / 最新話順) は表示だけに効き、次話の判定には使わない。
+- 次話は `NextEpisodeResolver.resolveNextEpisode()` が決める。現在の話数より大きい話数だけを対象にし、小さい話数から順に、再生できる候補を持つ最初の話数の最良候補 (`SeriesRecordingSelector` の 1 位) を選ぶ。同じ話数の別録画は次話にならない。
+- 現在の録画の話数が不明なときは従来どおり放送開始時刻で「現在より後に始まった最も早い録画」を次とみなす (録画の先頭ページを別途取得する)。次話が無い (話数は判明しているが後の話数に候補が無い) ときは自動再生しない。
+- 「最新」タブは従来どおり。
+- 共通部品 `SeriesEpisodeGroup` / `SeriesEpisodeRecording` に任意の prop (`compact` / `emitPlay` / `currentRecordedId` / `nextRecordedId` / `current` / `next`) を足した。省略時の描画はシリーズ詳細と同じで、詳細画面側は変更していない。
+
+**実装場所**: `client/src/util/NextEpisodeResolver.ts` (純粋関数。話数の録画 → 選別器の入力への逆写像 `toSelectorCandidate()` を含む)、`client/src/components/recorded/watch/NextUpPanel.vue`、`client/src/components/series/SeriesEpisodeGroup.vue` / `SeriesEpisodeRecording.vue`。テストは `test/ut/client-next-episode-resolver.test.js`。
+
+**注意点**:
+- 選別器の入力は API の応答から組み直す。API は `dropLog` を返さないため、表示用の `qualityLevel` から逆算している (`verified-normal` → 無事故、`drop-detected` → drop あり、`scramble-detected` → エラーあり)。`incomplete` と `unknown` は `dropLog: null` に写るため、実際より並びの順位が低く見えることがある。サーバ側の評価 (`evaluateQuality`) は `incomplete` を返さないので、現状の既定経路では起きない。
+- 話数一覧はシリーズ全件を読み切ってから判定に使う (次話の判定に全話数が要るため)。表示も同じ配列を使う。
+- 「次」の判定は話数番号 (`number`) の大小で行う。話数番号が無い録画は候補にしない。
+- 話数一覧の取得に失敗したときは「話数の一覧を取得できませんでした」を出し、次話は従来の判定へ戻す。
+- `NativeVideo` (ネイティブ再生) も `VideoContainer` 経由で同じ `NextUpPanel` を使う (`WatchRecorded.vue` の `ended` / `remainingTime` の中継)。
+
+**未検証**: 実ブラウザでの表示確認 (狭い幅の折り返し、パネル内スクロール、`WebKit` の iPhone サイズでの押下可否)、連続再生の実動作 (カウントダウン・自動遷移)。単体テストは判定の純粋関数だけを確かめている。

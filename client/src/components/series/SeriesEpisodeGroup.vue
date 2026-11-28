@@ -1,5 +1,5 @@
 <template>
-    <section class="episode-group">
+    <section class="episode-group" v-bind:class="{ 'episode-group--compact': compact, 'episode-group--current': containsCurrent }">
         <button class="episode-group__header" type="button" :aria-expanded="expanded" @click="$emit('toggle')">
             <img :src="episode.thumbnail || './img/noimg.png'" alt="" class="episode-group__image" />
             <span class="episode-group__body">
@@ -21,7 +21,7 @@
                     <v-chip v-if="broadcast.broadcastId !== null" size="x-small">{{ airTypeLabel(broadcast.airType) }}</v-chip>
                 </div>
                 <SyobocalComment v-if="broadcast.broadcastComment" :comment="broadcast.broadcastComment" class="episode-group__comment"></SyobocalComment>
-                <SeriesEpisodeRecording v-for="recording in broadcast.recordings" :key="recording.recordedId" :recording="recording"></SeriesEpisodeRecording>
+                <SeriesEpisodeRecording v-for="recording in broadcast.recordings" :key="recording.recordedId" :recording="recording" :emitPlay="emitPlay" :current="recording.recordedId === currentRecordedId" :next="recording.recordedId === nextRecordedId" @play="$emit('play', $event)"></SeriesEpisodeRecording>
             </section>
         </div>
     </section>
@@ -31,10 +31,21 @@ import * as apid from '../../../../api';
 import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
 import SeriesEpisodeRecording from './SeriesEpisodeRecording.vue';
 import SyobocalComment from './SyobocalComment.vue';
-@Component({ components: { SeriesEpisodeRecording, SyobocalComment }, emits: ['toggle', 'edit-comment'] })
+@Component({ components: { SeriesEpisodeRecording, SyobocalComment }, emits: ['toggle', 'edit-comment', 'play'] })
 class SeriesEpisodeGroup extends Vue {
     @Prop({ required: true }) readonly episode!: apid.SeriesEpisodeGroup;
     @Prop({ default: false }) readonly expanded!: boolean;
+    // 以下は視聴画面の NextUp パネル用の任意項目。省略時はシリーズ詳細と同じ表示になる
+    // compact: サムネイルを小さくする
+    @Prop({ default: false }) readonly compact!: boolean;
+    // emitPlay: 再生を router-link でなく 'play' の通知にする (配信方式を親が決める)
+    @Prop({ default: false }) readonly emitPlay!: boolean;
+    // 視聴中の録画 ID / 次に再生する録画 ID (該当の録画行へ「再生中」「次」を付ける)
+    @Prop({ default: null }) readonly currentRecordedId!: number | null;
+    @Prop({ default: null }) readonly nextRecordedId!: number | null;
+    get containsCurrent(): boolean {
+        return this.currentRecordedId !== null && this.episode.broadcasts.some(broadcast => broadcast.recordings.some(recording => recording.recordedId === this.currentRecordedId));
+    }
     get recordingCount(): number { return this.episode.broadcasts.reduce((sum, broadcast) => sum + broadcast.recordings.length, 0); }
     get watchLabel(): string | null {
         return this.episode.watchStatus === 'watched' ? '視聴済み' : this.episode.watchStatus === 'watching' ? '視聴中' : this.episode.watchStatus === 'unwatched' ? '未視聴' : null;
@@ -53,6 +64,9 @@ export default toNative(SeriesEpisodeGroup);
 .episode-group__body { display: flex; flex: 1; min-width: 0; flex-direction: column; }
 .episode-group__title, .episode-group__comment { overflow-wrap: anywhere; }
 .episode-group__content { padding: 0 8px 12px 16px; }
+.episode-group--current { box-shadow: inset 3px 0 0 0 rgb(var(--v-theme-primary)); }
+.episode-group--compact .episode-group__image { width: 64px; }
+.episode-group--compact .episode-group__content { padding: 0 0 8px 0; }
 .episode-group__broadcast { padding: 12px 0; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 @media (max-width: 599px) { .episode-group__image { width: 80px; } .episode-group__header { gap: 8px; } }
 </style>
