@@ -25,6 +25,8 @@ import IRecordedTagApiModel from './api/recordedTag/IRecordedTagApiModel';
 import RecordedTagApiModel from './api/recordedTag/RecordedTagApiModel';
 import ISavedSearchApiModel from './api/savedSearch/ISavedSearchApiModel';
 import SavedSearchApiModel from './api/savedSearch/SavedSearchApiModel';
+import IDtcpCredentialApiModel from './api/dtcp/IDtcpCredentialApiModel';
+import DtcpCredentialApiModel from './api/dtcp/DtcpCredentialApiModel';
 import IRecordingPresetApiModel from './api/recordingPreset/IRecordingPresetApiModel';
 import RecordingPresetApiModel from './api/recordingPreset/RecordingPresetApiModel';
 import IRecordingApiModel from './api/recording/IRecordingApiModel';
@@ -193,6 +195,7 @@ export default (container: Container): void => {
     container.bind<ISnsApiModel>('ISnsApiModel').to(SnsApiModel).inSingletonScope();
     container.bind<IRecordedTagApiModel>('IRecordedTagApiModel').to(RecordedTagApiModel).inSingletonScope();
     container.bind<ISavedSearchApiModel>('ISavedSearchApiModel').to(SavedSearchApiModel).inSingletonScope();
+    container.bind<IDtcpCredentialApiModel>('IDtcpCredentialApiModel').to(DtcpCredentialApiModel).inSingletonScope();
     container.bind<IRecordingPresetApiModel>('IRecordingPresetApiModel').to(RecordingPresetApiModel).inSingletonScope();
 
     container.bind<IRecordingApiModel>('IRecordingApiModel').to(RecordingApiModel).inSingletonScope();

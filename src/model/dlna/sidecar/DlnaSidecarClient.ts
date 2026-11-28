@@ -4,15 +4,19 @@ import { inject, injectable } from 'inversify';
 import { StringDecoder } from 'string_decoder';
 import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
+import { registerChildProcess } from '../../../util/ChildProcessRegistry';
 import IDlnaSidecarClient, { DlnaSidecarCallOption, DlnaSidecarClientOption } from './IDlnaSidecarClient';
 import {
     DLNA_SIDECAR_ERROR_CODE,
     DlnaSidecarError,
     DlnaSidecarErrorBody,
+    DlnaSidecarErrorCode,
+    DlnaSidecarErrorData,
     DlnaSidecarMethod,
     DlnaSidecarNotification,
     DlnaSidecarParams,
     DlnaSidecarResults,
+    isDlnaSidecarRemoteErrorCode,
     parseDlnaSidecarLine,
 } from './DlnaSidecarProtocol';
 
@@ -273,6 +277,8 @@ export default class DlnaSidecarClient extends EventEmitter implements IDlnaSide
         }
 
         this.child = child;
+        // Operator 終了時に一緒に止める (子プロセスの一覧は ChildProcessRegistry が持つ)
+        registerChildProcess(child);
         this.spawnedAt = Date.now();
         const io: ChildIoState = {
             stdoutChunks: [],
@@ -497,12 +503,20 @@ export default class DlnaSidecarClient extends EventEmitter implements IDlnaSide
     }
 
     /**
-     * sidecar のエラー応答を例外へ変換する (秘密情報を含みうる文言は伏せる)
+     * sidecar のエラー応答を例外へ変換する (秘密情報を含みうる文言は伏せる)。
+     * エラーコード表に無いコードは仕様違反として INTERNAL_ERROR に寄せ、元のコードを data.rawCode へ残す。
      * @param body: DlnaSidecarErrorBody
      * @return DlnaSidecarError
      */
     private toSidecarError(body: DlnaSidecarErrorBody): DlnaSidecarError {
-        return new DlnaSidecarError(body.code, this.maskText(body.message), body.data);
+        const message = this.maskText(body.message);
+        if (isDlnaSidecarRemoteErrorCode(body.code) === true) {
+            return new DlnaSidecarError(body.code, message, body.data);
+        }
+        const data: DlnaSidecarErrorData = { ...(body.data ?? {}) };
+        data.rawCode = body.code.slice(0, 64);
+
+        return new DlnaSidecarError('INTERNAL_ERROR', message, data);
     }
 
     /**
@@ -657,7 +671,7 @@ export default class DlnaSidecarClient extends EventEmitter implements IDlnaSide
      * @param message: string
      * @param sendCancel: boolean
      */
-    private abortPending(id: number, code: string, message: string, sendCancel: boolean): void {
+    private abortPending(id: number, code: DlnaSidecarErrorCode, message: string, sendCancel: boolean): void {
         const entry = this.takePending(id);
         if (entry === null) {
             return;
@@ -706,7 +720,7 @@ export default class DlnaSidecarClient extends EventEmitter implements IDlnaSide
      * @param code: string
      * @param message: string
      */
-    private rejectAll(code: string, message: string): void {
+    private rejectAll(code: DlnaSidecarErrorCode, message: string): void {
         for (const id of [...this.pending.keys()]) {
             this.abortPending(id, code, message, false);
         }

@@ -21,6 +21,178 @@ paths:
                             schema:
                                 type: array
                                 items: { $ref: '#/components/schemas/BackendInfo' }
+    /dlna/status:
+        get:
+            summary: DLNA の状態を取得
+            tags: [dlna]
+            responses:
+                '200': { description: 状態, content: { application/json: { schema: { $ref: '#/components/schemas/DlnaStatus' } } } }
+    /dlna/devices:
+        get:
+            summary: キャッシュされた機器一覧
+            tags: [dlna]
+            responses:
+                '200': { description: 機器一覧, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DlnaDevice' } } } } }
+                '409': { description: DLNA 無効 }
+    /dlna/devices/{deviceId}/items:
+        get:
+            summary: 機器のコンテンツ一覧
+            tags: [dlna]
+            parameters:
+                - { name: deviceId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+                - { name: parentId, in: query, schema: { type: string, default: '0' } }
+                - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+                - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+            responses:
+                '200': { description: コンテンツ一覧, content: { application/json: { schema: { $ref: '#/components/schemas/DlnaItemPage' } } } }
+                '404': { description: 機器が存在しない }
+                '409': { description: DLNA 無効 }
+    /dlna/discover:
+        post:
+            summary: 機器を探索
+            tags: [dlna]
+            responses:
+                '200': { description: 探索結果, content: { application/json: { schema: { $ref: '#/components/schemas/DlnaDiscoverResult' } } } }
+                '409': { description: DLNA 無効 }
+    /dlna/devices/{deviceId}/sync:
+        post:
+            summary: 機器のコンテンツを同期
+            tags: [dlna]
+            parameters:
+                - { name: deviceId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            responses:
+                '200': { description: 同期結果, content: { application/json: { schema: { $ref: '#/components/schemas/DlnaSyncResult' } } } }
+                '404': { description: 機器が存在しない }
+                '409': { description: DLNA 無効 }
+    /dtcp/credentials:
+        get:
+            summary: DTCP-IP 認証情報の一覧を取得
+            description: 管理者専用。証明書と秘密鍵の値は返さない。
+            tags: [dtcp]
+            responses:
+                '200':
+                    description: プロファイル一覧
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DtcpCredentialItems' }
+                '401': { description: 認証が必要 }
+                '403': { description: 管理者権限が必要 }
+        post:
+            summary: DTCP-IP 認証情報を登録
+            tags: [dtcp]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/CreateDtcpCredentialOption' }
+            responses:
+                '201':
+                    description: 登録したプロファイル
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DtcpCredentialItem' }
+                '400': { description: 入力または認証情報が不正 }
+                '401': { description: 認証が必要 }
+                '403': { description: 管理者権限が必要 }
+    /dtcp/credentials/backup:
+        get:
+            summary: 暗号化済み DTCP-IP 認証情報をバックアップ
+            tags: [dtcp]
+            responses:
+                '200':
+                    description: 暗号化済みバックアップ
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DtcpCredentialBackup' }
+                '401': { description: 認証が必要 }
+                '403': { description: 管理者権限が必要 }
+    /dtcp/credentials/restore:
+        post:
+            summary: 暗号化済み DTCP-IP 認証情報を復元
+            tags: [dtcp]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/DtcpCredentialBackup' }
+            responses:
+                '200':
+                    description: 復元結果
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DtcpCredentialRestoreResult' }
+                '400': { description: バックアップが不正または復号できない }
+                '401': { description: 認証が必要 }
+                '403': { description: 管理者権限が必要 }
+    /dtcp/credentials/{dtcpCredentialId}:
+        parameters:
+            - $ref: '#/components/parameters/PathDtcpCredentialId'
+        put:
+            summary: DTCP-IP 認証情報を変更
+            tags: [dtcp]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/UpdateDtcpCredentialOption' }
+            responses:
+                '200':
+                    description: 更新したプロファイル
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DtcpCredentialItem' }
+                '400': { description: 入力または認証情報が不正 }
+                '401': { description: 認証が必要 }
+                '403': { description: 管理者権限が必要 }
+                '404': { description: 存在しない }
+        delete:
+            summary: DTCP-IP 認証情報を削除
+            tags: [dtcp]
+            responses:
+                '204': { description: 削除成功 }
+                '401': { description: 認証が必要 }
+                '403': { description: 管理者権限が必要 }
+                '404': { description: 存在しない }
+    /dtcp/credentials/{dtcpCredentialId}/activate:
+        parameters:
+            - $ref: '#/components/parameters/PathDtcpCredentialId'
+        post:
+            summary: DTCP-IP 認証情報を有効化
+            tags: [dtcp]
+            responses:
+                '200':
+                    description: 有効化したプロファイル
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DtcpCredentialItem' }
+                '401': { description: 認証が必要 }
+                '403': { description: 管理者権限が必要 }
+                '404': { description: 存在しない }
+    /dtcp/credentials/{dtcpCredentialId}/reveal:
+        parameters:
+            - $ref: '#/components/parameters/PathDtcpCredentialId'
+        post:
+            summary: DTCP-IP 認証情報を再認証して表示
+            description: 認証が無効な場合は拒否する。応答は保存しない。
+            tags: [dtcp]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/DtcpRevealOption' }
+            responses:
+                '200':
+                    description: 認証情報
+                    headers:
+                        Cache-Control:
+                            description: no-store
+                            schema: { type: string }
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DtcpCredentialReveal' }
+                '401': { description: 認証またはパスワードが不正 }
+                '403': { description: 認証無効または管理者権限がない }
+                '404': { description: 存在しない }
     /series/{seriesId}/episodes:
         get:
             summary: シリーズの話数別録画候補
@@ -429,6 +601,69 @@ components:
                                 error: { type: string, nullable: true }
                         activeUpstreams: { type: integer }
                         lastError: { type: string, nullable: true }
+        DlnaStatus:
+            type: object
+            properties:
+                enabled: { type: boolean }
+                state: { type: string, enum: [disabled, stopped, starting, running, error] }
+                sidecarRunning: { type: boolean }
+                protocolVersion: { type: integer, nullable: true }
+                pydtcpipVersion: { type: string, nullable: true }
+                restartCount: { type: integer }
+                discoverIntervalSec: { type: integer }
+                lastDiscoverAt: { type: integer, nullable: true }
+                lastError: { type: object, nullable: true }
+                dtcpCredentialsConfigured: { type: boolean }
+        DlnaDevice:
+            type: object
+            additionalProperties: true
+            properties:
+                id: { type: integer }
+                udn: { type: string }
+                friendlyName: { type: string }
+                capabilities: { type: object }
+                online: { type: boolean }
+        DlnaItem:
+            type: object
+            additionalProperties: true
+            properties:
+                id: { type: integer }
+                deviceId: { type: integer }
+                objectId: { type: string }
+                parentId: { type: string }
+                metadata: { type: object }
+                protection: { type: object, nullable: true }
+                resources: { type: array, items: { type: object } }
+                stale: { type: boolean }
+        DlnaItemPage:
+            type: object
+            properties:
+                total: { type: integer }
+                items: { type: array, items: { $ref: '#/components/schemas/DlnaItem' } }
+        DlnaDiscoverResult:
+            type: object
+            additionalProperties: true
+            properties:
+                foundCount: { type: integer }
+                updatedCount: { type: integer }
+                offlineCount: { type: integer }
+                describeFailedCount: { type: integer }
+                discoveredAt: { type: integer }
+        DlnaSyncResult:
+            type: object
+            additionalProperties: true
+            properties:
+                deviceId: { type: integer }
+                status: { type: string, enum: [completed, partial, failed] }
+                reason: { type: string, nullable: true }
+                seenCount: { type: integer }
+                addedCount: { type: integer }
+                updatedCount: { type: integer }
+                unchangedCount: { type: integer }
+                staleCount: { type: integer }
+                truncated: { type: boolean }
+                durationMs: { type: integer }
+                syncedAt: { type: integer }
         SeriesEpisodesResult:
             type: object
             required: [total, offset, limit, episodes]
@@ -6176,6 +6411,164 @@ components:
                 updatedAt:
                     $ref: '#/components/schemas/UnixtimeMS'
 
+        DtcpCredentialId:
+            description: DTCP-IP 認証情報プロファイル id
+            type: integer
+
+        DtcpCredentialItem:
+            type: object
+            required:
+                - id
+                - name
+                - certificateFingerprint
+                - deviceId
+                - isActive
+                - hasCertificate
+                - hasPrivateKey
+                - createdAt
+                - updatedAt
+            properties:
+                id: { $ref: '#/components/schemas/DtcpCredentialId' }
+                name:
+                    type: string
+                certificateFingerprint:
+                    description: 証明書の SHA-256 の先頭 16 文字
+                    type: string
+                deviceId:
+                    description: 証明書の機器 ID (16 進大文字 10 桁)
+                    type: string
+                isActive:
+                    description: 有効なプロファイル (同時に 1 件だけ)
+                    type: boolean
+                hasCertificate:
+                    type: boolean
+                hasPrivateKey:
+                    type: boolean
+                createdAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                updatedAt: { $ref: '#/components/schemas/UnixtimeMS' }
+
+        DtcpCredentialItems:
+            type: object
+            required: [items]
+            properties:
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/DtcpCredentialItem' }
+
+        CreateDtcpCredentialOption:
+            description: 証明書と秘密鍵は検証 (形式・DTLA 署名・鍵の一致) を通ったものだけ保存される
+            type: object
+            required: [name, certificate, privateKey]
+            additionalProperties: false
+            properties:
+                name:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                certificate:
+                    description: 16 進文字列 (176 文字)。空白・改行を含んでよい
+                    type: string
+                    maxLength: 4096
+                privateKey:
+                    description: 16 進文字列 (40 文字)。空白・改行を含んでよい
+                    type: string
+                    maxLength: 1024
+
+        UpdateDtcpCredentialOption:
+            description: 名前だけを変える場合は name のみ。値を差し替える場合は certificate と privateKey を両方指定する
+            type: object
+            additionalProperties: false
+            properties:
+                name:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                certificate:
+                    type: string
+                    maxLength: 4096
+                privateKey:
+                    type: string
+                    maxLength: 1024
+
+        DtcpRevealOption:
+            description: 認証有効時はログイン中のシステム管理者のパスワードを再入力する
+            type: object
+            required: [password]
+            additionalProperties: false
+            properties:
+                password:
+                    type: string
+                    minLength: 1
+                    maxLength: 200
+
+        DtcpCredentialReveal:
+            description: '証明書・秘密鍵の平文。応答は Cache-Control: no-store'
+            type: object
+            required: [id, name, certificateFingerprint, deviceId, certificate, privateKey]
+            properties:
+                id: { $ref: '#/components/schemas/DtcpCredentialId' }
+                name:
+                    type: string
+                certificateFingerprint:
+                    type: string
+                deviceId:
+                    type: string
+                certificate:
+                    description: 16 進文字列 (小文字)
+                    type: string
+                privateKey:
+                    description: 16 進文字列 (小文字)
+                    type: string
+
+        DtcpCredentialBackupProfile:
+            type: object
+            required: [name, certificateEnc, privateKeyEnc, certificateFingerprint, deviceId, isActive]
+            properties:
+                name:
+                    type: string
+                certificateEnc:
+                    description: ISecretCrypto で暗号化されたまま (別の鍵の環境では復元できない)
+                    type: string
+                privateKeyEnc:
+                    description: ISecretCrypto で暗号化されたまま (別の鍵の環境では復元できない)
+                    type: string
+                certificateFingerprint:
+                    type: string
+                deviceId:
+                    type: string
+                isActive:
+                    type: boolean
+
+        DtcpCredentialBackup:
+            description: 暗号化済みの認証情報バックアップ。平文の証明書・秘密鍵は含まない
+            type: object
+            required: [format, version, createdAt, profiles]
+            properties:
+                format:
+                    type: string
+                    enum: [epgstation-dtcp-credentials]
+                version:
+                    type: integer
+                    enum: [1]
+                createdAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                profiles:
+                    type: array
+                    items: { $ref: '#/components/schemas/DtcpCredentialBackupProfile' }
+
+        DtcpCredentialRestoreResult:
+            type: object
+            required: [restored, skipped, activated]
+            properties:
+                restored:
+                    description: 復元したプロファイル数
+                    type: integer
+                skipped:
+                    description: 指紋が既に登録済みのため取り込まなかったプロファイル数
+                    type: integer
+                activated:
+                    description: 現在有効なプロファイルが無く、バックアップ内に有効なものが 1 件だけあった場合のみ true
+                    type: boolean
+
         SnsAccountId:
             description: SNS 連携アカウント id
             type: integer
@@ -7261,6 +7654,14 @@ components:
             required: true
             schema:
                 $ref: '#/components/schemas/RecordingPresetId'
+
+        PathDtcpCredentialId:
+            description: DTCP-IP 認証情報プロファイル id
+            in: path
+            name: dtcpCredentialId
+            required: true
+            schema:
+                type: integer
 
         PathSnsAccountId:
             description: SNS 連携アカウント id

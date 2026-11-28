@@ -1,3 +1,4 @@
+import IDlnaSyncModel from '../dlna/sync/IDlnaSyncModel';
 import { ChildProcess } from 'child_process';
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../api';
@@ -277,6 +278,11 @@ export default class IPCServer implements IIPCServer {
         this.functions[ModelName.appSetting] = this.getAppSettingFunctions();
         this.functions[ModelName.update] = this.getUpdateFunctions();
         this.functions[ModelName.reminder] = this.getReminderFunctions();
+        this.functions[ModelName.dlna] = {
+            getStatus: async () => container.get<IDlnaSyncModel>('IDlnaSyncModel').getStatus(),
+            discoverNow: async () => container.get<IDlnaSyncModel>('IDlnaSyncModel').discoverNow(),
+            syncDevice: async msg => container.get<IDlnaSyncModel>('IDlnaSyncModel').syncDevice(this.getArgsValue<number>(msg, 'deviceId')),
+        };
         this.functions[ModelName.power] = { cancel: async () => container.get<any>('IPowerManageModel').cancel() };
     }
 

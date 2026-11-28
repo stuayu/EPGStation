@@ -64,6 +64,7 @@ export default class IPCClient implements IIPCClient {
     public appSetting!: IPCAppSettingManageModel;
     public update!: IPCUpdateManageModel;
     public reminder!: import('./IIPCClient').IPCProgramReminderManageModel;
+    public dlna!: import('./IIPCClient').IPCDlnaModel;
     public power!: import('./IIPCClient').IPowerManageModel;
 
     private log: ILogger;
@@ -96,6 +97,11 @@ export default class IPCClient implements IIPCClient {
         this.setAppSetting();
         this.setUpdate();
         this.setReminder();
+        this.dlna = {
+            getStatus: () => this.send({ model: ModelName.dlna, func: 'getStatus' }),
+            discoverNow: () => this.send({ model: ModelName.dlna, func: 'discoverNow' }, 0),
+            syncDevice: deviceId => this.send({ model: ModelName.dlna, func: 'syncDevice', args: { deviceId } }, 0),
+        };
         this.power = { cancel: () => this.send({ model: ModelName.power, func: 'cancel' }) };
     }
 

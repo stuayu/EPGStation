@@ -54,3 +54,8 @@ categories:
       - stdout
     level: info
 
+  audit:
+    appenders:
+      - system
+      - stdout
+    level: info

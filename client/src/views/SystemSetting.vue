@@ -10,6 +10,7 @@
                     <v-tab value="basic">基本</v-tab>
                     <v-tab value="preset">録画プリセット</v-tab>
                     <v-tab value="integration">連携</v-tab>
+                    <v-tab value="dtcp">DLNA / DTCP-IP</v-tab>
                     <v-tab value="notification">通知</v-tab>
                     <v-tab value="series">シリーズ管理</v-tab>
                     <v-tab value="config">設定ファイル</v-tab>
@@ -140,6 +141,10 @@
                         <!-- 録画プリセットタブ: 予約・ルールへ読み込む録画設定の組を管理する (保存は各操作で即時に行われる) -->
                         <v-window-item value="preset">
                             <RecordingPresetManager></RecordingPresetManager>
+                        </v-window-item>
+
+                        <v-window-item value="dtcp">
+                            <DtcpCredentialManager v-if="tab === 'dtcp'" :auth-enabled="isAuthEnabled"></DtcpCredentialManager>
                         </v-window-item>
 
                         <v-window-item value="integration">
@@ -988,7 +993,7 @@
                             </div>
                         </v-window-item>
                     </v-window>
-                    <div v-if="tab !== 'update' && tab !== 'account' && tab !== 'config' && tab !== 'preset'" class="mt-6">
+                    <div v-if="tab !== 'update' && tab !== 'account' && tab !== 'config' && tab !== 'preset' && tab !== 'dtcp'" class="mt-6">
                         <v-btn color="primary" :loading="saving" @click="save">保存</v-btn>
                     </div>
                 </v-card-text>
@@ -1028,6 +1033,7 @@ import TitleBar from '@/components/titleBar/TitleBar.vue';
 import UpdatePanel from '@/components/update/UpdatePanel.vue';
 import ConfigFormPanel from '@/components/settings/ConfigFormPanel.vue';
 import RecordingPresetManager from '@/components/settings/RecordingPresetManager.vue';
+import DtcpCredentialManager from '@/components/settings/DtcpCredentialManager.vue';
 import IAuthApiModel, { AuthUserItem } from '@/model/api/auth/IAuthApiModel';
 import container from '@/model/ModelContainer';
 import IChannelsApiModel from '@/model/api/channels/IChannelsApiModel';
@@ -1080,7 +1086,7 @@ interface ChannelMapEntryForm {
     syobocal: boolean;
 }
 
-@Component({ components: { TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager } })
+@Component({ components: { TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager } })
 class SystemSetting extends Vue {
     // 一括解析ジョブの進捗ポーリング間隔
     private static readonly ANALYZE_JOB_POLLING_INTERVAL = 2000;

@@ -36,6 +36,7 @@ HDR HLG から SDR への色変換は素材に応じた判定が必要です。�
     - [QSVEncC / NVEncC / VCEEncC のパスを指定したい](#qsvencc)
 - [stuayu フォーク独自の設定](#stuayu-フォーク独自の設定)
     - [ログイン認証・SSO を有効にしたい](#auth)
+    - [DTCP-IP 認証情報を管理したい](#dtcp-ip-認証情報)
     - [番組延長で録画開始が遅れる場合の待ち時間を変えたい](#recording)
     - [機能ごとの有効・無効を切り替えたい](#featureflags)
     - [シリーズ名の抽出に LLM を使いたい](#seriesllm)
@@ -502,6 +503,12 @@ vceencc: '/usr/local/bin/VCEEncC'
 > (config.yml のコメントや書式は失われません)。
 > ただし **DB 接続設定 (`dbtype` / `mysql` / `sqlite`) と認証設定 (`auth`) は画面から編集できません**。
 > 前者は差分自体を DB から読むため誤設定で復旧できなくなるから、後者は画面へ入る手段そのものだからです。
+
+### DTCP-IP 認証情報
+
+正規に取得し利用権限を持つ機器証明書と秘密鍵を、システム設定の「DLNA / DTCP-IP」で管理します。証明書は 88 バイト、秘密鍵は 20 バイトの 16 進文字列です。空白や改行は除去されます。登録時は形式、証明書の署名、証明書と秘密鍵の一致を検証します。
+
+値は `ISecretCrypto` で暗号化して DB に保存し、一覧には指紋と機器 ID を表示します。平文の表示には認証有効時の管理者パスワードが必要です。認証が無効な場合は表示できません。暗号化されたバックアップの復元には、作成元と同じ暗号化鍵が必要です。既定の鍵は `data/key/secret.key` にあります。有効な認証情報の変更は sidecar の次回起動から反映されます。
 
 ### auth
 
@@ -1155,6 +1162,21 @@ reservation:
 
 新スケジューラへ切り替えると、予約の競合判定と録画側のチューナー計画に同じ計画結果を使う。
 `planner` が既定の予約スケジューラ。`reservation:` がある場合も `scheduler` を省略すれば planner を使う。従来方式へ戻す場合は `reservation.scheduler: legacy` を指定する。`plannedEndAt` は planner のときだけ有効。`legacy` では予約の `endAt` を使う。
+
+### dlna
+
+DLNA 録画機の探索とコンテンツ一覧のキャッシュを有効にする設定。既定では無効で、sidecar は起動しない。有効にする前に `dlna-sidecar/README.md` に従い Python 3.13 以上と依存パッケージを準備する。設定変更には Operator の再起動が必要。
+
+```yaml
+dlna:
+    enabled: false
+    pythonPath: python3 # Windows の既定は python
+    sidecarDir: dlna-sidecar
+    discoverIntervalSec: 600
+    # interface: 192.168.0.10
+```
+
+`pythonPath` は Python の実行ファイル、`sidecarDir` は sidecar のディレクトリで、相対パスはリポジトリ直下を基準にする。探索間隔は秒単位で 60〜86400 に丸める。`interface` は探索に使う LAN 側 IPv4 アドレスで、省略すると OS に任せる。
 
 ### epgRealtime
 

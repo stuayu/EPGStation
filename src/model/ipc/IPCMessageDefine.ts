@@ -117,6 +117,7 @@ export enum ModelName {
     update = 'update',
     reminder = 'reminder',
     power = 'power',
+    dlna = 'dlna',
 }
 
 export enum PowerFunctions {

@@ -949,6 +949,20 @@ stream:
 #     # 上限を超えると最も古いストリームを閉じて新しい要求を受け付けます
 #     maxStreams: 4
 
+# DLNA 録画機連携 (sidecar)。既定は無効 (enabled: true で Operator が Python sidecar を起動します)。
+# sidecar の準備: dlna-sidecar/README.md の手順で Python 3.13 以上の venv を作り、pydtcpip を入れる
+# dlna:
+#     # sidecar を起動するか。既定 false
+#     enabled: false
+#     # 既定は python3 (pydtcpip を入れた Python 3.13 以上を指定)。推奨は venv の絶対パス (例: /opt/epgstation/dlna-sidecar/.venv/bin/python)
+#     pythonPath: python3
+#     # sidecar のソースがあるディレクトリ (既定はリポジトリ直下の dlna-sidecar。相対パスはリポジトリ直下基準)
+#     sidecarDir: dlna-sidecar
+#     # SSDP で機器を探す間隔 (秒)。既定 600。60〜86400
+#     discoverIntervalSec: 600
+#     # SSDP 検索に使う LAN 側 IPv4 (任意。省略時は OS 任せ)
+#     # interface: 192.168.0.10
+
 # 機能フラグ。**未指定の項目は有効**として扱われます。
 # 止めたい機能だけ false を書いてください (featureFlags 自体を省略すると全機能が有効)。
 # featureFlags:

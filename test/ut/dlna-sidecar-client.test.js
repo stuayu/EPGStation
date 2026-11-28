@@ -111,13 +111,25 @@ test('並行して送った呼び出しは id で対応づいて各自の応答�
     );
 });
 
-test('sidecar のエラー応答は code と data を保ったまま reject される', async (t) => {
+test('エラーコード表に載った sidecar のエラー応答は code と data を保ったまま reject される', async (t) => {
+    const { client } = createClient(t);
+
+    await assert.rejects(client.call('failKnown', {}), (error) => {
+        assert.equal(error.name, 'DlnaSidecarError');
+        assert.equal(error.code, 'OUTPUT_IN_USE');
+        assert.deepEqual(error.data, { reason: 'fixture', n: 3 });
+
+        return true;
+    });
+});
+
+test('エラーコード表に無い sidecar のコードは INTERNAL_ERROR に寄せ、元のコードを data.rawCode に残す', async (t) => {
     const { client } = createClient(t);
 
     await assert.rejects(client.call('fail', {}), (error) => {
         assert.equal(error.name, 'DlnaSidecarError');
-        assert.equal(error.code, 'FAKE_FAILURE');
-        assert.deepEqual(error.data, { reason: 'fixture', n: 3 });
+        assert.equal(error.code, 'INTERNAL_ERROR');
+        assert.deepEqual(error.data, { reason: 'fixture', n: 3, rawCode: 'FAKE_FAILURE' });
 
         return true;
     });

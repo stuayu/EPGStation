@@ -485,6 +485,13 @@ namespace Configuration {
             },
         },
         streamFilePath: path.join(__dirname, '..', '..', 'data', 'streamfiles'),
+        // DLNA sidecar は既定で起動しない (既存環境の挙動を変えない)
+        dlna: {
+            enabled: false,
+            pythonPath: process.platform === 'win32' ? 'python' : 'python3',
+            sidecarDir: path.join(__dirname, '..', '..', 'dlna-sidecar'),
+            discoverIntervalSec: 600,
+        },
     };
 }
 

@@ -14,6 +14,7 @@ import * as path from 'path';
 import type { ServeStaticOptions } from 'serve-static';
 import urljoin from 'url-join';
 import FileUtil from '../../util/FileUtil';
+import { toSafeOpenApiErrorLog, toSafeRequestError } from '../../util/RequestErrorUtil';
 import IAuthModel from '../auth/IAuthModel';
 import {
     isAdminApiPath,
@@ -263,12 +264,14 @@ class ServiceServer implements IServiceServer {
                 },
             },
             errorMiddleware: (err, _req, res, _next) => {
-                this.log.system.error(err);
-                res.status(400);
-                res.json(err);
+                // 受信本文 (err.body) や入力値をログ・応答へ出さない (認証情報などの秘密値を含みうるため)
+                const safe = toSafeRequestError(err);
+                this.log.system.error(`request error: ${safe.status} ${safe.type ?? 'unknown'}`);
+                res.status(safe.status);
+                res.json({ message: safe.message });
             },
             errorTransformer: openApi => {
-                this.log.system.error(openApi);
+                this.log.system.error(toSafeOpenApiErrorLog(openApi));
                 const message =
                     typeof openApi === 'object' && openApi !== null && 'message' in openApi
                         ? String(openApi.message)

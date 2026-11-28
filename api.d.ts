@@ -3356,3 +3356,103 @@ export interface BackendInfo {
         lastError: string | null;
     };
 }
+/** DLNA sidecar とキャッシュの API */
+export type DlnaStatus = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaStatus;
+export type DlnaDiscoverResult = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaDiscoverResult;
+export type DlnaSyncResult = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaSyncResult;
+export interface DlnaDevice {
+    id: number; udn: string; friendlyName: string; manufacturer: string | null; modelName: string | null;
+    modelNumber: string | null; firmware: string | null; location: string; profile: string;
+    capabilities: Record<string, unknown>; online: boolean; lastSeenAt: number | null; lastSyncedAt: number | null;
+    createdAt: number; updatedAt: number;
+}
+export interface DlnaItem {
+    id: number; deviceId: number; objectId: string; parentId: string; kind: 'container' | 'item'; title: string;
+    upnpClass: string | null; metadata: Record<string, unknown>; protection: Record<string, unknown> | null;
+    resources: unknown[]; durationSec: number | null; startAt: number | null; channelName: string | null;
+    updatedAt: number; lastSeenSyncId: number; stale: boolean;
+}
+export interface DlnaItemPage { total: number; items: DlnaItem[]; }
+// ------------------------------------------------------------------
+// DLNA / DTCP-IP 認証情報 (機器証明書・秘密鍵の登録・管理。管理者限定)
+// ------------------------------------------------------------------
+
+export type DtcpCredentialId = number;
+
+// 一覧・作成・更新の応答。証明書・秘密鍵の値は含めない (値は reveal でだけ返す)
+export interface DtcpCredentialItem {
+    id: DtcpCredentialId;
+    name: string;
+    // 証明書の SHA-256 の先頭 16 文字
+    certificateFingerprint: string;
+    // 証明書の機器 ID (16 進大文字 10 桁)
+    deviceId: string;
+    // 有効なプロファイル (同時に 1 件だけ)
+    isActive: boolean;
+    // 証明書・秘密鍵が保存されているか (検証を通過したものだけが保存されるため、通常は両方 true)
+    hasCertificate: boolean;
+    hasPrivateKey: boolean;
+    createdAt: UnixtimeMS;
+    updatedAt: UnixtimeMS;
+}
+
+export interface DtcpCredentialItems {
+    items: DtcpCredentialItem[];
+}
+
+export interface CreateDtcpCredentialOption {
+    name: string;
+    // 16 進文字列 (176 文字、空白・改行を含んでよい)
+    certificate: string;
+    // 16 進文字列 (40 文字、空白・改行を含んでよい)
+    privateKey: string;
+}
+
+export interface UpdateDtcpCredentialOption {
+    // 名前だけを変える場合は name のみ指定する
+    name?: string;
+    // 値を差し替える場合は certificate と privateKey を必ず両方指定する
+    certificate?: string;
+    privateKey?: string;
+}
+
+// reveal は認証有効時のシステム管理者のパスワード再入力が必要
+export interface DtcpRevealOption {
+    password: string;
+}
+
+export interface DtcpCredentialReveal {
+    id: DtcpCredentialId;
+    name: string;
+    certificateFingerprint: string;
+    deviceId: string;
+    // 16 進文字列 (小文字)
+    certificate: string;
+    privateKey: string;
+}
+
+export interface DtcpCredentialBackupProfile {
+    name: string;
+    // ISecretCrypto で暗号化されたまま (別の鍵の環境では復元できない)
+    certificateEnc: string;
+    privateKeyEnc: string;
+    certificateFingerprint: string;
+    deviceId: string;
+    isActive: boolean;
+}
+
+export interface DtcpCredentialBackup {
+    format: 'epgstation-dtcp-credentials';
+    version: 1;
+    createdAt: UnixtimeMS;
+    profiles: DtcpCredentialBackupProfile[];
+}
+
+export interface DtcpCredentialRestoreResult {
+    // 復元したプロファイル数
+    restored: number;
+    // 指紋が既に登録済みのため取り込まなかったプロファイル数
+    skipped: number;
+    // 復元時に有効化したか (現在有効なプロファイルが無く、バックアップ内に有効なものが 1 件だけあった場合のみ true)
+    activated: boolean;
+}

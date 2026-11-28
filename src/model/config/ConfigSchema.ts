@@ -1190,6 +1190,23 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         editable: 'ymlOnly',
         reason: 'notYetWired',
     },
+    // DLNA sidecar (Operator が起動する Python プロセス)。enabled が false の間は何もしない。
+    // 変更は Operator の再起動で反映する (sidecar の起動は Operator 起動時に 1 回だけ行う)
+    {
+        key: 'dlna',
+        label: 'DLNA 録画機連携 (sidecar)',
+        hint: '既定は無効。有効にすると Operator が Python sidecar を起動し、LAN 上の録画機を探して一覧へ取り込む',
+        requiresRestart: true,
+        editable: 'ymlOnly',
+        reason: 'notYetWired',
+        fields: [
+            { path: 'dlna.enabled', label: 'DLNA sidecar を起動する', type: 'boolean' },
+            { path: 'dlna.pythonPath', label: 'Python 実行ファイル', type: 'string' },
+            { path: 'dlna.sidecarDir', label: 'sidecar のディレクトリ', type: 'string' },
+            { path: 'dlna.discoverIntervalSec', label: '機器の探索間隔 (秒)', type: 'number' },
+            { path: 'dlna.interface', label: 'SSDP 検索に使う LAN の IPv4', type: 'string' },
+        ],
+    },
 ] as const;
 
 export const CONFIG_SCHEMA_BY_KEY: ReadonlyMap<string, ConfigSchemaEntry> = new Map(

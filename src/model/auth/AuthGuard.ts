@@ -91,8 +91,10 @@ export const isMediaApiPath = (method: string, pathname: string): boolean => {
  * 設定変更・ユーザー管理・バージョン更新など、システム全体に影響する操作を対象にする
  */
 const ADMIN_API_PREFIXES: readonly string[] = [
+    '/dlna',
     // システム設定 (連携トークン・通知先・ログレベルなど)
     '/settings',
+    '/dtcp',
     // ログインユーザーの管理
     '/auth/users',
     // バージョン更新の実行

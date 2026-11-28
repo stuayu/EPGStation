@@ -68,7 +68,7 @@ export interface DlnaTimeRange {
 
 /** 録画の 1 リソース (画質ごとの配信 URL) */
 export interface DlnaResource {
-    /** 録画内の添字。resourceIndex 指定に使う */
+    /** 録画内の添字 (1 始まり)。resourceIndex 指定に使う。0 は使わない */
     index: number;
     /**
      * 機器が返した URL。機器・認証の情報を含みうるため、ログや診断へ出さない
@@ -181,6 +181,8 @@ export interface DlnaTransferEvent {
     finalizeSent: boolean;
     /** 完了時の保存先パス。それ以外は省略または null */
     path?: string | null;
+    /** 完了時の保存先ファイルの SHA-256 (16 進)。COMPLETED 以外は省略または null */
+    sha256?: string | null;
     /** 失敗時の理由。成功時は省略または null */
     error?: DlnaTransferError | null;
 }
@@ -211,6 +213,7 @@ export interface DlnaSidecarParams {
     probe: {
         location: string;
         objectId: string;
+        /** 1 始まり。null は既定 (原本) */
         resourceIndex: number | null;
         timeRange: DlnaTimeRange | null;
     };
@@ -219,6 +222,7 @@ export interface DlnaSidecarParams {
         transferId: string;
         location: string;
         objectId: string;
+        /** 1 始まり。null は既定 (原本) */
         resourceIndex: number | null;
         /** 保存先ファイル。sidecar が直接書く */
         outputPath: string;
@@ -230,10 +234,15 @@ export interface DlnaSidecarParams {
     cancel: { targetId: number };
     startReceive: {
         receiveId: string;
-        interface: string | null;
+        /** 待受に使う私的 IPv4 アドレス (必須。null と 0.0.0.0 は sidecar が拒否する) */
+        interface: string;
         port: number;
         name: string;
-        allowedSources: string[];
+        /**
+         * 受け入れる録画機の私的 IPv4 アドレス。1 件以上必須 (空配列は送らない)。
+         * 型で空配列を防ぐため先頭要素を必須にしている
+         */
+        allowedSources: [string, ...string[]];
         outputDir: string;
     };
     stopReceive: { receiveId: string };
@@ -290,22 +299,67 @@ export const DLNA_SIDECAR_ERROR_CODE = {
     START_FAILED: 'SIDECAR_START_FAILED',
 } as const;
 
-export type DlnaSidecarErrorCode = (typeof DLNA_SIDECAR_ERROR_CODE)[keyof typeof DLNA_SIDECAR_ERROR_CODE];
+/** クライアント側が作るエラーコードの union */
+export type DlnaSidecarClientErrorCode = (typeof DLNA_SIDECAR_ERROR_CODE)[keyof typeof DLNA_SIDECAR_ERROR_CODE];
+
+/**
+ * sidecar が返すエラーコードの一覧 (PROTOCOL.md のエラーコード表が正)。
+ * 表に無いコードは sidecar の仕様違反として扱い、INTERNAL_ERROR に寄せる (isDlnaSidecarRemoteErrorCode で判定)。
+ */
+export const DLNA_SIDECAR_REMOTE_ERROR_CODES = [
+    'PARSE_ERROR',
+    'INVALID_REQUEST',
+    'METHOD_NOT_FOUND',
+    'INVALID_PARAMS',
+    'URL_NOT_ALLOWED',
+    'CREDENTIALS_REQUIRED',
+    'INVALID_CREDENTIALS',
+    'DLNA_ERROR',
+    'DTCP_ERROR',
+    'NOT_A_RECORDING',
+    'RESOURCE_UNAVAILABLE',
+    'OUTPUT_IN_USE',
+    'DUPLICATE_ID',
+    'DUPLICATE_TRANSFER',
+    'TRANSFER_FAILED',
+    'NOT_FOUND',
+    'RESUME_STATE_INVALID',
+    'ALREADY_RUNNING',
+    'LISTEN_FAILED',
+    'IO_ERROR',
+    'CANCELLED',
+    'INTERNAL_ERROR',
+] as const;
+
+/** sidecar が返すエラーコードの union */
+export type DlnaSidecarRemoteErrorCode = (typeof DLNA_SIDECAR_REMOTE_ERROR_CODES)[number];
+
+/** DlnaSidecarError.code に入りうる全コード (クライアント側 + sidecar 側) */
+export type DlnaSidecarErrorCode = DlnaSidecarClientErrorCode | DlnaSidecarRemoteErrorCode;
+
+/**
+ * 値が sidecar のエラーコード表に載っているかを判定する
+ * @param value: string
+ * @return boolean
+ */
+export const isDlnaSidecarRemoteErrorCode = (value: string): value is DlnaSidecarRemoteErrorCode => {
+    return (DLNA_SIDECAR_REMOTE_ERROR_CODES as readonly string[]).includes(value);
+};
 
 /**
  * sidecar 呼び出しの失敗。code はクライアント側のコード (DLNA_SIDECAR_ERROR_CODE) か、
- * sidecar が返したエラーコード。data は sidecar が返した詳細。
+ * sidecar が返したエラーコード (DLNA_SIDECAR_REMOTE_ERROR_CODES)。data は sidecar が返した詳細。
  */
 export class DlnaSidecarError extends Error {
-    public readonly code: string;
+    public readonly code: DlnaSidecarErrorCode;
     public readonly data: DlnaSidecarErrorData | undefined;
 
     /**
-     * @param code: string エラーコード
+     * @param code: DlnaSidecarErrorCode エラーコード
      * @param message: string 利用者・ログ向けの説明 (秘密情報を含めない)
      * @param data?: DlnaSidecarErrorData 詳細
      */
-    constructor(code: string, message: string, data?: DlnaSidecarErrorData) {
+    constructor(code: DlnaSidecarErrorCode, message: string, data?: DlnaSidecarErrorData) {
         super(message);
         this.name = 'DlnaSidecarError';
         this.code = code;

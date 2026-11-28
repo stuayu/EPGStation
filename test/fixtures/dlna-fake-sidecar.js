@@ -82,6 +82,12 @@ const handlers = {
         process.exit(1);
     },
     slow: () => NO_RESPONSE,
+    failKnown: () => {
+        throw Object.assign(new Error('fake known failure'), {
+            code: 'OUTPUT_IN_USE',
+            data: { reason: 'fixture', n: 3 },
+        });
+    },
     fail: () => {
         throw Object.assign(new Error('fake failure'), {
             code: 'FAKE_FAILURE',

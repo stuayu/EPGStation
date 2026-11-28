@@ -85,8 +85,10 @@ test('series broadcast migration runs in the full sqlite chain and can be revert
         assert.equal(await hasTable(ds, 'series_broadcast'), true);
         assert.equal(await hasColumn(ds, 'recorded_series_link', 'broadcastId'), true);
 
-        // 直前の (= 本タスクの) マイグレーションだけを戻し、再適用できること
-        await ds.undoLastMigration();
+        // 後続のマイグレーションを含めて放送回の追加まで戻し、再適用できること
+        while (await hasTable(ds, 'series_broadcast')) {
+            await ds.undoLastMigration();
+        }
         assert.equal(await hasTable(ds, 'series_broadcast'), false);
         assert.equal(await hasColumn(ds, 'recorded_series_link', 'broadcastId'), false);
 

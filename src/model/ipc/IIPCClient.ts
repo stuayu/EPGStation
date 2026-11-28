@@ -1,3 +1,4 @@
+import { DlnaStatus, DlnaDiscoverResult, DlnaSyncResult } from '../dlna/sync/IDlnaSyncModel';
 import * as apid from '../../../api';
 import { OperatorFinishEncodeInfo } from '../event/IOperatorEncodeEvent';
 import { ImportJobId, ImportJobStatus } from '../operator/recorded/IImportJobManageModel';
@@ -115,6 +116,12 @@ export interface IPowerManageModel {
     cancel(): Promise<void>;
 }
 
+export interface IPCDlnaModel {
+    getStatus(): Promise<DlnaStatus>;
+    discoverNow(): Promise<DlnaDiscoverResult>;
+    syncDevice(deviceId: number): Promise<DlnaSyncResult>;
+}
+
 export default interface IIPCClient {
     reserveation: IPCReservationManageModel;
     recorded: IPCRecordedManageModel;
@@ -129,4 +136,5 @@ export default interface IIPCClient {
     update: IPCUpdateManageModel;
     reminder: IPCProgramReminderManageModel;
     power: IPowerManageModel;
+    dlna: IPCDlnaModel;
 }

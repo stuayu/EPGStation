@@ -718,4 +718,18 @@ export default interface IConfigFile {
         // 上限を超えると最も古いストリームを閉じて新しい要求を受け付ける
         maxStreams?: number;
     };
+
+    // DLNA (録画機・ContentDirectory の取り込み用 sidecar)。既定 enabled: false (何もしない)
+    dlna?: {
+        // true で Operator が Python sidecar (python -m epgstation_dlna_sidecar) を起動する。既定 false
+        enabled?: boolean;
+        // sidecar を起動する Python 実行ファイル。既定は Windows 'python' / それ以外 'python3'
+        pythonPath?: string;
+        // sidecar のソースがあるディレクトリ (cwd)。既定はリポジトリ直下の dlna-sidecar
+        sidecarDir?: string;
+        // SSDP で機器を探す間隔 (秒)。既定 600。60〜86400 に丸める
+        discoverIntervalSec?: number;
+        // SSDP 検索に使う LAN 側 IPv4 アドレス (任意。省略時は OS 任せ)
+        interface?: string;
+    };
 }

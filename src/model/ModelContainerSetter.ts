@@ -394,11 +394,29 @@ import IPowerCommandExecutor from './power/IPowerCommandExecutor';
 import PowerCommandExecutor from './power/PowerCommandExecutor';
 import IPowerApiModel from './api/power/IPowerApiModel';
 import PowerApiModel from './api/power/PowerApiModel';
+import IDlnaDB from './db/IDlnaDB';
+import DlnaDB from './db/DlnaDB';
+import IDlnaSidecarClient from './dlna/sidecar/IDlnaSidecarClient';
+import DlnaSidecarClient from './dlna/sidecar/DlnaSidecarClient';
+import IDtcpCredentialProvider from './dlna/credentials/IDtcpCredentialProvider';
+import DtcpCredentialProvider from './dlna/credentials/DtcpCredentialProvider';
+import IDtcpCredentialProfileDB from './db/IDtcpCredentialProfileDB';
+import DtcpCredentialProfileDB from './db/DtcpCredentialProfileDB';
+import IDlnaSyncModel from './dlna/sync/IDlnaSyncModel';
+import DlnaSyncModel from './dlna/sync/DlnaSyncModel';
+import IDlnaApiModel from './api/dlna/IDlnaApiModel';
+import DlnaApiModel from './api/dlna/DlnaApiModel';
 
 /**
  * container に 各 Model を登録する
  */
 export const set = (container: Container): void => {
+    container.bind<IDlnaDB>('IDlnaDB').to(DlnaDB).inSingletonScope();
+    container.bind<IDlnaSidecarClient>('IDlnaSidecarClient').to(DlnaSidecarClient).inSingletonScope();
+    container.bind<IDtcpCredentialProfileDB>('IDtcpCredentialProfileDB').to(DtcpCredentialProfileDB).inSingletonScope();
+    container.bind<IDtcpCredentialProvider>('IDtcpCredentialProvider').to(DtcpCredentialProvider).inSingletonScope();
+    container.bind<IDlnaSyncModel>('IDlnaSyncModel').to(DlnaSyncModel).inSingletonScope();
+    container.bind<IDlnaApiModel>('IDlnaApiModel').to(DlnaApiModel).inSingletonScope();
     container.bind<ILoggerModel>('ILoggerModel').to(LoggerModel).inSingletonScope();
 
     container.bind<IConfiguration>('IConfiguration').to(Configuration).inSingletonScope();
@@ -633,11 +651,15 @@ export const set = (container: Container): void => {
         .to(ExternalCommandManageModel)
         .inSingletonScope();
 
-    container.bind<IServiceServer>('IServiceServer').to(ServiceServer).inSingletonScope().onActivation((context, server) => {
-        // Service の設定オーバーレイ読込後、HTTP サーバの構築に合わせてライブ監視を開始する。
-        context.container.get<IBackendHealthMonitor>('IBackendHealthMonitor').ensureStarted();
-        return server;
-    });
+    container
+        .bind<IServiceServer>('IServiceServer')
+        .to(ServiceServer)
+        .inSingletonScope()
+        .onActivation((context, server) => {
+            // Service の設定オーバーレイ読込後、HTTP サーバの構築に合わせてライブ監視を開始する。
+            context.container.get<IBackendHealthMonitor>('IBackendHealthMonitor').ensureStarted();
+            return server;
+        });
 
     container.bind<IApiUtil>('IApiUtil').to(ApiUtil).inSingletonScope();
 
