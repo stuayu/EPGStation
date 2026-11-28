@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- キャプチャ生成を CaptureManager に集約し KonomiTV 互換 EXIF を付与 → 2026-11-28
 - DLNA sidecar (Python) の RPC 実装と受信境界 → 2026-11-28
 - 放送回コメントの旧データを放送回へ移す修復 (ドライラン・再開・ロールバック) を追加 → 2026-11-28
 - Media Session / 画面スリープ抑止 / Document PiP を Web 視聴画面へ追加 → 2026-11-28
@@ -3433,3 +3434,19 @@ Web のライブ実況と録画過去ログの描画待ちを `client/src/util/C
 - **未検証**: 実機の AKE・録画移動・ダビング受信・SSDP 検索は未検証 (テストは偽機器で行う)。Windows 上での sidecar 起動と、Docker のホストネットワーク下での SSDP も未確認。
 - **テスト**: `dlna-sidecar/tests/` (pytest)。RPC の往復、不正 JSON、未知メソッド、cancel と FINALIZE 後の拒否、認証情報がログ・標準出力に出ないこと、保存先と接続先の検証、受信の bind 先と停止、偽 DTCP での移動・再開を確かめる。
 - **実装場所**: `dlna-sidecar/epgstation_dlna_sidecar/server.py` (RPC と転送・受信)、`dto.py` (pydtcpip モデル → TypeScript の形)、`security.py` (接続先・保存先・応答サイズ)、`clients.py` (認証情報と検証つきクライアント)、`logs.py`、`protocol.py` / `params.py`。
+
+## キャプチャ生成を CaptureManager に集約し KonomiTV 互換 EXIF を付与 (2026-11-28)
+
+Web の DPlayer キャプチャとネイティブのキャプチャが別々に JPEG を作っていたため、`client/src/util/capture/CaptureManager.ts` へ生成処理を集約した。Vue に依存しないプレーンなモジュールで、映像フレーム (Blob / ImageBitmap / canvas / video) と合成レイヤー (字幕・文字スーパー・実況) と番組情報スナップショットから、`CaptureResult` (JPEG または PNG の Blob、合成フラグ、要求したが合成できなかったレイヤー、メタデータ、クリップボード用 PNG 生成) を返す。
+
+- **要求時点で固定**: `BaseVideo.freezeCaptureTarget()` がクリックの瞬間に視聴先のチャンネル・放送時刻・録画の再生位置を凍結し、映像・字幕・弾幕も同期部分で複製する。番組情報は凍結した時刻で後から解決するため、非同期の合成中にチャンネルや番組が変わっても書き込む値は変わらない。
+- **番組情報の取得**: ライブは `IScheduleApiModel.getScheduleOnAir({ time })` の放映中一覧から撮影時刻に放映中の番組を選ぶ (`programId % 100000` が event_id、`channelId = networkId * 100000 + serviceId`)。録画は `IRecordedApiModel.get()` と `IVideoApiModel.getMetadata()` (録画開始 + 再生位置)。録画の `recordedId` / `videoFileId` は視聴コンポーネントの props を `$props` から読む (BaseVideo に `@Prop` を足さない)。取得できない値は `KonomiTV 仕様 A` の sentinel (`-1`、放送休止、2000-01-01) で書く。
+- **合成フラグ**: 実際に描けたレイヤーだけを `is_caption_composited` / `is_comment_composited` / `EPGS1.is_superimpose_composited` に立てる。書き出しが tainted canvas などで失敗したら、映像のみで撮り直して全フラグを false にする。
+- **EXIF**: `src/util/CaptureExifUtil.ts` の `insertCaptureExif` で JPEG に入れる。Software は `formatCaptureSoftware()` が `VersionState` の版から作る (版が無ければ `EPGStation`)。PNG には入れない。メタデータなし出力は `embedMetadata: false` で選べる。
+- **二重圧縮の回避**: JPEG 入力で重ねるレイヤーが無いときは Canvas を通さず EXIF だけを挿入する (`planCaptureEncoding()`)。ネイティブは `composeNativeCapture()` の弾幕が無い経路で元の data URL をそのまま返す。弾幕があるときだけ Canvas で描き直す。
+- **SNS 添付**: `SnsCaptureAttachment` は EXIF 付きの画像を再エンコードせず、上限 (1.9MB) に収まればそのまま使う。超えたときだけ `fitCaptureDataUrl()` が品質・解像度を落として再エンコードし、元の EXIF を入れ直す (以前の canvas 再エンコードは EXIF を落としていた)。
+- **クリップボード**: Clipboard API の画像は PNG で扱うため、クリップボードには合成結果の PNG (EXIF なし) を渡す。保存・共有・SNS 添付は EXIF 付き JPEG を使う。
+- **字幕と文字スーパー**: 以前は字幕 canvas が無いときだけ文字スーパーを使っていたが、両方が表示中なら両方を重ねる (`planCaptureLayers()`)。
+- **テスト**: `test/ut/client-capture-manager.test.js` (番組 ID の分解、要求後の書き換えに影響されないこと、sentinel、録画の撮影時刻、合成フラグの実測、書き出し失敗時の撮り直し、メタデータなし・PNG で EXIF を入れないこと、JPEG の再圧縮回避、縮小時の EXIF 保持、ネイティブの分岐)。
+- **未検証**: 実ブラウザでの保存・クリップボード・共有シートの動作、実機 (Android / iOS) でのネイティブキャプチャと EXIF の読み取り、KonomiTV 側での読み取り互換。
+- **残課題**: `NativeVideo.vue` は `composeNativeCapture` を番組情報なしで呼んでいるため、ネイティブの保存画像にはまだ EXIF が入らない (編集許可外のため未変更)。設定画面にメタデータ有無・PNG 出力の項目はまだ無い (`ISettingStorageModel` 編集許可外のため未追加。CaptureManager の `embedMetadata` / `format` で切り替え可能)。オフライン保存動画の視聴は番組情報を持たないため sentinel で書く。ライブの番組解決は放映中一覧 (全局) を 1 回取得する。
