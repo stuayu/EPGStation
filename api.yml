@@ -3940,6 +3940,22 @@ components:
                 episodeTitle:
                     type: string
                     nullable: true
+                episodeComment:
+                    description: 話数共通コメント (旧データ。新規の録画は broadcastComment を使う)
+                    type: string
+                    nullable: true
+                episodeCommentSource:
+                    description: 話数共通コメントの出所 (dictionary / manual)
+                    type: string
+                    nullable: true
+                broadcastId:
+                    description: 録画が指す放送回 (放送回が無い録画は null)
+                    type: integer
+                    nullable: true
+                broadcastComment:
+                    description: 放送回コメント (しょぼいカレンダーの ProgComment。手動確定の値があればそれ)
+                    type: string
+                    nullable: true
                 airType:
                     type: string
                 confidence:
@@ -4050,6 +4066,25 @@ components:
                     nullable: true
                 episodeNumber:
                     type: integer
+                    nullable: true
+                episodeTitle:
+                    type: string
+                    nullable: true
+                episodeComment:
+                    description: 話数共通コメント (旧データ。新規の録画は broadcastComment を使う)
+                    type: string
+                    nullable: true
+                episodeCommentSource:
+                    description: 話数共通コメントの出所 (dictionary / manual)
+                    type: string
+                    nullable: true
+                broadcastId:
+                    description: 録画が指す放送回 (放送回が無い録画は null)
+                    type: integer
+                    nullable: true
+                broadcastComment:
+                    description: 放送回コメント (しょぼいカレンダーの ProgComment。手動確定の値があればそれ)
+                    type: string
                     nullable: true
                 airType:
                     type: string

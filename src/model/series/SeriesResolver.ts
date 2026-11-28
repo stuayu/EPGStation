@@ -5,6 +5,7 @@ import { resolveNumber } from '../AppSettingResolver';
 import { isFeatureEnabled } from '../FeatureFlags';
 import IConfiguration from '../IConfiguration';
 import IAppSettingDB from '../db/IAppSettingDB';
+import ISeriesBroadcastDB, { SyobocalBroadcastDraft } from '../db/ISeriesBroadcastDB';
 import ISeriesDB from '../db/ISeriesDB';
 import ISyobocalProgramLookup, { SyobocalProgramMatch } from '../metadata/syobocal/ISyobocalProgramLookup';
 import INotificationDispatcher from '../notification/INotificationDispatcher';
@@ -19,6 +20,9 @@ import {
     parseSeriesInfo,
     syobocalLookupKey,
 } from './SeriesNormalizer';
+// 放送回 (SeriesBroadcast) へ保存する内容。シリーズ・話数は確定後に linkTo() が埋める
+type SeriesBroadcastInput = Omit<SyobocalBroadcastDraft, 'seriesId' | 'episodeId'>;
+
 export function titleSimilarity(a: string, b: string): number {
     if (a === b) return 1;
     if (a.length < 2 || b.length < 2) return 0;
@@ -108,6 +112,7 @@ export default class SeriesResolver implements ISeriesResolver {
         @inject('IWorkDictionary') private workDictionary: IWorkDictionary,
         @inject('ILlmTitleExtractor') private llmTitleExtractor: ILlmTitleExtractor,
         @inject('ISyobocalProgramLookup') private programLookup: ISyobocalProgramLookup,
+        @inject('ISeriesBroadcastDB') private broadcastDB: ISeriesBroadcastDB,
     ) {}
     async resolve(recording: SeriesRecordingInput, trace?: SeriesResolveTrace): Promise<RecordedSeriesLink | null> {
         if (!isFeatureEnabled(this.config.getConfig(), 'seriesLibrary')) {
@@ -157,6 +162,8 @@ export default class SeriesResolver implements ISeriesResolver {
                         seriesId: series.id,
                         channelId: recording.channelId,
                         episodeId: episode.id,
+                        // 欠番補完のヒントは話数だけを指す (放送回は持たない)
+                        broadcastId: null,
                         airType: hint.airType,
                         matchMethod: 'reservation-hint',
                         confidence: 1,
@@ -534,10 +541,13 @@ export default class SeriesResolver implements ISeriesResolver {
         // TID の一致を条件にすることで、時刻ずれで隣の番組を拾った場合や、キー局で代用した局が
         // 遅れ放送だった場合に別作品の話数を持ち込むことを防ぐ
         const confirmed = program !== null && program.tid === match.syobocalTid ? program : null;
+        // 自局の放送予定で引けた放送回。系列キー局の代用は同時刻の「別局」の放送なので放送回としては扱わない
+        // (サブタイトル・放送回コメント・PID・再放送フラグを地方局の録画へ持ち込まないため)
+        const own = confirmed !== null && confirmed.viaKeyStation !== true ? confirmed : null;
 
         const resolved = { ...parsed };
         // 1. 放送予定の話数。局と時刻だけで決まるため録画タイトルの表記より確実で、
-        //    タイトルに話数表記がある場合もこちらを優先する
+        //    タイトルに話数表記がある場合もこちらを優先する (系列キー局の代用でも話数の推定には使う)
         if (confirmed !== null && confirmed.count !== null) resolved.episodeNumber = confirmed.count;
         // 2. 話数がまだ決まらない録画は、サブタイトル一覧との照合で逆引きする。
         //    総集編・一挙放送と判定した録画は通し話数を持たないため対象から外す
@@ -570,10 +580,29 @@ export default class SeriesResolver implements ISeriesResolver {
         // 放送種別は外部の放送予定を最優先で確定させる (§放送種別の判定順)。
         // ローカルの重複判定 (同じ回のリンクが既にあるか) はライブラリの持ち方に左右されるため、
         // 「その回が再放送として編成されているか」という放送予定の事実より後に置く
-        resolved.airType = SeriesResolver.decideAirType(parsed.airType, confirmed, delayedMatched);
-        // 放送予定から取れたサブタイトルはその回の実際の放送内容なので、話数からの逆引きより優先する
-        const episodeTitle = confirmed?.subTitle ?? delayedMatched?.subTitle ?? null;
-        const episodeComment = confirmed?.comment ?? null;
+        resolved.airType = SeriesResolver.decideAirType(parsed.airType, own, delayedMatched);
+
+        // 放送回 (局 + 放送開始時刻) の内容。自局の放送予定が引けた録画だけ保存する。
+        // 代用・遅れ放送の内容は別の放送回のものなので、ここへは含めない (話数の推定だけに使った)
+        const broadcast: SeriesBroadcastInput | null =
+            own === null
+                ? null
+                : {
+                      channelId: recording.channelId,
+                      startAt: own.startAt,
+                      endAt: own.endAt ?? null,
+                      syobocalPid: own.pid ?? null,
+                      syobocalTid: own.tid,
+                      syobocalChId: own.chId ?? null,
+                      subTitle: own.subTitle ?? null,
+                      comment: own.comment ?? null,
+                      airType: resolved.airType,
+                      revision: own.revision ?? null,
+                      externalUpdatedAt: own.externalUpdatedAt ?? null,
+                      confidence: match.confidence,
+                  };
+        // 放送予定から取れたサブタイトルは、話数の逆引きより優先する (自局の放送のみ。代用は話数の推定だけに使う)
+        const episodeTitle = own?.subTitle ?? null;
 
         return await this.linkTo(
             recording,
@@ -583,7 +612,7 @@ export default class SeriesResolver implements ISeriesResolver {
             matchMethod,
             now,
             episodeTitle,
-            episodeComment,
+            broadcast,
         );
     }
 
@@ -591,27 +620,28 @@ export default class SeriesResolver implements ISeriesResolver {
      * 放送種別 (初回 / 再放送 / 遅れ放送) を決める。
      *
      * 判定順は「外部の放送予定 > 録画タイトルの表記 > 不明 (呼び出し側でローカル DB から推定)」。
-     * 放送予定 (ProgItem.Flag) の再放送フラグは編成そのものの事実なので最優先で採用し、
-     * 系列キー局を遡って対応付けた回 (lookupDelayed) は遅れ放送として確定させる。
-     * 放送予定が再放送を示していない場合でも、録画タイトルに "(再)" 等の明示があるときは
+     * 自局の放送予定 (ProgItem.Flag) の再放送フラグは編成そのものの事実なので最優先で採用する。
+     * 系列キー局を遡って対応付けた回 (lookupDelayed) は遅れ放送として確定させるが、
+     * そのキー局の回が再放送かどうかは地方局の放送種別には持ち込まない (話数の推定だけに使う)。
+     * 自局の放送予定が再放送を示していない場合でも、録画タイトルに "(再)" 等の明示があるときは
      * 再放送として扱う (しょぼいカレンダー側のフラグ付け漏れを初回放送に倒さないため)
      * @param parsedAirType: AirType 録画タイトルの表記から得た放送種別
-     * @param confirmed: SyobocalProgramMatch | null 局 + 開始時刻で確定した放送予定
+     * @param own: SyobocalProgramMatch | null 自局の放送予定で確定した放送回 (系列キー局の代用は含まない)
      * @param delayed: SyobocalProgramMatch | null 系列キー局を遡って対応付けた放送予定
      * @return AirType
      */
     private static decideAirType(
         parsedAirType: AirType,
-        confirmed: SyobocalProgramMatch | null,
+        own: SyobocalProgramMatch | null,
         delayed: SyobocalProgramMatch | null,
     ): AirType {
-        // 1. 放送予定が再放送として編成している回
-        if (confirmed?.isRerun === true || delayed?.isRerun === true) return 'rerun';
+        // 1. 自局の放送予定が再放送として編成している回
+        if (own?.isRerun === true) return 'rerun';
         // 2. キー局の放送より後に流れている = 遅れ放送
         if (delayed !== null) return 'delayed';
         // 3. 放送予定は引けているが再放送フラグは立っていない = その局での通常放送。
         //    タイトルに再放送の明示がある場合だけはそちらを信じる (フラグ付け漏れへの保険)
-        if (confirmed !== null) return parsedAirType === 'rerun' ? 'rerun' : 'first';
+        if (own !== null) return parsedAirType === 'rerun' ? 'rerun' : 'first';
 
         return parsedAirType;
     }
@@ -867,6 +897,8 @@ export default class SeriesResolver implements ISeriesResolver {
      * 確定したシリーズへ録画をリンクする (エピソード解決 + 再放送判定を含む)
      * @param episodeTitle: string | null 放送予定から取れたサブタイトル。null の場合は
      *                      シリーズの しょぼいカレンダー TID からサブタイトル一覧を引いて補う
+     * @param broadcast: SeriesBroadcastInput | null 自局の放送予定から得た放送回の内容。無ければ放送回を作らない
+     *                   (放送回コメントは話数ではなく放送回へ保存する。話数共通の SeriesEpisode.comment へは書かない)
      */
     private async linkTo(
         recording: SeriesRecordingInput,
@@ -876,7 +908,7 @@ export default class SeriesResolver implements ISeriesResolver {
         matchMethod: RecordedSeriesLink['matchMethod'],
         now: number,
         episodeTitle: string | null = null,
-        episodeComment: string | null = null,
+        broadcast: SeriesBroadcastInput | null = null,
     ): Promise<RecordedSeriesLink> {
         let episode = null;
         let isNewEpisode = false;
@@ -890,27 +922,15 @@ export default class SeriesResolver implements ISeriesResolver {
                     episodeNumber: parsed.episodeNumber,
                     episodeLabel: parsed.episodeLabel,
                     title: subTitle,
-                    comment: episodeComment,
-                    commentSource: episodeComment === null ? null : 'dictionary',
                     airedAt: recording.startAt,
                     createdAt: now,
                     updatedAt: now,
                 });
                 isNewEpisode = true;
-            } else {
-                // 辞書の同期前に作られたエピソードにも、後から引けたサブタイトル・コメントを埋める
-                const fill = {
-                    title: episode.title === null ? subTitle : null,
-                    comment: episode.comment === null ? episodeComment : null,
-                };
-                if (fill.title !== null || fill.comment !== null) {
-                    await this.db.fillEpisodeMetadata(episode.id, fill, now).catch(() => {});
-                    episode = {
-                        ...episode,
-                        title: fill.title ?? episode.title,
-                        comment: fill.comment ?? episode.comment,
-                    };
-                }
+            } else if (episode.title === null && subTitle !== null) {
+                // 辞書の同期前に作られたエピソードにも、後から引けたサブタイトルを埋める (手動の値は上書きしない)
+                await this.db.fillEpisodeMetadata(episode.id, { title: subTitle }, now).catch(() => {});
+                episode = { ...episode, title: subTitle };
             }
         }
         let airType = parsed.airType;
@@ -928,11 +948,23 @@ export default class SeriesResolver implements ISeriesResolver {
                 episodeLabel: parsed.episodeLabel,
             });
         }
+        // 放送回は話数の確定後に保存する (話数が無い特番でも放送回は持てるように、話数の有無には依存させない)
+        const broadcastId =
+            broadcast === null
+                ? null
+                : (
+                      await this.broadcastDB.upsertFromSyobocal(
+                          { ...broadcast, seriesId: series.id, episodeId: episode?.id ?? null },
+                          now,
+                      )
+                  ).id;
+
         return await this.db.saveLink({
             recordedId: recording.recordedId,
             seriesId: series.id,
             channelId: recording.channelId,
             episodeId: episode?.id ?? null,
+            broadcastId,
             airType,
             matchMethod,
             confidence,

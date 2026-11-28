@@ -6,12 +6,30 @@ const SeriesResolver = require('../../dist/model/series/SeriesResolver').default
 const { titleSimilarity } = require('../../dist/model/series/SeriesResolver');
 function memory(candidates = []) {
     let nextSeries = 20,
-        nextEpisode = 30;
+        nextEpisode = 30,
+        nextBroadcast = 50;
     const links = new Map(),
-        episodes = [];
+        episodes = [],
+        broadcasts = [];
     return {
         links,
         episodes,
+        broadcasts,
+        // 放送回 (SeriesBroadcast) の保存先。局 + 放送開始時刻が同じものは 1 件にまとめる (DB の一意制約と同じ)
+        broadcastDB: {
+            findById: async id => broadcasts.find(x => x.id === id) || null,
+            upsertFromSyobocal: async (value, now) => {
+                const current = broadcasts.find(x => x.channelId === value.channelId && x.startAt === value.startAt);
+                if (current) {
+                    if (current.manualLock === true) return current;
+                    Object.assign(current, value, { updatedAt: now });
+                    return current;
+                }
+                const created = { manualComment: null, manualLock: false, ...value, id: nextBroadcast++, createdAt: now, updatedAt: now };
+                broadcasts.push(created);
+                return created;
+            },
+        },
         findCandidates: async () => candidates,
         // 作成したシリーズも検索対象に含める (同じ作品を続けて解決したときに別シリーズが増えないようにする)
         createSeries: async v => {
@@ -52,7 +70,6 @@ function memory(candidates = []) {
             const episode = episodes.find(x => x.id === episodeId);
             if (!episode) return;
             if (typeof value.title === 'string' && episode.title === null) episode.title = value.title;
-            if (typeof value.comment === 'string' && episode.comment === null) episode.comment = value.comment;
         },
         upsertPendingMatch: async () => {},
         deletePendingMatchByRecordedId: async () => {},
@@ -105,6 +122,7 @@ function resolver(
         titleDictionary,
         llm,
         programLookup,
+        db.broadcastDB,
     );
 }
 // 作品辞書の照合結果 (WorkMatch)
@@ -383,57 +401,103 @@ test('llm grouping does nothing when the extracted title has no existing series'
     assert.equal(learned, 0);
 });
 
-// 放送予定の ProgComment を放送回コメントとしてエピソードへ保存する
-test('the programme comment from the broadcast schedule is stored on the episode', async () => {
+// 放送予定の ProgComment は放送回 (局 + 放送開始時刻) へ保存し、話数共通の SeriesEpisode.comment へは書かない
+test('the programme comment is stored on the broadcast of the recording, not on the episode', async () => {
     const db = memory();
     const dictionary = stubTitleDictionary(workMatch());
     dictionary.lookupEpisodeTitle = async () => null;
-    const programLookup = stubProgramLookup({ tid: 100, count: 5, subTitle: 'サブタイトル', comment: '30分繰り下げ', startAt: 1000, endAt: 2000, exactStart: true, viaKeyStation: false });
+    const programLookup = stubProgramLookup({ tid: 100, count: 5, subTitle: 'サブタイトル', comment: '30分繰り下げ', pid: 777, chId: 19, revision: 2, externalUpdatedAt: 5000, isRerun: false, isFirstEpisode: false, isFinalEpisode: false, startAt: 1000, endAt: 2000, exactStart: true, viaKeyStation: false });
 
-    await resolver(db, 0.8, stubNotification(), dictionary, stubLlm(), programLookup).resolve({
+    const link = await resolver(db, 0.8, stubNotification(), dictionary, stubLlm(), programLookup).resolve({
         recordedId: 11,
         title: '作品名',
         channelId: 20,
         startAt: 1000,
     });
 
-    assert.equal(db.episodes[0].comment, '30分繰り下げ');
-    assert.equal(db.episodes[0].commentSource, 'dictionary');
+    assert.equal(db.broadcasts.length, 1);
+    const broadcast = db.broadcasts[0];
+    assert.equal(link.broadcastId, broadcast.id);
+    assert.equal(broadcast.comment, '30分繰り下げ');
+    assert.equal(broadcast.subTitle, 'サブタイトル');
+    assert.equal(broadcast.syobocalPid, 777);
+    assert.equal(broadcast.syobocalTid, 100);
+    assert.equal(broadcast.syobocalChId, 19);
+    assert.equal(broadcast.channelId, 20);
+    assert.equal(broadcast.startAt, 1000);
+    assert.equal(broadcast.seriesId, link.seriesId);
+    assert.equal(broadcast.episodeId, link.episodeId);
+    assert.equal(broadcast.airType, 'first');
+    // 話数共通のコメントには書かない (旧実装はここへ書いて全録画へ表示していた)
+    assert.equal(db.episodes[0].comment, undefined);
 });
 
-// 既存のエピソードにも後から取れたコメントを補完する (手動編集済みの値は上書きしない)
-test('a comment is filled into an existing episode only while it is unset', async () => {
+// 同じ話数を別の局が放送した録画は、話数は共有しても放送回コメントは局ごとに分かれる
+test('the same episode aired on two stations keeps a separate comment per broadcast', async () => {
     const db = memory();
     const dictionary = stubTitleDictionary(workMatch());
     dictionary.lookupEpisodeTitle = async () => null;
-    const first = stubProgramLookup({ tid: 100, count: 5, subTitle: null, comment: null, startAt: 1000, endAt: 2000, exactStart: true, viaKeyStation: false });
-    await resolver(db, 0.8, stubNotification(), dictionary, stubLlm(), first).resolve({
-        recordedId: 12,
-        title: '作品名',
-        channelId: 20,
-        startAt: 1000,
-    });
-    assert.equal(db.episodes[0].comment, null);
+    const tokyo = stubProgramLookup({ tid: 100, count: 5, subTitle: null, comment: '定刻放送', pid: 1, chId: 19, revision: null, externalUpdatedAt: null, isRerun: false, isFirstEpisode: false, isFinalEpisode: false, startAt: 1000, endAt: 2000, exactStart: true, viaKeyStation: false });
+    const local = stubProgramLookup({ tid: 100, count: 5, subTitle: null, comment: '30分繰り下げ', pid: 2, chId: 30, revision: null, externalUpdatedAt: null, isRerun: false, isFirstEpisode: false, isFinalEpisode: false, startAt: 1800000, endAt: 2000000, exactStart: true, viaKeyStation: false });
 
-    const second = stubProgramLookup({ tid: 100, count: 5, subTitle: null, comment: '定刻放送', startAt: 1000, endAt: 2000, exactStart: true, viaKeyStation: false });
-    await resolver(db, 0.8, stubNotification(), dictionary, stubLlm(), second).resolve({
-        recordedId: 13,
-        title: '作品名',
-        channelId: 20,
-        startAt: 1000,
-    });
-    assert.equal(db.episodes[0].comment, '定刻放送');
+    const a = await resolver(db, 0.8, stubNotification(), dictionary, stubLlm(), tokyo).resolve({ recordedId: 31, title: '作品名', channelId: 20, startAt: 1000 });
+    const b = await resolver(db, 0.8, stubNotification(), dictionary, stubLlm(), local).resolve({ recordedId: 32, title: '作品名', channelId: 30, startAt: 1800000 });
 
-    // 手動で書き換えた値は自動補完で戻らない
-    db.episodes[0].comment = '手動で書いたメモ';
-    const third = stubProgramLookup({ tid: 100, count: 5, subTitle: null, comment: '辞書のコメント', startAt: 1000, endAt: 2000, exactStart: true, viaKeyStation: false });
-    await resolver(db, 0.8, stubNotification(), dictionary, stubLlm(), third).resolve({
-        recordedId: 14,
+    assert.equal(a.episodeId, b.episodeId);
+    assert.equal(db.episodes.length, 1);
+    assert.notEqual(a.broadcastId, b.broadcastId);
+    assert.equal(db.broadcasts.find(x => x.id === a.broadcastId).comment, '定刻放送');
+    assert.equal(db.broadcasts.find(x => x.id === b.broadcastId).comment, '30分繰り下げ');
+    assert.equal(db.episodes[0].comment, undefined);
+
+    // 同じ放送回の録画 (再録画など) は放送回を増やさず、同じ放送回を指す
+    const again = await resolver(db, 0.8, stubNotification(), dictionary, stubLlm(), tokyo).resolve({ recordedId: 33, title: '作品名', channelId: 20, startAt: 1000 });
+    assert.equal(again.broadcastId, a.broadcastId);
+    assert.equal(db.broadcasts.length, 2);
+});
+
+// 系列キー局の代用で引けた放送回の内容 (コメント・PID・サブタイトル・再放送フラグ) は地方局の録画へ伝播させない
+test('a key station comment does not reach a regional recording that only borrowed the key station schedule', async () => {
+    const db = memory();
+    const dictionary = stubTitleDictionary(workMatch());
+    dictionary.lookupEpisodeTitle = async () => null;
+    const keyStation = { tid: 100, count: 5, subTitle: 'キー局のサブタイトル', comment: 'キー局のコメント', pid: 999, chId: 1, revision: 1, externalUpdatedAt: 1, isRerun: true, isFirstEpisode: false, isFinalEpisode: false, startAt: 1000, endAt: 2000, exactStart: true, viaKeyStation: true };
+
+    const link = await resolver(db, 0.8, stubNotification(), dictionary, stubLlm(), stubProgramLookup(keyStation)).resolve({
+        recordedId: 21,
         title: '作品名',
         channelId: 20,
         startAt: 1000,
     });
-    assert.equal(db.episodes[0].comment, '手動で書いたメモ');
+
+    // 話数の推定にだけ使う
+    assert.equal(db.episodes[0].episodeNumber, 5);
+    assert.equal(db.episodes[0].title, null);
+    // 放送回は作らず、コメントも付けない
+    assert.equal(link.broadcastId, null);
+    assert.equal(db.broadcasts.length, 0);
+    assert.equal(db.episodes[0].comment, undefined);
+    // キー局の再放送フラグは地方局の放送種別に持ち込まない
+    assert.notEqual(link.airType, 'rerun');
+});
+
+// 遅れ放送 (キー局を遡って対応付けた回) も、キー局の回のコメント・再放送フラグを持ち込まない
+test('a delayed airing ignores the rerun flag and the comment of the key station broadcast', async () => {
+    const db = memory([]);
+    const dictionary = stubTitleDictionary(workMatch({ title: '作品名', syobocalTid: 100 }));
+    const delayed = { tid: 100, count: 4, subTitle: 'キー局のサブタイトル', comment: 'キー局のコメント', pid: 5, chId: 1, revision: null, externalUpdatedAt: null, startAt: Date.parse('2026-07-26T00:55:00+09:00'), endAt: null, isRerun: true, isFirstEpisode: false, isFinalEpisode: false, exactStart: false, viaKeyStation: true };
+
+    const link = await resolver(db, 0.8, stubNotification(), dictionary, stubLlm(), stubProgramLookup(null, delayed)).resolve({
+        recordedId: 22,
+        title: '作品名[字]',
+        channelId: 10,
+        startAt: Date.parse('2026-08-01T02:06:00+09:00'),
+    });
+
+    assert.equal(link.airType, 'delayed');
+    assert.equal(db.episodes.find(x => x.id === link.episodeId).episodeNumber, 4);
+    assert.equal(link.broadcastId, null);
+    assert.equal(db.broadcasts.length, 0);
 });
 
 // 局と時刻は「その時間に何が放送されていたか」という事実なので、タイトル文字列の照合よりも優先する
@@ -639,7 +703,9 @@ test('resolve() takes the episode number from the key station broadcast for a de
     assert.equal(link.seriesId, 20);
     const episode = db.episodes.find(x => x.id === link.episodeId);
     assert.equal(episode.episodeNumber, 4);
-    assert.equal(episode.title, 'キー局のサブタイトル');
+    // キー局の回のサブタイトルは地方局の話数へ持ち込まない (話数の推定にだけ使う)
+    assert.equal(episode.title, null);
+    assert.equal(link.broadcastId, null);
     // キー局より後に流れている = 遅れ放送と分かる
     assert.equal(link.airType, 'delayed');
     assert.equal(programLookup.delayedCalls[0].tid, 100);

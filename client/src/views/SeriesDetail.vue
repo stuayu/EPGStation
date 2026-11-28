@@ -303,6 +303,12 @@
                     </template>
                     <v-list-item-title>{{ episodeTitle(item) }}</v-list-item-title>
                     <v-list-item-subtitle>{{ item.channelName || item.channelId }} · {{ formatDate(item.startAt) }}</v-list-item-subtitle>
+                    <!-- 放送回コメントは録画が指す放送回ごとに付く (同じ放送回の録画が並んでも 1 回だけ出す) -->
+                    <v-list-item-subtitle v-if="broadcastCommentOf(item) !== null" class="broadcast-comment">
+                        <v-icon size="x-small">mdi-comment-text-outline</v-icon>
+                        <SyobocalComment :comment="broadcastCommentOf(item) ?? ''" class="d-inline-block"></SyobocalComment>
+                    </v-list-item-subtitle>
+                    <!-- 話数共通コメント (旧データ。新規の録画は放送回コメントに入る) -->
                     <v-list-item-subtitle v-if="item.episodeComment" class="episode-comment">
                         <v-icon size="x-small">mdi-comment-text-outline</v-icon>
                         <SyobocalComment :comment="item.episodeComment" class="d-inline-block"></SyobocalComment>
@@ -318,7 +324,7 @@
                             icon
                             variant="text"
                             size="small"
-                            title="放送回コメントを編集"
+                            title="話数共通コメントを編集 (同じ話数の全録画に出ます)"
                             @click.prevent.stop="openEpisodeCommentDialog(item)"
                         >
                             <v-icon size="small">mdi-comment-edit-outline</v-icon>
@@ -369,7 +375,7 @@
         <!-- 放送回コメントの編集 -->
         <v-dialog v-model="isOpenEpisodeCommentDialog" max-width="600">
             <v-card>
-                <v-card-title>放送回コメントの編集</v-card-title>
+                <v-card-title>話数共通コメントの編集</v-card-title>
                 <v-card-text>
                     <div class="text-subtitle-2 mb-2">{{ episodeCommentTargetTitle }}</div>
                     <v-textarea v-model="episodeCommentInput" rows="4" auto-grow hide-details label="コメント (空にすると削除)"></v-textarea>
@@ -553,6 +559,20 @@ class SeriesDetailView extends Vue {
     }
     isDuplicate(recordedId: number): boolean {
         return this.detail?.continuity.duplicateEpisodes.some(x => x.recordedIds.includes(recordedId)) ?? false;
+    }
+    /**
+     * 録画に付ける放送回コメントを返す。同じ放送回を指す録画が複数あるときは、表示順で最初の 1 件にだけ付ける
+     * (放送回コメントは放送回の情報なので、録画ごとに同じ文を繰り返さない)
+     * @param item: SeriesRecording 一覧の 1 行
+     * @return string | null 表示しない場合は null
+     */
+    broadcastCommentOf(item: SeriesRecording): string | null {
+        if (typeof item.broadcastId !== 'number' || typeof item.broadcastComment !== 'string' || item.broadcastComment === '') {
+            return null;
+        }
+        const first = this.displayedRecorded.find(x => x.broadcastId === item.broadcastId);
+
+        return first?.recordedId === item.recordedId ? item.broadcastComment : null;
     }
     get channelItems() {
         return [
@@ -749,10 +769,10 @@ class SeriesDetailView extends Vue {
             await this.api.updateEpisodeComment(this.episodeCommentTargetId, comment === '' ? null : comment);
             this.isOpenEpisodeCommentDialog = false;
             await this.load();
-            this.snackbarState.open({ color: 'success', text: '放送回コメントを保存しました' });
+            this.snackbarState.open({ color: 'success', text: '話数共通コメントを保存しました' });
         } catch (err) {
             console.error(err);
-            this.snackbarState.open({ color: 'error', text: '放送回コメントの保存に失敗しました' });
+            this.snackbarState.open({ color: 'error', text: '話数共通コメントの保存に失敗しました' });
         } finally {
             this.episodeCommentSaving = false;
         }

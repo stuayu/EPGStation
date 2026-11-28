@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- しょぼいカレンダーの放送回コメントを話数から放送回単位へ分離 → 2026-11-28
 - ライブ共有受信の枝ごとに有界キューを設ける → 2026-11-28
 - 実況ライブコメントの接続復旧を状態管理 → 2026-11-28
 - モバイル Gateway が録画直接再生を映像として分類するよう修正 → 2026-11-28
@@ -3249,3 +3250,18 @@ Android / iOS の通信分類で `/api/videos/{videoFileId}` 本体と `/origina
 - 検証は単体テストのみ。実ブラウザで固まりを再現した確認は未実施 (未検証)。
 
 **テスト**: `test/ut/playback-freeze-detector.test.js` (分類の各種類と誤判定しないケース)、`test/ut/playback-freeze-recovery.test.js` (復旧手順・上限・エピソードの区切り)。既存の `test/ut/playback-stall-detector.test.js` は変更なし。
+
+## シリーズの放送回コメントを放送回単位へ分離 (2026-11-28)
+
+- **背景**: しょぼいカレンダーの ProgComment (放送回コメント) を `series_episode.comment` (話数) へ保存していたため、同じ話数の全録画に、どの放送局のコメントかを問わず同じ文が出ていた。キー局の「定刻放送」が地方局の録画にも出る、といった表示になっていた。
+- **変更**: 放送回 (放送局 + 放送開始時刻) を表す新テーブル `series_broadcast` を追加した。一意キーは `(channelId, startAt)`。録画は `recorded_series_link.broadcastId` で放送回を指す。放送回には PID / ChID / サブタイトル / コメント / 放送種別 / 改訂番号 / 最終更新時刻を保存する。同じ話数でも局が違えば別の放送回になるので、コメントは局ごとに分かれる。
+- **系列キー局の代用 (`viaKeyStation`) と遅れ放送 (`lookupDelayed`)** は話数の推定にだけ使う。放送回・サブタイトル・コメント・再放送フラグは地方局の録画へ持ち込まない。代用局の再放送フラグで地方局の放送種別を「再放送」にすることも止めた。代用だけで引けた録画の放送種別は、タイトルの表記と局内の件数で決まる (従来は代用の放送予定を見て「初回」にしていた)。
+- **`SeriesEpisode.comment` への書き込みを止めた**。既存の値は消さず書き換えない。既存データの移行 (局固有のコメントを放送回へ移す) は別タスク。既存の話数共通コメントは API の `episodeComment` として残り、画面では「話数共通のコメント (旧データ)」として出す。
+- **API**: `SeriesRecordedRow` と `SeriesMappingValue` に `broadcastId` / `broadcastComment` を追加した。`api.yml` に無かった `episodeComment` / `episodeCommentSource` も同期した。`broadcastComment` は手動確定 (`manualLock`) の手動コメントがあればそれを返す。
+- **手動割当**: 同じシリーズ・同じ話数のままなら放送回を引き継ぎ (放送種別だけの修正でコメントを消さない)、話数を付け替えたら放送回の紐付けを外す。取り消し (undo) は変更履歴に放送回を持たないため、放送回なしに戻す。
+- **マージ・分割・削除**: マージは放送回を移行先へ付け替え、話数の参照を移行先の話数へ張り替える。分割は録画の放送回の紐付けを外す (放送回の行は他の録画が使うかもしれないので残す)。シリーズ削除で、そのシリーズの放送回も削除する。
+- **バックアップ**: `DBTools` が `seriesBroadcastItems` を出力・復元する。旧バックアップには無いので空として扱う。
+- **表示**: シリーズ詳細は録画ごとに放送回コメントを出し、同じ放送回を指す録画が複数あっても最初の 1 件にだけ付ける。録画詳細は「この放送回のコメント」を出す。シリーズ詳細の鉛筆アイコンは従来どおり話数共通コメント (`PUT /api/series/episodes/{episodeId}/comment`) を編集するので、ラベルを「話数共通コメント」へ改めた。
+- **未対応**: 手動確定 (`manualLock` / `manualComment`) の列は保持するが、放送回を編集する UI / API は作っていない。`SeriesBackfillManageModel.decide()` は話数・放送回を書かないため変更していない。
+- **実装**: `src/db/entities/SeriesBroadcast.ts`、`src/db/entities/RecordedSeriesLink.ts` (broadcastId)、`src/db/migrations/sqlite/1793000000000-AddSeriesBroadcast.ts`、`src/db/migrations/mysql/1793000020000-AddSeriesBroadcast.ts`、`src/model/db/SeriesBroadcastDB.ts` / `ISeriesBroadcastDB.ts`、`src/model/series/SeriesResolver.ts` (`linkToWork` / `linkTo` / `decideAirType`)、`src/model/series/SeriesBroadcastComment.ts`、`src/model/metadata/syobocal/SyobocalProgramLookup.ts` (PID / ChID / Revision / LastUpdate を読む)、`src/model/db/SeriesDB.ts` (`listRecorded` / `mergeSeries` / `splitSeries` / `deleteSeriesByIds`)、`src/model/api/series/SeriesMappingApiModel.ts`、`src/DBTools.ts`、`client/src/views/SeriesDetail.vue`、`client/src/components/recorded/detail/RecordedDetailSeries.vue`。
+- **テスト**: `test/ut/series-resolver.test.js` (放送回への保存、局ごとの分離、代用・遅れ放送からの伝播の禁止)、`test/ut/series-broadcast-comment.test.js`、`test/ut/series-mapping-broadcast.test.js`、`test/ut/syobocal-program-lookup.test.js` (PID / ChID の読み取り)、`test/ita/series-broadcast-sqlite.test.js` (全マイグレーションを実 sqlite へ適用し、戻して再適用、一意制約、録画一覧、マージ・分割・削除、バックアップ復元)。

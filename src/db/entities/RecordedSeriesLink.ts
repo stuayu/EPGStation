@@ -15,6 +15,7 @@ export type SeriesMatchMethod =
 @Index('IDX_recorded_series_link_recorded', ['recordedId'], { unique: true })
 @Index('IDX_recorded_series_link_series', ['seriesId'])
 @Index('IDX_recorded_series_link_series_channel', ['seriesId', 'channelId'])
+@Index('IDX_recorded_series_link_broadcast', ['broadcastId'])
 export default class RecordedSeriesLink extends BaseEntity {
     @PrimaryGeneratedColumn({ type: 'integer' }) id!: number;
     @Column({ type: 'integer' }) recordedId!: number;
@@ -23,6 +24,9 @@ export default class RecordedSeriesLink extends BaseEntity {
     // channelId は networkId * 100000 + serviceId で生成され int の上限 (2147483647) を超えるため bigint にする
     @Column({ type: 'bigint' }) channelId!: number;
     @Column({ type: 'integer', nullable: true }) episodeId!: number | null;
+    // 録画が指す放送回 (SeriesBroadcast.id)。放送予定から放送回を特定できた録画だけ持つ。
+    // 系列キー局の代用・遅れ放送・手動割当 (手動で付け直した後) では null
+    @Column({ type: 'integer', nullable: true }) broadcastId!: number | null;
     @Column({ type: 'text', default: 'unknown' }) airType: SeriesAirType = 'unknown';
     @Column({ type: 'text', default: 'title' }) matchMethod: SeriesMatchMethod = 'title';
     @Column({ type: 'real', default: 0 }) confidence: number = 0;

@@ -130,6 +130,8 @@ import IReserveDB from './db/IReserveDB';
 import IRuleDB from './db/IRuleDB';
 import ISeriesDB from './db/ISeriesDB';
 import SeriesDB from './db/SeriesDB';
+import ISeriesBroadcastDB from './db/ISeriesBroadcastDB';
+import SeriesBroadcastDB from './db/SeriesBroadcastDB';
 import ISyobocalTitleDB from './db/ISyobocalTitleDB';
 import SyobocalTitleDB from './db/SyobocalTitleDB';
 import IAnnictWorkDB from './db/IAnnictWorkDB';
@@ -467,6 +469,7 @@ export const set = (container: Container): void => {
     container.bind<ISnsAccountDB>('ISnsAccountDB').to(SnsAccountDB).inSingletonScope();
     container.bind<IAnnictWatchSyncDB>('IAnnictWatchSyncDB').to(AnnictWatchSyncDB).inSingletonScope();
     container.bind<ISeriesDB>('ISeriesDB').to(SeriesDB).inSingletonScope();
+    container.bind<ISeriesBroadcastDB>('ISeriesBroadcastDB').to(SeriesBroadcastDB).inSingletonScope();
     container.bind<ISyobocalTitleDB>('ISyobocalTitleDB').to(SyobocalTitleDB).inSingletonScope();
     container.bind<IAnnictWorkDB>('IAnnictWorkDB').to(AnnictWorkDB).inSingletonScope();
     container.bind<IWikidataProgramDB>('IWikidataProgramDB').to(WikidataProgramDB).inSingletonScope();

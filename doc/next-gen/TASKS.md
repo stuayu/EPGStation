@@ -6,18 +6,20 @@
 
 | taskId | 領域 | 依存 | 担当 | 状態 | 編集範囲 (要旨) |
 | --- | --- | --- | --- | --- | --- |
-| P0-BASE | 基盤 | - | main | RUNNING | テストベースライン、agent 定義 |
-| W1-SERIES-BCAST | SERIES/SYOBOCAL | - | Haiku high (wt) | RUNNING | SeriesBroadcast 追加、ProgComment を放送回単位へ |
-| W1-JIKKYO-CONN | JIKKYO | - | Codex Terra high (wt) | RUNNING | JikkyoCommentClient の接続状態機械・再接続 |
-| W1-STALL | PLAYER | - | Haiku high (wt) | RUNNING | PlaybackStallDetector のバッファありフリーズ検出、手動画質時の同一画質復旧 |
-| W1-FANOUT | STREAM | - | Codex Terra high (wt) | RUNNING | LiveStreamSourceManageModel の枝ごとの有界バッファ |
-| W1-GW-CLASS | MOBILE | - | Codex Luna medium (wt) | RUNNING | Gateway 通信分類 (/api/videos 漏れ) |
-| W1-R-PYDTCPIP | DLNA 調査 | - | Haiku medium (ro) | RUNNING | PYDTCPIP_FEATURE_MATRIX.md |
-| W1-R-KONOMI | CAPTURE/PLAYER 調査 | - | Codex Luna medium (ro) | RUNNING | KonomiTV キャプチャ EXIF 仕様・LiveComment/Buffer 要点 |
-| C-PLAYBACK-SESSION | 契約 | W1-STALL, W1-FANOUT | main | TODO | playbackSessionId / 診断イベント / エラーコード型 |
-| C-BACKEND | 契約 | - | main | TODO | IBackendProvider / Router / Lease 型 (Operator⇔Service 共有方式) |
-| C-DLNA-SIDECAR | 契約 | W1-R-PYDTCPIP | main | TODO | Python sidecar ⇔ TS の内部 API |
-| C-CAPTURE | 契約 | W1-R-KONOMI | main | TODO | CaptureManager / EXIF メタデータ型 |
+| P0-BASE | 基盤 | - | main | DONE | テストベースライン、agent 定義 |
+| W1-SERIES-BCAST | SERIES/SYOBOCAL | - | Haiku high (wt) | REVIEWING (Codex Terra) | SeriesBroadcast 追加、ProgComment を放送回単位へ |
+| W1-JIKKYO-CONN | JIKKYO | - | Codex Terra high (wt) | INTEGRATED 073594cf / REVIEWING (Haiku) | JikkyoCommentClient の接続状態機械・再接続 |
+| W1-STALL | PLAYER | - | Haiku high (wt) | INTEGRATED 073594cf / REVIEWING (Codex Terra) | PlaybackStallDetector のバッファありフリーズ検出、手動画質時の同一画質復旧 |
+| W1-FANOUT | STREAM | - | Codex Terra high (wt) | INTEGRATED 073594cf / REVIEWING (Haiku) | LiveStreamSourceManageModel の枝ごとの有界バッファ |
+| W1-GW-CLASS | MOBILE | - | Codex Luna medium (wt) | INTEGRATED 073594cf (Android UT 未実行: Java 無し) | Gateway 通信分類 (/api/videos 漏れ) |
+| W1-R-PYDTCPIP | DLNA 調査 | - | Haiku medium (ro) | DONE | PYDTCPIP_FEATURE_MATRIX.md |
+| W1-R-KONOMI | CAPTURE/PLAYER 調査 | - | Codex Luna medium (ro) | DONE | KonomiTV キャプチャ EXIF 仕様・LiveComment/Buffer 要点 |
+| C-PLAYBACK-SESSION | 契約 | W1-STALL, W1-FANOUT | main | DONE (CONTRACTS.md §1) | playbackSessionId / 診断イベント / エラーコード型 |
+| C-BACKEND | 契約 | - | main | DONE (§2 段階 1) | IBackendProvider / Router / Lease 型 (Operator⇔Service 共有方式) |
+| C-DLNA-SIDECAR | 契約 | W1-R-PYDTCPIP | main | DONE (§3) / Python 3.13 未導入で BLOCKED (利用者確認待ち) | Python sidecar ⇔ TS の内部 API |
+| C-CAPTURE | 契約 | W1-R-KONOMI | main | DONE (§4) |
+| W2-TS-HEALTH | 診断 | - | Codex Terra high (wt) | RUNNING | src/model/service/stream/health/** |
+| W2-CAPTURE-EXIF | キャプチャ | C-CAPTURE | Codex Luna high (wt) | RUNNING | src/util/CaptureExifUtil.ts | CaptureManager / EXIF メタデータ型 |
 | P1-DIAG-* | 診断 | C-PLAYBACK-SESSION | - | TODO | セッション API、Socket.IO、TS 品質監視、診断 GUI |
 | P2-ENGINE-* | 再生基盤 | C-PLAYBACK-SESSION | - | TODO | PlaybackEngine 抽象化、CommentScheduler 共通化 |
 | P3-BACKEND-* | マルチバックエンド | C-BACKEND | - | TODO | Provider / Router / 死活 / フェイルオーバー / 設定 GUI |

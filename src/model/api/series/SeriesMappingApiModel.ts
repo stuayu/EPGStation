@@ -3,8 +3,10 @@ import { isFeatureEnabled } from '../../FeatureFlags';
 import IConfiguration from '../../IConfiguration';
 import RecordedSeriesLink from '../../../db/entities/RecordedSeriesLink';
 import IRecordedDB from '../../db/IRecordedDB';
+import ISeriesBroadcastDB from '../../db/ISeriesBroadcastDB';
 import ISeriesDB from '../../db/ISeriesDB';
 import ISeriesResolver from '../../series/ISeriesResolver';
+import { resolveBroadcastComment } from '../../series/SeriesBroadcastComment';
 import { normalizeSeriesTitle } from '../../series/SeriesNormalizer';
 import * as apid from '../../../../api';
 import ISeriesMappingApiModel, {
@@ -23,15 +25,19 @@ export default class SeriesMappingApiModel implements ISeriesMappingApiModel {
         @inject('IRecordedDB') private recordedDB: IRecordedDB,
         @inject('ISeriesDB') private seriesDB: ISeriesDB,
         @inject('ISeriesResolver') private resolver: ISeriesResolver,
+        @inject('ISeriesBroadcastDB') private broadcastDB: ISeriesBroadcastDB,
     ) {}
     async get(recordedId: number): Promise<SeriesMappingValue | null> {
         this.enabled();
         const link = await this.seriesDB.findLink(recordedId);
         if (!link) return null;
-        const [recorded, series, episode] = await Promise.all([
+        const [recorded, series, episode, broadcast] = await Promise.all([
             this.recordedDB.findId(recordedId),
             this.seriesDB.getSeries(link.seriesId),
             link.episodeId === null ? Promise.resolve(null) : this.seriesDB.findEpisodeById(link.episodeId),
+            link.broadcastId === null || link.broadcastId === undefined
+                ? Promise.resolve(null)
+                : this.broadcastDB.findById(link.broadcastId),
         ]);
         if (!recorded || !series) return null;
         return {
@@ -45,6 +51,15 @@ export default class SeriesMappingApiModel implements ISeriesMappingApiModel {
             episodeTitle: episode?.title ?? null,
             episodeComment: episode?.comment ?? null,
             episodeCommentSource: (episode?.commentSource ?? null) as SeriesMappingValue['episodeCommentSource'],
+            broadcastId: broadcast?.id ?? null,
+            broadcastComment:
+                broadcast === null
+                    ? null
+                    : resolveBroadcastComment({
+                          comment: broadcast.comment,
+                          manualComment: broadcast.manualComment,
+                          manualLock: broadcast.manualLock,
+                      }),
             airType: link.airType,
             matchMethod: link.matchMethod,
             confidence: link.confidence,
@@ -88,12 +103,20 @@ export default class SeriesMappingApiModel implements ISeriesMappingApiModel {
                 });
         }
         const airType = this.airType(option.airType);
+        const episodeId = episode?.id ?? null;
+        // 放送回は「同じシリーズの同じ話数」のままなら引き継ぐ (放送種別だけの修正でコメントを消さない)。
+        // 付け替えた先の話数・シリーズには放送回の紐付けを持ち込まない
+        const broadcastId =
+            previous !== null && previous.seriesId === series.id && previous.episodeId === episodeId
+                ? (previous.broadcastId ?? null)
+                : null;
         await this.seriesDB.addHistory({ recordedId, action: 'assign', previous, createdAt: now });
         await this.seriesDB.saveLink({
             recordedId,
             seriesId: series.id,
             channelId: recorded.channelId,
-            episodeId: episode?.id ?? null,
+            episodeId,
+            broadcastId,
             airType,
             matchMethod: 'manual',
             confidence: 1,
@@ -181,6 +204,8 @@ export default class SeriesMappingApiModel implements ISeriesMappingApiModel {
                 seriesId: history.previousSeriesId,
                 channelId: recorded.channelId,
                 episodeId: history.previousEpisodeId,
+                // 変更履歴は放送回を保存していないため、取り消し後は放送回なしに戻す (次回の自動判定まで放送回は付かない)
+                broadcastId: null,
                 airType: (history.previousAirType ?? 'unknown') as RecordedSeriesLink['airType'],
                 matchMethod: (history.previousMatchMethod ?? 'manual') as RecordedSeriesLink['matchMethod'],
                 confidence: history.previousConfidence ?? 1,

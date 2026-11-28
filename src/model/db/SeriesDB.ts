@@ -4,6 +4,7 @@ import Recorded from '../../db/entities/Recorded';
 import RecordedSeriesLink from '../../db/entities/RecordedSeriesLink';
 import Series from '../../db/entities/Series';
 import SeriesAlias from '../../db/entities/SeriesAlias';
+import SeriesBroadcast from '../../db/entities/SeriesBroadcast';
 import SeriesChangeHistory from '../../db/entities/SeriesChangeHistory';
 import SeriesEpisode from '../../db/entities/SeriesEpisode';
 import SeriesPendingMatch from '../../db/entities/SeriesPendingMatch';
@@ -13,6 +14,7 @@ import VideoFile from '../../db/entities/VideoFile';
 import WatchHistory from '../../db/entities/WatchHistory';
 import ILogger from '../ILogger';
 import ILoggerModel from '../ILoggerModel';
+import { resolveBroadcastComment } from '../series/SeriesBroadcastComment';
 import IDBOperator from './IDBOperator';
 import ISeriesDB, {
     EmptySeriesRow,
@@ -31,6 +33,14 @@ import ISeriesDB, {
     SeriesChannelRow,
     SeriesRecordedRow,
 } from './ISeriesDB';
+// listRecorded の生の行。放送回コメントは手動確定の判定を経て SeriesRecordedRow の broadcastComment へ畳む
+type SeriesRecordedRawRow = Omit<SeriesRecordedRow, 'broadcastId' | 'broadcastComment'> & {
+    broadcastId: number | string | null;
+    broadcastRawComment: string | null;
+    broadcastManualComment: string | null;
+    broadcastManualLock: boolean | number | null;
+};
+
 @injectable()
 export default class SeriesDB implements ISeriesDB {
     // IN 句のバインド変数上限 (SQLite は既定 999) を超えないように分割する単位
@@ -462,13 +472,30 @@ export default class SeriesDB implements ISeriesDB {
             .addSelect('e.title', 'episodeTitle')
             .addSelect('e.comment', 'episodeComment')
             .addSelect('e.commentSource', 'episodeCommentSource')
+            .leftJoin(SeriesBroadcast, 'b', 'b.id = l.broadcastId')
+            .addSelect('l.broadcastId', 'broadcastId')
+            .addSelect('b.comment', 'broadcastRawComment')
+            .addSelect('b.manualComment', 'broadcastManualComment')
+            .addSelect('b.manualLock', 'broadcastManualLock')
             .addSelect('l.airType', 'airType')
             .addSelect('l.confidence', 'confidence')
             .orderBy('COALESCE(e.seasonNumber, 1)', 'ASC')
             .addOrderBy('COALESCE(e.episodeNumber, 999999)', 'ASC')
             .addOrderBy('r.startAt', 'ASC');
         if (typeof channelId === 'number') qb = qb.andWhere('l.channelId = :channelId', { channelId });
-        return await qb.getRawMany<SeriesRecordedRow>();
+        const rows = await qb.getRawMany<SeriesRecordedRawRow>();
+        return rows.map(row => {
+            const { broadcastRawComment, broadcastManualComment, broadcastManualLock, ...result } = row;
+            return {
+                ...result,
+                broadcastId: row.broadcastId === null || row.broadcastId === undefined ? null : Number(row.broadcastId),
+                broadcastComment: resolveBroadcastComment({
+                    comment: broadcastRawComment ?? null,
+                    manualComment: broadcastManualComment ?? null,
+                    manualLock: broadcastManualLock ?? null,
+                }),
+            };
+        });
     }
     public async listChannels(seriesId: number): Promise<SeriesChannelRow[]> {
         const c = await this.op.getConnection();
@@ -695,42 +722,61 @@ export default class SeriesDB implements ISeriesDB {
             const aliasRepo = manager.getRepository(SeriesAlias);
             const seriesRepo = manager.getRepository(Series);
 
+            const broadcastRepo = manager.getRepository(SeriesBroadcast);
+            // 移行元の話数 ID → 移行先の話数 ID (同じ話数を複数の録画・放送回が指していても 1 件だけ作る)
+            const episodeMap = new Map<number, number>();
+            // 同一エピソード識別 (season, episodeNumber) が移行先に既にあれば張り替え、無ければ新規作成する
+            const toEpisodeId = async (srcEpisodeId: number | null): Promise<number | null> => {
+                if (srcEpisodeId === null) return null;
+                const cached = episodeMap.get(srcEpisodeId);
+                if (cached !== undefined) return cached;
+                const src = await episodeRepo.findOne({ where: { id: srcEpisodeId } });
+                if (!src) return null;
+                const existing = await episodeRepo.findOne({
+                    where: {
+                        seriesId: toSeriesId,
+                        seasonNumber: src.seasonNumber,
+                        episodeNumber: src.episodeNumber === null ? IsNull() : src.episodeNumber,
+                    },
+                });
+                const id = existing
+                    ? existing.id
+                    : (
+                          await episodeRepo.save(
+                              episodeRepo.create({
+                                  seriesId: toSeriesId,
+                                  seasonNumber: src.seasonNumber,
+                                  episodeNumber: src.episodeNumber,
+                                  episodeLabel: src.episodeLabel,
+                                  title: src.title,
+                                  airedAt: src.airedAt,
+                                  createdAt: src.createdAt,
+                                  updatedAt: Date.now(),
+                              }),
+                          )
+                      ).id;
+                episodeMap.set(srcEpisodeId, id);
+                return id;
+            };
+
             const links = await linkRepo.find({ where: { seriesId: fromSeriesId } });
             for (const link of links) {
-                // 同一エピソード識別 (season, episodeNumber) が移行先に既にあれば張り替え、無ければ新規作成する
-                let newEpisodeId: number | null = null;
-                if (link.episodeId !== null) {
-                    const src = await episodeRepo.findOne({ where: { id: link.episodeId } });
-                    if (src) {
-                        const existing = await episodeRepo.findOne({
-                            where: {
-                                seriesId: toSeriesId,
-                                seasonNumber: src.seasonNumber,
-                                episodeNumber: src.episodeNumber === null ? IsNull() : src.episodeNumber,
-                            },
-                        });
-                        if (existing) {
-                            newEpisodeId = existing.id;
-                        } else {
-                            const created = await episodeRepo.save(
-                                episodeRepo.create({
-                                    seriesId: toSeriesId,
-                                    seasonNumber: src.seasonNumber,
-                                    episodeNumber: src.episodeNumber,
-                                    episodeLabel: src.episodeLabel,
-                                    title: src.title,
-                                    airedAt: src.airedAt,
-                                    createdAt: src.createdAt,
-                                    updatedAt: Date.now(),
-                                }),
-                            );
-                            newEpisodeId = created.id;
-                        }
-                    }
-                }
+                const newEpisodeId = await toEpisodeId(link.episodeId);
                 await linkRepo.update(
                     { id: link.id },
                     { seriesId: toSeriesId, episodeId: newEpisodeId, updatedAt: Date.now() },
+                );
+            }
+            // 放送回は移行先のシリーズへ付け替える (話数の参照も移行先の話数へ張り替える)
+            const broadcasts = await broadcastRepo.find({ where: { seriesId: fromSeriesId } });
+            for (const broadcast of broadcasts) {
+                await broadcastRepo.update(
+                    { id: broadcast.id },
+                    {
+                        seriesId: toSeriesId,
+                        episodeId: await toEpisodeId(broadcast.episodeId),
+                        updatedAt: Date.now(),
+                    },
                 );
             }
             await aliasRepo.update({ seriesId: fromSeriesId }, { seriesId: toSeriesId });
@@ -762,13 +808,15 @@ export default class SeriesDB implements ISeriesDB {
                     updatedAt: now,
                 }),
             );
-            // 分割後は話数の対応関係が崩れるため episodeId はクリアし、再解決 (再割当) に委ねる
+            // 分割後は話数の対応関係が崩れるため episodeId / broadcastId はクリアし、再解決 (再割当) に委ねる
+            // (放送回は他の録画と共有しうるため、放送回の行そのものは移さない)
             for (const recordedId of recordedIds) {
                 await linkRepo.update(
                     { recordedId, seriesId: sourceSeriesId },
                     {
                         seriesId: newSeries.id,
                         episodeId: null,
+                        broadcastId: null,
                         matchMethod: 'manual',
                         manualLock: true,
                         updatedAt: now,
@@ -853,6 +901,7 @@ export default class SeriesDB implements ISeriesDB {
                 const targets = chunk.filter(id => used.has(id) === false);
                 if (targets.length === 0) continue;
                 await manager.getRepository(SeriesEpisode).delete({ seriesId: In(targets) });
+                await manager.getRepository(SeriesBroadcast).delete({ seriesId: In(targets) });
                 await manager.getRepository(SeriesAlias).delete({ seriesId: In(targets) });
                 await manager.getRepository(SeriesReservationHint).delete({ seriesId: In(targets) });
                 const result = await seriesRepo.delete({ id: In(targets) });

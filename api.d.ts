@@ -1979,8 +1979,12 @@ export interface SeriesRecordedRow {
     episodeTitle: string | null;
     // 放送回コメント (しょぼいカレンダーの ProgComment 由来、または画面から編集したもの)
     episodeComment?: string | null;
-    // 放送回コメントの出所 (dictionary: 放送予定から取得 / manual: 画面から編集)
+    // 話数共通コメントの出所 (dictionary: 放送予定から取得 / manual: 画面から編集)
     episodeCommentSource?: 'dictionary' | 'manual' | null;
+    // 録画が指す放送回 (放送回が無い録画は null)
+    broadcastId?: number | null;
+    // 放送回コメント (しょぼいカレンダーの ProgComment。手動確定の値があればそれ)
+    broadcastComment?: string | null;
     airType: string;
     confidence: number;
 }
@@ -2026,10 +2030,14 @@ export interface SeriesMappingValue {
     episodeNumber: number | null;
     // 作品辞書から引けたサブタイトル
     episodeTitle?: string | null;
-    // 放送回コメント (しょぼいカレンダーの ProgComment 由来、または画面から編集したもの)
+    // 話数共通コメント (旧データ。新規の録画は broadcastComment を使う)
     episodeComment?: string | null;
-    // 放送回コメントの出所 (dictionary: 放送予定から取得 / manual: 画面から編集)
+    // 話数共通コメントの出所 (dictionary: 放送予定から取得 / manual: 画面から編集)
     episodeCommentSource?: 'dictionary' | 'manual' | null;
+    // 録画が指す放送回 (放送回が無い録画は null)
+    broadcastId?: number | null;
+    // 放送回コメント (しょぼいカレンダーの ProgComment。手動確定の値があればそれ)
+    broadcastComment?: string | null;
     airType: string;
     matchMethod: string;
     confidence: number;

@@ -36,9 +36,9 @@ export interface NewEpisode {
     episodeLabel: string | null;
     // 作品辞書 (しょぼいカレンダー) から引けたサブタイトル。引けなければ null
     title: string | null;
-    // 放送予定から引けた放送回コメント (省略可)
+    // 旧: 話数へ直接コメントを書いていた名残。新規作成では書かない (放送回コメントは SeriesBroadcast へ保存する)
     comment?: string | null;
-    // コメントの出所 ('dictionary' | 'manual')。コメントが無ければ null
+    // 旧: コメントの出所 ('dictionary' | 'manual')
     commentSource?: string | null;
     airedAt: number | null;
     createdAt: number;
@@ -49,6 +49,8 @@ export interface SaveSeriesLink {
     seriesId: number;
     channelId: number;
     episodeId: number | null;
+    // 録画が指す放送回 (SeriesBroadcast.id)。放送回が無い割当では null (既存の値は残さない)
+    broadcastId: number | null;
     airType: RecordedSeriesLink['airType'];
     matchMethod: RecordedSeriesLink['matchMethod'];
     confidence: number;
@@ -68,10 +70,14 @@ export interface SeriesRecordedRow {
     episodeNumber: number | null;
     episodeLabel: string | null;
     episodeTitle: string | null;
-    // 放送回コメント (しょぼいカレンダーの ProgComment 由来、または手動編集)
+    // 話数共通コメント (旧データ。新規の録画は放送回コメントを使う)
     episodeComment: string | null;
-    // 放送回コメントの出所 ('dictionary' | 'manual')
+    // 話数共通コメントの出所 ('dictionary' | 'manual')
     episodeCommentSource: string | null;
+    // 録画が指す放送回 (SeriesBroadcast.id)。放送回が無い録画は null
+    broadcastId: number | null;
+    // その放送回のコメント (ProgComment。手動確定の値があればそれ)。放送回が無い録画は null
+    broadcastComment: string | null;
     airType: string;
     confidence: number;
 }
