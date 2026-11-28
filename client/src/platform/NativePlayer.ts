@@ -35,6 +35,20 @@ export interface NativePlayerStats {
     indicatedBitrate?: number | null;
 }
 
+export interface NativeCaptureOptions {
+    format?: 'jpeg' | 'png';
+    quality?: number;
+    maxWidth?: number;
+}
+
+export interface NativeCaptureResult {
+    dataUrl: string;
+    width: number;
+    height: number;
+    positionSec: number;
+    scaled: boolean;
+}
+
 /** `state` イベントの状態 */
 export type NativePlayerState = 'buffering' | 'ready' | 'ended' | 'error';
 
@@ -56,6 +70,7 @@ export interface NativePlayerPlugin {
     seek(options: { positionSec: number }): Promise<void>;
     getClock(): Promise<NativePlayerClock>;
     getStats(): Promise<NativePlayerStats>;
+    captureFrame(options: NativeCaptureOptions): Promise<NativeCaptureResult>;
     release(): Promise<void>;
     addListener(event: NativePlayerEventName, listener: (data: unknown) => void): Promise<PluginListenerHandle>;
 }
@@ -71,6 +86,9 @@ const noop: NativePlayerPlugin = {
     },
     async getStats() {
         return { decoderName: null, videoFormat: null, droppedFrames: null, totalFrames: null };
+    },
+    async captureFrame() {
+        throw new Error('Native capture is unavailable on Web');
     },
     async release() {},
     async addListener() {
@@ -143,6 +161,11 @@ export function getNativeClock(): Promise<NativePlayerClock> {
  */
 export function getNativeStats(): Promise<NativePlayerStats> {
     return EpgsNativePlayer.getStats();
+}
+
+/** ネイティブ映像の現在フレームを取得する。 */
+export function captureNativeFrame(options: NativeCaptureOptions = {}): Promise<NativeCaptureResult> {
+    return EpgsNativePlayer.captureFrame(options);
 }
 
 /**

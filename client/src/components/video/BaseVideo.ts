@@ -62,7 +62,8 @@ export interface PlaybackContainerSwitchRequest {
 }
 
 export interface ScreenshotRequest {
-    video: HTMLVideoElement;
+    video?: HTMLVideoElement;
+    dataUrl?: string;
     capture?: () => Promise<ImageBitmap>;
     filename?: string;
     claim: () => void;

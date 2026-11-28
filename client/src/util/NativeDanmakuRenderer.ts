@@ -1,5 +1,19 @@
 import type { JikkyoComment } from './JikkyoCommentClient';
 
+/** contain 表示の映像に対応する canvas 上の矩形 (canvas ピクセル単位)。 */
+export function getNativeCaptureSourceRect(canvasWidth: number, canvasHeight: number, videoWidth: number, videoHeight: number): { x: number; y: number; width: number; height: number } {
+    if (canvasWidth <= 0 || canvasHeight <= 0 || videoWidth <= 0 || videoHeight <= 0) throw new Error('キャプチャのサイズが不正です');
+    const scale = Math.min(canvasWidth / videoWidth, canvasHeight / videoHeight);
+    const width = videoWidth * scale;
+    const height = videoHeight * scale;
+    return { x: (canvasWidth - width) / 2, y: (canvasHeight - height) / 2, width, height };
+}
+
+/** 指定再生時刻に表示されている項目を選ぶ。 */
+export function commentsVisibleAt<T extends { startedAt: number }>(items: T[], now: number, duration: number): T[] {
+    return items.filter(item => now >= item.startedAt && now - item.startedAt < duration);
+}
+
 /** 上限を超えた分だけ先頭から捨てた新しい配列を返す。 */
 export function boundedEnqueue<T>(queue: T[], item: T, limit: number): T[] {
     return limit <= 0 ? [] : [...queue, item].slice(-limit);
@@ -37,6 +51,7 @@ export default class NativeDanmakuRenderer {
     private readonly context: CanvasRenderingContext2D | null;
     private queue: JikkyoComment[] = [];
     private visible: VisibleComment[] = [];
+    private history: VisibleComment[] = [];
     private playing = false;
     private frame: number | null = null;
     private disposed = false;
@@ -64,6 +79,7 @@ export default class NativeDanmakuRenderer {
     public clear(): void {
         this.queue = [];
         this.visible = [];
+        this.history = [];
         this.cancelFrame();
         this.context?.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
@@ -73,6 +89,35 @@ export default class NativeDanmakuRenderer {
         this.disposed = true;
         document.removeEventListener('visibilitychange', this.onVisibilityChange);
         this.clear();
+    }
+
+    /** 指定時刻のコメントを描画した canvas を作る。 */
+    public captureAt(time: number): HTMLCanvasElement {
+        const result = document.createElement('canvas');
+        result.width = this.canvas.width;
+        result.height = this.canvas.height;
+        const context = result.getContext('2d');
+        if (context === null) throw new Error('弾幕を合成できません');
+        const rect = this.canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) throw new Error('弾幕の表示サイズが不正です');
+        context.setTransform(result.width / rect.width, 0, 0, result.height / rect.height, 0, 0);
+        this.paint(context, rect.width, rect.height, time, [...this.history, ...this.visible]);
+        return result;
+    }
+
+    private paint(context: CanvasRenderingContext2D, width: number, height: number, now: number, items: VisibleComment[]): void {
+        context.textBaseline = 'top';
+        context.lineJoin = 'round';
+        for (const item of commentsVisibleAt(items, now, NativeDanmakuRenderer.DURATION)) {
+            context.font = `bold ${item.fontSize}px sans-serif`;
+            context.lineWidth = Math.max(2, item.fontSize / 10);
+            context.strokeStyle = '#000000';
+            context.fillStyle = item.comment.color;
+            const x = calculateDanmakuX(item.comment.type, width, item.textWidth, now - item.startedAt, NativeDanmakuRenderer.DURATION);
+            const y = item.comment.type === 'bottom' ? Math.max(0, height - (item.lane + 1) * NativeDanmakuRenderer.ROW_HEIGHT) : item.lane * NativeDanmakuRenderer.ROW_HEIGHT;
+            context.strokeText(item.comment.text, x, y);
+            context.fillText(item.comment.text, x, y);
+        }
     }
 
     private readonly onVisibilityChange = (): void => {
@@ -107,7 +152,9 @@ export default class NativeDanmakuRenderer {
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
         context.clearRect(0, 0, width, height);
         const now = this.getClock();
-        this.visible = this.visible.filter(item => now - item.startedAt < NativeDanmakuRenderer.DURATION && now >= item.startedAt);
+        const expired = this.visible.filter(item => now - item.startedAt >= NativeDanmakuRenderer.DURATION);
+        this.history = [...this.history, ...expired].filter(item => now - item.startedAt < NativeDanmakuRenderer.DURATION + 5);
+        this.visible = commentsVisibleAt(this.visible, now, NativeDanmakuRenderer.DURATION);
         const rows = Math.max(1, Math.floor(height / NativeDanmakuRenderer.ROW_HEIGHT));
         while (this.queue.length > 0 && this.visible.length < NativeDanmakuRenderer.MAX_VISIBLE) {
             const comment = this.queue.shift()!;
@@ -122,18 +169,7 @@ export default class NativeDanmakuRenderer {
             }
             this.visible.push({ comment, startedAt: now, lane: chooseDanmakuLane(availableAt, now), fontSize, textWidth });
         }
-        context.textBaseline = 'top';
-        context.lineJoin = 'round';
-        for (const item of this.visible) {
-            context.font = `bold ${item.fontSize}px sans-serif`;
-            context.lineWidth = Math.max(2, item.fontSize / 10);
-            context.strokeStyle = '#000000';
-            context.fillStyle = item.comment.color;
-            const x = calculateDanmakuX(item.comment.type, width, item.textWidth, now - item.startedAt, NativeDanmakuRenderer.DURATION);
-            const y = item.comment.type === 'bottom' ? Math.max(0, height - (item.lane + 1) * NativeDanmakuRenderer.ROW_HEIGHT) : item.lane * NativeDanmakuRenderer.ROW_HEIGHT;
-            context.strokeText(item.comment.text, x, y);
-            context.fillText(item.comment.text, x, y);
-        }
+        this.paint(context, width, height, now, this.visible);
         this.schedule();
     };
 }

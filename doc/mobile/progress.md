@@ -73,7 +73,7 @@
 | Android PiP | `MainActivity.onUserLeaveHint` → `PipController.kt` (視聴中にホームへ戻ると PiP へ入る) | **エミュレータで実測**: PiP に入り (pinned)、映像の配信が続くことを確認。JVM `PipPolicyTest` 8 件 |
 | PiP 中は映像だけを全面表示 (Android・iOS) | `client/src/platform/pictureInPicture.ts`、`pictureInPictureUtils.ts`、`client/src/components/watch/WatchPictureInPicture.css` (html の `app-pip-active`) | 単体テスト `test/ut/client-picture-in-picture.test.js`。**実機・エミュレータでの PiP 窓の見え方は未検証** |
 | iOS PiP (ネイティブプレイヤー使用時のみ) | `EpgsNativePlayer.swift`、`NativePlayerSession.swift`。PiP 中は背景音声へ切り替えず映像を維持し、2 秒以内に PiP が始まらない・背景で PiP が閉じた場合は背景音声へ切り替える | **ビルドのみ**。PiP の動作は未検証 |
-| ネイティブプレイヤーのフレームキャプチャ | Android: `EpgsNativePlayerPlugin.captureFrame` (PixelCopy、`FrameCapturer.kt`)。iOS: `EpgsNativePlayer.captureFrame` (AVPlayerItemVideoOutput) | **iOS Simulator で実測**: 実サーバのライブ HEVC 1080p 再生中に 1920x1080 の JPEG を 252ms で取得し、再生は継続、画像内容も確認。**Android はビルドと単体テスト** (`FrameCaptureMathTest` 11 件) のみで実機未検証。**Web UI からはまだ呼んでいない** (`client/src` に `captureFrame` の橋渡しが無く、SNS 添付のキャプチャは従来の DOM 経路のまま) |
+| ネイティブプレイヤーのフレームキャプチャ | Android: `EpgsNativePlayerPlugin.captureFrame` (PixelCopy、`FrameCapturer.kt`)。iOS: `EpgsNativePlayer.captureFrame` (AVPlayerItemVideoOutput)。Web UI から実況を合成して SNS 添付、または写真保存・共有へ渡す | **ネイティブ層単独を iOS Simulator で実測**: 実サーバのライブ HEVC 1080p 再生中に 1920x1080 の JPEG を 252ms で取得し、再生は継続、画像内容も確認。Android はビルドと単体テスト (`FrameCaptureMathTest` 11 件) のみ。**Web UI 接続後の合成・SNS 添付・保存・共有は Android / iOS とも実機未検証** |
 | 耐久試験 (Android エミュレータ、BG⇄FG 100 回) | バックグラウンド音声への切替と映像への復帰 (Android) | 40 回目まで PSS 130→152MB でクラッシュ無し。41〜50 回の間に **WebView の renderer がクラッシュし、アプリごと終了** (crashpad、renderer PSS 161MB)。50〜100 回は PSS 123〜130MB で安定したが、プロセス再起動後に視聴画面へ戻らず、音声切替は 100 回中 47 回だけ完了。**修正中** (renderer 落ちからの復帰)。再試験は未実施 |
 
 ## iOS
@@ -101,7 +101,7 @@
 
 - Managed OAuth (実環境で返るトークン形式の確認が先)
 - ネイティブプレイヤーの字幕の重ね合わせ (未対応) とライブ実況の実機確認。設計書 4.2 の `PlaybackEngine` 抽象は未導入で、ネイティブ経路は `NativeVideo.vue` と `platform/NativePlayer.ts` に直接実装している
-- フレームキャプチャの Web UI 接続 (SNS 添付)
+- フレームキャプチャの Web UI 接続後の SNS 添付・保存・共有の実機確認
 - PiP 中の映像のみ表示の実機確認、iOS PiP の動作確認
 - 耐久試験で見つかった renderer クラッシュの修正と再試験 (BG⇄FG 100 回)
 - Wi-Fi / モバイル回線別の設定、オフライン保存のネイティブダウンロード

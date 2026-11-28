@@ -110,9 +110,11 @@
                     ref="nativeVideo"
                     v-bind:channelId="nativeLiveSource.channelId"
                     v-bind:mode="nativeLiveSource.mode"
+                    v-bind:programName="programName"
                     v-bind:jikkyoChannelId="videoParam.jikkyoChannelId"
                     v-on:jikkyoComment="onJikkyoComment"
                     v-on:loadeddata="onLoadeddata"
+                    v-on:screenshotRequest="onScreenshotRequest"
                 ></NativeVideo>
                 <LiveHLSVideo
                     v-if="videoParam.type == 'LiveHLS' && nativeLiveSource === null"

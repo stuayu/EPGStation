@@ -4,6 +4,7 @@
         <canvas ref="danmakuCanvas" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"></canvas>
         <div class="native-video-bar">
             <v-btn :icon="isPlaying === true ? 'mdi-pause' : 'mdi-play'" variant="text" color="white" size="small" :disabled="ready === false || ended === true" @click="togglePlay"></v-btn>
+            <v-btn icon="mdi-camera" aria-label="キャプチャ" variant="text" color="white" size="small" :disabled="capturing" @click="captureFrame"></v-btn>
             <div class="native-video-status">{{ statusText }}</div>
             <div v-if="ready === true" class="native-video-stats">{{ statsText }}</div>
             <div class="native-video-note">ネイティブプレイヤーでは字幕は未対応です</div>
@@ -16,15 +17,19 @@ import './NativeVideo.css';
 import container from '@/model/ModelContainer';
 import IStreamApiModel from '@/model/api/streams/IStreamApiModel';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
+import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { BackgroundAudio } from '@/platform/BackgroundAudio';
 import JikkyoCommentClient, { JikkyoComment } from '@/util/JikkyoCommentClient';
 import { compileCommentMuteSettings, CompiledCommentMuteSettings } from '@/util/CommentMuteUtil';
 import { getJikkyoLiveDelayMs, isJikkyoCommentMuted } from '@/util/JikkyoLiveCommentUtil';
-import NativeDanmakuRenderer from '@/util/NativeDanmakuRenderer';
+import NativeDanmakuRenderer, { getNativeCaptureSourceRect } from '@/util/NativeDanmakuRenderer';
+import { createCaptureFilename } from '../../../../src/util/CaptureUtil';
+import { EpgsShare } from '@/platform/EpgsShare';
 import { playbackClock, takeDueComments } from '@/util/NativeCommentClock';
 import { loadVideoDecoders } from '@/platform/EpgsCodecs';
 import {
     getNativeOs,
+    captureNativeFrame,
     getNativeStats,
     loadNativePlayer,
     NativePlayerClock,
@@ -67,6 +72,9 @@ class NativeVideo extends Vue {
     @Prop({ default: null })
     public jikkyoChannelId!: string | null;
 
+    @Prop({ default: '' })
+    public programName!: string;
+
     public ready = false;
     public isPlaying = false;
     public isBuffering = false;
@@ -74,6 +82,7 @@ class NativeVideo extends Vue {
     public errorMessage = '';
     public statsText = '';
     public noDecoderSeen = false;
+    public capturing = false;
 
     // 直前に読み込んだ配信種別。NO_DECODER を受けたとき original からだけ切り替える
     private currentContainer: NativeContainer | null = null;
@@ -107,6 +116,7 @@ class NativeVideo extends Vue {
     private static readonly HLS_READY_POLL_INTERVAL_MS = 300;
 
     private streamApi: IStreamApiModel = markRaw(container.get<IStreamApiModel>('IStreamApiModel'));
+    private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
 
     /** 操作バーに出す状態文言 */
     public get statusText(): string {
@@ -177,6 +187,60 @@ class NativeVideo extends Vue {
     public togglePlay(): void {
         const action = this.isPlaying === true ? pauseNativePlayer() : playNativePlayer();
         action.catch(err => console.error(err));
+    }
+
+    /** 映像の再生位置に対応する弾幕を重ねて添付または保存する。 */
+    public async captureFrame(): Promise<void> {
+        if (this.capturing) return;
+        this.capturing = true;
+        try {
+            const generation = this.generation;
+            const captured = await captureNativeFrame({ format: 'jpeg' });
+            if (this.isStale(generation)) throw new Error('映像の切替中です');
+            if (Math.abs(this.getPlaybackClock() - captured.positionSec) > 5) throw new Error('映像と弾幕の時刻を合わせられません');
+            const overlay = this.danmakuRenderer?.captureAt(captured.positionSec) ?? null;
+            const image = new Image();
+            image.src = captured.dataUrl;
+            await image.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = captured.width;
+            canvas.height = captured.height;
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('映像を合成できません');
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
+            if (overlay && overlay.width > 0 && overlay.height > 0) {
+                const rect = getNativeCaptureSourceRect(overlay.width, overlay.height, canvas.width, canvas.height);
+                context.drawImage(overlay, rect.x, rect.y, rect.width, rect.height, 0, 0, canvas.width, canvas.height);
+            }
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+            const now = this.broadcastTime === null ? new Date() : new Date(this.broadcastTime.time + Date.now() - this.broadcastTime.receivedAt);
+            const filename = createCaptureFilename(this.programName || 'capture', now);
+            let claimed = false;
+            this.$emit('screenshotRequest', { dataUrl, filename, claim: () => { claimed = true; } });
+            if (claimed) return;
+            await EpgsShare.saveImage({ dataUrl, fileName: filename });
+            this.snackbarState.open({
+                color: 'success', text: '保存しました', timeout: 8000,
+                action: { text: '共有', onClick: async () => {
+                    try { await EpgsShare.shareImage({ dataUrl, fileName: filename }); }
+                    catch (err) { this.showCaptureError(err); }
+                } },
+            });
+        } catch (err) {
+            this.showCaptureError(err);
+        } finally {
+            this.capturing = false;
+        }
+    }
+
+    private showCaptureError(error: unknown): void {
+        const details = error !== null && typeof error === 'object'
+            ? `${'code' in error ? String(error.code) + ': ' : ''}${'message' in error ? String(error.message) : String(error)}`
+            : String(error);
+        const reason = /NOT_READY/i.test(details) ? '映像の準備ができていません' :
+            /permission|denied|権限/i.test(details) ? '写真へのアクセスが許可されていません' :
+                /pixelcopy/i.test(details) ? '映像フレームの取得に失敗しました' : details;
+        this.snackbarState.open({ color: 'error', text: `キャプチャに失敗しました: ${reason}` });
     }
 
     /** 映像の矩形を次のフレームで通知する (スクロール・リサイズを間引く) */
