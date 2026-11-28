@@ -41,3 +41,9 @@ test('OpenAPI 検証エラーのログに入力値を含めない', () => {
 test('multer のサイズ超過は 413 にする', () => {
     assert.deepEqual(toSafeRequestError({ code: 'LIMIT_FILE_SIZE', message: 'File too large' }), { status: 413, type: 'entity.too.large', message: 'Request body too large' });
 });
+
+test('入力検証エラーは項目名と理由を残し、入力値だけを落とす', () => {
+    const safe = toSafeRequestError({ status: 400, errors: [{ path: 'isHalfWidth', location: 'query', message: "must have required property 'isHalfWidth'", value: SECRET }] });
+    assert.deepEqual(safe.errors, [{ path: 'isHalfWidth', location: 'query', message: "must have required property 'isHalfWidth'" }]);
+    assert.equal(JSON.stringify(safe).includes(SECRET), false);
+});

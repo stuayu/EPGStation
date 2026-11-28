@@ -35,7 +35,10 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
     private timer: ReturnType<typeof setInterval> | null = null;
     private probing = false;
 
-    constructor(@inject('IBackendRegistry') registry: IBackendRegistry, @inject('ILoggerModel') loggerModel: ILoggerModel) {
+    constructor(
+        @inject('IBackendRegistry') registry: IBackendRegistry,
+        @inject('ILoggerModel') loggerModel: ILoggerModel,
+    ) {
         this.registry = registry;
         this.log = loggerModel.getLogger();
     }
@@ -88,8 +91,12 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
         const now = Date.now();
         const streamState = runtime.breaker.getState(now);
         const statusState = runtime.statusBreaker.getState(now);
-        const state = streamState === 'open' || statusState === 'open' ? 'open' :
-            streamState === 'half-open' || statusState === 'half-open' ? 'half-open' : 'closed';
+        const state =
+            streamState === 'open' || statusState === 'open'
+                ? 'open'
+                : streamState === 'half-open' || statusState === 'half-open'
+                  ? 'half-open'
+                  : 'closed';
         const statusFailed = runtime.lastStatus?.ok === false;
         const streamFailed = runtime.lastStream?.ok === false;
 
@@ -100,7 +107,8 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
             statusFailed ||
             streamFailed ||
             state === 'half-open' ||
-            runtime.breaker.getConsecutiveFailures() > 0 || runtime.statusBreaker.getConsecutiveFailures() > 0
+            runtime.breaker.getConsecutiveFailures() > 0 ||
+            runtime.statusBreaker.getConsecutiveFailures() > 0
         ) {
             health = 'degraded';
         }
@@ -110,7 +118,10 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
             health,
             breaker: {
                 state,
-                consecutiveFailures: Math.max(runtime.breaker.getConsecutiveFailures(), runtime.statusBreaker.getConsecutiveFailures()),
+                consecutiveFailures: Math.max(
+                    runtime.breaker.getConsecutiveFailures(),
+                    runtime.statusBreaker.getConsecutiveFailures(),
+                ),
                 openedAt: runtime.breaker.getOpenedAt() ?? runtime.statusBreaker.getOpenedAt(),
             },
             lastStatus: runtime.lastStatus === null ? null : { ...runtime.lastStatus },
@@ -211,7 +222,7 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
             runtime.lastStatus = { ok: true, checkedAt: Date.now(), error: null };
         } catch (err: unknown) {
             const now = Date.now();
-            const message = BackendUrlRedactor.redactText(err instanceof Error ? err.message : String(err));
+            const message = BackendUrlRedactor.redactText(BackendHealthMonitor.toErrorText(err));
             const before = runtime.statusBreaker.getState(now);
             runtime.statusBreaker.recordFailure(now);
             runtime.lastStatus = { ok: false, checkedAt: now, error: message };
@@ -253,6 +264,28 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
         }
 
         return runtime;
+    }
+
+    /**
+     * 例外を読める文字列にする。mirakurun クライアントは Error ではなく応答オブジェクトを throw することがある
+     * @param err: unknown
+     * @return string
+     */
+    private static toErrorText(err: unknown): string {
+        if (err instanceof Error) {
+            return err.message;
+        }
+        if (typeof err === 'object' && err !== null) {
+            const e = err as { status?: unknown; statusText?: unknown; message?: unknown };
+            if (typeof e.message === 'string') return e.message;
+            if (typeof e.status === 'number') {
+                return `HTTP ${e.status}${typeof e.statusText === 'string' ? ` ${e.statusText}` : ''}`;
+            }
+
+            return 'unknown error';
+        }
+
+        return String(err);
     }
 }
 

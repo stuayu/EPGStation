@@ -267,9 +267,15 @@ class ServiceServer implements IServiceServer {
             errorMiddleware: (err, _req, res, _next) => {
                 // 受信本文 (err.body) や入力値をログ・応答へ出さない (認証情報などの秘密値を含みうるため)
                 const safe = toSafeRequestError(err);
-                this.log.system.error(`request error: ${safe.status} ${safe.type ?? 'unknown'}`);
+                this.log.system.error(
+                    `request error: ${safe.status} ${safe.type ?? 'unknown'} ${JSON.stringify(safe.errors ?? [])}`,
+                );
                 res.status(safe.status);
-                res.json({ message: safe.message });
+                res.json(
+                    typeof safe.errors === 'undefined'
+                        ? { message: safe.message }
+                        : { message: safe.message, errors: safe.errors },
+                );
             },
             errorTransformer: openApi => {
                 this.log.system.error(toSafeOpenApiErrorLog(openApi));
@@ -278,7 +284,9 @@ class ServiceServer implements IServiceServer {
                         ? String(openApi.message)
                         : 'OpenAPI validation error';
 
-                return { message };
+                const log = toSafeOpenApiErrorLog(openApi);
+
+                return { path: log.path, location: log.location, message };
             },
             exposeApiDocs: true,
             paths: ServiceServer.API_DIR,

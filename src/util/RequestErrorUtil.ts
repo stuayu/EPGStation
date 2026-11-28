@@ -7,6 +7,8 @@ export interface SafeRequestError {
     status: number;
     type: string | null;
     message: string;
+    /** 入力検証エラーの内訳 (どの項目がなぜ不正か)。入力値そのものは含まない */
+    errors?: { path?: string; location?: string; message: string }[];
 }
 
 /** body-parser 等が付けるエラー種別のうち、利用者に返してよいもの */
@@ -19,6 +21,32 @@ const KNOWN_TYPES = new Set([
     'request.size.invalid',
     'stream.encoding.set',
 ]);
+
+/**
+ * express-openapi の入力検証エラーから、項目名と理由だけを取り出す (入力値は落とす)
+ * @param err 任意のエラー
+ * @return { path, location, message }[]
+ */
+const toSafeValidationErrors = (err: unknown): { path?: string; location?: string; message: string }[] => {
+    const list = typeof err === 'object' && err !== null ? (err as { errors?: unknown }).errors : null;
+    if (Array.isArray(list) === false) {
+        return [];
+    }
+
+    return (list as unknown[]).slice(0, 20).flatMap(e => {
+        if (typeof e !== 'object' || e === null) return [];
+        const v = e as { path?: unknown; location?: unknown; message?: unknown };
+        if (typeof v.message !== 'string') return [];
+
+        return [
+            {
+                ...(typeof v.path === 'string' ? { path: v.path } : {}),
+                ...(typeof v.location === 'string' ? { location: v.location } : {}),
+                message: v.message,
+            },
+        ];
+    });
+};
 
 /**
  * @param err 任意のエラー
@@ -47,6 +75,10 @@ export const toSafeRequestError = (err: unknown): SafeRequestError => {
               : type !== null
                 ? `Invalid request (${type})`
                 : 'Invalid request';
+    const errors = toSafeValidationErrors(err);
+    if (errors.length > 0) {
+        return { status, type, message, errors };
+    }
     return { status, type, message };
 };
 
