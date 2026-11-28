@@ -73,3 +73,13 @@ KonomiTV 互換の EXIF は `doc/next-gen/KONOMITV_SPEC.md` の A 節が正。EP
 - 評価関数は `src/util/RecordedQualityUtil.ts` の `evaluateRecordedQuality(input)` 1 か所 (サーバ・クライアント共有。Node API をトップレベルで使わない)。入力: ドロップログ (errorCnt / dropCnt / scramblingCnt、無ければ null)、録画セッション結果 (completed / partial / failed / null と欠落秒数)、録画元 (`'local' | 'external'`)
 - 民生機 (external) は異常情報が無ければ `assumed-normal` (警告アイコン無し)。PC 録画でドロップログが無いものは `unknown` (既定ではアイコン無し)。取れていない Drop 数を 0 と捏造しない
 - 候補の並べ替えは `src/util/SeriesRecordingSelector.ts` (同等品質なら local を優先)
+
+## 6. 転送ジョブ (C-TRANSFER)
+
+- 方向は `'import'` (レコーダー → EPGStation) のみ実装。`'export'` (EPGStation → レコーダー) は保護コンテンツの Source 実装が無いため作らず、非保護の通常 DLNA アップロードは別途調査 (capability で無効化し理由を出す)
+- 種別 `mode`: `'move'` (GET Move。コピー回数を 1 消費、残 0 で元が消える) / `'copy'` (コピー可能な場合) / `'receive'` (レコーダー起点のダビング受信)
+- 状態: `QUEUED → PREPARING → TRANSFERRING → VERIFYING → FINALIZING → COMPLETED`、ほかに `FAILED` / `CANCELLED` / `RECOVERY_REQUIRED`。`finalizeSent` が true になった後は取り消し不可
+- 永続: テーブル `media_transfer_job` (id, deviceId, objectId, title, mode, state, totalBytes?, transferredBytes, outputPath, sha256?, sidecarTransferId?, finalizeSent, protectionBefore JSON, protectionAfter JSON, error?, recordedId? (取り込み後), attempts, createdAt, updatedAt, startedAt?, finishedAt?) と `media_transfer_event` (jobId, at, state, message)。Operator が管理し、ブラウザを閉じても継続
+- 再起動時: `TRANSFERRING` で `finalizeSent=false` → pydtcpip の再開情報で `resumeMove`、`finalizeSent=true` で完了不明 → `RECOVERY_REQUIRED` (機器のコピー回数を再確認するまで再転送しない)。二重 Move を防ぐため、同じ (deviceId, objectId) の未完了ジョブは 1 件まで
+- API: `GET /api/transfers` (一覧、状態フィルタ、ページング)、`GET /api/transfers/{id}` (詳細 + イベント)、`POST /api/transfers` ({ deviceId, objectIds[], mode, resourceIndex? } → 作成したジョブ。事前確認の警告 (最後の Move / コピー回数不明 / 保護録画) は `POST /api/transfers/preview` が返し、作成時は `acknowledgeWarnings: true` が必須)、`POST /api/transfers/{id}/cancel`、`POST /api/transfers/{id}/retry`、`POST /api/transfers/{id}/resolve` (RECOVERY_REQUIRED の手動解決)。進捗は Socket.IO `transferProgress` ({ id, state, transferredBytes, totalBytes, bytesPerSec })。すべて管理者限定 (`/transfers`)
+- 取り込み: 完了後に既存 `ImportJobManageModel` の登録処理で recorded へ登録 (重複は既存の強一致判定)。オリジナル品質のまま、再エンコードしない
