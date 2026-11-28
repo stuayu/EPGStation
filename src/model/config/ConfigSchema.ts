@@ -865,6 +865,14 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         fields: [{ path: 'vceencc', label: 'VCEEncC のパス (省略時は PATH 上)', type: 'string' }],
     },
     {
+        key: 'captureStorageRoot',
+        label: 'キャプチャ画像の保存先',
+        hint: 'キャプチャライブラリの画像を置くディレクトリ。省略時は data/captures。変更は次回の保存から反映される',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [{ path: 'captureStorageRoot', label: 'キャプチャ画像の保存先', type: 'string' }],
+    },
+    {
         key: 'uploadTempDir',
         label: 'アップロード一時ディレクトリ',
         requiresRestart: true,

@@ -92,6 +92,7 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
             snsSplitPanelRatio: 0.4,
             snsEnableComposePreview: true,
             captureCaptionMode: 'caption',
+            captureSaveToServer: false,
             captureCopyToClipboard: false,
         };
     }

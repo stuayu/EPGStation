@@ -91,6 +91,20 @@ export interface CaptureRequest {
     output: CaptureOutputOptions;
 }
 
+/**
+ * 撮影結果の保存先 (例: キャプチャライブラリへのサーバ保存)。CaptureManager は結果を渡すだけで、
+ * 保存に失敗しても撮影結果は返す (保存の成否は CaptureResult.serverSave で分かる)
+ */
+export interface CaptureSink {
+    save(result: CaptureResult): Promise<void>;
+}
+
+export interface CaptureServerSaveStatus {
+    saved: boolean;
+    /** 保存に失敗したときの理由 (成功時は null) */
+    error: string | null;
+}
+
 export interface CaptureResult {
     /** 保存・共有・SNS 添付に使う画像 (format が jpeg で embedMetadata のとき EXIF 付き) */
     blob: Blob;
@@ -105,6 +119,8 @@ export interface CaptureResult {
     embedded: boolean;
     /** クリップボード用の PNG (EXIF なし)。合成結果をそのまま書き出す */
     toPngBlob(): Promise<Blob>;
+    /** sink を渡した CaptureManager だけが設定する。sink が無ければ undefined */
+    serverSave?: CaptureServerSaveStatus;
 }
 
 /** DOM 操作の差し替え口。既定はブラウザの canvas / ImageBitmap */
@@ -628,21 +644,39 @@ export class CaptureManager {
     private static readonly JPEG_QUALITY = 0.92;
 
     private readonly env: CaptureEnvironment;
+    private readonly sink: CaptureSink | null;
 
     /**
      * @param env DOM 操作の環境。省略時はブラウザの canvas / ImageBitmap
+     * @param options.sink 撮影結果の保存先 (省略・null なら保存しない)
      */
-    constructor(env: CaptureEnvironment = defaultCaptureEnvironment) {
+    constructor(env: CaptureEnvironment = defaultCaptureEnvironment, options: { sink?: CaptureSink | null } = {}) {
         this.env = env;
+        this.sink = options.sink ?? null;
     }
 
     /**
      * フレームとレイヤーを合成し、出力形式に応じた画像とメタデータを返す。
      * JPEG 入力で重ねるものが無いときは再圧縮せず、EXIF だけを挿入する。
+     * sink があれば撮影結果を渡す。保存に失敗しても撮影結果は返し、serverSave に理由を入れる
      * @param request 入力
      * @return Promise<CaptureResult>
      */
     public async capture(request: CaptureRequest): Promise<CaptureResult> {
+        const result = await this.captureImage(request);
+        if (this.sink === null) return result;
+        try {
+            await this.sink.save(result);
+            result.serverSave = { saved: true, error: null };
+        } catch (err) {
+            console.warn('キャプチャのサーバ保存に失敗しました', err);
+            result.serverSave = { saved: false, error: err instanceof Error ? err.message : String(err) };
+        }
+
+        return result;
+    }
+
+    private async captureImage(request: CaptureRequest): Promise<CaptureResult> {
         const { format, embedMetadata, software } = request.output;
         const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
         const requested = request.layers.map(layer => layer.kind);

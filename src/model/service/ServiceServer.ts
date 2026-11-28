@@ -15,6 +15,7 @@ import type { ServeStaticOptions } from 'serve-static';
 import urljoin from 'url-join';
 import FileUtil from '../../util/FileUtil';
 import { toSafeOpenApiErrorLog, toSafeRequestError } from '../../util/RequestErrorUtil';
+import { CAPTURE_MAX_BYTES } from '../capture/CaptureImageInspector';
 import IAuthModel from '../auth/IAuthModel';
 import {
     isAdminApiPath,
@@ -617,6 +618,15 @@ class ServiceServer implements IServiceServer {
      * @param res
      * @param next
      */
+    /**
+     * キャプチャ画像の登録要求か (アップロード上限を小さくする対象)
+     * @param requestPath: string
+     * @return boolean
+     */
+    private static isCaptureUploadPath(requestPath: string): boolean {
+        return /\/api\/captures\/?$/.test(requestPath);
+    }
+
     private uploadFile(req: Request, res: Response, next: NextFunction): void {
         // uploade 生成
         let fileName = '';
@@ -632,7 +642,10 @@ class ServiceServer implements IServiceServer {
             },
         });
 
-        multer({ storage: storage, defParamCharset: 'utf8' }).single('file')(req, res, async (err: unknown) => {
+        // キャプチャ画像だけは小さな上限を付け、超過分をディスクへ書き切る前に打ち切る。
+        // 録画ファイルのアップロード (数 GB の TS) も同じ経路を通るため全体には上限を付けない
+        const limits = ServiceServer.isCaptureUploadPath(req.path) ? { fileSize: CAPTURE_MAX_BYTES } : undefined;
+        multer({ storage: storage, defParamCharset: 'utf8', limits }).single('file')(req, res, async (err: unknown) => {
             if (err) {
                 // エラー時はファイルを削除
                 const filePath = path.join(this.config.uploadTempDir, fileName);

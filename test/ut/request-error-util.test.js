@@ -37,3 +37,7 @@ test('OpenAPI 検証エラーのログに入力値を含めない', () => {
     assert.equal(log.path, 'privateKey');
     assert.deepEqual(toSafeOpenApiErrorLog('x'), { message: 'OpenAPI validation error' });
 });
+
+test('multer のサイズ超過は 413 にする', () => {
+    assert.deepEqual(toSafeRequestError({ code: 'LIMIT_FILE_SIZE', message: 'File too large' }), { status: 413, type: 'entity.too.large', message: 'Request body too large' });
+});

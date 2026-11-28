@@ -7045,6 +7045,152 @@ components:
                     description: 失敗時の理由
                     type: string
 
+        CaptureId:
+            description: キャプチャ id
+            type: integer
+
+        CaptureSource:
+            type: string
+            enum: [epgstation, konomitv, import]
+
+        CaptureItem:
+            type: object
+            required:
+                - id
+                - sha256
+                - mimeType
+                - width
+                - height
+                - size
+                - capturedAt
+                - broadcastAt
+                - networkId
+                - serviceId
+                - eventId
+                - channelName
+                - title
+                - episodeTitle
+                - seriesTitle
+                - episodeNumber
+                - recordedId
+                - videoFileId
+                - playbackPosition
+                - isCaptionComposited
+                - isCommentComposited
+                - isSuperimposeComposited
+                - captionText
+                - favorite
+                - tags
+                - source
+                - createdAt
+            properties:
+                id: { $ref: '#/components/schemas/CaptureId' }
+                sha256: { type: string }
+                mimeType: { type: string, enum: [image/jpeg, image/png] }
+                width: { type: integer, nullable: true }
+                height: { type: integer, nullable: true }
+                size: { type: integer, description: 'バイト数' }
+                capturedAt: { type: integer, description: '撮影日時 (UNIX ms)' }
+                broadcastAt: { type: integer, nullable: true, description: '放送日時 (番組の放送開始、UNIX ms)' }
+                networkId: { type: integer, nullable: true }
+                serviceId: { type: integer, nullable: true }
+                eventId: { type: integer, nullable: true }
+                channelName: { type: string, nullable: true }
+                title: { type: string, nullable: true }
+                episodeTitle: { type: string, nullable: true }
+                seriesTitle: { type: string, nullable: true }
+                episodeNumber: { type: integer, nullable: true }
+                recordedId: { type: integer, nullable: true }
+                videoFileId: { type: integer, nullable: true }
+                playbackPosition: { type: number, nullable: true, description: '録画の再生位置 (秒)。ライブ撮影なら null' }
+                isCaptionComposited: { type: boolean }
+                isCommentComposited: { type: boolean }
+                isSuperimposeComposited: { type: boolean }
+                captionText: { type: string, nullable: true }
+                favorite: { type: boolean }
+                tags:
+                    type: array
+                    items: { type: string }
+                source: { $ref: '#/components/schemas/CaptureSource' }
+                createdAt: { type: integer }
+
+        CaptureListResult:
+            type: object
+            required: [total, offset, limit, items]
+            properties:
+                total: { type: integer }
+                offset: { type: integer }
+                limit: { type: integer }
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CaptureItem' }
+
+        CaptureUpdateOption:
+            type: object
+            properties:
+                favorite: { type: boolean }
+                tags:
+                    type: array
+                    maxItems: 30
+                    items: { type: string, maxLength: 64 }
+
+        CaptureUploadOption:
+            type: object
+            required: [file]
+            properties:
+                file:
+                    type: string
+                    format: binary
+                captionText:
+                    type: string
+                    maxLength: 10000
+
+        CaptureUploadResult:
+            type: object
+            required: [capture, isNew]
+            properties:
+                capture: { $ref: '#/components/schemas/CaptureItem' }
+                isNew: { type: boolean }
+
+        CaptureAlbumItem:
+            type: object
+            required: [by, label, seriesTitle, title, episodeNumber, count, coverCaptureId, latestCapturedAt]
+            properties:
+                by: { type: string, enum: [series, program, episode] }
+                label: { type: string }
+                seriesTitle: { type: string, nullable: true }
+                title: { type: string, nullable: true }
+                episodeNumber: { type: integer, nullable: true }
+                count: { type: integer }
+                coverCaptureId: { $ref: '#/components/schemas/CaptureId' }
+                latestCapturedAt: { type: integer }
+
+        CaptureAlbumItems:
+            type: object
+            required: [items]
+            properties:
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CaptureAlbumItem' }
+
+        CaptureRebuildResult:
+            type: object
+            required: [scanned, added, skipped, failed]
+            properties:
+                scanned: { type: integer }
+                added: { type: integer }
+                skipped: { type: integer }
+                failed: { type: integer }
+
+        CaptureWatchTarget:
+            type: object
+            required: [recordedId, videoFileId, playbackPosition, matchedBy]
+            properties:
+                recordedId: { type: integer }
+                videoFileId: { type: integer, nullable: true }
+                playbackPosition: { type: number, nullable: true, description: '位置が確定できたときだけ秒。確定できなければ null' }
+                matchedBy: { type: string, enum: [capture, program] }
+
     parameters:
         PlaybackSessionId:
             description: 再生セッションの UUID v4

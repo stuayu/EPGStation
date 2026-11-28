@@ -460,6 +460,7 @@ namespace Configuration {
         thumbnailPosterWidth: 1280,
         dropLog: path.join(__dirname, '..', '..', 'drop'),
         uploadTempDir: path.join(__dirname, '..', '..', 'data', 'upload'),
+        captureStorageRoot: path.join(__dirname, '..', '..', 'data', 'captures'),
         isEnabledDropCheck: false,
         ffmpeg: '/usr/local/bin/ffmpeg',
         ffprobe: '/usr/local/bin/ffprobe',

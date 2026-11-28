@@ -594,6 +594,14 @@
                                     <v-switch v-model="storageModel.tmp.captureCopyToClipboard"></v-switch>
                                 </div>
                                 <div class="my-2 d-flex flex-row align-center">
+                                    <div class="flex-grow-1" style="flex: 1 1 auto; min-width: 0">
+                                        <v-list-item-title class="text-subtitle-1">キャプチャをサーバのライブラリにも保存</v-list-item-title>
+                                        <v-list-item-subtitle>この端末の設定です。保存されると「キャプチャ」画面から見られます</v-list-item-subtitle>
+                                    </div>
+                                    <v-spacer></v-spacer>
+                                    <v-switch v-model="storageModel.tmp.captureSaveToServer" hide-details></v-switch>
+                                </div>
+                                <div class="my-2 d-flex flex-row align-center">
                                     <div>
                                         <v-list-item-title class="text-subtitle-1">字幕の縁取りを強制する</v-list-item-title>
                                         <v-list-item-subtitle>aribb24.js 使用時に有効になります</v-list-item-subtitle>

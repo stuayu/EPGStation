@@ -920,6 +920,9 @@ stream:
 # ファイルアップロード時に使用する一時領域 (省略時 EPGStation 直下の data/upload ディレクトリ)
 # uploadTempDir: '%ROOT%/data/upload'
 
+# キャプチャライブラリの画像保存先 (省略時 EPGStation 直下の data/captures ディレクトリ)
+# captureStorageRoot: '%ROOT%/data/captures'
+
 # HLS 配信時に使用される一時領域 (省略時 EPGStation 直下の data/streamfiles ディレクトリ)
 # streamFilePath: '%ROOT%/data/streamfiles'
 

@@ -29,7 +29,12 @@ export const toSafeRequestError = (err: unknown): SafeRequestError => {
         status?: unknown;
         statusCode?: unknown;
         type?: unknown;
+        code?: unknown;
     };
+    // multer のサイズ超過は status を持たないので 413 に揃える
+    if (e.code === 'LIMIT_FILE_SIZE') {
+        return { status: 413, type: 'entity.too.large', message: 'Request body too large' };
+    }
     const rawStatus = typeof e.status === 'number' ? e.status : typeof e.statusCode === 'number' ? e.statusCode : 400;
     const status = rawStatus >= 400 && rawStatus < 600 ? rawStatus : 400;
     const type = typeof e.type === 'string' && KNOWN_TYPES.has(e.type) ? e.type : null;

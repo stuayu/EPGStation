@@ -92,7 +92,10 @@ test('episode_watch_state マイグレーションは全チェーンで適用・
         const [row] = await ds.query('SELECT manual FROM episode_watch_state');
         assert.equal(Number(row.manual), 1);
 
-        await ds.undoLastMigration();
+        // 後から追加されたマイグレーションも含め、対象が取り消されるまで新しい順に戻す
+        while (await hasTable(ds, 'episode_watch_state')) {
+            await ds.undoLastMigration();
+        }
         assert.equal(await hasTable(ds, 'episode_watch_state'), false);
 
         await ds.runMigrations();

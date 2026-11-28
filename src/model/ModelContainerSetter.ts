@@ -182,6 +182,14 @@ import IMisskeyStreamConnector from './sns/IMisskeyStreamConnector';
 import MisskeyStreamConnector from './sns/MisskeyStreamConnector';
 import ISnsApiModel from './api/sns/ISnsApiModel';
 import SnsApiModel from './api/sns/SnsApiModel';
+import ICaptureDB from './db/ICaptureDB';
+import CaptureDB from './db/CaptureDB';
+import ICaptureStorage from './capture/ICaptureStorage';
+import CaptureStorage from './capture/CaptureStorage';
+import ICaptureThumbnailModel from './capture/ICaptureThumbnailModel';
+import CaptureThumbnailModel from './capture/CaptureThumbnailModel';
+import ICaptureApiModel from './api/capture/ICaptureApiModel';
+import CaptureApiModel from './api/capture/CaptureApiModel';
 import IClientSettingsApiModel from './api/clientSettings/IClientSettingsApiModel';
 import ClientSettingsApiModel from './api/clientSettings/ClientSettingsApiModel';
 import EPGUpdateExecutorManageModel from './epgUpdater/EPGUpdateExecutorManageModel';
@@ -510,6 +518,7 @@ export const set = (container: Container): void => {
     container.bind<IWatchHistoryDB>('IWatchHistoryDB').to(WatchHistoryDB).inSingletonScope();
     container.bind<IEpisodeWatchStateDB>('IEpisodeWatchStateDB').to(EpisodeWatchStateDB).inSingletonScope();
     container.bind<ISnsAccountDB>('ISnsAccountDB').to(SnsAccountDB).inSingletonScope();
+    container.bind<ICaptureDB>('ICaptureDB').to(CaptureDB).inSingletonScope();
     container.bind<IAnnictWatchSyncDB>('IAnnictWatchSyncDB').to(AnnictWatchSyncDB).inSingletonScope();
     container.bind<ISeriesDB>('ISeriesDB').to(SeriesDB).inSingletonScope();
     container.bind<ISeriesBroadcastDB>('ISeriesBroadcastDB').to(SeriesBroadcastDB).inSingletonScope();
@@ -750,6 +759,10 @@ export const set = (container: Container): void => {
     container.bind<IOfflineVideoApiModel>('IOfflineVideoApiModel').to(OfflineVideoApiModel).inSingletonScope();
     container.bind<IWatchHistoryApiModel>('IWatchHistoryApiModel').to(WatchHistoryApiModel).inSingletonScope();
     container.bind<ISnsApiModel>('ISnsApiModel').to(SnsApiModel).inSingletonScope();
+
+    container.bind<ICaptureStorage>('ICaptureStorage').to(CaptureStorage).inSingletonScope();
+    container.bind<ICaptureThumbnailModel>('ICaptureThumbnailModel').to(CaptureThumbnailModel).inSingletonScope();
+    container.bind<ICaptureApiModel>('ICaptureApiModel').to(CaptureApiModel).inSingletonScope();
     container.bind<IClientSettingsApiModel>('IClientSettingsApiModel').to(ClientSettingsApiModel).inSingletonScope();
 
     container.bind<IEncodeApiModel>('IEncodeApiModel').to(EncodeApiModel).inSingletonScope();

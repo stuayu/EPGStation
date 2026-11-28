@@ -17,6 +17,10 @@ import ISeriesApiModel from './api/series/ISeriesApiModel';
 import IAuthApiModel from './api/auth/IAuthApiModel';
 import AuthApiModel from './api/auth/AuthApiModel';
 import ISnsApiModel from './api/sns/ISnsApiModel';
+import ICaptureApiModel from './api/captures/ICaptureApiModel';
+import CaptureApiModel from './api/captures/CaptureApiModel';
+import ICapturesState from './state/captures/ICapturesState';
+import CapturesState from './state/captures/CapturesState';
 import SnsApiModel from './api/sns/SnsApiModel';
 import IUpdateApiModel from './api/update/IUpdateApiModel';
 import UpdateApiModel from './api/update/UpdateApiModel';
@@ -193,6 +197,9 @@ export default (container: Container): void => {
     container.bind<IUpdateApiModel>('IUpdateApiModel').to(UpdateApiModel).inSingletonScope();
     container.bind<IAuthApiModel>('IAuthApiModel').to(AuthApiModel).inSingletonScope();
     container.bind<ISnsApiModel>('ISnsApiModel').to(SnsApiModel).inSingletonScope();
+
+    container.bind<ICaptureApiModel>('ICaptureApiModel').to(CaptureApiModel).inSingletonScope();
+    container.bind<ICapturesState>('ICapturesState').to(CapturesState).inSingletonScope();
     container.bind<IRecordedTagApiModel>('IRecordedTagApiModel').to(RecordedTagApiModel).inSingletonScope();
     container.bind<ISavedSearchApiModel>('ISavedSearchApiModel').to(SavedSearchApiModel).inSingletonScope();
     container.bind<IDtcpCredentialApiModel>('IDtcpCredentialApiModel').to(DtcpCredentialApiModel).inSingletonScope();

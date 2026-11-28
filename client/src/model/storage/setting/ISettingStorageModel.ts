@@ -109,6 +109,8 @@ export interface ISettingValue {
     snsEnableComposePreview: boolean;
     captureCaptionMode: CaptureCaptionMode;
     captureCopyToClipboard: boolean;
+    // 撮影したキャプチャをサーバのキャプチャライブラリ (/captures) へも保存するか (端末ごと・既定 OFF。クライアント同期の対象外)
+    captureSaveToServer: boolean;
 }
 
 export type ISettingStorageModel = IStorageBaseModel<ISettingValue>;

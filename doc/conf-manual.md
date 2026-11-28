@@ -1647,6 +1647,20 @@ thumbnailSearchDuration: 1200
 uploadTempDir: '/hoge/tmp/upload'
 ```
 
+### captureStorageRoot
+
+#### キャプチャライブラリの画像保存先
+
+| 種類   | デフォルト値                                                                          | 必須 |
+| ------ | ------------------------------------------------------------------------------------- | ---- |
+| string | /hoge/EPGStation/data/captures (EPGStation 直下の data/captures ディレクトリのフルパス) | no   |
+
+キャプチャライブラリ (`/captures`) に保存する画像ファイルのディレクトリ。保存名は画像の sha256 から決まる。DB を失っても EXIF が残っていれば `POST /api/captures/rebuild` (管理者限定) で再構築できる。再構築はこのディレクトリを走査するので、`.` で始まるファイルとフォルダ (一時ファイルと `.thumbnails` のサムネイルキャッシュ) は対象外になる。設定画面から変更でき、再起動不要 (次回の保存・走査から反映)。
+
+```yaml
+captureStorageRoot: '/hoge/EPGStation/data/captures'
+```
+
 ---
 
 ## 外部コマンド実行

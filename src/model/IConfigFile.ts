@@ -497,6 +497,9 @@ export default interface IConfigFile {
     // upload
     uploadTempDir: string;
 
+    // キャプチャライブラリの画像保存先 (省略時 data/captures)
+    captureStorageRoot?: string;
+
     ffmpeg: string;
     cmDetection?: { enabled?: boolean };
     ffprobe: string;

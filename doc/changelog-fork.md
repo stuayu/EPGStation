@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- キャプチャライブラリ (サーバ保存・検索・アルバム・録画への遷移) を追加 → 2026-11-29
 - 話数単位の視聴履歴 (話数の視聴状態・手動の視聴済み・別録画への再生位置引き継ぎ判定・Annict 重複防止) → 2026-11-28
 - DTCP-IP 認証情報の管理 → 2026-11-28
 - DLNA 機器とコンテンツのキャッシュ・読み取り API → 2026-11-28
@@ -3539,3 +3540,29 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
 
 - 話数の手動設定を取り消す API (手動設定を消して自動判定へ戻す操作) は無い。今は「未視聴」「視聴済み」の切替だけ。
 - 話数単位の一覧は全件を読んでから並べ替えてページングしている。視聴履歴が数万件規模になったら SQL 側のページングに変える。
+
+## キャプチャライブラリ (サーバ保存・検索・アルバム・録画への遷移) を追加 (2026-11-29)
+
+- **背景**: Web / ネイティブで撮ったキャプチャは端末の保存先に散るだけで、後から番組・話数で探せなかった。KonomiTV の Captures 機能に相当するものを、EXIF (KonomiTV 互換 XPComment と EPGS1 拡張) を正として DB へ索引化して持つ。
+- **何をしたか**:
+    - 保存: `captureStorageRoot` (既定 `data/captures`) に画像を置く。保存名は画像の sha256 から決まり、同じ画像は 1 件だけ登録される。DB (`capture` / `capture_tag`) は EXIF と同じ内容を持つので、SNS 投稿などで EXIF が消えても検索できる。
+    - API: `POST /api/captures` (multipart、JPEG / PNG、20MiB まで)、`GET /api/captures` (番組名・シリーズ・話数・局・字幕・タグ・お気に入り・撮影日時と放送日時の範囲・並び替え・ページング)、`GET /api/captures/{id}`、`PUT` と `PATCH` (お気に入り・タグ)、`DELETE`、`GET .../file` (画像本体)、`GET .../thumbnail` (幅 480px の縮小版。生成できなければ原寸)、`GET .../watch-target` (録画を開く情報)、`GET /api/captures/albums?by=series|program|episode`、`POST /api/captures/rebuild` (管理者限定。保存先を走査して DB を再構築)。
+    - Web キャプチャの保存先: `CaptureManager` に任意の `sink` を渡せるようにした。保存に失敗しても撮影結果は返し、`serverSave` に理由を残す。設定 > ビデオプレーヤの「キャプチャをサーバのライブラリにも保存」は端末ごとの設定 (既定 OFF、同期しない)。
+    - クライアント: `/captures` (グリッド、絞り込み、シリーズ別・番組別・話数別のアルバム、お気に入り、タグ、複数選択のダウンロードと削除、取り込み、詳細)。ナビゲーションに「キャプチャ」を追加した。
+- **実装場所**:
+    - サーバ: `src/model/capture/` (画像の検証 `CaptureImageInspector`、保存先パスの解決 `CaptureStorePath`、EXIF → 列の写像 `CaptureMetadataMapper`、入力の正規化と応答の変換 `CaptureOptionUtil`、業務エラーの HTTP 振り分け `CaptureErrorUtil`、保存 `CaptureStorage`、縮小版 `CaptureThumbnailModel`)、`src/model/api/capture/CaptureApiModel.ts` (業務ロジック)、`src/model/db/CaptureDB.ts`、`src/model/service/api/captures.ts` と `captures/`
+    - クライアント: `client/src/views/Captures.vue`、`client/src/components/captures/`、`client/src/model/state/captures/` (条件 → API の変換は `CaptureLibraryQuery.ts` の純粋関数)、`client/src/model/api/captures/`、`client/src/util/capture/CaptureManager.ts` (sink)
+    - DB: `src/db/entities/Capture.ts` / `CaptureTag.ts`、マイグレーション `1794300000000-AddCapture` (sqlite) / `1794300020000-AddCapture` (mysql)
+- **注意点**:
+    - 所有者の分離: 認証有効時は登録したユーザーの画像だけが見える。他人の画像と同じ内容を登録しようとすると `409` で、内容は明かさない (sha256 が全体で一意なため)。認証無効・匿名時は `userId = null` の共有枠。
+    - 撮影位置の確定: `watch-target` は録画 id が分かっていればそれを、無ければ放送の program id (局・サービス・イベント) で同じ放送の録画を探す。位置は「撮影時の録画開始時刻 (撮影時刻 − 再生位置) が録画の開始時刻と 10 秒以内に一致する」ときだけ付け、一致しなければ位置を付けずに開く。
+    - 撮影日時の精度: KonomiTV / EPGStation の EXIF の時刻は秒精度なので、同じ秒の撮影は並び順が安定しない (ID で二次並べ替え)。
+    - KonomiTV 旧形式で再生位置が欠けるものは、撮影時刻と番組開始時刻の差で補う (`source = konomitv` のときだけ)。
+    - 放送日時 (`broadcastAt`) は番組の放送開始時刻。撮影日時とは別の値。
+    - `rebuild` は走査した画像を実行者の所有として登録する (認証有効時、管理者が見られるように)。ドットで始まるもの (一時ファイル・`.thumbnails`) は対象外。
+    - アップロードの 20MiB 上限は、ServiceServer の multer が一時ディレクトリへ書き終えた後に判定する。上限超過の巨大な本文は一時的にディスクへ書かれる (multer の `limits` を設定するには ServiceServer の変更が要る)。
+    - sqlite のマイグレーションは実 sqlite で up / down / 再適用を検証した。mysql は実機で未確認 (手書き SQL)。
+    - 視聴画面からの撮影はまだサーバへ保存されない: `BaseVideo.captureCompositeFrame()` の `new CaptureManager(env)` に `{ sink }` を渡す配線が要る (BaseVideo は今回の編集対象外)。
+    - 録画視聴画面は `position` のクエリをまだ読まない (`WatchRecorded.vue` は対象外)。遷移先の URL には `position` を付けるが、位置は適用されない。
+- **テスト**: `test/ut/capture-library-pure.test.js` (画像判定・寸法・保存名・パス解決・EXIF の写像・sentinel・正規化・業務エラー・アルバム・管理者 API の判定)、`test/ita/capture-library-sqlite.test.js` (実 sqlite でのマイグレーション、アップロード、KonomiTV 形式、PNG、拒否、重複、所有者の分離、検索、LIKE の特殊文字、タグ、削除、パストラバーサル、アルバム、撮影位置、再構築)、`test/ut/client-capture-library.test.js` と `client-capture-sink.test.js` (クライアントの純粋関数と sink)。
+- **未検証**: HTTP 経由の multipart アップロードと配信 (`test:itb` は実行していない)、実ブラウザでの一覧・詳細・アルバム・タグ・複数選択の表示 (狭い端末での操作を含む)、mysql での動作、保存したキャプチャを KonomiTV で読めること。

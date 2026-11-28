@@ -3507,3 +3507,113 @@ export interface DtcpCredentialRestoreResult {
     // 復元時に有効化したか (現在有効なプロファイルが無く、バックアップ内に有効なものが 1 件だけあった場合のみ true)
     activated: boolean;
 }
+
+// ------------------------------------------------------------------
+// キャプチャライブラリ (キャプチャ画像の保存・検索・アルバム)
+// ------------------------------------------------------------------
+
+export type CaptureId = number;
+export type CaptureSource = 'epgstation' | 'konomitv' | 'import';
+export type CaptureSortKey = 'capturedAt' | 'broadcastAt' | 'playbackPosition';
+export type CaptureAlbumBy = 'series' | 'program' | 'episode';
+
+export interface CaptureItem {
+    id: CaptureId;
+    sha256: string;
+    mimeType: 'image/jpeg' | 'image/png';
+    width: number | null;
+    height: number | null;
+    size: number;
+    /** 撮影日時 (UNIX ms) */
+    capturedAt: number;
+    /** 放送日時 (番組の放送開始、UNIX ms)。不明なら null */
+    broadcastAt: number | null;
+    networkId: number | null;
+    serviceId: number | null;
+    eventId: number | null;
+    channelName: string | null;
+    title: string | null;
+    episodeTitle: string | null;
+    seriesTitle: string | null;
+    episodeNumber: number | null;
+    recordedId: RecordedId | null;
+    videoFileId: VideoFileId | null;
+    /** 録画の再生位置 (秒)。ライブ撮影なら null */
+    playbackPosition: number | null;
+    isCaptionComposited: boolean;
+    isCommentComposited: boolean;
+    isSuperimposeComposited: boolean;
+    captionText: string | null;
+    favorite: boolean;
+    tags: string[];
+    source: CaptureSource;
+    createdAt: number;
+}
+
+export interface CaptureListOption {
+    title?: string;
+    titleExact?: string;
+    seriesTitle?: string;
+    seriesTitleExact?: string;
+    episodeNumber?: number;
+    channelName?: string;
+    captionText?: string;
+    tag?: string;
+    favorite?: boolean;
+    capturedFrom?: number;
+    capturedTo?: number;
+    broadcastFrom?: number;
+    broadcastTo?: number;
+    sort?: CaptureSortKey;
+    order?: 'asc' | 'desc';
+    offset?: number;
+    limit?: number;
+}
+
+export interface CaptureListResult {
+    total: number;
+    offset: number;
+    limit: number;
+    items: CaptureItem[];
+}
+
+export interface CaptureUpdateOption {
+    favorite?: boolean;
+    tags?: string[];
+}
+
+export interface CaptureAlbumItem {
+    by: CaptureAlbumBy;
+    label: string;
+    seriesTitle: string | null;
+    title: string | null;
+    episodeNumber: number | null;
+    count: number;
+    coverCaptureId: CaptureId;
+    latestCapturedAt: number;
+}
+
+export interface CaptureAlbumItems {
+    items: CaptureAlbumItem[];
+}
+
+export interface CaptureRebuildResult {
+    scanned: number;
+    added: number;
+    skipped: number;
+    failed: number;
+}
+
+export interface CaptureWatchTarget {
+    recordedId: RecordedId;
+    videoFileId: VideoFileId | null;
+    /** 位置が確定できたときだけ秒。確定できないときは null (位置を付けずに開く) */
+    playbackPosition: number | null;
+    matchedBy: 'capture' | 'program';
+}
+
+export interface CaptureUploadResult {
+    capture: CaptureItem;
+    /** false なら同じ画像が既に登録されていて、既存のものを返している */
+    isNew: boolean;
+}

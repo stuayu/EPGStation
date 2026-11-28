@@ -105,6 +105,8 @@ const ADMIN_API_PREFIXES: readonly string[] = [
     '/series/comment-repair',
     '/power/cancel',
     '/backends',
+    // キャプチャ DB の再構築 (保存先の全走査と一括登録。他人の画像を含む DB 全体に影響する)
+    '/captures/rebuild',
 ];
 
 /**
