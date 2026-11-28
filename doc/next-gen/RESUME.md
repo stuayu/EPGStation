@@ -4,11 +4,15 @@
 
 統合済み: W1 全件、放送回分離、TS 品質監視器、ライブバッファプロファイル、録画品質アイコン (一覧・詳細・欠落秒)、バックエンド抽象段階1、キャプチャ EXIF、CaptureManager、実況描画スケジューラ、話数単位シリーズ表示、NextUp 話数単位、レビュー指摘修正 R1/R2、DLNA RPC クライアント (TS)、DLNA sidecar (Python)、再生セッション + サーバ診断、Media Session / Wake Lock / Document PiP、放送回コメント修復ツール。
 
-## 実行中または中断 (2026-11-29 00:35 時点、worktree: /Users/ayumu/prog/EPGStation-wt/<name>)
-Codex は 04:48 まで利用上限。以下は Haiku で実行中 (タスク文は会話内。worktree の差分と changelog から内容を把握できる)。止まっていたら同じ worktree で「途中差分を捨てず続きから」と Codex 優先で流し直す。
-- align-transfer: 画面の転送 API の型・パスをサーバに揃える、DLNA の channelName、/api/dlna/status の capability
-- heatmap: シリーズの収集状況ヒートマップ (GET /api/series/{id}/collection) と品質補完の提案
-- shortcuts: 視聴画面のキーボードショートカット、同じ話数の別録画への再生位置引き継ぎの画面接続
+## 運用 (2026-11-29 08:40 更新)
+- **Codex の effort は medium / low だけ** (利用者指示)。実行: `/Users/ayumu/prog/EPGStation-wt/_tasks/run.sh <name> <model> medium` (タスク文 `_tasks/<name>.md`、作業は worktree `EPGStation-wt/<name>`)。統合: `_tasks/integrate.sh <name>` (メインをコミット済みにしてから)
+- 隔離 E2E: `_tasks/e2e/` (偽 Mirakurun 41772 / 41773 = mira.js、隔離サーバ 18888 = worktree e2e、deploy.sh / start.sh / stop.sh、実 Chrome の試験 pages.js / play.js / keys.js / cut.js)。利用者の設定・DB・録画は使わない
+
+## 実測済み (隔離環境)
+17 画面 x 2 幅の描画、ライブ m2tsll / HLS・録画 HLS の再生、既存キーとキャプチャ (変更前と比較)、EXIF (Pillow で読取)、ライブの候補切替 (503: 0.05s、無データ: 10.1s)、録画の切替 (復帰 0.57s、188 境界・デコードとも異常 0)
+
+## 実行中
+- live-recover: **視聴中の上流切断で再生が戻らない** (55 秒停止のまま)。`cut.js` で測る
 
 ## 統合後に着手
 - DLNA: 外部録画のシリーズ判定 (DIDL メタデータ)、外部録画の視聴 (Direct Play / Remux)、外部ライブの BackendProvider 化、EPGStation の DLNA MediaServer 公開
