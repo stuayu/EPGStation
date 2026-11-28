@@ -1,0 +1,63 @@
+name: mobile
+
+on:
+  push:
+    paths:
+      - 'mobile/**'
+      - 'client/**'
+      - '.github/workflows/mobile.yml'
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - 'client/**'
+      - '.github/workflows/mobile.yml'
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build client
+        working-directory: client
+        run: |
+          npm ci
+          npm run build
+      - name: Sync Android
+        working-directory: mobile
+        run: |
+          npm ci
+          npx cap sync android
+      - name: Check and build Android
+        working-directory: mobile/android
+        run: ./gradlew spotlessCheck assembleDebug testDebugUnitTest
+
+  ios:
+    runs-on: macos-latest
+    env:
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - name: Build client
+        working-directory: client
+        run: |
+          npm ci
+          npm run build
+      - name: Sync iOS
+        working-directory: mobile
+        run: |
+          npm ci
+          npx cap sync ios
+      - name: Test gateway
+        run: swift test --package-path mobile/ios/EPGSGateway
+      - name: Build iOS simulator app
+        run: xcodebuild -project mobile/ios/App/App.xcodeproj -scheme App -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build

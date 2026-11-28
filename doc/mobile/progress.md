@@ -20,7 +20,10 @@
 | 平文 HTTP 接続先の検証 (認証情報付き公開 HTTP を拒否) | 実装済み | JVM テスト 4 件 |
 | Keystore (AES-GCM) による設定保存 | 実装済み | エミュレータで保存・復号して起動できた |
 | LAN 到達性判定 (バックグラウンド、最大 2 秒待機) | 実装済み | JVM テスト 2 件。サーバ同一性確認・ネットワーク変化時の再判定は未実装 |
-| 実 EPGStation での画面・ログイン・再生・Socket.IO・Service Worker | — | **未検証** |
+| 実 EPGStation (認証無効・Cloudflare 経由) での表示 | 実装済み | **エミュレータで実測**: ダッシュボード「録画済み 24/20885」、サムネイル・局ロゴ 26/26 枚表示、API 応答 67〜181ms。Service Worker が 127.0.0.1 origin で登録される |
+| Socket.IO | 実装済み | **実測**: WebSocket へ upgrade 済み (40 秒間 polling 要求が増えない) |
+| ライブ HLS | 既存 Web プレイヤー | **実測**: NHK総合・佐賀でデータ受信 (buffered 74 秒)、視聴画面を離れるとサーバの配信も停止 (`/api/streams` が空)。**映像フレームは 0** (エミュレータのソフトウェア GPU では復号できない見込み。実機未検証) |
+| EPGStation ログイン (auth 有効サーバ)・CF Access 実環境 | — | 未検証 (テストサーバは認証無効) |
 
 ### エミュレータで見つかり修正した不具合
 
@@ -31,15 +34,32 @@
 
 | 項目 | 実装 | 検証 |
 | --- | --- | --- |
-| Capacitor 雛形 (`cap add ios`) | 生成済み | ローカルに Xcode が無くビルド未検証 |
-| ゲートウェイ (Swift) | 未実装 | — |
+| Capacitor とローカルゲートウェイ (Swift Package `mobile/ios/EPGSGateway`) | 実装済み | macOS の `swift test` 15 件。chunked 応答の先頭 65,536 byte が上流完了前に到達、切断後の上流 EOF も確認 |
+| Simulator ビルド・起動 → 実サーバ表示 | 実装済み | **iPhone 18 Pro Simulator (iOS 27.2) で実測**: ダッシュボード「録画済み 24/20885」、サムネイル・局ロゴ表示、JS コンソールのエラー 0 件 |
+| 接続先・認証情報の Keychain 保存 | 実装済み | Simulator で保存・再起動後の読み出しを確認 (ad-hoc 署名ビルド)。実機未検証 |
+| Socket.IO・再生・Service Worker | — | 未検証 |
+
+### Simulator で見つかり修正した不具合
+
+1. **API が全部 `Network Error`** — URLSession は応答を自動展開するのに上流の `Content-Encoding: br` を WebKit へそのまま返していた (WebKit ログ: `-1015 decode inflate returned data error`)。`Accept-Encoding` を上流へ転送せず、`Content-Encoding` を落とす。回帰テスト `testCompressedResponseIsForwardedDecoded` (修正を外すと失敗することを確認)。小さい応答 (`/api/version` 27 byte) は Cloudflare が圧縮しないため症状が出ず、curl での疎通確認では見逃す
+2. ネイティブのナビゲーションバーが Web UI のタイトルバー (メニューボタン) を覆っていた → 撤去。接続設定は 3 本指の長押しで開く (暫定)
+3. Web UI がステータスバーの下に潜る → `capacitor.config.ts` の `ios.contentInset: 'always'`。WebView の frame を safe area へ縮める方式は `view` が WebView 自身のため画面が真っ黒になり不採用
+4. 署名なし (`CODE_SIGNING_ALLOWED=NO`) の Simulator ビルドは Keychain に書けず「ポートを保存できませんでした」になる → Simulator 実行は ad-hoc 署名 (`CODE_SIGN_IDENTITY=-`) でビルドする
+
+### 既知の課題
+
+- **HTTP 中継が要求ごとに `URLSession` を作っている** (TLS 接続が再利用されず、毎要求ハンドシェイク)。共有セッションへ変更する
+- 要求本文は一時ファイルへ受け切ってから上流へ送る (Android は逐次転送)
 
 ## 共通・未着手
 
-複数サーバ管理 UI、CF Access ブラウザログイン / Managed OAuth、ネイティブプレイヤー、バックグラウンド音声、キャプチャのネイティブ化、オフラインのネイティブダウンロード、モバイル CI (`.github/workflows/mobile.yml`)。
+複数サーバ管理 UI、CF Access ブラウザログイン / Managed OAuth、ネイティブプレイヤー、バックグラウンド音声、キャプチャのネイティブ化、オフラインのネイティブダウンロード。
+
+モバイル CI (`.github/workflows/mobile.yml`) は Android と iOS のビルド・自動テストを実行する。GitHub Actions 上での実行結果は未確認。
 
 ## 開発メモ
 
 - Kotlin は Spotless 7.0.2 + ktfmt 0.53 (kotlinlang style)。`./gradlew spotlessApply`
 - エミュレータ: `system-images;android-36;google_apis;arm64-v8a`、AVD 名 `epgs36`。ホストのサービスは `10.0.2.2` で見える
+- iOS: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` を付けて `xcodebuild` / `swift test`。Simulator での接続先は DEBUG ビルド限定の起動引数 `-EPGSDevExternalURL <url>` で渡せる (`xcrun simctl launch <udid> io.github.stuayu.epgstation -EPGSDevExternalURL https://...`)
 - debug 署名の鍵がビルド環境ごとに異なると `INSTALL_FAILED_UPDATE_INCOMPATIBLE` になる。`adb uninstall io.github.stuayu.epgstation` してから入れ直す

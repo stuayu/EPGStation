@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- iOS モバイルのローカルゲートウェイを追加 → 2026-11-28
 - Android モバイルのローカルゲートウェイ PoC を追加 → 2026-11-28
 
 - ライブ・録画の音声専用 AAC 配信 API を追加 → 2026-11-28
@@ -89,6 +90,10 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
 ## 2026-11-28
+
+### iOS モバイルのローカルゲートウェイを追加
+
+Android と同じ同一オリジン方式を iOS に追加。Swift Package のループバックゲートウェイが同梱 Web UI を配信し、認証付き HTTP と WebSocket を中継する。設定とポートは Keychain に保存し、Capacitor の初回ロードは secret Cookie の注入完了まで待つ。モバイル専用 CI を追加した。ローカル上流を使う Swift テストで HTTP・Cookie・リダイレクト・WebSocket を検証したが、Simulator ビルドと実機動作は実行環境の制限により未検証。詳細は `doc/mobile/progress.md` を参照。
 
 ### Android モバイルのローカルゲートウェイ PoC を追加
 
