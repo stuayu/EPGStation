@@ -1,0 +1,28 @@
+package io.github.stuayu.epgstation
+
+import android.content.Intent
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+
+/** Web UI からアプリ本体の画面を開くプラグイン (`client/src/platform/EpgsApp.ts` が呼ぶ)。 */
+@CapacitorPlugin(name = "EpgsApp")
+class EpgsAppPlugin : Plugin() {
+    /** 接続先 (サーバ) の一覧画面を開く。 */
+    @PluginMethod
+    fun openConnectionSettings(call: PluginCall) {
+        val activity = getActivity()
+        if (activity == null) {
+            call.reject("Activity unavailable")
+            return
+        }
+        activity.runOnUiThread {
+            activity.startActivity(
+                Intent(activity, SettingsActivity::class.java)
+                    .putExtra(SettingsActivity.EXTRA_OPENED_FROM_APP, true)
+            )
+        }
+        call.resolve()
+    }
+}

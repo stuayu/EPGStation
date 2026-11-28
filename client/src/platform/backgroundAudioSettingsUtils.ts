@@ -6,11 +6,11 @@ export interface BackgroundAudioSettings {
     bitrate: BackgroundAudioBitrate;
 }
 
-/** 選択できる音質 (kbps) */
-export const BACKGROUND_AUDIO_BITRATES: readonly BackgroundAudioBitrate[] = [64, 96, 128, 192];
+/** 選択できる音質。0 は原音 (再エンコードなし)。表示順もこの並び */
+export const BACKGROUND_AUDIO_BITRATES: readonly BackgroundAudioBitrate[] = [0, 64, 96, 128, 192];
 
-/** 既定値。音声のみ再生は既定で有効、音質は 128 kbps */
-export const DEFAULT_BACKGROUND_AUDIO_SETTINGS: BackgroundAudioSettings = { enabled: true, bitrate: 128 };
+/** 既定値。音声のみ再生は既定で有効、音質は原音 (0、再エンコードなし) */
+export const DEFAULT_BACKGROUND_AUDIO_SETTINGS: BackgroundAudioSettings = { enabled: true, bitrate: 0 };
 
 /** 端末ごとの localStorage キー。サーバー同期の対象にはしない */
 export const BACKGROUND_AUDIO_SETTINGS_KEY = 'epgstation.platform.backgroundAudio';
@@ -31,7 +31,7 @@ export function normalizeBackgroundAudioSettings(value: unknown): BackgroundAudi
 }
 
 /**
- * 音質の値を選択肢のいずれかへ変換する。数値の文字列は許容し、選択肢に無い値は既定値にする。
+ * 音質の値を選択肢のいずれかへ変換する。数値の文字列は許容し、選択肢に無い値は既定値 (原音) にする。
  * @param value: unknown 音質の候補
  * @return BackgroundAudioBitrate 選択肢のいずれか
  */

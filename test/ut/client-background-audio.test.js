@@ -20,6 +20,11 @@ test('ライブ音声のパスに音声トラックとビットレートを指�
     assert.equal(buildAudioPath('live', 123, 'main', 128), '/api/streams/live/123/aac?audioTrack=main&bitrate=128');
 });
 
+test('原音 (bitrate 0) のパスは bitrate パラメータを付けない', () => {
+    assert.equal(buildAudioPath('live', 123, 'main', 0), '/api/streams/live/123/aac?audioTrack=main');
+    assert.equal(buildAudioPath('recorded', 456, 'sub', 0), '/api/streams/recorded/456/aac?audioTrack=sub');
+});
+
 test('録画音声のパスは音声トラックを URL エンコードし位置を含めない', () => {
     assert.equal(buildAudioPath('recorded', 456, 'sub & 1', 64), '/api/streams/recorded/456/aac?audioTrack=sub%20%26%201&bitrate=64');
 });

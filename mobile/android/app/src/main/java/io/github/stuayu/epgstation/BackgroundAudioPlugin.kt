@@ -67,8 +67,9 @@ class BackgroundAudioPlugin : Plugin() {
     @PluginMethod
     fun setOptions(call: PluginCall) {
         val enabled = call.getBoolean("enabled") ?: true
-        val bitrate = call.getInt("bitrate") ?: 128
-        if (bitrate !in listOf(64, 96, 128, 192)) {
+        // 0 は原音 (bitrate を付けず、サーバが再エンコードしない)
+        val bitrate = call.getInt("bitrate") ?: 0
+        if (bitrate !in listOf(0, 64, 96, 128, 192)) {
             call.reject("Invalid bitrate")
             return
         }
@@ -124,7 +125,7 @@ object BackgroundAudio {
         pending = true
         startPosition = ctx.position
         recorded = ctx.kind == "recorded"
-        val bitrate = prefs.getInt("bitrate", 128)
+        val bitrate = prefs.getInt("bitrate", 0)
         val url = buildAudioUrl(gw.port, ctx.path, bitrate, if (recorded) ctx.position else null)
         val intent =
             Intent(activity, BackgroundAudioService::class.java)
@@ -186,7 +187,13 @@ object BackgroundAudio {
     }
 }
 
-/** ゲートウェイ経由の音声 URL を組み立てる。bitrate は設定値で上書きし、録画は ss (秒) を付ける。 */
+/**
+ * ゲートウェイ経由の音声 URL を組み立てる。
+ *
+ * bitrate は設定値で上書きし、録画は ss (秒) を付ける。
+ *
+ * bitrate が 0 (原音) のときは bitrate を付けず、サーバの再エンコードを避ける。
+ */
 fun buildAudioUrl(port: Int, path: String, bitrate: Int, startSec: Double?): String {
     val base = path.substringBefore('?')
     val params =
@@ -195,7 +202,7 @@ fun buildAudioUrl(port: Int, path: String, bitrate: Int, startSec: Double?): Str
             .split('&')
             .filter { it.isNotEmpty() && !it.startsWith("bitrate=") && !it.startsWith("ss=") }
             .toMutableList()
-    params.add("bitrate=$bitrate")
+    if (bitrate > 0) params.add("bitrate=$bitrate")
     if (startSec != null) params.add("ss=${startSec.coerceAtLeast(0.0).toLong()}")
     return "http://127.0.0.1:$port$base?${params.joinToString("&")}"
 }

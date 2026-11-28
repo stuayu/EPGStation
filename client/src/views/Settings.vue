@@ -1056,7 +1056,10 @@ class Settings extends Vue {
     // バックグラウンド音声はネイティブアプリでだけ表示する (判定は platform 側)
     public readonly isNativeAppPlatform: boolean = isNativeApp();
     public backgroundAudioSettings: BackgroundAudioSettings = readBackgroundAudioSettings();
-    public readonly backgroundAudioBitrateItems = BACKGROUND_AUDIO_BITRATES.map(bitrate => ({ title: `${bitrate} kbps`, value: bitrate }));
+    public readonly backgroundAudioBitrateItems = BACKGROUND_AUDIO_BITRATES.map(bitrate => ({
+        title: bitrate === 0 ? '原音 (再エンコードなし・約 128〜256kbps)' : `${bitrate} kbps`,
+        value: bitrate,
+    }));
     get backgroundAudioEnabled(): boolean {
         return this.backgroundAudioSettings.enabled;
     }
