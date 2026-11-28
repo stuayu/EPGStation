@@ -1,34 +1,21 @@
-/** 録画品質の共通型が統合されるまでの暫定定義。 */
-export type RecordedQualityLevel =
-    | 'verified-normal'
-    | 'assumed-normal'
-    | 'drop-detected'
-    | 'scramble-detected'
-    | 'incomplete'
-    | 'unknown';
+import type { RecordedQualityLevel } from '../../api';
 
+/**
+ * 話数の録画候補 1 件。品質はサーバが RecordedQualityUtil.evaluateRecordedQuality() で決めて渡す
+ * (ドロップログ・録画セッションの欠落情報をここで再評価しない)。クライアントは API の qualityLevel をそのまま入れる
+ */
 export interface SeriesRecordingCandidate {
     recordedId: number;
     source: 'local' | 'external';
     playable: boolean;
     online: boolean;
-    dropLog: { errorCnt: number; dropCnt: number; scramblingCnt: number } | null;
+    qualityLevel: RecordedQualityLevel;
     videoFiles: ReadonlyArray<{ type: string; width?: number | null; height?: number | null; bitRate?: number | null }>;
 }
 
 export type SelectedSeriesRecording<T extends SeriesRecordingCandidate> = T & {
-    qualityLevel: RecordedQualityLevel;
     reasons: string[];
 };
-
-// TODO: RecordedQualityUtil へ置換。録画セッションの欠落情報はここでは評価できない。
-function evaluateQuality(candidate: SeriesRecordingCandidate): RecordedQualityLevel {
-    const log = candidate.dropLog;
-    if (log === null) return candidate.source === 'external' ? 'assumed-normal' : 'unknown';
-    if (log.scramblingCnt > 0 || log.errorCnt > 0) return 'scramble-detected';
-    if (log.dropCnt > 0) return 'drop-detected';
-    return 'verified-normal';
-}
 
 const qualityRank: Record<RecordedQualityLevel, number> = {
     'verified-normal': 5,
@@ -66,9 +53,9 @@ function bestVideo(candidate: SeriesRecordingCandidate): Video {
 }
 
 /**
- * 再生可能な録画候補を品質と保存元、ファイル特性で並べる。
- * @param candidates 録画候補
- * @return 理由と暫定品質を付けた候補 (入力は変更しない)
+ * 再生可能な録画候補を品質 (qualityLevel) と保存元、ファイル特性で並べる。
+ * @param candidates 録画候補 (qualityLevel は呼び出し側が評価済みのもの)
+ * @return 理由を付けた候補 (入力は変更しない)
  */
 export function selectSeriesRecordings<T extends SeriesRecordingCandidate>(
     candidates: readonly T[],
@@ -76,13 +63,15 @@ export function selectSeriesRecordings<T extends SeriesRecordingCandidate>(
     return candidates
         .filter(candidate => candidate.playable && candidate.online && candidate.videoFiles.length > 0)
         .map(candidate => {
-            const qualityLevel = evaluateQuality(candidate);
             const video = bestVideo(candidate);
-            const reasons = [qualityReason[qualityLevel], candidate.source === 'local' ? 'ローカル録画' : '外部録画'];
+            const reasons = [
+                qualityReason[candidate.qualityLevel],
+                candidate.source === 'local' ? 'ローカル録画' : '外部録画',
+            ];
             if (video.type === 'ts') reasons.push('オリジナル TS');
             if (video.width != null && video.height != null) reasons.push(`${video.width}×${video.height}`);
             if (video.bitRate != null) reasons.push(`ビットレート ${video.bitRate}`);
-            return { ...candidate, qualityLevel, reasons };
+            return { ...candidate, reasons };
         })
         .sort((a, b) => {
             const quality = qualityRank[b.qualityLevel] - qualityRank[a.qualityLevel];

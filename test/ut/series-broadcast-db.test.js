@@ -24,6 +24,21 @@ function fakeOperator() {
         update: async (where, patch) => {
             for (const row of rows) if (matches(row, where)) Object.assign(row, patch);
         },
+        createQueryBuilder: () => {
+            let patch, params;
+            const builder = {
+                update: () => builder,
+                set: value => { patch = value; return builder; },
+                where: (_sql, value) => { params = value; return builder; },
+                andWhere: () => builder,
+                execute: async () => {
+                    const row = rows.find(item => item.id === params.id && item.seriesId === params.seriesId && item.manualLock === false);
+                    if (row) Object.assign(row, patch);
+                    return { affected: row ? 1 : 0 };
+                },
+            };
+            return builder;
+        },
         find: async () => rows.map(row => ({ ...row })),
     };
     const queryRunner = {
@@ -84,12 +99,14 @@ test('upsertFromSyobocal creates a broadcast once and updates the same row after
     assert.equal(created.source, 'syobocal');
     assert.equal(created.createdAt, 10);
 
-    const updated = await db.upsertFromSyobocal(draft({ comment: '30分繰り下げ', seriesId: 3 }), 20);
+    const updated = await db.upsertFromSyobocal(draft({ comment: '30分繰り下げ' }), 20);
     assert.equal(rows.length, 1);
     assert.equal(updated.id, created.id);
     assert.equal(updated.comment, '30分繰り下げ');
-    assert.equal(updated.seriesId, 3);
+    assert.equal(updated.seriesId, 1);
     assert.equal(updated.lastSyncedAt, 20);
+    await assert.rejects(() => db.upsertFromSyobocal(draft({ seriesId: 3 }), 30), /SeriesBroadcastOwnershipConflict/);
+    await assert.rejects(() => db.upsertFromSyobocal(draft({ episodeId: 3 }), 30), /SeriesBroadcastOwnershipConflict/);
 });
 
 test('upsertFromSyobocal keeps the content of a manually locked broadcast and only refreshes the sync time', async () => {
@@ -110,7 +127,7 @@ test('upsertFromSyobocal reuses the row another request just created when the in
     const { op, rows, repo } = fakeOperator();
     const db = new SeriesBroadcastDB(op);
     // 別の録画が同じ放送回を先に作った状態を再現する
-    rows.push({ id: 7, channelId: 20, startAt: 1000, manualLock: false, comment: null, seriesId: 1 });
+    rows.push({ id: 7, channelId: 20, startAt: 1000, manualLock: false, comment: null, seriesId: 1, episodeId: 2 });
     repo.failNextSave = true;
 
     const result = await db.upsertFromSyobocal(draft(), 40);

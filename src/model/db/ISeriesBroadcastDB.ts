@@ -1,5 +1,6 @@
-import { SeriesAirType } from '../../db/entities/RecordedSeriesLink';
+import RecordedSeriesLink, { SeriesAirType } from '../../db/entities/RecordedSeriesLink';
 import SeriesBroadcast from '../../db/entities/SeriesBroadcast';
+import type { SaveSeriesLink } from './ISeriesDB';
 
 /**
  * しょぼいカレンダーの放送予定から組み立てた放送回 1 件分の内容
@@ -41,6 +42,25 @@ export default interface ISeriesBroadcastDB {
      * @return Promise<SeriesBroadcast> 保存後の放送回
      */
     upsertFromSyobocal(value: SyobocalBroadcastDraft, now: number): Promise<SeriesBroadcast>;
+
+    /**
+     * 録画リンクと放送回を 1 トランザクションで保存する (解決経路の本体)。
+     * 放送回の所属 (seriesId または episodeId) が既存の放送回と食い違う場合は次のように扱う:
+     *  - 既存の所属が手動確定なら書き換えない。手動確定 = 放送回の manualLock、または同じ放送回を指す
+     *    別録画の手動リンク。この録画は放送回を指さない (broadcastId = null)
+     *  - 手動確定でなければ放送回の所属と内容を新しい作品へ移す。その放送回を指していた別作品の録画リンクは
+     *    放送回から外す (所属の合わない録画が放送回を指したまま残らないようにする)
+     * 所属が同じ場合は内容を更新する (手動確定の放送回は内容を変えず同期時刻だけ更新する)
+     * @param link: 録画リンク。broadcastId は上の判定結果で決めるため渡さない
+     * @param broadcast: 放送回の内容 (seriesId / episodeId を含む)。null なら放送回を作らず録画は放送回を指さない
+     * @param now: number 処理時刻 (ms)
+     * @return Promise<RecordedSeriesLink> 保存後の録画リンク
+     */
+    saveLinkWithBroadcast(
+        link: Omit<SaveSeriesLink, 'broadcastId'>,
+        broadcast: SyobocalBroadcastDraft | null,
+        now: number,
+    ): Promise<RecordedSeriesLink>;
 
     /**
      * 放送局 + 放送開始時刻から放送回を引く (放送回コメントの修復で、既存の放送回かどうかを判定する)

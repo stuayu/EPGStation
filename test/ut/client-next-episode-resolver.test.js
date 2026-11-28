@@ -117,11 +117,12 @@ test('selectBestEpisodeRecording は録画が無ければ null', () => {
     assert.equal(selectBestEpisodeRecording(episode(2, [])), null);
 });
 
-test('toSelectorCandidate は qualityLevel を dropLog へ逆写像する', () => {
-    assert.deepEqual(toSelectorCandidate(rec(1, 'verified-normal')).dropLog, { errorCnt: 0, dropCnt: 0, scramblingCnt: 0 });
-    assert.deepEqual(toSelectorCandidate(rec(1, 'drop-detected')).dropLog, { errorCnt: 0, dropCnt: 1, scramblingCnt: 0 });
-    assert.deepEqual(toSelectorCandidate(rec(1, 'scramble-detected')).dropLog, { errorCnt: 1, dropCnt: 0, scramblingCnt: 0 });
-    assert.equal(toSelectorCandidate(rec(1, 'unknown')).dropLog, null);
+test('toSelectorCandidate は qualityLevel をそのまま渡す', () => {
+    for (const level of ['verified-normal', 'assumed-normal', 'drop-detected', 'scramble-detected', 'incomplete', 'unknown']) {
+        const candidate = toSelectorCandidate(rec(1, level));
+        assert.equal(candidate.qualityLevel, level);
+        assert.equal('dropLog' in candidate, false);
+    }
     assert.equal(toSelectorCandidate(rec(1, 'verified-normal', [])).playable, false);
     assert.equal(toSelectorCandidate(rec(1)).source, 'local');
 });

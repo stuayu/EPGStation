@@ -397,7 +397,7 @@ export default class SeriesCommentRepairModel implements ISeriesCommentRepairMod
             if (broadcastIds.has(key)) continue;
 
             const before = await this.broadcastDB.findByChannelAndStart(draft.channelId, draft.startAt);
-            if (before !== null && before.seriesId !== plan.seriesId) {
+            if (before !== null && (before.seriesId !== plan.seriesId || before.episodeId !== p.episodeId)) {
                 // 判定から適用までの間に別の作品の放送回になっていた場合は触らない
                 broadcastIds.set(key, null);
                 continue;

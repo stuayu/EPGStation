@@ -24,28 +24,8 @@ export interface NextEpisodeTarget {
 export type NextEpisodeResolution = { kind: 'unknown' } | { kind: 'none' } | { kind: 'found'; target: NextEpisodeTarget };
 
 /**
- * 録画品質 (表示用の評価結果) から、SeriesRecordingSelector が使う dropLog を逆算する。
- * サーバは dropLog から qualityLevel を決めている (local の場合) ため、その逆写像になる。
- * 'incomplete' は dropLog からは表せない (サーバの評価でも local には現れない) ので
- * 'unknown' と同じく null にする。その場合は並びの順位が実際より少し低く見える。
- * @param qualityLevel: 話数候補 1 件の品質
- * @return dropLog 相当。不明なら null
- */
-function dropLogFromQuality(qualityLevel: EpisodeRecording['qualityLevel']): SeriesRecordingCandidate['dropLog'] {
-    switch (qualityLevel) {
-        case 'verified-normal':
-            return { errorCnt: 0, dropCnt: 0, scramblingCnt: 0 };
-        case 'drop-detected':
-            return { errorCnt: 0, dropCnt: 1, scramblingCnt: 0 };
-        case 'scramble-detected':
-            return { errorCnt: 1, dropCnt: 0, scramblingCnt: 0 };
-        default:
-            return null;
-    }
-}
-
-/**
  * 話数の録画 1 件を SeriesRecordingSelector の入力へ変換する。
+ * 品質は API が返す qualityLevel をそのまま渡す (ドロップログからの逆算はしない)。
  * サーバは同じ選別器で並べ替えたうえで結果だけを返すため、ここで同じ入力を組み直せば同じ 1 位になる。
  * @param recording: 話数の録画 1 件
  * @return SeriesRecordingCandidate
@@ -53,10 +33,10 @@ function dropLogFromQuality(qualityLevel: EpisodeRecording['qualityLevel']): Ser
 export function toSelectorCandidate(recording: EpisodeRecording): SeriesRecordingCandidate {
     return {
         recordedId: recording.recordedId,
-        source: 'local',
+        source: recording.source,
         playable: recording.videoFiles.length > 0,
         online: true,
-        dropLog: dropLogFromQuality(recording.qualityLevel),
+        qualityLevel: recording.qualityLevel,
         videoFiles: recording.videoFiles.map(file => ({ type: file.type, width: file.width, height: file.height, bitRate: file.bitRate })),
     };
 }

@@ -18,6 +18,20 @@ function memory(candidates = []) {
         // 放送回 (SeriesBroadcast) の保存先。局 + 放送開始時刻が同じものは 1 件にまとめる (DB の一意制約と同じ)
         broadcastDB: {
             findById: async id => broadcasts.find(x => x.id === id) || null,
+            saveLinkWithBroadcast: async (link, value, now) => {
+                let broadcast = null;
+                if (value !== null) {
+                    broadcast = broadcasts.find(x => x.channelId === value.channelId && x.startAt === value.startAt);
+                    if (broadcast) Object.assign(broadcast, value, { updatedAt: now });
+                    else {
+                        broadcast = { ...value, id: nextBroadcast++, createdAt: now, updatedAt: now };
+                        broadcasts.push(broadcast);
+                    }
+                }
+                const saved = { ...link, broadcastId: broadcast?.id ?? null, id: links.get(link.recordedId)?.id || 40 };
+                links.set(link.recordedId, saved);
+                return saved;
+            },
             upsertFromSyobocal: async (value, now) => {
                 const current = broadcasts.find(x => x.channelId === value.channelId && x.startAt === value.startAt);
                 if (current) {
@@ -296,10 +310,11 @@ test('a syobocal programme lookup (channel + start time) resolves the work when 
     assert.equal(link.matchMethod, 'syobocal');
     // 番組の頭から録画できている場合は取り違えの余地がほとんど無いので高い確度を与える
     assert.equal(link.confidence, 0.98);
-    // タイトルから取れなかった話数とサブタイトルが放送予定から埋まる
+    // 放送予定の話数を使用し、サブタイトルは放送回だけに保存する
     assert.equal(db.episodes.length, 1);
     assert.equal(db.episodes[0].episodeNumber, 16);
-    assert.equal(db.episodes[0].title, '猫猫の推理');
+    assert.equal(db.episodes[0].title, null);
+    assert.equal(db.broadcasts[0].subTitle, '猫猫の推理');
     assert.deepEqual(programLookup.calls[0], { channelId: 20, startAt: 1000 });
 });
 
@@ -340,7 +355,8 @@ test('the programme lookup runs even when the title already has an episode numbe
 
     assert.equal(programLookup.calls.length, 1);
     assert.equal(db.episodes[0].episodeNumber, 16);
-    assert.equal(db.episodes[0].title, '猫猫の推理');
+    assert.equal(db.episodes[0].title, null);
+    assert.equal(db.broadcasts[0].subTitle, '猫猫の推理');
 });
 
 // 放送予定が別作品を指している (時刻ずれ・遅れ放送) 場合は、その話数を持ち込まない

@@ -1,8 +1,10 @@
-import { In } from 'typeorm';
+import { EntityManager, In, Not } from 'typeorm';
 import { inject, injectable } from 'inversify';
+import RecordedSeriesLink from '../../db/entities/RecordedSeriesLink';
 import SeriesBroadcast from '../../db/entities/SeriesBroadcast';
 import IDBOperator from './IDBOperator';
 import ISeriesBroadcastDB, { SeriesBroadcastSnapshot, SyobocalBroadcastDraft } from './ISeriesBroadcastDB';
+import type { SaveSeriesLink } from './ISeriesDB';
 
 /**
  * 放送回 (series_broadcast) のデータアクセス層
@@ -38,30 +40,7 @@ export default class SeriesBroadcastDB implements ISeriesBroadcastDB {
         let current = await find();
         if (current === null) {
             try {
-                return await repo.save(
-                    repo.create({
-                        seriesId: value.seriesId,
-                        episodeId: value.episodeId,
-                        channelId: value.channelId,
-                        startAt: value.startAt,
-                        endAt: value.endAt,
-                        syobocalPid: value.syobocalPid,
-                        syobocalTid: value.syobocalTid,
-                        syobocalChId: value.syobocalChId,
-                        subTitle: value.subTitle,
-                        comment: value.comment,
-                        manualComment: null,
-                        manualLock: false,
-                        airType: value.airType,
-                        revision: value.revision,
-                        externalUpdatedAt: value.externalUpdatedAt,
-                        lastSyncedAt: now,
-                        confidence: value.confidence,
-                        source: 'syobocal',
-                        createdAt: now,
-                        updatedAt: now,
-                    }),
-                );
+                return await repo.save(repo.create(SeriesBroadcastDB.toInsertValues(value, now)));
             } catch (err) {
                 // 同時に別の録画が同じ放送回を作った場合は既存行を使う
                 current = await find();
@@ -69,6 +48,9 @@ export default class SeriesBroadcastDB implements ISeriesBroadcastDB {
             }
         }
 
+        if (current.seriesId !== value.seriesId || current.episodeId !== value.episodeId) {
+            throw new Error('SeriesBroadcastOwnershipConflict');
+        }
         // 手動で確定した放送回は内容を書き換えない (同期できた時刻だけ残す)
         if (current.manualLock === true) {
             await repo.update({ id: current.id }, { lastSyncedAt: now });
@@ -76,28 +58,176 @@ export default class SeriesBroadcastDB implements ISeriesBroadcastDB {
             return current;
         }
 
-        await repo.update(
-            { id: current.id },
-            {
-                seriesId: value.seriesId,
-                episodeId: value.episodeId,
-                endAt: value.endAt,
-                syobocalPid: value.syobocalPid,
-                syobocalTid: value.syobocalTid,
-                syobocalChId: value.syobocalChId,
-                subTitle: value.subTitle,
-                comment: value.comment,
-                airType: value.airType,
-                revision: value.revision,
-                externalUpdatedAt: value.externalUpdatedAt,
-                lastSyncedAt: now,
-                confidence: value.confidence,
-                source: 'syobocal',
-                updatedAt: now,
-            },
-        );
+        // 修復経路は所属を変更しない。読み取り後に所属が変わった場合も上書きしない。
+        const result = await repo.createQueryBuilder().update().set(SeriesBroadcastDB.toSyncValues(value, now))
+            .where('id = :id AND seriesId = :seriesId', { id: current.id, seriesId: value.seriesId })
+            .andWhere(value.episodeId === null ? 'episodeId IS NULL' : 'episodeId = :episodeId', { episodeId: value.episodeId })
+            .andWhere('manualLock = :manualLock', { manualLock: false }).execute();
+        if (result.affected !== 1) throw new Error('SeriesBroadcastOwnershipConflict');
 
         return (await find()) ?? current;
+    }
+
+    /**
+     * 録画リンクと放送回を 1 トランザクションで保存する (解決経路の本体)。
+     * 所属の食い違い時の扱いは ISeriesBroadcastDB.saveLinkWithBroadcast() の定義どおり
+     * @param link: 録画リンク (broadcastId は決めた結果で入れる)
+     * @param broadcast: 放送回の内容。null なら放送回を作らない
+     * @param now: number 処理時刻 (ms)
+     * @return Promise<RecordedSeriesLink> 保存後の録画リンク
+     */
+    public async saveLinkWithBroadcast(
+        link: Omit<SaveSeriesLink, 'broadcastId'>,
+        broadcast: SyobocalBroadcastDraft | null,
+        now: number,
+    ): Promise<RecordedSeriesLink> {
+        const c = await this.op.getConnection();
+        return await c.transaction(async manager => {
+            const linkRepo = manager.getRepository(RecordedSeriesLink);
+            const broadcastId =
+                broadcast === null ? null : await this.upsertInTransaction(manager, link.recordedId, broadcast, now);
+            const current = await linkRepo.findOne({ where: { recordedId: link.recordedId } });
+
+            return await linkRepo.save(
+                linkRepo.create({
+                    ...current,
+                    ...link,
+                    broadcastId,
+                    createdAt: current?.createdAt ?? link.createdAt,
+                }),
+            );
+        });
+    }
+
+    /**
+     * トランザクション内で放送回を保存し、録画が指す放送回 ID を返す。
+     * 既存の放送回の所属 (seriesId または episodeId) が違う場合:
+     *  - 手動確定 (放送回の manualLock、または同じ放送回を指す別録画の手動リンク) なら書き換えず、null を返す
+     *  - そうでなければ放送回の所属と内容を移し、所属の異なる録画リンクを放送回から外す
+     * 所属が同じ場合は内容を更新する (手動確定の放送回は同期時刻だけ更新する)
+     * @param manager: EntityManager トランザクションのマネージャ
+     * @param recordedId: number 解決中の録画 ID (自分自身のリンクは判定から除く)
+     * @param value: SyobocalBroadcastDraft 放送回の内容
+     * @param now: number 処理時刻 (ms)
+     * @return Promise<number | null> 録画が指す放送回 ID。指さない場合は null
+     */
+    private async upsertInTransaction(
+        manager: EntityManager,
+        recordedId: number,
+        value: SyobocalBroadcastDraft,
+        now: number,
+    ): Promise<number | null> {
+        const repo = manager.getRepository(SeriesBroadcast);
+        const linkRepo = manager.getRepository(RecordedSeriesLink);
+        const find = () => {
+            const query = repo.createQueryBuilder('broadcast')
+                .where('broadcast.channelId = :channelId AND broadcast.startAt = :startAt', value);
+            if (manager.connection.options.type === 'mysql') query.setLock('pessimistic_write');
+            return query.getOne();
+        };
+
+        let current = await find();
+        if (current === null) {
+            try {
+                const created = await repo.save(repo.create(SeriesBroadcastDB.toInsertValues(value, now)));
+                return created.id;
+            } catch (err) {
+                // 同時に別の録画が同じ放送回を作った場合は既存行を使う
+                current = await find();
+                if (current === null) throw err;
+            }
+        }
+
+        if (current.seriesId !== value.seriesId || current.episodeId !== value.episodeId) {
+            const manualLink = await linkRepo.count({
+                where: { broadcastId: current.id, manualLock: true, recordedId: Not(recordedId) },
+            });
+            if (current.manualLock === true || manualLink > 0) {
+                // 手動で確定した所属は書き換えない。この録画は放送回を指さない
+                await repo.update({ id: current.id }, { lastSyncedAt: now });
+                return null;
+            }
+
+            await repo.update({ id: current.id }, SeriesBroadcastDB.toSyncValues(value, now));
+            // 放送回の所属が移るので、旧い所属の録画がこの放送回を指したままにしない
+            await linkRepo
+                .createQueryBuilder()
+                .update()
+                .set({ broadcastId: null })
+                .where('broadcastId = :broadcastId', { broadcastId: current.id })
+                .andWhere('(seriesId <> :seriesId OR episodeId <> :episodeId OR (episodeId IS NULL AND :episodeId IS NOT NULL) OR (episodeId IS NOT NULL AND :episodeId IS NULL))', { seriesId: value.seriesId, episodeId: value.episodeId })
+                .andWhere('recordedId <> :recordedId', { recordedId })
+                .execute();
+
+            return current.id;
+        }
+
+        // 手動で確定した放送回は内容を書き換えない (同期できた時刻だけ残す)
+        if (current.manualLock === true) {
+            await repo.update({ id: current.id }, { lastSyncedAt: now });
+            return current.id;
+        }
+
+        await repo.update({ id: current.id }, SeriesBroadcastDB.toSyncValues(value, now));
+
+        return current.id;
+    }
+
+    /**
+     * 放送回の新規行の値を作る
+     * @param value: SyobocalBroadcastDraft
+     * @param now: number
+     * @return Partial<SeriesBroadcast>
+     */
+    private static toInsertValues(value: SyobocalBroadcastDraft, now: number): Partial<SeriesBroadcast> {
+        return {
+            seriesId: value.seriesId,
+            episodeId: value.episodeId,
+            channelId: value.channelId,
+            startAt: value.startAt,
+            endAt: value.endAt,
+            syobocalPid: value.syobocalPid,
+            syobocalTid: value.syobocalTid,
+            syobocalChId: value.syobocalChId,
+            subTitle: value.subTitle,
+            comment: value.comment,
+            manualComment: null,
+            manualLock: false,
+            airType: value.airType,
+            revision: value.revision,
+            externalUpdatedAt: value.externalUpdatedAt,
+            lastSyncedAt: now,
+            confidence: value.confidence,
+            source: 'syobocal',
+            createdAt: now,
+            updatedAt: now,
+        };
+    }
+
+    /**
+     * 既存の放送回を放送予定の内容で更新する値を作る (所属を含む)
+     * @param value: SyobocalBroadcastDraft
+     * @param now: number
+     * @return Partial<SeriesBroadcast>
+     */
+    private static toSyncValues(value: SyobocalBroadcastDraft, now: number): Partial<SeriesBroadcast> {
+        return {
+            seriesId: value.seriesId,
+            episodeId: value.episodeId,
+            endAt: value.endAt,
+            syobocalPid: value.syobocalPid,
+            syobocalTid: value.syobocalTid,
+            syobocalChId: value.syobocalChId,
+            subTitle: value.subTitle,
+            comment: value.comment,
+            airType: value.airType,
+            revision: value.revision,
+            externalUpdatedAt: value.externalUpdatedAt,
+            lastSyncedAt: now,
+            confidence: value.confidence,
+            source: 'syobocal',
+            updatedAt: now,
+        };
     }
 
     public async findByChannelAndStart(channelId: number, startAt: number): Promise<SeriesBroadcast | null> {

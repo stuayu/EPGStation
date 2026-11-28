@@ -552,7 +552,7 @@ test('ロールバック: 変更前の放送回の内容へ戻す (既存の放�
     world.broadcasts.set(100, {
         id: 100,
         seriesId: 1,
-        episodeId: null,
+        episodeId: 10,
         channelId: 20,
         startAt: 1000,
         endAt: null,

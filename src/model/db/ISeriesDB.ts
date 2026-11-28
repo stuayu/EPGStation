@@ -71,7 +71,10 @@ export interface SeriesRecordedRow {
     seasonNumber: number | null;
     episodeNumber: number | null;
     episodeLabel: string | null;
+    // 話数共通のサブタイトル (作品辞書由来)。表示には broadcastSubTitle を優先する
     episodeTitle: string | null;
+    // 当該放送回のサブタイトル (放送予定由来)。放送回が無い録画は null
+    broadcastSubTitle: string | null;
     // 話数共通コメント (旧データ。新規の録画は放送回コメントを使う)
     episodeComment: string | null;
     // 話数共通コメントの出所 ('dictionary' | 'manual')
@@ -85,6 +88,7 @@ export interface SeriesRecordedRow {
 }
 /**
  * 録画 1 件に紐づくシリーズ・エピソードの表示用情報 (一覧のタイトル表示に使う)
+ * episodeTitle には放送回のサブタイトルを優先した表示値を入れる (SeriesEpisodeTitle.resolveEpisodeDisplayTitle)
  */
 export interface RecordedSeriesInfo {
     seriesId: number;

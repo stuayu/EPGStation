@@ -11,6 +11,12 @@ export class AddSeriesBroadcast1793000020000 implements MigrationInterface {
         await q.query('CREATE INDEX `IDX_recorded_series_link_broadcast` ON `recorded_series_link` (`broadcastId`)');
     }
 
+    /**
+     * 破壊的な down: series_broadcast テーブルを削除するため、放送回の内容 (放送回サブタイトル・放送回コメント・
+     * 手動確定の放送回コメント) と録画と放送回の紐付け (recorded_series_link.broadcastId) は戻らなくなる。
+     * 旧バージョンへ戻す前に必ず `npm run backup` でバックアップを取ること (復元は旧バックアップを戻す)。
+     * 放送回の内容を保ったまま戻す経路は無い。
+     */
     public async down(q: QueryRunner): Promise<void> {
         await q.query('DROP INDEX `IDX_recorded_series_link_broadcast` ON `recorded_series_link`');
         await q.query('ALTER TABLE `recorded_series_link` DROP COLUMN `broadcastId`');

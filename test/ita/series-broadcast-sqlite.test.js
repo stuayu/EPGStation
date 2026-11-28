@@ -258,7 +258,7 @@ test('実 SQLite の話数 API は複数録画と放送回をページ単位で�
             await ds.query('INSERT INTO video_file (id, parentDirectoryName, filePath, type, name, recordedId) VALUES (?, ?, ?, ?, ?, ?)', [id, 'test', `${id}.ts`, 'ts', `${id}.ts`, id]);
             await db.saveLink(link(id, series.id, id === 3 ? null : episode.id, id === 1 ? broadcast.id : null));
         }
-        const model = new Model({ getConfig: () => ({}) }, db, broadcasts, { getFullFilePathFromVideoFile: file => path.join(dir, file.filePath) });
+        const model = new Model({ getConfig: () => ({}) }, db, broadcasts, { getFullFilePathFromVideoFile: file => path.join(dir, file.filePath) }, { findByRecordedIds: async () => [] });
         const first = await model.list(series.id, 0, 1);
         assert.equal(first.total, 2);
         assert.equal(first.episodes[0].number, 1);
@@ -266,6 +266,57 @@ test('実 SQLite の話数 API は複数録画と放送回をページ単位で�
         assert.equal(first.episodes[0].broadcasts.find(b => b.broadcastId === broadcast.id).broadcastComment, '延長');
         assert.equal(first.episodes[0].broadcasts.find(b => b.broadcastId === null).recordings[0].recordedId, 2);
         assert.equal((await model.list(series.id, 1, 1)).episodes[0].episodeId, null);
+    } finally {
+        await ds.destroy();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('同一放送回の別話数競合は手動リンクを保護し、自動リンクは整合して付け替える', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epgstation-broadcast-conflict-'));
+    const ds = createDataSource(path.join(dir, 'database.db'));
+    await ds.initialize();
+    try {
+        await ds.runMigrations();
+        const op = { getConnection: async () => ds };
+        const db = new SeriesDB(op, logger);
+        const broadcasts = new SeriesBroadcastDB(op);
+        const series = await db.createSeries({ title: '作品', normalizedTitle: '作品', preferredChannelId: 20, createdAt: 1, updatedAt: 1 });
+        const episode = async number => db.createEpisode({ seriesId: series.id, seasonNumber: 1, episodeNumber: number, episodeLabel: null, title: null, airedAt: 1000, createdAt: 1, updatedAt: 1 });
+        const a = await episode(1);
+        const b = await episode(2);
+        await insertRecorded(ds, 1, 20, '録画1', 1000);
+        await insertRecorded(ds, 2, 20, '録画2', 1000);
+        const draft = { seriesId: series.id, episodeId: a.id, channelId: 20, startAt: 1000, endAt: 2000, airType: 'first', confidence: 1 };
+        const first = await broadcasts.saveLinkWithBroadcast({ ...link(1, series.id, a.id, null), manualLock: true }, draft, 10);
+        const history = await db.addHistory({ recordedId: 1, action: 'assign', previous: first, createdAt: 11 });
+        assert.equal((await db.getHistory(history.id)).previousMatchMethod, `${first.matchMethod}:${first.broadcastId}`);
+        await assert.rejects(() => broadcasts.saveLinkWithBroadcast({ ...link(null, series.id, a.id, null), channelId: null }, { ...draft, comment: '保存されない' }, 15));
+        assert.equal((await broadcasts.findById(first.broadcastId)).comment, null);
+        const second = await broadcasts.saveLinkWithBroadcast(link(2, series.id, b.id, null), { ...draft, episodeId: b.id }, 20);
+        assert.equal(second.broadcastId, null);
+        assert.equal((await broadcasts.findById(first.broadcastId)).episodeId, a.id);
+        assert.equal((await db.findLink(1)).broadcastId, first.broadcastId);
+        await ds.query('UPDATE recorded_series_link SET manualLock = 0 WHERE recordedId = 1');
+        const updated = await broadcasts.saveLinkWithBroadcast(link(2, series.id, b.id, null), { ...draft, episodeId: b.id }, 30);
+        assert.equal(updated.broadcastId, first.broadcastId);
+        assert.equal((await broadcasts.findById(first.broadcastId)).episodeId, b.id);
+        assert.equal((await db.findLink(1)).broadcastId, null);
+
+        const other = await db.createSeries({ title: '別作品', normalizedTitle: '別作品', preferredChannelId: 20, createdAt: 1, updatedAt: 1 });
+        const otherEpisode = await db.createEpisode({ seriesId: other.id, seasonNumber: 1, episodeNumber: 1, episodeLabel: null, title: null, airedAt: 1000, createdAt: 1, updatedAt: 1 });
+        await insertRecorded(ds, 3, 20, '録画3', 1000);
+        const third = await broadcasts.saveLinkWithBroadcast(link(3, other.id, otherEpisode.id, null), { ...draft, seriesId: other.id, episodeId: otherEpisode.id }, 40);
+        assert.equal(third.broadcastId, first.broadcastId);
+        assert.equal((await db.findLink(2)).broadcastId, null);
+        assert.equal((await broadcasts.findById(first.broadcastId)).seriesId, other.id);
+
+        // 旧データの不整合で別シリーズの録画が放送回を参照していても削除しない。
+        await ds.query('UPDATE series_broadcast SET seriesId = ?, episodeId = ? WHERE id = ?', [series.id, b.id, first.broadcastId]);
+        await ds.query('DELETE FROM recorded_series_link WHERE seriesId = ?', [series.id]);
+        assert.equal(await db.deleteSeriesByIds([series.id]), 1);
+        assert.equal((await broadcasts.findById(first.broadcastId)).seriesId, other.id);
+        assert.equal((await db.findLink(3)).broadcastId, first.broadcastId);
     } finally {
         await ds.destroy();
         fs.rmSync(dir, { recursive: true, force: true });

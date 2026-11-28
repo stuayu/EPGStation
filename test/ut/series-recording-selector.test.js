@@ -5,21 +5,21 @@ const { selectSeriesRecordings } = require('../../dist/util/SeriesRecordingSelec
 
 const candidate = (recordedId, overrides = {}) => ({
     recordedId, source: 'local', playable: true, online: true,
-    dropLog: { errorCnt: 0, dropCnt: 0, scramblingCnt: 0 },
+    qualityLevel: 'verified-normal',
     videoFiles: [{ type: 'encoded' }], ...overrides,
 });
 
-test('ドロップログに基づく品質順で並び、再生不可とオフラインを除外する', () => {
+test('評価済み品質順で並び、再生不可とオフラインを除外する', () => {
     const result = selectSeriesRecordings([
-        candidate  (1, { dropLog: null }),
-        candidate(2, { dropLog: { errorCnt: 0, dropCnt: 2, scramblingCnt: 0 } }),
-        candidate(3, { dropLog: { errorCnt: 1, dropCnt: 0, scramblingCnt: 0 } }),
+        candidate(1, { qualityLevel: 'unknown' }),
+        candidate(2, { qualityLevel: 'drop-detected' }),
+        candidate(3, { qualityLevel: 'scramble-detected' }),
         candidate(4), candidate(5, { online: false }), candidate(6, { playable: false }),
-        candidate(7, { source: 'external', dropLog: null }),
-        candidate(8, { dropLog: { errorCnt: 0, dropCnt: 0, scramblingCnt: 1 } }),
+        candidate(7, { source: 'external', qualityLevel: 'assumed-normal' }),
+        candidate(8, { qualityLevel: 'incomplete' }),
     ]);
     assert.deepEqual(result.map(x => x.recordedId), [4, 7, 2, 3, 8, 1]);
-    assert.deepEqual(result.map(x => x.qualityLevel), ['verified-normal', 'assumed-normal', 'drop-detected', 'scramble-detected', 'scramble-detected', 'unknown']);
+    assert.deepEqual(result.map(x => x.qualityLevel), ['verified-normal', 'assumed-normal', 'drop-detected', 'scramble-detected', 'incomplete', 'unknown']);
     assert.ok(result.every(x => x.reasons.length > 0));
 });
 

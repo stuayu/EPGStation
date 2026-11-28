@@ -601,19 +601,9 @@ export default class SeriesResolver implements ISeriesResolver {
                       externalUpdatedAt: own.externalUpdatedAt ?? null,
                       confidence: match.confidence,
                   };
-        // 放送予定から取れたサブタイトルは、話数の逆引きより優先する (自局の放送のみ。代用は話数の推定だけに使う)
-        const episodeTitle = own?.subTitle ?? null;
-
-        return await this.linkTo(
-            recording,
-            resolved,
-            series,
-            match.confidence,
-            matchMethod,
-            now,
-            episodeTitle,
-            broadcast,
-        );
+        // 放送予定のサブタイトルは放送回 (broadcast) にだけ保存する。話数共通のタイトルへは渡さない
+        // (別の放送局の録画へ同じ話数の文言として出るのを防ぐ)。話数共通のタイトルは作品辞書由来だけにする
+        return await this.linkTo(recording, resolved, series, match.confidence, matchMethod, now, broadcast);
     }
 
     /**
@@ -895,10 +885,11 @@ export default class SeriesResolver implements ISeriesResolver {
 
     /**
      * 確定したシリーズへ録画をリンクする (エピソード解決 + 再放送判定を含む)
-     * @param episodeTitle: string | null 放送予定から取れたサブタイトル。null の場合は
-     *                      シリーズの しょぼいカレンダー TID からサブタイトル一覧を引いて補う
+     * 話数共通のサブタイトルは作品辞書 (シリーズの しょぼいカレンダー TID のサブタイトル一覧) 由来だけを使う。
+     * 放送予定のサブタイトルは放送回 (broadcast) に保存し、話数共通のタイトルへは入れない
      * @param broadcast: SeriesBroadcastInput | null 自局の放送予定から得た放送回の内容。無ければ放送回を作らない
      *                   (放送回コメントは話数ではなく放送回へ保存する。話数共通の SeriesEpisode.comment へは書かない)
+     * @return Promise<RecordedSeriesLink> 録画リンク (放送回の upsert と同一トランザクションで保存する)
      */
     private async linkTo(
         recording: SeriesRecordingInput,
@@ -907,13 +898,12 @@ export default class SeriesResolver implements ISeriesResolver {
         confidence: number,
         matchMethod: RecordedSeriesLink['matchMethod'],
         now: number,
-        episodeTitle: string | null = null,
         broadcast: SeriesBroadcastInput | null = null,
     ): Promise<RecordedSeriesLink> {
         let episode = null;
         let isNewEpisode = false;
         if (parsed.episodeNumber !== null) {
-            const subTitle = episodeTitle ?? (await this.lookupEpisodeTitle(series, parsed.episodeNumber));
+            const subTitle = await this.lookupEpisodeTitle(series, parsed.episodeNumber);
             episode = await this.db.findEpisode(series.id, parsed.seasonNumber, parsed.episodeNumber);
             if (!episode) {
                 episode = await this.db.createEpisode({
@@ -948,30 +938,25 @@ export default class SeriesResolver implements ISeriesResolver {
                 episodeLabel: parsed.episodeLabel,
             });
         }
+        // 放送回の upsert と録画リンクの保存は 1 トランザクションで行う。別々に書くと、リンクの保存だけが
+        // 失敗したとき放送回の所属と録画リンクが食い違ったまま残るため。
         // 放送回は話数の確定後に保存する (話数が無い特番でも放送回は持てるように、話数の有無には依存させない)
-        const broadcastId =
-            broadcast === null
-                ? null
-                : (
-                      await this.broadcastDB.upsertFromSyobocal(
-                          { ...broadcast, seriesId: series.id, episodeId: episode?.id ?? null },
-                          now,
-                      )
-                  ).id;
-
-        return await this.db.saveLink({
-            recordedId: recording.recordedId,
-            seriesId: series.id,
-            channelId: recording.channelId,
-            episodeId: episode?.id ?? null,
-            broadcastId,
-            airType,
-            matchMethod,
-            confidence,
-            manualLock: false,
-            createdAt: now,
-            updatedAt: now,
-        });
+        return await this.broadcastDB.saveLinkWithBroadcast(
+            {
+                recordedId: recording.recordedId,
+                seriesId: series.id,
+                channelId: recording.channelId,
+                episodeId: episode?.id ?? null,
+                airType,
+                matchMethod,
+                confidence,
+                manualLock: false,
+                createdAt: now,
+                updatedAt: now,
+            },
+            broadcast === null ? null : { ...broadcast, seriesId: series.id, episodeId: episode?.id ?? null },
+            now,
+        );
     }
     /**
      * シリーズの しょぼいカレンダー TID から、その話数のサブタイトルを引く。

@@ -7,6 +7,7 @@ import ISeriesBroadcastDB from '../../db/ISeriesBroadcastDB';
 import ISeriesDB from '../../db/ISeriesDB';
 import ISeriesResolver from '../../series/ISeriesResolver';
 import { resolveBroadcastComment } from '../../series/SeriesBroadcastComment';
+import { resolveEpisodeDisplayTitle } from '../../series/SeriesEpisodeTitle';
 import { normalizeSeriesTitle } from '../../series/SeriesNormalizer';
 import * as apid from '../../../../api';
 import ISeriesMappingApiModel, {
@@ -48,7 +49,8 @@ export default class SeriesMappingApiModel implements ISeriesMappingApiModel {
             episodeId: episode?.id ?? null,
             seasonNumber: episode?.seasonNumber ?? null,
             episodeNumber: episode?.episodeNumber ?? null,
-            episodeTitle: episode?.title ?? null,
+            // 放送回のサブタイトルを優先する (無ければ話数共通のタイトル)
+            episodeTitle: resolveEpisodeDisplayTitle(broadcast?.subTitle, episode?.title),
             episodeComment: episode?.comment ?? null,
             episodeCommentSource: (episode?.commentSource ?? null) as SeriesMappingValue['episodeCommentSource'],
             broadcastId: broadcast?.id ?? null,
@@ -199,15 +201,16 @@ export default class SeriesMappingApiModel implements ISeriesMappingApiModel {
         } else {
             const recorded = await this.recordedDB.findId(recordedId);
             if (!recorded) throw new Error('RecordedIsNotFound');
+            const [matchMethod, broadcastText] = (history.previousMatchMethod ?? 'manual').split(':');
+            const broadcastId = broadcastText && /^\d+$/.test(broadcastText) ? Number(broadcastText) : null;
             await this.seriesDB.saveLink({
                 recordedId,
                 seriesId: history.previousSeriesId,
                 channelId: recorded.channelId,
                 episodeId: history.previousEpisodeId,
-                // 変更履歴は放送回を保存していないため、取り消し後は放送回なしに戻す (次回の自動判定まで放送回は付かない)
-                broadcastId: null,
+                broadcastId,
                 airType: (history.previousAirType ?? 'unknown') as RecordedSeriesLink['airType'],
-                matchMethod: (history.previousMatchMethod ?? 'manual') as RecordedSeriesLink['matchMethod'],
+                matchMethod: matchMethod as RecordedSeriesLink['matchMethod'],
                 confidence: history.previousConfidence ?? 1,
                 manualLock: history.previousManualLock ?? true,
                 createdAt: Date.now(),

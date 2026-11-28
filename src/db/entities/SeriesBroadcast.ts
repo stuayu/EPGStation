@@ -39,8 +39,8 @@ export default class SeriesBroadcast extends BaseEntity {
     // 手動で書いた放送回コメント。manualLock が true のときだけ表示に使う
     @Column({ type: 'text', nullable: true }) manualComment!: string | null;
     @Column({ default: false }) manualLock: boolean = false;
-    // 放送種別 (decideAirType と同じ値)
-    @Column({ type: 'text', default: 'unknown' }) airType: SeriesAirType = 'unknown';
+    // 放送種別 (decideAirType と同じ値)。MySQL のマイグレーションは varchar(32) で作るため、エンティティも揃える
+    @Column({ type: 'varchar', length: 32, default: 'unknown' }) airType: SeriesAirType = 'unknown';
     // しょぼいカレンダーの改訂番号 (取れない場合は null)
     @Column({ type: 'integer', nullable: true }) revision!: number | null;
     // しょぼいカレンダー側の最終更新時刻 (ms)

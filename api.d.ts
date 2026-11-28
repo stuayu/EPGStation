@@ -3320,6 +3320,8 @@ export interface SeriesEpisodeBroadcast {
     channelName: string | null;
     startAt: number | null;
     airType: 'first' | 'rerun' | 'delayed' | 'unknown';
+    /** この放送回のサブタイトル。放送回が無い場合は話数共通のサブタイトル (作品辞書由来) */
+    subTitle: string | null;
     broadcastComment: string | null;
     recordings: SeriesEpisodeRecording[];
 }
