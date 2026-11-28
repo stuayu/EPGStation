@@ -3050,3 +3050,22 @@ export interface ProgramReminder {
 export interface ProgramReminderItems { reminders: ProgramReminder[]; }
 export interface ProgramReminderResponse { reminder: ProgramReminder | null; }
 export interface AddProgramReminderOption { programId: ProgramId; minutesBefore: number; }
+
+/** 録画品質の判定結果。数値を取得できない場合は counts を null とする。 */
+export type RecordedQualityLevel = 'verified-normal' | 'assumed-normal' | 'drop-detected' | 'scramble-detected' | 'incomplete' | 'unknown';
+export type RecordedQualitySeverity = 'none' | 'warning' | 'error';
+export interface RecordedQualityReason {
+    code: RecordedQualityLevel;
+    message: string;
+}
+export interface RecordedQuality {
+    level: RecordedQualityLevel;
+    severity: RecordedQualitySeverity;
+    reasons: RecordedQualityReason[];
+    counts: { error: number; drop: number; scrambling: number } | null;
+}
+export interface RecordedQualityInput {
+    dropLog: Pick<DropLogFile, 'errorCnt' | 'dropCnt' | 'scramblingCnt'> | null;
+    recordingResult: { status: RecordedItem['recordingStatus'] | null; gapSec: number | null } | null;
+    source: 'local' | 'external' | null;
+}
