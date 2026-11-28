@@ -16,6 +16,7 @@ import vuetify from './plugins/vuetify';
 import router from './router';
 import OfflineVideoStorage from './services/OfflineVideoStorage';
 import { setOfflineStartup } from './util/OfflineStartup';
+import { applyBackgroundAudioSettings } from './platform/BackgroundAudioSettings';
 setter(container);
 smoothscroll.polyfill();
 (async (): Promise<void> => {
@@ -68,5 +69,7 @@ smoothscroll.polyfill();
         window.history.replaceState(window.history.state, '', router.resolve('/offline-videos').href);
     }
     app.use(router).use(vuetify).mount('#app');
+    // モバイルアプリのみ: 保存済みのバックグラウンド再生設定をネイティブへ渡す (Web では何もしない)
+    applyBackgroundAudioSettings();
     container.get<ClientSettingsSyncModel>('ClientSettingsSyncModel').initialize();
 })();
