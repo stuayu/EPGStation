@@ -4,6 +4,7 @@ import IRepositoryModel from '../IRepositoryModel';
 import IStreamApiModel, { PlaybackQueryPreference } from './IStreamApiModel';
 import { ClientCapabilities } from '@/util/ClientCapabilityUtil';
 import { normalizeStreamPlayPosition } from '../../../../../src/util/StreamPlayPosition';
+import { currentPlaybackSessionId } from '@/util/PlaybackSessionRegistry';
 
 @injectable()
 export default class StreamApiModel implements IStreamApiModel {
@@ -45,6 +46,8 @@ export default class StreamApiModel implements IStreamApiModel {
                 mode: mode,
                 audioTrack: audioTrack,
                 profile: profile,
+                // 視聴画面が生きている間は同じ論理視聴の ID を付ける (画質切替でも ID は変えない)
+                playbackSessionId: currentPlaybackSessionId() ?? undefined,
             },
         });
 
@@ -71,6 +74,7 @@ export default class StreamApiModel implements IStreamApiModel {
                 mode: mode,
                 audioTrack: audioTrack,
                 profile: profile,
+                playbackSessionId: currentPlaybackSessionId() ?? undefined,
             },
         });
 

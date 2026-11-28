@@ -129,6 +129,7 @@
                     v-bind:programName="programName"
                     v-bind:jikkyoChannelId="videoParam.jikkyoChannelId"
                     v-on:jikkyoComment="onJikkyoComment"
+                    v-on:jikkyoError="onJikkyoError"
                     v-on:loadeddata="onLoadeddata"
                     v-on:screenshotRequest="onScreenshotRequest"
                 ></NativeVideo>
@@ -233,6 +234,28 @@
                     v-on:screenshotRequest="onScreenshotRequest"
                 ></LiveMpegTsVideo>
             </div>
+            <div class="playback-status-tools">
+                <button type="button" class="playback-status-toggle" v-on:click="toggleStatsPanel">
+                    {{ isStatsPanelOpen === true ? '統計を閉じる' : '詳細統計' }}
+                </button>
+            </div>
+            <PlaybackDiagnosticOverlay
+                v-if="playbackStatusView !== null && playbackStatusView.key !== dismissedStatusKey"
+                v-bind:view="playbackStatusView"
+                v-bind:canRetry="true"
+                v-bind:canChangeQuality="canChangeQuality"
+                v-on:retry="onDiagnosticRetry"
+                v-on:changeQuality="onDiagnosticChangeQuality"
+                v-on:copy="onCopyDiagnostics"
+                v-on:dismiss="dismissPlaybackStatus"
+            ></PlaybackDiagnosticOverlay>
+            <PlaybackStatsPanel
+                v-if="isStatsPanelOpen === true"
+                v-bind:rows="statsRows"
+                v-bind:recentLines="recentDiagnosticLines"
+                v-on:close="closeStatsPanel"
+                v-on:copy="onCopyDiagnostics"
+            ></PlaybackStatsPanel>
         </div>
         <v-dialog v-model="isShortcutHelpOpen" max-width="560" :fullscreen="isMobile === true">
             <v-card>
@@ -266,6 +289,26 @@ import OfflineHLSVideo from '@/components/video/OfflineHLSVideo.vue';
 import OfflineMpeg2Video from '@/components/video/OfflineMpeg2Video.vue';
 import OfflineHevcVideo from '@/components/video/OfflineHevcVideo.vue';
 import NativeVideo from '@/components/video/NativeVideo.vue';
+import PlaybackDiagnosticOverlay from '@/components/video/PlaybackDiagnosticOverlay.vue';
+import PlaybackStatsPanel from '@/components/video/PlaybackStatsPanel.vue';
+import type { NativePlayerStats } from '@/platform/NativePlayer';
+import ISocketIOModel from '@/model/socketio/ISocketIOModel';
+import PlaybackSessionApiModel from '@/model/api/playback/PlaybackSessionApiModel';
+import IRepositoryModel from '@/model/api/IRepositoryModel';
+import { acquirePlaybackSessionId, currentPlaybackSessionId, releasePlaybackSessionId, renewPlaybackSessionId } from '@/util/PlaybackSessionRegistry';
+import {
+    acceptPlaybackDiagnostic,
+    applyPlaybackDiagnosticSnapshot,
+    createClientPlaybackDiagnostic,
+    createPlaybackDiagnosticState,
+    derivePlaybackStatusView,
+    PlaybackDiagnosticState,
+    PlaybackStatusView,
+    recordLocalPlaybackDiagnostic,
+} from '@/util/PlaybackDiagnosticStateUtil';
+import { buildPlaybackStatRows, PlaybackStatRow, PlaybackStatsInput, speedKbPerSecondToKbps } from '@/util/PlaybackStatsUtil';
+import { buildClientHealthDetail, ClientHealthReporter, createClientHealthReporter } from '@/util/PlaybackClientHealthUtil';
+import { buildPlaybackDiagnosticCopyText, formatPlaybackDiagnosticLine } from '@/util/PlaybackDiagnosticCopyUtil';
 import { isNativeApp } from '@/platform/nativeApp';
 import MediaSessionController, { getBrowserMediaSession } from '@/util/media/MediaSessionController';
 import WakeLockController, { getBrowserWakeLock } from '@/util/media/WakeLockController';
@@ -414,6 +457,8 @@ class VideoContainer extends Vue {
     }
 
     public mounted(): void {
+        this.subscribePlaybackDiagnostics();
+        this.startPlaybackDiagnosticTimer();
         document.addEventListener('epgstation-shortcut-help', this.shortcutHelpListener);
         void this.$nextTick(() => this.applyDataBroadcastingControl());
         this.setupMediaPlaybackIntegration();
@@ -445,6 +490,27 @@ class VideoContainer extends Vue {
     private playbackFreezeRetryKind: Extract<PlaybackFreezeKind, 'buffered-freeze' | 'video-frozen'> | null = null;
     // requestVideoFrameCallback で数えた表示フレーム数。描画ループの変数を Vue の反応性へ載せない (markRaw)
     // Media Session / 画面スリープ抑止 / Document PiP (Web 限定。ネイティブでは各コントローラが何もしない)
+    // 再生診断: 論理視聴の再生セッション ID と、診断の状態 (socket.io と GET と画面の観測を畳み込む)
+    private playbackSessionId: string | null = null;
+    private diagnosticState: PlaybackDiagnosticState = createPlaybackDiagnosticState(null);
+    private readonly socketIoModel = markRaw(container.get<ISocketIOModel>('ISocketIOModel'));
+    private readonly playbackSessionApi = markRaw(new PlaybackSessionApiModel(container.get<IRepositoryModel>('IRepositoryModel')));
+    private healthReporter: ClientHealthReporter = markRaw(createClientHealthReporter());
+    private localDiagnosticSequence = 0;
+    private diagnosticTimerId: number | undefined;
+    // 待機の開始時刻 (ms)。映像が読めている間は null
+    private waitingSince: number | null = null;
+    private diagnosticNow = 0;
+    // 利用者が閉じた状態表示の key (解消されるまで出し直さない)
+    public dismissedStatusKey: string | null = null;
+    private clientFrozenSince: number | null = null;
+    private clientFrozenPosition: number | null = null;
+    private stallCount = 0;
+    public isStatsPanelOpen = false;
+    public statsRows: PlaybackStatRow[] = [];
+    private static readonly DIAGNOSTIC_TICK_MS = 1000;
+    private static readonly RECENT_DIAGNOSTIC_LINES = 10;
+
     private mediaSessionController: MediaSessionController | null = null;
     private wakeLockController: WakeLockController | null = null;
     private documentPipController: DocumentPipController | null = null;
@@ -497,6 +563,8 @@ class VideoContainer extends Vue {
     }
 
     public created(): void {
+        this.startPlaybackSession(false);
+        this.markWaiting(true);
         // 再生対象は生成時に固定する。
         // 動画を切り替えると親が videoParam を差し替えてからこのコンポーネントを破棄するため、
         // 破棄時の再生位置保存で参照すると「古い再生位置を新しいビデオファイルの履歴に書く」ことになる
@@ -745,6 +813,390 @@ class VideoContainer extends Vue {
         }
     }
 
+    // ---- 再生診断・詳細統計 ----
+
+    /** 論理視聴の対象 (番組・録画)。これが変わったときだけ再生セッションを取り替える */
+    public get playbackTargetKey(): string {
+        const param = this.videoParam as unknown as Record<string, unknown>;
+        return [param.channelId ?? '', param.videoFileId ?? '', param.recordedId ?? ''].join(':');
+    }
+
+    @Watch('playbackTargetKey')
+    public onPlaybackTargetChanged(): void {
+        this.startPlaybackSession(true);
+    }
+
+    /**
+     * 論理視聴の再生セッションを始める。renew=false なら既存の ID を引き継ぐ (背景音声などと共有するため)。
+     * 診断の状態・固まりの記録・待機の表示はセッションごとにやり直す。
+     * @param renew 対象が変わったため新しい ID にするか
+     */
+    private startPlaybackSession(renew: boolean): void {
+        this.playbackSessionId = renew ? renewPlaybackSessionId() : acquirePlaybackSessionId();
+        this.diagnosticState = createPlaybackDiagnosticState(this.playbackSessionId);
+        this.healthReporter = markRaw(createClientHealthReporter());
+        this.localDiagnosticSequence = 0;
+        this.waitingSince = null;
+        this.diagnosticNow = 0;
+        this.dismissedStatusKey = null;
+        this.clientFrozenSince = null;
+        this.clientFrozenPosition = null;
+        this.stallCount = 0;
+    }
+
+    /** socket.io の再生診断と、接続の回復 (取りこぼしを GET で埋める) を購読する */
+    private subscribePlaybackDiagnostics(): void {
+        try {
+            this.socketIoModel.onPlaybackDiagnostic(this.onPlaybackDiagnostic);
+            this.socketIoModel.onConnect(this.onPlaybackSocketConnected);
+        } catch (err) {
+            // socket.io が使えなくても映像は止めない (診断が出ないだけ)
+            console.error(err);
+        }
+        void this.refreshPlaybackSnapshot();
+    }
+
+    private unsubscribePlaybackDiagnostics(): void {
+        try {
+            this.socketIoModel.offPlaybackDiagnostic(this.onPlaybackDiagnostic);
+            this.socketIoModel.offConnect(this.onPlaybackSocketConnected);
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
+    /**
+     * サーバからの診断 1 件を受け付ける。別セッション・古い世代・重複は捨てる (acceptPlaybackDiagnostic)。
+     * @param event: apid.PlaybackDiagnosticEvent
+     */
+    public onPlaybackDiagnostic(event: apid.PlaybackDiagnosticEvent): void {
+        const result = acceptPlaybackDiagnostic(this.diagnosticState, event);
+        if (result.result === 'accepted') this.diagnosticState = result.state;
+    }
+
+    /** socket.io が繋ぎ直ったら、切断中に届かなかった診断を GET で取り直す */
+    public onPlaybackSocketConnected(): void {
+        void this.refreshPlaybackSnapshot();
+    }
+
+    /** GET /api/playback/sessions/{id} で状態と最新の診断を取り込む。存在しなければ何もしない */
+    private async refreshPlaybackSnapshot(): Promise<void> {
+        const id = this.playbackSessionId;
+        if (id === null) return;
+        try {
+            const snapshot = await this.playbackSessionApi.getSnapshot(id);
+            if (snapshot === null || id !== this.playbackSessionId) return;
+            this.diagnosticState = applyPlaybackDiagnosticSnapshot(this.diagnosticState, snapshot);
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
+    /** クライアント側の観測を履歴へ足す。sequence は負数で採番してサーバの値と衝突させない */
+    private recordClientDiagnostic(
+        input: {
+            errorCode: apid.PlaybackErrorCode;
+            origin?: apid.PlaybackDiagnosticOrigin;
+            severity: apid.PlaybackDiagnosticSeverity;
+            certainty: apid.PlaybackDiagnosticCertainty;
+            message: string;
+            recoverable: boolean;
+            retryable: boolean;
+            resolved: boolean;
+        },
+        now: number,
+    ): void {
+        this.localDiagnosticSequence++;
+        const event = createClientPlaybackDiagnostic(this.diagnosticState, { ...input, timestamp: now }, this.localDiagnosticSequence);
+        this.diagnosticState = recordLocalPlaybackDiagnostic(this.diagnosticState, event);
+    }
+
+    /** 映像の固まりを検知した。同じ固まりは 1 回だけ数え、申告する */
+    private markClientFrozen(kind: 'buffered-freeze' | 'video-frozen', now: number, video: HTMLVideoElement): void {
+        if (this.clientFrozenSince !== null) return;
+        this.clientFrozenSince = now;
+        this.clientFrozenPosition = video.currentTime;
+        this.stallCount++;
+        this.recordClientDiagnostic(
+            {
+                errorCode: 'CLIENT_VIDEO_STALLED',
+                severity: 'warning',
+                certainty: 'confirmed',
+                message: kind === 'video-frozen' ? '映像だけが止まっています (音声は進んでいます)' : '再生位置が進まなくなりました (データは届いています)',
+                recoverable: true,
+                retryable: true,
+                resolved: false,
+            },
+            now,
+        );
+        this.requestClientHealth(true, false, video, now);
+    }
+
+    /** 固まりの後に再生位置が進んだら、解消として記録し申告する */
+    private checkClientFreezeRecovered(video: HTMLVideoElement, now: number): void {
+        if (this.clientFrozenSince === null || this.clientFrozenPosition === null) return;
+        if (!(video.currentTime > this.clientFrozenPosition + 0.5)) return;
+        this.clientFrozenSince = null;
+        this.clientFrozenPosition = null;
+        this.recordClientDiagnostic(
+            {
+                errorCode: 'CLIENT_VIDEO_STALLED',
+                severity: 'warning',
+                certainty: 'confirmed',
+                message: '映像の再生が再開しました',
+                recoverable: true,
+                retryable: true,
+                resolved: true,
+            },
+            now,
+        );
+        this.requestClientHealth(false, true, video, now);
+    }
+
+    /**
+     * 観測値を申告待ちに積んで、送れるなら送る (10 秒に 1 回まで)。
+     * @param stalled 固まりの検知か
+     * @param recovered 復旧か
+     * @param video 観測元の video 要素
+     * @param now 現在時刻 (ms)
+     */
+    private requestClientHealth(stalled: boolean, recovered: boolean, video: HTMLVideoElement | null, now: number): void {
+        this.healthReporter.request(
+            buildClientHealthDetail({
+                stalled,
+                recovered,
+                stallCount: this.stallCount,
+                currentTime: video?.currentTime ?? null,
+                bufferedAheadSec: video !== null ? VideoContainer.readBufferedAhead(video) : null,
+                readyState: video?.readyState ?? null,
+                decodedFrames: video !== null ? VideoContainer.readDecodedFrameCount(video) : null,
+                droppedFrames: video !== null ? VideoContainer.readDroppedFrameCount(video) : null,
+            }),
+        );
+        this.flushClientHealth(now);
+    }
+
+    /** 申告待ちがあり間隔を満たすなら POST する。世代が分からないうちは GET で取り直してから送る */
+    private flushClientHealth(now: number): void {
+        const id = this.playbackSessionId;
+        if (id === null || !this.healthReporter.hasPending()) return;
+        const generation = this.diagnosticState.generation;
+        if (generation === 0) {
+            void this.refreshPlaybackSnapshot();
+            return;
+        }
+        const detail = this.healthReporter.flush(now);
+        if (detail === null) return;
+        void this.playbackSessionApi.postClientHealth(id, { generation, detail }).catch(err => console.error(err));
+    }
+
+    /** 待機の開始・終了。映像が読めている (readyState >= HAVE_FUTURE_DATA) 間は待機ではない */
+    private markWaiting(waiting: boolean): void {
+        if (waiting === false) {
+            this.waitingSince = null;
+            return;
+        }
+        if (this.waitingSince !== null) return;
+        this.waitingSince = Date.now();
+        this.diagnosticNow = this.waitingSince;
+    }
+
+    /** timeupdate などから、待機の解除と固まりの解消を見る */
+    private observeDiagnosticProgress(): void {
+        const video = this.getHtmlVideo();
+        if (video === null) return;
+        if (video.readyState >= 3 && video.currentTime > 0) this.markWaiting(false);
+        this.checkClientFreezeRecovered(video, Date.now());
+    }
+
+    private getHtmlVideo(): HTMLVideoElement | null {
+        return this.getPlaybackDPlayer()?.video ?? null;
+    }
+
+    private startPlaybackDiagnosticTimer(): void {
+        this.stopPlaybackDiagnosticTimer();
+        this.diagnosticTimerId = window.setInterval(this.onPlaybackDiagnosticTick, VideoContainer.DIAGNOSTIC_TICK_MS);
+    }
+
+    private stopPlaybackDiagnosticTimer(): void {
+        if (typeof this.diagnosticTimerId !== 'undefined') {
+            window.clearInterval(this.diagnosticTimerId);
+            this.diagnosticTimerId = undefined;
+        }
+    }
+
+    /** 1 秒ごとの更新。待機の経過表示・詳細統計の更新・申告の送信待ちを進める */
+    public onPlaybackDiagnosticTick(): void {
+        const now = Date.now();
+        if (this.waitingSince !== null) this.diagnosticNow = now;
+        if (this.isStatsPanelOpen === true) {
+            const native = this.$refs.nativeVideo as { refreshStats?: () => Promise<void> } | undefined;
+            void native?.refreshStats?.();
+            this.statsRows = this.collectPlaybackStatRows();
+        }
+        if (this.playbackStatusView === null) this.dismissedStatusKey = null;
+        this.flushClientHealth(now);
+    }
+
+    /** 画面に出す状態表示 (無ければ null)。待機の経過と診断の状態から決まる */
+    public get playbackStatusView(): PlaybackStatusView | null {
+        return derivePlaybackStatusView(this.diagnosticState, { waitingSince: this.waitingSince, now: this.diagnosticNow });
+    }
+
+    /** 直近の診断 (新しい順、1 行ずつ) */
+    public get recentDiagnosticLines(): string[] {
+        return this.diagnosticState.events
+            .slice(-VideoContainer.RECENT_DIAGNOSTIC_LINES)
+            .reverse()
+            .map(event => formatPlaybackDiagnosticLine(event));
+    }
+
+    /** 画質の選び直し (DPlayer の画質メニュー) を出せるか。ネイティブ・プロファイル 1 つだけなら出さない */
+    public get canChangeQuality(): boolean {
+        return this.isWebPlayer() && (this.playbackProfiles.length > 1 || this.selectablePlaybackContainers.length > 1);
+    }
+
+    /** DPlayer で再生しているか (ネイティブプレイヤーでは映像コンポーネントの操作が効かない) */
+    public isWebPlayer(): boolean {
+        return this.nativeLiveSource === null && this.nativeRecordedSource === null;
+    }
+
+    /** 状態表示を閉じる。同じ状態は解消されるまで出し直さない */
+    public dismissPlaybackStatus(): void {
+        this.dismissedStatusKey = this.playbackStatusView?.key ?? null;
+    }
+
+    /** 再試行: 同じ画質で配信を作り直す (再生位置は引き継ぐ) */
+    public onDiagnosticRetry(): void {
+        const native = this.$refs.nativeVideo as { retryPlayback?: () => Promise<void> } | undefined;
+        if (native?.retryPlayback !== undefined) {
+            this.markWaiting(true);
+            void native.retryPlayback();
+            return;
+        }
+        const video = this.getVideo();
+        if (video === null || typeof video.reloadCurrentQuality !== 'function') return;
+        this.suppressPlaybackStallDetection(VideoContainer.PLAYBACK_STALL_STARTUP_GRACE_MS);
+        video.reloadCurrentQuality();
+    }
+
+    /** 配信方式の変更: DPlayer の設定ボタンを押して既存の画質メニューを開く */
+    public onDiagnosticChangeQuality(): void {
+        const icon = (this.$el as HTMLElement).querySelector('.dplayer-setting-icon') as HTMLElement | null;
+        icon?.click();
+    }
+
+    public toggleStatsPanel(): void {
+        this.isStatsPanelOpen = !this.isStatsPanelOpen;
+        if (this.isStatsPanelOpen === true) this.statsRows = this.collectPlaybackStatRows();
+    }
+
+    public closeStatsPanel(): void {
+        this.isStatsPanelOpen = false;
+    }
+
+    /** 診断情報をクリップボードへ。秘密情報は含めない (PlaybackDiagnosticCopyUtil) */
+    public async onCopyDiagnostics(): Promise<void> {
+        const text = buildPlaybackDiagnosticCopyText({
+            createdAt: Date.now(),
+            generation: this.diagnosticState.generation,
+            streamId: this.currentStreamId(),
+            statRows: this.collectPlaybackStatRows(),
+            events: this.diagnosticState.events,
+        });
+        try {
+            await navigator.clipboard.writeText(text);
+            this.snackbarState.open({ color: 'success', text: '診断情報をコピーしました', timeout: 3000 });
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: 'コピーできませんでした。ブラウザの権限を確認してください', timeout: 5000 });
+        }
+    }
+
+    /** 現在の世代に紐付く配信 ID (診断から拾う。無ければ null) */
+    private currentStreamId(): number | null {
+        const generation = this.diagnosticState.generation;
+        const latest = [...this.diagnosticState.events].reverse().find(event => event.generation === generation && event.streamId !== null);
+        return latest?.streamId ?? null;
+    }
+
+    /** 詳細統計の行。取れない値は「不明」になる (推測で埋めない) */
+    private collectPlaybackStatRows(): PlaybackStatRow[] {
+        const el = this.getHtmlVideo();
+        const nativeRef = this.$refs.nativeVideo as { getNativeStatsSnapshot?: () => { stats: NativePlayerStats | null; bufferedSec: number }; getJikkyoConnectionState?: () => PlaybackStatsInput['jikkyoState'] } | undefined;
+        const native = nativeRef?.getNativeStatsSnapshot?.() ?? null;
+        const selected = this.playbackProfiles.find(profile => profile.id === this.selectedPlaybackId) ?? null;
+        const mpegtsSpeed = (this.getPlaybackDPlayer() as any)?.plugins?.mpegts?.statisticsInfo?.speed;
+        const input: PlaybackStatsInput = {
+            deliveryLabel: this.describeDelivery(),
+            profileLabel: selected?.label ?? null,
+            videoCodec: selected?.videoCodec === 'h264' || selected?.videoCodec === 'hevc' ? selected.videoCodec : (this.playbackOptions?.source.codec ?? null),
+            width: el !== null && el.videoWidth > 0 ? el.videoWidth : (native?.stats?.videoFormat?.width ?? null),
+            height: el !== null && el.videoHeight > 0 ? el.videoHeight : (native?.stats?.videoFormat?.height ?? null),
+            targetBitrateKbps: selected?.videoBitrate ?? null,
+            measuredBitrateKbps: speedKbPerSecondToKbps(mpegtsSpeed),
+            bufferedAheadSec: el !== null ? VideoContainer.readBufferedAhead(el) : (native?.bufferedSec ?? null),
+            liveLatencySec: el !== null && this.isLivePlayback() ? VideoContainer.readLiveLatency(el) : null,
+            decodedFrames: el !== null ? VideoContainer.readDecodedFrameCount(el) : (native?.stats?.totalFrames ?? null),
+            droppedFrames: el !== null ? VideoContainer.readDroppedFrameCount(el) : (native?.stats?.droppedFrames ?? null),
+            stallCount: this.stallCount,
+            // 実況の接続状態とコメント統計は BaseVideo が持つため、ここからは取れない (不明と表示する)
+            jikkyoState: nativeRef?.getJikkyoConnectionState?.() ?? null,
+            commentStats: null,
+        };
+
+        return buildPlaybackStatRows(input);
+    }
+
+    /** 配信方式の表示名 (ネイティブ・録画・ライブの区別) */
+    private describeDelivery(): string | null {
+        if (this.nativeLiveSource !== null || this.nativeRecordedSource !== null) return 'ネイティブプレイヤー';
+        const param = this.videoParam;
+        switch (param.type) {
+            case 'LiveHLS':
+                return 'ライブ HLS';
+            case 'LiveMpegTs':
+                return param.directMpeg2 === true ? 'ライブ MPEG-2 (端末変換)' : 'ライブ M2TS-LL';
+            case 'RecordedHLS':
+                return '録画 HLS';
+            case 'RecordedStreaming':
+                return `録画 ${param.streamingType}`;
+            default:
+                return null;
+        }
+    }
+
+    private static readBufferedAhead(video: HTMLVideoElement): number | null {
+        try {
+            return getPlaybackBufferedAhead(video.buffered, video.currentTime);
+        } catch {
+            return null;
+        }
+    }
+
+    /** ライブの遅延 = 取得可能な末尾との差。取れなければ null */
+    private static readLiveLatency(video: HTMLVideoElement): number | null {
+        try {
+            const seekable = video.seekable;
+            if (seekable.length === 0) return null;
+            const latency = seekable.end(seekable.length - 1) - video.currentTime;
+            return Number.isFinite(latency) && latency >= 0 ? latency : null;
+        } catch {
+            return null;
+        }
+    }
+
+    private static readDroppedFrameCount(video: HTMLVideoElement): number | null {
+        try {
+            if (typeof video.getVideoPlaybackQuality !== 'function') return null;
+            const dropped = video.getVideoPlaybackQuality().droppedVideoFrames;
+            return Number.isFinite(dropped) ? dropped : null;
+        } catch {
+            return null;
+        }
+    }
+
+
     private getPlaybackErrorText(error: unknown): string {
         if (error instanceof Error && error.message.length > 0) return error.message;
         if (typeof error === 'string' && error.length > 0) return error;
@@ -753,6 +1205,10 @@ class VideoContainer extends Vue {
     }
 
     public beforeUnmount(): void {
+        this.unsubscribePlaybackDiagnostics();
+        this.stopPlaybackDiagnosticTimer();
+        releasePlaybackSessionId(this.playbackSessionId);
+        this.playbackSessionId = null;
         document.removeEventListener('epgstation-shortcut-help', this.shortcutHelpListener);
         this.$el.removeEventListener('click', this.onPlayerClickCapture, true);
         this.documentPipController?.dispose();
@@ -823,17 +1279,21 @@ class VideoContainer extends Vue {
     public onWaiting(): void {
         this.playbackFreezeHealthyState = null;
         this.isLoading = true;
+        this.markWaiting(true);
         this.observePlaybackStall('waiting');
     }
 
     // 読み込み完了
     public onLoadeddata(): void {
         this.isLoading = false;
+        if (!this.isWebPlayer()) this.markWaiting(false);
+        this.observeDiagnosticProgress();
     }
 
     // 再生可能
     public onCanplay(): void {
         this.isLoading = false;
+        this.observeDiagnosticProgress();
         // 固まり復旧で作り直した映像が再生可能になった (次の復旧判定を許す)
         if (this.playbackFreezeSwitchId !== null && this.getVideo()?.isQualitySwitchReady(this.playbackFreezeSwitchId) === true) {
             this.playbackFreezeRecoveringUntil = 0;
@@ -872,6 +1332,20 @@ class VideoContainer extends Vue {
 
     /** 過去ログ取得失敗を視聴画面へ中継する。再生エラーにはしない。 */
     public onJikkyoError(message: string): void {
+        // 実況の失敗は映像の状態表示には出さず、診断の履歴 (詳細統計・コピー) にだけ残す
+        this.recordClientDiagnostic(
+            {
+                errorCode: 'JIKKYO_CONNECTION_FAILED',
+                origin: 'jikkyo',
+                severity: 'warning',
+                certainty: 'likely',
+                message,
+                recoverable: true,
+                retryable: false,
+                resolved: false,
+            },
+            Date.now(),
+        );
         this.$emit('jikkyoError', message);
     }
 
@@ -882,6 +1356,7 @@ class VideoContainer extends Vue {
 
     public onTimeupdate(): void {
         this.observePlaybackStall('timeupdate');
+        this.observeDiagnosticProgress();
         this.emitRemainingTime();
         this.mediaSessionController?.updatePositionState();
         this.checkDataBroadcastingSeek();
@@ -1087,6 +1562,7 @@ class VideoContainer extends Vue {
 
         const now = Date.now();
         this.recordPlaybackThroughputSample(now);
+        this.checkClientFreezeRecovered(video, now);
         if (video.seeking === true) {
             this.suppressPlaybackStallDetection();
             return;
@@ -1148,6 +1624,7 @@ class VideoContainer extends Vue {
             return;
         }
         if (decision.kind === 'buffered-freeze' || decision.kind === 'video-frozen') {
+            this.markClientFrozen(decision.kind, now, video);
             this.recoverPlaybackFreeze(decision.kind, now);
         }
     }
@@ -1326,6 +1803,7 @@ class VideoContainer extends Vue {
      * 映像コンポーネントの play イベント。再生状態を OS 側と画面スリープ抑止へ伝える
      */
     public onPlayerPlay(): void {
+        if (this.isLoading === true) this.markWaiting(true);
         this.syncPlaybackState(true);
     }
 
@@ -1528,6 +2006,21 @@ export default toNative(VideoContainer);
         &.is-ipad
             .dplayer-subtitle
                 font-size: 26px
+
+    .playback-status-tools
+        position: absolute
+        top: 8px
+        left: 8px
+        z-index: 4
+
+    .playback-status-toggle
+        padding: 2px 8px
+        border-radius: 4px
+        background: rgba(0, 0, 0, 0.6)
+        color: #fff
+        font-size: 12px
+        border: 1px solid rgba(255, 255, 255, 0.4)
+        cursor: pointer
 
     :deep(.dplayer-data-broadcasting-icon)
         color: inherit

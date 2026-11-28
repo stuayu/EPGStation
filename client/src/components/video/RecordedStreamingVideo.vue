@@ -13,6 +13,8 @@ import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import DPlayerUtil from '@/util/DPlayerUtil';
 import StreamQualityUtil from '@/util/StreamQualityUtil';
 import Util from '@/util/Util';
+import { appendPlaybackSessionId } from '@/util/PlaybackSessionIdUtil';
+import { currentPlaybackSessionId } from '@/util/PlaybackSessionRegistry';
 import StreamSupportUtil from '@/util/StreamSupportUtil';
 import UaUtil from '@/util/UaUtil';
 import { DPlayerType } from 'dplayer';
@@ -494,7 +496,8 @@ class RecordedStreamingVideo extends BaseVideo {
             return `${window.location.origin}${Util.getSubDirectory()}/api/videos/${info.videoFileId}/original`;
         }
         const profile = typeof info.profile === 'string' ? `&profile=${encodeURIComponent(info.profile)}` : '';
-        return `${base}api/streams/recorded/${info.videoFileId}/${info.streamingType}?mode=${info.mode}&ss=${ss}${audio}${profile}`;
+        const url = `${base}api/streams/recorded/${info.videoFileId}/${info.streamingType}?mode=${info.mode}&ss=${ss}${audio}${profile}`;
+        return appendPlaybackSessionId(url, currentPlaybackSessionId());
     }
 
     private setupRecordedAudioTrackSwitch(): void {

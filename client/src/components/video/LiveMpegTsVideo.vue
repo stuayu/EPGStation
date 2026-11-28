@@ -16,6 +16,8 @@ import StreamQualityUtil from '@/util/StreamQualityUtil';
 import StreamSupportUtil from '@/util/StreamSupportUtil';
 import UaUtil from '@/util/UaUtil';
 import Util from '@/util/Util';
+import { appendPlaybackSessionId } from '@/util/PlaybackSessionIdUtil';
+import { currentPlaybackSessionId } from '@/util/PlaybackSessionRegistry';
 import { DPlayerType } from 'dplayer';
 import { Deinterlacer, supportsDeinterlace } from 'mpeg2toh264/yadif';
 import { Component, Prop, toNative } from 'vue-facing-decorator';
@@ -466,11 +468,15 @@ class LiveMpegTsVideo extends BaseVideo {
     private createStreamUrl(mode: number, audioTrack: apid.AudioTrackSpecifier): string {
         const track = this.isEmbeddedAudioSwitchMode(mode) === true || LiveMpegTsVideo.isSecondaryAudioTrack(audioTrack) === false ? 'all' : audioTrack;
 
-        return `${window.location.origin}${Util.getSubDirectory()}/api/streams/live/${this.channelId}/m2tsll?mode=${mode}&audioTrack=${encodeURIComponent(track)}`;
+        const url = `${window.location.origin}${Util.getSubDirectory()}/api/streams/live/${this.channelId}/m2tsll?mode=${mode}&audioTrack=${encodeURIComponent(track)}`;
+
+        return appendPlaybackSessionId(url, currentPlaybackSessionId());
     }
 
     private createOriginalStreamUrl(): string {
-        return `${window.location.origin}${Util.getSubDirectory()}/api/streams/live/${this.channelId}/original`;
+        const url = `${window.location.origin}${Util.getSubDirectory()}/api/streams/live/${this.channelId}/original`;
+
+        return appendPlaybackSessionId(url, currentPlaybackSessionId());
     }
 
     /**

@@ -47,6 +47,7 @@ import {
     getNativeStats,
     loadNativePlayer,
     NativePlayerClock,
+    NativePlayerStats,
     NativePlayerError,
     NativePlayerState,
     onNativeClock,
@@ -64,6 +65,7 @@ import {
     hasMpeg2HardwareDecoder,
     NativeSourceDecision,
 } from '@/platform/nativePlayerSourceUtils';
+import { currentPlaybackSessionId } from '@/util/PlaybackSessionRegistry';
 import NativeVideoControls from './native/NativeVideoControls.vue';
 import NativeRectTracker from './native/NativeRectTracker';
 import NativeHlsSession from './native/NativeHlsSession';
@@ -146,12 +148,15 @@ class NativeVideo extends Vue {
     private listenerHandles: PluginListenerHandle[] = [];
     private danmakuRenderer: NativeDanmakuRenderer | null = null;
     private commentClient: JikkyoCommentClient | null = null;
+    private liveJikkyoErrorShown = false;
     private compiledMuteSettings: CompiledCommentMuteSettings | null = null;
     private pendingComments: Array<{ comment: JikkyoComment; due: number }> = [];
     private commentTimer: number | null = null;
     private broadcastTimer: number | null = null;
     private broadcastTime: { time: number; receivedAt: number } | null = null;
     private bufferedSec = 0;
+    // 直近に取れた統計 (詳細統計パネルが読む。取れていなければ null)
+    private lastNativeStats: NativePlayerStats | null = null;
     private clockPosition = 0;
     private clockAt = 0;
     private clockRunning = false;
@@ -206,6 +211,7 @@ class NativeVideo extends Vue {
 
     public beforeUnmount(): void {
         this.destroyed = true;
+        window.dispatchEvent(new CustomEvent('jikkyo-connection-error', { detail: null }));
         this.stopStallWatch();
         this.stopComments();
         this.danmakuRenderer?.dispose();
@@ -399,6 +405,7 @@ class NativeVideo extends Vue {
                 channelId: this.channelId,
                 mode: this.mode,
                 noDecoderSeen: this.noDecoderSeen,
+                playbackSessionId: currentPlaybackSessionId(),
             });
             await this.loadDecision(decision, generation);
         } catch (err) {
@@ -483,6 +490,12 @@ class NativeVideo extends Vue {
         if (this.isStale(generation)) return;
         this.startComments();
         await this.startPlayback();
+    }
+
+    /** 現在の再生位置を保って同じ配信を再試行する。 */
+    public async retryPlayback(): Promise<void> {
+        if (!this.isLive) this.pendingPosition = this.getPlaybackClock();
+        await this.reloadSource();
     }
 
     /** 映像を解放し、iOS の HLS を止める。release を先に行う */
@@ -572,10 +585,12 @@ class NativeVideo extends Vue {
     }
 
     /** 統計の 1 行を更新する。取れない値は「取得不可」と出す */
-    private async refreshStats(): Promise<void> {
+    public async refreshStats(): Promise<void> {
+        if (this.liveJikkyoErrorShown && this.commentClient?.getState() === 'live') this.clearLiveJikkyoError();
         if (this.destroyed === true || this.ready === false) return;
         try {
             const stats = await getNativeStats();
+            this.lastNativeStats = stats;
             this.bufferedSec = Math.max(0, stats.bufferedSec ?? 0);
             this.statsText = formatNativeStatsLine({
                 decoderName: stats.decoderName,
@@ -584,8 +599,22 @@ class NativeVideo extends Vue {
             });
         } catch (err) {
             console.error(err);
+            this.lastNativeStats = null;
             this.statsText = formatNativeStatsLine({ decoderName: null, width: null, height: null });
         }
+    }
+
+    /**
+     * 詳細統計パネル用に、直近のネイティブ統計を返す。取れていなければ stats は null。
+     * @return { stats: NativePlayerStats | null; bufferedSec: number }
+     */
+    public getNativeStatsSnapshot(): { stats: NativePlayerStats | null; bufferedSec: number } {
+        return { stats: this.lastNativeStats, bufferedSec: this.bufferedSec };
+    }
+
+    /** ライブ実況の現在の接続状態を返す。 */
+    public getJikkyoConnectionState(): ReturnType<JikkyoCommentClient['getState']> | null {
+        return this.commentClient?.getState() ?? null;
     }
 
     /** clock イベントの間は単調時計で再生位置を補間する。 */
@@ -631,7 +660,7 @@ class NativeVideo extends Vue {
             void this.kakologClient.start();
             return;
         }
-        this.commentClient = markRaw(new JikkyoCommentClient({ serverUrl: settings.jikkyoServerUrl, jikkyoChannelId: this.jikkyoChannelId, onComment: this.onComment }));
+        this.commentClient = markRaw(new JikkyoCommentClient({ serverUrl: settings.jikkyoServerUrl, jikkyoChannelId: this.jikkyoChannelId, onComment: this.onComment, onError: this.onLiveJikkyoError }));
         this.commentClient.start();
         void this.updateBroadcastTime();
         this.broadcastTimer = window.setInterval(this.updateBroadcastTime, 15000);
@@ -644,6 +673,18 @@ class NativeVideo extends Vue {
     private onKakologError(message: string): void {
         this.$emit('jikkyoError', message);
         this.snackbarState.open({ color: 'error', text: message });
+    }
+
+    private onLiveJikkyoError(message: string): void {
+        this.liveJikkyoErrorShown = true;
+        window.dispatchEvent(new CustomEvent('jikkyo-connection-error', { detail: message }));
+        this.$emit('jikkyoError', message);
+    }
+
+    private clearLiveJikkyoError(): void {
+        if (!this.liveJikkyoErrorShown) return;
+        this.liveJikkyoErrorShown = false;
+        window.dispatchEvent(new CustomEvent('jikkyo-connection-error', { detail: null }));
     }
 
     private retryKakolog(): void { this.kakologClient?.retry(); }
@@ -672,6 +713,7 @@ class NativeVideo extends Vue {
     }
 
     private onComment(comment: JikkyoComment): void {
+        this.clearLiveJikkyoError();
         const settings = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue();
         const delay = getJikkyoLiveDelayMs(this.broadcastTime, this.bufferedSec * 1000, settings.jikkyoLiveOffsetSec);
         if (this.pendingComments.length >= 300) this.pendingComments.shift();
