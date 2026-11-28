@@ -1,13 +1,12 @@
 import Foundation
 import Network
 
-final class ConnectionHandler: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate {
+final class ConnectionHandler: NSObject {
   let gateway: Gateway
   let connection: NWConnection
   let id: UUID
   var buffer = Data()
   var task: URLSessionDataTask?
-  var session: URLSession?
   var finished = false
   var responseReplaced = false
   var responseStarted = false
@@ -181,7 +180,6 @@ final class ConnectionHandler: NSObject, URLSessionDataDelegate, URLSessionTaskD
     task?.cancel()
     try? uploadFile?.close()
     if let uploadURL { try? FileManager.default.removeItem(at: uploadURL) }
-    session?.invalidateAndCancel()
     upstreamConnection?.cancel()
     connection.cancel()
     gateway.sessions.removeValue(forKey: id)

@@ -9,6 +9,13 @@ final class StubServer {
   let queue = DispatchQueue(label: "gateway.tests.stub")
   let handler: (String, NWConnection) -> Void
   var port: UInt16 = 0
+  let lock = NSLock()
+  private var connections = 0
+  var connectionCount: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return connections
+  }
 
   init(handler: @escaping (String, NWConnection) -> Void) throws {
     self.handler = handler
@@ -19,7 +26,11 @@ final class StubServer {
     listener.stateUpdateHandler = { state in
       if case .ready = state { ready.signal() }
     }
-    listener.newConnectionHandler = { [handler, queue] connection in
+    listener.newConnectionHandler = { [weak self, handler, queue] connection in
+      guard let self else { return }
+      self.lock.lock()
+      self.connections += 1
+      self.lock.unlock()
       connection.start(queue: queue)
       Self.readHead(connection, buffer: Data(), handler: handler)
     }
@@ -106,6 +117,36 @@ final class GatewayTests: XCTestCase {
     wait(for: [done], timeout: 8)
     session.invalidateAndCancel()
     return try XCTUnwrap(result)
+  }
+
+  func testUpstreamConnectionIsReused() throws {
+    func respond(_ head: String, _ connection: NWConnection) {
+      connection.send(
+        content: Data(
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nOK".utf8),
+        completion: .contentProcessed { error in
+          if error == nil {
+            StubServer.readHead(connection, buffer: Data(), handler: respond)
+          }
+        })
+    }
+    try start(handler: respond)
+    XCTAssertEqual(try request("/api/one").1.statusCode, 200)
+    XCTAssertEqual(try request("/api/two").1.statusCode, 200)
+    XCTAssertEqual(stub.connectionCount, 1)
+  }
+
+  func testHandlerTableIsEmptyAfterOneHundredRequests() throws {
+    try start { _, connection in
+      StubServer.send(
+        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        to: connection)
+    }
+    for _ in 0..<100 {
+      XCTAssertEqual(try request("/api/test").1.statusCode, 200)
+    }
+    let count = gateway.queue.sync { gateway.proxySession?.handlerCount }
+    XCTAssertEqual(count, 0)
   }
 
   func testPathQueryAndRange() throws {

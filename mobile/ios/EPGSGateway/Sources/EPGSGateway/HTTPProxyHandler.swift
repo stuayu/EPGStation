@@ -2,6 +2,7 @@ import Foundation
 
 extension ConnectionHandler {
   func forward(_ head: HTTPRequestHead, body: Data) {
+    guard !finished else { return }
     guard let url = gateway.mapURL(gateway.upstream, head.target) else {
       reply(502, "Bad Gateway", "")
       return
@@ -28,12 +29,10 @@ extension ConnectionHandler {
     for (name, value) in auth {
       request.setValue(value, forHTTPHeaderField: name)
     }
-    session = URLSession(configuration: gateway.config, delegate: self, delegateQueue: nil)
-    if let uploadURL {
-      task = session?.uploadTask(with: request, fromFile: uploadURL)
-    } else {
-      task = session?.dataTask(with: request)
+    if gateway.proxySession == nil {
+      gateway.proxySession = ProxySession(configuration: gateway.config)
     }
+    task = gateway.proxySession?.makeTask(request: request, uploadURL: uploadURL, handler: self)
     task?.resume()
     watchDisconnect()
   }
@@ -137,5 +136,85 @@ extension ConnectionHandler {
         }
       }
     }
+  }
+}
+
+// URLSession は gateway ごとに共有し、taskIdentifier で要求先を振り分ける。
+final class ProxySession: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate {
+  private let lock = NSLock()
+  private var handlers: [Int: ConnectionHandler] = [:]
+  private var session: URLSession!
+
+  init(configuration: URLSessionConfiguration) {
+    super.init()
+    session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+  }
+
+  var handlerCount: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return handlers.count
+  }
+
+  func makeTask(request: URLRequest, uploadURL: URL?, handler: ConnectionHandler)
+    -> URLSessionDataTask
+  {
+    let task: URLSessionDataTask
+    if let uploadURL {
+      task = session.uploadTask(with: request, fromFile: uploadURL)
+    } else {
+      task = session.dataTask(with: request)
+    }
+    lock.lock()
+    handlers[task.taskIdentifier] = handler
+    lock.unlock()
+    return task
+  }
+
+  func invalidate() {
+    session.invalidateAndCancel()
+  }
+
+  private func handler(for task: URLSessionTask, remove: Bool = false) -> ConnectionHandler? {
+    lock.lock()
+    defer { lock.unlock() }
+    if remove {
+      return handlers.removeValue(forKey: task.taskIdentifier)
+    }
+    return handlers[task.taskIdentifier]
+  }
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+    completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    guard let handler = handler(for: task) else {
+      completionHandler(nil)
+      return
+    }
+    handler.urlSession(
+      session, task: task, willPerformHTTPRedirection: response, newRequest: request,
+      completionHandler: completionHandler)
+  }
+
+  func urlSession(
+    _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+  ) {
+    guard let handler = handler(for: dataTask) else {
+      completionHandler(.cancel)
+      return
+    }
+    handler.urlSession(
+      session, dataTask: dataTask, didReceive: response, completionHandler: completionHandler)
+  }
+
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    handler(for: dataTask)?.urlSession(session, dataTask: dataTask, didReceive: data)
+  }
+
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    handler(for: task, remove: true)?.urlSession(session, task: task, didCompleteWithError: error)
   }
 }

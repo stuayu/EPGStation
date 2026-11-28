@@ -10,6 +10,7 @@ public final class Gateway {
   var upstream: String
   var selection = DispatchGroup()
   var sessions: [UUID: ConnectionHandler] = [:]
+  var proxySession: ProxySession?
   public private(set) var port: UInt16 = 0
   public let secret: String
   lazy var config: URLSessionConfiguration = {
@@ -77,6 +78,8 @@ public final class Gateway {
         session.close()
       }
       self.sessions.removeAll()
+      self.proxySession?.invalidate()
+      self.proxySession = nil
     }
   }
   func mapURL(_ base: String, _ target: String) -> URL? {

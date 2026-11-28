@@ -34,7 +34,7 @@
 
 | 項目 | 実装 | 検証 |
 | --- | --- | --- |
-| Capacitor とローカルゲートウェイ (Swift Package `mobile/ios/EPGSGateway`) | 実装済み | macOS の `swift test` 15 件。chunked 応答の先頭 65,536 byte が上流完了前に到達、切断後の上流 EOF も確認 |
+| Capacitor とローカルゲートウェイ (Swift Package `mobile/ios/EPGSGateway`) | 実装済み | macOS の `swift test` 17 件。chunked 応答の先頭 65,536 byte が上流完了前に到達、切断後の上流 EOF も確認 |
 | Simulator ビルド・起動 → 実サーバ表示 | 実装済み | **iPhone 18 Pro Simulator (iOS 27.2) で実測**: ダッシュボード「録画済み 24/20885」、サムネイル・局ロゴ表示、JS コンソールのエラー 0 件 |
 | 接続先・認証情報の Keychain 保存 | 実装済み | Simulator で保存・再起動後の読み出しを確認 (ad-hoc 署名ビルド)。実機未検証 |
 | Socket.IO・再生・Service Worker | — | 未検証 |
@@ -48,7 +48,7 @@
 
 ### 既知の課題
 
-- **HTTP 中継が要求ごとに `URLSession` を作っている** (TLS 接続が再利用されず、毎要求ハンドシェイク)。共有セッションへ変更する
+- ~~HTTP 中継が要求ごとに `URLSession` を作っていた~~ → Gateway ごとの共有セッションへ変更 (解決済み)。実サーバ (Cloudflare 経由 HTTPS) へのサムネイル 10 連続要求で、2 本目以降の中央値 約 89ms → 約 40ms (macOS 上で EPGSGateway を直接起動して計測)。スタブでは上流 TCP 接続が 2 本 → 1 本
 - 要求本文は一時ファイルへ受け切ってから上流へ送る (Android は逐次転送)
 
 ## 共通・未着手
