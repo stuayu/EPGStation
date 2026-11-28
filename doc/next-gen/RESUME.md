@@ -1,26 +1,18 @@
-# 再開手順 (2026-11-28 14:45 JST 時点で Haiku・Codex とも利用上限で中断)
+# 再開手順 (最新: 2ea7409c 時点)
 
-上限のリセット: Haiku 18:20 / Codex 18:27 (JST)。基点コミット 32f80e7d (feature/next-gen-platform)。
-途中の変更はすべて未コミットで worktree に残っている。**消さない**。
+ブランチ feature/next-gen-platform (ローカルのみ、push していない)。統合済み: W1 全件、放送回分離、TS 品質監視器、ライブバッファプロファイル、録画品質アイコン、バックエンド抽象段階1、キャプチャ EXIF、実況描画スケジューラ、話数単位シリーズ表示、レビュー指摘修正 (R1/R2)、DLNA RPC クライアント (TS)。
 
-## Codex worktree (/Users/ayumu/prog/EPGStation-wt/<name>、タスク文は scratchpad/codex/<name>.md)
-途中まで書いて中断したもの。再開は同じ worktree で「前回のタスク文 + 途中の差分があるので続きから仕上げる」と指示して codex exec を流し直す。
-- capture-exif (EXIF 生成・読取。ほぼ完成、テスト実行前)
-- comment-sched (実況の共通描画スケジューラ。BaseVideo 置換途中)
-- dlna-sidecar (Python sidecar。骨格のみ)
-- live-buffer (バッファプロファイル。設定・適用途中)
-- quality-icon (録画品質アイコン。途中)
-- series-episodes (話数単位表示。API 途中)
-- review-fix1 (共有受信上限・実況無通信のレビュー指摘修正。途中)
-- review-fix2 (固まり検出のレビュー指摘修正。未着手)
-- ts-health (統合済み。worktree は削除してよい)
+## 実行中 (worktree: /Users/ayumu/prog/EPGStation-wt/<name>、タスク文: scratchpad/codex/<name>.md もしくは会話内)
+- session-server (再生セッション + エラー通知 + TS 監視の配線) — Haiku
+- dlna-sidecar (Python sidecar 本体。プロトコルの正は src/model/dlna/sidecar/DlnaSidecarProtocol.ts) — Haiku
+- quality-fix (録画詳細の品質アイコン・一覧の欠落秒) — Haiku
+- series-repair (旧コメントの修復ツール) — Haiku
+- capture-mgr (CaptureManager に EXIF を組み込み) — Haiku
+- nextup (NextUpPanel の話数単位化) — Haiku
+- media-session (Media Session / Wake Lock / Document PiP) — Haiku
+途中で止まったら、同じ worktree で「途中の差分を捨てず続きから」と指示して流し直す。Codex 優先 (利用者指示)。
 
-## Haiku worktree (/Users/ayumu/prog/EPGStation/.claude/worktrees/agent-<id>)
-Agent の worktree は統合前の基点で作られることがあるので、Codex 用に 32f80e7d から作り直し、途中の差分を移してから Codex で続ける。
-- agent-ac3056f4cdf9ef8da: W2-BACKEND-S1 (src/model/backend/ を作成途中)
-- agent-a83ca7e0b741e801d: W2-DLNA-CLIENT (src/model/dlna/ を作成途中、基点 4073d875)
-- agent-aa5551eec506ed0d7: W2-SESSION-SERVER (未着手)
-- agent-ad91319a76310fad6: W2-SERIES-REPAIR (未着手。series の API パスは各ハンドラの inline apiDoc で定義、という調査メモあり)
-
-## 統合後に着手するもの
-FIX-R3 (放送回分離のレビュー指摘 6 件、scratchpad/codex/review-series.report.md)。LiveStreamBaseModel の source error リスナを processManager.create より前に付ける (Haiku レビュー指摘、指示役が直す)。
+## 統合後に着手
+- FIX-R3: 放送回分離のレビュー指摘 (doc/next-gen/review-series-findings.md)。series-repair 統合後
+- 話数表示の暫定品質判定 (SeriesRecordingSelector 周辺の TODO) を RecordedQualityUtil へ置換。series-repair 統合後
+- 診断 GUI (再生セッション API 利用)、バックエンド段階2 (複数登録・死活監視・ライブのフェイルオーバー)、DLNA の Operator 組み込み・機器管理 GUI・DTCP 認証情報 GUI・転送ジョブ、実況の onError を画面へ接続
