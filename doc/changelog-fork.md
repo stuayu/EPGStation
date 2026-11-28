@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- DLNA sidecar (Python) の RPC 実装と受信境界 → 2026-11-28
 - 放送回コメントの旧データを放送回へ移す修復 (ドライラン・再開・ロールバック) を追加 → 2026-11-28
 - Media Session / 画面スリープ抑止 / Document PiP を Web 視聴画面へ追加 → 2026-11-28
 - 再生セッションとサーバ側診断を追加 → 2026-11-28
@@ -3418,3 +3419,17 @@ Web のライブ実況と録画過去ログの描画待ちを `client/src/util/C
 - **実装**: `src/model/series/` (Planner / Model / Journal とそのインターフェース)、`src/model/db/SeriesDB.ts`・`SeriesBroadcastDB.ts` (修復用の読み書き)、`src/model/ipc/` (IPC)、`src/model/api/series/SeriesCommentRepair*.ts`、`src/model/service/api/series/comment-repair*`、`client/src/views/SystemSetting.vue` (シリーズ管理タブのカード)。
 - **テスト**: `test/ut/series-comment-repair-planner.test.js` (判定の各分岐と件数)、`test/ut/series-comment-repair-model.test.js` (インメモリの DB で、ドライラン・適用・中断と再開・restart・保留・履歴の上限・ロールバックの競合)、`test/ut/series-comment-repair-journal.test.js`、`test/ut/series-comment-repair-api-model.test.js` (管理者判定・IPC の受け渡し・エラーの HTTP 対応)、`test/ita/series-comment-repair-sqlite.test.js` (実 sqlite で旧データ → ドライラン → 本実行 → 中断と再開 → ロールバックで元へ戻る)。
 - **未検証**: 実機の旧データ (本番の録画数・しょぼいカレンダーの実応答) での件数と所要時間は未測定。画面の表示はビルドの型チェックのみで、ブラウザでは確認していない。
+
+## DLNA sidecar (Python) の RPC 実装と受信境界 (2026-11-28)
+
+- **背景**: DLNA / DTCP-IP の録画移動に pydtcpip (MIT、Python >= 3.13、受信 Sink 専用) を使う。Node から子プロセスとして呼ぶため、JSON Lines RPC を Python 側で実装した。プロトコルの正は TypeScript 側の `src/model/dlna/sidecar/DlnaSidecarProtocol.ts`。Python 側の仕様記録は `dlna-sidecar/PROTOCOL.md`。
+- **何をしたか**: `dlna-sidecar/` に `epgstation_dlna_sidecar` を新設した。`ping` / `discover` / `describe` / `browse` / `getMetadata` / `probe` / `startMove` / `resumeMove` / `cancel` / `startReceive` / `stopReceive` を実装し、pydtcpip の `DLNAClient` / `MediaServer` / `DTCPClient` / `DubbingReceiver` / `FileSink` を呼ぶ。転送の進捗は `{"event":"transfer","transferId",...}` の通知で返し、完了時は保存先のパス・サイズ・SHA-256 を返す。録画は sidecar が保存先ファイルへ直接書き、RPC には載せない。
+- **FINALIZE 境界**: GET Move は録画機のコピー回数を 1 消費し、最後の Move では録画が消える。pydtcpip は FINALIZE 送信後の取り消しを禁じている。sidecar は `finalizeSent` を通知と `cancel` の判定の両方に使い、送信後の `cancel` は `{"accepted": false, "reason": "FINALIZE_SENT"}` を返す (エラーにはしない)。
+- **接続先と応答の制限**: 機器への接続は、解決した全アドレスが私的 IP / リンクローカルの HTTP(S) だけを許す (`URL_NOT_ALLOWED`)。リダイレクトは追従しない。機器記述・SOAP 応答は 4 MiB で打ち切る (pydtcpip には上限が無い)。保存先は絶対パスで親ディレクトリが存在するものだけ受理し、`..` を含むものは拒否する。
+- **受信 (`startReceive`) の境界**: RPC 経路はネットワークへ口を開かないが、ダビング受信だけは利用者が明示的に開始したときに HTTP 待受と SSDP 広告を行う。待受は指定された私的 IPv4 アドレスにだけ bind し (`0.0.0.0` と `null` は拒否)、送信元は `allowedSources` で制限する (空は拒否)。`stopReceive` と sidecar 終了で閉じる。
+- **停止の注意**: pydtcpip の `DubbingReceiver.stop()` は転送が終わるまで待つため、`stopReceive` は 5 秒で待ちきれないと aiohttp の runner を直接閉じる (`stop_receiver()`。private 属性に触れるため、pydtcpip の版を上げるときに確認する)。
+- **認証情報**: `PYDTCPIP_CERTIFICATE` / `PYDTCPIP_PRIVATE_KEY` の環境変数からだけ読む。例外・応答・ログへ値を出さず、ログ整形の段階でも値を伏せる (`logs.py`)。
+- **標準出力の保護**: 標準出力は RPC 専用。ログは標準エラーへ UTF-8 で出す (Windows の cp932 で日本語のログや番組名の応答が落ちないよう、バイト列へ直接書く)。
+- **未検証**: 実機の AKE・録画移動・ダビング受信・SSDP 検索は未検証 (テストは偽機器で行う)。Windows 上での sidecar 起動と、Docker のホストネットワーク下での SSDP も未確認。
+- **テスト**: `dlna-sidecar/tests/` (pytest)。RPC の往復、不正 JSON、未知メソッド、cancel と FINALIZE 後の拒否、認証情報がログ・標準出力に出ないこと、保存先と接続先の検証、受信の bind 先と停止、偽 DTCP での移動・再開を確かめる。
+- **実装場所**: `dlna-sidecar/epgstation_dlna_sidecar/server.py` (RPC と転送・受信)、`dto.py` (pydtcpip モデル → TypeScript の形)、`security.py` (接続先・保存先・応答サイズ)、`clients.py` (認証情報と検証つきクライアント)、`logs.py`、`protocol.py` / `params.py`。
