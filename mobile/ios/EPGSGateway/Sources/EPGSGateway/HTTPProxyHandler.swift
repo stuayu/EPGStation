@@ -109,6 +109,7 @@ extension ConnectionHandler {
   }
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
     gateway.queue.async {
+      guard !self.finished else { return }
       self.pending += data.count
       if self.pending > 524288 && !self.suspended {
         dataTask.suspend()
@@ -118,6 +119,9 @@ extension ConnectionHandler {
         content: data,
         completion: .contentProcessed { error in
           self.pending -= data.count
+          if error == nil && !self.finished {
+            self.gateway.countBytes(data.count, category: self.trafficCategory)
+          }
           if self.suspended && self.pending < 262144 {
             dataTask.resume()
             self.suspended = false

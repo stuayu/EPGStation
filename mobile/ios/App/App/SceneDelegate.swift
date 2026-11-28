@@ -109,6 +109,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
   }
 
+  func sceneDidEnterBackground(_ scene: UIScene) {
+    (window?.rootViewController as? GatewayViewController)?.backgroundAudio?.enterBackground()
+  }
+
+  func sceneWillEnterForeground(_ scene: UIScene) {
+    (window?.rootViewController as? GatewayViewController)?.backgroundAudio?.enterForeground()
+  }
+
   func scene(_ scene: UIScene, openURLContexts urlContexts: Set<UIOpenURLContext>) {
     SceneDelegateProxy.shared.scene(scene, openURLContexts: urlContexts)
   }

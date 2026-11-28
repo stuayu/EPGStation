@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		ABC000000000000000000010 /* EpgsBackgroundAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC000000000000000000011 /* EpgsBackgroundAudio.swift */; };
 		ABC000000000000000000001 /* GatewayApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC000000000000000000002 /* GatewayApp.swift */; };
 		ABC000000000000000000003 /* EPGSGateway in Frameworks */ = {isa = PBXBuildFile; productRef = ABC000000000000000000005 /* EPGSGateway */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
@@ -21,6 +22,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		ABC000000000000000000011 /* EpgsBackgroundAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpgsBackgroundAudio.swift; sourceTree = "<group>"; };
 		ABC000000000000000000002 /* GatewayApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GatewayApp.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
@@ -68,6 +70,7 @@
 		504EC3061FED79650016851F /* App */ = {
 			isa = PBXGroup;
 			children = (
+				ABC000000000000000000011 /* EpgsBackgroundAudio.swift */,
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				ABC000000000000000000002 /* GatewayApp.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
@@ -167,6 +170,7 @@
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				ABC000000000000000000001 /* GatewayApp.swift in Sources */,
+				ABC000000000000000000010 /* EpgsBackgroundAudio.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -93,6 +93,8 @@ import type { RouteLocationNormalized as Route, NavigationGuardNext } from 'vue-
 import { parseStreamingType, StreamingType } from '@/util/StreamingTypeUtil';
 import StreamQualityUtil from '@/util/StreamQualityUtil';
 import { isWatchModeInRange, parseWatchRouteInteger } from '@/util/WatchRouteParamUtil';
+import backgroundAudioSession from '@/platform/BackgroundAudioSession';
+import { buildAudioPath } from '@/platform/backgroundAudioUtils';
 import * as apid from '../../../api';
 
 interface WatchParam {
@@ -124,6 +126,13 @@ class WatchOnAir extends Vue {
     private settingStorageModel: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
 
     public watchParam: WatchParam | null = null;
+
+    /**
+     * 映像を作り直すためのカウンタ (videoKey に含める)。
+     * ネイティブアプリがバックグラウンド音声から前面へ戻ったときに増やす
+     */
+    public videoReloadCount: number = 0;
+    private stopResumeVideoListener: (() => void) | null = null;
 
     /**
      * 上部バー・右パネルに出す視聴中番組の情報
@@ -186,7 +195,7 @@ class WatchOnAir extends Vue {
      * 作り直さないと映像が切り替わらない
      */
     get videoKey(): string {
-        return this.watchParam === null ? 'none' : `${this.watchParam.type}-${this.watchParam.channel}-${this.watchParam.mode}`;
+        return this.watchParam === null ? 'none' : `${this.watchParam.type}-${this.watchParam.channel}-${this.watchParam.mode}-${this.videoReloadCount}`;
     }
 
     /**
@@ -350,10 +359,40 @@ class WatchOnAir extends Vue {
         this.socketIoModel.onUpdateState(this.onUpdateStatus);
         this.socketIoModel.onUpdateOnAirProgram(this.onUpdateOnAirProgram);
         this.socketIoModel.onUpdateProgram(this.onUpdateProgram);
+        this.stopResumeVideoListener = backgroundAudioSession.onResumeVideo(this.onResumeVideo);
+    }
+
+    /**
+     * ネイティブアプリがバックグラウンド音声から前面へ戻ったとき、映像のストリームを作り直す。
+     * 切替時にゲートウェイが映像接続を切っているため、VideoContainer ごと再生成して接続し直す
+     */
+    public onResumeVideo(): void {
+        if (this.videoParam === null) {
+            return;
+        }
+        this.videoReloadCount++;
+    }
+
+    /**
+     * 再生中の内容をバックグラウンド音声のためにネイティブへ登録する (Web では何もしない)
+     */
+    private registerBackgroundAudio(): void {
+        if (this.watchParam === null || this.videoParam === null) {
+            return;
+        }
+        backgroundAudioSession.setContext({
+            kind: 'live',
+            audioPath: buildAudioPath('live', this.watchParam.channel, 'main', 128),
+            title: this.displayInfo === null ? this.channelName : this.displayInfo.name,
+            subtitle: this.channelName,
+        });
     }
 
     public beforeUnmount(): void {
         void this.teardownDataBroadcasting();
+        backgroundAudioSession.clear();
+        this.stopResumeVideoListener?.();
+        this.stopResumeVideoListener = null;
 
         // socket.io イベント
         this.socketIoModel.offUpdateState(this.onUpdateStatus);
@@ -444,6 +483,7 @@ class WatchOnAir extends Vue {
         });
 
         this.displayInfo = this.infoState.getInfo();
+        this.registerBackgroundAudio();
 
         if (this.infoUpdateTimer !== null) {
             clearTimeout(this.infoUpdateTimer);

@@ -1,0 +1,272 @@
+import AVFoundation
+import Capacitor
+import EPGSGateway
+import MediaPlayer
+import UIKit
+
+@objc(EpgsBackgroundAudio)
+final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
+  let identifier = "EpgsBackgroundAudio"
+  let jsName = "EpgsBackgroundAudio"
+  let pluginMethods: [CAPPluginMethod] = [
+    CAPPluginMethod(name: "setPlaybackContext", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "updatePosition", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "clearPlaybackContext", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "setOptions", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "getStats", returnType: CAPPluginReturnPromise),
+  ]
+
+  private struct Context {
+    var kind: String
+    var audioPath: String
+    var position: Double
+    var title: String
+    var subtitle: String?
+  }
+  private let gateway: Gateway
+  private let origin: String
+  private var context: Context?
+  private var enabled = true
+  private var bitrate = 128
+  private var player: AVPlayer?
+  private var observation: NSKeyValueObservation?
+  private var timeout: DispatchWorkItem?
+  private var audioOnly = false
+  private var startPosition = 0.0
+  private var interruptedWhilePlaying = false
+  private var commandTokens: [(MPRemoteCommand, Any)] = []
+
+  init(gateway: Gateway, origin: String) {
+    self.gateway = gateway
+    self.origin = origin
+    super.init()
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(interruption(_:)),
+      name: AVAudioSession.interruptionNotification, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(routeChanged(_:)),
+      name: AVAudioSession.routeChangeNotification, object: nil)
+    let commands = MPRemoteCommandCenter.shared()
+    commandTokens.append(
+      (
+        commands.playCommand,
+        commands.playCommand.addTarget { [weak self] _ in
+          DispatchQueue.main.async {
+            guard let self = self else { return }
+            if let player = self.player {
+              player.play()
+            } else if self.audioOnly {
+              self.enterBackground()
+            }
+          }
+          return .success
+        }
+      ))
+    commandTokens.append(
+      (
+        commands.pauseCommand,
+        commands.pauseCommand.addTarget { [weak self] _ in
+          DispatchQueue.main.async { self?.player?.pause() }
+          return .success
+        }
+      ))
+    commandTokens.append(
+      (
+        commands.stopCommand,
+        commands.stopCommand.addTarget { [weak self] _ in
+          DispatchQueue.main.async { self?.stopTransport() }
+          return .success
+        }
+      ))
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+    for (command, token) in commandTokens { command.removeTarget(token) }
+  }
+
+  @objc func setPlaybackContext(_ call: CAPPluginCall) {
+    guard let kind = call.getString("kind"), ["live", "recorded"].contains(kind),
+      let path = call.getString("audioPath"), path.hasPrefix("/api/streams/"),
+      let title = call.getString("title")
+    else {
+      call.reject("Invalid playback context")
+      return
+    }
+    let value = Context(
+      kind: kind, audioPath: path, position: max(0, call.getDouble("positionSec") ?? 0),
+      title: title, subtitle: call.getString("subtitle"))
+    DispatchQueue.main.async {
+      self.context = value
+      call.resolve()
+    }
+  }
+
+  @objc func updatePosition(_ call: CAPPluginCall) {
+    guard let position = call.getDouble("positionSec"), position.isFinite else {
+      call.reject("Invalid position")
+      return
+    }
+    DispatchQueue.main.async {
+      self.context?.position = max(0, position)
+      call.resolve()
+    }
+  }
+
+  @objc func clearPlaybackContext(_ call: CAPPluginCall) {
+    DispatchQueue.main.async {
+      self.context = nil
+      self.stop()
+      call.resolve()
+    }
+  }
+
+  @objc func setOptions(_ call: CAPPluginCall) {
+    guard let enabled = call.getBool("enabled"), let bitrate = call.getInt("bitrate"),
+      [64, 96, 128, 192].contains(bitrate)
+    else {
+      call.reject("Invalid options")
+      return
+    }
+    DispatchQueue.main.async {
+      self.enabled = enabled
+      self.bitrate = bitrate
+      if !enabled { self.stop() }
+      call.resolve()
+    }
+  }
+
+  @objc func getStats(_ call: CAPPluginCall) {
+    gateway.getTrafficStats { stats in
+      DispatchQueue.main.async {
+        call.resolve([
+          "videoBytes": stats.videoBytes, "audioBytes": stats.audioBytes,
+          "otherBytes": stats.otherBytes, "audioOnly": self.audioOnly,
+        ])
+      }
+    }
+  }
+
+  func enterBackground() {
+    guard enabled, let context = context, player == nil,
+      var components = URLComponents(string: origin + context.audioPath),
+      components.scheme == "http", components.host == "127.0.0.1",
+      let cookie = HTTPCookie(properties: [
+        .domain: "127.0.0.1", .path: "/", .name: "epgs_gw", .value: gateway.secret,
+      ])
+    else { return }
+    var query = (components.queryItems ?? []).filter { $0.name != "ss" && $0.name != "bitrate" }
+    query.append(URLQueryItem(name: "bitrate", value: String(bitrate)))
+    if context.kind == "recorded" {
+      // サーバの ss は整数秒
+      query.append(URLQueryItem(name: "ss", value: String(Int(context.position.rounded(.down)))))
+    }
+    components.queryItems = query
+    guard let url = components.url else { return }
+    do {
+      try AVAudioSession.sharedInstance().setCategory(.playback)
+      try AVAudioSession.sharedInstance().setActive(true)
+    } catch { return }
+    startPosition = context.position
+    let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: [cookie]])
+    let player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+    self.player = player
+    observation = player.observe(\.timeControlStatus, options: [.new]) {
+      [weak self, weak player] _, _ in
+      DispatchQueue.main.async {
+        guard let self = self, let player = player, self.player === player,
+          player.timeControlStatus == .playing
+        else { return }
+        self.timeout?.cancel()
+        self.timeout = nil
+        if !self.audioOnly {
+          self.audioOnly = true
+          self.gateway.disconnectVideoStreams()
+          self.updateNowPlaying()
+          self.notifyListeners("audioOnlyStarted", data: [:])
+        }
+      }
+    }
+    let timeout = DispatchWorkItem { [weak self] in
+      guard let self = self else { return }
+      if self.audioOnly { self.stopTransport() } else { self.stop() }
+    }
+    self.timeout = timeout
+    DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: timeout)
+    player.play()
+  }
+
+  func enterForeground() {
+    let wasAudioOnly = audioOnly
+    let position = startPosition + max(0, player?.currentTime().seconds.finiteOrZero ?? 0)
+    let isRecorded = context?.kind == "recorded"
+    stop()
+    if wasAudioOnly {
+      notifyListeners(
+        "resumeVideo", data: isRecorded ? ["positionSec": position] : [:], retainUntilConsumed: true
+      )
+    }
+  }
+
+  private func stopTransport() {
+    if let player = player {
+      startPosition += max(0, player.currentTime().seconds.finiteOrZero)
+      context?.position = startPosition
+    }
+    timeout?.cancel()
+    timeout = nil
+    observation = nil
+    player?.pause()
+    player?.replaceCurrentItem(with: nil)
+    player = nil
+  }
+
+  func stop() {
+    stopTransport()
+    audioOnly = false
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+  }
+
+  private func updateNowPlaying() {
+    guard let context = context else { return }
+    var info: [String: Any] = [MPMediaItemPropertyTitle: context.title]
+    if let subtitle = context.subtitle { info[MPMediaItemPropertyArtist] = subtitle }
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+  }
+
+  @objc private func interruption(_ notification: Notification) {
+    guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+      let type = AVAudioSession.InterruptionType(rawValue: raw)
+    else { return }
+    let rawOptions = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+    DispatchQueue.main.async {
+      if type == .began {
+        self.interruptedWhilePlaying = self.player.map { $0.rate != 0 } ?? false
+        self.player?.pause()
+      } else if type == .ended {
+        if self.interruptedWhilePlaying
+          && AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume)
+        {
+          try? AVAudioSession.sharedInstance().setActive(true)
+          self.player?.play()
+        }
+        self.interruptedWhilePlaying = false
+      }
+    }
+  }
+
+  @objc private func routeChanged(_ notification: Notification) {
+    guard let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+      AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable
+    else { return }
+    DispatchQueue.main.async {
+      self.stopTransport()
+      self.interruptedWhilePlaying = false
+    }
+  }
+}
+
+extension Double {
+  fileprivate var finiteOrZero: Double { isFinite ? self : 0 }
+}

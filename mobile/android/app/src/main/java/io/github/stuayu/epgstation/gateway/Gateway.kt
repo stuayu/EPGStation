@@ -20,6 +20,12 @@ class Gateway(
         ByteArray(SECRET_BYTES)
             .also { SecureRandom().nextBytes(it) }
             .joinToString("") { "%02x".format(it) }
+    internal val tracker = StreamTracker()
+
+    fun disconnectVideoStreams() = tracker.disconnectVideo()
+
+    fun streamStats(): Triple<Long, Long, Long> = tracker.snapshot()
+
     internal val pool = Executors.newCachedThreadPool()
     private var server: ServerSocket? = null
     internal val jar = GatewayCookieJar()
@@ -28,7 +34,9 @@ class Gateway(
             .cookieJar(jar)
             .followRedirects(false)
             .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
+            // 上流がアイドル切断した keep-alive 接続を再利用したときの失敗を自動で再試行する
+            // (本文付き要求は RequestBody.isOneShot で再送対象外)
+            .retryOnConnectionFailure(true)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .build()
     @Volatile private var upstream = profile.externalUrl
@@ -162,8 +170,10 @@ class Gateway(
                 if (serveStaticAsset(out, req)) return
                 s.soTimeout = 0
                 proxy(input, out, req, awaitUpstream())
-            } catch (_: Exception) {
-                /* Disconnects and malformed requests are isolated per connection. */
+            } catch (e: Exception) {
+                // 切断・不正な要求は接続単位で閉じる。原因を追えるよう例外の種類だけ記録する
+                // (メッセージには URL やヘッダー値が含まれ得るので出さない)
+                System.err.println("EPGS gateway: connection closed by ${e.javaClass.simpleName}")
             }
         }
     }

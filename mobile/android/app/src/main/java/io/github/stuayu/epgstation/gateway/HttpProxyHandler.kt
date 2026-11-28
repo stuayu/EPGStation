@@ -37,6 +37,10 @@ internal fun Gateway.proxy(input: InputStream, out: OutputStream, req: Incoming,
     val body =
         if (req.method in listOf("POST", "PUT", "PATCH") || length > 0 || chunked)
             object : RequestBody() {
+                // 本文はクライアントのソケットから逐次読むので再送できない。OkHttp に
+                // 接続失敗時の自動再試行で本文を送り直させない (変更系 API の二重実行も防ぐ)
+                override fun isOneShot() = true
+
                 override fun contentType() =
                     req.headers
                         .firstOrNull { it.first.equals("Content-Type", true) }
@@ -125,8 +129,11 @@ internal fun Gateway.proxy(input: InputStream, out: OutputStream, req: Incoming,
             (if (sameOrigin) client
                 else client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build())
                 .newCall(b.build())
+        val kind = classifyStream(req.target)
+        tracker.register(kind, call)
         activeCall.set(call)
         if (disconnected.get()) call.cancel()
+        var responseStarted = false
         try {
             call.execute().use { response ->
                 val location = response.header("Location")
@@ -146,6 +153,7 @@ internal fun Gateway.proxy(input: InputStream, out: OutputStream, req: Incoming,
                     )
                     return
                 }
+                responseStarted = true
                 out.write(
                     "HTTP/1.1 ${response.code} ${response.message.ifEmpty { "OK" }}\r\n"
                         .toByteArray()
@@ -175,6 +183,7 @@ internal fun Gateway.proxy(input: InputStream, out: OutputStream, req: Incoming,
                         val n = stream.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
+                        tracker.count(kind, n)
                         out.flush()
                     }
                 }
@@ -183,7 +192,21 @@ internal fun Gateway.proxy(input: InputStream, out: OutputStream, req: Incoming,
             }
         } catch (e: IOException) {
             call.cancel()
+            // 応答を書き始める前に上流が失敗したら、黙って切断せず 502 を返す
+            // (無応答で閉じると ExoPlayer 等は "unexpected end of stream" としか分からない)
+            if (!responseStarted && !disconnected.get()) {
+                reply(
+                    out,
+                    502,
+                    "Bad Gateway",
+                    "{\"gatewayError\":\"upstreamFailed\"}",
+                    "application/json",
+                )
+                return
+            }
             throw e
+        } finally {
+            tracker.unregister(call)
         }
     }
 }

@@ -2,6 +2,7 @@ package io.github.stuayu.epgstation
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.os.Bundle
 import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
@@ -19,6 +20,21 @@ import io.github.stuayu.epgstation.gateway.ServerProfile
 
 class MainActivity : BridgeActivity() {
     private var gateway: Gateway? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        registerPlugin(BackgroundAudioPlugin::class.java)
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        BackgroundAudio.foreground(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        gateway?.let { BackgroundAudio.background(this, it) }
+    }
 
     override fun load() {
         try {
@@ -128,6 +144,7 @@ class MainActivity : BridgeActivity() {
     }
 
     override fun onDestroy() {
+        BackgroundAudio.release(this)
         gateway?.close()
         super.onDestroy()
     }

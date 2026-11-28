@@ -7,6 +7,7 @@ final class ConnectionHandler: NSObject {
   let id: UUID
   var buffer = Data()
   var task: URLSessionDataTask?
+  var trafficCategory = TrafficCategory.other
   var finished = false
   var responseReplaced = false
   var responseStarted = false
@@ -38,6 +39,7 @@ final class ConnectionHandler: NSObject {
       if let range = self.buffer.range(of: Data("\r\n\r\n".utf8)) {
         do {
           let head = try HTTPRequestHead.parse(self.buffer.subdata(in: 0..<range.lowerBound))
+          self.trafficCategory = TrafficCategory(target: head.target)
           self.buffer.removeSubrange(0..<range.upperBound)
           guard self.gateway.authorized(head) else {
             self.reply(403, "Forbidden", "")

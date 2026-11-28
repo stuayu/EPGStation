@@ -24,11 +24,29 @@
 | Socket.IO | 実装済み | **実測**: WebSocket へ upgrade 済み (40 秒間 polling 要求が増えない) |
 | ライブ HLS | 既存 Web プレイヤー | **実測**: NHK総合・佐賀でデータ受信 (buffered 74 秒)、視聴画面を離れるとサーバの配信も停止 (`/api/streams` が空)。**映像フレームは 0** (エミュレータのソフトウェア GPU では復号できない見込み。実機未検証) |
 | EPGStation ログイン (auth 有効サーバ)・CF Access 実環境 | — | 未検証 (テストサーバは認証無効) |
+| バックグラウンド音声 (Media3 `MediaSessionService` + foreground service、`EpgsBackgroundAudio` プラグイン、ゲートウェイの映像接続強制切断と分類別バイトカウンタ) | 実装済み | JVM テスト: 分類・切断で映像 call だけ cancel・カウンタ・音声 URL 組み立て (Android 計 27 件全成功)、`assembleDebug` 成功。**エミュレータ・実機での切替、ロック画面操作、映像切断後のサーバ側エンコード停止は未検証** |
 
 ### エミュレータで見つかり修正した不具合
 
 1. bridge を非同期コールバック内で作っていたため `IllegalStateException: LifecycleOwner ... attempting to register while current state is RESUMED` で起動直後にクラッシュ → `load()` 内で同期作成に変更
 2. secret Cookie を WebView 初期化前に `setCookie` すると、`getCookie()` では見えるのに実際の要求に付かず、初回要求が 403 → bridge 作成後に注入 (`SameSite=Strict` のままで動作)
+
+### バックグラウンド音声 (Android エミュレータで実測、2026-11-28)
+
+実サーバへの素通しプロキシ (音声専用 API だけテストトーンの ADTS を返す。サーバ側 `/aac` は fuku-epgs 未デプロイのため) を上流にして、ライブ `type=original` 視聴中に HOME → 復帰。
+
+| 項目 | 結果 |
+| --- | --- |
+| HOME から音声要求まで | 約 2.7 秒 (`/api/streams/live/<id>/aac?audioTrack=main&bitrate=128`) |
+| 映像ストリームの切断 | 音声要求の約 1 秒後 (音声が再生状態になってから)。以後の映像転送 **0 byte** |
+| 通信量 | 映像視聴中 25.8MB / 14 秒 (約 14.7Mbps) → 音声のみ 428KB / 26.75 秒 (128kbps) |
+| MediaSession | `PLAYING`、位置が進む |
+| フォアグラウンド復帰 | 音声停止と同時に映像を再接続 (0.5 秒後に配信開始、13 秒で 371 フレーム)、MediaSession 解放 |
+| ゲートウェイ secret の上流漏れ | なし |
+
+見つかって直した不具合: ゲートウェイの OkHttp が `retryOnConnectionFailure(false)` だったため、上流がアイドル切断した keep-alive 接続を再利用して失敗し、しかも応答前の失敗を**無応答で切断**していた (ExoPlayer は `unexpected end of stream`)。`retryOnConnectionFailure(true)` + 本文は `isOneShot()` (再送しない) + 応答前の上流失敗は 502 を返すように修正。
+
+未検証: ロック画面・通知の操作、電話着信、イヤホン切断、実機、iOS での切替 (ビルドと `swift test` のみ)、実サーバの `/aac` (デプロイ後)。
 
 ## iOS
 

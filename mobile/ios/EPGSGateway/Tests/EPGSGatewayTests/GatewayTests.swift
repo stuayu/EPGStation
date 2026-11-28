@@ -299,6 +299,50 @@ final class GatewayTests: XCTestCase {
     wait(for: [first, disconnected], timeout: 10, enforceOrder: true)
   }
 
+  func testTrafficCountersClassifyResponseBodies() throws {
+    try start { _, connection in
+      StubServer.send(
+        "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc", to: connection)
+    }
+    for path in [
+      "/api/streams/live/1/aac?bitrate=128", "/api/streams/live/1/m2ts",
+      "/streamfiles/1.ts", "/api/version",
+    ] {
+      XCTAssertEqual(try request(path).0.count, 3)
+    }
+    let done = expectation(description: "stats")
+    gateway.getTrafficStats { stats in
+      XCTAssertEqual(stats.audioBytes, 3)
+      XCTAssertEqual(stats.videoBytes, 6)
+      XCTAssertEqual(stats.otherBytes, 3)
+      done.fulfill()
+    }
+    wait(for: [done], timeout: 2)
+  }
+
+  func testDisconnectVideoStreamsCancelsUpstream() throws {
+    let received = expectation(description: "upstream connected")
+    let disconnected = expectation(description: "upstream cancelled")
+    try start { _, connection in
+      StubServer.send(
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n",
+        to: connection, close: false)
+      received.fulfill()
+      connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { _, _, complete, error in
+        if complete || error != nil { disconnected.fulfill() }
+      }
+    }
+    var request = URLRequest(
+      url: URL(string: "http://127.0.0.1:\(gateway.port)/api/streams/live/1/m2ts")!)
+    request.setValue(gateway.secret, forHTTPHeaderField: "X-EPGS-Gateway-Secret")
+    let task = URLSession.shared.dataTask(with: request)
+    task.resume()
+    wait(for: [received], timeout: 5)
+    gateway.disconnectVideoStreams()
+    wait(for: [disconnected], timeout: 5)
+    task.cancel()
+  }
+
   func testExternalRedirectNotFollowed() throws {
     try start { _, connection in
       StubServer.send(

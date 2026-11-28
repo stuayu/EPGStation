@@ -203,6 +203,12 @@ interface PlaybackEngine {
 - 切替後、旧映像ストリームの要求を閉じ (ゲートウェイがクライアント切断 → 上流キャンセル)、サーバの映像エンコードを止める。
   **映像転送が止まったことはゲートウェイのバイトカウンタで確認する** (統計画面にも出す)
 - 録画は再生位置、ライブは放送時刻を引き継ぐ
+- **切替はネイティブが主導する** (バックグラウンドでは WebView の JS が止まり得るため)。Android の実装状態遷移:
+  1. 視聴画面が `setPlaybackContext()` で視聴対象 (aac の audioPath・番組名・局名) を登録し、録画は `updatePosition()` を 5 秒間隔で送る。画面を離れると `clearPlaybackContext()`
+  2. `MainActivity.onStop` で、context があり設定 (`enabled`、既定 ON) が有効なら `BackgroundAudioService` (Media3 `MediaSessionService` + foreground service `mediaPlayback`) を起動し、ゲートウェイ経由の aac URL (bitrate は設定値、録画は `ss=<現在位置>`) を ExoPlayer で再生する。secret は `X-EPGS-Gateway-Secret` ヘッダー
+  3. ExoPlayer が再生状態になった時点でゲートウェイが映像ストリーム接続 (`/api/streams/` で `/aac` 以外、`/streamfiles/`) を強制切断し (`audioOnlyStarted` を JS へ通知)、サーバのエンコードを止める。10 秒以内に再生状態にならなければ中止して映像を維持する
+  4. `MainActivity.onStart` で音声を止め、`resumeVideo { positionSec }` を JS へ送る (録画は開始位置 + 音声の再生経過、ライブは位置なし)。Web UI は視聴画面の VideoContainer を再生成して映像へ戻す
+  5. ゲートウェイは中継バイトを映像 / 音声 / その他に分けて数え、`getStats()` で返す
 - 設定 (端末ローカル): バックグラウンド再生 / 自動音声化 / Wi-Fi・モバイル別 / 音質 / 復帰時映像 / PiP 優先
 
 ## 6. 複数サーバ・接続先

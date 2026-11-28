@@ -22,6 +22,7 @@
             v-on:jikkyoComment="onJikkyoComment"
             v-on:screenshotRequest="onScreenshotRequest"
             v-on:playbackContainerSwitch="onPlaybackContainerSwitch"
+            v-on:playbackPosition="onPlaybackPosition"
         ></VideoContainer>
         <v-alert v-if="streamingErrorMessage !== null" class="streaming-error" type="error" variant="tonal" role="alert">
             {{ streamingErrorMessage }}
@@ -92,6 +93,8 @@ import { isRecordedWatchModeValid, parseWatchRouteInteger } from '@/util/WatchRo
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 import { markRaw } from 'vue';
 import type { RouteLocationNormalized as Route, NavigationGuardNext } from 'vue-router';
+import backgroundAudioSession from '@/platform/BackgroundAudioSession';
+import { buildAudioPath } from '@/platform/backgroundAudioUtils';
 import * as apid from '../../../api';
 
 type RecordedTargetValidation = { valid: true; videoFileType: apid.VideoFileType | null } | { valid: false; kind: 'recorded' | 'videoFile' };
@@ -112,6 +115,13 @@ type RecordedTargetValidation = { valid: true; videoFileType: apid.VideoFileType
 class WatchRecordedStreaming extends Vue {
     public videoParam: VideoParam.RecordedStreamingParam | VideoParam.RecordedHLSParam | null = null;
     public streamingErrorMessage: string | null = null;
+
+    /**
+     * 映像を作り直すためのカウンタ (videoKey に含める)。
+     * ネイティブアプリがバックグラウンド音声から前面へ戻ったときに増やす
+     */
+    public videoReloadCount: number = 0;
+    private stopResumeVideoListener: (() => void) | null = null;
 
     /**
      * 上部バー・右パネルに出す録画番組の情報
@@ -151,7 +161,7 @@ class WatchRecordedStreaming extends Vue {
 
         const streamingType = this.videoParam.type === 'RecordedStreaming' ? this.videoParam.streamingType : 'hls';
 
-        return `${streamingType}-${this.videoParam.videoFileId}-${this.videoParam.mode}`;
+        return `${streamingType}-${this.videoParam.videoFileId}-${this.videoParam.mode}-${this.videoReloadCount}`;
     }
 
     /**
@@ -219,6 +229,7 @@ class WatchRecordedStreaming extends Vue {
         });
 
         this.displayInfo = this.infoState.getInfo();
+        this.registerBackgroundAudio();
     }
 
     /**
@@ -335,8 +346,55 @@ class WatchRecordedStreaming extends Vue {
         this.dataBroadcastingManager?.sendKey(keyCode);
     }
 
+    public created(): void {
+        this.stopResumeVideoListener = backgroundAudioSession.onResumeVideo(this.onResumeVideo);
+    }
+
     public beforeUnmount(): void {
         void this.teardownDataBroadcasting();
+        backgroundAudioSession.clear();
+        this.stopResumeVideoListener?.();
+        this.stopResumeVideoListener = null;
+    }
+
+    /**
+     * ネイティブアプリがバックグラウンド音声から前面へ戻ったとき、音声で聞いていた位置から映像を作り直す。
+     * 画質・配信方式切替 (onPlaybackContainerSwitch) と同じく playPosition 付きの videoParam を作り直し、
+     * VideoContainer を再生成して接続し直す
+     * @param event: { positionSec?: number }
+     */
+    public onResumeVideo(event: { positionSec?: number }): void {
+        if (this.videoParam === null) {
+            return;
+        }
+        if (typeof event?.positionSec === 'number' && Number.isFinite(event.positionSec) && event.positionSec >= 0) {
+            this.videoParam = { ...this.videoParam, playPosition: event.positionSec };
+        }
+        this.videoReloadCount++;
+    }
+
+    /**
+     * 再生位置をネイティブへ伝える (バックグラウンド音声が録画の続きから始まるようにする)
+     * @param event: { position: number; duration: number }
+     */
+    public onPlaybackPosition(event: { position: number; duration: number }): void {
+        backgroundAudioSession.updatePosition(event.position);
+    }
+
+    /**
+     * 再生中の録画をバックグラウンド音声のためにネイティブへ登録する (Web では何もしない)
+     */
+    private registerBackgroundAudio(): void {
+        if (this.videoParam === null || this.displayInfo === null) {
+            return;
+        }
+        backgroundAudioSession.setContext({
+            kind: 'recorded',
+            audioPath: buildAudioPath('recorded', this.videoParam.videoFileId, 'main', 128),
+            positionSec: this.videoParam.playPosition ?? 0,
+            title: this.displayInfo.name,
+            subtitle: this.displayInfo.channelName,
+        });
     }
 
     @Watch('$route', { immediate: true, deep: true })

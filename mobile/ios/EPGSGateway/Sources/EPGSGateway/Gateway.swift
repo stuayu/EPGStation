@@ -1,6 +1,27 @@
 import Foundation
 import Network
 
+public struct GatewayTrafficStats {
+  public fileprivate(set) var videoBytes: UInt64 = 0
+  public fileprivate(set) var audioBytes: UInt64 = 0
+  public fileprivate(set) var otherBytes: UInt64 = 0
+}
+
+enum TrafficCategory {
+  case video, audio, other
+
+  init(target: String) {
+    let path = String(target.prefix { $0 != "?" })
+    if path.hasPrefix("/api/streams/") && path.hasSuffix("/aac") {
+      self = .audio
+    } else if path.hasPrefix("/api/streams/") || path.hasPrefix("/streamfiles/") {
+      self = .video
+    } else {
+      self = .other
+    }
+  }
+}
+
 public final class Gateway {
   let profile: ServerProfile
   let assetsDirectory: URL
@@ -11,6 +32,7 @@ public final class Gateway {
   var selection = DispatchGroup()
   var sessions: [UUID: ConnectionHandler] = [:]
   var proxySession: ProxySession?
+  private var trafficStats = GatewayTrafficStats()
   public private(set) var port: UInt16 = 0
   public let secret: String
   lazy var config: URLSessionConfiguration = {
@@ -80,6 +102,23 @@ public final class Gateway {
       self.sessions.removeAll()
       self.proxySession?.invalidate()
       self.proxySession = nil
+    }
+  }
+  public func disconnectVideoStreams() {
+    queue.async {
+      for session in Array(self.sessions.values) where session.trafficCategory == .video {
+        session.close()
+      }
+    }
+  }
+  public func getTrafficStats(completion: @escaping (GatewayTrafficStats) -> Void) {
+    queue.async { completion(self.trafficStats) }
+  }
+  func countBytes(_ count: Int, category: TrafficCategory) {
+    switch category {
+    case .video: trafficStats.videoBytes += UInt64(count)
+    case .audio: trafficStats.audioBytes += UInt64(count)
+    case .other: trafficStats.otherBytes += UInt64(count)
     }
   }
   func mapURL(_ base: String, _ target: String) -> URL? {

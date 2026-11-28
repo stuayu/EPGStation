@@ -234,6 +234,7 @@ final class GatewayViewController: CAPBridgeViewController {
   private let gateway: Gateway
   private let origin: String
   private var navigationGate: NavigationGate?
+  private(set) var backgroundAudio: EpgsBackgroundAudio?
   var onSettings: (() -> Void)?
 
   init(gateway: Gateway, port: UInt16) {
@@ -259,6 +260,7 @@ final class GatewayViewController: CAPBridgeViewController {
     guard gesture.state == .began else {
       return
     }
+    backgroundAudio?.stop()
     onSettings?()
   }
 
@@ -273,6 +275,9 @@ final class GatewayViewController: CAPBridgeViewController {
   }
 
   override func capacitorDidLoad() {
+    let audio = EpgsBackgroundAudio(gateway: gateway, origin: origin)
+    backgroundAudio = audio
+    bridge?.registerPluginInstance(audio)
     guard let webView = webView as? CookieGatedWebView else {
       return
     }
