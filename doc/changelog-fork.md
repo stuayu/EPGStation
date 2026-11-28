@@ -18,6 +18,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - iOS モバイルのローカルゲートウェイを追加 → 2026-11-28
 - Android モバイルのローカルゲートウェイ PoC を追加 → 2026-11-28
 
+- PiP 中の視聴画面を映像だけの全面表示にする → 2026-11-28
 - ライブ・録画の音声専用 AAC 配信 API を追加 → 2026-11-28
 - 録画再接続・あいまい検索・ルール排他・作品辞書同期・話数解析・一覧ページング・MySQL 時刻検索の監査不具合を修正 → 2026-10-24
 - CM 自動スキップの再進入対応とシークバーへの CM 区間表示を追加 → 2026-10-24
@@ -90,6 +91,10 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
 ## 2026-11-28
+
+### PiP 中の視聴画面を映像だけの全面表示にする
+
+Android で視聴中にホームへ戻ると PiP に入るが、小窓 (約 228x128dp) に視聴画面全体が縮小表示され、番組情報パネルが見えて映像が見えなかった。PiP の出入りを Android は `MainActivity.onPictureInPictureModeChanged()` → `EpgsApp` の `pip` イベント、iOS は既存の `EpgsNativePlayer` の `pip` イベントで Web UI へ送り、PiP 中だけ html に `app-pip-active` を付ける。`WatchPictureInPicture.css` が映像領域を全面へ広げ、上部バー・左ナビ・右パネル・DPlayer / ネイティブのコントローラを隠す。ネイティブプレイヤーの映像は placeholder の矩形を ResizeObserver で追従して全面になる。PiP を出るとクラスを外して元へ戻る。Web では購読しない。実装は `client/src/platform/pictureInPicture.ts` (購読)、`pictureInPictureUtils.ts` (純粋関数、`test/ut/client-picture-in-picture.test.js`)、`client/src/components/watch/WatchLayout.vue`。未検証: 実機 Android での PiP 窓の見え方 (ビルドと単体テストのみ確認)。
 
 ### iOS モバイルのローカルゲートウェイを追加
 

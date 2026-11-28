@@ -179,6 +179,43 @@ class EpgsNativePlayerPlugin : Plugin() {
         runOnMain(call) { call.resolve(engine?.clock() ?: NativePlayerEngine.emptyClock()) }
     }
 
+    /**
+     * 現在の映像フレームを静止画の data URL で返す。再生は止めない。
+     *
+     * @param call `format?` (`jpeg` 既定 / `png`), `quality?` (0〜1、既定 0.9、JPEG のみ), `maxWidth?` (1
+     *   以上。元より大きい値は縮小しない)
+     */
+    @PluginMethod
+    fun captureFrame(call: PluginCall) {
+        val options =
+            FrameCaptureOptions.create(
+                format = call.getString("format"),
+                quality = call.getDouble("quality"),
+                maxWidth = call.getInt("maxWidth"),
+            )
+        // 型が違う値を既定値へ黙って戻すと、利用者の指定が効いていないまま撮れてしまう
+        val typeMismatch =
+            (call.hasNonNull("format") && call.getString("format") == null) ||
+                (call.hasNonNull("quality") && call.getDouble("quality") == null) ||
+                (call.hasNonNull("maxWidth") && call.getInt("maxWidth") == null)
+        if (options == null || typeMismatch) {
+            call.reject("Invalid capture options")
+            return
+        }
+        runOnMain(call) {
+            val e = engine
+            if (e == null) {
+                call.reject("Player is not loaded")
+            } else {
+                e.captureFrame(
+                    options,
+                    { result -> call.resolve(result) },
+                    { reason -> call.reject(reason) },
+                )
+            }
+        }
+    }
+
     /** 映像・音声・デコーダの統計を返す。取れない値は null。 */
     @PluginMethod
     fun getStats(call: PluginCall) {
@@ -208,6 +245,11 @@ class EpgsNativePlayerPlugin : Plugin() {
 
     private fun ensureSurface(): NativePlayerSurface {
         return surface ?: NativePlayerSurface(context).also { surface = it }
+    }
+
+    /** JSON に値が入っている (null ではない) かどうか。 */
+    private fun PluginCall.hasNonNull(key: String): Boolean {
+        return data.has(key) && !data.isNull(key)
     }
 
     /** ExoPlayer と SurfaceView は main スレッドでだけ扱う。例外は reject へ変換する。 */

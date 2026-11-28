@@ -124,6 +124,125 @@ enum EpgsNativePlayerSupport {
     return "PLAYBACK_FAILED"
   }
 
+  /// フレームキャプチャの画像形式 (`captureFrame` の `format`)
+  enum CaptureImageFormat: String {
+    case jpeg
+    case png
+
+    /// data URL の先頭部分 (MIME 型と base64 の宣言)
+    var dataURLPrefix: String {
+      switch self {
+      case .jpeg:
+        return "data:image/jpeg;base64,"
+      case .png:
+        return "data:image/png;base64,"
+      }
+    }
+  }
+
+  /// 検証済みの `captureFrame` 引数
+  struct CaptureRequest {
+    let format: CaptureImageFormat
+    /// JPEG の画質 (0 から 1)。PNG では使わない
+    let quality: Double
+    /// 縮小後の最大幅 (px)。nil のときは映像の解像度のまま
+    let maxWidth: Int?
+  }
+
+  /// `captureFrame` の引数エラー。`code` と `message` をそのまま reject へ渡す
+  struct CaptureArgumentError: Error {
+    let code: String
+    let message: String
+  }
+
+  /// 縮小後の寸法。`scaled` は実際に縮小したかどうか
+  struct ScaledSize: Equatable {
+    let width: Int
+    let height: Int
+    let scaled: Bool
+  }
+
+  /// 既定の JPEG 画質
+  static let defaultCaptureQuality = 0.9
+
+  /// 直前に取り出したフレームを再利用してよい時刻の差 (秒)。再生を止めた後に同じ位置を取り直すときに使う
+  static let frameReuseToleranceSec = 0.1
+
+  /// `captureFrame` の引数を検証する。未指定 (undefined / null) は既定値にし、
+  /// 指定されているのに型や範囲が合わないものは既定値へ落とさず拒否する。
+  ///
+  /// - Parameters:
+  ///   - format: `"jpeg"` / `"png"`。未指定は jpeg
+  ///   - quality: 0 から 1 の数値。未指定は `defaultCaptureQuality`
+  ///   - maxWidth: 1 以上の数値 (小数は切り捨て)。未指定は縮小しない
+  /// - Returns: 検証済みの引数、または拒否理由
+  static func captureRequest(format: Any?, quality: Any?, maxWidth: Any?)
+    -> Result<CaptureRequest, CaptureArgumentError>
+  {
+    let parsedFormat: CaptureImageFormat
+    if isAbsent(format) {
+      parsedFormat = .jpeg
+    } else if let text = format as? String, let value = CaptureImageFormat(rawValue: text) {
+      parsedFormat = value
+    } else {
+      return .failure(
+        CaptureArgumentError(code: "INVALID_FORMAT", message: "format must be jpeg or png"))
+    }
+
+    var parsedQuality = defaultCaptureQuality
+    if !isAbsent(quality) {
+      guard let value = number(quality), value.isFinite, value >= 0, value <= 1 else {
+        return .failure(
+          CaptureArgumentError(code: "INVALID_QUALITY", message: "quality must be between 0 and 1"))
+      }
+      parsedQuality = value
+    }
+
+    var parsedMaxWidth: Int?
+    if !isAbsent(maxWidth) {
+      guard let value = number(maxWidth), value.isFinite, value >= 1, value <= Double(Int32.max)
+      else {
+        return .failure(
+          CaptureArgumentError(code: "INVALID_MAX_WIDTH", message: "maxWidth must be 1 or more"))
+      }
+      parsedMaxWidth = Int(value.rounded(.down))
+    }
+
+    return .success(
+      CaptureRequest(format: parsedFormat, quality: parsedQuality, maxWidth: parsedMaxWidth))
+  }
+
+  /// 元の映像寸法から、`maxWidth` へ縮めたときの寸法を求める。
+  /// 元の幅以下 (または未指定) のときは縮小しない。縦横比は保ち、高さは 1 以上に丸める。
+  ///
+  /// - Parameters:
+  ///   - sourceWidth: 元の幅 (px)
+  ///   - sourceHeight: 元の高さ (px)
+  ///   - maxWidth: 縮小後の最大幅。nil は縮小しない
+  /// - Returns: 出力寸法と縮小したかどうか
+  static func scaledSize(sourceWidth: Int, sourceHeight: Int, maxWidth: Int?) -> ScaledSize {
+    guard sourceWidth > 0, sourceHeight > 0, let maxWidth = maxWidth, maxWidth > 0,
+      maxWidth < sourceWidth
+    else {
+      return ScaledSize(width: sourceWidth, height: sourceHeight, scaled: false)
+    }
+    let ratio = Double(maxWidth) / Double(sourceWidth)
+    let height = max(1, Int((Double(sourceHeight) * ratio).rounded()))
+    return ScaledSize(width: maxWidth, height: height, scaled: true)
+  }
+
+  /// JS から渡された値が「未指定」(undefined / null) か
+  private static func isAbsent(_ raw: Any?) -> Bool {
+    raw == nil || raw is NSNull
+  }
+
+  /// JS から渡された数値を Double にする。数値でなければ nil
+  private static func number(_ raw: Any?) -> Double? {
+    if let value = raw as? Double { return value }
+    if let value = raw as? Int { return Double(value) }
+    return nil
+  }
+
   /// 有限で 0 以上の値へ丸める (NaN・無限大・負の値は 0)
   private static func finiteNonNegative(_ value: Double) -> Double {
     guard value.isFinite, value > 0 else { return 0 }

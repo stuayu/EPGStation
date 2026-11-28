@@ -44,7 +44,8 @@ export interface NativePlayerError {
     message: string;
 }
 
-export type NativePlayerEventName = 'state' | 'clock' | 'error';
+/** `pip` は PiP の出入り (値は `{ active: boolean }`) */
+export type NativePlayerEventName = 'state' | 'clock' | 'error' | 'pip';
 
 /** ネイティブ映像プレイヤーのプラグイン API (ネイティブ側の実装と対応する) */
 export interface NativePlayerPlugin {
@@ -177,4 +178,13 @@ export function onNativeClock(listener: (clock: NativePlayerClock) => void): Pro
  */
 export function onNativeError(listener: (error: NativePlayerError) => void): Promise<PluginListenerHandle> {
     return EpgsNativePlayer.addListener('error', data => listener(data as NativePlayerError));
+}
+
+/**
+ * PiP の出入り (`pip` イベント) を購読する。iOS の AVPictureInPictureController が出す値を受ける。
+ * @param listener: (data: unknown) => void 受け取り関数 (値は `{ active }`)
+ * @return Promise<PluginListenerHandle> 購読解除用のハンドル
+ */
+export function onNativePlayerPictureInPicture(listener: (data: unknown) => void): Promise<PluginListenerHandle> {
+    return EpgsNativePlayer.addListener('pip', listener);
 }

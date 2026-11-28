@@ -3,6 +3,7 @@ package io.github.stuayu.epgstation
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -64,6 +65,20 @@ class MainActivity : BridgeActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         PipController.enterIfPreferred(this)
+    }
+
+    /**
+     * PiP の出入りを Web UI へ送る。映像だけを全面に出す表示は Web UI 側が決める。 EpgsApp プラグインが読み込まれていない間は送らない
+     * (視聴画面を開く前は受け手がいない)。
+     */
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        (bridge?.getPlugin("EpgsApp")?.instance as? EpgsAppPlugin)?.emitPictureInPicture(
+            isInPictureInPictureMode
+        )
     }
 
     override fun load() {

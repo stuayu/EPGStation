@@ -1,6 +1,7 @@
 package io.github.stuayu.epgstation
 
 import android.content.Intent
+import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
@@ -24,5 +25,14 @@ class EpgsAppPlugin : Plugin() {
             )
         }
         call.resolve()
+    }
+
+    /**
+     * PiP の出入りを Web UI へ送る。MainActivity の onPictureInPictureModeChanged から呼ぶ。
+     *
+     * @param active PiP 中か
+     */
+    fun emitPictureInPicture(active: Boolean) {
+        notifyListeners("pip", JSObject().put("active", active))
     }
 }

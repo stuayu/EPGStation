@@ -1,0 +1,65 @@
+/*
+ * ピクチャーインピクチャー (PiP) 中の視聴画面。
+ * PiP 窓は約 228x128dp しかないため、映像以外 (上部バー・左ナビ・右パネル・DPlayer / ネイティブのコントローラ) を隠し、
+ * 映像領域を画面全体へ広げる。`app-pip-active` は PiP 中だけ html 要素に付く (client/src/platform/pictureInPictureUtils.ts)。
+ * PiP を出ればクラスが外れ、このスタイルは効かなくなる。ネイティブプレイヤーの映像は placeholder の矩形へ追従する。
+ */
+
+html.app-pip-active .watch-layout {
+    background: #000 !important;
+}
+
+/* 映像以外の要素はすべて隠す */
+html.app-pip-active .watch-layout .side-bar,
+html.app-pip-active .watch-layout .panel,
+html.app-pip-active .watch-layout .main > .top {
+    display: none !important;
+}
+
+/* 映像領域を画面全体へ広げる (狭い端末の高さ固定・最大幅の指定を打ち消す) */
+html.app-pip-active .watch-layout .main {
+    flex: 1 1 auto !important;
+}
+
+html.app-pip-active .watch-layout .video-area {
+    position: fixed !important;
+    top: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    z-index: 10 !important;
+    display: block !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    background: #000 !important;
+}
+
+html.app-pip-active .watch-layout .video-frame {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+}
+
+/* 16:9 の疑似要素と、狭い端末での枠の高さ指定を外して全面にする */
+html.app-pip-active .watch-layout .video-container {
+    height: 100% !important;
+    width: 100% !important;
+    max-width: none !important;
+}
+
+html.app-pip-active .watch-layout .video-container::before {
+    display: none !important;
+}
+
+/* 映像の上に重なる操作 UI (DPlayer のコントローラ・ネイティブの操作バー・チャンネル切替) */
+html.app-pip-active .watch-layout .dplayer-controller,
+html.app-pip-active .watch-layout .dplayer-controller-mask,
+html.app-pip-active .watch-layout .dplayer-menu,
+html.app-pip-active .watch-layout .dplayer-setting-box,
+html.app-pip-active .watch-layout .dplayer-info-panel,
+html.app-pip-active .watch-layout .native-video-bar,
+html.app-pip-active .watch-layout .channel-switch {
+    display: none !important;
+}

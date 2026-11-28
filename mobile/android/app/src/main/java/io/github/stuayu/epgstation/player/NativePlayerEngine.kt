@@ -40,6 +40,7 @@ class NativePlayerEngine(
     private val appContext = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
     private val clockThrottle = ClockThrottle()
+    private val frameCapturer = FrameCapturer()
     private var player: ExoPlayer? = null
     private var lastState: String? = null
     private var hasError = false
@@ -213,6 +214,37 @@ class NativePlayerEngine(
             .put("durationSec", orNull(PlayerClockMath.durationSec(p.duration)))
     }
 
+    /**
+     * 現在の映像フレームを静止画として取り出す。 寸法は ExoPlayer の videoSize を使い、再生は止めない。 結果と失敗は main スレッドで返る。
+     *
+     * @param options 形式・品質・縮小幅 (検証済み)
+     * @param onSuccess `{ dataUrl, width, height, positionSec, scaled }` を受け取る
+     * @param onError 失敗理由を受け取る
+     */
+    fun captureFrame(
+        options: FrameCaptureOptions,
+        onSuccess: (JSObject) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        val p = player
+        if (p == null) {
+            onError("プレイヤーが読み込まれていません")
+            return
+        }
+        val size = p.videoSize
+        val (videoWidth, videoHeight) =
+            FrameCaptureMath.orientedSize(size.width, size.height, size.unappliedRotationDegrees)
+        frameCapturer.capture(
+            surfaceView,
+            options,
+            videoWidth,
+            videoHeight,
+            PlayerClockMath.toSeconds(p.currentPosition),
+            onSuccess,
+            onError,
+        )
+    }
+
     /** 映像・音声・デコーダの統計を返す。取れない値は null。 */
     fun stats(): JSObject {
         val p = player
@@ -235,6 +267,7 @@ class NativePlayerEngine(
     /** プレイヤーを解放し、リスナーと描画先の関連付けを外す。 */
     fun release() {
         releasePlayer()
+        frameCapturer.release()
     }
 
     private fun releasePlayer() {

@@ -43,6 +43,7 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     CAPPluginMethod(name: "getStats", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "release", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setPipEnabled", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "captureFrame", returnType: CAPPluginReturnPromise),
   ]
 
   /// PiP 中かどうか。`EpgsBackgroundAudio` が PiP 中の背景音声への切替を避けるために読む (main スレッドで扱う)
@@ -265,6 +266,37 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
         self.pip?.stopPictureInPicture()
       }
       call.resolve()
+    }
+  }
+
+  /// 現在位置の映像フレームを画像 (data URL) にして返す。再生は止めない。
+  /// 元の映像解像度のまま返し、`maxWidth` を指定したときだけ縮小する。
+  /// - Parameter call: `format?` ("jpeg" | "png", 既定 jpeg), `quality?` (0 から 1, 既定 0.9), `maxWidth?` (1 以上)
+  @objc func captureFrame(_ call: CAPPluginCall) {
+    let parsed = EpgsNativePlayerSupport.captureRequest(
+      format: call.options["format"], quality: call.options["quality"],
+      maxWidth: call.options["maxWidth"])
+    let request: EpgsNativePlayerSupport.CaptureRequest
+    switch parsed {
+    case .failure(let error):
+      call.reject(error.message, error.code)
+      return
+    case .success(let value):
+      request = value
+    }
+    DispatchQueue.main.async {
+      guard let session = self.session else {
+        call.reject("Player is not loaded", "NOT_LOADED")
+        return
+      }
+      session.captureFrame(request) { result in
+        switch result {
+        case .success(let frame):
+          call.resolve(frame.jsObject)
+        case .failure(let error):
+          call.reject(error.message, error.code)
+        }
+      }
     }
   }
 
