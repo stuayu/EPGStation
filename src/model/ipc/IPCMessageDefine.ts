@@ -216,13 +216,17 @@ export enum OperatorEncodeEventFunctions {
 }
 
 /**
- * series (バックフィル) の関数定義
+ * series (バックフィル・放送回コメントの修復) の関数定義
  */
 export enum SeriesFunctions {
     startBackfill = 'startBackfill',
     getBackfillStatus = 'getBackfillStatus',
     cancelBackfill = 'cancelBackfill',
     analyze = 'analyze',
+    startCommentRepair = 'startCommentRepair',
+    getCommentRepairStatus = 'getCommentRepairStatus',
+    cancelCommentRepair = 'cancelCommentRepair',
+    rollbackCommentRepair = 'rollbackCommentRepair',
 }
 
 /**

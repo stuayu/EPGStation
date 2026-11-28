@@ -512,6 +512,129 @@
                                 </v-card>
 
                                 <v-divider class="my-4"></v-divider>
+                                <div class="text-subtitle-1 mb-2">放送回コメントの修復 (旧データの移し替え)</div>
+                                <div class="text-caption mb-2">
+                                    旧版は話数へ最初に解決した局の放送回コメントを書いていたため、同じ話数の全録画に同じコメントが出ていました。
+                                    修復は録画ごとに放送局と放送時刻で放送予定を引き直し、放送回へ移し替えます。手動で編集した話数コメントは変更しません。
+                                    先にドライランで変更内容を確認してください。
+                                </div>
+                                <div v-if="commentRepairStatus?.running === true" class="mb-2">
+                                    <v-progress-linear :model-value="commentRepairProgressPercent" height="20" color="primary" striped>
+                                        <template #default>{{ commentRepairProgressPercent }}%</template>
+                                    </v-progress-linear>
+                                </div>
+                                <v-alert v-if="commentRepairResumable" type="info" density="compact" class="mb-2">
+                                    中断した修復があります。「中断した続きから再開」で残りの作品を処理できます。
+                                </v-alert>
+                                <div class="d-flex flex-wrap ga-2 mb-2">
+                                    <v-btn variant="outlined" :loading="commentRepairStarting" :disabled="commentRepairBusy" @click="startCommentRepair(true)">
+                                        ドライラン実行
+                                    </v-btn>
+                                    <v-btn
+                                        color="primary"
+                                        variant="outlined"
+                                        :loading="commentRepairStarting"
+                                        :disabled="commentRepairBusy"
+                                        @click="startCommentRepair(false)"
+                                    >
+                                        {{ commentRepairResumable ? '中断した続きから再開' : '本実行 (放送回へ移し替え)' }}
+                                    </v-btn>
+                                    <v-btn
+                                        v-if="commentRepairResumable"
+                                        variant="text"
+                                        :disabled="commentRepairBusy"
+                                        @click="startCommentRepair(false, true)"
+                                    >
+                                        先頭からやり直す
+                                    </v-btn>
+                                    <v-btn color="error" variant="outlined" :disabled="commentRepairStatus?.running !== true" @click="cancelCommentRepair">中断</v-btn>
+                                </div>
+
+                                <v-card v-if="commentRepairStatus?.dryRun" variant="outlined" class="mb-3">
+                                    <div class="text-subtitle-1 px-3 pt-3">
+                                        ドライラン結果
+                                        <span class="text-caption">
+                                            （{{ commentRepairStateText(commentRepairStatus.dryRun.state) }} / 作品 {{ commentRepairStatus.dryRun.seriesProcessed }} / {{ commentRepairStatus.dryRun.seriesTotal }}）
+                                        </span>
+                                    </div>
+                                    <div class="d-flex flex-wrap ga-1 px-3 py-2">
+                                        <v-chip v-for="row in commentRepairCountRows(commentRepairStatus.dryRun.counts)" :key="row.label" size="small" variant="tonal">
+                                            {{ row.label }}: {{ row.value }}
+                                        </v-chip>
+                                    </div>
+                                    <v-alert v-if="commentRepairStatus.dryRun.error" type="error" density="compact" class="mx-3 mb-2">
+                                        {{ commentRepairStatus.dryRun.error }}
+                                    </v-alert>
+                                    <template v-if="commentRepairStatus.dryRun.items.length > 0">
+                                        <div class="text-caption px-3 pb-1">
+                                            明細 {{ commentRepairStatus.dryRun.items.length }} 件
+                                            <span v-if="commentRepairStatus.dryRun.itemsTruncated === true">（上限のため一部のみ表示。件数は全件を数えています）</span>
+                                        </div>
+                                        <v-table density="compact">
+                                            <thead>
+                                                <tr>
+                                                    <th>種別</th>
+                                                    <th>判定</th>
+                                                    <th>内容</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <tr v-for="(item, i) in commentRepairStatus.dryRun.items" :key="i">
+                                                    <td class="text-no-wrap">{{ item.kind === 'episode' ? '話数' : '録画' }}</td>
+                                                    <td class="text-no-wrap">{{ commentRepairOutcomeText(item.kind, item.outcome) }}</td>
+                                                    <td>
+                                                        {{ item.detail }}
+                                                        <div v-if="item.programComment" class="text-caption text-medium-emphasis">放送回コメント: {{ item.programComment }}</div>
+                                                    </td>
+                                                </tr>
+                                            </tbody>
+                                        </v-table>
+                                    </template>
+                                </v-card>
+
+                                <v-card v-if="commentRepairLatestRun" variant="outlined" class="mb-3">
+                                    <div class="text-subtitle-1 px-3 pt-3">
+                                        最新の実行
+                                        <v-chip size="small" class="ml-1">{{ commentRepairStateText(commentRepairLatestRun.state) }}</v-chip>
+                                        <v-chip v-if="commentRepairLatestRun.rolledBackAt !== null" size="small" color="warning" class="ml-1">取り消し済み</v-chip>
+                                    </div>
+                                    <div class="text-caption px-3">
+                                        開始: {{ formatDate(commentRepairLatestRun.startedAt) }} / 作品 {{ commentRepairLatestRun.seriesProcessed }} / {{ commentRepairLatestRun.seriesTotal }}
+                                    </div>
+                                    <div class="d-flex flex-wrap ga-1 px-3 py-2">
+                                        <v-chip v-for="row in commentRepairCountRows(commentRepairLatestRun.counts)" :key="row.label" size="small" variant="tonal">
+                                            {{ row.label }}: {{ row.value }}
+                                        </v-chip>
+                                    </div>
+                                    <v-alert v-if="commentRepairLatestRun.error" type="error" density="compact" class="mx-3 mb-2">
+                                        {{ commentRepairLatestRun.error }}
+                                    </v-alert>
+                                    <div v-if="commentRepairLatestRun.rollback" class="text-caption px-3 pb-2">
+                                        取り消し結果: 戻した {{ commentRepairLatestRun.rollback.restored }} 件 / 既に元の状態 {{ commentRepairLatestRun.rollback.alreadyRestored }} 件 /
+                                        作成した放送回の削除 {{ commentRepairLatestRun.rollback.deletedBroadcasts }} 件 / 手動変更のため戻さなかった {{ commentRepairLatestRun.rollback.conflicts.length }} 件
+                                        <div v-for="(c, i) in commentRepairLatestRun.rollback.conflicts" :key="i">・{{ c }}</div>
+                                    </div>
+                                    <div class="px-3 pb-3">
+                                        <v-btn
+                                            color="warning"
+                                            variant="outlined"
+                                            size="small"
+                                            :disabled="commentRepairBusy || commentRepairLatestRun.rolledBackAt !== null"
+                                            @click="rollbackCommentRepair(commentRepairLatestRun)"
+                                        >
+                                            この修復を取り消す
+                                        </v-btn>
+                                    </div>
+                                </v-card>
+
+                                <div v-if="commentRepairStatus && commentRepairStatus.runs.length > 1" class="text-caption mb-3">
+                                    <div class="mb-1">過去の実行</div>
+                                    <div v-for="r in commentRepairStatus.runs.slice(1)" :key="r.runId">
+                                        {{ formatDate(r.startedAt) }} ・ {{ commentRepairStateText(r.state) }}{{ r.rolledBackAt !== null ? ' ・取り消し済み' : '' }}
+                                    </div>
+                                </div>
+
+                                <v-divider class="my-4"></v-divider>
                                 <div class="text-subtitle-1 mb-2">エイリアス辞書 (マッチングルール)</div>
                                 <div class="text-caption mb-2">
                                     「正規化タイトル → シリーズ」の対応表。手動修正のほか、LLM が抽出した番組名を検証できたものを自動学習する。 ここに載っている表記は以後 LLM
@@ -914,6 +1037,8 @@ import ISeriesApiModel, {
     EmptySeriesItem,
     SeriesAliasItem,
     SeriesBackfillResult,
+    SeriesCommentRepairRun,
+    SeriesCommentRepairStatus,
     SeriesListItem,
     ProgramSeriesMetrics,
 } from '@/model/api/series/ISeriesApiModel';
@@ -1201,6 +1326,10 @@ class SystemSetting extends Vue {
     backfillOnlyUnlinked = false;
     backfillLatest: string = '';
     private backfillPollTimer: ReturnType<typeof setInterval> | null = null;
+    // 放送回コメントの修復 (旧データの移し替え)
+    commentRepairStatus: SeriesCommentRepairStatus | null = null;
+    commentRepairStarting = false;
+    private commentRepairPollTimer: ReturnType<typeof setInterval> | null = null;
     private seriesSearchTimer: ReturnType<typeof setTimeout> | null = null;
     // --- 録画 0 件のシリーズの掃除 ---
     emptySeries: EmptySeriesItem[] = [];
@@ -1482,6 +1611,7 @@ class SystemSetting extends Vue {
 
             if (this.isEnabledSeriesLibrary === true) {
                 await this.refreshBackfillStatus();
+                await this.refreshCommentRepairStatus();
                 await this.loadAliases();
                 await this.loadEmptySeries();
                 await this.loadMetrics();
@@ -1600,6 +1730,7 @@ class SystemSetting extends Vue {
 
     beforeUnmount() {
         this.stopBackfillPolling();
+        this.stopCommentRepairPolling();
         // ジョブ自体はサーバー側で進み続けるので、ここでは進捗の取得だけをやめる
         this.stopAnalyzeJobPolling();
     }
@@ -1902,6 +2033,183 @@ class SystemSetting extends Vue {
         } catch (err) {
             console.error(err);
             this.snackbarState.open({ color: 'error', text: 'キャンセルに失敗しました' });
+        }
+    }
+
+    /**
+     * 放送回コメントの修復が実行中か (ドライランを含む)
+     */
+    get commentRepairBusy(): boolean {
+        return this.commentRepairStarting || this.commentRepairStatus?.running === true;
+    }
+
+    /**
+     * 続きから再開できる中断実行があるか
+     */
+    get commentRepairResumable(): boolean {
+        return this.commentRepairStatus?.resumableRunId != null;
+    }
+
+    /**
+     * 最新の実際の実行 (ドライランは含まない)
+     */
+    get commentRepairLatestRun(): SeriesCommentRepairRun | null {
+        return this.commentRepairStatus?.run ?? null;
+    }
+
+    /**
+     * 実行中の進捗 (ドライランが動いていればそちら、無ければ本実行)。作品単位の割合
+     */
+    get commentRepairProgressPercent(): number {
+        const dryRun = this.commentRepairStatus?.dryRun;
+        const source =
+            dryRun?.state === 'running'
+                ? { processed: dryRun.seriesProcessed, total: dryRun.seriesTotal }
+                : this.commentRepairLatestRun
+                  ? { processed: this.commentRepairLatestRun.seriesProcessed, total: this.commentRepairLatestRun.seriesTotal }
+                  : { processed: 0, total: 0 };
+        if (source.total === 0) return 0;
+
+        return Math.min(100, Math.round((source.processed / source.total) * 100));
+    }
+
+    /**
+     * 修復の状態を表示用の文言にする
+     * @param state: string
+     * @return string
+     */
+    commentRepairStateText(state: string): string {
+        const map: Record<string, string> = {
+            running: '実行中',
+            completed: '完了',
+            canceled: '中断',
+            failed: '失敗',
+        };
+
+        return map[state] ?? state;
+    }
+
+    /**
+     * 判定の明細を表示用の文言にする (録画 / 話数で別の語彙)
+     * @param kind: string
+     * @param outcome: string
+     * @return string
+     */
+    commentRepairOutcomeText(kind: string, outcome: string): string {
+        const recording: Record<string, string> = {
+            linked: '放送回へ紐付け',
+            noBroadcast: '放送予定なし',
+            pending: '保留',
+            manualSkipped: '手動スキップ',
+            mismatched: '作品が食い違い',
+        };
+        const episode: Record<string, string> = {
+            migrate: '話数コメントを移行',
+            keep: '話数共通のまま残す',
+            deferred: '保留',
+            manualSkipped: '手動スキップ',
+        };
+
+        return (kind === 'episode' ? episode : recording)[outcome] ?? outcome;
+    }
+
+    /**
+     * 件数を表示用の行にする (件数が 0 の行も含めて順番を固定する)
+     * @param counts: apid.SeriesCommentRepairCounts
+     * @return Array<{ label: string; value: number }>
+     */
+    commentRepairCountRows(counts: apid.SeriesCommentRepairCounts): Array<{ label: string; value: number }> {
+        return [
+            { label: '放送回の作成', value: counts.broadcastsCreated },
+            { label: '放送回の更新', value: counts.broadcastsUpdated },
+            { label: '録画の紐付け', value: counts.linked },
+            { label: '紐付け済み', value: counts.alreadyLinked },
+            { label: '話数コメント移行', value: counts.episodesMigrated },
+            { label: '残置', value: counts.episodesKept },
+            { label: '保留 (録画)', value: counts.pending },
+            { label: '保留 (話数)', value: counts.episodesDeferred },
+            { label: '手動スキップ', value: counts.manualSkipped + counts.episodesManualSkipped },
+            { label: '作品不一致', value: counts.mismatched },
+        ];
+    }
+
+    async refreshCommentRepairStatus(): Promise<void> {
+        try {
+            this.commentRepairStatus = await this.seriesApi.getCommentRepairStatus();
+            if (this.commentRepairStatus.running === true) {
+                this.startCommentRepairPolling();
+            } else {
+                this.stopCommentRepairPolling();
+            }
+        } catch (err) {
+            // 機能無効 (404) や管理者以外 (403) の場合は静かに無視する
+            console.error(err);
+            this.stopCommentRepairPolling();
+        }
+    }
+
+    startCommentRepairPolling(): void {
+        if (this.commentRepairPollTimer !== null) {
+            return;
+        }
+        this.commentRepairPollTimer = setInterval(() => {
+            void this.refreshCommentRepairStatus();
+        }, 2000);
+    }
+
+    stopCommentRepairPolling(): void {
+        if (this.commentRepairPollTimer !== null) {
+            clearInterval(this.commentRepairPollTimer);
+            this.commentRepairPollTimer = null;
+        }
+    }
+
+    async startCommentRepair(dryRun: boolean, restart: boolean = false): Promise<void> {
+        if (dryRun === false) {
+            const message =
+                this.commentRepairResumable && restart === false
+                    ? '中断した修復を続きから再開します。よろしいですか？'
+                    : '放送回コメントの修復を本実行します。先にドライランで確認しましたか？ 手動で編集した話数コメントは変更されません。';
+            if (window.confirm(message) === false) return;
+        }
+        this.commentRepairStarting = true;
+        try {
+            this.commentRepairStatus = await this.seriesApi.startCommentRepair({ dryRun, restart });
+            this.snackbarState.open({
+                color: 'success',
+                text: dryRun ? 'ドライランを開始しました' : '放送回コメントの修復を開始しました',
+            });
+            this.startCommentRepairPolling();
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: '放送回コメントの修復を開始できませんでした' });
+        } finally {
+            this.commentRepairStarting = false;
+        }
+    }
+
+    async cancelCommentRepair(): Promise<void> {
+        try {
+            await this.seriesApi.cancelCommentRepair();
+            this.snackbarState.open({ color: 'success', text: '修復を中断しました (続きは再開できます)' });
+            await this.refreshCommentRepairStatus();
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: '中断に失敗しました' });
+        }
+    }
+
+    async rollbackCommentRepair(run: SeriesCommentRepairRun): Promise<void> {
+        if (window.confirm('この修復の変更を取り消します。修復後に手で変更された項目は戻しません。よろしいですか？') === false) {
+            return;
+        }
+        try {
+            await this.seriesApi.rollbackCommentRepair(run.runId);
+            this.snackbarState.open({ color: 'success', text: '修復の変更を取り消しました' });
+            await this.refreshCommentRepairStatus();
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: '取り消しに失敗しました (最新の実行か、実行中でないかを確認してください)' });
         }
     }
 

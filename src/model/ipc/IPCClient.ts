@@ -693,6 +693,42 @@ export default class IPCClient implements IIPCClient {
                     },
                 });
             },
+            startCommentRepair: (option: apid.SeriesCommentRepairOption) => {
+                return this.send(
+                    {
+                        model: ModelName.series,
+                        func: SeriesFunctions.startCommentRepair,
+                        args: {
+                            option: option,
+                        },
+                    },
+                    0, // タイムアウトなし (バックグラウンドで開始するだけなので即座に返る)
+                );
+            },
+            getCommentRepairStatus: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.getCommentRepairStatus,
+                });
+            },
+            cancelCommentRepair: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.cancelCommentRepair,
+                });
+            },
+            rollbackCommentRepair: (runId: string) => {
+                return this.send(
+                    {
+                        model: ModelName.series,
+                        func: SeriesFunctions.rollbackCommentRepair,
+                        args: {
+                            runId: runId,
+                        },
+                    },
+                    0, // タイムアウトなし (変更件数が多いと数十秒かかるため)
+                );
+            },
         };
     }
 

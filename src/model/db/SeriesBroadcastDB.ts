@@ -2,7 +2,7 @@ import { In } from 'typeorm';
 import { inject, injectable } from 'inversify';
 import SeriesBroadcast from '../../db/entities/SeriesBroadcast';
 import IDBOperator from './IDBOperator';
-import ISeriesBroadcastDB, { SyobocalBroadcastDraft } from './ISeriesBroadcastDB';
+import ISeriesBroadcastDB, { SeriesBroadcastSnapshot, SyobocalBroadcastDraft } from './ISeriesBroadcastDB';
 
 /**
  * 放送回 (series_broadcast) のデータアクセス層
@@ -98,6 +98,21 @@ export default class SeriesBroadcastDB implements ISeriesBroadcastDB {
         );
 
         return (await find()) ?? current;
+    }
+
+    public async findByChannelAndStart(channelId: number, startAt: number): Promise<SeriesBroadcast | null> {
+        const c = await this.op.getConnection();
+        return await c.getRepository(SeriesBroadcast).findOne({ where: { channelId, startAt } });
+    }
+
+    public async updateById(id: number, value: SeriesBroadcastSnapshot): Promise<void> {
+        const c = await this.op.getConnection();
+        await c.getRepository(SeriesBroadcast).update({ id }, value);
+    }
+
+    public async deleteById(id: number): Promise<void> {
+        const c = await this.op.getConnection();
+        await c.getRepository(SeriesBroadcast).delete({ id });
     }
 
     public async findAll(): Promise<SeriesBroadcast[]> {

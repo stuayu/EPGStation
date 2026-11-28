@@ -84,6 +84,11 @@ export interface IPCSeriesManageModel {
     getBackfillStatus(): Promise<SeriesBackfillResult>;
     cancelBackfill(): Promise<void>;
     analyze(recordedId: apid.RecordedId): Promise<SeriesAnalyzeResult>;
+    // 放送回コメントの修復 (旧データの移し替え)
+    startCommentRepair(option: apid.SeriesCommentRepairOption): Promise<apid.SeriesCommentRepairStatus>;
+    getCommentRepairStatus(): Promise<apid.SeriesCommentRepairStatus>;
+    cancelCommentRepair(): Promise<void>;
+    rollbackCommentRepair(runId: string): Promise<apid.SeriesCommentRepairRun>;
 }
 
 export interface IPCAppSettingManageModel {

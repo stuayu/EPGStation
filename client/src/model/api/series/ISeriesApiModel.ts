@@ -13,6 +13,9 @@ export type MissingEpisodeProposal = apid.MissingEpisodeProposal;
 export type SeriesBackfillOption = apid.SeriesBackfillOption;
 export type SeriesBackfillResult = apid.SeriesBackfillResult;
 export type SeriesAnalyzeResult = apid.SeriesAnalyzeResult;
+export type SeriesCommentRepairOption = apid.SeriesCommentRepairOption;
+export type SeriesCommentRepairStatus = apid.SeriesCommentRepairStatus;
+export type SeriesCommentRepairRun = apid.SeriesCommentRepairRun;
 export type ReanalyzeSeriesOption = apid.ReanalyzeSeriesOption;
 export type ReanalyzeSeriesResult = apid.ReanalyzeSeriesResult;
 export type SeriesAnalyzeStep = apid.SeriesAnalyzeStep;
@@ -177,6 +180,19 @@ export default interface ISeriesApiModel {
     getBackfillStatus(): Promise<SeriesBackfillResult>;
     cancelBackfill(): Promise<void>;
     analyze(recordedId: apid.RecordedId): Promise<SeriesAnalyzeResult>;
+    /**
+     * 放送回コメントの修復 (旧データの移し替え) の状態 (進捗・最新の実行・履歴・最新のドライラン) を取得する
+     */
+    getCommentRepairStatus(): Promise<SeriesCommentRepairStatus>;
+    /**
+     * 放送回コメントの修復を開始する (dryRun: true でドライラン)。処理はバックグラウンドで進む
+     */
+    startCommentRepair(option: SeriesCommentRepairOption): Promise<SeriesCommentRepairStatus>;
+    cancelCommentRepair(): Promise<void>;
+    /**
+     * 指定した実行の変更を取り消す (最新の実行だけ可能)
+     */
+    rollbackCommentRepair(runId: string): Promise<SeriesCommentRepairRun>;
     reserveMissingEpisode(seriesId: number, seasonNumber: number, episodeNumber: number, programId: number): Promise<{ reserveId: number }>;
     /**
      * 番組⇄シリーズ事前マッピングの精度メトリクスを取得する (§4.10)

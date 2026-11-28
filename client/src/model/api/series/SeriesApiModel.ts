@@ -9,6 +9,9 @@ import ISeriesApiModel, {
     SeriesAliasItem,
     UpdateSeriesMapping,
     MissingEpisodeProposal,
+    SeriesCommentRepairOption,
+    SeriesCommentRepairRun,
+    SeriesCommentRepairStatus,
     SeriesBackfillOption,
     SeriesBackfillResult,
     SeriesAnalyzeResult,
@@ -171,6 +174,18 @@ export default class SeriesApiModel implements ISeriesApiModel {
     }
     public async analyze(recordedId: apid.RecordedId): Promise<SeriesAnalyzeResult> {
         return (await this.repository.post(`/series/analyze/${recordedId}`, {})).data;
+    }
+    public async getCommentRepairStatus(): Promise<SeriesCommentRepairStatus> {
+        return (await this.repository.get('/series/comment-repair')).data;
+    }
+    public async startCommentRepair(option: SeriesCommentRepairOption): Promise<SeriesCommentRepairStatus> {
+        return (await this.repository.post('/series/comment-repair', option)).data;
+    }
+    public async cancelCommentRepair(): Promise<void> {
+        await this.repository.post('/series/comment-repair/cancel', {});
+    }
+    public async rollbackCommentRepair(runId: string): Promise<SeriesCommentRepairRun> {
+        return (await this.repository.post(`/series/comment-repair/${encodeURIComponent(runId)}/rollback`, {})).data;
     }
     public async reserveMissingEpisode(seriesId: number, seasonNumber: number, episodeNumber: number, programId: number): Promise<{ reserveId: number }> {
         return (await this.repository.post(`/series/${seriesId}/missing-episodes/reserve`, { seasonNumber, episodeNumber, programId })).data;

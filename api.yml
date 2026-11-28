@@ -4894,6 +4894,288 @@ components:
                     allOf:
                         - $ref: '#/components/schemas/SeriesBackfillResult'
 
+        SeriesCommentRepairOption:
+            description: 放送回コメントの修復の開始オプション
+            type: object
+            properties:
+                dryRun:
+                    description: true の場合 DB を変更せず、判定結果だけを作る (ドライラン)
+                    type: boolean
+                seriesIds:
+                    description: 指定した場合、これらの作品だけを対象にする (未指定は全作品)
+                    type: array
+                    minItems: 1
+                    items:
+                        $ref: '#/components/schemas/SeriesId'
+                restart:
+                    description: true の場合、中断した実行の続きから再開せず先頭から新しく実行する
+                    type: boolean
+
+        SeriesCommentRepairState:
+            description: 放送回コメントの修復の実行状態
+            type: string
+            enum:
+                - running
+                - completed
+                - canceled
+                - failed
+
+        SeriesCommentRepairCounts:
+            description: 放送回コメントの修復の件数 (録画単位・話数単位・放送回単位)
+            type: object
+            required:
+                - recordings
+                - linked
+                - alreadyLinked
+                - broadcastsCreated
+                - broadcastsUpdated
+                - noBroadcast
+                - pending
+                - manualSkipped
+                - mismatched
+                - episodesMigrated
+                - episodesKept
+                - episodesDeferred
+                - episodesManualSkipped
+            properties:
+                recordings:
+                    description: 判定した録画の件数
+                    type: integer
+                linked:
+                    description: 放送回への紐付けが変わる録画の件数
+                    type: integer
+                alreadyLinked:
+                    description: 既に同じ放送回へ紐付いていた録画の件数
+                    type: integer
+                broadcastsCreated:
+                    description: 新しく作成する放送回の件数 (放送局 + 放送開始時刻で数える)
+                    type: integer
+                broadcastsUpdated:
+                    description: 既存の放送回を内容ごと更新する件数
+                    type: integer
+                noBroadcast:
+                    description: 自局の放送予定が無く、放送回を作らなかった録画の件数
+                    type: integer
+                pending:
+                    description: 照会に失敗して保留にした録画の件数
+                    type: integer
+                manualSkipped:
+                    description: 手動の話数コメントがあるため触らなかった録画の件数
+                    type: integer
+                mismatched:
+                    description: 作品・放送回が食い違うため触らなかった録画の件数
+                    type: integer
+                episodesMigrated:
+                    description: 話数コメントを放送回由来と確定して空にした話数の件数 (話数コメント移行)
+                    type: integer
+                episodesKept:
+                    description: 放送回コメントと一致せず、話数共通のまま残した話数の件数 (残置)
+                    type: integer
+                episodesDeferred:
+                    description: 照会失敗の録画があるため判定を先送りした話数の件数 (保留)
+                    type: integer
+                episodesManualSkipped:
+                    description: 手動の話数コメントのため触らなかった話数の件数 (手動スキップ)
+                    type: integer
+
+        SeriesCommentRepairRollbackResult:
+            description: 放送回コメントの修復のロールバック結果
+            type: object
+            required:
+                - restored
+                - alreadyRestored
+                - deletedBroadcasts
+                - conflicts
+            properties:
+                restored:
+                    description: 変更前の値へ戻した件数
+                    type: integer
+                alreadyRestored:
+                    description: 既に変更前の状態だった件数
+                    type: integer
+                deletedBroadcasts:
+                    description: 修復で作成した放送回を削除した件数
+                    type: integer
+                conflicts:
+                    description: 修復後に手で変更されているため戻さなかった項目の説明 (上限あり)
+                    type: array
+                    items:
+                        type: string
+
+        SeriesCommentRepairRun:
+            description: 放送回コメントの修復の 1 回分の実行情報
+            type: object
+            required:
+                - runId
+                - state
+                - resumable
+                - seriesIds
+                - startedAt
+                - finishedAt
+                - lastSeriesId
+                - seriesTotal
+                - seriesProcessed
+                - counts
+                - error
+                - rolledBackAt
+                - rollback
+            properties:
+                runId:
+                    type: string
+                state:
+                    $ref: '#/components/schemas/SeriesCommentRepairState'
+                resumable:
+                    description: 中断・失敗した実行のうち、続きから再開できるもの
+                    type: boolean
+                seriesIds:
+                    description: 対象の作品 (未指定は全作品)
+                    type: array
+                    nullable: true
+                    items:
+                        $ref: '#/components/schemas/SeriesId'
+                startedAt:
+                    $ref: '#/components/schemas/UnixtimeMS'
+                finishedAt:
+                    type: integer
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/UnixtimeMS'
+                lastSeriesId:
+                    description: 最後に完了した作品の ID (再開はこの次の作品から)
+                    allOf:
+                        - $ref: '#/components/schemas/SeriesId'
+                seriesTotal:
+                    type: integer
+                seriesProcessed:
+                    type: integer
+                counts:
+                    $ref: '#/components/schemas/SeriesCommentRepairCounts'
+                error:
+                    type: string
+                    nullable: true
+                rolledBackAt:
+                    type: integer
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/UnixtimeMS'
+                rollback:
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/SeriesCommentRepairRollbackResult'
+
+        SeriesCommentRepairPreviewItem:
+            description: ドライランの明細 1 件 (録画の判定 または 話数コメントの移行予定)
+            type: object
+            required:
+                - kind
+                - seriesId
+                - recordedId
+                - episodeId
+                - outcome
+                - detail
+                - programComment
+            properties:
+                kind:
+                    type: string
+                    enum:
+                        - recording
+                        - episode
+                seriesId:
+                    $ref: '#/components/schemas/SeriesId'
+                recordedId:
+                    type: integer
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/RecordedId'
+                episodeId:
+                    type: integer
+                    nullable: true
+                outcome:
+                    description: '録画: linked / noBroadcast / pending / manualSkipped / mismatched、話数: migrate / keep / deferred / manualSkipped'
+                    type: string
+                detail:
+                    type: string
+                programComment:
+                    description: 自局の放送予定のコメント (表示用、200 文字で切り詰め)
+                    type: string
+                    nullable: true
+
+        SeriesCommentRepairDryRun:
+            description: ドライランの結果 (メモリ上に保持し、再起動すると消える)
+            type: object
+            required:
+                - state
+                - seriesIds
+                - seriesTotal
+                - seriesProcessed
+                - startedAt
+                - finishedAt
+                - counts
+                - items
+                - itemsTruncated
+                - error
+            properties:
+                state:
+                    $ref: '#/components/schemas/SeriesCommentRepairState'
+                seriesIds:
+                    type: array
+                    nullable: true
+                    items:
+                        $ref: '#/components/schemas/SeriesId'
+                seriesTotal:
+                    type: integer
+                seriesProcessed:
+                    type: integer
+                startedAt:
+                    $ref: '#/components/schemas/UnixtimeMS'
+                finishedAt:
+                    type: integer
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/UnixtimeMS'
+                counts:
+                    $ref: '#/components/schemas/SeriesCommentRepairCounts'
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SeriesCommentRepairPreviewItem'
+                itemsTruncated:
+                    description: 明細が上限を超えて省略された場合 true (件数は全件を数えている)
+                    type: boolean
+                error:
+                    type: string
+                    nullable: true
+
+        SeriesCommentRepairStatus:
+            description: 放送回コメントの修復の状態 (進捗・最新の実行・履歴)
+            type: object
+            required:
+                - running
+                - run
+                - runs
+                - resumableRunId
+                - dryRun
+            properties:
+                running:
+                    description: 修復 (または ドライラン) が実行中か
+                    type: boolean
+                run:
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/SeriesCommentRepairRun'
+                runs:
+                    description: 実行履歴 (新しい順)
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SeriesCommentRepairRun'
+                resumableRunId:
+                    type: string
+                    nullable: true
+                dryRun:
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/SeriesCommentRepairDryRun'
+
         SeriesAnalyzeStep:
             description: シリーズ判定 1 ステップ分のトレース (どの照会に何を投げて何が返ったか)
             type: object

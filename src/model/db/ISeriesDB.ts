@@ -428,4 +428,66 @@ export default interface ISeriesDB {
     saveReservationHint(value: NewReservationHint): Promise<SeriesReservationHint>;
     findReservationHintByReserveId(reserveId: number): Promise<SeriesReservationHint | null>;
     deleteReservationHint(id: number): Promise<void>;
+
+    // --- 放送回コメントの修復 (旧データの移し替え。SeriesCommentRepairModel から使う) ---
+    /**
+     * 録画が 1 件以上紐付いている作品 ID を昇順で返す (一括修復の対象)
+     * @return Promise<number[]>
+     */
+    listSeriesIdsWithLinks(): Promise<number[]>;
+    /**
+     * 作品に紐付く録画の放送局・放送開始時刻・現在の放送回を返す (判定の材料)
+     * @param seriesId: number
+     * @return Promise<CommentRepairLinkRow[]> recordedId の昇順
+     */
+    listLinksForCommentRepair(seriesId: number): Promise<CommentRepairLinkRow[]>;
+    /**
+     * 作品の話数を全件返す
+     * @param seriesId: number
+     * @return Promise<SeriesEpisode[]>
+     */
+    listEpisodesBySeriesId(seriesId: number): Promise<SeriesEpisode[]>;
+    /**
+     * 録画が指す放送回を設定する (null で解除)。放送回の内容は変えない
+     * @param recordedId: number
+     * @param broadcastId: number | null
+     * @return Promise<void>
+     */
+    updateLinkBroadcastId(recordedId: number, broadcastId: number | null): Promise<void>;
+    /**
+     * 話数コメントを空にする。期待するコメントのままで、手動編集 (commentSource: 'manual') されていない場合だけ更新する
+     * (判定から適用までの間にユーザーが書き換えた値を消さないため)
+     * @param episodeId: number
+     * @param expectedComment: string 判定時の話数コメント
+     * @param updatedAt: number
+     * @return Promise<boolean> 更新したら true
+     */
+    clearEpisodeCommentIfUnchanged(episodeId: number, expectedComment: string, updatedAt: number): Promise<boolean>;
+    /**
+     * 話数コメントを元へ戻す。空のままで、手動編集されていない場合だけ戻す (ロールバック用)
+     * @param episodeId: number
+     * @param value: { comment, commentSource } 戻す値
+     * @param updatedAt: number
+     * @return Promise<boolean> 戻したら true
+     */
+    restoreEpisodeComment(
+        episodeId: number,
+        value: { comment: string; commentSource: string | null },
+        updatedAt: number,
+    ): Promise<boolean>;
+    /**
+     * 放送回を指している録画の件数 (放送回を削除してよいかの判定に使う)
+     * @param broadcastId: number
+     * @return Promise<number>
+     */
+    countLinksByBroadcastId(broadcastId: number): Promise<number>;
+}
+
+// 放送回の紐付け修復で録画 1 件に必要な項目
+export interface CommentRepairLinkRow {
+    recordedId: number;
+    episodeId: number | null;
+    channelId: number;
+    startAt: number;
+    broadcastId: number | null;
 }

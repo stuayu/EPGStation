@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- 放送回コメントの旧データを放送回へ移す修復 (ドライラン・再開・ロールバック) を追加 → 2026-11-28
 - Media Session / 画面スリープ抑止 / Document PiP を Web 視聴画面へ追加 → 2026-11-28
 - 再生セッションとサーバ側診断を追加 → 2026-11-28
 - 視聴画面の NextUp シリーズタブを話数単位にし、次話を話数で判定する → 2026-11-28
@@ -3397,3 +3398,23 @@ Web のライブ実況と録画過去ログの描画待ちを `client/src/util/C
 - メディアセッションのアートワーク (サムネイル・局ロゴ) は未接続。局名は `channelName` prop で渡す。
 
 **未検証**: 実ブラウザでの動作 (Chrome の Document PiP 窓での描画・字幕と弾幕の位置、Media Session のロック画面表示と再生キー、wakeLock の実取得)。単体テストは API のモックでの確認のみ。
+
+## 放送回コメントの旧データを放送回へ移す修復を追加 (2026-11-28)
+
+- **背景**: 668b76db 以前は、話数 (`series_episode.comment`) へ最初に解決された局の放送回コメントを書いていた。同じ話数の全録画に同じ文が出るため、キー局の「定刻放送」が地方局の録画にも出ていた。668b76db は新規の解決だけを放送回 (`series_broadcast`) へ保存するよう直したが、既存の話数コメントは残ったままだった。
+- **変更**: 設定 > シリーズ管理の「放送回コメントの修復」から、旧データを放送回へ移し替える。録画ごとに放送局と放送開始時刻でしょぼいカレンダーの放送予定を引き直し、自局の放送予定が引けた録画だけ放送回へ紐付ける。話数コメントが再取得した放送回コメントのどれかと一致したときだけ、その話数コメントを放送回由来と確定して空にする。一致しない話数コメントは「話数共通のまま残す」。
+- **判定の規則** (`src/model/series/SeriesCommentRepairPlanner.ts`、純粋関数):
+    - 手動 (`commentSource: 'manual'`) の話数は、その録画の紐付けも含めて一切変更しない
+    - 系列キー局の代用 (`viaKeyStation`) の放送は放送回にしない (話数の推定にだけ使う別の放送)。遅れ放送 (`lookupDelayed`) は修復では引かない
+    - 照会に失敗した録画は保留。同じ話数に保留があれば、判定できるまで話数コメントを消さない
+    - シリーズの TID が未確定の作品、TID が一致しない放送、別作品の放送回と同じ放送は触らない
+- **実行** (`src/model/series/SeriesCommentRepairModel.ts`、Operator): 作品ごとに「判定 → 適用」を直列で行う。照会は `ISyobocalProgramLookup` を 1 件ずつ呼ぶので、既存のキャッシュ (1 局 1 日分) とプロバイダーのレート制御をそのまま通る。ドライランは DB を変えず、件数と明細 (上限 1000 件) だけを作る。
+- **中断と再開**: 完了した作品の最後の ID を `app_setting` (`seriesCommentRepair`) へ作品ごとに保存する。中断・失敗・異常終了 (running のまま残った実行) は続きから再開できる。`restart: true` で破棄して先頭から始められる。修復とバックフィルは同時に走らせない。
+- **ロールバック**: 適用の前に変更履歴を追記する。履歴には変更前の話数コメント・変更前の放送回の内容・紐付けの前後の値を残す。ロールバックは最新の実行だけ可能で、履歴を逆順にたどって変更前へ戻す。修復後に手で変更された項目は戻さず、結果の `conflicts` に残す。修復で新規作成した放送回は、内容が変わらず、どの録画からも参照されていなければ削除する。
+- **履歴の保存先**: 実行の状態と件数は `app_setting`。変更履歴は `data/series-comment-repair/<runId>.jsonl` (1 行 1 件の追記) に置く。録画件数に比例して大きくなるため、全件読みの `app_setting` には入れない (`IAppSettingDB.getAll()` は照会ごとに呼ばれる)。環境変数 `EPGSTATION_COMMENT_REPAIR_JOURNAL_DIR` で保存先を変えられる。ロールバック後と履歴の上限 (20 件) から外れたときに削除する。
+- **DB の変更なし**: 既存の `series_episode` / `series_broadcast` / `recorded_series_link` だけを使う。マイグレーションは追加しない。
+- **API**: `POST /api/series/comment-repair` (開始・ドライラン)、`GET /api/series/comment-repair` (進捗・最新の実行・履歴・最新のドライラン)、`POST /api/series/comment-repair/cancel` (中断)、`POST /api/series/comment-repair/{runId}/rollback` (取り消し)。Operator との通信は IPC (`SeriesFunctions.startCommentRepair` など)。ロールバック IPC はタイムアウトなし。
+- **権限**: 認証が有効なら、4 API ともシステム管理者だけが呼べる。判定は `SeriesCommentRepairApiModel.assertAdmin()` が Cookie のセッションを検証して行う (`AuthGuard` の管理者接頭辞には載せていない)。
+- **実装**: `src/model/series/` (Planner / Model / Journal とそのインターフェース)、`src/model/db/SeriesDB.ts`・`SeriesBroadcastDB.ts` (修復用の読み書き)、`src/model/ipc/` (IPC)、`src/model/api/series/SeriesCommentRepair*.ts`、`src/model/service/api/series/comment-repair*`、`client/src/views/SystemSetting.vue` (シリーズ管理タブのカード)。
+- **テスト**: `test/ut/series-comment-repair-planner.test.js` (判定の各分岐と件数)、`test/ut/series-comment-repair-model.test.js` (インメモリの DB で、ドライラン・適用・中断と再開・restart・保留・履歴の上限・ロールバックの競合)、`test/ut/series-comment-repair-journal.test.js`、`test/ut/series-comment-repair-api-model.test.js` (管理者判定・IPC の受け渡し・エラーの HTTP 対応)、`test/ita/series-comment-repair-sqlite.test.js` (実 sqlite で旧データ → ドライラン → 本実行 → 中断と再開 → ロールバックで元へ戻る)。
+- **未検証**: 実機の旧データ (本番の録画数・しょぼいカレンダーの実応答) での件数と所要時間は未測定。画面の表示はビルドの型チェックのみで、ブラウザでは確認していない。

@@ -80,6 +80,8 @@ import ISeriesImageModel from './api/series/ISeriesImageModel';
 import SeriesImageModel from './api/series/SeriesImageModel';
 import ISeriesBackfillApiModel from './api/series/ISeriesBackfillApiModel';
 import SeriesBackfillApiModel from './api/series/SeriesBackfillApiModel';
+import ISeriesCommentRepairApiModel from './api/series/ISeriesCommentRepairApiModel';
+import SeriesCommentRepairApiModel from './api/series/SeriesCommentRepairApiModel';
 import IScheduleApiModel from './api/schedule/IScheduleApiModel';
 import ScheduleApiModel from './api/schedule/ScheduleApiModel';
 import IProgramSeriesApiModel from './api/schedule/IProgramSeriesApiModel';
@@ -267,6 +269,10 @@ import IImportJobManageModel from './operator/recorded/IImportJobManageModel';
 import ImportJobManageModel from './operator/recorded/ImportJobManageModel';
 import ISeriesBackfillManageModel from './operator/series/ISeriesBackfillManageModel';
 import SeriesBackfillManageModel from './operator/series/SeriesBackfillManageModel';
+import ISeriesCommentRepairModel from './series/ISeriesCommentRepairModel';
+import SeriesCommentRepairModel from './series/SeriesCommentRepairModel';
+import ISeriesCommentRepairJournal from './series/ISeriesCommentRepairJournal';
+import SeriesCommentRepairJournal from './series/SeriesCommentRepairJournal';
 import ISeriesStartupPipeline from './operator/series/ISeriesStartupPipeline';
 import SeriesStartupPipeline from './operator/series/SeriesStartupPipeline';
 import IImportWatchManageModel from './operator/recorded/IImportWatchManageModel';
@@ -563,6 +569,14 @@ export const set = (container: Container): void => {
         .bind<ISeriesBackfillManageModel>('ISeriesBackfillManageModel')
         .to(SeriesBackfillManageModel)
         .inSingletonScope();
+    container
+        .bind<ISeriesCommentRepairJournal>('ISeriesCommentRepairJournal')
+        .to(SeriesCommentRepairJournal)
+        .inSingletonScope();
+    container
+        .bind<ISeriesCommentRepairModel>('ISeriesCommentRepairModel')
+        .to(SeriesCommentRepairModel)
+        .inSingletonScope();
 
     container.bind<IUpdateManageModel>('IUpdateManageModel').to(UpdateManageModel).inSingletonScope();
 
@@ -673,6 +687,10 @@ export const set = (container: Container): void => {
     container.bind<IAnnictWorkApiModel>('IAnnictWorkApiModel').to(AnnictWorkApiModel).inSingletonScope();
     container.bind<ISeriesImageModel>('ISeriesImageModel').to(SeriesImageModel).inSingletonScope();
     container.bind<ISeriesBackfillApiModel>('ISeriesBackfillApiModel').to(SeriesBackfillApiModel).inSingletonScope();
+    container
+        .bind<ISeriesCommentRepairApiModel>('ISeriesCommentRepairApiModel')
+        .to(SeriesCommentRepairApiModel)
+        .inSingletonScope();
 
     container.bind<IRecordingApiModel>('IRecordingApiModel').to(RecordingApiModel).inSingletonScope();
 

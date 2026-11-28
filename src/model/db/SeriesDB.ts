@@ -17,6 +17,7 @@ import ILoggerModel from '../ILoggerModel';
 import { resolveBroadcastComment } from '../series/SeriesBroadcastComment';
 import IDBOperator from './IDBOperator';
 import ISeriesDB, {
+    CommentRepairLinkRow,
     EmptySeriesRow,
     SeriesListQuery,
     SeriesListRow,
@@ -1070,5 +1071,106 @@ export default class SeriesDB implements ISeriesDB {
     async deleteReservationHint(id: number): Promise<void> {
         const c = await this.op.getConnection();
         await c.getRepository(SeriesReservationHint).delete({ id });
+    }
+
+    public async listSeriesIdsWithLinks(): Promise<number[]> {
+        const c = await this.op.getConnection();
+        const rows = await c
+            .getRepository(RecordedSeriesLink)
+            .createQueryBuilder('l')
+            .select('l.seriesId', 'seriesId')
+            .groupBy('l.seriesId')
+            .orderBy('l.seriesId', 'ASC')
+            .getRawMany<{ seriesId: number | string }>();
+        return rows.map(row => Number(row.seriesId));
+    }
+
+    public async listLinksForCommentRepair(seriesId: number): Promise<CommentRepairLinkRow[]> {
+        const c = await this.op.getConnection();
+        const rows = await c
+            .getRepository(RecordedSeriesLink)
+            .createQueryBuilder('l')
+            .innerJoin(Recorded, 'r', 'r.id = l.recordedId')
+            .where('l.seriesId = :seriesId', { seriesId })
+            .select('l.recordedId', 'recordedId')
+            .addSelect('l.episodeId', 'episodeId')
+            .addSelect('l.channelId', 'channelId')
+            .addSelect('r.startAt', 'startAt')
+            .addSelect('l.broadcastId', 'broadcastId')
+            .orderBy('l.recordedId', 'ASC')
+            .getRawMany<{
+                recordedId: number | string;
+                episodeId: number | string | null;
+                channelId: number | string;
+                startAt: number | string;
+                broadcastId: number | string | null;
+            }>();
+        const toNullableNumber = (value: number | string | null | undefined): number | null =>
+            value === null || value === undefined ? null : Number(value);
+
+        return rows.map(row => ({
+            recordedId: Number(row.recordedId),
+            episodeId: toNullableNumber(row.episodeId),
+            channelId: Number(row.channelId),
+            startAt: Number(row.startAt),
+            broadcastId: toNullableNumber(row.broadcastId),
+        }));
+    }
+
+    public async listEpisodesBySeriesId(seriesId: number): Promise<SeriesEpisode[]> {
+        const c = await this.op.getConnection();
+        return await c.getRepository(SeriesEpisode).find({ where: { seriesId }, order: { id: 'ASC' } });
+    }
+
+    public async updateLinkBroadcastId(recordedId: number, broadcastId: number | null): Promise<void> {
+        const c = await this.op.getConnection();
+        await c
+            .createQueryBuilder()
+            .update(RecordedSeriesLink)
+            .set({ broadcastId })
+            .where('recordedId = :recordedId', { recordedId })
+            .execute();
+    }
+
+    public async clearEpisodeCommentIfUnchanged(
+        episodeId: number,
+        expectedComment: string,
+        updatedAt: number,
+    ): Promise<boolean> {
+        const c = await this.op.getConnection();
+        const result = await c
+            .createQueryBuilder()
+            .update(SeriesEpisode)
+            .set({ comment: null, commentSource: null, updatedAt })
+            .where('id = :id', { id: episodeId })
+            .andWhere('comment = :expectedComment', { expectedComment })
+            .andWhere('(commentSource IS NULL OR commentSource <> :manual)', { manual: 'manual' })
+            .execute();
+
+        return (result.affected ?? 0) > 0;
+    }
+
+    public async restoreEpisodeComment(
+        episodeId: number,
+        value: { comment: string; commentSource: string | null },
+        updatedAt: number,
+    ): Promise<boolean> {
+        const c = await this.op.getConnection();
+        // 空のままの話数だけを戻す (その後ユーザーが書き込んでいれば触らない)
+        const result = await c
+            .createQueryBuilder()
+            .update(SeriesEpisode)
+            .set({ comment: value.comment, commentSource: value.commentSource, updatedAt })
+            .where('id = :id', { id: episodeId })
+            .andWhere('comment IS NULL')
+            .andWhere('commentSource IS NULL')
+            .execute();
+
+        return (result.affected ?? 0) > 0;
+    }
+
+    public async countLinksByBroadcastId(broadcastId: number): Promise<number> {
+        const c = await this.op.getConnection();
+        return await c.getRepository(RecordedSeriesLink).count({ where: { broadcastId } });
     }
 }

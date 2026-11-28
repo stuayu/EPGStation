@@ -2480,6 +2480,139 @@ export interface ReanalyzeSeriesResult {
 }
 
 /**
+ * 放送回コメントの修復 (旧データの移し替え) の実行状態
+ */
+export type SeriesCommentRepairState = 'running' | 'completed' | 'canceled' | 'failed';
+
+/**
+ * 放送回コメントの修復の開始オプション
+ */
+export interface SeriesCommentRepairOption {
+    // true の場合 DB を変更せず、判定結果だけを作る (ドライラン)
+    dryRun?: boolean;
+    // 指定した場合、これらの作品だけを対象にする (未指定は全作品)
+    seriesIds?: SeriesId[];
+    // true の場合、中断した実行の続きから再開せず、先頭から新しく実行する
+    restart?: boolean;
+}
+
+/**
+ * 放送回コメントの修復の件数 (録画単位・話数単位・放送回単位)
+ */
+export interface SeriesCommentRepairCounts {
+    // 判定した録画の件数
+    recordings: number;
+    // 放送回への紐付けが変わる録画の件数 (紐付け)
+    linked: number;
+    // 既に同じ放送回へ紐付いていた録画の件数
+    alreadyLinked: number;
+    // 新しく作成する放送回の件数 (放送局 + 放送開始時刻で数える)
+    broadcastsCreated: number;
+    // 既存の放送回を内容ごと更新する件数
+    broadcastsUpdated: number;
+    // 自局の放送予定が無く、放送回を作らなかった録画の件数
+    noBroadcast: number;
+    // 照会に失敗して保留にした録画の件数
+    pending: number;
+    // 手動の話数コメントがあるため触らなかった録画の件数
+    manualSkipped: number;
+    // 作品・放送回が食い違うため触らなかった録画の件数
+    mismatched: number;
+    // 話数コメントを放送回由来と確定して空にした話数の件数 (話数コメント移行)
+    episodesMigrated: number;
+    // 放送回コメントと一致せず、話数共通のまま残した話数の件数 (残置)
+    episodesKept: number;
+    // 照会失敗の録画があるため判定を先送りした話数の件数 (保留)
+    episodesDeferred: number;
+    // 手動の話数コメントのため触らなかった話数の件数 (手動スキップ)
+    episodesManualSkipped: number;
+}
+
+/**
+ * ロールバックの結果
+ */
+export interface SeriesCommentRepairRollbackResult {
+    // 変更前の値へ戻した件数
+    restored: number;
+    // 既に変更前の状態だった件数
+    alreadyRestored: number;
+    // 修復で作成した放送回を削除した件数
+    deletedBroadcasts: number;
+    // 修復後に手で変更されているため戻さなかった項目の説明 (上限あり)
+    conflicts: string[];
+}
+
+/**
+ * 放送回コメントの修復の 1 回分の実行情報
+ */
+export interface SeriesCommentRepairRun {
+    runId: string;
+    state: SeriesCommentRepairState;
+    // 中断・失敗した実行のうち、続きから再開できるもの
+    resumable: boolean;
+    // 対象の作品 (未指定は全作品)
+    seriesIds: SeriesId[] | null;
+    startedAt: UnixtimeMS;
+    finishedAt: UnixtimeMS | null;
+    // 最後に完了した作品の ID (再開はこの次の作品から)
+    lastSeriesId: SeriesId;
+    seriesTotal: number;
+    seriesProcessed: number;
+    counts: SeriesCommentRepairCounts;
+    error: string | null;
+    rolledBackAt: UnixtimeMS | null;
+    rollback: SeriesCommentRepairRollbackResult | null;
+}
+
+/**
+ * ドライランの明細 1 件 (録画の判定 または 話数コメントの移行予定)
+ */
+export interface SeriesCommentRepairPreviewItem {
+    kind: 'recording' | 'episode';
+    seriesId: SeriesId;
+    recordedId: RecordedId | null;
+    episodeId: number | null;
+    // 録画: linked / noBroadcast / pending / manualSkipped / mismatched、話数: migrate / keep / deferred / manualSkipped
+    outcome: string;
+    detail: string;
+    // 自局の放送予定のコメント (表示用、200 文字で切り詰め)
+    programComment: string | null;
+}
+
+/**
+ * ドライランの結果 (メモリ上に保持し、再起動すると消える)
+ */
+export interface SeriesCommentRepairDryRun {
+    state: SeriesCommentRepairState;
+    seriesIds: SeriesId[] | null;
+    seriesTotal: number;
+    seriesProcessed: number;
+    startedAt: UnixtimeMS;
+    finishedAt: UnixtimeMS | null;
+    counts: SeriesCommentRepairCounts;
+    items: SeriesCommentRepairPreviewItem[];
+    // 明細が上限を超えて省略された場合 true (件数は全件を数えている)
+    itemsTruncated: boolean;
+    error: string | null;
+}
+
+/**
+ * 放送回コメントの修復の状態 (進捗・最新の実行・履歴)
+ */
+export interface SeriesCommentRepairStatus {
+    // 修復 (または ドライラン) が実行中か
+    running: boolean;
+    // 最新の実行 (無ければ null)
+    run: SeriesCommentRepairRun | null;
+    // 実行履歴 (新しい順)
+    runs: SeriesCommentRepairRun[];
+    // 続きから再開できる実行の ID (無ければ null)
+    resumableRunId: string | null;
+    // 最新のドライラン結果 (無ければ null)
+    dryRun: SeriesCommentRepairDryRun | null;
+}
+
+/**
  * シリーズ判定 1 ステップ分のトレース (どの照会に何を投げて何が返ったか)
  */
 export interface SeriesAnalyzeStep {
