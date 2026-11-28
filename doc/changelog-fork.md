@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- 再生セッションとサーバ側診断を追加 → 2026-11-28
 - 視聴画面の NextUp シリーズタブを話数単位にし、次話を話数で判定する → 2026-11-28
 - DLNA sidecar との JSON Lines RPC クライアントと機器 capability を追加 → 2026-11-28
 - シリーズ詳細を話数・放送回・録画候補で表示 → 2026-11-28
@@ -3361,3 +3362,11 @@ Web のライブ実況と録画過去ログの描画待ちを `client/src/util/C
 - `NativeVideo` (ネイティブ再生) も `VideoContainer` 経由で同じ `NextUpPanel` を使う (`WatchRecorded.vue` の `ended` / `remainingTime` の中継)。
 
 **未検証**: 実ブラウザでの表示確認 (狭い幅の折り返し、パネル内スクロール、`WebKit` の iPhone サイズでの押下可否)、連続再生の実動作 (カウントダウン・自動遷移)。単体テストは判定の純粋関数だけを確かめている。
+
+## 再生セッションとサーバ側診断を追加 (2026-11-28)
+
+配信開始ごとに再利用される streamId を、視聴単位の UUID と generation に紐付ける。Service 内のセッションと診断リングは各 200 件を上限とし、最後の配信停止から 10 分後に破棄する。配信開始・初回出力・停止、エンコーダ、HLS の待機、共有受信の枝切断およびライブ TS 監視の状態変化を診断として保持し、所有者の Socket.IO と取得 API に公開する。stderr は末尾 2 KiB を保持し、診断への出力時に認証情報とパスを伏せる。
+
+発生源の対応は次のとおり。エンコーダの枠不足は `STREAM_LIMIT_REACHED`、spawn 失敗 (pid なし) は `ENCODER_START_FAILED`、0 以外の終了・signal 終了は `ENCODER_EXIT` (終了コード・signal・伏せた stderr 末尾)。開始に失敗した配信は停止扱いにしないため `STREAM_STOPPED` を出さず、世代だけを閉じる。停止理由 (`client-close` / `keep-timeout` / `encoder-exit` / `upstream-end` / `manual`) は停止処理が始まった後に上書きしない。共有受信の枝が保持上限で切られたときは `NETWORK_BANDWIDTH_LOW` (likely)、ライブ TS 監視の issue / resolved は `SOURCE_*`、in-memory HLS の初回セグメント 15 秒未着は `HLS_SEGMENT_TIMEOUT`。
+
+認証有効時の匿名接続には所有者識別子がないため、既存の配信は維持する一方で診断の公開とセッション ID の指定再利用を許可しない。枠不足は録画配信では従来どおりエンコーダ生成の例外として返るため HTTP ステータスは変えていない (録画の枠不足が 500 になる既存の挙動は未変更)。利用者の実機での再生・障害通知は未検証。

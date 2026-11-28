@@ -1,4 +1,5 @@
 import { Operation } from 'express-openapi';
+import { beginPlaybackSession, failPlaybackSession } from '../../../../../api/stream/PlaybackSessionRequest';
 import IStreamApiModel, { StreamResponse } from '../../../../../api/stream/IStreamApiModel';
 import container from '../../../../../ModelContainer';
 import * as api from '../../../../api';
@@ -17,7 +18,7 @@ export const get: Operation = async (req, res) => {
             return;
         }
 
-        await streamApiModel.stop(result.streamId, true);
+        await streamApiModel.stop(result.streamId, true, 'client-close');
     };
 
     // req の close は GET リクエスト本文の受信完了でも発火し得るため使用しない。
@@ -35,8 +36,12 @@ export const get: Operation = async (req, res) => {
         return;
     }
 
+    const playbackSession = await beginPlaybackSession(req, res);
+    if (playbackSession === null) return;
+
     try {
         result = await streamApiModel.startMp4Stream({
+            playbackSession,
             channelId: api.parseRequestParamInt(req.params.channelId, 'channelId'),
             mode: streamOption.mode,
             profile: streamOption.profile,
@@ -50,6 +55,7 @@ export const get: Operation = async (req, res) => {
             }
         }, 10 * 1000);
     } catch (err: unknown) {
+        failPlaybackSession(playbackSession);
         api.responseStreamStartError(res, err);
 
         return;
@@ -82,6 +88,7 @@ get.apiDoc = {
     tags: ['streams'],
     description: 'ライブ mp4 ストリームを取得する',
     parameters: [
+        { $ref: '#/components/parameters/PlaybackSessionId' },
         {
             $ref: '#/components/parameters/PathChannelId',
         },

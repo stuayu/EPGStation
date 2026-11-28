@@ -7,6 +7,7 @@ test('録画 M2TS-LL ルートは mode/profile/audioTrack と video/mp2t を公�
     assert.deepEqual(
         route.get.apiDoc.parameters.map(parameter => parameter.$ref),
         [
+            '#/components/parameters/PlaybackSessionId',
             '#/components/parameters/PathVideoFileId',
             '#/components/parameters/StreamPlayPosition',
             '#/components/parameters/StreamMode',

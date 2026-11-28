@@ -32,6 +32,7 @@ import ILiveStreamBaseModel, { LiveStreamOption } from './ILiveStreamBaseModel';
 import { LiveStreamInfo } from './IStreamBaseModel';
 import StreamBaseModel from './StreamBaseModel';
 import ILiveStreamSourceManageModel, { LiveStreamSourceLease } from '../manager/ILiveStreamSourceManageModel';
+import LiveTsHealthMonitor from '../health/LiveTsHealthMonitor';
 
 @injectable()
 export default abstract class LiveStreamBaseModel
@@ -44,6 +45,7 @@ export default abstract class LiveStreamBaseModel
     private static readonly LIVE_HLS_PARTS_PER_SEGMENT = 2;
 
     private stream: internal.Readable | null = null;
+    private healthMonitor: LiveTsHealthMonitor | null = null;
     private mirakurunStreamLease: LiveStreamSourceLease | null = null;
     private streamProcess: ChildProcess | null = null;
     // 旧テスト/外部組み立てとの互換用。通常は共有ソース manager を使う
@@ -266,6 +268,25 @@ export default abstract class LiveStreamBaseModel
             throw new Error('SetStreamError');
         }
 
+        this.healthMonitor = new LiveTsHealthMonitor(this.processOption.channelId % 100000);
+        const monitor = this.healthMonitor;
+        const reportHealth = (
+            resolved: boolean,
+            issue: { code: apid.PlaybackErrorCode; certainty: 'confirmed' | 'likely'; detail: string },
+        ) => {
+            this.diagnostic({
+                origin: 'source',
+                severity: resolved ? 'info' : 'warning',
+                certainty: issue.certainty,
+                errorCode: issue.code,
+                message: issue.detail,
+                recoverable: true,
+                retryable: true,
+                resolved,
+            });
+        };
+        monitor.on('issue', issue => reportHealth(false, issue));
+        monitor.on('resolved', issue => reportHealth(true, issue));
         // エンコードプロセスの生成が必要かチェック
         const poption = await this.createProcessOption(streamId);
         if (poption !== null) {
@@ -275,6 +296,7 @@ export default abstract class LiveStreamBaseModel
             const sourceState = { failed: false }; // コールバック内の代入を TS の制御フロー解析に見せるためオブジェクトで持つ
             this.stream.on('error', err => {
                 sourceState.failed = true;
+                this.reportSourceDisconnect();
                 this.log.stream.warn(`live source stream error: ${err.message}`);
                 this.emitExitStream();
             });
@@ -287,6 +309,7 @@ export default abstract class LiveStreamBaseModel
                     this.stream.destroy();
                 }
 
+                this.recordEncoderCreateFailure(err);
                 this.log.stream.error(`create encode process failed: ${poption.cmd}`);
                 throw err;
             });
@@ -298,16 +321,23 @@ export default abstract class LiveStreamBaseModel
             }
 
             // process 終了にイベントを発行する
-            this.streamProcess.on('exit', () => {
+            const child = this.streamProcess;
+            child.on('exit', (code, signal) => {
+                this.recordEncoderFailure(code, signal);
+                this.setStopReason('encoder-exit');
                 this.emitExitStream();
             });
-            this.streamProcess.on('error', () => {
+            child.on('error', () => {
+                // spawn 失敗 (ENOENT 等) は pid が無い。送信・kill の失敗は起動失敗ではない
+                if (child.pid === undefined) this.recordEncoderStartFailure();
+                this.setStopReason('encoder-exit');
                 this.emitExitStream();
             });
 
             // ffmpeg debug 用ログ出力
             if (this.streamProcess.stderr !== null) {
                 this.streamProcess.stderr.on('data', data => {
+                    this.recordStderr(Buffer.isBuffer(data) ? data : Buffer.from(data));
                     this.log.stream.debug(String(data));
                 });
             }
@@ -316,7 +346,7 @@ export default abstract class LiveStreamBaseModel
             if (this.streamProcess.stdin !== null) {
                 // 実況コメントの遅延補正のため、エンコード前の TS から放送時刻 (TDT / TOT) を読む
                 this.broadcastTimeExtractor = new BroadcastTimeExtractor(this.log);
-                this.stream.pipe(this.broadcastTimeExtractor);
+                monitor.pipe(this.broadcastTimeExtractor);
 
                 // 放送局の系列情報 (BIT) を配信のついでに収集する
                 this.bitCollectTransform = new BitCollectTransform(this.affiliationCollector, this.log);
@@ -390,8 +420,7 @@ export default abstract class LiveStreamBaseModel
             // 配信そのものは this.stream をそのまま返すため、解析用に枝を 1 本生やして捨てる
             // (同じ Readable へ複数 pipe しても各 destination へ同じデータが流れる)
             this.eitPresentCollectTransform = this.createEitPresentCollectTransform();
-            this.stream.pipe(this.eitPresentCollectTransform);
-            this.eitPresentCollectTransform.resume();
+            monitor.pipe(this.eitPresentCollectTransform);
 
             // stream 停止処理時にイベントを発行する
             this.stream.on('close', () => {
@@ -401,9 +430,13 @@ export default abstract class LiveStreamBaseModel
                 this.emitExitStream();
             });
             this.stream.on('error', () => {
+                this.reportSourceDisconnect();
                 this.emitExitStream();
             });
         }
+
+        // 全ての下流を準備してから受信元を流し始める。
+        this.stream.pipe(monitor);
 
         // stream 停止タイマーセット
         this.setStopTimer();
@@ -557,6 +590,11 @@ export default abstract class LiveStreamBaseModel
         if (this.stream !== null) {
             this.stream.unpipe();
         }
+        if (this.healthMonitor !== null) {
+            this.healthMonitor.unpipe();
+            this.healthMonitor.destroy();
+            this.healthMonitor = null;
+        }
         if (this.mirakurunStreamLease !== null) {
             this.mirakurunStreamLease.release();
             this.mirakurunStreamLease = null;
@@ -635,6 +673,24 @@ export default abstract class LiveStreamBaseModel
     }
 
     /**
+     * 共有受信の枝が保持上限を超えて切られた場合に、読み出し側の遅れとして診断を出す
+     */
+    private reportSourceDisconnect(): void {
+        if (this.mirakurunStreamLease?.getStats().disconnectReason === 'live source branch buffer limit exceeded') {
+            this.diagnostic({
+                origin: 'network',
+                severity: 'warning',
+                certainty: 'likely',
+                errorCode: 'NETWORK_BANDWIDTH_LOW',
+                message: '視聴側の読み出しが遅く、受信データの保持上限を超えました',
+                recoverable: true,
+                retryable: true,
+                resolved: false,
+            });
+        }
+    }
+
+    /**
      * 配信中の TS から EIT[p/f] を読む Transform を生成する
      * 相乗りサービス (ワンセグ・サブチャンネル) を弾くため、視聴中のサービス id を渡す
      * @return EitPresentCollectTransform
@@ -657,11 +713,13 @@ export default abstract class LiveStreamBaseModel
     public getStream(): internal.Readable {
         if (this.id3OutputTransform !== null) {
             // m2tsll / tsreadex 経由の m2ts: ID3 を挿入し直した Transform を返す
-            return this.id3OutputTransform;
+            return this.observeOutput(this.id3OutputTransform);
         } else if (this.streamProcess !== null && this.streamProcess.stdout !== null) {
-            return this.streamProcess.stdout;
-        } else if (this.stream !== null) {
-            return this.stream;
+            return this.observeOutput(this.streamProcess.stdout);
+        } else if (this.streamProcess === null && this.stream !== null) {
+            // 無変換配信: 解析用の枝 (EIT) を読み捨てず、枝の後段で受ける Transform を出力にする。
+            // 生の stream に直接 pipe すると、先に付いた解析側が初期データを消費してしまう
+            return this.observeOutput(this.eitPresentCollectTransform ?? this.healthMonitor ?? this.stream);
         } else {
             throw new Error('StreamIsNull');
         }

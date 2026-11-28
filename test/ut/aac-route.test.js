@@ -8,7 +8,9 @@ const recorded = require('../../dist/model/service/api/streams/recorded/{videoFi
 
 function response() {
     const res = new Writable({ write(_chunk, _encoding, cb) { cb(); } });
-    res.setHeader = (name, value) => { res.header = [name, value]; };
+    res.headers = {};
+    res.setHeader = (name, value) => { res.headers[name] = value; };
+    res.header = (name, value) => { res.headers[name] = value; return res; };
     res.status = code => { res.statusCode = code; return res; };
     res.json = value => { res.body = value; return res; };
     return res;
@@ -25,16 +27,17 @@ test('AAC ルートは音声設定を渡し、終了時に配信を停止する'
         streams.push(stream);
         return { streamId: inputs.length, stream };
     };
-    container.get = () => ({ startLiveAacStream: start, startRecordedAacStream: start, stop: async id => stops.push(id), keep() {} });
+    container.get = key => key === 'IAuthModel' ? { isEnabled: () => false } : key === 'IPlaybackSessionManageModel' ? { begin: () => ({ playbackSessionId: 'abc', generation: 1 }) } : ({ startLiveAacStream: start, startRecordedAacStream: start, stop: async id => stops.push(id), keep() {} });
     try {
         const liveRes = response();
         await live({ params: { channelId: '5' }, query: { audioTrack: 'sub', bitrate: '128' } }, liveRes);
-        assert.deepEqual(inputs[0], { channelId: 5, audioTrack: 'sub', bitrate: 128 });
-        assert.deepEqual(liveRes.header, ['Content-Type', 'audio/aac']);
+        assert.deepEqual(inputs[0], { channelId: 5, audioTrack: 'sub', bitrate: 128, playbackSession: { playbackSessionId: 'abc', generation: 1 } });
+        assert.equal(liveRes.headers['Content-Type'], 'audio/aac');
+        assert.equal(liveRes.headers['X-Playback-Session-Id'], 'abc');
         liveRes.destroy();
         const recordedRes = response();
         await recorded({ params: { videoFileId: '7' }, query: { ss: '13.9' } }, recordedRes);
-        assert.deepEqual(inputs[1], { videoFileId: 7, playPosition: 13, audioTrack: undefined, bitrate: undefined });
+        assert.deepEqual(inputs[1], { videoFileId: 7, playPosition: 13, audioTrack: undefined, bitrate: undefined, playbackSession: { playbackSessionId: 'abc', generation: 1 } });
         streams[1].end();
         await new Promise(resolve => recordedRes.once('finish', resolve));
         await new Promise(resolve => setImmediate(resolve));

@@ -1,4 +1,5 @@
 import { Operation } from 'express-openapi';
+import { beginPlaybackSession, failPlaybackSession } from '../../../../../api/stream/PlaybackSessionRequest';
 import IStreamApiModel, { StreamResponse } from '../../../../../api/stream/IStreamApiModel';
 import container from '../../../../../ModelContainer';
 import * as api from '../../../../api';
@@ -16,7 +17,7 @@ export const get: Operation = async (req, res) => {
         if (typeof keepTimer !== 'undefined') clearInterval(keepTimer);
         if (typeof result === 'undefined' || isStopped === true) return;
         isStopped = true;
-        await streamApiModel.stop(result.streamId, true);
+        await streamApiModel.stop(result.streamId, true, 'client-close');
     };
 
     // GET リクエスト本文の受信完了でも req.close が発火し得るため、出力レスポンス側で切断を監視する。
@@ -34,8 +35,12 @@ export const get: Operation = async (req, res) => {
     const streamOption = api.parseStreamModeOrProfile(req, res);
     if (streamOption === null) return;
 
+    const playbackSession = await beginPlaybackSession(req, res);
+    if (playbackSession === null) return;
+
     try {
         result = await streamApiModel.startRecordedM2TsLLStream({
+            playbackSession,
             videoFileId: api.parseRequestParamInt(req.params.videoFileId, 'videoFileId'),
             playPosition: normalizeStreamPlayPosition(req.query.ss),
             mode: streamOption.mode,
@@ -50,6 +55,7 @@ export const get: Operation = async (req, res) => {
             }
         }, 10 * 1000);
     } catch (err: unknown) {
+        failPlaybackSession(playbackSession);
         api.responseStreamStartError(res, err);
         return;
     }
@@ -72,6 +78,7 @@ get.apiDoc = {
     tags: ['streams'],
     description: '録画ファイルを mpegts.js 向け低遅延 MPEG-TS として取得する。ファイルへ保存せず stdout を直接配信する',
     parameters: [
+        { $ref: '#/components/parameters/PlaybackSessionId' },
         { $ref: '#/components/parameters/PathVideoFileId' },
         { $ref: '#/components/parameters/StreamPlayPosition' },
         { $ref: '#/components/parameters/StreamMode' },

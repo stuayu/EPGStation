@@ -22,7 +22,11 @@ export default interface IStreamApiModel {
     startRecordedHLSStream(option: apid.RecordedStreamOption): Promise<apid.StreamId>;
     startRecordedOfflineHLSStream(option: apid.RecordedStreamOption): Promise<StreamResponse>;
     getLiveM2TsStreamM3u8(host: string, isSecure: boolean, option: apid.LiveStreamOption): Promise<IPlayList | null>;
-    stop(streamId: apid.StreamId, isForce?: boolean): Promise<void>;
+    stop(
+        streamId: apid.StreamId,
+        isForce?: boolean,
+        reason?: 'client-close' | 'keep-timeout' | 'encoder-exit' | 'upstream-end' | 'manual',
+    ): Promise<void>;
     stopAll(): Promise<void>;
     keep(streamId: apid.StreamId): void;
     getStreamInfos(isHalfWidth: boolean): Promise<apid.StreamInfo>;

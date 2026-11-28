@@ -338,6 +338,8 @@ import IServiceServer from './service/IServiceServer';
 import ServiceServer from './service/ServiceServer';
 import ISocketIOManageModel from './service/socketio/ISocketIOManageModel';
 import SocketIOManageModel from './service/socketio/SocketIOManageModel';
+import IPlaybackSessionManageModel from './service/playback/IPlaybackSessionManageModel';
+import PlaybackSessionManageModel from './service/playback/PlaybackSessionManageModel';
 import ILiveStreamBaseModel, {
     LiveHLSStreamModelProvider,
     LiveStreamModelProvider,
@@ -581,6 +583,10 @@ export const set = (container: Container): void => {
     container.bind<IEventSetter>('IEventSetter').to(EventSetter).inSingletonScope();
 
     container.bind<ISocketIOManageModel>('ISocketIOManageModel').to(SocketIOManageModel).inSingletonScope();
+    container
+        .bind<IPlaybackSessionManageModel>('IPlaybackSessionManageModel')
+        .to(PlaybackSessionManageModel)
+        .inSingletonScope();
 
     container
         .bind<IDataBroadcastingManageModel>('IDataBroadcastingManageModel')

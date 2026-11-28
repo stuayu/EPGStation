@@ -25,7 +25,7 @@ interface PlaybackDiagnosticEvent {
     origin: PlaybackDiagnosticOrigin;
     severity: PlaybackDiagnosticSeverity;
     certainty: PlaybackDiagnosticCertainty;
-    errorCode: PlaybackErrorCode; // 指示書 §32 の列挙 + 'STREAM_STARTED' | 'STREAM_FIRST_OUTPUT' | 'STREAM_STOPPED'
+    errorCode: PlaybackErrorCode; // 指示書 §32 の列挙 + 'STREAM_STARTED' | 'STREAM_FIRST_OUTPUT' | 'STREAM_STOPPED' | 'CLIENT_HEALTH' (api.d.ts が正)
     message: string;              // 利用者向け日本語。秘密情報・パス・URL の認証情報を含めない
     detail?: Record<string, string | number | boolean | null>; // exitCode, signal, stderrTail (末尾 2KB、パスは伏せる) 等
     recoverable: boolean;

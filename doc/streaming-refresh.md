@@ -848,7 +848,7 @@ BML 表示で DPlayer の video / canvas 要素を移動するときは各要素
 
 `LiveTsHealthMonitor` は入力 TS をそのまま通し、別途パケット境界に揃えて対象サービスの PAT / PMT、映像・音声 PID、CC、TEI、スクランブル、PCR とデータ到着を監視する。`getSnapshot()` で集計を取得でき、状態変化時に `issue` / `resolved` イベントを出す。選局直後の CC、短時間のスクランブル、短いデータ停止による誤検出を抑える。
 
-監視器は単体で追加されており、ライブ配信経路や再生セッションへの接続は未実施。したがって既存のライブ視聴で診断イベントが自動的に出るわけではない。
+監視器をライブ上流 TS の配信経路に接続し、状態変化を再生セッションの診断へ送る。配信開始 API は任意の UUID v4 `playbackSessionId` を受け取り、省略時は採番する。応答ヘッダ `X-Playback-Session-Id` と HLS の JSON で ID を返す。セッションの世代・状態と最新 50 件の診断は `GET /api/playback/sessions/{playbackSessionId}` で取得でき、クライアント統計は `POST /api/playback/sessions/{playbackSessionId}/client-health` へ送る。認証有効時は所有者に限定し、匿名接続の診断は公開しない。
 
 ### ライブのバッファプロファイル
 

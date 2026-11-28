@@ -1492,7 +1492,91 @@ export type AudioTrackSpecifier = string;
 /**
  * ライブストリームオプション
  */
+export type PlaybackDiagnosticOrigin = 'tuner' | 'upstream' | 'source' | 'encoder' | 'packager' | 'server' | 'network' | 'client' | 'jikkyo' | 'dlna';
+export type PlaybackDiagnosticSeverity = 'info' | 'warning' | 'error';
+export type PlaybackDiagnosticCertainty = 'confirmed' | 'likely' | 'unknown';
+/** 再生診断のエラーコード (次世代基盤指示書 §32 + 配信の経過を表す情報コード) */
+export type PlaybackErrorCode =
+    // チューナー・上流
+    | 'TUNER_BUSY'
+    | 'TUNER_OPEN_FAILED'
+    | 'BONDRIVER_NO_RESPONSE'
+    | 'CHANNEL_TUNE_FAILED'
+    | 'UPSTREAM_UNREACHABLE'
+    | 'SOURCE_NO_DATA'
+    | 'SOURCE_STALLED'
+    | 'SOURCE_SCRAMBLED'
+    | 'SOURCE_TS_ERROR'
+    | 'SOURCE_DROP_DETECTED'
+    | 'SOURCE_NO_VIDEO'
+    | 'SOURCE_NO_AUDIO'
+    // エンコード・配信
+    | 'ENCODER_START_FAILED'
+    | 'ENCODER_EXIT'
+    | 'ENCODER_STALLED'
+    | 'ENCODER_TOO_SLOW'
+    | 'GPU_ENCODER_UNAVAILABLE'
+    | 'STREAM_LIMIT_REACHED'
+    | 'HLS_PACKAGING_FAILED'
+    | 'HLS_SEGMENT_TIMEOUT'
+    | 'SERVER_STORAGE_ERROR'
+    | 'SERVER_RESOURCE_EXHAUSTED'
+    // 端末・通信経路
+    | 'CLIENT_CODEC_UNSUPPORTED'
+    | 'CLIENT_MSE_ERROR'
+    | 'CLIENT_DECODE_ERROR'
+    | 'CLIENT_VIDEO_STALLED'
+    | 'CLIENT_BUFFER_UNDERRUN'
+    | 'CLIENT_AUTOPLAY_BLOCKED'
+    | 'NETWORK_OFFLINE'
+    | 'NETWORK_TIMEOUT'
+    | 'NETWORK_BANDWIDTH_LOW'
+    | 'PROXY_CONNECTION_LOST'
+    | 'AUTH_SESSION_EXPIRED'
+    // DLNA・実況
+    | 'DLNA_DEVICE_OFFLINE'
+    | 'DTCP_AUTH_FAILED'
+    | 'DTCP_CREDENTIALS_INVALID'
+    | 'DTCP_CREDENTIALS_REQUIRED'
+    | 'JIKKYO_CONNECTION_FAILED'
+    | 'JIKKYO_RENDER_STALLED'
+    // 配信の経過 (情報)
+    | 'STREAM_STARTED'
+    | 'STREAM_FIRST_OUTPUT'
+    | 'STREAM_STOPPED'
+    | 'CLIENT_HEALTH';
+export interface PlaybackDiagnosticEvent {
+    playbackSessionId: string;
+    generation: number;
+    streamId: number | null;
+    backendId: string | null;
+    sequence: number;
+    timestamp: number;
+    origin: PlaybackDiagnosticOrigin;
+    severity: PlaybackDiagnosticSeverity;
+    certainty: PlaybackDiagnosticCertainty;
+    errorCode: PlaybackErrorCode;
+    message: string;
+    detail?: Record<string, string | number | boolean | null>;
+    recoverable: boolean;
+    retryable: boolean;
+    resolved: boolean;
+}
+export interface PlaybackSessionSnapshot {
+    playbackSessionId: string;
+    generation: number;
+    streamId: number | null;
+    active: boolean;
+    diagnostics: PlaybackDiagnosticEvent[];
+}
+export interface PlaybackSessionGeneration { playbackSessionId: string; generation: number }
+export interface PlaybackClientHealth {
+    generation: number;
+    detail: Record<string, number | boolean | null>;
+}
+
 export interface LiveStreamOption {
+    playbackSession?: PlaybackSessionGeneration;
     channelId: ChannelId;
     mode?: number; // config 設定 (旧形式 index)。profile 未指定時は必須
     profile?: string; // config 設定 (新形式 StreamProfile.id)。指定時は mode より優先される
@@ -1500,6 +1584,7 @@ export interface LiveStreamOption {
 }
 
 export interface RecordedStreamOption {
+    playbackSession?: PlaybackSessionGeneration;
     videoFileId: VideoFileId;
     playPosition: number; // 再生位置 (秒。小数可。ストリーム開始時に0以上の整数秒へ切り捨て)
     mode?: number; // config 設定 (旧形式 index)。profile 未指定時は必須
@@ -1510,11 +1595,13 @@ export interface RecordedStreamOption {
 /** 音声専用配信の設定 (画質プロファイルには依存しない) */
 export type AudioOnlyBitrate = 64 | 96 | 128 | 192;
 export interface LiveAudioStreamOption {
+    playbackSession?: PlaybackSessionGeneration;
     channelId: ChannelId;
     audioTrack?: AudioTrackSpecifier;
     bitrate?: AudioOnlyBitrate;
 }
 export interface RecordedAudioStreamOption {
+    playbackSession?: PlaybackSessionGeneration;
     videoFileId: VideoFileId;
     playPosition: number;
     audioTrack?: AudioTrackSpecifier;

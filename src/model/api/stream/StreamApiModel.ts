@@ -111,7 +111,7 @@ export default class StreamApiModel implements IStreamApiModel {
             },
             0,
         );
-        const streamId = await this.streamManageModel.start(stream);
+        const streamId = await this.streamManageModel.start(stream, option.playbackSession);
         return { streamId, stream: stream.getStream() };
     }
 
@@ -132,7 +132,7 @@ export default class StreamApiModel implements IStreamApiModel {
             },
             0,
         );
-        const streamId = await this.streamManageModel.start(stream);
+        const streamId = await this.streamManageModel.start(stream, option.playbackSession);
         return { streamId, stream: stream.getStream() };
     }
 
@@ -159,7 +159,7 @@ export default class StreamApiModel implements IStreamApiModel {
         );
 
         // manager に登録
-        const streamId = await this.streamManageModel.start(stream);
+        const streamId = await this.streamManageModel.start(stream, option.playbackSession);
 
         return {
             streamId: streamId,
@@ -184,7 +184,7 @@ export default class StreamApiModel implements IStreamApiModel {
             },
             0,
         );
-        const streamId = await this.streamManageModel.start(stream);
+        const streamId = await this.streamManageModel.start(stream, option.playbackSession);
         return { streamId, stream: stream.getStream() };
     }
 
@@ -211,7 +211,7 @@ export default class StreamApiModel implements IStreamApiModel {
         );
 
         // manager に登録
-        const streamId = await this.streamManageModel.start(stream);
+        const streamId = await this.streamManageModel.start(stream, option.playbackSession);
 
         return {
             streamId: streamId,
@@ -242,7 +242,7 @@ export default class StreamApiModel implements IStreamApiModel {
         );
 
         // manager に登録
-        const streamId = await this.streamManageModel.start(stream);
+        const streamId = await this.streamManageModel.start(stream, option.playbackSession);
 
         return {
             streamId: streamId,
@@ -273,7 +273,7 @@ export default class StreamApiModel implements IStreamApiModel {
         );
 
         // manager に登録
-        const streamId = await this.streamManageModel.start(stream);
+        const streamId = await this.streamManageModel.start(stream, option.playbackSession);
 
         return {
             streamId: streamId,
@@ -304,7 +304,7 @@ export default class StreamApiModel implements IStreamApiModel {
         );
 
         // manager に登録
-        return await this.streamManageModel.start(stream);
+        return await this.streamManageModel.start(stream, option.playbackSession);
     }
 
     /**
@@ -423,7 +423,7 @@ export default class StreamApiModel implements IStreamApiModel {
         );
 
         // manager に登録
-        const streamId = await this.streamManageModel.start(stream);
+        const streamId = await this.streamManageModel.start(stream, option.playbackSession);
 
         return {
             streamId: streamId,
@@ -452,7 +452,7 @@ export default class StreamApiModel implements IStreamApiModel {
         );
 
         // manager に登録
-        const streamId = await this.streamManageModel.start(stream);
+        const streamId = await this.streamManageModel.start(stream, option.playbackSession);
 
         return {
             streamId: streamId,
@@ -478,7 +478,7 @@ export default class StreamApiModel implements IStreamApiModel {
             },
             resolved.displayMode,
         );
-        const streamId = await this.streamManageModel.start(stream);
+        const streamId = await this.streamManageModel.start(stream, option.playbackSession);
 
         return { streamId: streamId, stream: stream.getStream() };
     }
@@ -507,7 +507,7 @@ export default class StreamApiModel implements IStreamApiModel {
         );
 
         // manager に登録
-        return await this.streamManageModel.start(stream);
+        return await this.streamManageModel.start(stream, option.playbackSession);
     }
 
     /** オフライン保存用に録画 HLS の fMP4 レコードストリームを開始する */
@@ -527,7 +527,7 @@ export default class StreamApiModel implements IStreamApiModel {
             },
             resolved.displayMode,
         );
-        const streamId = await this.streamManageModel.start(stream);
+        const streamId = await this.streamManageModel.start(stream, option.playbackSession);
         return { streamId, stream: stream.getStream() };
     }
 
@@ -670,8 +670,12 @@ export default class StreamApiModel implements IStreamApiModel {
      * @param isForce?: boolean 強制的に停止させるか
      * @return Promise<void>
      */
-    public async stop(streamId: apid.StreamId, isForce: boolean = false): Promise<void> {
-        await this.streamManageModel.stop(streamId, isForce);
+    public async stop(
+        streamId: apid.StreamId,
+        isForce: boolean = false,
+        reason?: 'client-close' | 'keep-timeout' | 'encoder-exit' | 'upstream-end' | 'manual',
+    ): Promise<void> {
+        await this.streamManageModel.stop(streamId, isForce, reason);
     }
 
     /**

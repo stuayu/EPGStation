@@ -1,5 +1,7 @@
 import internal from 'stream';
 import * as apid from '../../../../../api';
+import IPlaybackSessionManageModel from '../../playback/IPlaybackSessionManageModel';
+import { PlaybackStreamContext, StreamStopReason } from '../manager/IStreamManageModel';
 
 /**
  * ストリーム情報ベース
@@ -30,6 +32,8 @@ export interface RecordedStreamInfo extends BaseStreamInfo {
 
 export default interface IStreamBaseModel<T> {
     setOption(option: T, mode: number): void;
+    setPlaybackSession?(manager: IPlaybackSessionManageModel, context: PlaybackStreamContext, streamId: number): void;
+    getStopReason?(): StreamStopReason;
     start(streamId: apid.StreamId): Promise<void>;
     stop(): Promise<void>;
     getStream(): internal.Readable;

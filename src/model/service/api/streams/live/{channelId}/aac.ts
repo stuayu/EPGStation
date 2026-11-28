@@ -1,4 +1,5 @@
 import { Operation } from 'express-openapi';
+import { beginPlaybackSession, failPlaybackSession } from '../../../../../api/stream/PlaybackSessionRequest';
 import IStreamApiModel, { StreamResponse } from '../../../../../api/stream/IStreamApiModel';
 import container from '../../../../../ModelContainer';
 import * as api from '../../../../api';
@@ -18,7 +19,7 @@ export const get: Operation = async (req, res) => {
         if (typeof keepTimer !== 'undefined') clearInterval(keepTimer);
         if (typeof result === 'undefined' || stopped) return;
         stopped = true;
-        await streamApiModel.stop(result.streamId, true);
+        await streamApiModel.stop(result.streamId, true, 'client-close');
     };
     const stopSafely = () => {
         void stop().catch(() => undefined);
@@ -31,8 +32,12 @@ export const get: Operation = async (req, res) => {
 
     const query = api.parseAudioOnlyQuery(req, res);
     if (query === null) return;
+    const playbackSession = await beginPlaybackSession(req, res);
+    if (playbackSession === null) return;
+
     try {
         const started = await streamApiModel.startLiveAacStream({
+            playbackSession,
             channelId: api.parseRequestParamInt(req.params.channelId, 'channelId'),
             audioTrack: query.audioTrack,
             bitrate: query.bitrate,
@@ -50,6 +55,7 @@ export const get: Operation = async (req, res) => {
             }
         }, 10 * 1000);
     } catch (err: unknown) {
+        failPlaybackSession(playbackSession);
         api.responseStreamStartError(res, err);
         return;
     }
@@ -71,6 +77,7 @@ get.apiDoc = {
     tags: ['streams'],
     description: 'ライブの音声を ADTS 形式で取得する',
     parameters: [
+        { $ref: '#/components/parameters/PlaybackSessionId' },
         { $ref: '#/components/parameters/PathChannelId' },
         { $ref: '#/components/parameters/AudioOnlyTrack' },
         { $ref: '#/components/parameters/AudioOnlyBitrate' },

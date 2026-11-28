@@ -32,11 +32,35 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/SeriesEpisodesResult'
                 '404': { description: シリーズが存在しない }
+    /playback/sessions/{playbackSessionId}:
+        get:
+            summary: 再生セッションの状態と最新診断を取得
+            parameters:
+                - $ref: '#/components/parameters/PathPlaybackSessionId'
+            responses:
+                '200': { description: 状態と最新診断 }
+                '404': { description: セッションが存在しない }
+    /playback/sessions/{playbackSessionId}/client-health:
+        post:
+            summary: 再生クライアントの統計を申告
+            parameters:
+                - $ref: '#/components/parameters/PathPlaybackSessionId'
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/PlaybackClientHealth' }
+            responses:
+                '200': { description: 申告を受け付けた }
+                '400': { description: 不正な申告 }
+                '404': { description: セッションが存在しない }
+                '413': { description: 申告が大きすぎる }
     /streams/live/{channelId}/aac:
         get:
             summary: ライブ AAC 音声ストリーム
             tags: [streams]
             parameters:
+                - $ref: '#/components/parameters/PlaybackSessionId'
                 - $ref: '#/components/parameters/PathChannelId'
                 - $ref: '#/components/parameters/AudioOnlyTrack'
                 - $ref: '#/components/parameters/AudioOnlyBitrate'
@@ -49,6 +73,7 @@ paths:
             summary: 録画 AAC 音声ストリーム
             tags: [streams]
             parameters:
+                - $ref: '#/components/parameters/PlaybackSessionId'
                 - $ref: '#/components/parameters/PathVideoFileId'
                 - $ref: '#/components/parameters/AudioOnlyPlayPosition'
                 - $ref: '#/components/parameters/AudioOnlyTrack'
@@ -356,6 +381,15 @@ components:
                 episodes:
                     type: array
                     items: { type: object, additionalProperties: true }
+        PlaybackClientHealth:
+            type: object
+            required: [generation, detail]
+            additionalProperties: false
+            properties:
+                generation: { type: integer, minimum: 1 }
+                detail:
+                    type: object
+                    additionalProperties: true
         ClientSettingsResponse:
             type: object
             required: [settings, updatedAt]
@@ -3717,6 +3751,9 @@ components:
             properties:
                 streamId:
                     $ref: '#/components/schemas/StreamId'
+                playbackSessionId:
+                    type: string
+                    format: uuid
 
         SourceCapabilities:
             description: 入力映像の特性
@@ -6212,6 +6249,17 @@ components:
                     type: string
 
     parameters:
+        PlaybackSessionId:
+            description: 再生セッションの UUID v4
+            in: query
+            name: playbackSessionId
+            required: false
+            schema: { type: string, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$' }
+        PathPlaybackSessionId:
+            in: path
+            name: playbackSessionId
+            required: true
+            schema: { type: string }
         Offset:
             description: offset
             in: query

@@ -1,4 +1,5 @@
 import * as http from 'http';
+import * as apid from '../../../../api';
 import { inject, injectable } from 'inversify';
 import * as SocketIO from 'socket.io';
 import urljoin from 'url-join';
@@ -109,6 +110,20 @@ export default class SocketIOManageModel implements ISocketIOManageModel {
                     io.sockets.emit('updateStatus');
                 }
             }, 200);
+        }
+    }
+
+    /** 再生診断をセッション所有者へ通知する。 */
+    public notifyPlaybackDiagnostic(event: apid.PlaybackDiagnosticEvent, userId: number | null): void {
+        const authEnabled = container.get<IAuthModel>('IAuthModel').isEnabled();
+        for (const io of this.ios) {
+            if (authEnabled === false) {
+                io.sockets.emit('playbackDiagnostic', event);
+            } else if (userId !== null) {
+                for (const socket of io.sockets.sockets.values()) {
+                    if (socket.data.userId === userId) socket.emit('playbackDiagnostic', event);
+                }
+            }
         }
     }
 
