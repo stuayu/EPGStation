@@ -2,22 +2,22 @@
     <div class="native-video">
         <div ref="placeholder" class="native-video-placeholder"></div>
         <canvas ref="danmakuCanvas" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"></canvas>
-        <div class="native-video-bar">
-            <div v-if="!isLive" class="native-video-timeline">
-                <div class="native-video-range">
-                    <input type="range" aria-label="再生位置" min="0" :max="totalDuration || 1" :value="displayPosition" :disabled="!ready || totalDuration <= 0" @change="onSeekInput" />
-                    <span v-for="chapter in chapters" :key="chapter.id" class="native-video-chapter" :style="{ left: `${chapter.startAt / totalDuration * 100}%` }" :title="chapter.title || 'チャプター'"></span>
-                </div>
-                <span>{{ formatTime(displayPosition) }} / {{ formatTime(totalDuration) }}</span>
-            </div>
-            <v-btn v-if="!isLive" icon="mdi-rewind-10" aria-label="10秒戻る" variant="text" color="white" size="small" :disabled="!ready" @click="seekBy(-10)"></v-btn>
-            <v-btn v-if="!isLive" icon="mdi-fast-forward-10" aria-label="10秒進む" variant="text" color="white" size="small" :disabled="!ready" @click="seekBy(10)"></v-btn>
-            <v-btn :icon="isPlaying === true ? 'mdi-pause' : 'mdi-play'" variant="text" color="white" size="small" :disabled="ready === false || ended === true" @click="togglePlay"></v-btn>
-            <v-btn icon="mdi-camera" aria-label="キャプチャ" variant="text" color="white" size="small" :disabled="capturing" @click="captureFrame"></v-btn>
-            <div class="native-video-status">{{ statusText }}</div>
-            <div v-if="ready === true" class="native-video-stats">{{ statsText }}</div>
-            <div class="native-video-note">ネイティブプレイヤーでは字幕は未対応です</div>
-        </div>
+        <NativeVideoControls
+            :is-live="isLive"
+            :ready="ready"
+            :is-playing="isPlaying"
+            :ended="ended"
+            :capturing="capturing"
+            :display-position="displayPosition"
+            :total-duration="totalDuration"
+            :chapters="chapters"
+            :status-text="statusText"
+            :stats-text="statsText"
+            @seek="onSeek"
+            @seek-by="seekBy"
+            @toggle-play="togglePlay"
+            @capture="captureFrame"
+        />
     </div>
 </template>
 
@@ -35,7 +35,8 @@ import { BackgroundAudio } from '@/platform/BackgroundAudio';
 import JikkyoCommentClient, { JikkyoComment } from '@/util/JikkyoCommentClient';
 import { compileCommentMuteSettings, CompiledCommentMuteSettings } from '@/util/CommentMuteUtil';
 import { getJikkyoLiveDelayMs, isJikkyoCommentMuted } from '@/util/JikkyoLiveCommentUtil';
-import NativeDanmakuRenderer, { getNativeCaptureSourceRect } from '@/util/NativeDanmakuRenderer';
+import NativeDanmakuRenderer from '@/util/NativeDanmakuRenderer';
+import { describeCaptureError } from '@/util/NativeCaptureErrorUtil';
 import { createCaptureFilename } from '../../../../src/util/CaptureUtil';
 import { EpgsShare } from '@/platform/EpgsShare';
 import { playbackClock, takeDueComments } from '@/util/NativeCommentClock';
@@ -58,12 +59,15 @@ import {
     setNativeRect,
 } from '@/platform/NativePlayer';
 import {
-    countHlsSegments,
     decideNativeSource,
     formatNativeStatsLine,
     hasMpeg2HardwareDecoder,
     NativeSourceDecision,
 } from '@/platform/nativePlayerSourceUtils';
+import NativeVideoControls from './native/NativeVideoControls.vue';
+import NativeRectTracker from './native/NativeRectTracker';
+import NativeHlsSession from './native/NativeHlsSession';
+import { composeNativeCapture } from './native/NativeCapture';
 import { markRaw } from 'vue';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
@@ -73,9 +77,11 @@ type NativeContainer = 'hls' | 'original' | 'm2tsll';
 
 /**
  * ネイティブ映像プレイヤーのライブ表示。映像は WebView の背面に描かれ、この要素は透明な placeholder と操作バーを持つ。
+ * 操作バーは NativeVideoControls、録画シークバーは NativeSeekBar、矩形追従は NativeRectTracker、
+ * HLS の準備待ちと keep は NativeHlsSession、キャプチャの合成は NativeCapture が受け持つ。
  * BaseVideo は継承しない (DPlayer 経路と独立させるため)。
  */
-@Component({})
+@Component({ components: { NativeVideoControls } })
 class NativeVideo extends Vue {
     @Prop({ default: 0 })
     public channelId!: number;
@@ -134,9 +140,7 @@ class NativeVideo extends Vue {
     private destroyed = false;
     // 開始・切替の世代。古い非同期処理の結果を捨てるために使う
     private generation = 0;
-    private resizeObserver: ResizeObserver | null = null;
-    private rectFrameId: number | null = null;
-    private keepTimerId: number | null = null;
+    private rectTracker: NativeRectTracker | null = null;
     private statsTimerId: number | null = null;
     private listenerHandles: PluginListenerHandle[] = [];
     private danmakuRenderer: NativeDanmakuRenderer | null = null;
@@ -153,12 +157,12 @@ class NativeVideo extends Vue {
     private audioOnly = false;
     private awaitingResumeClock = false;
 
-    private static readonly KEEP_INTERVAL_MS = 5000;
     private static readonly STATS_INTERVAL_MS = 5000;
-    private static readonly HLS_READY_TIMEOUT_MS = 30000;
-    private static readonly HLS_READY_POLL_INTERVAL_MS = 300;
 
     private streamApi: IStreamApiModel = markRaw(container.get<IStreamApiModel>('IStreamApiModel'));
+    private hlsSession: NativeHlsSession = markRaw(
+        new NativeHlsSession(container.get<IStreamApiModel>('IStreamApiModel')),
+    );
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
 
     /** 操作バーに出す状態文言 */
@@ -172,12 +176,8 @@ class NativeVideo extends Vue {
 
     public mounted(): void {
         document.documentElement.classList.add('native-video-active');
-        this.resizeObserver = markRaw(new ResizeObserver(this.scheduleRectUpdate));
-        const placeholder = this.getPlaceholder();
-        if (placeholder !== null) this.resizeObserver.observe(placeholder);
-        window.addEventListener('scroll', this.scheduleRectUpdate, true);
-        window.addEventListener('resize', this.scheduleRectUpdate);
-        window.addEventListener('orientationchange', this.scheduleRectUpdate);
+        this.rectTracker = markRaw(new NativeRectTracker(() => this.getPlaceholder(), setNativeRect));
+        this.rectTracker.start();
         this.statsTimerId = window.setInterval(this.refreshStats, NativeVideo.STATS_INTERVAL_MS);
         const canvas = this.$refs.danmakuCanvas as HTMLCanvasElement | undefined;
         if (canvas !== undefined) this.danmakuRenderer = markRaw(new NativeDanmakuRenderer(canvas, this.getPlaybackClock));
@@ -199,11 +199,8 @@ class NativeVideo extends Vue {
         window.removeEventListener('storage', this.onMuteStorage);
         window.removeEventListener('jikkyo-comment-mute-settings-updated', this.refreshMuteSettings);
         document.documentElement.classList.remove('native-video-active');
-        this.resizeObserver?.disconnect();
-        this.resizeObserver = null;
-        window.removeEventListener('scroll', this.scheduleRectUpdate, true);
-        window.removeEventListener('resize', this.scheduleRectUpdate);
-        window.removeEventListener('orientationchange', this.scheduleRectUpdate);
+        this.rectTracker?.stop();
+        this.rectTracker = null;
         this.clearTimers();
         const handles = this.listenerHandles;
         this.listenerHandles = [];
@@ -229,15 +226,9 @@ class NativeVideo extends Vue {
         this.startComments();
     }
 
-    public formatTime(seconds: number): string {
-        const value = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
-        const hours = Math.floor(value / 3600);
-        const minutes = Math.floor(value / 60) % 60;
-        return `${hours > 0 ? `${hours}:` : ''}${hours > 0 ? String(minutes).padStart(2, '0') : minutes}:${String(value % 60).padStart(2, '0')}`;
-    }
-
-    public onSeekInput(event: Event): void {
-        void this.seekRecorded(Number((event.target as HTMLInputElement).value));
+    /** 録画シークバーの位置が確定したとき */
+    public onSeek(position: number): void {
+        void this.seekRecorded(position);
     }
 
     public seekBy(seconds: number): void {
@@ -285,22 +276,12 @@ class NativeVideo extends Vue {
             const generation = this.generation;
             const captured = await captureNativeFrame({ format: 'jpeg' });
             if (this.isStale(generation)) throw new Error('映像の切替中です');
-            if (Math.abs(this.getPlaybackClock() - (captured.positionSec + (!this.isLive && getNativeOs() === 'ios' ? this.hlsOffset : 0))) > 5) throw new Error('映像と弾幕の時刻を合わせられません');
-            const overlay = this.danmakuRenderer?.captureAt(captured.positionSec + (!this.isLive && getNativeOs() === 'ios' ? this.hlsOffset : 0)) ?? null;
-            const image = new Image();
-            image.src = captured.dataUrl;
-            await image.decode();
-            const canvas = document.createElement('canvas');
-            canvas.width = captured.width;
-            canvas.height = captured.height;
-            const context = canvas.getContext('2d');
-            if (!context) throw new Error('映像を合成できません');
-            context.drawImage(image, 0, 0, canvas.width, canvas.height);
-            if (overlay && overlay.width > 0 && overlay.height > 0) {
-                const rect = getNativeCaptureSourceRect(overlay.width, overlay.height, canvas.width, canvas.height);
-                context.drawImage(overlay, rect.x, rect.y, rect.width, rect.height, 0, 0, canvas.width, canvas.height);
+            const sourceTime = captured.positionSec + this.getHlsOffset();
+            if (Math.abs(this.getPlaybackClock() - sourceTime) > 5) {
+                throw new Error('映像と弾幕の時刻を合わせられません');
             }
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+            const overlay = this.danmakuRenderer?.captureAt(sourceTime) ?? null;
+            const dataUrl = await composeNativeCapture(captured, overlay);
             const now = this.broadcastTime === null ? new Date() : new Date(this.broadcastTime.time + Date.now() - this.broadcastTime.receivedAt);
             const filename = createCaptureFilename(this.programName || 'capture', now);
             let claimed = false;
@@ -322,27 +303,13 @@ class NativeVideo extends Vue {
     }
 
     private showCaptureError(error: unknown): void {
-        const details = error !== null && typeof error === 'object'
-            ? `${'code' in error ? String(error.code) + ': ' : ''}${'message' in error ? String(error.message) : String(error)}`
-            : String(error);
-        const reason = /NOT_READY/i.test(details) ? '映像の準備ができていません' :
-            /permission|denied|権限/i.test(details) ? '写真へのアクセスが許可されていません' :
-                /pixelcopy/i.test(details) ? '映像フレームの取得に失敗しました' : details;
+        const reason = describeCaptureError(error);
         this.snackbarState.open({ color: 'error', text: `キャプチャに失敗しました: ${reason}` });
     }
 
-    /** 映像の矩形を次のフレームで通知する (スクロール・リサイズを間引く) */
-    public scheduleRectUpdate(): void {
-        if (this.rectFrameId !== null || this.destroyed === true) return;
-        this.rectFrameId = window.requestAnimationFrame(this.flushRectUpdate);
-    }
-
-    private flushRectUpdate(): void {
-        this.rectFrameId = null;
-        const placeholder = this.getPlaceholder();
-        if (placeholder === null || this.destroyed === true) return;
-        const rect = placeholder.getBoundingClientRect();
-        setNativeRect({ x: rect.left, y: rect.top, width: rect.width, height: rect.height }).catch(err => console.error(err));
+    /** iOS の録画 HLS は開始位置の分だけ時刻がずれるため、その分を足して映像の時刻へ直す */
+    private getHlsOffset(): number {
+        return !this.isLive && getNativeOs() === 'ios' ? this.hlsOffset : 0;
     }
 
     private getPlaceholder(): HTMLElement | null {
@@ -368,7 +335,7 @@ class NativeVideo extends Vue {
         } catch (err) {
             console.error(err);
         }
-        this.scheduleRectUpdate();
+        this.rectTracker?.schedule();
         await this.startPlayback();
     }
 
@@ -444,8 +411,8 @@ class NativeVideo extends Vue {
             return;
         }
         this.streamId = streamId;
-        this.keepTimerId = window.setInterval(this.keepStream, NativeVideo.KEEP_INTERVAL_MS);
-        await this.waitForVariantPlaylist(streamId, generation);
+        this.hlsSession.startKeep(() => this.streamId);
+        await this.hlsSession.waitForVariantPlaylist(streamId, () => this.isStale(generation));
         if (this.isStale(generation) === true) return;
         await loadNativePlayer({ path: `/streamfiles/stream${streamId}.m3u8`, autoplay: true });
     }
@@ -457,8 +424,8 @@ class NativeVideo extends Vue {
         const streamId = await this.streamApi.startRecordedHLS(this.videoFileId, position, this.hlsMode ?? this.mode);
         if (this.isStale(generation)) { await this.streamApi.stop(streamId).catch(err => console.error(err)); return; }
         this.streamId = streamId;
-        this.keepTimerId = window.setInterval(this.keepStream, NativeVideo.KEEP_INTERVAL_MS);
-        await this.waitForVariantPlaylist(streamId, generation);
+        this.hlsSession.startKeep(() => this.streamId);
+        await this.hlsSession.waitForVariantPlaylist(streamId, () => this.isStale(generation));
         if (!this.isStale(generation)) await loadNativePlayer({ path: `/streamfiles/stream${streamId}.m3u8`, autoplay });
     }
 
@@ -467,40 +434,11 @@ class NativeVideo extends Vue {
         const generation = ++this.generation;
         const oldStream = this.streamId;
         this.streamId = null;
-        this.clearKeepTimer();
+        this.hlsSession.stopKeep();
         this.ready = false;
         this.setClockRunning(false);
         await this.teardown(oldStream, false);
         if (!this.isStale(generation)) await this.startRecordedHls(position, generation, autoplay);
-    }
-
-    /** iOS の AVPlayer は変種プレイリストに 2 本以上のセグメントが揃うまで読み込めないため待つ */
-    private async waitForVariantPlaylist(streamId: number, generation: number): Promise<void> {
-        const deadline = Date.now() + NativeVideo.HLS_READY_TIMEOUT_MS;
-        for (;;) {
-            if (this.isStale(generation) === true) return;
-            const count = await this.fetchSegmentCount(streamId);
-            if (count >= 2) return;
-            if (Date.now() >= deadline) throw new Error('HLS の準備がタイムアウトしました');
-            await new Promise<void>(resolve => window.setTimeout(resolve, NativeVideo.HLS_READY_POLL_INTERVAL_MS));
-        }
-    }
-
-    private async fetchSegmentCount(streamId: number): Promise<number> {
-        try {
-            const response = await fetch(`./streamfiles/stream${streamId}v.m3u8`, { cache: 'no-store' });
-            if (response.ok === false) return 0;
-
-            return countHlsSegments(await response.text());
-        } catch (_err) {
-            return 0;
-        }
-    }
-
-    /** 配信中は 5 秒ごとに停止タイマーを延ばす */
-    private keepStream(): void {
-        if (this.streamId === null) return;
-        this.streamApi.keep(this.streamId).catch(err => console.error(err));
     }
 
     /** 配信先の変更: 今の再生を止めてから読み直す */
@@ -508,7 +446,7 @@ class NativeVideo extends Vue {
         const generation = ++this.generation;
         const streamId = this.streamId;
         this.streamId = null;
-        this.clearKeepTimer();
+        this.hlsSession.stopKeep();
         this.stopComments();
         this.danmakuRenderer?.clear();
         this.setClockRunning(false);
@@ -519,7 +457,7 @@ class NativeVideo extends Vue {
         this.errorMessage = '';
         this.statsText = '';
         this.noDecoderSeen = false;
-        this.scheduleRectUpdate();
+        this.rectTracker?.schedule();
         await this.teardown(streamId, false);
         if (this.isStale(generation)) return;
         this.startComments();
@@ -566,7 +504,7 @@ class NativeVideo extends Vue {
     private onNativeClock(clock: NativePlayerClock): void {
         if (this.destroyed === true) return;
         if (!this.audioOnly) this.awaitingResumeClock = false;
-        this.clockPosition = clock.positionSec + (!this.isLive && getNativeOs() === 'ios' ? this.hlsOffset : 0);
+        this.clockPosition = clock.positionSec + this.getHlsOffset();
         if (!this.isLive && !this.seekingRecorded) {
             this.displayPosition = this.clockPosition;
             if (getNativeOs() !== 'ios' && clock.durationSec !== null && clock.durationSec > 0) this.totalDuration = clock.durationSec;
@@ -740,22 +678,11 @@ class NativeVideo extends Vue {
         this.danmakuRenderer?.enqueue(comment);
     }
 
-    private clearKeepTimer(): void {
-        if (this.keepTimerId !== null) {
-            window.clearInterval(this.keepTimerId);
-            this.keepTimerId = null;
-        }
-    }
-
     private clearTimers(): void {
-        this.clearKeepTimer();
+        this.hlsSession.stopKeep();
         if (this.statsTimerId !== null) {
             window.clearInterval(this.statsTimerId);
             this.statsTimerId = null;
-        }
-        if (this.rectFrameId !== null) {
-            window.cancelAnimationFrame(this.rectFrameId);
-            this.rectFrameId = null;
         }
     }
 }

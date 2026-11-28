@@ -1,0 +1,76 @@
+import type IStreamApiModel from '@/model/api/streams/IStreamApiModel';
+import { countHlsSegments } from '@/platform/nativePlayerSourceUtils';
+
+/**
+ * iOS のネイティブ HLS 配信 1 本ぶんの keep タイマーと準備待ちを扱う。
+ * 配信の開始・停止 (startLiveHLS 等) は呼び出し側が行う。
+ */
+export default class NativeHlsSession {
+    /** 配信中は 5 秒ごとに停止タイマーを延ばす */
+    public static readonly KEEP_INTERVAL_MS = 5000;
+    /** 変種プレイリストに 2 本以上のセグメントが揃うまでの待ち時間の上限 */
+    public static readonly READY_TIMEOUT_MS = 30000;
+    /** 準備待ちの確認間隔 */
+    public static readonly READY_POLL_INTERVAL_MS = 300;
+
+    private keepTimerId: number | null = null;
+
+    /**
+     * @param streamApi keep を呼ぶ配信 API
+     */
+    constructor(private readonly streamApi: Pick<IStreamApiModel, 'keep'>) {}
+
+    /**
+     * keep タイマーを始める。タイマーごとに getStreamId で現在の配信 ID を読む (null のときは何もしない)
+     * @param getStreamId 現在の配信 ID を返す関数
+     */
+    public startKeep(getStreamId: () => number | null): void {
+        // 方式の切替で HLS を開き直したとき、前のタイマーが残って keep が二重に走らないようにする
+        this.stopKeep();
+        this.keepTimerId = window.setInterval(() => this.keepOnce(getStreamId), NativeHlsSession.KEEP_INTERVAL_MS);
+    }
+
+    /** keep タイマーを止める */
+    public stopKeep(): void {
+        if (this.keepTimerId !== null) {
+            window.clearInterval(this.keepTimerId);
+            this.keepTimerId = null;
+        }
+    }
+
+    /**
+     * iOS の AVPlayer は変種プレイリストに 2 本以上のセグメントが揃うまで読み込めないため待つ
+     * @param streamId 配信 ID
+     * @param isStale 世代が古くなったら true を返す関数。true になった時点で待ちを終える
+     * @throws 制限時間内に準備できなかったとき
+     */
+    public async waitForVariantPlaylist(streamId: number, isStale: () => boolean): Promise<void> {
+        const deadline = Date.now() + NativeHlsSession.READY_TIMEOUT_MS;
+        for (;;) {
+            if (isStale() === true) return;
+            const count = await this.fetchSegmentCount(streamId);
+            if (count >= 2) return;
+            if (Date.now() >= deadline) throw new Error('HLS の準備がタイムアウトしました');
+            await new Promise<void>(resolve => {
+                window.setTimeout(resolve, NativeHlsSession.READY_POLL_INTERVAL_MS);
+            });
+        }
+    }
+
+    private keepOnce(getStreamId: () => number | null): void {
+        const streamId = getStreamId();
+        if (streamId === null) return;
+        this.streamApi.keep(streamId).catch(err => console.error(err));
+    }
+
+    private async fetchSegmentCount(streamId: number): Promise<number> {
+        try {
+            const response = await fetch(`./streamfiles/stream${streamId}v.m3u8`, { cache: 'no-store' });
+            if (response.ok === false) return 0;
+
+            return countHlsSegments(await response.text());
+        } catch (_err) {
+            return 0;
+        }
+    }
+}

@@ -94,3 +94,8 @@ html.native-video-active *:has(.native-video-placeholder) {
 .native-video-timeline span {
     white-space: nowrap;
 }
+
+/* 録画シークバーは操作バーの flex に直接並べる (ルートの箱を作らず、子を従来どおり 1 段の flex として扱う) */
+.native-video-seek {
+    display: contents;
+}
