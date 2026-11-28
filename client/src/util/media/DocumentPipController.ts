@@ -36,6 +36,8 @@ export interface DocumentPipControllerOptions {
     isBlocked?: () => boolean;
     width?: number;
     height?: number;
+    /** PiP 窓が chrome の中の document と入れ替わったとき (開いた: 窓の document / 閉じた: null) に呼ばれる。キー操作の listener を付け替えるため */
+    onDocumentChanged?: (doc: Document | null) => void;
     /** PiP 窓が閉じた (ユーザーが閉じた場合を含む) ときに呼ばれる */
     onClosed?: () => void;
 }
@@ -63,6 +65,7 @@ export default class DocumentPipController {
     private readonly handlePipHide = (): void => {
         this.restore();
         this.pipWindow = null;
+        this.options.onDocumentChanged?.(null);
         this.options.onClosed?.();
     };
 
@@ -125,6 +128,7 @@ export default class DocumentPipController {
 
         this.pipWindow = pip;
         pip.addEventListener('pagehide', this.handlePipHide);
+        this.options.onDocumentChanged?.(pip.document);
 
         // 要素を移すと映像が一時停止することがあるため、元が再生中なら再開する (失敗しても止まったままにする)
         if (wasPlaying === true && request.video !== null) {
@@ -142,6 +146,7 @@ export default class DocumentPipController {
         this.pipWindow = null;
         pip.removeEventListener('pagehide', this.handlePipHide);
         this.restore();
+        this.options.onDocumentChanged?.(null);
         try {
             pip.close();
         } catch {

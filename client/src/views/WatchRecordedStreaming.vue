@@ -108,6 +108,7 @@ import backgroundAudioSession from '@/platform/BackgroundAudioSession';
 import { buildAudioPath } from '@/platform/backgroundAudioUtils';
 import { BACKGROUND_AUDIO_PLACEHOLDER_TEXT, nextVideoSuspended } from '@/platform/backgroundAudioVideoUtils';
 import * as apid from '../../../api';
+import { isRequestedPlayPositionInRange, parseRequestedPlayPosition } from '@/components/video/ResumePositionUtil';
 
 type RecordedTargetValidation = { valid: true; videoFileType: apid.VideoFileType | null } | { valid: false; kind: 'recorded' | 'videoFile' };
 
@@ -453,6 +454,8 @@ class WatchRecordedStreaming extends Vue {
         const streamingType = parseRecordedStreamingType(streamingTypeQuery);
         const mode = parseWatchRouteInteger(this.$route.query.mode, 0);
         const profile = typeof this.$route.query.profile === 'string' ? this.$route.query.profile : undefined;
+        // 視聴 URL の position (秒) は初回の再生位置。配信方式は開始位置 (ss) を先に決めるため、長さが分かったうえで範囲内のときだけ使う
+        const requestedPosition = parseRequestedPlayPosition(this.$route.query.position);
 
         this.$nextTick(async () => {
             if (streamingTypeQuery !== null && streamingType === null) {
@@ -474,6 +477,9 @@ class WatchRecordedStreaming extends Vue {
                 } else {
                     // ニコニコ実況 過去ログ再生用パラメータ取得
                     const jikkyoKakologParam = await this.getJikkyoKakologParam(recordedId, videoFileId);
+                    // 範囲外・長さ不明の position は無視する (WatchRecorded と同じ規則)
+                    const duration = requestedPosition === null ? 0 : await this.videoApiModel.getDuration(videoFileId).catch(() => 0);
+                    const requestedPlayPosition = requestedPosition !== null && isRequestedPlayPositionInRange(requestedPosition, duration) ? requestedPosition : null;
 
                     if (streamingType === 'hls') {
                         this.videoParam = {
@@ -482,6 +488,7 @@ class WatchRecordedStreaming extends Vue {
                             videoFileId: videoFileId,
                             mode: mode,
                             profile,
+                            ...(requestedPlayPosition === null ? {} : { playPosition: requestedPlayPosition }),
                             ...(jikkyoKakologParam ?? {}),
                         };
                     } else {
@@ -492,6 +499,7 @@ class WatchRecordedStreaming extends Vue {
                             streamingType: streamingType,
                             mode: mode,
                             profile,
+                            ...(requestedPlayPosition === null ? {} : { playPosition: requestedPlayPosition }),
                             ...(jikkyoKakologParam ?? {}),
                         };
                     }

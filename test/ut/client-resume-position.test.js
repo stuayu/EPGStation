@@ -40,3 +40,44 @@ test('要求位置は長さの範囲内だけ使い、長さが不明なら無�
     assert.equal(M.isRequestedPlayPositionInRange(10, 0), false);
     assert.equal(M.isRequestedPlayPositionInRange(10, Infinity), false);
 });
+
+function loadContainerResumeMethods() {
+    const source = fs.readFileSync(path.resolve(__dirname, '../../client/src/components/video/VideoContainer.vue'), 'utf8');
+    const native = source.slice(source.indexOf('    private async prepareNativeResume()'), source.indexOf('    public onNativePlaybackPosition'));
+    const web = source.slice(source.indexOf('    private async applyResumePosition()'), source.indexOf('    /**\n     * データ放送', source.indexOf('    private async applyResumePosition()')));
+    const code = ts.transpileModule(`class Resume { ${native} ${web} }; module.exports = Resume;`, {
+        compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const mod = { exports: {} };
+    new Function('module', 'isRequestedPlayPositionInRange', code)(mod, M.isRequestedPlayPositionInRange);
+    return mod.exports;
+}
+
+test('ストリーミングの明示位置は履歴より優先し、未指定時は履歴を復元する', async () => {
+    const Resume = loadContainerResumeMethods();
+    for (const type of ['RecordedHLS', 'RecordedStreaming']) {
+        for (const [requested, expected] of [[0, 0], [35, 35], [undefined, 70]]) {
+            const instance = new Resume();
+            const seeks = [];
+            Object.assign(instance, {
+                videoParam: { type, ...(requested === undefined ? {} : { playPosition: requested }) },
+                getVideo: () => ({ setCurrentTime: value => seeks.push(value), getDuration: () => 100 }),
+                getVideoFileId: () => 1,
+                videoApi: { getPlaybackPosition: async () => ({ status: 'watching', position: 70 }) },
+            });
+            await instance.applyResumePosition();
+            assert.deepEqual(seeks, requested === undefined ? [expected] : []);
+        }
+    }
+});
+
+test('ネイティブ再生は明示された 0 秒を履歴より優先する', async () => {
+    const Resume = loadContainerResumeMethods();
+    const instance = new Resume();
+    Object.assign(instance, {
+        nativeRecordedSource: { videoFileId: 1 }, videoParam: { playPosition: 0 },
+        videoApi: { getPlaybackPosition: async () => ({ status: 'watching', position: 70 }), getDuration: async () => 100 },
+    });
+    await instance.prepareNativeResume();
+    assert.equal(instance.nativeInitialPosition, 0);
+});

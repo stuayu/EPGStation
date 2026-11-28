@@ -323,6 +323,8 @@ import { isNativeApp } from '@/platform/nativeApp';
 import MediaSessionController, { getBrowserMediaSession } from '@/util/media/MediaSessionController';
 import WakeLockController, { getBrowserWakeLock } from '@/util/media/WakeLockController';
 import DocumentPipController, { getBrowserDocumentPictureInPicture } from '@/util/media/DocumentPipController';
+import KeyboardShortcutController, { KeyboardShortcutHandlers } from '@/util/media/KeyboardShortcutController';
+import { CurrentPlaybackSnapshot, setCurrentPlaybackProvider } from '@/util/media/EpisodePlaybackCarry';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import { readNativePlayerSettings, shouldUseNativePlayer } from '@/platform/nativePlayerSettingsUtils';
 import * as VideoParam from '@/components/video/ViedoParam';
@@ -350,7 +352,7 @@ import {
     updatePlaybackFreezeHealthyPlayback,
 } from '@/util/PlaybackFreezeRecoveryUtil';
 import * as apid from '../../../../api';
-import { VIDEO_SHORTCUTS } from '../../../../src/util/VideoShortcutUtil';
+import { getVideoShortcutHelpItems, VideoShortcut } from '../../../../src/util/VideoShortcutUtil';
 import {
     canAutoFallback,
     appendPlaybackFreezeSample,
@@ -404,7 +406,10 @@ class VideoContainer extends Vue {
     public playbackProfiles: apid.PlaybackProfile[] = [];
     public selectedPlaybackId = 'auto';
     public isShortcutHelpOpen = false;
-    public readonly videoShortcuts = VIDEO_SHORTCUTS;
+    // 「?」ヘルプの一覧。キーボードショートカットの別名は設定と再生種別で絞る (定義は VideoShortcutUtil)
+    public get videoShortcuts(): VideoShortcut[] {
+        return getVideoShortcutHelpItems({ kind: this.isLivePlayback() ? 'live' : 'recorded', keyboardShortcutEnabled: this.isKeyboardShortcutEnabled() });
+    }
     public get isMobile(): boolean {
         return this.$vuetify.display.smAndDown;
     }
@@ -447,7 +452,10 @@ class VideoContainer extends Vue {
         ]);
         this.nativeRecordedDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
         const requested = 'playPosition' in this.videoParam ? this.videoParam.playPosition : undefined;
-        this.nativeInitialPosition = typeof requested === 'number' && requested > 0 ? requested : history !== null && history.status !== 'watched' ? history.position : 0;
+        this.nativeInitialPosition =
+            typeof requested === 'number' && isRequestedPlayPositionInRange(requested, this.nativeRecordedDuration)
+                ? requested
+                : history !== null && history.status !== 'watched' ? history.position : 0;
         this.resumeReady = true;
         this.nativeResumeLoaded = true;
     }
@@ -531,6 +539,7 @@ class VideoContainer extends Vue {
     private mediaSessionController: MediaSessionController | null = null;
     private wakeLockController: WakeLockController | null = null;
     private documentPipController: DocumentPipController | null = null;
+    private keyboardShortcutController: KeyboardShortcutController | null = null;
     // Document PiP で映像を持ち出したプレイヤー。作り直しの判定に使う (DPlayer を reactive に包まないため markRaw)
     private readonly documentPipState = markRaw({ player: null as DPlayer | null });
     private playbackFrameProbe = markRaw({
@@ -1231,9 +1240,12 @@ class VideoContainer extends Vue {
         this.documentPipController?.dispose();
         this.mediaSessionController?.dispose();
         this.wakeLockController?.dispose();
+        this.keyboardShortcutController?.dispose();
         this.mediaSessionController = null;
         this.wakeLockController = null;
         this.documentPipController = null;
+        this.keyboardShortcutController = null;
+        setCurrentPlaybackProvider(null);
         this.stopPlaybackStallMonitor();
         this.savePlaybackPositionWithBeacon();
         document.removeEventListener('webkitfullscreenchange', this.fullScreenListener, false);
@@ -1780,6 +1792,11 @@ class VideoContainer extends Vue {
             this.resumeReady = true;
             return;
         }
+        // 配信では初期位置から既に開始しているため、履歴による再シークを行わない。
+        if ((this.videoParam.type === 'RecordedHLS' || this.videoParam.type === 'RecordedStreaming') && typeof this.videoParam.playPosition === 'number') {
+            this.resumeReady = true;
+            return;
+        }
         // 視聴 URL で位置が指定された通常の録画は、視聴位置の履歴より優先する (長さの範囲外は無視して従来どおり)
         const requestedPosition = this.videoParam.type === 'Normal' && 'playPosition' in this.videoParam ? this.videoParam.playPosition : undefined;
         if (typeof requestedPosition === 'number' && isRequestedPlayPositionInRange(requestedPosition, video.getDuration())) {
@@ -1879,14 +1896,92 @@ class VideoContainer extends Vue {
                 api: getBrowserDocumentPictureInPicture(),
                 sourceDocument: document,
                 isBlocked: (): boolean => this.dataBroadcastingEnabled === true,
+                // PiP 窓の中でもキー操作を効かせるため、窓の document へ listener を付け替える
+                onDocumentChanged: (doc: Document | null): void => {
+                    this.keyboardShortcutController?.attachPictureInPictureDocument(doc);
+                },
                 onClosed: (): void => {
                     this.documentPipState.player = null;
                 },
             }),
         );
+        this.keyboardShortcutController = markRaw(
+            new KeyboardShortcutController({
+                kind: this.isLivePlayback() ? 'live' : 'recorded',
+                // 端末設定 (既定 ON)。設定値は毎回読む。ネイティブ (Capacitor) の映像は DPlayer ではないため対象外
+                isEnabled: (): boolean => isNative === false && this.isKeyboardShortcutEnabled(),
+                handlers: this.createKeyboardShortcutHandlers(),
+            }),
+        );
+        this.keyboardShortcutController.attach(document);
+        // 録画の再生中だけ、同じ話数の別録画へ切り替えるときの再生位置を NextUp が読めるようにする
+        setCurrentPlaybackProvider(isNative || this.isLivePlayback() ? null : (): CurrentPlaybackSnapshot | null => this.readCurrentPlaybackSnapshot());
         this.updateMediaSessionMetadata();
         this.onNextEpisodeAvailabilityChanged();
         void this.onMediaRecordedIdChanged();
+    }
+
+    /**
+     * キーボードショートカットの処理を映像・PiP・字幕などの既存処理へ結び付ける
+     * @return KeyboardShortcutHandlers
+     */
+    private createKeyboardShortcutHandlers(): KeyboardShortcutHandlers {
+        return {
+            // K: 再生 / 一時停止 (Space と同じ)
+            togglePlay: (): void => {
+                const base = this.getVideo();
+                const el = this.getHtmlVideo();
+                if (base === null || el === null) return;
+                if (el.paused) void base.play();
+                else base.pause();
+            },
+            // M: ミュート (Q と同じ)
+            toggleMute: (): void => {
+                const el = this.getHtmlVideo();
+                if (el !== null) el.muted = !el.muted;
+            },
+            // P: PiP (E と同じ)
+            togglePip: (): void => this.toggleKeyboardPip(),
+            // N: 次の話 (録画のみ。Media Session の nexttrack と同じ)
+            nextEpisode: (): void => {
+                if (this.isLivePlayback() === false && this.hasNextEpisode === true) this.$emit('nextEpisode');
+            },
+        };
+    }
+
+    /**
+     * キーボードショートカット (別名) を使う設定か。既定 ON
+     * @return boolean
+     */
+    private isKeyboardShortcutEnabled(): boolean {
+        return container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().isEnableKeyboardShortcut !== false;
+    }
+
+    /**
+     * P キー: Document PiP を開いていれば閉じ、設定が有効なら専用窓を開く。それ以外は DPlayer の PiP ボタンに任せる
+     */
+    private toggleKeyboardPip(): void {
+        const pip = this.documentPipController;
+        if (pip !== null && pip.isOpen() === true) {
+            pip.close();
+            return;
+        }
+        if (pip !== null && pip.canOpen() === true && container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().isUseDocumentPictureInPicture === true) {
+            void this.openDocumentPip();
+            return;
+        }
+        const dp = this.getPlaybackDPlayer() as unknown as { template?: { pipButton?: HTMLElement } } | null;
+        dp?.template?.pipButton?.click();
+    }
+
+    /**
+     * NextUp の話数引き継ぎに渡す再生中の状態。映像が無ければ null
+     * @return CurrentPlaybackSnapshot | null
+     */
+    private readCurrentPlaybackSnapshot(): CurrentPlaybackSnapshot | null {
+        const base = this.getVideo();
+        if (base === null) return null;
+        return { videoFileId: this.getVideoFileId(), position: base.getCurrentTime(), duration: base.getDuration() };
     }
 
     /** 再生種別がライブか (ライブは seek 系を Media Session に出さない) */

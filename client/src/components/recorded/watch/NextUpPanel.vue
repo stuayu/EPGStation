@@ -73,6 +73,18 @@ import { resolveNextEpisode, sortEpisodeGroups } from '@/util/NextEpisodeResolve
 import type { NextEpisodeResolution } from '@/util/NextEpisodeResolver';
 import WatchStatusUtil from '@/util/WatchStatusUtil';
 import { parseRecordedStreamingType } from '@/util/StreamingTypeUtil';
+import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
+import {
+    buildEpisodeCarryRoute,
+    describeEpisodeCarryFailure,
+    resolveEpisodeCarryVideoId,
+    EpisodeCarryRouteLike,
+    findBroadcastIdOfRecording,
+    findVideoFileTiming,
+    readCurrentPlayback,
+    resolveEpisodeCarry,
+    CurrentPlaybackSnapshot,
+} from '@/util/media/EpisodePlaybackCarry';
 import type { RecordedStreamingType } from '@/util/StreamingTypeUtil';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../../api';
@@ -131,6 +143,7 @@ class NextUpPanel extends Vue {
     private api = container.get<IRecordedApiModel>('IRecordedApiModel');
     private seriesApi = container.get<ISeriesApiModel>('ISeriesApiModel');
     private settingModel = container.get<ISettingStorageModel>('ISettingStorageModel');
+    private snackbarState = container.get<ISnackbarState>('ISnackbarState');
 
     private onKeydown(e: KeyboardEvent): void {
         if (e.key !== 'n' && e.key !== 'N') return;
@@ -449,30 +462,96 @@ class NextUpPanel extends Vue {
      * @param recording: apid.SeriesEpisodeRecording
      */
     playRecording(recording: apid.SeriesEpisodeRecording): void {
-        this.play({ recordedId: recording.recordedId, videoFiles: recording.videoFiles });
+        void this.playSeriesRecording({ recordedId: recording.recordedId, videoFiles: recording.videoFiles });
     }
 
     play(target: PlayableRecording): void {
+        const location = this.resolvePlayLocation(target);
+        if (location !== null) void this.$router.push(location);
+    }
+
+    /**
+     * 再生する録画の遷移先を決める (配信方式・録画の種類から)。不正な配信方式なら null
+     * @param target 再生する録画
+     * @return EpisodeCarryRouteLike | null
+     */
+    private resolvePlayLocation(target: PlayableRecording): EpisodeCarryRouteLike | null {
         const video = this.pickVideo(target.videoFiles);
-        if (video === null) {
-            void this.$router.push(`/recorded/detail/${target.recordedId}`);
-            return;
-        }
+        if (video === null) return `/recorded/detail/${target.recordedId}`;
         if (video.type === 'encoded' && (this.streamingType === null || this.mode === null)) {
-            void this.$router.push({ path: '/recorded/watch', query: { videoId: String(video.id), recordedId: String(target.recordedId) } });
-            return;
+            return { path: '/recorded/watch', query: { videoId: String(video.id), recordedId: String(target.recordedId) } };
         }
         if (this.streamingType !== null && this.mode !== null) {
             const streamingType = parseRecordedStreamingType(this.streamingType);
             if (streamingType === null) {
                 console.error(`未知の録画配信方式です: ${String(this.streamingType)}`);
-
-                return;
+                return null;
             }
-            void this.$router.push({ path: `/recorded/streaming/${video.id}`, query: { recordedId: String(target.recordedId), streamingType: streamingType, mode: String(this.mode) } });
+            return { path: `/recorded/streaming/${video.id}`, query: { recordedId: String(target.recordedId), streamingType: streamingType, mode: String(this.mode) } };
+        }
+        return `/recorded/detail/${target.recordedId}`;
+    }
+
+    /**
+     * 話数の別録画を再生する。再生中ならその再生位置を、同じ放送回の別録画へ引き継ぐ (引き継げないときは通知して先頭から)
+     * @param target 再生する録画
+     */
+    private async playSeriesRecording(target: PlayableRecording): Promise<void> {
+        const location = this.resolvePlayLocation(target);
+        if (location === null) return;
+        const snapshot = readCurrentPlayback();
+        // 再生中でなければ (話数一覧だけを開いている) 引き継ぐものが無い
+        if (snapshot === null || snapshot.position <= 0) {
+            void this.$router.push(location);
             return;
         }
-        void this.$router.push(`/recorded/detail/${target.recordedId}`);
+        void this.$router.push(await this.resolveCarryLocation(target, location, snapshot));
+    }
+
+    /**
+     * 引き継ぎを反映した遷移先を求める。引き継げないときは理由を snackbar で出し、元の遷移先 (先頭から) を返す
+     * @param target 再生する録画
+     * @param location 元の遷移先
+     * @param snapshot 再生中の状態
+     * @return Promise<EpisodeCarryRouteLike>
+     */
+    private async resolveCarryLocation(target: PlayableRecording, location: EpisodeCarryRouteLike, snapshot: CurrentPlaybackSnapshot): Promise<EpisodeCarryRouteLike> {
+        // 引き継ぎ先の経路が position を読めるか (読めない経路は先頭から再生する)
+        if (buildEpisodeCarryRoute(location, 0) === null) {
+            this.snackbarState.open({ text: 'この配信方式では再生位置を引き継げないため先頭から再生します' });
+            return location;
+        }
+        const targetVideoId = resolveEpisodeCarryVideoId(location);
+
+        // 録画の開始時刻と長さは録画 API から引く (話数一覧には無い)。取れなくても秒数のまま判定する
+        let fromItem: apid.RecordedItem | null = null;
+        let toItem: apid.RecordedItem | null = null;
+        try {
+            fromItem = await this.api.get(this.recordedId, false);
+            toItem = await this.api.get(target.recordedId, false);
+        } catch {
+            // 取得に失敗したら材料不足として扱う (startAt が null なら補正せず秒数のまま)
+        }
+        const fromTiming = snapshot.videoFileId === null || fromItem === null ? null : findVideoFileTiming(fromItem.videoFiles ?? [], snapshot.videoFileId);
+        const toTiming = targetVideoId === null || toItem === null ? null : findVideoFileTiming(toItem.videoFiles ?? [], targetVideoId);
+
+        const result = resolveEpisodeCarry({
+            from: {
+                broadcastId: findBroadcastIdOfRecording(this.episodes, this.recordedId),
+                startAt: fromTiming?.startAt ?? null,
+                position: snapshot.position,
+            },
+            to: {
+                broadcastId: findBroadcastIdOfRecording(this.episodes, target.recordedId),
+                startAt: toTiming?.startAt ?? null,
+                duration: toTiming?.duration ?? 0,
+            },
+        });
+        if (result.carried === false) {
+            this.snackbarState.open({ text: describeEpisodeCarryFailure(result.reason) });
+            return location;
+        }
+        return buildEpisodeCarryRoute(location, result.position) ?? location;
     }
 
     private getWatchStatus(item: apid.RecordedItem): apid.WatchStatus | undefined {

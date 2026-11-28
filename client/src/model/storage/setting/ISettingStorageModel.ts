@@ -80,6 +80,8 @@ export interface ISettingValue {
     isWatchVideoCompact: boolean;
     // 視聴画面の PiP ボタンで Document Picture-in-Picture (映像 + 字幕・実況の専用窓) を使うか (既定 OFF。対応ブラウザでのみ有効)
     isUseDocumentPictureInPicture: boolean;
+    // 視聴画面のキーボードショートカット (Space / 矢印 / M / F / P / C / D / S / N など) を使うか (端末ごと・既定 ON)
+    isEnableKeyboardShortcut: boolean;
     // 視聴画面のチャンネル一覧でピン留めしている放送局 (ChannelId の配列)
     pinnedChannelIds: number[];
     // 視聴画面の SNS 投稿パネルを有効にするか (既定 有効。連携アカウントが 0 件の場合はタブ自体を出さない)

@@ -77,6 +77,7 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
             isOpenWatchSidePanel: true,
             isWatchVideoCompact: false,
             isUseDocumentPictureInPicture: false,
+            isEnableKeyboardShortcut: true,
             watchSidePanelTab: 'program',
             pinnedChannelIds: [],
             isEnableSnsPanel: true,
@@ -97,6 +98,17 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
             captureEmbedMetadata: true,
             captureFormat: 'jpeg',
         };
+    }
+
+    /**
+     * 保存値を返す。キーボードショートカットは後から追加した項目のため、古い保存値に無いときは既定 (ON) で補う
+     * (設定画面のスイッチと視聴画面の判定を揃えるため)
+     * @return ISettingValue
+     */
+    public getSavedValue(): ISettingValue {
+        const saved = super.getSavedValue();
+        if (saved.isEnableKeyboardShortcut === undefined) return { ...saved, isEnableKeyboardShortcut: true };
+        return saved;
     }
 
     public getStorageKey(): string {

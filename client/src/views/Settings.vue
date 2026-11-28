@@ -635,6 +635,23 @@
                                     <v-switch v-model="storageModel.tmp.isUseDocumentPictureInPicture"></v-switch>
                                 </div>
                                 <div class="my-2 d-flex flex-row align-center">
+                                    <div style="flex: 1 1 auto; min-width: 0">
+                                        <v-list-item-title class="text-subtitle-1" style="white-space: normal">キーボードショートカットを使う</v-list-item-title>
+                                        <v-list-item-subtitle style="white-space: normal">視聴画面で K・M・P キー、録画視聴では N キーも使えます。入力欄にフォーカスがあるときは無効です</v-list-item-subtitle>
+                                    </div>
+                                    <v-spacer></v-spacer>
+                                    <v-switch v-model="storageModel.tmp.isEnableKeyboardShortcut"></v-switch>
+                                </div>
+                                <v-btn variant="text" @click="showKeyboardShortcutList = !showKeyboardShortcutList">ショートカット一覧を{{ showKeyboardShortcutList ? '閉じる' : '表示' }}</v-btn>
+                                <v-table v-if="showKeyboardShortcutList" density="compact" class="mb-2">
+                                    <tbody>
+                                        <tr v-for="row in keyboardShortcutRows" :key="row.keys">
+                                            <th class="text-no-wrap" style="width: 40%">{{ row.keys }}</th>
+                                            <td>{{ row.description }}</td>
+                                        </tr>
+                                    </tbody>
+                                </v-table>
+                                <div class="my-2 d-flex flex-row align-center">
                                     <div>
                                         <v-list-item-title class="text-subtitle-1">ニコニコ実況コメントを表示する</v-list-item-title>
                                         <v-list-item-subtitle>ライブ視聴時に NX-Jikkyo のコメントを弾幕表示します</v-list-item-subtitle>
@@ -788,6 +805,7 @@ import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
 import IScrollPositionState from '@/model/state/IScrollPositionState';
 import INavigationState from '@/model/state/navigation/INavigationState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
+import { getVideoShortcutHelpItems, VideoShortcut } from '../../../src/util/VideoShortcutUtil';
 import { ISettingStorageModel, GuideViewMode } from '@/model/storage/setting/ISettingStorageModel';
 import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
@@ -837,6 +855,12 @@ class Settings extends Vue {
     public clientSettingsSyncEnabled = container.get<ClientSettingsSyncModel>('ClientSettingsSyncModel').isEnabled();
     public showClientSettingsSyncChoice = false;
     public showJikkyoMuteDialog = false;
+    // 視聴画面 (録画) で使えるキーボードショートカットの一覧。設定画面から確認できるようにする
+    // 録画視聴で使える一覧 (「?」ヘルプと同じ定義。キーボードショートカットの別名はスイッチの状態に合わせて出す)
+    public get keyboardShortcutRows(): VideoShortcut[] {
+        return getVideoShortcutHelpItems({ kind: 'recorded', keyboardShortcutEnabled: this.storageModel.tmp.isEnableKeyboardShortcut !== false });
+    }
+    public showKeyboardShortcutList = false;
     public storageModel: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
     public playbackState: IPlaybackOptionsState = container.get<IPlaybackOptionsState>('IPlaybackOptionsState');
     public customPresetItems: CustomPresetForm[] = [];

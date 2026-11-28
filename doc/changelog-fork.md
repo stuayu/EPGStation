@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- 視聴画面のキーボードショートカットと、話数の別録画への再生位置引き継ぎ → 2026-11-29
 - 外部機器 (DLNA) の WebGUI と転送管理画面 → 2026-11-28
 - レコーダーとの転送ジョブ (Move / ダビング受信) → 2026-11-28
 - 録画のバックエンド切替 (Cold Standby) と切替の診断記録 → 2026-11-28
@@ -3653,3 +3654,31 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
 - **放送局名 (DLNA)**: 外部録画の `channelName` は、sidecar が DIDL の `upnp:channelName` を返したときだけ保存する。現行の sidecar (`dlna-sidecar/epgstation_dlna_sidecar/dto.py`) は送っていないため、保存値は null のまま。sidecar 側の対応は未実施。
 - **未対応**: 機器の手動 URL 登録、生 XML、章・サムネイル、移動の再開 (resumeMove)、ストリーム保存、保存先の指定。理由は対応表の I 節に書いた。
 - **未検証**: 実機の録画機・実転送・受信は未検証。描画と操作の流れは、モックの応答を返すローカルサーバに対する headless Chromium で 375px / 1280px の表示を確認した範囲に限る。
+
+## 視聴画面のキーボードショートカットと話数の別録画への再生位置引き継ぎ (2026-11-29)
+
+**背景**: 視聴画面には既存のキー操作があり、同じ話数の別録画 (TS とエンコード済みなど) への切り替えでは再生位置を引き継いでいなかった。`src/util/EpisodePlaybackPositionUtil.ts` の判定 (同一放送回だけ引き継ぎ、録画開始時刻の差で補正) は実装済みだったが画面に接続されていなかった。
+
+**キーボードショートカット**: 既存の視聴画面のキー (BaseVideo.handleExtraHotkey / DPlayer の hotkey / `src/util/VideoShortcutUtil.ts` の一覧) は正として残し、既存に無いキーの別名だけを足した。
+
+- K = 再生 / 一時停止 (Space と同じ)、M = ミュート (Q と同じ)、P = PiP (E と同じ)、N = 次の話へ (録画のみ。Media Session の nexttrack と同じ処理)
+- 処理は `client/src/util/media/KeyboardShortcutController.ts`。定義は `KeyboardEvent.code` で持ち、document の capture 段階で横取りして stopPropagation する (DPlayer の document hotkey・BaseVideo の container 側・NextUpPanel の N と二重に動かないため)
+- 入力欄・選択欄・contenteditable・Vuetify の入力フィールドにフォーカスがあるとき、IME 変換中、Ctrl / Alt / Meta / Shift 付きは無視する
+- キー・操作・対象と表記は `VIDEO_SHORTCUTS` の項目が正。コントローラーと「?」ヘルプ・設定画面の一覧はここから生成する。設定 OFF のときは別名を一覧から外し、ライブでは録画のみの N を外す
+- Document PiP 窓の document にも listener を付け替える (`DocumentPipController` の `onDocumentChanged` を追加。任意の口で既存の挙動は変えない)
+- 端末設定 `isEnableKeyboardShortcut` (既定 ON、端末ごと、サーバー同期しない)。古い保存値に無いときは `SettingStorageModel.getSavedValue()` が ON で補う
+
+**再生位置の引き継ぎ**: `client/src/util/media/EpisodePlaybackCarry.ts`
+- 再生中の位置は VideoContainer が登録する provider から読む (NextUpPanel は VideoContainer の子ではないため)。録画の再生中だけ登録する
+- NextUpPanel のシリーズタブで話数の別録画を選ぶと、放送回 (話数一覧の broadcasts)・録画開始時刻と長さ (録画 API の videoFiles) を集めて `resolveEpisodePlaybackCarry` で判定する。引き継げるときは `?position=` を付けて遷移し、引き継げないときは理由を snackbar で出して先頭から再生する (`describeEpisodeCarryFailure()`)
+- `WatchRecordedStreaming.vue` も `position` を読む。配信方式は開始位置 (ss) を先に決めるため、録画の長さ (`videoApiModel.getDuration`) が分かったうえで範囲内のときだけ `playPosition` に渡す。範囲外・長さ不明は無視する (WatchRecorded と同じ規則)。これで既定の配信方式でも引き継げる
+- 引き継ぎは `/recorded/watch` と `/recorded/streaming/...` の両方に付く。詳細ページ・話数一覧だけの再生は対象外
+
+**注意点**:
+- 既存の BaseVideo の `c` (字幕) と `Shift+C` (キャプチャ) はそのまま。`C` は既存に無いキーとして定義しない
+- 放送回が特定できない録画と別の放送回 (再放送・別局) は引き継がない
+- 視聴画面の ↑↓ は今回の別名に含めない (既存の Ctrl+↑↓ のまま)
+
+**実装場所**: `client/src/util/media/KeyboardShortcutController.ts` / `EpisodePlaybackCarry.ts` / `DocumentPipController.ts` (callback 追加のみ) / `src/util/VideoShortcutUtil.ts` (別名の項目と一覧の絞り込み) / `client/src/components/video/VideoContainer.vue` (生成・破棄・別名の処理・再生状態の登録) / `client/src/components/recorded/watch/NextUpPanel.vue` (シリーズタブの再生経路) / `client/src/views/WatchRecordedStreaming.vue` (position の読み取り) / `client/src/views/Settings.vue` と `client/src/model/storage/setting/**`。
+
+**未検証**: 実ブラウザでのキー操作 (既存のキーとの二重動作がないこと)、Document PiP 窓でのキー操作、NextUp からの引き継ぎ遷移、配信方式での開始位置 (ss) の実測。単体テストはキー判定・listener の付け外し・一覧の絞り込み・URL 組み立てだけを確かめている。
