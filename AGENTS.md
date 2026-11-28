@@ -174,6 +174,16 @@ npm run test:ci        # ut + ita + itb
 - **DPlayer インスタンスも `markRaw()` で包む** (`BaseVideo.createPlayer()`)。`DPlayer.play()` の mutex 処理は `this !== instances[i]` で他インスタンスを止めるが、リアクティブプロキシ経由で呼ぶと `this` (プロキシ) と配列内の生インスタンスが別オブジェクトになるため判定が成立し、**再生した瞬間に自分自身を pause する**。再生ボタン・ホットキー・シーク後の再開が軒並み効かなくなる
 - **ストリーミング再生のシークバーは `VirtualTimeline` が全部描く**。`video.duration` は「エンコード済みの長さ」でしかないため、DPlayer 標準の表示 (再生位置・バッファ・時刻・チャプターマーカー) をそのまま使うとエンコードの進行に合わせて表示がずれる。シークバー上に何かを足すときは `VirtualTimeline` 側で動画全体の長さを分母にして描くこと
 
+### モバイルアプリ (`mobile/`, Capacitor)
+
+設計は `doc/mobile/design.md`、進捗は `doc/mobile/progress.md`。
+
+- **Web UI はアプリ内ローカルゲートウェイ (`127.0.0.1`) から同一オリジンで配信される**。認証・接続先・subDirectory はゲートウェイが吸収するので、**Web UI 側に「アプリなら別 URL」という分岐を足さない** (相対 URL `./api` / `location.origin` のままで動く)
+- **Android の bridge (`super.load()`) は `BridgeActivity.load()` の中で同期的に作る**。非同期コールバック内で作ると `registerForActivityResult` が RESUMED 後になり起動直後にクラッシュする
+- **ゲートウェイ secret Cookie は WebView 作成後に `setCookie` する**。前に入れると `getCookie()` では見えるのに要求に付かず全要求が 403 になる
+- 上流の `Set-Cookie` は WebView へ渡さずネイティブの jar に入れる。別 origin へのリダイレクトはゲートウェイ内で追従しない (外部ページが Bridge 付き origin で動くため)
+- Kotlin は `./gradlew spotlessApply` (ktfmt) で整形する
+
 ### スマホ・タブレット対応
 
 **Web UI はスマホからも常用される**。狭い画面で要素が画面外へ出ると、そこが操作不能になる (Issue #16)。

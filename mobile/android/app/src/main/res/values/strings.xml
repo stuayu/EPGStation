@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">EPGStation</string>
+    <string name="title_activity_main">EPGStation</string>
+    <string name="package_name">io.github.stuayu.epgstation</string>
+    <string name="custom_url_scheme">io.github.stuayu.epgstation</string>
+</resources>

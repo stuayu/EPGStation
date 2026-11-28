@@ -186,6 +186,16 @@ npm run test:ci        # ut + ita + itb
 - **MPEG-2 Original の画質切替は世代 + DPlayer identity で隔離する**。切替前に開始した URL 解決、`play()`、旧 video のイベントが切替後のプレイヤーへ作用すると、古いエラー・停止・再生拒否で新しい映像を壊す。録画 Safari は mpeg2toh264 の MediaSource を `main` に置き、同期位置は有限・非負だけを `video.currentTime` へ渡す。録画 Range は `req.aborted` / `req.close` / `res.close` で ReadStream を `destroy()` し、範囲外は `416` + `Content-Range: bytes */<size>` にする
 - **ストリーミング再生のシークバーは `VirtualTimeline` が全部描く**。`video.duration` は「エンコード済みの長さ」でしかないため、DPlayer 標準の表示 (再生位置・バッファ・時刻・チャプターマーカー) をそのまま使うとエンコードの進行に合わせて表示がずれる。シークバー上に何かを足すときは `VirtualTimeline` 側で動画全体の長さを分母にして描くこと
 
+### モバイルアプリ (`mobile/`, Capacitor)
+
+設計は `doc/mobile/design.md`、進捗は `doc/mobile/progress.md`。
+
+- **Web UI はアプリ内ローカルゲートウェイ (`127.0.0.1`) から同一オリジンで配信される**。認証・接続先・subDirectory はゲートウェイが吸収するので、**Web UI 側に「アプリなら別 URL」という分岐を足さない** (相対 URL `./api` / `location.origin` のままで動く)
+- **Android の bridge (`super.load()`) は `BridgeActivity.load()` の中で同期的に作る**。非同期コールバック内で作ると `registerForActivityResult` が RESUMED 後になり起動直後にクラッシュする
+- **ゲートウェイ secret Cookie は WebView 作成後に `setCookie` する**。前に入れると `getCookie()` では見えるのに要求に付かず全要求が 403 になる
+- 上流の `Set-Cookie` は WebView へ渡さずネイティブの jar に入れる。別 origin へのリダイレクトはゲートウェイ内で追従しない (外部ページが Bridge 付き origin で動くため)
+- Kotlin は `./gradlew spotlessApply` (ktfmt) で整形する
+
 ### スマホ・タブレット対応
 
 **Web UI はスマホからも常用される**。狭い画面で要素が画面外へ出ると、そこが操作不能になる (Issue #16)。
