@@ -117,3 +117,15 @@ test('PCR PID の切替後は前 PID の PCR と比較しない', () => {
     m.write(pcr(257, 0)); const pmt = tables()[1]; pmt[13] = 0xe1; pmt[14] = 2; m.write(pmt);
     m.write(pcr(258, 900000)); assert.equal(m.getSnapshot().pcrDiscontinuities, 0); m.destroy();
 });
+
+test('選局直後と単発の TEI は異常にせず、継続したときだけ通知する', () => {
+    let now = 0; const m = new Monitor(1, () => now); m.resume(); const issues = []; m.on('issue', e => issues.push(e));
+    const tei = () => { const p = packet(257, 4); p[1] |= 0x80; return p; };
+    for (let i = 0; i < 20; i++) m.write(tei());
+    now = 4000; m.write(tei());
+    assert.equal(issues.filter(e => e.detail.includes('TEI')).length, 0);
+    for (let i = 0; i < 9; i++) m.write(tei());
+    assert.equal(issues.filter(e => e.detail.includes('TEI')).length, 1);
+    assert.equal(m.getSnapshot().teiErrors, 30);
+    m.destroy();
+});

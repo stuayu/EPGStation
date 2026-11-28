@@ -42,7 +42,10 @@ export default class LiveTsHealthMonitor extends Transform {
     private lastAudioAt: number | null = null;
     private totalPackets = 0;
     private ccErrors = 0;
+    private static readonly TEI_THRESHOLD = 10;
     private teiErrors = 0;
+    private teiWindowStartedAt = 0;
+    private teiWindowCount = 0;
     private scrambledPackets = 0;
     private pcrDiscontinuities = 0;
     private lastPacketAt: number | null = null;
@@ -174,8 +177,19 @@ export default class LiveTsHealthMonitor extends Transform {
         this.totalPackets++;
         if (b[o + 1] & 0x80) {
             this.teiErrors++;
-            this.lastTsErrorAt = now;
-            this.issue('SOURCE_TS_ERROR', true, 'confirmed', 'TEI を検出しました');
+            // 選局直後の数個や単発の TEI は正常な受信でも出る (実放送で 134,515 パケット中 1 個)。
+            // 選局直後を除き、10 秒間に一定数を超えたときだけ異常とする
+            if (now - this.startedAt >= 3000) {
+                if (now - this.teiWindowStartedAt >= 10000) {
+                    this.teiWindowStartedAt = now;
+                    this.teiWindowCount = 0;
+                }
+                this.teiWindowCount++;
+                if (this.teiWindowCount >= LiveTsHealthMonitor.TEI_THRESHOLD) {
+                    this.lastTsErrorAt = now;
+                    this.issue('SOURCE_TS_ERROR', true, 'confirmed', 'TEI を継続して検出しました');
+                }
+            }
             return;
         }
         if (afc === 0) return;
