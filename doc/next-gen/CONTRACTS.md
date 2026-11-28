@@ -60,6 +60,7 @@ interface PlaybackDiagnosticEvent {
 - 大容量データは RPC に載せない。Move / ダビング受信は sidecar が直接ファイルへ書き、完了時にパスとハッシュを返す
 - 機器・コンテンツのキャッシュは EPGStation 側 DB (Operator が書く)。Service は DB を読み、操作は IPC RPC で Operator へ依頼
 - DTCP 認証情報は EPGStation 側で `ISecretCrypto` 暗号化保存し、sidecar 起動時に環境変数 `PYDTCPIP_CERTIFICATE` / `PYDTCPIP_PRIVATE_KEY` で渡す (ファイルへ平文で書かない。ログ・診断へ出さない)
+- **RPC のメッセージ型の正は `src/model/dlna/sidecar/DlnaSidecarProtocol.ts`** (Python 側はこれに合わせる)。転送の相関キーは `transferId`、cancel の params は `{ targetId }`、ProtectionValue は `{ copyCount: number | null, known: boolean, source: string }`
 - EPGStation → レコーダーへの**保護コンテンツ送信は実装しない** (Source 実装が無いため)。capability `dtcpSource: false` で UI に理由を出す。認可済み SDK 用の `IDtcpSourceProvider` の口だけ用意する。非保護コンテンツの通常 DLNA アップロード (CreateObject) は別途調査
 
 ## 4. キャプチャメタデータ (C-CAPTURE)

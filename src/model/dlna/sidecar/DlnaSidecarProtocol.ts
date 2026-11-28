@@ -1,0 +1,406 @@
+/**
+ * DLNA sidecar (pydtcpip を載せた Python プロセス) との JSON Lines RPC の型と解析。
+ *
+ * 契約: doc/next-gen/CONTRACTS.md「3. DLNA sidecar」/ doc/next-gen/PYDTCPIP_FEATURE_MATRIX.md (B 節・G 節)
+ * - 要求 (Node → sidecar、stdin の 1 行): {"id": number, "method": string, "params": {...}}
+ * - 応答 (sidecar → Node、stdout の 1 行): {"id": number, "result": {...}} または {"id": number, "error": {code, message, data?}}
+ * - 通知 (sidecar → Node、id を持たない): {"event": "transfer", ...}
+ *
+ * 録画本体は RPC に載せず、sidecar が保存先ファイルへ直接書く。RPC は制御と進捗だけを運ぶ。
+ * 結果の型は TypeScript の型だけで、実行時の検証はしない (sidecar 側の実装と食い違うと型が嘘になる)。
+ */
+
+/** sidecar の RPC 仕様バージョン。ping で一致を確認する */
+export const DLNA_SIDECAR_PROTOCOL_VERSION = 1;
+
+/** 呼び出せるメソッド名 */
+export type DlnaSidecarMethod =
+    | 'ping'
+    | 'discover'
+    | 'describe'
+    | 'browse'
+    | 'getMetadata'
+    | 'probe'
+    | 'startMove'
+    | 'resumeMove'
+    | 'cancel'
+    | 'startReceive'
+    | 'stopReceive';
+
+/**
+ * 機器が報告したコピー回数などの保護情報。「不明」と「0」を区別するため known を持つ。
+ */
+export interface DlnaProtectionValue {
+    /**
+     * 残りコピー回数 (最後の Move を除いた値)。
+     * null = 不明 (機器が返さない・省略・非対応)。
+     * 0 = 残りコピー不可 (最後の Move のみ残る。移動すると録画が削除される)。
+     * known が false のときは必ず null。
+     */
+    copyCount: number | null;
+    /** 機器が値を報告したか */
+    known: boolean;
+    /**
+     * 取得元 (pydtcpip の ProtectionValue.source。metadata / protocol_info / http_header / pcp_header)。
+     * 取得できなかった場合は空文字列。
+     */
+    source: string;
+}
+
+/** 機器 (DLNA MediaServer) の情報 */
+export interface DlnaDevice {
+    /** 機器記述 URL。以後の RPC で機器を指す値として使う */
+    location: string;
+    udn: string;
+    friendlyName: string;
+    manufacturer: string | null;
+    modelName: string | null;
+    modelNumber: string | null;
+    /** pydtcpip の機器プロファイル。unverified は実機検証が不足していること */
+    profile: { name: string; unverified: boolean };
+}
+
+/** 再生時間範囲 (TimeSeekRange 用、ミリ秒) */
+export interface DlnaTimeRange {
+    startMs: number;
+    endMs: number | null;
+}
+
+/** 録画の 1 リソース (画質ごとの配信 URL) */
+export interface DlnaResource {
+    /** 録画内の添字。resourceIndex 指定に使う */
+    index: number;
+    /**
+     * 機器が返した URL。機器・認証の情報を含みうるため、ログや診断へ出さない
+     */
+    url: string;
+    protocolInfo: string;
+    isDtcp: boolean;
+    /** 原本画質か。null = 確認できない (Original unconfirmed) */
+    isOriginal: boolean | null;
+    isConverted: boolean;
+    qualityLabel: string | null;
+    durationMs: number | null;
+    resolution: string | null;
+    videoCodec: string | null;
+    bitrate: number | null;
+    sizeBytes: number | null;
+    cleartextSizeBytes: number | null;
+}
+
+/** フォルダ (DIDL-Lite container) */
+export interface DlnaContainer {
+    kind: 'container';
+    objectId: string;
+    parentId: string | null;
+    title: string;
+    childCount: number | null;
+}
+
+/** 録画 (DIDL-Lite video item) */
+export interface DlnaItem {
+    kind: 'item';
+    objectId: string;
+    referenceId: string | null;
+    title: string;
+    upnpClass: string;
+    date: string | null;
+    durationMs: number | null;
+    /** 録画機の writeStatus (例: WRITABLE / PROTECTED)。機器が返さなければ null */
+    writeStatus: string | null;
+    isBroadcast: boolean;
+    isProtected: boolean;
+    resources: DlnaResource[];
+    /** 残りコピー回数 (取得状態つき) */
+    remainingCopies: DlnaProtectionValue;
+    isMoveSupported: boolean;
+    isTransactionMoveSupported: boolean;
+}
+
+/** ContentDirectory の 1 件 (フォルダまたは録画) */
+export type DlnaObject = DlnaContainer | DlnaItem;
+
+/** 章 (推定値かどうかを区別する) */
+export interface DlnaChapter {
+    positionMs: number;
+    /** true のとき機器値ではなく推定 */
+    isEstimated: boolean;
+}
+
+/** 章の一覧。取得できなかった場合は known: false (chapters は空) */
+export interface DlnaChapterList {
+    known: boolean;
+    chapters: DlnaChapter[];
+}
+
+/** 転送前の HEAD 応答から得た情報 */
+export interface DlnaProbeResult {
+    host: string;
+    port: number;
+    /** 長さ不明なら null (長さ不明の Move は FINALIZE 前に取り消される) */
+    contentLength: number | null;
+    isDtcp: boolean;
+}
+
+/** Move (録画の移動) の完了結果 */
+export interface DlnaMoveResult {
+    transferId: string;
+    /** 保存先ファイルの絶対パス */
+    outputPath: string;
+    /** 書き込んだバイト数 */
+    bytes: number;
+    /** 保存したファイルの SHA-256 (16 進) */
+    sha256: string;
+}
+
+/** 転送の状態 */
+export type DlnaTransferState =
+    'PREPARING' | 'TRANSFERRING' | 'VERIFYING' | 'FINALIZING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
+
+/** 転送の失敗理由 */
+export interface DlnaTransferError {
+    code: string;
+    message: string;
+}
+
+/**
+ * 転送の進捗・状態通知 (sidecar が自発的に送る)。
+ * transferId は startMove / resumeMove の params と同じ値 (クライアントが採番する)。
+ */
+export interface DlnaTransferEvent {
+    event: 'transfer';
+    transferId: string;
+    state: DlnaTransferState;
+    /** 書き込み済みバイト数 */
+    bytes: number;
+    /** 総量。不明なら null (進捗率は出せない) */
+    total: number | null;
+    /**
+     * FINALIZE を送信済みか。true になった後は取消できず、途中で切れた場合は再開 (resumeMove) で最終化する。
+     */
+    finalizeSent: boolean;
+    /** 完了時の保存先パス。それ以外は省略または null */
+    path?: string | null;
+    /** 失敗時の理由。成功時は省略または null */
+    error?: DlnaTransferError | null;
+}
+
+/** sidecar からの通知 (現状は転送イベントのみ) */
+export type DlnaSidecarNotification = DlnaTransferEvent;
+
+/** cancel の応答 (sidecar 側の判断)。reason は sidecar が返す理由 (例: FINALIZE_SENT / NOT_FOUND) */
+export interface DlnaSidecarCancelResult {
+    accepted: boolean;
+    reason: string | null;
+}
+
+/** 各メソッドの params */
+export interface DlnaSidecarParams {
+    ping: Record<string, never>;
+    discover: {
+        timeoutMs: number;
+        /** 検索に使うローカル IPv4。null は OS 任せ */
+        interface: string | null;
+        /** UDP 応答ポート。0 は OS 任せ */
+        port: number;
+        includeAnnouncements: boolean;
+    };
+    describe: { location: string };
+    browse: { location: string; objectId: string; start: number; count: number };
+    getMetadata: { location: string; objectId: string; withChapters: boolean };
+    probe: {
+        location: string;
+        objectId: string;
+        resourceIndex: number | null;
+        timeRange: DlnaTimeRange | null;
+    };
+    startMove: {
+        /** クライアントが生成する ID。進捗イベントと cancel の宛先の対応に使う */
+        transferId: string;
+        location: string;
+        objectId: string;
+        resourceIndex: number | null;
+        /** 保存先ファイル。sidecar が直接書く */
+        outputPath: string;
+        reconnectWithoutAuthentication: boolean;
+        finalizeDelaySec: number;
+    };
+    resumeMove: { transferId: string; outputPath: string };
+    /** 取消対象の RPC の id (クライアントが採番したもの) */
+    cancel: { targetId: number };
+    startReceive: {
+        receiveId: string;
+        interface: string | null;
+        port: number;
+        name: string;
+        allowedSources: string[];
+        outputDir: string;
+    };
+    stopReceive: { receiveId: string };
+}
+
+/** 各メソッドの result */
+export interface DlnaSidecarResults {
+    ping: { protocolVersion: number; pydtcpipVersion: string };
+    discover: { devices: DlnaDevice[] };
+    describe: { device: DlnaDevice };
+    browse: {
+        objects: DlnaObject[];
+        numberReturned: number;
+        totalMatches: number;
+        updateId: number | null;
+    };
+    getMetadata: { object: DlnaObject; chapters: DlnaChapterList | null };
+    probe: { probe: DlnaProbeResult };
+    startMove: DlnaMoveResult;
+    resumeMove: DlnaMoveResult;
+    cancel: DlnaSidecarCancelResult;
+    startReceive: { receiveId: string; baseUrl: string | null };
+    stopReceive: { stopped: boolean };
+}
+
+/** エラー応答の data (値は文字列・数値・真偽・null のみ) */
+export type DlnaSidecarErrorData = Record<string, string | number | boolean | null>;
+
+/** sidecar が返すエラー本体 */
+export interface DlnaSidecarErrorBody {
+    code: string;
+    message: string;
+    data?: DlnaSidecarErrorData;
+}
+
+/**
+ * クライアント側が使うエラーコード。sidecar 由来のコードとは別で、
+ * 呼び出し元が「どの段階で止まったか」を判断できるようにする。
+ */
+export const DLNA_SIDECAR_ERROR_CODE = {
+    /** 実行中に sidecar が終了した (再起動は自動で行う) */
+    EXITED: 'SIDECAR_EXITED',
+    /** 起動していない (再起動待ちを含む) */
+    NOT_RUNNING: 'SIDECAR_NOT_RUNNING',
+    /** stop() により停止した */
+    STOPPED: 'SIDECAR_STOPPED',
+    /** 応答待ちがタイムアウトした (cancel を送信する) */
+    TIMEOUT: 'SIDECAR_TIMEOUT',
+    /** 呼び出し元が Abort で取消した (cancel を送信する) */
+    CANCELLED: 'SIDECAR_CANCELLED',
+    /** 応答が result でも error でもない形だった */
+    PROTOCOL: 'SIDECAR_PROTOCOL_ERROR',
+    /** 起動 (spawn) に失敗した */
+    START_FAILED: 'SIDECAR_START_FAILED',
+} as const;
+
+export type DlnaSidecarErrorCode = (typeof DLNA_SIDECAR_ERROR_CODE)[keyof typeof DLNA_SIDECAR_ERROR_CODE];
+
+/**
+ * sidecar 呼び出しの失敗。code はクライアント側のコード (DLNA_SIDECAR_ERROR_CODE) か、
+ * sidecar が返したエラーコード。data は sidecar が返した詳細。
+ */
+export class DlnaSidecarError extends Error {
+    public readonly code: string;
+    public readonly data: DlnaSidecarErrorData | undefined;
+
+    /**
+     * @param code: string エラーコード
+     * @param message: string 利用者・ログ向けの説明 (秘密情報を含めない)
+     * @param data?: DlnaSidecarErrorData 詳細
+     */
+    constructor(code: string, message: string, data?: DlnaSidecarErrorData) {
+        super(message);
+        this.name = 'DlnaSidecarError';
+        this.code = code;
+        this.data = data;
+    }
+}
+
+/** sidecar の 1 行を解析した結果 */
+export type DlnaSidecarInboundMessage =
+    | { kind: 'result'; id: number; result: unknown }
+    | { kind: 'error'; id: number; error: DlnaSidecarErrorBody }
+    | { kind: 'malformed'; id: number }
+    | { kind: 'notification'; notification: DlnaSidecarNotification }
+    | { kind: 'ignored' };
+
+const TRANSFER_STATES: readonly string[] = [
+    'PREPARING',
+    'TRANSFERRING',
+    'VERIFYING',
+    'FINALIZING',
+    'COMPLETED',
+    'FAILED',
+    'CANCELLED',
+];
+
+/**
+ * 値がオブジェクト (配列でない) かを判定する
+ * @param value: unknown
+ * @return boolean
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && Array.isArray(value) === false;
+}
+
+/**
+ * 転送イベントとして最低限の形を満たすかを判定する
+ * @param value: Record<string, unknown>
+ * @return boolean
+ */
+function isTransferEvent(value: Record<string, unknown>): boolean {
+    return (
+        typeof value.transferId === 'string' &&
+        typeof value.state === 'string' &&
+        TRANSFER_STATES.includes(value.state) === true &&
+        typeof value.bytes === 'number' &&
+        (value.total === null || typeof value.total === 'number') &&
+        typeof value.finalizeSent === 'boolean'
+    );
+}
+
+/**
+ * sidecar の出力 1 行 (JSON 文字列) を解析する。
+ * 不正な JSON や想定外の形は null を返す (呼び出し側が破棄する)。
+ * 値そのものは例外・ログに含めない。
+ * @param text: string 1 行 (前後の空白は除去済みであること)
+ * @return DlnaSidecarInboundMessage | null
+ */
+export function parseDlnaSidecarLine(text: string): DlnaSidecarInboundMessage | null {
+    let value: unknown;
+    try {
+        value = JSON.parse(text);
+    } catch {
+        return null;
+    }
+    if (isRecord(value) === false) {
+        return null;
+    }
+
+    if (typeof value.id === 'number' && Number.isSafeInteger(value.id) === true) {
+        const id = value.id;
+        if (isRecord(value.error) === true) {
+            if (typeof value.error.code !== 'string' || typeof value.error.message !== 'string') {
+                return { kind: 'malformed', id };
+            }
+            const error: DlnaSidecarErrorBody = { code: value.error.code, message: value.error.message };
+            if (isRecord(value.error.data) === true) {
+                error.data = value.error.data as DlnaSidecarErrorData;
+            }
+
+            return { kind: 'error', id, error };
+        }
+        if ('result' in value) {
+            return { kind: 'result', id, result: value.result };
+        }
+
+        return { kind: 'malformed', id };
+    }
+
+    if (typeof value.event === 'string') {
+        if (value.event === 'transfer' && isTransferEvent(value) === true) {
+            return { kind: 'notification', notification: value as unknown as DlnaTransferEvent };
+        }
+
+        return { kind: 'ignored' };
+    }
+
+    return null;
+}

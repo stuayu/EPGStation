@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- DLNA sidecar との JSON Lines RPC クライアントと機器 capability を追加 → 2026-11-28
 - シリーズ詳細を話数・放送回・録画候補で表示 → 2026-11-28
 - Web 実況コメントの描画を有界スケジューラに集約 → 2026-11-28
 - マルチバックエンド抽象の差し込み口を追加 → 2026-11-28
@@ -3312,3 +3313,16 @@ Web のライブ実況と録画過去ログの描画待ちを `client/src/util/C
 シリーズ詳細に話数単位の一覧と、放送回ごとの録画候補を追加した。`GET /api/series/{seriesId}/episodes` は話数を分割せずページングし、放送回不明と話数不明も表示する。保存先に存在して読み取り可能な動画ファイルを候補とし、代表候補は品質・保存元・ファイル特性の順に選んで選択理由を返す。ファイル内容や端末のデコード可否は検査しない。品質判定はドロップログだけを使う暫定実装で、録画セッションの欠落は評価しない。共通の `RecordedQualityUtil` 統合時に置き換える。
 
 一覧では複数話の展開と一括展開・折りたたみができ、画面を離れる際の展開状態とスクロール位置を保持する。従来のシリーズ編集・分割などの入口も残す。
+
+## DLNA sidecar との JSON Lines RPC クライアントと機器 capability を追加 (2026-11-28)
+
+- **背景**: DLNA 録画の移動 (pydtcpip) は Python 3.13 の sidecar として Operator が起動する方針 (`doc/next-gen/CONTRACTS.md` §3)。Node 側から sidecar を安全に呼ぶ口が無かった。pydtcpip は DTCP-IP の受信 (Sink) 専用で、保護コンテンツの送信 (Source) の実装が無い。
+- **変更**: `src/model/dlna/sidecar/` に、RPC の型と行解析 (`DlnaSidecarProtocol.ts`)、子プロセス管理と RPC クライアント (`DlnaSidecarClient.ts`、DI 対象・ModelContainerSetter への登録はまだ無い) を追加した。`src/model/dlna/capability/` に機器 capability の純粋関数 (`resolveDlnaCapability`) と送信用実装の差し込み口 (`IDtcpSourceProvider`、実装なし) を追加した。
+- **RPC の約束**: 1 行 1 JSON。要求は stdin、応答と通知は stdout。shell を通さず引数配列で spawn する。1 行の上限は 1 MiB で、超えた行は中身を捨てて警告する。改行で終わらない行と JSON として不正な行も捨てる。通知 (`event: 'transfer'`) は `on('event')` で渡す。
+- **呼び出しの取消**: `timeoutMs` 超過と Abort は、その呼び出しを `SIDECAR_TIMEOUT` / `SIDECAR_CANCELLED` で reject し、対象の id を指す `cancel` RPC を送る。移動など長時間の処理には `timeoutMs` を付けない (タイムアウトが移動そのものの取消になるため)。FINALIZE 後の取消可否は sidecar が `accepted` / `reason` で返す。
+- **異常終了**: 実行中の呼び出しは全て `SIDECAR_EXITED` で reject する。再起動は 1 秒から 2 倍ずつ、上限 60 秒。起動から 60 秒以上動いた後の終了は連続失敗の回数を 0 に戻す。`stop()` は実行中の呼び出しを `SIDECAR_STOPPED` で reject し、stdin を閉じてから終了を待つ (既定 5 秒で強制終了)。再起動はしない。
+- **秘密情報**: 認証情報は `env` で子プロセスへ渡す (未設定 `undefined` の項目は子プロセスから外す)。注入した値は stderr・例外文言から伏せ、`PYDTCPIP_` を含む stderr 行は中身を出さない。
+- **capability**: `resolveDlnaCapability()` は sidecar 稼働・認証情報の有無から受信 (`dtcpSink`) を、認可済み送信実装の有無から送信 (`dtcpSource`) を判定し、false のときは理由 (`SOURCE_NOT_IMPLEMENTED` など) を返す。現時点の送信は常に不可。
+- **型の注意**: 結果の型は TypeScript の型だけで、実行時の検証はしない。`ProtectionValue` は `copyCount` (null = 不明、0 = コピー不可) / `known` / `source` で表し、取得できなかった値を 0 に変換しない。
+- **テスト**: `test/ut/dlna-sidecar-client.test.js` (偽 sidecar `test/fixtures/dlna-fake-sidecar.js` を実プロセスとして起動し、往復・タイムアウト・Abort による cancel・異常終了と再起動・stop・上限超過行・不正 JSON・通知・環境変数の伏字・空白を含むパス)、`test/ut/dlna-sidecar-protocol.test.js`、`test/ut/dlna-capability.test.js`。
+- **未検証**: 実機の pydtcpip sidecar との通信、Windows での spawn と終了 (taskkill 相当) の挙動、Operator / Service からの利用 (まだ呼ばれていない)。
