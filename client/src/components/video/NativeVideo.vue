@@ -1,0 +1,774 @@
+<template>
+    <div class="native-video">
+        <div ref="placeholder" class="native-video-placeholder"></div>
+        <canvas ref="danmakuCanvas" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"></canvas>
+        <NativeVideoControls
+            :is-live="isLive"
+            :ready="ready"
+            :is-playing="isPlaying"
+            :ended="ended"
+            :capturing="capturing"
+            :display-position="displayPosition"
+            :total-duration="totalDuration"
+            :chapters="chapters"
+            :status-text="statusText"
+            :stats-text="statsText"
+            @seek="onSeek"
+            @seek-by="seekBy"
+            @toggle-play="togglePlay"
+            @capture="captureFrame"
+        />
+    </div>
+</template>
+
+<script lang="ts">
+import './NativeVideo.css';
+import type { VideoChapter } from '../../../../api';
+import container from '@/model/ModelContainer';
+import IStreamApiModel from '@/model/api/streams/IStreamApiModel';
+import IVideoApiModel from '@/model/api/video/IVideoApiModel';
+import JikkyoKakologClient from '@/util/JikkyoKakologClient';
+import { resolveRecordedJikkyoPlaybackTime } from '../../../../src/util/RecordedJikkyoSync';
+import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
+import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
+import { BackgroundAudio } from '@/platform/BackgroundAudio';
+import JikkyoCommentClient, { JikkyoComment } from '@/util/JikkyoCommentClient';
+import { compileCommentMuteSettings, CompiledCommentMuteSettings } from '@/util/CommentMuteUtil';
+import { getJikkyoLiveDelayMs, isJikkyoCommentMuted } from '@/util/JikkyoLiveCommentUtil';
+import NativeDanmakuRenderer from '@/util/NativeDanmakuRenderer';
+import { describeCaptureError } from '@/util/NativeCaptureErrorUtil';
+import { createCaptureFilename } from '../../../../src/util/CaptureUtil';
+import { EpgsShare } from '@/platform/EpgsShare';
+import { playbackClock, takeDueComments } from '@/util/NativeCommentClock';
+import { loadVideoDecoders } from '@/platform/EpgsCodecs';
+import {
+    getNativeOs,
+    captureNativeFrame,
+    getNativeStats,
+    loadNativePlayer,
+    NativePlayerClock,
+    NativePlayerError,
+    NativePlayerState,
+    onNativeClock,
+    onNativeError,
+    onNativeState,
+    pauseNativePlayer,
+    playNativePlayer,
+    releaseNativePlayer,
+    seekNativePlayer,
+    setNativeRect,
+} from '@/platform/NativePlayer';
+import {
+    decideNativeSource,
+    formatNativeStatsLine,
+    hasMpeg2HardwareDecoder,
+    NativeSourceDecision,
+} from '@/platform/nativePlayerSourceUtils';
+import NativeVideoControls from './native/NativeVideoControls.vue';
+import NativeRectTracker from './native/NativeRectTracker';
+import NativeHlsSession from './native/NativeHlsSession';
+import NativeStallWatchdog from './native/NativeStallWatchdog';
+import { composeNativeCapture } from './native/NativeCapture';
+import { markRaw } from 'vue';
+import type { PluginListenerHandle } from '@capacitor/core';
+import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
+
+/** 現在読み込んでいる配信の種別。original の NO_DECODER だけ m2tsll へ切り替える判定に使う */
+type NativeContainer = 'hls' | 'original' | 'm2tsll';
+
+/**
+ * ネイティブ映像プレイヤーのライブ表示。映像は WebView の背面に描かれ、この要素は透明な placeholder と操作バーを持つ。
+ * 操作バーは NativeVideoControls、録画シークバーは NativeSeekBar、矩形追従は NativeRectTracker、
+ * HLS の準備待ちと keep は NativeHlsSession、キャプチャの合成は NativeCapture が受け持つ。
+ * BaseVideo は継承しない (DPlayer 経路と独立させるため)。
+ */
+@Component({ components: { NativeVideoControls } })
+class NativeVideo extends Vue {
+    @Prop({ default: 0 })
+    public channelId!: number;
+
+    @Prop({ default: true })
+    public isLive!: boolean;
+
+    @Prop({ default: 0 })
+    public videoFileId!: number;
+
+    @Prop({ default: 0 })
+    public initialPosition!: number;
+
+    @Prop({ default: 0 })
+    public durationSeconds!: number;
+
+    @Prop({ default: null })
+    public jikkyoStartAt!: number | null;
+
+    @Prop({ default: null })
+    public jikkyoEndAt!: number | null;
+
+    @Prop({ required: true })
+    public mode!: number;
+
+    @Prop({ default: null })
+    public hlsMode!: number | null;
+
+    @Prop({ default: null })
+    public jikkyoChannelId!: string | null;
+
+    @Prop({ default: '' })
+    public programName!: string;
+
+    public ready = false;
+    public isPlaying = false;
+    public isBuffering = false;
+    public ended = false;
+    public errorMessage = '';
+    public statsText = '';
+    public noDecoderSeen = false;
+    public capturing = false;
+    public displayPosition = 0;
+    public totalDuration = 0;
+    public chapters: VideoChapter[] = [];
+    private hlsOffset = 0;
+    private pendingPosition = 0;
+    private kakologClient: JikkyoKakologClient | null = null;
+    private seekingRecorded = false;
+    private seekSequence = 0;
+
+    // 直前に読み込んだ配信種別。NO_DECODER を受けたとき original からだけ切り替える
+    private currentContainer: NativeContainer | null = null;
+    // iOS の HLS ストリーム ID。unmount と配信切替で停止する
+    private streamId: number | null = null;
+    private destroyed = false;
+    // 開始・切替の世代。古い非同期処理の結果を捨てるために使う
+    private generation = 0;
+    private rectTracker: NativeRectTracker | null = null;
+    private statsTimerId: number | null = null;
+    private listenerHandles: PluginListenerHandle[] = [];
+    private danmakuRenderer: NativeDanmakuRenderer | null = null;
+    private commentClient: JikkyoCommentClient | null = null;
+    private compiledMuteSettings: CompiledCommentMuteSettings | null = null;
+    private pendingComments: Array<{ comment: JikkyoComment; due: number }> = [];
+    private commentTimer: number | null = null;
+    private broadcastTimer: number | null = null;
+    private broadcastTime: { time: number; receivedAt: number } | null = null;
+    private bufferedSec = 0;
+    private clockPosition = 0;
+    private clockAt = 0;
+    private clockRunning = false;
+    private audioOnly = false;
+    private awaitingResumeClock = false;
+
+    // 再生が止まったままになったときの読み直し判定 (位置が進まない / buffering が続く)
+    private stallWatchdog: NativeStallWatchdog = markRaw(new NativeStallWatchdog());
+    private stallTimerId: number | null = null;
+    // clock が報告した生の再生位置 (補間前)。停止の判定に使う
+    private lastClockPosition: number | null = null;
+    // 利用者が一時停止していない (再生を求めている) か。clock の一時停止報告で false になる
+    private wantsPlayback = true;
+    // 読み直しの最中。読み直しの結果を待つ間は監視しない
+    private recovering = false;
+
+    private static readonly STATS_INTERVAL_MS = 5000;
+    private static readonly STALL_CHECK_INTERVAL_MS = 1000;
+
+    private streamApi: IStreamApiModel = markRaw(container.get<IStreamApiModel>('IStreamApiModel'));
+    private hlsSession: NativeHlsSession = markRaw(
+        new NativeHlsSession(container.get<IStreamApiModel>('IStreamApiModel')),
+    );
+    private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
+
+    /** 操作バーに出す状態文言 */
+    public get statusText(): string {
+        if (this.errorMessage !== '') return this.errorMessage;
+        if (this.ended === true) return '配信が終了しました';
+        if (this.ready === false || this.isBuffering === true) return '読み込み中…';
+
+        return this.isPlaying === true ? '再生中' : '一時停止中';
+    }
+
+    public mounted(): void {
+        document.documentElement.classList.add('native-video-active');
+        this.rectTracker = markRaw(new NativeRectTracker(() => this.getPlaceholder(), setNativeRect));
+        this.rectTracker.start();
+        this.statsTimerId = window.setInterval(this.refreshStats, NativeVideo.STATS_INTERVAL_MS);
+        this.startStallWatch();
+        const canvas = this.$refs.danmakuCanvas as HTMLCanvasElement | undefined;
+        if (canvas !== undefined) this.danmakuRenderer = markRaw(new NativeDanmakuRenderer(canvas, this.getPlaybackClock));
+        this.refreshMuteSettings();
+        window.addEventListener('storage', this.onMuteStorage);
+        window.addEventListener('jikkyo-comment-mute-settings-updated', this.refreshMuteSettings);
+        this.pendingPosition = Math.max(0, this.initialPosition || 0);
+        this.displayPosition = this.pendingPosition;
+        this.totalDuration = Math.max(0, this.durationSeconds || 0);
+        this.startComments();
+        void this.initialize();
+    }
+
+    public beforeUnmount(): void {
+        this.destroyed = true;
+        this.stopStallWatch();
+        this.stopComments();
+        this.danmakuRenderer?.dispose();
+        this.danmakuRenderer = null;
+        window.removeEventListener('storage', this.onMuteStorage);
+        window.removeEventListener('jikkyo-comment-mute-settings-updated', this.refreshMuteSettings);
+        document.documentElement.classList.remove('native-video-active');
+        this.rectTracker?.stop();
+        this.rectTracker = null;
+        this.clearTimers();
+        const handles = this.listenerHandles;
+        this.listenerHandles = [];
+        handles.forEach(handle => {
+            handle.remove().catch(err => console.error(err));
+        });
+        const streamId = this.streamId;
+        this.streamId = null;
+        void this.teardown(streamId);
+    }
+
+    /** 配信先が切り替わったら (チャンネル・画質) 読み直す */
+    @Watch('channelId')
+    @Watch('mode')
+    public onSourceChange(): void {
+        void this.reloadSource();
+    }
+
+    @Watch('jikkyoChannelId')
+    public onJikkyoChannelChange(): void {
+        this.stopComments();
+        this.danmakuRenderer?.clear();
+        this.startComments();
+    }
+
+    /** 録画シークバーの位置が確定したとき */
+    public onSeek(position: number): void {
+        void this.seekRecorded(position);
+    }
+
+    public seekBy(seconds: number): void {
+        void this.seekRecorded(this.displayPosition + seconds);
+    }
+
+    private async seekRecorded(position: number): Promise<void> {
+        if (this.isLive || !Number.isFinite(position)) return;
+        const target = Math.max(0, this.totalDuration > 0 ? Math.min(position, this.totalDuration) : position);
+        this.stallWatchdog.reset(performance.now());
+        this.$emit('playbackTransition');
+        this.danmakuRenderer?.clear();
+        this.displayPosition = target;
+        this.pendingPosition = target;
+        this.seekingRecorded = true;
+        const sequence = ++this.seekSequence;
+        try {
+            if (getNativeOs() === 'ios') {
+                await this.reloadRecordedHls(target);
+            } else {
+                await seekNativePlayer(target);
+                this.clockPosition = target;
+                this.clockAt = performance.now();
+            }
+            if (sequence !== this.seekSequence || this.destroyed) return;
+            this.kakologClient?.sync(resolveRecordedJikkyoPlaybackTime(target));
+            this.$emit('playbackPosition', { position: target, duration: this.totalDuration });
+        } catch (err) {
+            this.failWith(err instanceof Error ? err.message : 'シークできません');
+        } finally {
+            if (sequence === this.seekSequence) this.seekingRecorded = false;
+        }
+    }
+
+    /** 再生・一時停止を切り替える */
+    public togglePlay(): void {
+        const shouldPlay = this.isPlaying !== true;
+        this.wantsPlayback = shouldPlay;
+        if (shouldPlay === true) this.stallWatchdog.reset(performance.now());
+        const action = shouldPlay === false ? pauseNativePlayer() : playNativePlayer();
+        action.catch(err => console.error(err));
+    }
+
+    /** 映像の再生位置に対応する弾幕を重ねて添付または保存する。 */
+    public async captureFrame(): Promise<void> {
+        if (this.capturing) return;
+        this.capturing = true;
+        try {
+            const generation = this.generation;
+            const captured = await captureNativeFrame({ format: 'jpeg' });
+            if (this.isStale(generation)) throw new Error('映像の切替中です');
+            const sourceTime = captured.positionSec + this.getHlsOffset();
+            if (Math.abs(this.getPlaybackClock() - sourceTime) > 5) {
+                throw new Error('映像と弾幕の時刻を合わせられません');
+            }
+            const overlay = this.danmakuRenderer?.captureAt(sourceTime) ?? null;
+            const dataUrl = await composeNativeCapture(captured, overlay);
+            const now = this.broadcastTime === null ? new Date() : new Date(this.broadcastTime.time + Date.now() - this.broadcastTime.receivedAt);
+            const filename = createCaptureFilename(this.programName || 'capture', now);
+            let claimed = false;
+            this.$emit('screenshotRequest', { dataUrl, filename, claim: () => { claimed = true; } });
+            if (claimed) return;
+            await EpgsShare.saveImage({ dataUrl, fileName: filename });
+            this.snackbarState.open({
+                color: 'success', text: '保存しました', timeout: 8000,
+                action: { text: '共有', onClick: async () => {
+                    try { await EpgsShare.shareImage({ dataUrl, fileName: filename }); }
+                    catch (err) { this.showCaptureError(err); }
+                } },
+            });
+        } catch (err) {
+            this.showCaptureError(err);
+        } finally {
+            this.capturing = false;
+        }
+    }
+
+    private showCaptureError(error: unknown): void {
+        const reason = describeCaptureError(error);
+        this.snackbarState.open({ color: 'error', text: `キャプチャに失敗しました: ${reason}` });
+    }
+
+    /** iOS の録画 HLS は開始位置の分だけ時刻がずれるため、その分を足して映像の時刻へ直す */
+    private getHlsOffset(): number {
+        return !this.isLive && getNativeOs() === 'ios' ? this.hlsOffset : 0;
+    }
+
+    private getPlaceholder(): HTMLElement | null {
+        return (this.$refs.placeholder as HTMLElement | undefined) ?? null;
+    }
+
+    /** 購読を張ってから再生を始める (初期イベントを取りこぼさないため) */
+    private async initialize(): Promise<void> {
+        try {
+            const handles = await Promise.all([
+                onNativeState(this.onNativeState),
+                onNativeClock(this.onNativeClock),
+                onNativeError(this.onNativeError),
+                BackgroundAudio.addListener('audioOnlyStarted', this.onAudioOnlyStarted),
+                BackgroundAudio.addListener('resumeVideo', this.onResumeVideo),
+            ]);
+            if (this.destroyed === true) {
+                await Promise.all(handles.map(handle => handle.remove()));
+
+                return;
+            }
+            this.listenerHandles = handles.map(handle => markRaw(handle));
+        } catch (err) {
+            console.error(err);
+        }
+        this.rectTracker?.schedule();
+        await this.startPlayback();
+    }
+
+    private isStale(generation: number): boolean {
+        return this.destroyed === true || generation !== this.generation;
+    }
+
+    /** 端末能力と配信対象から再生方式を決めて読み込む */
+    private async startPlayback(): Promise<void> {
+        const generation = ++this.generation;
+        this.stallWatchdog.arm(performance.now());
+        try {
+            const os = getNativeOs();
+            const decoders = os === 'android' ? await loadVideoDecoders() : null;
+            if (this.isStale(generation) === true) return;
+
+            if (!this.isLive) {
+                if (os === 'ios' && this.hlsMode === null) { this.$emit('nativeFallback'); return; }
+                let videoCodec: string | null = null;
+                const videoApi = container.get<IVideoApiModel>('IVideoApiModel');
+                try {
+                    const metadata = await videoApi.getMetadata(this.videoFileId);
+                    videoCodec = metadata.videoCodec;
+                    if (metadata.duration !== null && metadata.duration > 0) this.totalDuration = metadata.duration;
+                } catch (err) { console.error(err); }
+                void videoApi.getChapters(this.videoFileId).then(chapters => {
+                    if (!this.isStale(generation)) this.chapters = chapters;
+                }).catch(err => console.error(err));
+                if (this.isStale(generation)) return;
+                const recordedDecision = decideNativeSource({ kind: 'recorded', os, videoFileId: this.videoFileId, mode: this.hlsMode ?? this.mode, videoCodec, decoders, noDecoderSeen: this.noDecoderSeen });
+                if (recordedDecision.kind === 'unsupported') { this.$emit('nativeFallback'); return; }
+                if (recordedDecision.kind === 'recorded-file') {
+                    this.currentContainer = 'original';
+                    await loadNativePlayer({ path: recordedDecision.path, positionSec: this.pendingPosition, autoplay: true });
+                } else if (recordedDecision.kind === 'recorded-hls') {
+                    await this.startRecordedHls(this.pendingPosition, generation, true);
+                }
+                return;
+            }
+            const decision = decideNativeSource({
+                os,
+                hasMpeg2Hw: hasMpeg2HardwareDecoder(decoders),
+                channelId: this.channelId,
+                mode: this.mode,
+                noDecoderSeen: this.noDecoderSeen,
+            });
+            await this.loadDecision(decision, generation);
+        } catch (err) {
+            if (this.isStale(generation) === true) return;
+            console.error(err);
+            this.failWith(err instanceof Error ? err.message : '再生を開始できません');
+        }
+    }
+
+    private async loadDecision(decision: NativeSourceDecision, generation: number): Promise<void> {
+        if (decision.kind === 'unsupported') {
+            this.failWith(decision.reason);
+
+            return;
+        }
+        if (decision.kind === 'ts') {
+            this.currentContainer = decision.container;
+            await loadNativePlayer({ path: decision.path, autoplay: true });
+
+            return;
+        }
+
+        if (decision.kind !== 'hls') return;
+        this.currentContainer = 'hls';
+        const streamId = await this.streamApi.startLiveHLS(decision.channelId, decision.mode);
+        if (this.isStale(generation) === true) {
+            await this.streamApi.stop(streamId).catch(err => console.error(err));
+
+            return;
+        }
+        this.streamId = streamId;
+        this.hlsSession.startKeep(() => this.streamId);
+        await this.hlsSession.waitForVariantPlaylist(streamId, () => this.isStale(generation));
+        if (this.isStale(generation) === true) return;
+        await loadNativePlayer({ path: `/streamfiles/stream${streamId}.m3u8`, autoplay: true });
+    }
+
+    private async startRecordedHls(position: number, generation: number, autoplay: boolean): Promise<void> {
+        this.hlsOffset = position;
+        this.clockPosition = position;
+        this.clockAt = performance.now();
+        const streamId = await this.streamApi.startRecordedHLS(this.videoFileId, position, this.hlsMode ?? this.mode);
+        if (this.isStale(generation)) { await this.streamApi.stop(streamId).catch(err => console.error(err)); return; }
+        this.streamId = streamId;
+        this.hlsSession.startKeep(() => this.streamId);
+        await this.hlsSession.waitForVariantPlaylist(streamId, () => this.isStale(generation));
+        if (!this.isStale(generation)) await loadNativePlayer({ path: `/streamfiles/stream${streamId}.m3u8`, autoplay });
+    }
+
+    private async reloadRecordedHls(position: number): Promise<void> {
+        const autoplay = this.isPlaying;
+        const generation = ++this.generation;
+        const oldStream = this.streamId;
+        this.streamId = null;
+        this.hlsSession.stopKeep();
+        this.ready = false;
+        this.setClockRunning(false);
+        await this.teardown(oldStream, false);
+        if (!this.isStale(generation)) await this.startRecordedHls(position, generation, autoplay);
+    }
+
+    /** 配信先の変更: 今の再生を止めてから読み直す */
+    private async reloadSource(): Promise<void> {
+        const generation = ++this.generation;
+        this.stallWatchdog.reset(performance.now());
+        this.wantsPlayback = true;
+        const streamId = this.streamId;
+        this.streamId = null;
+        this.hlsSession.stopKeep();
+        this.stopComments();
+        this.danmakuRenderer?.clear();
+        this.setClockRunning(false);
+        this.ready = false;
+        this.ended = false;
+        this.isPlaying = false;
+        this.isBuffering = false;
+        this.errorMessage = '';
+        this.statsText = '';
+        this.noDecoderSeen = false;
+        this.rectTracker?.schedule();
+        await this.teardown(streamId, false);
+        if (this.isStale(generation)) return;
+        this.startComments();
+        await this.startPlayback();
+    }
+
+    /** 映像を解放し、iOS の HLS を止める。release を先に行う */
+    private async teardown(streamId: number | null, clearAll = true): Promise<void> {
+        await releaseNativePlayer().catch(err => console.error(err));
+        if (streamId !== null) {
+            await this.streamApi.stop(streamId).catch(err => console.error(err));
+        }
+        if (clearAll === true) this.clearTimers();
+    }
+
+    private onNativeState(state: NativePlayerState): void {
+        if (this.destroyed === true) return;
+        if (state === 'buffering') {
+            this.isBuffering = true;
+            this.setClockRunning(false);
+
+            return;
+        }
+        if (state === 'ready') {
+            this.isBuffering = false;
+            this.ready = true;
+            this.setClockRunning(this.isPlaying && !this.audioOnly && !this.awaitingResumeClock);
+            this.$emit('loadeddata');
+            this.refreshStats().catch(err => console.error(err));
+
+            return;
+        }
+        if (state === 'ended') {
+            this.ended = true;
+            this.setClockRunning(false);
+            this.$emit('loadeddata');
+            if (!this.isLive) {
+                if (this.totalDuration > 0) this.$emit('playbackPosition', { position: this.displayPosition, duration: this.totalDuration });
+                this.$emit('ended');
+            }
+        }
+    }
+
+    private onNativeClock(clock: NativePlayerClock): void {
+        if (this.destroyed === true) return;
+        if (!this.audioOnly) this.awaitingResumeClock = false;
+        this.lastClockPosition = clock.positionSec;
+        // 読み込み中の buffering 待ちは再生を求めている扱い。読み込み完了後の一時停止報告だけで停止と見なす
+        if (clock.playing === true || clock.buffering === true) this.wantsPlayback = true;
+        else if (this.ready === true) this.wantsPlayback = false;
+        this.clockPosition = clock.positionSec + this.getHlsOffset();
+        if (!this.isLive && !this.seekingRecorded) {
+            this.displayPosition = this.clockPosition;
+            if (getNativeOs() !== 'ios' && clock.durationSec !== null && clock.durationSec > 0) this.totalDuration = clock.durationSec;
+            if (this.totalDuration > 0) this.$emit('playbackPosition', { position: this.displayPosition, duration: this.totalDuration });
+            if (clock.playing && !clock.buffering && !this.audioOnly) this.kakologClient?.tick();
+        }
+        this.clockAt = performance.now();
+        const wasPlaying = this.isPlaying;
+        this.isPlaying = clock.playing === true;
+        if (!this.isLive && wasPlaying && !this.isPlaying && !clock.buffering && !this.seekingRecorded && !this.audioOnly) this.$emit('pause');
+        this.isBuffering = clock.buffering === true;
+        this.clockRunning = this.isPlaying && !this.isBuffering && !this.audioOnly;
+        this.danmakuRenderer?.setPlaying(this.clockRunning);
+        this.updateCommentTimer();
+    }
+
+    private onNativeError(error: NativePlayerError): void {
+        if (this.destroyed === true) return;
+        if (!this.isLive && error.code === 'NO_DECODER') { this.$emit('nativeFallback'); return; }
+        // 映像デコーダが無い端末では original を諦めて m2tsll へ 1 回だけ切り替える
+        if (error.code === 'NO_DECODER' && this.currentContainer === 'original' && this.noDecoderSeen === false) {
+            this.noDecoderSeen = true;
+            void this.restartForDecoder();
+
+            return;
+        }
+        this.failWith(`再生できません (${error.code}): ${error.message}`);
+    }
+
+    private async restartForDecoder(): Promise<void> {
+        await releaseNativePlayer().catch(err => console.error(err));
+        await this.startPlayback();
+    }
+
+    private failWith(message: string): void {
+        this.errorMessage = message;
+        this.ready = false;
+        this.setClockRunning(false);
+        this.$emit('loadeddata');
+    }
+
+    /** 統計の 1 行を更新する。取れない値は「取得不可」と出す */
+    private async refreshStats(): Promise<void> {
+        if (this.destroyed === true || this.ready === false) return;
+        try {
+            const stats = await getNativeStats();
+            this.bufferedSec = Math.max(0, stats.bufferedSec ?? 0);
+            this.statsText = formatNativeStatsLine({
+                decoderName: stats.decoderName,
+                width: stats.videoFormat?.width ?? null,
+                height: stats.videoFormat?.height ?? null,
+            });
+        } catch (err) {
+            console.error(err);
+            this.statsText = formatNativeStatsLine({ decoderName: null, width: null, height: null });
+        }
+    }
+
+    /** clock イベントの間は単調時計で再生位置を補間する。 */
+    private getPlaybackClock(): number {
+        return playbackClock(this.clockPosition, this.clockAt, this.clockRunning, performance.now());
+    }
+
+    private setClockRunning(running: boolean): void {
+        this.clockPosition = this.getPlaybackClock();
+        this.clockAt = performance.now();
+        this.clockRunning = running;
+        this.danmakuRenderer?.setPlaying(running);
+        this.updateCommentTimer();
+    }
+
+    private onAudioOnlyStarted(): void {
+        this.audioOnly = true;
+        this.setClockRunning(false);
+    }
+
+    private onResumeVideo(event: { positionSec?: number }): void {
+        this.audioOnly = false;
+        this.awaitingResumeClock = true;
+        if (!this.isLive && typeof event.positionSec === 'number') void this.seekRecorded(event.positionSec);
+        // 復帰後の clock を受け取るまで、古い再生位置を使わない。
+    }
+
+    private refreshMuteSettings(): void {
+        this.compiledMuteSettings = compileCommentMuteSettings(container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().jikkyoCommentMuteSettings);
+    }
+
+    private onMuteStorage(event: StorageEvent): void {
+        if (event.key === 'settings') this.refreshMuteSettings();
+    }
+
+    private startComments(): void {
+        const settings = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue();
+        if (settings.isEnableJikkyoComment !== true || this.jikkyoChannelId === null || this.commentClient !== null || this.kakologClient !== null) return;
+        if (!this.isLive) {
+            if (this.jikkyoStartAt === null || this.jikkyoEndAt === null) return;
+            this.kakologClient = markRaw(new JikkyoKakologClient({ jikkyoChannelId: this.jikkyoChannelId, startAt: this.jikkyoStartAt, endAt: this.jikkyoEndAt, getCurrentTime: this.getRecordedCommentTime, onComment: this.showComment, onError: this.onKakologError }));
+            window.addEventListener('online', this.retryKakolog);
+            void this.kakologClient.start();
+            return;
+        }
+        this.commentClient = markRaw(new JikkyoCommentClient({ serverUrl: settings.jikkyoServerUrl, jikkyoChannelId: this.jikkyoChannelId, onComment: this.onComment }));
+        this.commentClient.start();
+        void this.updateBroadcastTime();
+        this.broadcastTimer = window.setInterval(this.updateBroadcastTime, 15000);
+    }
+
+    private getRecordedCommentTime(): number | null {
+        return resolveRecordedJikkyoPlaybackTime(this.getPlaybackClock(), this.seekingRecorded);
+    }
+
+    private onKakologError(message: string): void {
+        this.$emit('jikkyoError', message);
+        this.snackbarState.open({ color: 'error', text: message });
+    }
+
+    private retryKakolog(): void { this.kakologClient?.retry(); }
+
+    private stopComments(): void {
+        window.removeEventListener('online', this.retryKakolog);
+        this.kakologClient?.destroy();
+        this.kakologClient = null;
+        this.commentClient?.destroy();
+        this.commentClient = null;
+        if (this.broadcastTimer !== null) window.clearInterval(this.broadcastTimer);
+        this.broadcastTimer = null;
+        if (this.commentTimer !== null) window.clearInterval(this.commentTimer);
+        this.commentTimer = null;
+        this.pendingComments = [];
+        this.broadcastTime = null;
+    }
+
+    private async updateBroadcastTime(): Promise<void> {
+        const channelId = this.channelId;
+        try {
+            const info = await this.streamApi.getStreamInfo(false);
+            if (this.destroyed || channelId !== this.channelId || this.commentClient === null) return;
+            this.broadcastTime = info.items.find(item => item.channelId === channelId && item.broadcastTime !== undefined)?.broadcastTime ?? null;
+        } catch (err) { console.error(err); }
+    }
+
+    private onComment(comment: JikkyoComment): void {
+        const settings = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue();
+        const delay = getJikkyoLiveDelayMs(this.broadcastTime, this.bufferedSec * 1000, settings.jikkyoLiveOffsetSec);
+        if (this.pendingComments.length >= 300) this.pendingComments.shift();
+        this.pendingComments.push({ comment, due: this.getPlaybackClock() + delay / 1000 });
+        this.flushPendingComments();
+        this.updateCommentTimer();
+    }
+
+    private flushPendingComments(): void {
+        const { ready, pending } = takeDueComments(this.pendingComments, this.getPlaybackClock(), this.clockRunning);
+        this.pendingComments = pending;
+        ready.forEach(comment => this.showComment(comment));
+        this.updateCommentTimer();
+    }
+
+    private updateCommentTimer(): void {
+        if ((!this.clockRunning || this.pendingComments.length === 0) && this.commentTimer !== null) {
+            window.clearInterval(this.commentTimer);
+            this.commentTimer = null;
+        }
+        if (this.clockRunning && this.pendingComments.length > 0 && this.commentTimer === null) {
+            this.commentTimer = window.setInterval(this.flushPendingComments, 100);
+        }
+    }
+
+    private showComment(comment: JikkyoComment): void {
+        if (isJikkyoCommentMuted(comment, this.compiledMuteSettings)) return;
+        this.$emit('jikkyoComment', comment);
+        this.danmakuRenderer?.enqueue(comment);
+    }
+
+    /** 停止の監視を始める。二重に呼んでも監視は 1 組だけ */
+    private startStallWatch(): void {
+        if (this.stallTimerId !== null) return;
+        this.stallTimerId = window.setInterval(this.checkStall, NativeVideo.STALL_CHECK_INTERVAL_MS);
+    }
+
+    private stopStallWatch(): void {
+        if (this.stallTimerId !== null) window.clearInterval(this.stallTimerId);
+        this.stallTimerId = null;
+    }
+
+    /** 再生を求めている間だけ停止を見て、必要なら読み直す。回数を使い切ったらエラーにする */
+    private checkStall(): void {
+        if (this.destroyed === true) return;
+        const action = this.stallWatchdog.observe({
+            now: performance.now(),
+            position: this.lastClockPosition,
+            buffering: this.isBuffering,
+            watching: this.isStallWatchActive(),
+        });
+        if (action.kind === 'recover') {
+            console.info('native stall recover', action.attempt);
+            void this.recoverStall();
+        } else if (action.kind === 'give-up') {
+            this.failWith('再生が止まっています。画質を変えるか再読み込みしてください');
+        }
+    }
+
+    /** 停止を監視してよい状態か。一時停止・背景音声・画面非表示・シーク中・終了・エラーでは監視しない */
+    private isStallWatchActive(): boolean {
+        if (this.wantsPlayback === false || this.audioOnly === true || this.seekingRecorded === true || this.recovering === true) return false;
+        if (this.ended === true || this.errorMessage !== '') return false;
+
+        return document.visibilityState !== 'hidden';
+    }
+
+    /**
+     * 止まった再生を読み直す。ライブは配信を止めてから開始処理をもう一度行い、
+     * 録画は現在位置から読み直す。回数の管理は NativeStallWatchdog が行う。
+     */
+    private async recoverStall(): Promise<void> {
+        this.recovering = true;
+        try {
+            const streamId = this.streamId;
+            this.streamId = null;
+            this.hlsSession.stopKeep();
+            this.ready = false;
+            this.lastClockPosition = null;
+            this.setClockRunning(false);
+            if (!this.isLive) this.pendingPosition = this.displayPosition;
+            await this.teardown(streamId, false);
+            if (this.destroyed === true) return;
+            await this.startPlayback();
+        } finally {
+            this.recovering = false;
+        }
+    }
+
+    private clearTimers(): void {
+        this.hlsSession.stopKeep();
+        if (this.statsTimerId !== null) {
+            window.clearInterval(this.statsTimerId);
+            this.statsTimerId = null;
+        }
+    }
+}
+
+export default toNative(NativeVideo);
+</script>

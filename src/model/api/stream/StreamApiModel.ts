@@ -95,6 +95,48 @@ export default class StreamApiModel implements IStreamApiModel {
     }
 
     /**
+     * ライブ音声専用配信を開始する。
+     * @param option: apid.LiveAudioStreamOption channelId / audioTrack / bitrate
+     * @return Promise<StreamResponse> streamId と音声 ADTS の出力ストリーム
+     */
+    public async startLiveAacStream(option: apid.LiveAudioStreamOption): Promise<StreamResponse> {
+        const stream = await this.liveStreamProvider();
+        stream.setOption(
+            {
+                channelId: option.channelId,
+                cmd: '%FFMPEG%',
+                audioTrack: option.audioTrack,
+                audioStreamCount: await this.getLiveAudioStreamCount(option.channelId),
+                audioOnly: { bitrate: option.bitrate },
+            },
+            0,
+        );
+        const streamId = await this.streamManageModel.start(stream);
+        return { streamId, stream: stream.getStream() };
+    }
+
+    /**
+     * 録画音声専用配信を開始する。
+     * @param option: apid.RecordedAudioStreamOption videoFileId / playPosition / audioTrack / bitrate
+     * @return Promise<StreamResponse> streamId と音声 ADTS の出力ストリーム
+     */
+    public async startRecordedAacStream(option: apid.RecordedAudioStreamOption): Promise<StreamResponse> {
+        const stream = await this.recordedStreamProvider();
+        stream.setOption(
+            {
+                videoFileId: option.videoFileId,
+                playPosition: normalizeStreamPlayPosition(option.playPosition),
+                cmd: '%FFMPEG%',
+                audioTrack: option.audioTrack,
+                audioOnly: { bitrate: option.bitrate },
+            },
+            0,
+        );
+        const streamId = await this.streamManageModel.start(stream);
+        return { streamId, stream: stream.getStream() };
+    }
+
+    /**
      * m2ts 形式の live streaming を開始する
      * @param option: apid.LiveStreamOption
      * @return Promise<StreamResponse>

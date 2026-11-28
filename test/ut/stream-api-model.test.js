@@ -176,3 +176,18 @@ test('録画配信の存在しない profile は ConfigIsUndefined のまま拒�
         error => error instanceof Error && error.message === 'ConfigIsUndefined',
     );
 });
+
+test('音声専用は既存 live と録画の provider と manager で開始する', async () => {
+    const calls = [];
+    const live = { setOption: (option, mode) => calls.push({ option, mode }), getStream: () => 'live' };
+    const recorded = { setOption: (option, mode) => calls.push({ option, mode }), getStream: () => 'recorded' };
+    const model = new StreamApiModel(
+        async () => live, async () => ({}), async () => recorded, async () => ({}),
+        { start: async stream => stream === live ? 1 : 2 }, {}, {}, {}, {}, {}, {}, undefined, undefined, undefined,
+        { getLiveAudioTracks: async () => [{ streamIndex: 0, isDualMono: false }, { streamIndex: 1, isDualMono: false }] },
+    );
+    assert.deepEqual(await model.startLiveAacStream({ channelId: 123, audioTrack: 'sub', bitrate: 96 }), { streamId: 1, stream: 'live' });
+    assert.deepEqual(calls[0], { option: { channelId: 123, cmd: '%FFMPEG%', audioTrack: 'sub', audioStreamCount: 2, audioOnly: { bitrate: 96 } }, mode: 0 });
+    assert.deepEqual(await model.startRecordedAacStream({ videoFileId: 456, playPosition: 32, audioTrack: 'main' }), { streamId: 2, stream: 'recorded' });
+    assert.deepEqual(calls[1], { option: { videoFileId: 456, playPosition: 32, cmd: '%FFMPEG%', audioTrack: 'main', audioOnly: { bitrate: undefined } }, mode: 0 });
+});

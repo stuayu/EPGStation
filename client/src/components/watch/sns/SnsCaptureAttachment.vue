@@ -211,23 +211,7 @@ class SnsCaptureAttachment extends Vue {
                     image.close();
                 }
             }
-            const canAttach = this.attachedCount < this.maxAttached;
-            this.captures.push({
-                id: this.generateId(),
-                dataUrl,
-                capturedAt: Date.now(),
-                programName: this.programName,
-                isAttached: canAttach,
-                isDownloaded: false,
-                isPosted: false,
-            });
-            if (canAttach === false) {
-                this.snackbarState.open({
-                    color: 'normal',
-                    text: `添付できるキャプチャは最大 ${this.maxAttached} 枚までのため、今回のキャプチャは添付せずに保存しました`,
-                });
-            }
-            this.emitAttached();
+            this.appendCapture(dataUrl);
         } catch (err) {
             console.error(err);
             this.snackbarState.open({
@@ -236,6 +220,46 @@ class SnsCaptureAttachment extends Vue {
             });
         }
         this.isCapturing = false;
+    }
+
+    /** 撮影済み画像を SNS の容量制限に合わせて添付する。 */
+    public async captureDataUrl(dataUrl: string): Promise<void> {
+        if (this.isCapturing === true) return;
+        this.isCapturing = true;
+        try {
+            const image = new Image();
+            await new Promise<void>((resolve, reject) => {
+                image.onload = () => resolve();
+                image.onerror = () => reject(new Error('ImageDecodeFailed'));
+                image.src = dataUrl;
+            });
+            this.appendCapture(SnsCaptureAttachment.captureToDataUrl(image, image.naturalWidth, image.naturalHeight));
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: 'キャプチャの添付に失敗しました' });
+        } finally {
+            this.isCapturing = false;
+        }
+    }
+
+    private appendCapture(dataUrl: string): void {
+        const canAttach = this.attachedCount < this.maxAttached;
+        this.captures.push({
+            id: this.generateId(),
+            dataUrl,
+            capturedAt: Date.now(),
+            programName: this.programName,
+            isAttached: canAttach,
+            isDownloaded: false,
+            isPosted: false,
+        });
+        if (canAttach === false) {
+            this.snackbarState.open({
+                color: 'normal',
+                text: `添付できるキャプチャは最大 ${this.maxAttached} 枚までのため、今回のキャプチャは添付せずに保存しました`,
+            });
+        }
+        this.emitAttached();
     }
 
     /**

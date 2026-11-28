@@ -191,6 +191,39 @@
                                 </div>
                                 <div v-else class="text-body-2 mt-1">判定中…</div>
                                 <v-btn size="small" variant="outlined" class="mt-2" :loading="clientCapabilitiesLoading" @click="refreshClientCapabilities">能力を再判定</v-btn>
+                                <template v-if="isNativeAppPlatform === true">
+                                    <div class="mt-4 text-subtitle-2">アプリの設定</div>
+                                    <div class="my-2 d-flex flex-row align-center">
+                                        <div style="flex: 1 1 auto; min-width: 0">
+                                            <v-list-item-title class="text-subtitle-1 setting-wrap-title">バックグラウンドで音声のみ再生する</v-list-item-title>
+                                            <v-list-item-subtitle>アプリを閉じたあとも音声だけ再生を続けます</v-list-item-subtitle>
+                                        </div>
+                                        <v-switch v-model="backgroundAudioEnabled" hide-details></v-switch>
+                                    </div>
+                                    <div class="my-2 d-flex flex-row align-center">
+                                        <div style="flex: 1 1 auto; min-width: 0">
+                                            <v-list-item-title class="text-subtitle-1 setting-wrap-title">音質</v-list-item-title>
+                                            <v-list-item-subtitle>音声のみ再生するときの音質です</v-list-item-subtitle>
+                                        </div>
+                                        <v-select
+                                            v-model="backgroundAudioBitrate"
+                                            :items="backgroundAudioBitrateItems"
+                                            :disabled="backgroundAudioEnabled === false"
+                                            hide-details
+                                            class="playback-small-setting"
+                                        ></v-select>
+                                    </div>
+                                    <div class="my-2 d-flex flex-row align-center">
+                                        <div style="flex: 1 1 auto; min-width: 0">
+                                            <v-list-item-title class="text-subtitle-1 setting-wrap-title">ネイティブプレイヤーを使う (実験的)</v-list-item-title>
+                                            <v-list-item-subtitle>ライブ視聴を端末の映像プレイヤーで再生します。実況・字幕は未対応です</v-list-item-subtitle>
+                                        </div>
+                                        <v-switch v-model="nativePlayerEnabled" hide-details></v-switch>
+                                    </div>
+                                    <v-btn size="small" variant="outlined" class="mt-2" @click="openConnectionSettingsScreen">接続先の設定を開く</v-btn>
+                                    <v-btn size="small" variant="outlined" class="mt-2 ml-2" @click="showAppDiagnosticsDialog = true">アプリ診断</v-btn>
+                                    <AppDiagnosticsDialog v-model="showAppDiagnosticsDialog"></AppDiagnosticsDialog>
+                                </template>
                             </div>
                         </v-list-item>
 
@@ -735,6 +768,12 @@ import CustomStreamPresetEditor, { CustomPresetForm } from '@/components/setting
 import { clearClientCapabilitiesCache, ClientCapabilities, getClientCapabilities } from '@/util/ClientCapabilityUtil';
 import { decodeReceiverInfoValue, encodeReceiverInfoValue, receiverInfoStorageKeys } from '../../../src/util/ReceiverInfoNvram';
 import ClientSettingsSyncModel from '@/model/storage/ClientSettingsSyncModel';
+import { isNativeApp } from '@/platform/nativeApp';
+import { openConnectionSettings } from '@/platform/EpgsApp';
+import { BACKGROUND_AUDIO_BITRATES, BackgroundAudioSettings, readBackgroundAudioSettings } from '@/platform/backgroundAudioSettingsUtils';
+import { updateBackgroundAudioSettings } from '@/platform/BackgroundAudioSettings';
+import { NativePlayerSettings, readNativePlayerSettings, saveNativePlayerSettings } from '@/platform/nativePlayerSettingsUtils';
+import AppDiagnosticsDialog from '@/components/settings/AppDiagnosticsDialog.vue';
 
 interface GuideModeItem {
     title: string;
@@ -756,6 +795,7 @@ interface SelectItem {
         TitleBar,
         CustomStreamPresetEditor,
         JikkyoCommentMuteDialog,
+        AppDiagnosticsDialog,
     },
 })
 class Settings extends Vue {
@@ -775,6 +815,7 @@ class Settings extends Vue {
     public receiverPrefecture: number | null = null;
     public receiverRegionCode = '0000';
     public showClearNvramDialog = false;
+    public showAppDiagnosticsDialog = false;
     public async clearOfflineApiCache(): Promise<void> {
         await OfflineApiCache.clear().catch(() => undefined);
         window.dispatchEvent(new CustomEvent('offline-api-cache-cleared'));
@@ -1018,6 +1059,46 @@ class Settings extends Vue {
     }
     set lowerQualityOnMobile(value: boolean) {
         this.playbackState.savePreference({ mobileDataPreference: value });
+    }
+
+    // バックグラウンド音声はネイティブアプリでだけ表示する (判定は platform 側)
+    public readonly isNativeAppPlatform: boolean = isNativeApp();
+    public backgroundAudioSettings: BackgroundAudioSettings = readBackgroundAudioSettings();
+    public readonly backgroundAudioBitrateItems = BACKGROUND_AUDIO_BITRATES.map(bitrate => ({
+        title: bitrate === 0 ? '原音 (再エンコードなし・約 128〜256kbps)' : `${bitrate} kbps`,
+        value: bitrate,
+    }));
+    get backgroundAudioEnabled(): boolean {
+        return this.backgroundAudioSettings.enabled;
+    }
+    set backgroundAudioEnabled(value: boolean) {
+        this.backgroundAudioSettings = updateBackgroundAudioSettings({ enabled: value });
+    }
+    public nativePlayerSettings: NativePlayerSettings = readNativePlayerSettings();
+    get nativePlayerEnabled(): boolean {
+        return this.nativePlayerSettings.enabled;
+    }
+    set nativePlayerEnabled(value: boolean) {
+        this.nativePlayerSettings = { enabled: value };
+        saveNativePlayerSettings(this.nativePlayerSettings);
+    }
+    get backgroundAudioBitrate(): number {
+        return this.backgroundAudioSettings.bitrate;
+    }
+    set backgroundAudioBitrate(value: number) {
+        this.backgroundAudioSettings = updateBackgroundAudioSettings({ bitrate: value });
+    }
+    /**
+     * ネイティブアプリの接続先設定画面を開く。失敗時は通知する
+     * @return Promise<void>
+     */
+    public async openConnectionSettingsScreen(): Promise<void> {
+        try {
+            await openConnectionSettings();
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: '接続先の設定を開けませんでした' });
+        }
     }
 
     public themeColorItems: ThemeColorUtil.ThemeColorDefinition[] = ThemeColorUtil.COLORS;
@@ -1402,6 +1483,8 @@ export default toNative(Settings);
     max-width: 170px
 .playback-small-setting
     max-width: 140px
+.setting-wrap-title
+    white-space: normal
 
 // 設定行 (説明 + v-spacer + スイッチ / セレクト)。
 // 既定では説明側の div が縮まず、入力側の .v-input (flex: 1 1 auto) だけが縮むため、

@@ -370,7 +370,11 @@ class SnsPostPanel extends Vue {
         if (typeof attachment === 'undefined') return;
 
         request.claim();
-        void attachment.capture(request.video, request.capture);
+        if (typeof request.dataUrl === 'string') {
+            void attachment.captureDataUrl(request.dataUrl);
+        } else if (typeof request.video !== 'undefined') {
+            void attachment.capture(request.video, request.capture);
+        }
     }
 
     public async created(): Promise<void> {

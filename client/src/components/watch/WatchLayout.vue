@@ -43,10 +43,14 @@
 </template>
 
 <script lang="ts">
+// PiP 中の全面表示は html 要素のクラスで切り替えるため、scoped ではない通常の CSS として読む
+import './WatchPictureInPicture.css';
 import WatchSideBar from '@/components/watch/WatchSideBar.vue';
 import container from '@/model/ModelContainer';
 import INavigationState from '@/model/state/navigation/INavigationState';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
+import { subscribePictureInPicture } from '@/platform/pictureInPicture';
+import { setPictureInPictureClass } from '@/platform/pictureInPictureUtils';
 import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
 
 /**
@@ -91,6 +95,9 @@ class WatchLayout extends Vue {
     // 視聴画面へ入る前のグローバルナビゲーションの開閉状態 (画面を離れるときに戻す)
     private prevNavigationOpenState: boolean | null = null;
 
+    // PiP の出入りの購読解除関数 (Web では no-op)
+    private unsubscribePictureInPicture: (() => void) | null = null;
+
     public created(): void {
         // 開閉状態は次回以降の表示にも引き継ぐ
         this.isPanelOpen = this.setting.getSavedValue().isOpenWatchSidePanel !== false;
@@ -101,8 +108,24 @@ class WatchLayout extends Vue {
         this.navigationState.openState = false;
     }
 
+    public mounted(): void {
+        // メソッドをそのまま渡す (フィールドのコールバックだと this が Vue インスタンスにならない)
+        this.unsubscribePictureInPicture = subscribePictureInPicture(this.onPictureInPictureChange);
+    }
+
     public beforeUnmount(): void {
         this.navigationState.openState = this.prevNavigationOpenState;
+        this.unsubscribePictureInPicture?.();
+        this.unsubscribePictureInPicture = null;
+        setPictureInPictureClass(document.documentElement, false);
+    }
+
+    /**
+     * PiP の出入りに合わせて、映像だけを全面に出すクラスを html へ付け外しする。
+     * @param active: boolean PiP 中か
+     */
+    public onPictureInPictureChange(active: boolean): void {
+        setPictureInPictureClass(document.documentElement, active);
     }
 
     public togglePanel(): void {

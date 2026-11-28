@@ -24,6 +24,7 @@ import OfflineFmp4RecordStream from '../llhls/OfflineFmp4RecordStream';
 import AudioTrackUtil from '../util/AudioTrackUtil';
 import ISourceAnalyzer from '../../../stream/capability/ISourceAnalyzer';
 import { SourceCapabilities } from '../../../stream/capability/ISourceCapabilities';
+import { buildAudioOnlyCommand } from '../../../stream/builder/AudioOnlyCommandBuilder';
 import { replaceDeinterlacePlaceholder, toDeinterlaceInput } from '../../../../util/DeinterlaceUtil';
 import { colorConversionFor, replaceToneMapPlaceholder, TONEMAP_PLACEHOLDER } from '../../../../util/HDRToneMapUtil';
 import IHardwareEncoderDetector from '../../../encoder/IHardwareEncoderDetector';
@@ -863,6 +864,18 @@ export default abstract class RecordedStreamBaseModel
             this.log.stream.warn(
                 `録画音声 ES の probe に失敗したため従来の音声選択へフォールバックします: ${String(err)}`,
             );
+        }
+
+        if (this.processOption.audioOnly !== undefined) {
+            cmd = buildAudioOnlyCommand({
+                input: this.videoFileType === 'ts' ? 'ts' : 'encoded',
+                audioTrack: this.processOption.audioTrack,
+                bitrate: this.processOption.audioOnly.bitrate,
+                audioBoost: this.config.audioBoost,
+                audioStreamCount,
+            })
+                .replace(/%FFMPEG%/g, this.config.ffmpeg)
+                .replace(/%SS%/g, this.processOption.playPosition.toString(10));
         }
 
         // 音声トラック指定・フィルタ (%DUALMONOMODE% / %AUDIOMAP% / %AUDIOFILTER%) を展開する

@@ -1,0 +1,101 @@
+/*
+ * ネイティブプレイヤーの映像は WebView の背面に描画されるため、
+ * 映像の矩形を覆う要素の背景を透明にする。`native-video-active` は NativeVideo のマウント中だけ付く。
+ */
+html.native-video-active,
+html.native-video-active body,
+html.native-video-active .v-application,
+html.native-video-active .v-main {
+    background: transparent !important;
+    background-color: transparent !important;
+}
+
+/* placeholder の祖先すべて (古い WebView 向けの明示指定を補う) */
+html.native-video-active *:has(.native-video-placeholder) {
+    background: transparent !important;
+    background-color: transparent !important;
+}
+
+.native-video {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+}
+
+.native-video-placeholder {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    background: transparent;
+}
+
+.native-video-bar {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    padding: 16px 8px 4px;
+    background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.75));
+    color: #fff;
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.native-video-status {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.native-video-stats,
+.native-video-note {
+    flex: 1 1 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    opacity: 0.85;
+}
+
+.native-video-timeline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 100%;
+}
+
+.native-video-range {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.native-video-range input {
+    display: block;
+    width: 100%;
+}
+
+.native-video-chapter {
+    position: absolute;
+    top: 50%;
+    width: 2px;
+    height: 8px;
+    background: white;
+    pointer-events: none;
+    transform: translateY(-50%);
+}
+
+.native-video-timeline span {
+    white-space: nowrap;
+}
+
+/* 録画シークバーは操作バーの flex に直接並べる (ルートの箱を作らず、子を従来どおり 1 段の flex として扱う) */
+.native-video-seek {
+    display: contents;
+}

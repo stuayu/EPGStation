@@ -9,6 +9,31 @@ info:
 servers: []
 
 paths:
+    /streams/live/{channelId}/aac:
+        get:
+            summary: ライブ AAC 音声ストリーム
+            tags: [streams]
+            parameters:
+                - $ref: '#/components/parameters/PathChannelId'
+                - $ref: '#/components/parameters/AudioOnlyTrack'
+                - $ref: '#/components/parameters/AudioOnlyBitrate'
+            responses:
+                '200':
+                    description: AAC 音声ストリーム
+                    content: { audio/aac: {} }
+    /streams/recorded/{videoFileId}/aac:
+        get:
+            summary: 録画 AAC 音声ストリーム
+            tags: [streams]
+            parameters:
+                - $ref: '#/components/parameters/PathVideoFileId'
+                - $ref: '#/components/parameters/AudioOnlyPlayPosition'
+                - $ref: '#/components/parameters/AudioOnlyTrack'
+                - $ref: '#/components/parameters/AudioOnlyBitrate'
+            responses:
+                '200':
+                    description: AAC 音声ストリーム
+                    content: { audio/aac: {} }
     /client-settings:
         get:
             summary: クライアント設定取得
@@ -6829,6 +6854,33 @@ components:
             required: true
             schema:
                 type: number
+
+        AudioOnlyTrack:
+            description: 音声トラック (main / sub / 音声 ES の 0 以上のインデックス)
+            in: query
+            name: audioTrack
+            required: false
+            schema:
+                type: string
+                pattern: '^(main|sub|[0-9]+)$'
+
+        AudioOnlyBitrate:
+            description: AAC ビットレート (kbps)。省略時は可能な場合コピーする
+            in: query
+            name: bitrate
+            required: false
+            schema:
+                type: integer
+                enum: [64, 96, 128, 192]
+
+        AudioOnlyPlayPosition:
+            description: 再生位置 (秒、省略時 0)
+            in: query
+            name: ss
+            required: false
+            schema:
+                type: number
+                minimum: 0
 
         StreamAudioTrack:
             description: >-

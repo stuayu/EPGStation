@@ -186,6 +186,19 @@ npm run test:ci        # ut + ita + itb
 - **MPEG-2 Original の画質切替は世代 + DPlayer identity で隔離する**。切替前に開始した URL 解決、`play()`、旧 video のイベントが切替後のプレイヤーへ作用すると、古いエラー・停止・再生拒否で新しい映像を壊す。録画 Safari は mpeg2toh264 の MediaSource を `main` に置き、同期位置は有限・非負だけを `video.currentTime` へ渡す。録画 Range は `req.aborted` / `req.close` / `res.close` で ReadStream を `destroy()` し、範囲外は `416` + `Content-Range: bytes */<size>` にする
 - **ストリーミング再生のシークバーは `VirtualTimeline` が全部描く**。`video.duration` は「エンコード済みの長さ」でしかないため、DPlayer 標準の表示 (再生位置・バッファ・時刻・チャプターマーカー) をそのまま使うとエンコードの進行に合わせて表示がずれる。シークバー上に何かを足すときは `VirtualTimeline` 側で動画全体の長さを分母にして描くこと
 
+### モバイルアプリ (`mobile/`, Capacitor)
+
+設計は `doc/mobile/design.md`、進捗は `doc/mobile/progress.md`。
+
+- **Web UI はアプリ内ローカルゲートウェイ (`127.0.0.1`) から同一オリジンで配信される**。認証・接続先・subDirectory はゲートウェイが吸収するので、**Web UI 側に「アプリなら別 URL」という分岐を足さない** (相対 URL `./api` / `location.origin` のままで動く)
+- **Android の bridge (`super.load()`) は `BridgeActivity.load()` の中で同期的に作る**。非同期コールバック内で作ると `registerForActivityResult` が RESUMED 後になり起動直後にクラッシュする
+- **ゲートウェイ secret Cookie は WebView 作成後に `setCookie` する**。前に入れると `getCookie()` では見えるのに要求に付かず全要求が 403 になる
+- 上流の `Set-Cookie` は WebView へ渡さずネイティブの jar に入れる。別 origin へのリダイレクトはゲートウェイ内で追従しない (外部ページが Bridge 付き origin で動くため)
+- **iOS ゲートウェイ (URLSession) は `Accept-Encoding` を上流へ転送せず、応答の `Content-Encoding` を落とす**。URLSession は本文を必ず展開するため、ヘッダーが残ると WKWebView が `-1015` で全 API を失敗させる (小さい応答は圧縮されず curl では再現しない)。Android (OkHttp) は自分で付けた場合しか展開しないので逆に転送してよい
+- iOS の Web UI は safe area を扱わないので `capacitor.config.ts` の `ios.contentInset: 'always'` で収める。ネイティブのナビゲーションバーを重ねない (Web UI のメニューが隠れる)
+- **WebView の描画プロセス (renderer) が落ちてもアプリを落とさない**: Android は `onRenderProcessGone` で true を返して `recreate()` (ゲートウェイは同じポートで引き継ぐ)、iOS は `webViewWebContentProcessDidTerminate` で開き直す。処理しないとアプリごと終了する (耐久試験で実測)。Web 経路の MPEG-2 (mpeg2toh264) 再生は renderer が 700MB 前後を使う
+- Kotlin は `./gradlew spotlessApply` (ktfmt) で整形する。Swift は `xcrun swift-format format -i --recursive`
+
 ### スマホ・タブレット対応
 
 **Web UI はスマホからも常用される**。狭い画面で要素が画面外へ出ると、そこが操作不能になる (Issue #16)。

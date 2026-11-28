@@ -10,7 +10,7 @@
         </template>
         <VideoContainer
             :programName="displayInfo === null ? '' : displayInfo.name"
-            v-if="videoParam !== null"
+            v-if="videoParam !== null && isVideoSuspended === false"
             v-bind:key="videoKey"
             ref="videoContainer"
             v-bind:videoParam="videoParam"
@@ -22,7 +22,12 @@
             v-on:jikkyoComment="onJikkyoComment"
             v-on:screenshotRequest="onScreenshotRequest"
             v-on:playbackContainerSwitch="onPlaybackContainerSwitch"
+            v-on:playbackPosition="onPlaybackPosition"
         ></VideoContainer>
+        <div v-else-if="videoParam !== null" class="background-audio-placeholder" role="status">
+            <v-icon size="40">mdi-music-note</v-icon>
+            <p>{{ backgroundAudioPlaceholderText }}</p>
+        </div>
         <v-alert v-if="streamingErrorMessage !== null" class="streaming-error" type="error" variant="tonal" role="alert">
             {{ streamingErrorMessage }}
         </v-alert>
@@ -92,6 +97,9 @@ import { isRecordedWatchModeValid, parseWatchRouteInteger } from '@/util/WatchRo
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 import { markRaw } from 'vue';
 import type { RouteLocationNormalized as Route, NavigationGuardNext } from 'vue-router';
+import backgroundAudioSession from '@/platform/BackgroundAudioSession';
+import { buildAudioPath } from '@/platform/backgroundAudioUtils';
+import { BACKGROUND_AUDIO_PLACEHOLDER_TEXT, nextVideoSuspended } from '@/platform/backgroundAudioVideoUtils';
 import * as apid from '../../../api';
 
 type RecordedTargetValidation = { valid: true; videoFileType: apid.VideoFileType | null } | { valid: false; kind: 'recorded' | 'videoFile' };
@@ -112,6 +120,23 @@ type RecordedTargetValidation = { valid: true; videoFileType: apid.VideoFileType
 class WatchRecordedStreaming extends Vue {
     public videoParam: VideoParam.RecordedStreamingParam | VideoParam.RecordedHLSParam | null = null;
     public streamingErrorMessage: string | null = null;
+
+    /**
+     * 映像を作り直すためのカウンタ (videoKey に含める)。
+     * ネイティブアプリがバックグラウンド音声から前面へ戻ったときに増やす
+     */
+    public videoReloadCount: number = 0;
+    private stopResumeVideoListener: (() => void) | null = null;
+    private stopAudioOnlyListener: (() => void) | null = null;
+
+    /**
+     * ネイティブが背景音声へ切り替えて映像ストリームを止めているか。
+     * true の間は VideoContainer を破棄して、接続・プレイヤーを解放しておく
+     */
+    public isVideoSuspended: boolean = false;
+
+    /** 映像の代わりに出す案内文 */
+    public backgroundAudioPlaceholderText: string = BACKGROUND_AUDIO_PLACEHOLDER_TEXT;
 
     /**
      * 上部バー・右パネルに出す録画番組の情報
@@ -151,7 +176,7 @@ class WatchRecordedStreaming extends Vue {
 
         const streamingType = this.videoParam.type === 'RecordedStreaming' ? this.videoParam.streamingType : 'hls';
 
-        return `${streamingType}-${this.videoParam.videoFileId}-${this.videoParam.mode}`;
+        return `${streamingType}-${this.videoParam.videoFileId}-${this.videoParam.mode}-${this.videoReloadCount}`;
     }
 
     /**
@@ -219,6 +244,7 @@ class WatchRecordedStreaming extends Vue {
         });
 
         this.displayInfo = this.infoState.getInfo();
+        this.registerBackgroundAudio();
     }
 
     /**
@@ -335,8 +361,68 @@ class WatchRecordedStreaming extends Vue {
         this.dataBroadcastingManager?.sendKey(keyCode);
     }
 
+    public created(): void {
+        this.stopAudioOnlyListener = backgroundAudioSession.onAudioOnlyStarted(this.onAudioOnlyStarted);
+        this.stopResumeVideoListener = backgroundAudioSession.onResumeVideo(this.onResumeVideo);
+    }
+
     public beforeUnmount(): void {
         void this.teardownDataBroadcasting();
+        backgroundAudioSession.clear();
+        this.stopResumeVideoListener?.();
+        this.stopResumeVideoListener = null;
+        this.stopAudioOnlyListener?.();
+        this.stopAudioOnlyListener = null;
+    }
+
+    /**
+     * ネイティブアプリがバックグラウンド音声へ切り替わったとき、映像の表示を止める。
+     * VideoContainer を v-if で外して接続・プレイヤー・タイマーを解放し、データ放送も破棄する
+     */
+    public onAudioOnlyStarted(): void {
+        this.isVideoSuspended = nextVideoSuspended(this.isVideoSuspended, 'audioOnlyStarted');
+        void this.teardownDataBroadcasting();
+    }
+
+    /**
+     * ネイティブアプリがバックグラウンド音声から前面へ戻ったとき、音声で聞いていた位置から映像を作り直す。
+     * 画質・配信方式切替 (onPlaybackContainerSwitch) と同じく playPosition 付きの videoParam を作り直し、
+     * VideoContainer を再生成して接続し直す
+     * @param event: { positionSec?: number }
+     */
+    public onResumeVideo(event: { positionSec?: number }): void {
+        this.isVideoSuspended = nextVideoSuspended(this.isVideoSuspended, 'resumeVideo');
+        if (this.videoParam === null) {
+            return;
+        }
+        if (typeof event?.positionSec === 'number' && Number.isFinite(event.positionSec) && event.positionSec >= 0) {
+            this.videoParam = { ...this.videoParam, playPosition: event.positionSec };
+        }
+        this.videoReloadCount++;
+    }
+
+    /**
+     * 再生位置をネイティブへ伝える (バックグラウンド音声が録画の続きから始まるようにする)
+     * @param event: { position: number; duration: number }
+     */
+    public onPlaybackPosition(event: { position: number; duration: number }): void {
+        backgroundAudioSession.updatePosition(event.position);
+    }
+
+    /**
+     * 再生中の録画をバックグラウンド音声のためにネイティブへ登録する (Web では何もしない)
+     */
+    private registerBackgroundAudio(): void {
+        if (this.videoParam === null || this.displayInfo === null) {
+            return;
+        }
+        backgroundAudioSession.setContext({
+            kind: 'recorded',
+            audioPath: buildAudioPath('recorded', this.videoParam.videoFileId, 'main', 128),
+            positionSec: this.videoParam.playPosition ?? 0,
+            title: this.displayInfo.name,
+            subtitle: this.displayInfo.channelName,
+        });
     }
 
     @Watch('$route', { immediate: true, deep: true })
@@ -496,6 +582,21 @@ export default Object.assign(toNative(WatchRecordedStreaming), {
 </script>
 
 <style lang="sass" scoped>
+// バックグラウンド音声再生中に映像の代わりに出す枠 (映像と同じ 16:9 の大きさを保つ)
+.background-audio-placeholder
+    width: 100%
+    max-width: calc((100vh - 64px) * 16 / 9)
+    aspect-ratio: 16 / 9
+    display: flex
+    flex-direction: column
+    align-items: center
+    justify-content: center
+    gap: 8px
+    padding: 16px
+    background: #000
+    color: #fff
+    text-align: center
+
 .streaming-error
     width: 100%
     min-height: 180px

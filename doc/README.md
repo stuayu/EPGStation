@@ -18,6 +18,10 @@ EPGStation (stuayu フォーク) のドキュメントの入口。**目的から
 | v1 から移行する | [v1migrate.md](v1migrate.md) |
 | sqlite3 で正規表現検索を使う | [sqlite3-regexp.md](sqlite3-regexp.md) |
 
+## モバイルアプリ
+
+- [設計](mobile/design.md) / [ビルド手順](mobile/build.md) / [実装・検証状況](mobile/progress.md)
+
 ## 開発する人・AI エージェント向け
 
 **この順で読む。**

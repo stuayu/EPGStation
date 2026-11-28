@@ -8,6 +8,8 @@ export interface StreamResponse {
 }
 
 export default interface IStreamApiModel {
+    startLiveAacStream(option: apid.LiveAudioStreamOption): Promise<StreamResponse>;
+    startRecordedAacStream(option: apid.RecordedAudioStreamOption): Promise<StreamResponse>;
     startLiveM2TsStream(option: apid.LiveStreamOption): Promise<StreamResponse>;
     startLiveOriginalMpeg2Stream(option: apid.LiveStreamOption): Promise<StreamResponse>;
     startLiveM2TsLLStream(option: apid.LiveStreamOption): Promise<StreamResponse>;

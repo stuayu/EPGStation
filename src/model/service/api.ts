@@ -1,6 +1,7 @@
 import * as express from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as apid from '../../../api';
 import { parseByteRangeHeader } from '../../util/HttpRangeUtil';
 import IPlayList from '../api/IPlayList';
 
@@ -88,6 +89,43 @@ export const parseStreamModeOrProfile = (req: express.Request, res: express.Resp
         mode: typeof mode === 'number' && !Number.isNaN(mode) ? mode : undefined,
         profile: profile,
         audioTrack: audioTrack,
+    };
+};
+
+export interface AudioOnlyQuery {
+    audioTrack: string | undefined;
+    bitrate: apid.AudioOnlyBitrate | undefined;
+}
+
+const AUDIO_ONLY_BITRATES: readonly number[] = [64, 96, 128, 192];
+const AUDIO_TRACK_PATTERN = /^(main|sub|[0-9]+)$/u;
+
+/**
+ * 音声専用 (AAC) 配信の `audioTrack` / `bitrate` クエリを検証する
+ * 不正な値の場合は 400 応答を返し null を返す
+ * @param req: express.Request
+ * @param res: express.Response
+ * @return AudioOnlyQuery | null
+ */
+export const parseAudioOnlyQuery = (req: express.Request, res: express.Response): AudioOnlyQuery | null => {
+    const rawTrack: unknown = req.query.audioTrack;
+    const audioTrack = typeof rawTrack === 'number' ? String(rawTrack) : rawTrack;
+
+    const rawBitrate: unknown = req.query.bitrate;
+    const isNumericString = typeof rawBitrate === 'string' && rawBitrate !== '';
+    const bitrate = isNumericString ? Number(rawBitrate) : rawBitrate;
+
+    const isInvalidAudioTrack =
+        typeof audioTrack !== 'undefined' && (typeof audioTrack !== 'string' || !AUDIO_TRACK_PATTERN.test(audioTrack));
+    const isInvalidBitrate = typeof bitrate !== 'undefined' && !AUDIO_ONLY_BITRATES.includes(bitrate as number);
+    if (isInvalidAudioTrack || isInvalidBitrate) {
+        responseError(res, { code: 400, message: 'Invalid audioTrack or bitrate' });
+        return null;
+    }
+
+    return {
+        audioTrack: audioTrack as string | undefined,
+        bitrate: bitrate as apid.AudioOnlyBitrate | undefined,
     };
 };
 

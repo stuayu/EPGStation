@@ -15,6 +15,16 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- モバイルのネイティブ録画再生を追加 → 2026-11-28
+- ネイティブプレイヤーのキャプチャを SNS 添付・保存・共有へ接続 → 2026-11-28
+- ネイティブライブ再生に実況弾幕を追加 → 2026-11-28
+- モバイルのネイティブ映像プレイヤー (実験的) と PiP・フレームキャプチャを追加 → 2026-11-28
+- モバイルの複数サーバ・CF Access ブラウザログイン・ネットワーク変化への追従を追加 → 2026-11-28
+- iOS モバイルのローカルゲートウェイを追加 → 2026-11-28
+- Android モバイルのローカルゲートウェイ PoC を追加 → 2026-11-28
+
+- PiP 中の視聴画面を映像だけの全面表示にする → 2026-11-28
+- ライブ・録画の音声専用 AAC 配信 API を追加 → 2026-11-28
 - 録画再接続・あいまい検索・ルール排他・作品辞書同期・話数解析・一覧ページング・MySQL 時刻検索の監査不具合を修正 → 2026-10-24
 - CM 自動スキップの再進入対応とシークバーへの CM 区間表示を追加 → 2026-10-24
 - 作品辞書の一時障害で推測確定せず、未確定録画を日次再試行 → 2026-10-24
@@ -84,6 +94,52 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - オフライン original-hevc の offset 再生成シーク・位置復元 → 2026-09-17
 - iOS / iPadOS のオフライン original-hevc fMP4 保存 → 2026-09-17
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
+
+## 2026-11-28
+
+### モバイルのネイティブ録画再生を追加
+
+実験的なネイティブプレイヤーを録画にも拡張。Android は映像コーデックに対応する HW デコーダがある場合に元ファイルを Range 再生し、非対応時は DPlayer に戻す。iOS は録画 HLS の準備を待ち、シーク時は指定位置から配信を作り直す。再生位置の保存・背景音声との同期、チャプターマーカーと過去ログ実況を接続した。Android / iOS の実機動作は未検証。
+
+### ネイティブプレイヤーのキャプチャを SNS 添付・保存・共有へ接続
+
+ネイティブ映像のフレームに実況弾幕を合成し、SNS パネルがある場合は添付へ、無い場合は写真ライブラリへの保存と共有へ渡す。Web UI 側の実装は `client/src/components/video/NativeVideo.vue` と `client/src/platform/`。統合後の Android / iOS 実機動作は未検証。
+
+### ネイティブライブ再生に実況弾幕を追加
+
+ネイティブ映像の上に単一 canvas でライブ実況を表示する。DPlayer と遅延計算・ミュート判定を共有し、ネイティブの再生時計に同期する。一時停止・バッファリング・バックグラウンド音声中は進行を止める。字幕は未対応。Android・iOS の実機での表示と同期は未検証。
+
+### PiP 中の視聴画面を映像だけの全面表示にする
+
+Android で視聴中にホームへ戻ると PiP に入るが、小窓 (約 228x128dp) に視聴画面全体が縮小表示され、番組情報パネルが見えて映像が見えなかった。PiP の出入りを Android は `MainActivity.onPictureInPictureModeChanged()` → `EpgsApp` の `pip` イベント、iOS は既存の `EpgsNativePlayer` の `pip` イベントで Web UI へ送り、PiP 中だけ html に `app-pip-active` を付ける。`WatchPictureInPicture.css` が映像領域を全面へ広げ、上部バー・左ナビ・右パネル・DPlayer / ネイティブのコントローラを隠す。ネイティブプレイヤーの映像は placeholder の矩形を ResizeObserver で追従して全面になる。PiP を出るとクラスを外して元へ戻る。Web では購読しない。実装は `client/src/platform/pictureInPicture.ts` (購読)、`pictureInPictureUtils.ts` (純粋関数、`test/ut/client-picture-in-picture.test.js`)、`client/src/components/watch/WatchLayout.vue`。未検証: 実機 Android での PiP 窓の見え方 (ビルドと単体テストのみ確認)。
+
+### iOS モバイルのローカルゲートウェイを追加
+
+Android と同じ同一オリジン方式を iOS に追加。Swift Package のループバックゲートウェイが同梱 Web UI を配信し、認証付き HTTP と WebSocket を中継する。設定とポートは Keychain に保存し、Capacitor の初回ロードは secret Cookie の注入完了まで待つ。モバイル専用 CI を追加した。ローカル上流を使う Swift テストで HTTP・Cookie・リダイレクト・WebSocket を検証したが、Simulator ビルドと実機動作は実行環境の制限により未検証。詳細は `doc/mobile/progress.md` を参照。
+
+### Android モバイルのローカルゲートウェイ PoC を追加
+
+既存 Web UI の同一オリジン前提とヘッダー認証を維持するため、Capacitor の同梱資材を端末内のループバックゲートウェイから配信し、API・動画・WebSocket を接続先へ中継する。起動ごとの secret と上流 Cookie の分離、Keystore による設定の暗号化を導入した。対応範囲と検証状態は `doc/mobile/progress.md` を参照する。
+
+### ライブ・録画の音声専用 AAC 配信 API を追加
+
+モバイルアプリのバックグラウンド再生向けに、ライブと録画の `/api/streams/.../aac` を追加した。ADTS 音声を1本だけ返し、既存の音声トラック選択とライブ受信の上流共有、録画入力とシークを再利用する。ビットレート指定または副音声の分離・フィルタが必要な場合は AAC 再エンコードし、それ以外はコピーする。64 / 96 / 128 / 192 kbps を指定でき、`audioTrack=all` は受け付けない。外部プレイヤーの query token 認証に対応し、直接配信中はサーバー側で keep を継続する。配信設定の画質プロファイルや Web UI には追加しない。
+
+### モバイルのネイティブ映像プレイヤー (実験的) と PiP・フレームキャプチャを追加
+
+- **背景**: モバイルアプリのライブ映像は WebView 内の DPlayer で再生していたが、Android エミュレータでは映像フレームが描画されず、映像の性能を端末側の経路で測れていなかった
+- **変更**: Android は ExoPlayer、iOS は AVPlayer で映像を描画し、WebView を透過させて背面へ重ねる `EpgsNativePlayer` を追加した。Web UI の設定「ネイティブプレイヤーを使う (実験的)」(既定 OFF、端末ごと) が有効なときだけ、ライブ視聴でこれを使う。録画・オフライン保存は従来の経路のまま。Android は MPEG-2 の HW デコーダがあれば元 TS (`original`)、無ければ `m2tsll`、iOS は HLS を読む。実況・字幕は未対応 (画面に注記)
+- **変更**: Android は視聴中にホームへ戻ると PiP に入り、映像の配信を続ける。iOS の PiP はネイティブプレイヤー使用時だけ動き、PiP 中は背景音声へ切り替えず映像を維持する。PiP 中は視聴画面を映像だけの全面表示にする (前項目)
+- **変更**: フレームキャプチャは Android (PixelCopy) と iOS (AVPlayerItemVideoOutput) のネイティブ層に実装した。Web UI からはまだ呼んでいない (SNS 添付は従来の経路)
+- **実装場所**: `client/src/components/video/NativeVideo.vue`、`client/src/components/video/VideoContainer.vue` (`nativeLiveSource`)、`client/src/platform/` (`NativePlayer.ts`、`nativePlayerSettingsUtils.ts`、`nativePlayerSourceUtils.ts`、`pictureInPicture.ts`)、`mobile/android/app/src/main/java/io/github/stuayu/epgstation/player/`、`mobile/android/app/src/main/java/io/github/stuayu/epgstation/PipController.kt`、`mobile/ios/App/App/EpgsNativePlayer.swift`、`mobile/ios/App/App/NativePlayerSession.swift`
+- **注意点**: 検証は `doc/mobile/progress.md` の第 3 波を参照。Android エミュレータで映像表示と PiP での配信継続を確認し、iOS は Simulator で実サーバのライブ HEVC 1080p を再生しフレームを取得した。iOS の PiP と Android の PiP 窓の見え方、実機は未検証。Android の BG⇄FG 100 回試験では WebView の renderer がクラッシュする事象が出ており、修正中
+
+### モバイルの複数サーバ・CF Access ブラウザログイン・ネットワーク変化への追従を追加
+
+- **背景**: 接続先は 1 件しか保存できず、接続先を変えるにはアプリのデータを消す必要があった。Cloudflare Access の認証切れも再認証の入口が無かった。LAN と外部の切替は起動時に 1 回だけ判定していた
+- **変更**: 接続先を複数保存でき、一覧から選んで接続・編集・削除できるようにした (Android・iOS。旧形式の 1 件は移行)。Cloudflare Access のログイン画面へ転送されたときは認証画面を開き、取り込んだ Cookie で Web UI を読み直す (Android・iOS)。LAN の応答は初回登録時の指紋 (`/api/channels` から作る) と一致したときだけ使い、既定ネットワークの変化を 1 秒まとめて受けて上流を選び直す (Android: ConnectivityManager、iOS: NWPathMonitor)。背景音声の既定は原音 (再エンコードなし) に変えた
+- **実装場所**: `mobile/android/app/src/main/java/io/github/stuayu/epgstation/{ServerProfileModel.kt,ServerProfileJson.kt,ProfileEditActivity.kt,CloudflareLoginActivity.kt,CloudflareAccessCookies.kt,MainActivity.kt}`、`mobile/android/app/src/main/java/io/github/stuayu/epgstation/gateway/Gateway.kt`、`mobile/ios/App/App/{ProfileList.swift,ProfileStore.swift,CloudflareAccessLogin.swift,NetworkChangeMonitor.swift}`、`client/src/platform/backgroundAudioSettingsUtils.ts`
+- **注意点**: LAN の確認は 1.5 秒で打ち切る。実 Cloudflare Access 環境での認証と、実ネットワークでの LAN ↔ 外部の切替は未検証。Managed OAuth は未実装
 
 ## 2026-10-24
 

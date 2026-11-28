@@ -5,24 +5,49 @@ description: 実装作業を Codex CLI (codex exec) へ委譲するときに使�
 
 # Codex への委譲
 
+## モデルと推論強度を選ぶ
+
+利用者の指定を優先する。このリポジトリの既定は **`gpt-6-luna` + `medium`**。Luna の結果が完了条件を満たせないときは、足りなかった検証や差分を添えて `gpt-6.1-sol` に切り替える。着手前から難度が分かる場合は、下表から作業に合う組み合わせを選ぶ。
+
+2026-11-28 時点の公式モデル一覧と、手元の Codex CLI 0.172.0 のモデルキャッシュを参照。開始時の目安は EPGStation の委譲向け。
+
+| モデル ID | 対応する推論強度 | 選ぶ目安 |
+| --- | --- | --- |
+| `gpt-6-luna` | `low`〜`max` | `low` は使用箇所の列挙、`medium` は原因が判明した小規模な修正やテスト追加 |
+| `gpt-6.2-sol` | `low`〜`ultra` | `medium` は複数ファイルにまたがる通常の実装、`high` は API・共有型・クライアントの互換性も検証する変更 |
+| `gpt-6.2-astra` | `low`〜`ultra` | `high` から始める。証拠が複数あり、録画・配信・プレイヤーの境界をまたぐ難しいコード調査や設計 |
+| `gpt-6.1-sol` | `low`〜`ultra` | Luna からの切り替え先。既存挙動や回帰テストを追いながら実装する場合は `medium` から始める |
+| `gpt-6.1-terra` | `low`〜`ultra` | スクリーンショットの比較など画面を読む比重が大きい調査は `low`〜`medium` から始める |
+| `gpt-6-sol` / `gpt-6-astra` | `low`〜`ultra` | 同系統の旧世代。過去の比較条件を再現する場合や、同系統の 6.2 を選べない場合の候補 |
+
+| 推論強度 | 選ぶ目安 |
+| --- | --- |
+| `low` | 対象が判明している調査、単純な置換や一覧化 |
+| `medium` | 原因や仕様が決まっていて、実装と回帰テストまで行う通常の委譲 |
+| `high` | 呼び出し元が複数あり、互換性や失敗時の経路も検証する |
+| `xhigh` | 複数の仮説を比較し、OS 差やサーバ・クライアント間の境界を追う |
+| `max` | 難しい問題を一つの作業として深く追う。再現条件と検証手段が揃い、時間と使用量をかける価値がある場合に選ぶ |
+| `ultra` | 自動でサブエージェントに作業を分ける。追加委譲が許可され、調査や検証を独立した作業に分けられる場合に選ぶ。Luna の上限は `max` |
+
+再現データやログが不足している場合は、先に指示役が材料を揃える。材料は揃っていて見落とした分岐や仮説がある場合は推論強度を一段上げる。複数層を通した設計や実装が必要なら Sol や Astra を検討する。
+
+利用できる組み合わせはアカウント、ワークスペース、クライアントによって変わる。実行するアカウントの対話 CLI で `/model` を開く。対応モデルの `max` と `ultra` は「More reasoning…」で確認できる。非対話実行では `-m gpt-6.2-sol -c 'model_reasoning_effort="high"'` のように両方を明示する。
+
+[Codex のモデル一覧と推論強度](https://learn.chatgpt.com/docs/models) · [設定リファレンス](https://learn.chatgpt.com/docs/config-file/config-reference)
+
 ## 実行
 
 ```bash
 codex exec --sandbox workspace-write --skip-git-repo-check \
   -c 'sandbox_workspace_write.network_access=true' \
-  -m gpt-6-luna -c model_reasoning_effort="medium" \
+  -m gpt-6-luna -c 'model_reasoning_effort="medium"' \
   -C <リポジトリのパス> --color never \
   -o 最終報告.md - < タスク.md > ログ.log 2>&1
 ```
 
-- **既定は `gpt-6-luna` + effort `medium`** (利用者指定)。Luna で品質が足りないときだけ `gpt-6.1-sol` へ上げる
 - 調査だけのタスクは `--sandbox read-only` にする (編集事故が起きない)
 - `-o` で最終メッセージだけをファイルへ書かせると、ログを読まずに報告を回収できる
 - `network_access=true` は `npm run test:itb` (ローカル HTTP スタブ) と npm install に要る
-
-- **モデルは `-m` で明示する**。`~/.codex/config.toml` の既定は古いことがある
-  (実測 2026-09-24: 既定 `gpt-5.6-luna`、指示は「GPT-6 Luna」= `gpt-6-luna`)。
-  使える slug は `~/.codex/models_cache.json` を grep すれば分かる
 
 - **プロンプトは必ずファイル経由で `-` に流す**。引数で渡すとシェルがバックティックを解釈し、
   stdin 待ちで固まることもある
