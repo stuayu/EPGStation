@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		ABF000000000000000000001 /* EpgsShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABF000000000000000000002 /* EpgsShare.swift */; };
 		ABE000000000000000000005 /* NativePlayerSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABE000000000000000000006 /* NativePlayerSession.swift */; };
 		ABE000000000000000000003 /* EpgsNativePlayerSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABE000000000000000000004 /* EpgsNativePlayerSupport.swift */; };
 		ABE000000000000000000001 /* EpgsNativePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABE000000000000000000002 /* EpgsNativePlayer.swift */; };
@@ -32,6 +33,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		ABF000000000000000000002 /* EpgsShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpgsShare.swift; sourceTree = "<group>"; };
 		ABE000000000000000000006 /* NativePlayerSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePlayerSession.swift; sourceTree = "<group>"; };
 		ABE000000000000000000004 /* EpgsNativePlayerSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpgsNativePlayerSupport.swift; sourceTree = "<group>"; };
 		ABE000000000000000000002 /* EpgsNativePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpgsNativePlayer.swift; sourceTree = "<group>"; };
@@ -98,6 +100,7 @@
 				ABD000000000000000000010 /* ProfileListViewController.swift */,
 				ABD000000000000000000012 /* NetworkChangeMonitor.swift */,
 				ABD000000000000000000014 /* EpgsAppPlugin.swift */,
+				ABF000000000000000000002 /* EpgsShare.swift */,
 				ABE000000000000000000006 /* NativePlayerSession.swift */,
 				ABE000000000000000000004 /* EpgsNativePlayerSupport.swift */,
 				ABE000000000000000000002 /* EpgsNativePlayer.swift */,
@@ -208,6 +211,7 @@
 				ABD000000000000000000009 /* ProfileListViewController.swift in Sources */,
 				ABD000000000000000000011 /* NetworkChangeMonitor.swift in Sources */,
 				ABD000000000000000000013 /* EpgsAppPlugin.swift in Sources */,
+				ABF000000000000000000001 /* EpgsShare.swift in Sources */,
 				ABE000000000000000000005 /* NativePlayerSession.swift in Sources */,
 				ABE000000000000000000003 /* EpgsNativePlayerSupport.swift in Sources */,
 				ABE000000000000000000001 /* EpgsNativePlayer.swift in Sources */,

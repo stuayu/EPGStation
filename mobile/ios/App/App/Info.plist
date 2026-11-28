@@ -50,6 +50,8 @@
       </array>
     </dict>
 	</dict>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>視聴中の画面キャプチャを写真ライブラリへ保存するために使用します。</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

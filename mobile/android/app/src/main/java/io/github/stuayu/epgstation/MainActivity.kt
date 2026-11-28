@@ -63,6 +63,7 @@ class MainActivity : BridgeActivity() {
         registerPlugin(io.github.stuayu.epgstation.codec.CodecPlugin::class.java)
         registerPlugin(EpgsAppPlugin::class.java)
         registerPlugin(io.github.stuayu.epgstation.player.EpgsNativePlayerPlugin::class.java)
+        registerPlugin(io.github.stuayu.epgstation.share.EpgsSharePlugin::class.java)
         super.onCreate(savedInstanceState)
     }
 

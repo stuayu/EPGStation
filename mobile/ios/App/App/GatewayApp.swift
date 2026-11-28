@@ -222,6 +222,7 @@ final class GatewayViewController: CAPBridgeViewController {
     let audio = EpgsBackgroundAudio(gateway: gateway, origin: origin)
     backgroundAudio = audio
     bridge?.registerPluginInstance(audio)
+    bridge?.registerPluginInstance(EpgsShare())
     bridge?.registerPluginInstance(
       EpgsAppPlugin(onOpenConnectionSettings: { [weak self] in self?.openConnectionSettings() }))
     bridge?.registerPluginInstance(
