@@ -15,6 +15,8 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- 外部機器 (DLNA) の WebGUI と転送管理画面 → 2026-11-28
+- レコーダーとの転送ジョブ (Move / ダビング受信) → 2026-11-28
 - 録画のバックエンド切替 (Cold Standby) と切替の診断記録 → 2026-11-28
 - キャプチャライブラリ (サーバ保存・検索・アルバム・録画への遷移) を追加 → 2026-11-29
 - 話数単位の視聴履歴 (話数の視聴状態・手動の視聴済み・別録画への再生位置引き継ぎ判定・Annict 重複防止) → 2026-11-28
@@ -3600,3 +3602,53 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
 実装場所: `src/model/backend/BackendRouter.ts`、`src/model/operator/recording/{RecordingStreamCreator,RecordingUpstreamSession,RecordingSourceLeaseManager,RecordingSessionTracker,TsPatPmtGate}.ts`、`src/model/service/playback/PlaybackSessionManageModel.ts`。
 
 注意点: 切替は欠落を伴う。録画 TS は別の上流の途中から書き継がれるため、PAT/PMT 前の PES 断片を書かないことで復号の破綻を防ぐが、切替の前後の番組内容は連続しない。既定の Mirakurun の遮断器は録画の失敗も受け取るため、録画の失敗が続くとライブの遮断器にも効く。単体テストで候補の選択・切替・門・lease の分離を確かめた。**実際の複数 Mirakurun での録画切替は未検証**。mysql の migration は実 DB で動かしていない (sqlite の実行のみ)。
+
+## レコーダーとの転送ジョブ (Move / ダビング受信) (2026-11-28)
+
+**背景**: DLNA 録画機の録画を EPGStation へ移す (Move) と、録画機からのダビング受信を、画面を閉じても続けられるようにする。Move は録画機のコピー回数を消費し、FINALIZE の後は取り消せず、途中で切れると二重に送ると録画を失うため、安全側の判断を機械的に行う必要がある。契約は `doc/next-gen/CONTRACTS.md` §6。
+
+**何をしたか**:
+- 転送ジョブは Operator の `TransferJobManageModel` が持つ。状態は `QUEUED → PREPARING → TRANSFERRING → (FINALIZING) → VERIFYING → COMPLETED` で、`FAILED` / `CANCELLED` / `RECOVERY_REQUIRED` を取る。遷移表は `TransferStateMachine.ts` に 1 か所だけある。
+- 実行は機器ごとに同時 1 件、全体は `transfer.maxConcurrent` まで。録画中の本数が `transfer.waitWhileRecordingCount` 以上なら新規の開始を待つ (`RecordingManageModel.getPowerCounts()` を読む)。
+- 作成前に `preview` で probe だけを送る。コピー回数 0 の Move は「最後の Move」の警告、残数が不明は警告、残数 0 のコピーは拒否。保護録画は警告。容量が足りなければ拒否する。警告があるときは `acknowledgeWarnings: true` が無いと作らない。
+- 保存先は `config.recorded` を優先順に空きで選ぶ (`selectRecordedDir`)。ファイル名は番組名を安全にした文字列にジョブ id と試行番号を付ける。
+- 完了後は SHA-256 とサイズを検証し、`TransferRegistrar` で録画へ登録する。放送局は TS の network id / service id を優先し、外部情報の放送局名で補う。強一致の既存録画があればそこへ保存先だけを追加する。
+- 再起動の復旧は `TransferPolicy.planRecovery()` が決める。何も送っていない `QUEUED` / `PREPARING` は実行待ちへ戻す。`TRANSFERRING` で FINALIZE 前のものは `resumeMove` で再開を試み、再開情報が無ければ失敗にして**再転送しない**。FINALIZE 後・完了不明のものは `RECOVERY_REQUIRED` にし、手動解決 (`resolve`) まで機器へ送らない。
+- 取消は FINALIZE 前だけ。取消しと同時に機器が完了していた場合 (取消が効かなかった) は、ファイルを残して `RECOVERY_REQUIRED` にする。
+- ダビング受信は `startReceive` を 1 つだけ動かす。待受は指定の私的 IPv4 だけ、送信元は登録済み機器のアドレスだけにする。受信 1 件ごとにジョブを作る (`mode: 'receive'`)。
+- API は `/api/transfers` 系 (管理者限定。`AuthGuard` の `ADMIN_API_PREFIXES` に `/transfers`)。進捗は Operator → Service の IPC `notifyTransferProgress` で Socket.IO の `transferProgress` へ流す。
+
+**実装場所**:
+- 型・規則: `src/model/transfer/` (`TransferTypes.ts` / `TransferStateMachine.ts` / `TransferPolicy.ts` / `TransferConfig.ts` / `TransferJobView.ts`)
+- 管理・実行: `src/model/transfer/TransferJobManageModel.ts`、登録: `src/model/transfer/TransferRegistrar.ts`
+- DB: `src/db/entities/MediaTransfer{Job,Event}.ts`、マイグレーション `1794500000000` (sqlite) / `1794500020000` (mysql)、`src/model/db/TransferJobDB.ts`
+- API: `src/model/api/transfer/` (Service 側)、`src/model/service/api/transfers/`
+- 配線: `src/index.ts` (Operator 起動時の `start()` / 停止時の `stop()`)、`ModelContainerSetter.ts`、IPC (`IPCMessageDefine.ts` の `transfer`)
+
+**注意点**:
+- 登録は既存の `ImportJobManageModel` / `importExternalRecordedFiles` をそのまま使わない。後者は `importDirs` 配下のファイルだけを受け付け、録画保存先へ直接書いたファイルは通らないため、登録の手順 (放送局特定・強一致判定・録画作成・ビデオファイル追加) だけを `TransferRegistrar` に同じ部品で行う。
+- `external_item` の `channelName` は現在の同期では常に null のため、放送局は TS 解析 (network id / service id) で特定する。TS でなく放送局が特定できない録画は `CHANNEL_UNRESOLVED` で失敗し、ファイルは残る (再試行で登録し直せる)。
+- 失敗後の再試行は、FINALIZE 前なら新しい試行で Move し直す。FINALIZE 後で検証値とファイルが残っている取り込み失敗だけ、Move せずに登録し直す。
+- `copy` は sidecar に未実装のため、事前確認で `COPY_NOT_IMPLEMENTED` として拒否する。
+- 取消後の遅れた通知を受けるため、取消したジョブは sidecar の転送 id との対応を残す。
+
+**テスト**:
+- UT: `transfer-state-machine.test.js` (遷移・HTTP ステータス)、`transfer-policy.test.js` (事前確認の警告と拒否、復旧の分岐、ファイル名、設定)、`transfer-job-manage-model.test.js` (sidecar と DB の偽物で、同時 1 件・録画待ち・二重作成の拒否・取消と FINALIZE 後の拒否・取消後の完了・再試行・取り込みの再試行・手動解決・再起動の復旧・ダビング受信)、`transfer-registrar.test.js` (検証と登録)、`transfer-api.test.js` (API の表現とエラーの応答)、`transfer-ipc.test.js` (IPC の送信と進捗 push の中継)。
+- ITA: `transfer-job-db.test.js` (SQLite の up / down / up、未完了の二重挿入の拒否、履歴)。MySQL は SQL 文を照合するのみ。
+
+**未検証**:
+- 実機レコーダーでの Move (コピー回数を消費する操作) は未検証。実機の probe / Move / 再開 / ダビング受信は指示役が実機で確認すること。
+- sidecar の実プロセスとの結合 (RPC の往復・通知の順序) は偽物での検証のみ。
+- `test:itb` は実行していない。
+
+## 外部機器 (DLNA) の WebGUI と転送管理画面 (2026-11-28)
+
+- **背景**: pydtcpip の TUI でできた機器の閲覧・録画の取り込みを Web UI から行えず、転送の進捗も見られなかった。
+- **変更**: 録画済み画面に「ローカル / 外部機器」の切替を追加した。外部機器は DLNA が有効なときだけ出し、既定はローカルのまま。外部機器では機器一覧 (全機器) と 1 機器のフォルダ階層 (特定機器) を切り替え、タイトル絞り込み・並べ替え・複数選択・詳細・転送の確認を行う。ナビに管理者専用の「転送管理」を追加し、転送ジョブの一覧 (Socket.IO の進捗を反映)、詳細とイベント、取り消し・再試行・手動解決、ダビング受信の開始・停止を置いた。
+- **表示の判断**: 残りコピー回数は数値 (残 N 回) / 0 (コピー不可、移動で録画が消える) / 不明 / 未取得を区別して表示する。取れていない値を 0 や無制限にしない。移動できない録画 (放送・保護・フォルダ・原本なし) は選択させず理由を出す (pydtcpip TUI と同じ判定)。
+- **実装場所**: 表示判定と計算は純粋関数 (`client/src/util/DlnaItemUtil.ts` / `DlnaListUtil.ts` / `DlnaStatusView.ts` / `TransferUtil.ts` / `TransferWarningUtil.ts`)。画面は `client/src/components/dlna/` と `client/src/components/transfer/`、ページは `client/src/views/Transfers.vue`。型と呼び出しは `client/src/model/api/{dlna,transfer}/` (サーバ側の型は api.d.ts へ統合時に寄せる)。Socket.IO は `ISocketIOModel` に `onTransferProgress` / `offTransferProgress` を追加した。
+- **スマホ対応**: 一覧の列は狭い端末で落とし、日時は見出し下へ移す。転送の確認は警告を全文で出し、同意しないと開始できない。
+- **capability の表示**: サーバの capability は API に載っていないため、`DlnaStatusView.ts` が `/api/dlna/status` の状態から同じ判定を再現する (`src/model/dlna/capability/DlnaCapability.ts` と揃えること)。EPGStation から機器への保護コンテンツ送信は pydtcpip が受信専用のため常に利用不可と表示する。
+- **仮定**: 転送 API の応答形と受信 API のパスは契約に無いため仮置きした (`TransferTypes.ts` の各型のコメントと、`doc/next-gen/PYDTCPIP_FEATURE_MATRIX.md` の I-1 節)。
+- **未対応**: 機器の手動 URL 登録、生 XML、章・サムネイル、移動の再開 (resumeMove)、ストリーム保存、保存先の指定。理由は対応表の I 節に書いた。
+- **未検証**: 実機の録画機・実転送・受信は未検証。描画と操作の流れは、モックの応答を返すローカルサーバに対する headless Chromium で 375px / 1280px の表示を確認した範囲に限る。

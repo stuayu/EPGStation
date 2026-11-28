@@ -4,6 +4,7 @@ import ApiMutationNotifier from '../../util/ApiMutationNotifier';
 import Util from '../../util/Util';
 import IServerConfigModel from '../serverConfig/IServerConfigModel';
 import type * as apid from '../../../../api';
+import type { TransferProgressPayload } from '../api/transfer/TransferTypes';
 import ISocketIOModel, { ProgramStartingPayload, ProgramUpdatePayload, PowerSuspendingPayload } from './ISocketIOModel';
 
 type SocketCallback = (...args: any[]) => void;
@@ -357,6 +358,22 @@ class SocketIOModel implements ISocketIOModel {
     public offUpdateEncodeState(callback: () => void): void {
         this.removeListener(SocketIOModel.UPDATE_ENCODE_STATUS_EVENT, callback);
     }
+
+    /**
+     * 転送ジョブの進捗通知へのコールバック追加
+     * @param callback: (payload: TransferProgressPayload) => void
+     */
+    public onTransferProgress(callback: (payload: TransferProgressPayload) => void): void {
+        this.addListener(SocketIOModel.TRANSFER_PROGRESS_EVENT, callback);
+    }
+
+    /**
+     * 転送ジョブの進捗通知へのコールバック削除
+     * @param callback: (payload: TransferProgressPayload) => void
+     */
+    public offTransferProgress(callback: (payload: TransferProgressPayload) => void): void {
+        this.removeListener(SocketIOModel.TRANSFER_PROGRESS_EVENT, callback);
+    }
 }
 
 namespace SocketIOModel {
@@ -369,6 +386,7 @@ namespace SocketIOModel {
     export const UPDATE_PROGRAM_EVENT = 'updateProgram';
     export const PROGRAM_STARTING_EVENT = 'programStarting';
     export const PLAYBACK_DIAGNOSTIC_EVENT = 'playbackDiagnostic';
+    export const TRANSFER_PROGRESS_EVENT = 'transferProgress';
     // 連続した操作をまとめるための待ち時間 (ms)
     export const LOCAL_NOTIFY_DELAY = 300;
     // 接続先を切り替えるまでに許容する連続失敗回数

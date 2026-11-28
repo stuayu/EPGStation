@@ -13,7 +13,7 @@
         <TitleBar v-else title="録画済み">
             <template v-slot:menu>
                 <v-btn
-                    v-if="isEnabledSeriesLibrary === true"
+                    v-if="isEnabledSeriesLibrary === true && sourceMode === 'local'"
                     icon
                     variant="text"
                     size="small"
@@ -22,8 +22,9 @@
                 >
                     <v-icon>{{ isShowAsSeries === true ? 'mdi-view-list' : 'mdi-folder-play' }}</v-icon>
                 </v-btn>
-                <RecordedSearchMenu></RecordedSearchMenu>
+                <RecordedSearchMenu v-if="sourceMode === 'local'"></RecordedSearchMenu>
                 <RecordedMainMenu
+                    v-if="sourceMode === 'local'"
                     v-on:edit="onEdit"
                     v-on:cleanup="onCleanup"
                     v-on:import="onImport"
@@ -31,7 +32,18 @@
                 ></RecordedMainMenu>
             </template>
         </TitleBar>
-        <template v-if="isShowAsSeries === true">
+        <v-tabs
+            v-if="isDlnaVisible === true"
+            v-model="sourceMode"
+            density="compact"
+            class="source-tabs"
+            color="primary"
+        >
+            <v-tab value="local">ローカル</v-tab>
+            <v-tab value="dlna">外部機器</v-tab>
+        </v-tabs>
+        <DlnaBrowser v-if="sourceMode === 'dlna'"></DlnaBrowser>
+        <template v-else-if="isShowAsSeries === true">
             <v-container>
                 <v-alert type="info" class="mb-3">シリーズ表示 (試験的)。作品ごとにまとめて表示します。従来表示に戻すには右上のアイコンをクリックしてください。</v-alert>
                 <v-text-field v-model="seriesKeyword" label="シリーズを検索" clearable prepend-inner-icon="mdi-magnify" @keyup.enter="searchSeries"></v-text-field>
@@ -103,6 +115,7 @@ import RecordedMainMenu from '@/components/recorded/RecordedMainMenu.vue';
 import RecordedMultipleDeletionDialog from '@/components/recorded/RecordedMultipleDeletionDialog.vue';
 import RecordedMultipleEncodeDialog from '@/components/recorded/RecordedMultipleEncodeDialog.vue';
 import RecordedSearchMenu from '@/components/recorded/RecordedSearchMenu.vue';
+import DlnaBrowser from '@/components/dlna/DlnaBrowser.vue';
 import EditTitleBar from '@/components/titleBar/EditTitleBar.vue';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
 import container from '@/model/ModelContainer';
@@ -111,6 +124,7 @@ import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
 import ISocketIOModel from '@/model/socketio/ISocketIOModel';
 import IScrollPositionState from '@/model/state/IScrollPositionState';
 import IRecordedState, { MultipleDeletionOption, MultipleEncodeOption } from '@/model/state/recorded/IRecordedState';
+import IDlnaBrowseState from '@/model/state/dlna/IDlnaBrowseState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISettingStorageModel';
 import { isFeatureEnabled } from '@/util/FeatureFlags';
@@ -124,6 +138,7 @@ import { getOfflineVideoKey } from '../../../src/util/OfflineUxUtil';
 
 @Component({
     components: {
+        DlnaBrowser,
         TitleBar,
         EditTitleBar,
         RecordedSearchMenu,
@@ -143,6 +158,10 @@ class Recorded extends Vue {
     public isOpenCleanupDialog: boolean = false;
     public isOpenImportDialog: boolean = false;
 
+    // 表示元。既定はローカルの録画 (外部機器は DLNA が有効なときだけ選べる)
+    public sourceMode: 'local' | 'dlna' = 'local';
+    private dlnaBrowseState: IDlnaBrowseState = container.get<IDlnaBrowseState>('IDlnaBrowseState');
+
     private isVisibilityHidden: boolean = false;
     public recordedState: IRecordedState = container.get<IRecordedState>('IRecordedState');
     private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
@@ -161,6 +180,13 @@ class Recorded extends Vue {
     public seriesLimit = 30;
     public seriesLoading = false;
     public seriesKeyword = '';
+
+    /**
+     * 外部機器 (DLNA) のタブを出すか。DLNA が無効 (または状態が取れない) ときは出さない
+     */
+    get isDlnaVisible(): boolean {
+        return this.dlnaBrowseState.isFeatureAvailable();
+    }
 
     /**
      * シリーズライブラリ機能が有効か (featureFlags.seriesLibrary)。無効な場合は表示切替自体を出さない
@@ -194,6 +220,23 @@ class Recorded extends Vue {
 
         // socket.io イベント
         this.socketIoModel.onUpdateState(this.onUpdateStatus);
+
+        // 外部機器タブの有無を決める。取得に失敗しても録画一覧は従来どおり出す
+        void this.loadDlnaStatus();
+    }
+
+    /**
+     * DLNA の状態を取り、無効になったときは外部機器タブから戻す
+     */
+    private async loadDlnaStatus(): Promise<void> {
+        try {
+            await this.dlnaBrowseState.fetchStatus();
+        } catch (err) {
+            console.error(err);
+        }
+        if (this.isDlnaVisible === false) {
+            this.sourceMode = 'local';
+        }
     }
 
     /**

@@ -735,4 +735,16 @@ export default interface IConfigFile {
         // SSDP 検索に使う LAN 側 IPv4 アドレス (任意。省略時は OS 任せ)
         interface?: string;
     };
+
+    // レコーダーとの転送ジョブ (Move / ダビング受信)。dlna.enabled が必要
+    transfer?: {
+        // 同時に実行する転送の上限 (1〜4)。機器ごとの同時実行は常に 1
+        maxConcurrent?: number;
+        // 録画中の本数がこの値以上なら新規の転送を開始しない (0 で録画を待たない)。既定 1
+        waitWhileRecordingCount?: number;
+        // FINALIZE の前に待つ秒数 (0〜60)。機器によっては必要 (既定 0)
+        finalizeDelaySec?: number;
+        // ダビング受信の待受ポート (既定 57000)
+        receivePort?: number;
+    };
 }

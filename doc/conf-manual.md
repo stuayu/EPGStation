@@ -1178,6 +1178,23 @@ dlna:
 
 `pythonPath` は Python の実行ファイル、`sidecarDir` は sidecar のディレクトリで、相対パスはリポジトリ直下を基準にする。探索間隔は秒単位で 60〜86400 に丸める。`interface` は探索に使う LAN 側 IPv4 アドレスで、省略すると OS に任せる。
 
+### transfer
+
+DLNA 録画機との転送ジョブ (Move と、録画機からのダビング受信) の設定。`dlna.enabled` が true のときだけ動く。値は実行時に読み直すため、Operator の再起動は要らない。転送は録画機のコピー回数を消費するため、実機で確認してから使う。
+
+```yaml
+transfer:
+    maxConcurrent: 1
+    waitWhileRecordingCount: 1
+    finalizeDelaySec: 0
+    receivePort: 57000
+```
+
+- `maxConcurrent`: 同時に実行する転送の上限 (1〜4、既定 1)。同じ機器への転送は常に 1 件ずつ。
+- `waitWhileRecordingCount`: 録画中の本数がこの値以上なら新規の転送を開始しない (既定 1、0 で録画を待たない)。実行中の転送は止めない。
+- `finalizeDelaySec`: FINALIZE の前に待つ秒数 (0〜60、既定 0)。機器によっては待ちが要る。
+- `receivePort`: ダビング受信の待受ポート (既定 57000)。
+
 ### epgRealtime
 
 ### power

@@ -3428,6 +3428,22 @@ export interface DlnaItem {
     updatedAt: number; lastSeenSyncId: number; stale: boolean;
 }
 export interface DlnaItemPage { total: number; items: DlnaItem[]; }
+
+// ------------------------------------------------------------------
+// 転送ジョブ (レコーダーとの Move / ダビング受信。管理者限定)
+// ------------------------------------------------------------------
+export type TransferMode = import('./src/model/transfer/TransferTypes').TransferMode;
+export type TransferState = import('./src/model/transfer/TransferTypes').TransferState;
+export type TransferJob = import('./src/model/transfer/TransferTypes').TransferJobView;
+export type TransferPreviewResult = import('./src/model/transfer/TransferTypes').TransferPreviewResult;
+export type TransferProgressEvent = import('./src/model/transfer/TransferTypes').TransferProgressEvent;
+export interface TransferEvent { id: number; jobId: number; at: number; state: TransferState; message: string | null; }
+export interface TransferJobPage { total: number; items: TransferJob[]; }
+export interface TransferJobDetail { job: TransferJob; events: TransferEvent[]; }
+export interface TransferPreviewOption { deviceId: number; objectIds: string[]; mode: TransferMode; resourceIndex?: number | null; }
+export interface TransferCreateOption extends TransferPreviewOption { acknowledgeWarnings: boolean; }
+export interface TransferResolveOption { action: 'complete' | 'fail'; }
+export interface TransferReceiveStartOption { interface: string; }
 // ------------------------------------------------------------------
 // DLNA / DTCP-IP 認証情報 (機器証明書・秘密鍵の登録・管理。管理者限定)
 // ------------------------------------------------------------------

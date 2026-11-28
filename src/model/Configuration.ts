@@ -493,6 +493,13 @@ namespace Configuration {
             sidecarDir: path.join(__dirname, '..', '..', 'dlna-sidecar'),
             discoverIntervalSec: 600,
         },
+        // レコーダーとの転送ジョブ。dlna.enabled が false の間は使われない
+        transfer: {
+            maxConcurrent: 1,
+            waitWhileRecordingCount: 1,
+            finalizeDelaySec: 0,
+            receivePort: 57000,
+        },
     };
 }
 

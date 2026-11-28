@@ -1,5 +1,6 @@
 import * as socketIo from 'socket.io-client';
 import type * as apid from '../../../../api';
+import type { TransferProgressPayload } from '../api/transfer/TransferTypes';
 
 export const UPDATE_EVENT = 'updateStatus';
 
@@ -60,6 +61,11 @@ export default interface ISocketIOModel {
     onPlaybackDiagnostic(callback: (event: apid.PlaybackDiagnosticEvent) => void): void;
     offPlaybackDiagnostic(callback: (event: apid.PlaybackDiagnosticEvent) => void): void;
     onUpdateEncodeState(callback: () => void): void;
+    /**
+     * 転送ジョブの進捗 (transferProgress)。サーバはジョブの変化を随時送る
+     */
+    onTransferProgress(callback: (payload: TransferProgressPayload) => void): void;
+    offTransferProgress(callback: (payload: TransferProgressPayload) => void): void;
     offUpdateEncodeState(callback: () => void): void;
     /**
      * socket.io の接続失敗通知。

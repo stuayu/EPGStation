@@ -966,6 +966,18 @@ stream:
 #     # SSDP 検索に使う LAN 側 IPv4 (任意。省略時は OS 任せ)
 #     # interface: 192.168.0.10
 
+# レコーダーとの転送ジョブ (DLNA の Move と、レコーダーからのダビング受信)。dlna.enabled が必要です。
+# 転送は録画機のコピー回数を消費する操作です。実機で確認してから使ってください。
+# transfer:
+#     # 同時に実行する転送の上限 (1〜4)。機器ごとの同時実行は常に 1
+#     maxConcurrent: 1
+#     # 録画中の本数がこの値以上なら新規の転送を開始しない (0 で録画を待たない)
+#     waitWhileRecordingCount: 1
+#     # FINALIZE の前に待つ秒数 (0〜60)。機器によっては必要
+#     finalizeDelaySec: 0
+#     # ダビング受信の待受ポート
+#     receivePort: 57000
+
 # 機能フラグ。**未指定の項目は有効**として扱われます。
 # 止めたい機能だけ false を書いてください (featureFlags 自体を省略すると全機能が有効)。
 # featureFlags:

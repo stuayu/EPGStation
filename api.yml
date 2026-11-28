@@ -64,6 +64,112 @@ paths:
                 '200': { description: 同期結果, content: { application/json: { schema: { $ref: '#/components/schemas/DlnaSyncResult' } } } }
                 '404': { description: 機器が存在しない }
                 '409': { description: DLNA 無効 }
+    /transfers:
+        get:
+            summary: 転送ジョブの一覧 (新しい順、管理者のみ)
+            tags: [transfers]
+            parameters:
+                - { name: state, in: query, required: false, schema: { type: array, items: { type: string } } }
+                - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+                - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+            responses:
+                '200': { description: 一覧, content: { application/json: { schema: { $ref: '#/components/schemas/TransferJobPage' } } } }
+                '403': { description: 管理者のみ }
+        post:
+            summary: 転送ジョブを作成する (事前確認の警告には acknowledgeWarnings が必要、管理者のみ)
+            tags: [transfers]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/TransferCreateOption' }
+            responses:
+                '201': { description: 作成したジョブ, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/TransferJob' } } } } }
+                '404': { description: 機器が無い }
+                '409': { description: 拒否 (未完了の重複・容量不足・警告の未確認など) }
+                '503': { description: DLNA 無効または sidecar 未起動 }
+    /transfers/preview:
+        post:
+            summary: 転送の事前確認 (Move はしない。機器へ probe のみ、管理者のみ)
+            tags: [transfers]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/TransferPreviewOption' }
+            responses:
+                '200': { description: 事前確認の結果, content: { application/json: { schema: { $ref: '#/components/schemas/TransferPreviewResult' } } } }
+                '404': { description: 機器が無い }
+                '503': { description: DLNA 無効または sidecar 未起動 }
+    /transfers/receive/start:
+        post:
+            summary: ダビング受信を開始する (待受は指定の LAN IPv4 のみ、送信元は登録済み機器だけ、管理者のみ)
+            tags: [transfers]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/TransferReceiveStartOption' }
+            responses:
+                '200': { description: 受信の状態 }
+                '409': { description: 受信中・送信元が無い }
+                '503': { description: DLNA 無効または sidecar 未起動 }
+    /transfers/receive/stop:
+        post:
+            summary: ダビング受信を停止する (管理者のみ)
+            tags: [transfers]
+            responses:
+                '200': { description: 停止結果 }
+    /transfers/receive/status:
+        get:
+            summary: ダビング受信の状態 (受信中でなければ null、管理者のみ)
+            tags: [transfers]
+            responses:
+                '200': { description: 状態 }
+    /transfers/{id}:
+        get:
+            summary: 転送ジョブの詳細と履歴 (管理者のみ)
+            tags: [transfers]
+            parameters:
+                - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            responses:
+                '200': { description: 詳細, content: { application/json: { schema: { $ref: '#/components/schemas/TransferJobDetail' } } } }
+                '404': { description: 存在しない }
+    /transfers/{id}/cancel:
+        post:
+            summary: 転送ジョブを取り消す (FINALIZE 送信後は 409、管理者のみ)
+            tags: [transfers]
+            parameters:
+                - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            responses:
+                '200': { description: 更新後のジョブ, content: { application/json: { schema: { $ref: '#/components/schemas/TransferJob' } } } }
+                '404': { description: 存在しない }
+                '409': { description: 取り消せない状態 }
+    /transfers/{id}/retry:
+        post:
+            summary: 失敗・取消のジョブを再試行する (管理者のみ)
+            tags: [transfers]
+            parameters:
+                - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            responses:
+                '200': { description: 更新後のジョブ, content: { application/json: { schema: { $ref: '#/components/schemas/TransferJob' } } } }
+                '404': { description: 存在しない }
+                '409': { description: 再試行できない状態 (FINALIZE 後の失敗は手動解決) }
+    /transfers/{id}/resolve:
+        post:
+            summary: 確認待ちの転送を手動で解決する (管理者のみ)
+            tags: [transfers]
+            parameters:
+                - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/TransferResolveOption' }
+            responses:
+                '200': { description: 更新後のジョブ, content: { application/json: { schema: { $ref: '#/components/schemas/TransferJob' } } } }
+                '404': { description: 存在しない }
+                '409': { description: 確認待ちではない、またはファイルが無い }
     /dtcp/credentials:
         get:
             summary: DTCP-IP 認証情報の一覧を取得
@@ -664,6 +770,76 @@ components:
                 truncated: { type: boolean }
                 durationMs: { type: integer }
                 syncedAt: { type: integer }
+        TransferJob:
+            type: object
+            additionalProperties: true
+            properties:
+                id: { type: integer }
+                deviceId: { type: integer, nullable: true }
+                objectId: { type: string, nullable: true }
+                title: { type: string }
+                mode: { type: string, enum: [move, copy, receive] }
+                state: { type: string, enum: [QUEUED, PREPARING, TRANSFERRING, VERIFYING, FINALIZING, COMPLETED, FAILED, CANCELLED, RECOVERY_REQUIRED] }
+                totalBytes: { type: integer, nullable: true }
+                transferredBytes: { type: integer }
+                outputPath: { type: string, nullable: true }
+                sha256: { type: string, nullable: true }
+                finalizeSent: { type: boolean }
+                error: { type: string, nullable: true }
+                recordedId: { type: integer, nullable: true }
+                attempts: { type: integer }
+                createdAt: { type: integer }
+                updatedAt: { type: integer }
+                startedAt: { type: integer, nullable: true }
+                finishedAt: { type: integer, nullable: true }
+        TransferJobPage:
+            type: object
+            required: [total, items]
+            properties:
+                total: { type: integer }
+                items: { type: array, items: { $ref: '#/components/schemas/TransferJob' } }
+        TransferJobDetail:
+            type: object
+            required: [job, events]
+            properties:
+                job: { $ref: '#/components/schemas/TransferJob' }
+                events: { type: array, items: { type: object, additionalProperties: true } }
+        TransferPreviewOption:
+            type: object
+            required: [deviceId, objectIds, mode]
+            properties:
+                deviceId: { type: integer, minimum: 1 }
+                objectIds: { type: array, items: { type: string }, minItems: 1, maxItems: 200 }
+                mode: { type: string, enum: [move, copy] }
+                resourceIndex: { type: integer, minimum: 1, nullable: true }
+        TransferCreateOption:
+            type: object
+            required: [deviceId, objectIds, mode, acknowledgeWarnings]
+            properties:
+                deviceId: { type: integer, minimum: 1 }
+                objectIds: { type: array, items: { type: string }, minItems: 1, maxItems: 200 }
+                mode: { type: string, enum: [move, copy] }
+                resourceIndex: { type: integer, minimum: 1, nullable: true }
+                acknowledgeWarnings: { type: boolean }
+        TransferPreviewResult:
+            type: object
+            additionalProperties: true
+            properties:
+                deviceId: { type: integer }
+                mode: { type: string }
+                canCreate: { type: boolean }
+                requiresAcknowledgement: { type: boolean }
+                items: { type: array, items: { type: object, additionalProperties: true } }
+        TransferResolveOption:
+            type: object
+            required: [action]
+            properties:
+                action: { type: string, enum: [complete, fail] }
+        TransferReceiveStartOption:
+            type: object
+            required: [interface]
+            properties:
+                interface: { type: string, description: 'LAN 側の IPv4 アドレス (私的アドレスのみ)' }
         SeriesEpisodesResult:
             type: object
             required: [total, offset, limit, episodes]

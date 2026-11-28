@@ -107,6 +107,10 @@ const ADMIN_API_PREFIXES: readonly string[] = [
     '/backends',
     // キャプチャ DB の再構築 (保存先の全走査と一括登録。他人の画像を含む DB 全体に影響する)
     '/captures/rebuild',
+    // レコーダーとの転送ジョブ (Move / ダビング受信) の操作
+    '/transfers',
+    // DLNA 機器の情報 (LAN 内の機器・録画一覧) と同期操作
+    '/dlna',
 ];
 
 /**

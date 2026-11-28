@@ -18,6 +18,7 @@ import Reserves from './views/Reserves.vue';
 import Rule from './views/Rule.vue';
 import Search from './views/Search.vue';
 import Settings from './views/Settings.vue';
+import Transfers from './views/Transfers.vue';
 import SnsAccounts from './views/SnsAccounts.vue';
 import SystemSetting from './views/SystemSetting.vue';
 import Series from './views/Series.vue';
@@ -75,6 +76,7 @@ export default createRouter({
         { path: '/settings/system', name: 'system-settings', component: SystemSetting },
         { path: '/storages', name: 'storages', component: Storages },
         { path: '/logs', name: 'logs', component: Logs },
+        { path: '/transfers', name: 'transfers', component: Transfers },
     ],
     scrollBehavior,
 });

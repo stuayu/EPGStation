@@ -1,4 +1,6 @@
 import IDlnaSyncModel from '../dlna/sync/IDlnaSyncModel';
+import ITransferJobManageModel from '../transfer/ITransferJobManageModel';
+import { TransferProgressEvent } from '../transfer/TransferTypes';
 import { ChildProcess } from 'child_process';
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../api';
@@ -214,6 +216,16 @@ export default class IPCServer implements IIPCServer {
         }));
     }
 
+    /**
+     * 転送ジョブの進捗を子プロセスへ送る (Service が Socket.IO へ中継する)
+     * @param event: TransferProgressEvent
+     */
+    public notifyTransferProgressClient(event: TransferProgressEvent): void {
+        if (this.child === null) return;
+
+        this.child.send(<any>{ type: 'notifyTransferProgress', value: event });
+    }
+
     public notifyProgramStartingClient(
         payload: {
             programId: number;
@@ -284,6 +296,26 @@ export default class IPCServer implements IIPCServer {
             syncDevice: async msg => container.get<IDlnaSyncModel>('IDlnaSyncModel').syncDevice(this.getArgsValue<number>(msg, 'deviceId')),
         };
         this.functions[ModelName.power] = { cancel: async () => container.get<any>('IPowerManageModel').cancel() };
+        this.functions[ModelName.transfer] = this.getTransferFunctions();
+    }
+
+    /**
+     * 転送ジョブの関数。引数は args で渡す (Service の API が検証済み)
+     */
+    private getTransferFunctions(): IFunctionIndex {
+        const manage = (): ITransferJobManageModel => container.get<ITransferJobManageModel>('ITransferJobManageModel');
+
+        return {
+            preview: async msg => await manage().preview(this.getArgsValue<any>(msg, 'option')),
+            create: async msg => await manage().create(this.getArgsValue<any>(msg, 'option')),
+            cancel: async msg => await manage().cancel(this.getArgsValue<number>(msg, 'jobId')),
+            retry: async msg => await manage().retry(this.getArgsValue<number>(msg, 'jobId')),
+            resolve: async msg =>
+                await manage().resolve(this.getArgsValue<number>(msg, 'jobId'), this.getArgsValue<'complete' | 'fail'>(msg, 'action')),
+            startReceive: async msg => await manage().startReceive(this.getArgsValue<string>(msg, 'interfaceAddress')),
+            stopReceive: async () => await manage().stopReceive(),
+            getReceiveStatus: async () => manage().getReceiveStatus(),
+        };
     }
 
     private getReminderFunctions(): IFunctionIndex {

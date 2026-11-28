@@ -22,3 +22,11 @@ test('バックエンド一覧は管理者以外の匿名アクセスを許さ�
     assert.equal(isAdminApiPath('/backends-extra'), false);
     assert.equal(isAnonymousApiRequestAllowed('GET', true, isAdminApiPath('/backends')), false);
 });
+
+test('DLNA・転送・DTCP 認証情報の API は管理者限定', () => {
+    const { isAdminApiPath: check } = require('../../dist/model/auth/AuthGuard');
+    for (const p of ['/dlna/devices', '/dlna/status', '/transfers', '/transfers/1/cancel', '/dtcp/credentials', '/backends', '/captures/rebuild']) {
+        assert.equal(check(p), true, p);
+    }
+    assert.equal(check('/captures'), false);
+});

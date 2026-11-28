@@ -417,6 +417,14 @@ import DtcpCredentialProfileDB from './db/DtcpCredentialProfileDB';
 import IDlnaSyncModel from './dlna/sync/IDlnaSyncModel';
 import DlnaSyncModel from './dlna/sync/DlnaSyncModel';
 import IDlnaApiModel from './api/dlna/IDlnaApiModel';
+import ITransferJobDB from './db/ITransferJobDB';
+import TransferJobDB from './db/TransferJobDB';
+import ITransferRegistrar from './transfer/ITransferRegistrar';
+import TransferRegistrar from './transfer/TransferRegistrar';
+import ITransferJobManageModel from './transfer/ITransferJobManageModel';
+import TransferJobManageModel from './transfer/TransferJobManageModel';
+import ITransferApiModel from './api/transfer/ITransferApiModel';
+import TransferApiModel from './api/transfer/TransferApiModel';
 import DlnaApiModel from './api/dlna/DlnaApiModel';
 
 /**
@@ -429,6 +437,11 @@ export const set = (container: Container): void => {
     container.bind<IDtcpCredentialProvider>('IDtcpCredentialProvider').to(DtcpCredentialProvider).inSingletonScope();
     container.bind<IDlnaSyncModel>('IDlnaSyncModel').to(DlnaSyncModel).inSingletonScope();
     container.bind<IDlnaApiModel>('IDlnaApiModel').to(DlnaApiModel).inSingletonScope();
+    // 転送ジョブ (Move / ダビング受信)。管理・登録は Operator、API の読み取りは Service が DB から行う
+    container.bind<ITransferJobDB>('ITransferJobDB').to(TransferJobDB).inSingletonScope();
+    container.bind<ITransferRegistrar>('ITransferRegistrar').to(TransferRegistrar).inSingletonScope();
+    container.bind<ITransferJobManageModel>('ITransferJobManageModel').to(TransferJobManageModel).inSingletonScope();
+    container.bind<ITransferApiModel>('ITransferApiModel').to(TransferApiModel).inSingletonScope();
     container.bind<ILoggerModel>('ILoggerModel').to(LoggerModel).inSingletonScope();
 
     container.bind<IConfiguration>('IConfiguration').to(Configuration).inSingletonScope();

@@ -116,6 +116,17 @@ export interface IPowerManageModel {
     cancel(): Promise<void>;
 }
 
+export interface IPCTransferModel {
+    preview(option: unknown): Promise<unknown>;
+    create(option: unknown): Promise<number[]>;
+    cancel(jobId: number): Promise<void>;
+    retry(jobId: number): Promise<void>;
+    resolve(jobId: number, action: 'complete' | 'fail'): Promise<void>;
+    startReceive(interfaceAddress: string): Promise<unknown>;
+    stopReceive(): Promise<{ stopped: boolean }>;
+    getReceiveStatus(): Promise<unknown>;
+}
+
 export interface IPCDlnaModel {
     getStatus(): Promise<DlnaStatus>;
     discoverNow(): Promise<DlnaDiscoverResult>;
@@ -137,4 +148,5 @@ export default interface IIPCClient {
     reminder: IPCProgramReminderManageModel;
     power: IPowerManageModel;
     dlna: IPCDlnaModel;
+    transfer: IPCTransferModel;
 }

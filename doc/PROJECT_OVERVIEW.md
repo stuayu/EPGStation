@@ -29,6 +29,8 @@
 
 DLNA 連携は既定で無効。有効時は Operator が Python sidecar を管理し、探索した機器と手動同期したコンテンツを DB にキャッシュする。Service はキャッシュを読み取り、探索と同期を IPC で Operator に依頼する。
 
+レコーダーとの転送ジョブ (DLNA の Move とダビング受信) は Operator の `TransferJobManageModel` が管理し、状態を `media_transfer_job` へ永続化する。同じ機器・同じ objectId の未完了ジョブは 1 件までで、FINALIZE 送信後は取り消さず、再起動後は機器へ再転送せず再開または確認待ち (`RECOVERY_REQUIRED`) にする。API は管理者限定。
+
 省電力 (`power.enabled`) は Operator の `PowerManageModel` が録画・予約イベントと定期確認で状態を判定する。Service は IPC でエンコード待ち/実行中とライブ/録画配信数を 10 秒ごとに報告する。次予約前のウェイクタイマー登録に失敗した周期は休止しない。休止予定は `power.suspending` 通知と Socket.IO で配信し、`POST /api/power/cancel` で次の idle 遷移まで取消できる。既定無効。
 
 サムネイルは録画単位で現在の代表VideoFileを選ぶ。`encoded`を優先し、同種なら最新ID、無ければ先頭を使う。Thumbnailには生成元VideoFileのID・サイズ・解析時刻を保存し、VideoFile追加・サイズ更新・メタデータ解析で世代が変わった場合だけ再生成する。

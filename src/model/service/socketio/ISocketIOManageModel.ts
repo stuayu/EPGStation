@@ -1,5 +1,6 @@
 import * as http from 'http';
 import * as apid from '../../../../api';
+import { TransferProgressEvent } from '../../transfer/TransferTypes';
 
 export default interface ISocketIOManageModel {
     initialize(servers: http.Server[]): void;
@@ -21,5 +22,7 @@ export default interface ISocketIOManageModel {
         notificationTargetCount: number,
     ): void;
     notifyUpdateEncodeProgress(): void;
+    /** 転送ジョブの進捗を接続中のクライアントへ送る (Socket.IO transferProgress) */
+    notifyTransferProgress(event: TransferProgressEvent): void;
     notifyPowerSuspending(value: { action: string; executeAt: number }): void;
 }

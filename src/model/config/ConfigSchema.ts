@@ -1215,6 +1215,21 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
             { path: 'dlna.interface', label: 'SSDP 検索に使う LAN の IPv4', type: 'string' },
         ],
     },
+    // レコーダーとの転送ジョブ (Move / ダビング受信)。dlna が有効なときだけ動く。値は実行時に読み直す
+    {
+        key: 'transfer',
+        label: 'レコーダーとの転送',
+        hint: 'DLNA 録画機からの Move とダビング受信の同時実行数・録画との兼ね合い',
+        requiresRestart: false,
+        editable: 'ymlOnly',
+        reason: 'notYetWired',
+        fields: [
+            { path: 'transfer.maxConcurrent', label: '同時に実行する転送の上限 (1〜4)', type: 'number' },
+            { path: 'transfer.waitWhileRecordingCount', label: '録画中の本数がこの値以上なら転送を待つ', type: 'number' },
+            { path: 'transfer.finalizeDelaySec', label: 'FINALIZE 前の待ち秒数 (0〜60)', type: 'number' },
+            { path: 'transfer.receivePort', label: 'ダビング受信の待受ポート', type: 'number' },
+        ],
+    },
 ] as const;
 
 export const CONFIG_SCHEMA_BY_KEY: ReadonlyMap<string, ConfigSchemaEntry> = new Map(
