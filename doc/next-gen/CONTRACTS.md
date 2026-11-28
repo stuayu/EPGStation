@@ -65,3 +65,10 @@ interface PlaybackDiagnosticEvent {
 ## 4. キャプチャメタデータ (C-CAPTURE)
 
 KonomiTV 互換の EXIF は `doc/next-gen/KONOMITV_SPEC.md` の A 節が正。EPGStation 独自拡張は KonomiTV の JSON に混ぜず、別の EXIF 領域 (UserComment 0x9286 に `EPGS1:` 接頭辞付き JSON) に入れる。内部 IP・ファイルパス・トークンを入れない。
+
+## 5. 録画品質 (C-QUALITY)
+
+- `RecordedQualityLevel = 'verified-normal' | 'assumed-normal' | 'drop-detected' | 'scramble-detected' | 'incomplete' | 'unknown'`
+- 評価関数は `src/util/RecordedQualityUtil.ts` の `evaluateRecordedQuality(input)` 1 か所 (サーバ・クライアント共有。Node API をトップレベルで使わない)。入力: ドロップログ (errorCnt / dropCnt / scramblingCnt、無ければ null)、録画セッション結果 (completed / partial / failed / null と欠落秒数)、録画元 (`'local' | 'external'`)
+- 民生機 (external) は異常情報が無ければ `assumed-normal` (警告アイコン無し)。PC 録画でドロップログが無いものは `unknown` (既定ではアイコン無し)。取れていない Drop 数を 0 と捏造しない
+- 候補の並べ替えは `src/util/SeriesRecordingSelector.ts` (同等品質なら local を優先)

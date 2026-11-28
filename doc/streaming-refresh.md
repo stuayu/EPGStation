@@ -843,3 +843,9 @@ BML 表示で DPlayer の video / canvas 要素を移動するときは各要素
 画質切替前に BaseVideo が音量、muted、再生速度、字幕、Fullscreen、PiP を退避し、新しい video 要素の loadedmetadata / canplay 後に個別復元する。復元失敗は再生を止めない。
 
 自動画質のプレイヤー起動エラーは VideoContainer が `recommended.fallbackChain` の全段を順に再試行する。再生エラーまたは切替 URL の生成失敗時だけ低負荷方向へ切り替える。停滞時は Resource Timing の実効帯域が揃えば複数段を飛ばし、揃わなければ1段ずつ進める。fallback 後のクールダウンは25秒とし、それでも停滞すればさらに低い段へ進む。`waiting` や回線状態の変化だけでは切り替えない。自動昇格は行わず、ユーザーが画質を手動選択した後は自動フォールバックを停止する。fallback 通知は warning snackbar を1回だけ表示し、「詳細」で直近のプレイヤーエラーを表示する。
+
+## ライブ上流 TS の品質監視器
+
+`LiveTsHealthMonitor` は入力 TS をそのまま通し、別途パケット境界に揃えて対象サービスの PAT / PMT、映像・音声 PID、CC、TEI、スクランブル、PCR とデータ到着を監視する。`getSnapshot()` で集計を取得でき、状態変化時に `issue` / `resolved` イベントを出す。選局直後の CC、短時間のスクランブル、短いデータ停止による誤検出を抑える。
+
+監視器は単体で追加されており、ライブ配信経路や再生セッションへの接続は未実施。したがって既存のライブ視聴で診断イベントが自動的に出るわけではない。

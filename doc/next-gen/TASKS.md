@@ -30,3 +30,9 @@
 | P8-CAPTURE-* | キャプチャ | C-CAPTURE | - | TODO | EXIF、Worker 合成、ネイティブ統合 |
 | P9..P11 | 自動補完・視聴 UX・冗長録画 | 各 P0 | - | TODO | |
 | P12 | 総合検証 | 全体 | - | TODO | |
+| FIX-R1 | 共有受信上限・実況無通信 (Haiku レビュー指摘) | W1 | Codex Terra medium | RUNNING | |
+| FIX-R2 | 固まり検出 (Codex レビュー指摘 5 件) | W1-STALL | Codex Terra high | RUNNING | |
+| FIX-R3 | 放送回分離 (Codex レビュー指摘: サブタイトルが話数共通へ入る / 放送回の所属上書きと非トランザクション / Undo で broadcastId 消失 / MySQL airType 型不一致 / down が破壊的であることの明記) | W2-SERIES-REPAIR, C-SERIES-EPISODES 統合後 | - | TODO | |
+| W2-TS-HEALTH | 診断 | - | Codex Terra high | INTEGRATED (配信経路への接続は W2-SESSION-SERVER 後) | |
+| C-SIDECAR-PY / C-QUALITY-ICON / C-COMMENT-SCHED / C-LIVE-BUFFER / C-SERIES-EPISODES | - | - | Codex Terra | RUNNING | |
+| W2-SESSION-SERVER / W2-BACKEND-S1 / W2-DLNA-CLIENT / W2-SERIES-REPAIR | - | - | Haiku high | RUNNING | |

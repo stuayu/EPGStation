@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- ライブ TS の品質監視器を追加 → 2026-11-28
 - しょぼいカレンダーの放送回コメントを話数から放送回単位へ分離 → 2026-11-28
 - ライブ共有受信の枝ごとに有界キューを設ける → 2026-11-28
 - 実況ライブコメントの接続復旧を状態管理 → 2026-11-28
@@ -3265,3 +3266,9 @@ Android / iOS の通信分類で `/api/videos/{videoFileId}` 本体と `/origina
 - **未対応**: 手動確定 (`manualLock` / `manualComment`) の列は保持するが、放送回を編集する UI / API は作っていない。`SeriesBackfillManageModel.decide()` は話数・放送回を書かないため変更していない。
 - **実装**: `src/db/entities/SeriesBroadcast.ts`、`src/db/entities/RecordedSeriesLink.ts` (broadcastId)、`src/db/migrations/sqlite/1793000000000-AddSeriesBroadcast.ts`、`src/db/migrations/mysql/1793000020000-AddSeriesBroadcast.ts`、`src/model/db/SeriesBroadcastDB.ts` / `ISeriesBroadcastDB.ts`、`src/model/series/SeriesResolver.ts` (`linkToWork` / `linkTo` / `decideAirType`)、`src/model/series/SeriesBroadcastComment.ts`、`src/model/metadata/syobocal/SyobocalProgramLookup.ts` (PID / ChID / Revision / LastUpdate を読む)、`src/model/db/SeriesDB.ts` (`listRecorded` / `mergeSeries` / `splitSeries` / `deleteSeriesByIds`)、`src/model/api/series/SeriesMappingApiModel.ts`、`src/DBTools.ts`、`client/src/views/SeriesDetail.vue`、`client/src/components/recorded/detail/RecordedDetailSeries.vue`。
 - **テスト**: `test/ut/series-resolver.test.js` (放送回への保存、局ごとの分離、代用・遅れ放送からの伝播の禁止)、`test/ut/series-broadcast-comment.test.js`、`test/ut/series-mapping-broadcast.test.js`、`test/ut/syobocal-program-lookup.test.js` (PID / ChID の読み取り)、`test/ita/series-broadcast-sqlite.test.js` (全マイグレーションを実 sqlite へ適用し、戻して再適用、一意制約、録画一覧、マージ・分割・削除、バックアップ復元)。
+
+## ライブ TS の品質監視器を追加 (2026-11-28)
+
+ライブ上流の TS を変更せず通しながら、対象サービスの PAT / PMT、映像・音声 PID、CC、TEI、スクランブル、PCR とデータ到着を監視する `LiveTsHealthMonitor` を追加した。状態のスナップショットと異常・解消イベントを取得できる。選局直後の CC は猶予し、継続的なスクランブルや無データには時間閾値を設ける。
+
+実装: `src/model/service/stream/health/LiveTsHealthMonitor.ts`、テスト: `test/ut/live-ts-health-monitor.test.js`。監視器単体の追加であり、ライブ配信経路や再生セッションにはまだ接続していない。
