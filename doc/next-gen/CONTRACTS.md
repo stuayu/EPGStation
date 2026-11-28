@@ -56,7 +56,7 @@ interface PlaybackDiagnosticEvent {
 
 前提 (調査): pydtcpip v1.0.3 (MIT、Python >= 3.13) は**受信 (Sink) 専用**で、保護コンテンツの送信 (Source) は無い。Move の保存先はファイル (FileSink) が必須 (persist の契約)。進捗は `on_event` の pydantic イベント。キャンセルは asyncio cancel で、FINALIZE 送信後は不可。
 
-- sidecar は **Operator が起動・監視する子プロセス** (`python -m epgstation_dlna_sidecar`、リポジトリ内 `dlna-sidecar/`)。通信は stdin/stdout の **JSON Lines RPC** (`{"id","method","params"}` → `{"id","result"|"error"}`、非同期通知は `{"event", ...}`)。ネットワークへ口を開かない
+- sidecar は **Operator が起動・監視する子プロセス** (`python -m epgstation_dlna_sidecar`、リポジトリ内 `dlna-sidecar/`)。通信は stdin/stdout の **JSON Lines RPC** (`{"id","method","params"}` → `{"id","result"|"error"}`、非同期通知は `{"event", ...}`)。**RPC 経路は**ネットワークへ口を開かない。例外として、レコーダー起点のダビング受信 (`startReceive` → pydtcpip `DubbingReceiver`) だけは HTTP 待受と SSDP 広告を行う。これは利用者が明示的に開始したときだけ有効にし、`stopReceive` / sidecar 終了で必ず閉じる。待受は params で指定された LAN 側インターフェースのアドレスにだけ bind し (0.0.0.0 にしない)、ポートは params 指定 (既定は pydtcpip の既定)。受け入れる送信元は登録済み機器のアドレスに制限できるなら制限する。待受の開始・終了・接続元はログ (stderr) に出す
 - 大容量データは RPC に載せない。Move / ダビング受信は sidecar が直接ファイルへ書き、完了時にパスとハッシュを返す
 - 機器・コンテンツのキャッシュは EPGStation 側 DB (Operator が書く)。Service は DB を読み、操作は IPC RPC で Operator へ依頼
 - DTCP 認証情報は EPGStation 側で `ISecretCrypto` 暗号化保存し、sidecar 起動時に環境変数 `PYDTCPIP_CERTIFICATE` / `PYDTCPIP_PRIVATE_KEY` で渡す (ファイルへ平文で書かない。ログ・診断へ出さない)

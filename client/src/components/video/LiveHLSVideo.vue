@@ -4,6 +4,8 @@
 
 <script lang="ts">
 import BaseVideo from '@/components/video/BaseVideo';
+import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
+import { createAutoLiveBufferState, transitionAutoLiveBufferState, getHlsLiveBufferConfig } from '@/util/LiveBufferProfileUtil';
 import { SelectablePlaybackContainer } from '../../../../src/util/PlaybackQualityOptionUtil';
 import container from '@/model/ModelContainer';
 import IChannelsApiModel from '@/model/api/channels/IChannelsApiModel';
@@ -78,8 +80,32 @@ class LiveHLSVideo extends BaseVideo {
     private audioTracks: apid.VideoAudioTrack[] = []; // 放送中番組から取得した音声トラック一覧
     private audioTracksKnown = false;
     private audioTrackUpdateGeneration = 0;
+    private autoBufferState = createAutoLiveBufferState(Date.now());
+    private autoBufferTimer: ReturnType<typeof setInterval> | undefined;
+
+    private getLiveBufferConfig() {
+        const profile = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile;
+        return getHlsLiveBufferConfig(profile, this.autoBufferState.level);
+    }
+
+    protected onWaiting(): void {
+        if (container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile === 'auto') {
+            this.autoBufferState = transitionAutoLiveBufferState(this.autoBufferState, 'waiting', Date.now());
+        }
+        super.onWaiting();
+    }
+
+    private startAutoBufferTimer(): void {
+        this.autoBufferTimer = setInterval(() => {
+            const video = this.dp?.video;
+            const event = video && !video.paused && video.readyState >= 3 ? 'tick' : 'inactive';
+            this.autoBufferState = transitionAutoLiveBufferState(this.autoBufferState, event, Date.now());
+        }, 10000);
+    }
+
 
     public async mounted(): Promise<void> {
+        this.startAutoBufferTimer();
         this.containerElement = this.$refs.container as HTMLElement;
         this.socketIoModel.onUpdateOnAirProgram(this.onUpdateOnAirProgram);
 
@@ -120,6 +146,7 @@ class LiveHLSVideo extends BaseVideo {
     }
 
     public async beforeUnmount(): Promise<void> {
+        clearInterval(this.autoBufferTimer);
         this.socketIoModel.offUpdateOnAirProgram(this.onUpdateOnAirProgram);
         clearInterval(this.checkEnabledTimerId);
 
@@ -224,21 +251,7 @@ class LiveHLSVideo extends BaseVideo {
                 // (timeupdate は数百ms〜毎フレーム相当で発火) なため、配信ジッタだけで常時発火して
                 // 再生速度の微振動 = 「ずっとかくつく」症状になることがある。
                 // maxLiveSyncPlaybackRate: 1 で速度書き換えだけを止め、パート取得の利点は残す
-                hls: {
-                    lowLatencyMode: true,
-                    // ライブエッジからの同期距離。1 秒セグメント × 3 ≒ 3 秒
-                    liveSyncDurationCount: 3,
-                    liveMaxLatencyDurationCount: 10,
-                    // 追いつき再生 (playbackRate の書き換え) は無効にする
-                    maxLiveSyncPlaybackRate: 1,
-                    // セグメントが短いぶんリクエスト間隔が詰まるため、失敗時の再試行を短くする
-                    fragLoadingMaxRetry: 2,
-                    fragLoadingRetryDelay: 200,
-                    manifestLoadingMaxRetry: 2,
-                    manifestLoadingRetryDelay: 200,
-                    // 長時間視聴でのメモリ増加対策
-                    backBufferLength: 30,
-                } as any,
+                hls: this.getLiveBufferConfig() as any,
                 aribb24: DPlayerUtil.createAribb24Options(),
             },
         };
@@ -252,6 +265,7 @@ class LiveHLSVideo extends BaseVideo {
             container: 'hls',
             resolveUrl: mode => this.restartStream(mode),
             onSwitched: mode => {
+                if (this.dp !== null) (this.dp as any).options.pluginOptions.hls = this.getLiveBufferConfig();
                 this.currentMode = mode;
             },
             onPlaybackReady: () => {

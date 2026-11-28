@@ -139,6 +139,15 @@
                         <v-list-item three-line>
                             <div class="v-list-item-content">
                                 <div class="title">再生</div>
+                                <div class="my-2">
+                                    <v-select
+                                        v-model="storageModel.tmp.liveBufferProfile"
+                                        :items="liveBufferProfileItems"
+                                        label="ライブのバッファ"
+                                        hint="低遅延は放送に近く、安定性は追従するまでの余裕を広げます。自動は次回の接続から調整します。ネイティブ HLS と MPEG-2 直接再生には適用されません。"
+                                        persistent-hint
+                                    ></v-select>
+                                </div>
                                 <div class="my-2 d-flex flex-row align-center">
                                     <div>
                                         <v-list-item-title class="text-subtitle-1">既定の画質</v-list-item-title>
@@ -1019,6 +1028,12 @@ class Settings extends Vue {
         { title: '1080p 標準', value: '1080p' },
         { title: '720p', value: '720p' },
         { title: 'データ節約', value: 'data-saver' },
+    ];
+    public readonly liveBufferProfileItems = [
+        { title: '低遅延', value: 'low-latency' },
+        { title: 'バランス', value: 'balanced' },
+        { title: '安定性', value: 'stable' },
+        { title: '自動', value: 'auto' },
     ];
     public readonly videoCorrectionItems = [
         { title: '自動', value: 'auto' },

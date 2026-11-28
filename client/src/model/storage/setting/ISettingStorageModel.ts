@@ -11,6 +11,7 @@ export type ChannelGroupingType = 'region' | 'affiliation';
 // 視聴画面の右パネルのタブ
 export type WatchSidePanelTab = 'program' | 'channel' | 'nextup' | 'comment' | 'sns';
 export type CaptureCaptionMode = 'video' | 'caption' | 'caption-comment';
+export type LiveBufferProfile = 'low-latency' | 'balanced' | 'stable' | 'auto';
 
 export interface ISettingValue {
     isEnableOfflineApiCache: boolean;
@@ -22,6 +23,7 @@ export interface ISettingValue {
     isHalfWidthDisplayed: boolean;
     isOnAirTabListView: boolean;
     isPreferredPlayingLiveM2TSOnWeb: boolean;
+    liveBufferProfile: LiveBufferProfile;
     onAirM2TSViewURLScheme: string | null;
     guideMode: GuideViewMode;
     guideLength: number;
