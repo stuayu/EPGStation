@@ -1,5 +1,7 @@
 import { Operation } from 'express-openapi';
 import ISeriesEpisodesApiModel from '../../../../api/series/ISeriesEpisodesApiModel';
+import IAuthModel from '../../../../auth/IAuthModel';
+import { getRequestUserId } from '../../../../auth/RequestUser';
 import container from '../../../../ModelContainer';
 import * as api from '../../../api';
 
@@ -7,7 +9,8 @@ export const get: Operation = async (req, res) => {
     try {
         const model = container.get<ISeriesEpisodesApiModel>('ISeriesEpisodesApiModel');
         const id = api.parseRequestParamInt(req.params.seriesId, 'seriesId');
-        const result = await model.list(id, Number(req.query.offset ?? 0), Number(req.query.limit ?? 50));
+        const userId = await getRequestUserId(req, container.get<IAuthModel>('IAuthModel'));
+        const result = await model.list(id, Number(req.query.offset ?? 0), Number(req.query.limit ?? 50), userId);
         if (result) api.responseJSON(res, 200, result);
         else api.responseError(res, { code: 404, message: 'series is not found' });
     } catch (e) {

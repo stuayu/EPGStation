@@ -70,6 +70,12 @@ export default class SeriesApiModel implements ISeriesApiModel {
     public async getEpisodes(seriesId: number, offset = 0, limit = 100): Promise<apid.SeriesEpisodesResult> {
         return (await this.repository.get(`/series/${seriesId}/episodes`, { params: { offset, limit } })).data;
     }
+    public async getEpisodeWatchRecords(option: apid.GetEpisodeWatchOption): Promise<apid.EpisodeWatchRecords> {
+        return (await this.repository.get('/series/episode-watch', { params: option })).data;
+    }
+    public async setEpisodeWatch(episodeId: number, status: apid.PutEpisodeWatchOption['status']): Promise<apid.SeriesEpisodeWatch> {
+        return (await this.repository.put(`/series/episodes/${episodeId}/watch`, { status })).data;
+    }
     public async getMapping(recordedId: number): Promise<SeriesMapping | null> {
         try {
             return (await this.repository.get(`/series/mappings/${recordedId}`)).data;

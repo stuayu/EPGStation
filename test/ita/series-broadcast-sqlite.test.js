@@ -8,6 +8,7 @@ const test = require('node:test');
 const { DataSource } = require('typeorm');
 const SeriesDB = require('../../dist/model/db/SeriesDB').default;
 const SeriesBroadcastDB = require('../../dist/model/db/SeriesBroadcastDB').default;
+const EpisodeWatchStateDB = require('../../dist/model/db/EpisodeWatchStateDB').default;
 
 const distDir = path.join(__dirname, '..', '..', 'dist');
 const logger = { getLogger: () => ({ system: { info() {}, warn() {}, error() {}, debug() {} } }) };
@@ -260,7 +261,7 @@ test('実 SQLite の話数 API は複数録画と放送回をページ単位で�
             await ds.query('INSERT INTO video_file (id, parentDirectoryName, filePath, type, name, recordedId) VALUES (?, ?, ?, ?, ?, ?)', [id, 'test', `${id}.ts`, 'ts', `${id}.ts`, id]);
             await db.saveLink(link(id, series.id, id === 3 ? null : episode.id, id === 1 ? broadcast.id : null));
         }
-        const model = new Model({ getConfig: () => ({}) }, db, broadcasts, { getFullFilePathFromVideoFile: file => path.join(dir, file.filePath) }, { findByRecordedIds: async () => [] });
+        const model = new Model({ getConfig: () => ({}) }, db, broadcasts, { getFullFilePathFromVideoFile: file => path.join(dir, file.filePath) }, { findByRecordedIds: async () => [] }, new EpisodeWatchStateDB(op));
         const first = await model.list(series.id, 0, 1);
         assert.equal(first.total, 2);
         assert.equal(first.episodes[0].number, 1);

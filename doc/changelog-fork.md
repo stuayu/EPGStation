@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- 話数単位の視聴履歴 (話数の視聴状態・手動の視聴済み・別録画への再生位置引き継ぎ判定・Annict 重複防止) → 2026-11-28
 - DTCP-IP 認証情報の管理 → 2026-11-28
 - DLNA 機器とコンテンツのキャッシュ・読み取り API → 2026-11-28
 - 複数バックエンドのライブ切替と死活監視 → 2026-11-28
@@ -3489,3 +3490,52 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
 - **テスト**: `test/ita/dtcp-credential-migration.test.js` は SQLite のマイグレーション up / down、暗号化した値の保存と復号、有効なプロファイルの切替と一意制約を確認する。実在の認証情報は使わない。
 - **未検証**: 実際の認証情報と機器による DTCP-IP 認証・再生は未検証。
 - **統合時の課題**: 共通の JSON パースエラー処理は不正な要求本文をログや応答に含め得るため、秘密情報を送る前に共通処理の秘匿化が必要。認証ガードや入力検証でルート到達前に拒否された reveal 応答の `Cache-Control: no-store` も未確認。
+
+## 話数単位の視聴履歴を追加 (2026-11-28)
+
+**背景**: 視聴履歴は録画ファイル単位 (`watch_history`) しかなく、シリーズ詳細の話数行の「視聴済み」は最新に更新された 1 ファイルの状態を映していた。同じ話数を別局で録った録画や、エンコード済みのファイルを見た場合でも、話数としては見たことになっていなかった。また録画の無い話数を手で既読にする手段が無かった。
+
+**何をしたか**
+
+- **話数の視聴状態の算出** (`summarizeEpisodeWatch()`): 話数に紐付く全録画のファイル単位履歴から `unwatched` / `watching` / `watched` を決める。どれか 1 本で `watched` (既存の 90% 完了判定の結果) があれば話数は視聴済み。進捗は duration を持つファイルの最大値で、最大のファイルを `bestRecordedId` / `bestVideoFileId` に持つ。
+- **手動の視聴済み・未視聴** (`episode_watch_state` テーブル、`PUT /api/series/episodes/{episodeId}/watch`): 録画の無い話数も設定できる。
+- **API**: `GET /api/series/{seriesId}/episode-watch` (シリーズの全話数)、`GET /api/series/episode-watch` (視聴状態を持つ話数の一覧、話数単位の視聴履歴画面用)、`PUT /api/series/episodes/{episodeId}/watch`。既存の `GET /api/series/{seriesId}/episodes` の `watchStatus` も同じ関数で求めるように変えた。
+- **再生位置の引き継ぎ判定** (`resolveEpisodePlaybackCarry()`): 同じ話数の別録画へ移るとき、同じ放送回 (`recorded_series_link.broadcastId`) の別ファイルだけ秒数を引き継ぐ。別放送回・放送回不明は引き継がず `再生位置を引き継げません` を返す。両方の `videoFile.startAt` があれば番組時刻の差で補正する。
+- **Annict**: 同じ話数が送信済みなら、別録画の視聴完了で外部の作品 ID 解決もキュー投入もしない。キューの一意制約 (seriesId, seriesEpisodeId) は従来どおり保険として残す。
+- **クライアント**: 視聴履歴画面に「ファイル / 話数」の切替を追加した (既定はファイル)。話数の行から最大進捗の録画を再生でき、「視聴済みにする」で手動設定を切り替える。
+
+**実装場所**
+
+- 集約・判定: `src/model/series/EpisodeWatchStatus.ts`、`src/util/EpisodePlaybackPositionUtil.ts`
+- 保存: `src/db/entities/EpisodeWatchState.ts`、マイグレーション `src/db/migrations/{sqlite/1794200000000,mysql/1794200020000}-AddEpisodeWatchState.ts`、`src/model/db/EpisodeWatchStateDB.ts`
+- API 本体: `src/model/api/series/EpisodeWatchApiModel.ts`、ルート `src/model/service/api/series/{seriesId}/episode-watch.ts` / `episode-watch.ts` / `episodes/{episodeId}/watch.ts`
+- 既存の話数一覧: `src/model/api/series/SeriesEpisodesApiModel.ts` (`IEpisodeWatchStateDB` を末尾の引数で追加)
+- Annict: `src/model/metadata/annict/AnnictSyncQueueModel.ts` (`isEpisodeSent()`)
+- 型・スキーマ: `api.yml` (components)、`api.d.ts`。経路の定義は各ハンドラの inline `apiDoc` に置いた (`annict-watch.ts` と同じ)
+- クライアント: `client/src/views/WatchHistory.vue`、`client/src/model/api/series/{ISeriesApiModel,SeriesApiModel}.ts`
+
+**注意点**
+
+- **手動設定とファイル履歴は新しい方が勝つ**。手動で「未視聴」にした後に録画を見切れば、その視聴完了が見える (手動が常に勝つと、未視聴に戻した直後の再生が表示されない)。手動で「視聴済み」にした後に同じ録画を再生すると、再生位置の保存で履歴の方が新しくなり、視聴中などに戻る。
+- **既存の表示が変わる**: 話数の `watchStatus` は従来「最後に更新されたファイル 1 本の状態」だったが、話数単位の集約になった。別のファイルを視聴完了していれば、同じ話数の別ファイルを途中まで見ても話数は「視聴済み」のまま (視聴中には戻らない)。
+- 手動設定は Annict へ送らない (録画の視聴完了だけを送る)。手動で既読にした過去の話数を一括で Annict へ送られないようにするため。
+- `episode_watch_state` の (episodeId, userId) の一意制約は SQL の仕様上 userId が NULL (認証無効・匿名の共有枠) の行を重複扱いしない。書き込みは読んでから行う方式にしたため、共有枠で同時に設定すると同じ話数に 2 行できうる。読み出しは `updatedAt` が新しい行を採る。
+- 再生位置の引き継ぎは判定関数だけ。配信画面 (`WatchRecorded.vue` / 再生位置 API) からはまだ呼んでいない。
+- 話数の視聴履歴 API は利用者の手動設定を `getRequestUserId()` で引く。ファイル単位の `watch_history.userId` は従来どおり null (共有) のまま。
+
+**テスト**
+
+- UT: `test/ut/episode-watch-status.test.js` (集約・最大進捗・手動との新旧・進捗の丸め)、`test/ut/episode-playback-position.test.js` (同一放送の補正・別放送・放送回不明・位置 0・範囲外)、`test/ut/episode-watch-api-model.test.js` (API 本体・利用者分離・機能無効)、`test/ut/annict-episode-dedupe.test.js` (別録画の視聴完了で再登録・再送しない、送信済みなら検索しない)、`test/ut/series-episodes-api.test.js` (既存の話数一覧の集約)
+- ITA: `test/ita/episode-watch-sqlite.test.js` (全マイグレーションチェーンでの作成・取り消し・再適用、実 SQLite で集約・手動設定の上書き・利用者分離・話数一覧の watchStatus、IN 句の 500 件分割)
+- 既存の期待値を更新: `test/ita/series-broadcast-sqlite.test.js` (後続マイグレーションを先に戻す、`SeriesEpisodesApiModel` の新引数)
+
+**未検証**
+
+- MySQL: マイグレーション SQL は既存の mysql 版を手本に手書きした。MySQL 実機での適用は未確認。
+- クライアント: `npm run build` は通るが、スマホ幅 (320 / 393px) での表示と操作は未確認。
+- 再生位置の引き継ぎは実際の画面遷移では動かしていない。
+
+**残課題**
+
+- 話数の手動設定を取り消す API (手動設定を消して自動判定へ戻す操作) は無い。今は「未視聴」「視聴済み」の切替だけ。
+- 話数単位の一覧は全件を読んでから並べ替えてページングしている。視聴履歴が数万件規模になったら SQL 側のページングに変える。

@@ -14,6 +14,8 @@ import { resolveEpisodeDisplayTitle } from '../../series/SeriesEpisodeTitle';
 import ISeriesEpisodesApiModel from './ISeriesEpisodesApiModel';
 import IVideoUtil from '../video/IVideoUtil';
 import VideoFile from '../../../db/entities/VideoFile';
+import IEpisodeWatchStateDB from '../../db/IEpisodeWatchStateDB';
+import { summarizeEpisodeWatch } from '../../series/EpisodeWatchStatus';
 
 @injectable()
 export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
@@ -23,6 +25,7 @@ export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
         @inject('ISeriesBroadcastDB') private broadcasts: ISeriesBroadcastDB,
         @inject('IVideoUtil') private videoUtil: IVideoUtil,
         @inject('IRecordingSessionDB') private recordingSessions: IRecordingSessionDB,
+        @inject('IEpisodeWatchStateDB') private episodeWatch: IEpisodeWatchStateDB,
     ) {}
 
     /**
@@ -31,9 +34,15 @@ export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
      * @param seriesId: number
      * @param offset: number
      * @param limit: number
+     * @param userId: 視聴状態の手動設定を引く利用者 (認証無効・匿名時は null)
      * @return Promise<apid.SeriesEpisodesResult | null> シリーズが無い場合は null
      */
-    public async list(seriesId: number, offset: number, limit: number): Promise<apid.SeriesEpisodesResult | null> {
+    public async list(
+        seriesId: number,
+        offset: number,
+        limit: number,
+        userId: number | null = null,
+    ): Promise<apid.SeriesEpisodesResult | null> {
         if (!isFeatureEnabled(this.config.getConfig(), 'seriesLibrary')) throw new Error('SeriesLibraryFeatureIsDisabled');
         if (!(await this.db.getSeries(seriesId))) return null;
         offset = Math.max(0, Math.floor(offset));
@@ -50,11 +59,20 @@ export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
         const page = sorted.slice(offset, offset + limit);
         const pageRows = page.flatMap(([, values]) => values);
         const pageRecordedIds = pageRows.map(row => row.recordedId);
-        const [details, broadcastItems, recordingResults] = await Promise.all([
+        const pageEpisodeIds = [...new Set(page.flatMap(([key]) => key === null ? [] : [key]))];
+        const [details, broadcastItems, recordingResults, manualRows] = await Promise.all([
             this.db.findEpisodeRecordingDetails(pageRecordedIds),
             this.broadcasts.findByIds([...new Set(pageRows.flatMap(row => row.broadcastId == null ? [] : [row.broadcastId]))]),
             this.findRecordingResults(pageRecordedIds),
+            this.episodeWatch.findManualStates(userId, pageEpisodeIds),
         ]);
+        // 手動設定は話数ごとに最後に更新された行を採る (共有枠は同じ話数の行が複数残ることがある)
+        const manualByEpisode = new Map<number, { status: 'watched' | 'unwatched'; updatedAt: number }>();
+        for (const row of manualRows) {
+            const id = Number(row.episodeId);
+            const current = manualByEpisode.get(id);
+            if (!current || Number(row.updatedAt) > current.updatedAt) manualByEpisode.set(id, { status: row.status, updatedAt: Number(row.updatedAt) });
+        }
         // 保存先が切断・削除されているファイルを除き、同時アクセス数も制限する。
         const files = details.recorded.flatMap(recorded => recorded.videoFiles ?? []);
         const available = new Set<number>();
@@ -105,7 +123,14 @@ export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
             }
             for (const group of broadcastGroups.values()) group.recordings.sort((a, b) => ranked.get(a.recordedId)!.index - ranked.get(b.recordedId)!.index);
             const ids = new Set(items.map(row => Number(row.recordedId)));
-            const histories = details.histories.filter(h => ids.has(Number(h.recordedId))).sort((a, b) => Number(b.updatedAt) - Number(a.updatedAt));
+            // 話数の視聴状態は、話数に紐付く全録画のファイル単位履歴と手動設定から求める (EpisodeWatchStatus と同じ関数)
+            const summary = summarizeEpisodeWatch(
+                details.histories.filter(h => ids.has(Number(h.recordedId))).map(h => ({
+                    recordedId: Number(h.recordedId), videoFileId: Number(h.videoFileId), status: h.status,
+                    position: Number(h.position), duration: Number(h.duration), updatedAt: Number(h.updatedAt),
+                })),
+                key === null ? null : (manualByEpisode.get(key) ?? null),
+            );
             const first = items[0];
             const best = candidates[0] && recordings.get(candidates[0].recordedId);
             // 話数の見出しは最も再生される録画 (最良候補) の放送回のサブタイトルを優先する
@@ -114,7 +139,7 @@ export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
             return { episodeId: key, number: key === null ? null : Number(first.episodeNumber),
                 title: key === null ? null : resolveEpisodeDisplayTitle(titleRow.broadcastSubTitle, titleRow.episodeTitle),
                 comment: key === null ? null : first.episodeComment, thumbnail: best?.thumbnails?.[0] ? `./api/thumbnails/${best.thumbnails[0].id}` : null,
-                watchStatus: histories[0]?.status ?? null, broadcasts: [...broadcastGroups.values()] };
+                watchStatus: summary.hasState ? summary.status : null, broadcasts: [...broadcastGroups.values()] };
         });
         return { total: sorted.length, offset, limit, episodes };
     }

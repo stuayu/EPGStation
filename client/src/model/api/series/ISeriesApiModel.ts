@@ -121,6 +121,19 @@ export default interface ISeriesApiModel {
     getMissingEpisodeProposals(seriesId: number): Promise<MissingEpisodeProposal[]>;
     get(id: number, channelId?: number): Promise<SeriesDetail>;
     getEpisodes(seriesId: number, offset?: number, limit?: number): Promise<apid.SeriesEpisodesResult>;
+    /**
+     * 話数単位の視聴履歴一覧 (視聴状態を持つ話数を最後に更新された順に返す)
+     * @param option: 取得条件
+     * @return Promise<apid.EpisodeWatchRecords>
+     */
+    getEpisodeWatchRecords(option: apid.GetEpisodeWatchOption): Promise<apid.EpisodeWatchRecords>;
+    /**
+     * 話数の視聴状態を手動で設定する (視聴済みにする / 未視聴に戻す)
+     * @param episodeId: number
+     * @param status: 'watched' | 'unwatched'
+     * @return Promise<apid.SeriesEpisodeWatch>
+     */
+    setEpisodeWatch(episodeId: number, status: apid.PutEpisodeWatchOption['status']): Promise<apid.SeriesEpisodeWatch>;
     getMapping(recordedId: number): Promise<SeriesMapping | null>;
     updateMapping(recordedId: number, value: UpdateSeriesMapping): Promise<SeriesMapping>;
     removeMapping(recordedId: number): Promise<void>;

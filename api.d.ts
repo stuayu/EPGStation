@@ -919,6 +919,57 @@ export interface GetWatchHistoryOption {
     isHalfWidth: boolean;
 }
 
+/**
+ * 話数の視聴状態 (話数に紐付く全録画のファイル単位履歴と手動設定から求める)
+ */
+export interface SeriesEpisodeWatch {
+    episodeId: number;
+    seriesId: number;
+    // 話数番号 (不明なら null)
+    number: number | null;
+    title: string | null;
+    // 表示用の視聴状態。手動設定とファイル履歴のうち新しい方で決まる
+    status: WatchStatus;
+    // ファイル単位の履歴だけから決めた状態 (手動設定を含まない)
+    autoStatus: WatchStatus;
+    // status が手動設定で決まっているか
+    manual: boolean;
+    // 最大進捗 (0〜1)。録画の履歴が無ければ null
+    progress: number | null;
+    // 最大進捗のファイルの再生位置・長さ (秒)
+    position: number;
+    duration: number;
+    bestRecordedId: RecordedId | null;
+    bestVideoFileId: VideoFileId | null;
+    // 話数に関わる最新の更新時刻 (無ければ null)
+    updatedAt: UnixtimeMS | null;
+}
+export interface SeriesEpisodeWatchResult {
+    seriesId: number;
+    episodes: SeriesEpisodeWatch[];
+}
+/**
+ * 話数の視聴状態 1 件 (シリーズ名と対象の録画情報付き)
+ */
+export interface EpisodeWatchRecord extends SeriesEpisodeWatch {
+    seriesTitle: string | null;
+    // 最大進捗の録画情報 (録画が削除済みなら null)
+    recorded: RecordedItem | null;
+}
+export interface EpisodeWatchRecords {
+    records: EpisodeWatchRecord[];
+    total: number;
+}
+export interface GetEpisodeWatchOption {
+    offset?: number;
+    limit?: number;
+    status?: WatchStatus;
+    isHalfWidth: boolean;
+}
+export interface PutEpisodeWatchOption {
+    status: 'watched' | 'unwatched';
+}
+
 export interface UpdatePlaybackPositionOption {
     position: number;
     duration: number;

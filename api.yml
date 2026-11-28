@@ -3004,6 +3004,70 @@ components:
                 upcomingReserves: { $ref: '#/components/schemas/Reserves' }
                 reserveCounts: { $ref: '#/components/schemas/ReserveCnts' }
 
+        SeriesEpisodeWatch:
+            description: 話数の視聴状態 (話数に紐付く全録画のファイル単位履歴と手動設定から求める)
+            type: object
+            required: [episodeId, seriesId, number, title, status, autoStatus, manual, progress, position, duration, bestRecordedId, bestVideoFileId, updatedAt]
+            properties:
+                episodeId: { type: integer }
+                seriesId: { type: integer }
+                number: { type: number, nullable: true }
+                title: { type: string, nullable: true }
+                status: { $ref: '#/components/schemas/WatchStatus' }
+                autoStatus: { $ref: '#/components/schemas/WatchStatus' }
+                manual: { type: boolean }
+                progress: { type: number, nullable: true, minimum: 0, maximum: 1 }
+                position: { type: integer, minimum: 0 }
+                duration: { type: integer, minimum: 0 }
+                bestRecordedId: { type: integer, nullable: true }
+                bestVideoFileId: { type: integer, nullable: true }
+                updatedAt: { type: integer, nullable: true }
+        SeriesEpisodeWatchResult:
+            type: object
+            required: [seriesId, episodes]
+            properties:
+                seriesId: { type: integer }
+                episodes:
+                    type: array
+                    items: { $ref: '#/components/schemas/SeriesEpisodeWatch' }
+        EpisodeWatchRecord:
+            description: 話数の視聴状態 1 件 (シリーズ名と最大進捗の録画情報付き)
+            type: object
+            required: [episodeId, seriesId, number, title, status, autoStatus, manual, progress, position, duration, bestRecordedId, bestVideoFileId, updatedAt, seriesTitle, recorded]
+            properties:
+                episodeId: { type: integer }
+                seriesId: { type: integer }
+                number: { type: number, nullable: true }
+                title: { type: string, nullable: true }
+                status: { $ref: '#/components/schemas/WatchStatus' }
+                autoStatus: { $ref: '#/components/schemas/WatchStatus' }
+                manual: { type: boolean }
+                progress: { type: number, nullable: true, minimum: 0, maximum: 1 }
+                position: { type: integer, minimum: 0 }
+                duration: { type: integer, minimum: 0 }
+                bestRecordedId: { type: integer, nullable: true }
+                bestVideoFileId: { type: integer, nullable: true }
+                updatedAt: { type: integer, nullable: true }
+                seriesTitle: { type: string, nullable: true }
+                recorded:
+                    type: object
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/RecordedItem'
+        EpisodeWatchRecords:
+            type: object
+            required: [records, total]
+            properties:
+                records:
+                    type: array
+                    items: { $ref: '#/components/schemas/EpisodeWatchRecord' }
+                total: { type: integer }
+        PutEpisodeWatchOption:
+            type: object
+            required: [status]
+            additionalProperties: false
+            properties:
+                status: { type: string, enum: [watched, unwatched] }
         WatchStatus:
             type: string
             enum: [unwatched, watching, watched]
