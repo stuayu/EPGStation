@@ -15,6 +15,7 @@
                     v-bind:jikkyoStartAt="videoParam.jikkyoStartAt"
                     v-bind:jikkyoEndAt="videoParam.jikkyoEndAt"
                     v-on:waiting="onWaiting"
+                    v-on:play="onPlayerPlay"
                     v-on:loadeddata="onLoadeddata"
                     v-on:canplay="onCanplay"
                     v-on:jikkyoComment="onJikkyoComment"
@@ -40,6 +41,7 @@
                     v-bind:jikkyoStartAt="videoParam.jikkyoStartAt"
                     v-bind:jikkyoEndAt="videoParam.jikkyoEndAt"
                     v-on:waiting="onWaiting"
+                    v-on:play="onPlayerPlay"
                     v-on:loadeddata="onLoadeddata"
                     v-on:canplay="onCanplay"
                     v-on:timeupdate="onTimeupdate"
@@ -66,6 +68,7 @@
                     v-bind:jikkyoStartAt="videoParam.jikkyoStartAt"
                     v-bind:jikkyoEndAt="videoParam.jikkyoEndAt"
                     v-on:waiting="onWaiting"
+                    v-on:play="onPlayerPlay"
                     v-on:loadeddata="onLoadeddata"
                     v-on:canplay="onCanplay"
                     v-on:timeupdate="onTimeupdate"
@@ -94,6 +97,7 @@
                     v-bind:jikkyoStartAt="videoParam.jikkyoStartAt"
                     v-bind:jikkyoEndAt="videoParam.jikkyoEndAt"
                     v-on:waiting="onWaiting"
+                    v-on:play="onPlayerPlay"
                     v-on:loadeddata="onLoadeddata"
                     v-on:canplay="onCanplay"
                     v-on:timeupdate="onTimeupdate"
@@ -138,6 +142,7 @@
                     v-bind:playbackProfiles="playbackProfiles"
                     v-bind:selectablePlaybackContainers="selectablePlaybackContainers"
                     v-on:waiting="onWaiting"
+                    v-on:play="onPlayerPlay"
                     v-on:loadeddata="onLoadeddata"
                     v-on:canplay="onCanplay"
                     v-on:jikkyoComment="onJikkyoComment"
@@ -164,6 +169,7 @@
                     v-bind:playbackProfiles="playbackProfiles"
                     v-bind:selectablePlaybackContainers="selectablePlaybackContainers"
                     v-on:waiting="onWaiting"
+                    v-on:play="onPlayerPlay"
                     v-on:loadeddata="onLoadeddata"
                     v-on:canplay="onCanplay"
                     v-on:jikkyoComment="onJikkyoComment"
@@ -191,6 +197,7 @@
                     v-bind:playbackProfiles="playbackProfiles"
                     v-bind:selectablePlaybackContainers="selectablePlaybackContainers"
                     v-on:waiting="onWaiting"
+                    v-on:play="onPlayerPlay"
                     v-on:loadeddata="onLoadeddata"
                     v-on:canplay="onCanplay"
                     v-on:jikkyoComment="onJikkyoComment"
@@ -215,6 +222,7 @@
                     v-bind:playbackProfiles="playbackProfiles"
                     v-bind:selectablePlaybackContainers="selectablePlaybackContainers"
                     v-on:waiting="onWaiting"
+                    v-on:play="onPlayerPlay"
                     v-on:loadeddata="onLoadeddata"
                     v-on:canplay="onCanplay"
                     v-on:jikkyoComment="onJikkyoComment"
@@ -259,6 +267,10 @@ import OfflineMpeg2Video from '@/components/video/OfflineMpeg2Video.vue';
 import OfflineHevcVideo from '@/components/video/OfflineHevcVideo.vue';
 import NativeVideo from '@/components/video/NativeVideo.vue';
 import { isNativeApp } from '@/platform/nativeApp';
+import MediaSessionController, { getBrowserMediaSession } from '@/util/media/MediaSessionController';
+import WakeLockController, { getBrowserWakeLock } from '@/util/media/WakeLockController';
+import DocumentPipController, { getBrowserDocumentPictureInPicture } from '@/util/media/DocumentPipController';
+import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import { readNativePlayerSettings, shouldUseNativePlayer } from '@/platform/nativePlayerSettingsUtils';
 import * as VideoParam from '@/components/video/ViedoParam';
 import UaUtil from '@/util/UaUtil';
@@ -316,6 +328,10 @@ class VideoContainer extends Vue {
 
     @Prop({ required: true })
     public videoParam!: VideoParam.BaseVideoParam;
+
+    // Media Session (OS のメディア表示) に出す局名。省略時は空
+    @Prop({ default: '' })
+    public channelName!: string;
 
     @Prop({ default: false })
     public dataBroadcastingAvailable!: boolean;
@@ -400,6 +416,8 @@ class VideoContainer extends Vue {
     public mounted(): void {
         document.addEventListener('epgstation-shortcut-help', this.shortcutHelpListener);
         void this.$nextTick(() => this.applyDataBroadcastingControl());
+        this.setupMediaPlaybackIntegration();
+        this.$el.addEventListener('click', this.onPlayerClickCapture, true);
     }
     private playbackOptionsState: IPlaybackOptionsState = container.get<IPlaybackOptionsState>('IPlaybackOptionsState');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
@@ -426,6 +444,12 @@ class VideoContainer extends Vue {
     private playbackFreezeSwitchId: number | null = null;
     private playbackFreezeRetryKind: Extract<PlaybackFreezeKind, 'buffered-freeze' | 'video-frozen'> | null = null;
     // requestVideoFrameCallback で数えた表示フレーム数。描画ループの変数を Vue の反応性へ載せない (markRaw)
+    // Media Session / 画面スリープ抑止 / Document PiP (Web 限定。ネイティブでは各コントローラが何もしない)
+    private mediaSessionController: MediaSessionController | null = null;
+    private wakeLockController: WakeLockController | null = null;
+    private documentPipController: DocumentPipController | null = null;
+    // Document PiP で映像を持ち出したプレイヤー。作り直しの判定に使う (DPlayer を reactive に包まないため markRaw)
+    private readonly documentPipState = markRaw({ player: null as DPlayer | null });
     private playbackFrameProbe = markRaw({
         element: null as HTMLVideoElement | null,
         handle: null as number | null,
@@ -730,6 +754,13 @@ class VideoContainer extends Vue {
 
     public beforeUnmount(): void {
         document.removeEventListener('epgstation-shortcut-help', this.shortcutHelpListener);
+        this.$el.removeEventListener('click', this.onPlayerClickCapture, true);
+        this.documentPipController?.dispose();
+        this.mediaSessionController?.dispose();
+        this.wakeLockController?.dispose();
+        this.mediaSessionController = null;
+        this.wakeLockController = null;
+        this.documentPipController = null;
         this.stopPlaybackStallMonitor();
         this.savePlaybackPositionWithBeacon();
         document.removeEventListener('webkitfullscreenchange', this.fullScreenListener, false);
@@ -811,6 +842,7 @@ class VideoContainer extends Vue {
         }
         this.observePlaybackStall('timeupdate');
         this.applyDataBroadcastingControl();
+        this.closeDocumentPipIfPlayerChanged();
         void this.applyResumePosition();
         this.$emit('canplay');
     }
@@ -824,6 +856,8 @@ class VideoContainer extends Vue {
     @Watch('dataBroadcastingAvailable')
     @Watch('dataBroadcastingEnabled')
     public applyDataBroadcastingControl(): void {
+        // BML は映像要素を自分の中へ移すため、Document PiP で映像を持ち出している間は先に戻す
+        if (this.dataBroadcastingEnabled === true) this.documentPipController?.close();
         const video = this.getVideo();
         if (video === null) return;
         video.setDataBroadcastingControl(this.dataBroadcastingAvailable, this.dataBroadcastingEnabled, () => {
@@ -849,6 +883,7 @@ class VideoContainer extends Vue {
     public onTimeupdate(): void {
         this.observePlaybackStall('timeupdate');
         this.emitRemainingTime();
+        this.mediaSessionController?.updatePositionState();
         this.checkDataBroadcastingSeek();
         if (this.resumeReady === false) return;
         if (Date.now() - this.lastSavedAt >= 10000) void this.savePlaybackPosition();
@@ -863,6 +898,7 @@ class VideoContainer extends Vue {
         this.playbackFreezeHealthyState = null;
         void this.savePlaybackPosition();
         this.emitPlaybackPosition();
+        this.syncPlaybackState(false);
     }
 
     private emitPlaybackPosition(): void {
@@ -1180,6 +1216,7 @@ class VideoContainer extends Vue {
 
     public onEnded(): void {
         void this.savePlaybackPosition();
+        this.syncPlaybackState(false);
         this.$emit('ended');
     }
 
@@ -1283,6 +1320,145 @@ class VideoContainer extends Vue {
 
     private getVideo(): BaseVideo | null {
         return (this.$refs.video as BaseVideo | undefined) ?? null;
+    }
+
+    /**
+     * 映像コンポーネントの play イベント。再生状態を OS 側と画面スリープ抑止へ伝える
+     */
+    public onPlayerPlay(): void {
+        this.syncPlaybackState(true);
+    }
+
+    /**
+     * 再生状態 (再生中 / 停止) を Media Session と画面スリープ抑止へ反映する。ネイティブ・非対応では何もしない
+     * @param playing 再生中なら true
+     */
+    private syncPlaybackState(playing: boolean): void {
+        this.mediaSessionController?.setPlaying(playing);
+        this.wakeLockController?.setPlaying(playing);
+    }
+
+    /**
+     * Media Session・画面スリープ抑止・Document PiP を生成する。
+     * コントローラー自身がネイティブ・非対応のとき何もしない (isNative / 機能検出)
+     */
+    private setupMediaPlaybackIntegration(): void {
+        const isNative = isNativeApp();
+        this.mediaSessionController = markRaw(
+            new MediaSessionController({
+                kind: this.isLivePlayback() ? 'live' : 'recorded',
+                isNative,
+                mediaSession: getBrowserMediaSession(),
+                MediaMetadataConstructor: typeof MediaMetadata === 'undefined' ? null : MediaMetadata,
+                handlers: {
+                    play: (): void => {
+                        void this.getVideo()?.play();
+                    },
+                    pause: (): void => {
+                        this.getVideo()?.pause();
+                    },
+                    seekBy: (offsetSeconds: number): void => {
+                        const video = this.getVideo();
+                        if (video !== null) video.setCurrentTime(Math.max(0, video.getCurrentTime() + offsetSeconds));
+                    },
+                    seekTo: (seconds: number): void => {
+                        this.getVideo()?.setCurrentTime(seconds);
+                    },
+                },
+                // 動画全体の時間軸 (VirtualTimeline 側の値)。video.duration は使わない
+                getPosition: (): number => this.getVideo()?.getCurrentTime() ?? 0,
+                getDuration: (): number => this.getVideo()?.getDuration() ?? 0,
+            }),
+        );
+        this.wakeLockController = markRaw(new WakeLockController({ isNative, wakeLock: getBrowserWakeLock(), document }));
+        this.documentPipController = markRaw(
+            new DocumentPipController({
+                isNative,
+                api: getBrowserDocumentPictureInPicture(),
+                sourceDocument: document,
+                isBlocked: (): boolean => this.dataBroadcastingEnabled === true,
+                onClosed: (): void => {
+                    this.documentPipState.player = null;
+                },
+            }),
+        );
+        this.updateMediaSessionMetadata();
+    }
+
+    /** 再生種別がライブか (ライブは seek 系を Media Session に出さない) */
+    private isLivePlayback(): boolean {
+        return this.videoParam.type === 'LiveHLS' || this.videoParam.type === 'LiveMpegTs';
+    }
+
+    /** 番組名・局名を Media Session へ反映する */
+    private updateMediaSessionMetadata(): void {
+        this.mediaSessionController?.setMetadata({
+            title: this.programName === '' ? 'EPGStation' : this.programName,
+            artist: this.channelName,
+        });
+    }
+
+    @Watch('programName')
+    @Watch('channelName')
+    public onMediaSessionMetadataChanged(): void {
+        this.updateMediaSessionMetadata();
+    }
+
+    /**
+     * DPlayer の PiP ボタン (クリック・ホットキー) を捕捉する (キャプチャ段階)。
+     * 設定が有効で Document PiP を開けるときだけ横取りし、開けないときは DPlayer 標準の PiP に任せる。
+     * @param event クリックイベント
+     */
+    private onPlayerClickCapture(event: MouseEvent): void {
+        const target = event.target;
+        if (!(target instanceof Element) || target.closest('.dplayer-pip-icon') === null) return;
+        if (container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().isUseDocumentPictureInPicture !== true) return;
+        const pip = this.documentPipController;
+        if (pip === null) return;
+
+        // 開いている間のボタンは閉じる操作にする
+        if (pip.isOpen() === true) {
+            event.stopPropagation();
+            event.preventDefault();
+            pip.close();
+            return;
+        }
+        if (pip.canOpen() === false) return;
+
+        // DPlayer のボタン個別リスナーへ届かせない (届くと video の標準 PiP が走る)
+        event.stopPropagation();
+        event.preventDefault();
+        void this.openDocumentPip();
+    }
+
+    /**
+     * 現在のプレイヤーの映像・字幕・実況レイヤーを Document PiP 窓へ移す。開けなければ標準の Video PiP へ戻す
+     */
+    private async openDocumentPip(): Promise<void> {
+        const pip = this.documentPipController;
+        const dp = this.getPlaybackDPlayer();
+        if (pip === null) return;
+        if (dp === null) return;
+
+        const layers = [dp.container.querySelector<HTMLElement>('.dplayer-video-wrap'), dp.container.querySelector<HTMLElement>('.dplayer-danmaku')].filter(
+            (layer): layer is HTMLElement => layer !== null,
+        );
+        const opened = await pip.open({ layers, video: dp.video });
+        if (opened === true) {
+            this.documentPipState.player = dp;
+            return;
+        }
+        // 開けなかった場合は従来どおり映像要素の標準 PiP を使う
+        void dp.video.requestPictureInPicture().catch(() => undefined);
+    }
+
+    /**
+     * プレイヤーが作り直されたとき Document PiP を閉じる (古いプレイヤーの映像を PiP に残さないため)
+     */
+    private closeDocumentPipIfPlayerChanged(): void {
+        const pip = this.documentPipController;
+        if (pip === null || pip.isOpen() === false) return;
+        if (this.getPlaybackDPlayer() !== this.documentPipState.player) pip.close();
     }
 
     /**

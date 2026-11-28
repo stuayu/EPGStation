@@ -76,6 +76,7 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
             isEnableDataBroadcasting: false,
             isOpenWatchSidePanel: true,
             isWatchVideoCompact: false,
+            isUseDocumentPictureInPicture: false,
             watchSidePanelTab: 'program',
             pinnedChannelIds: [],
             isEnableSnsPanel: true,

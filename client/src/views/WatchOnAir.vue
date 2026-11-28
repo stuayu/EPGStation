@@ -11,6 +11,7 @@
         </template>
         <VideoContainer
             :programName="displayInfo === null ? '' : displayInfo.name"
+            :channelName="channelName"
             v-if="videoParam !== null && isVideoSuspended === false"
             v-bind:key="videoKey"
             ref="videoContainer"

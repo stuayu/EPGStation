@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- Media Session / 画面スリープ抑止 / Document PiP を Web 視聴画面へ追加 → 2026-11-28
 - 再生セッションとサーバ側診断を追加 → 2026-11-28
 - 視聴画面の NextUp シリーズタブを話数単位にし、次話を話数で判定する → 2026-11-28
 - DLNA sidecar との JSON Lines RPC クライアントと機器 capability を追加 → 2026-11-28
@@ -3370,3 +3371,29 @@ Web のライブ実況と録画過去ログの描画待ちを `client/src/util/C
 発生源の対応は次のとおり。エンコーダの枠不足は `STREAM_LIMIT_REACHED`、spawn 失敗 (pid なし) は `ENCODER_START_FAILED`、0 以外の終了・signal 終了は `ENCODER_EXIT` (終了コード・signal・伏せた stderr 末尾)。開始に失敗した配信は停止扱いにしないため `STREAM_STOPPED` を出さず、世代だけを閉じる。停止理由 (`client-close` / `keep-timeout` / `encoder-exit` / `upstream-end` / `manual`) は停止処理が始まった後に上書きしない。共有受信の枝が保持上限で切られたときは `NETWORK_BANDWIDTH_LOW` (likely)、ライブ TS 監視の issue / resolved は `SOURCE_*`、in-memory HLS の初回セグメント 15 秒未着は `HLS_SEGMENT_TIMEOUT`。
 
 認証有効時の匿名接続には所有者識別子がないため、既存の配信は維持する一方で診断の公開とセッション ID の指定再利用を許可しない。枠不足は録画配信では従来どおりエンコーダ生成の例外として返るため HTTP ステータスは変えていない (録画の枠不足が 500 になる既存の挙動は未変更)。利用者の実機での再生・障害通知は未検証。
+
+## Media Session / 画面スリープ抑止 / Document PiP を Web 視聴画面へ追加 (2026-11-28)
+
+**背景**: Web 視聴中に OS のメディア操作 (ロック画面・イヤホン・キーボードの再生キー) が効かず、画面が自動で消えて再生が止まりやすかった。PiP ボタンは映像要素だけを小窓にするため字幕・実況が出なかった。KonomiTV 仕様書 (`doc/next-gen/KONOMITV_SPEC.md` の E) の方針に沿い、ブラウザ標準 API だけで独自実装した (コードの転載はしていない)。
+
+**何をしたか**:
+- `navigator.mediaSession` に再生・一時停止・早送り・早戻し・シーク・次話 (呼び出し側が渡したときだけ) を登録し、番組名・局名を出す。ライブは seek 系を登録しない。録画の位置は VirtualTimeline の動画全体の長さで通知する (`video.duration` は使わない)。
+- 再生中だけ `navigator.wakeLock` (画面) を保持する。一時停止・終了・非表示で解放し、前面に戻ったとき再取得する。
+- `documentPictureInPicture` 対応ブラウザでは、DPlayer の PiP ボタンを端末設定「PiP で映像と字幕・実況を出す」が ON のときだけ横取りし、映像 (`.dplayer-video-wrap`) と弾幕 (`.dplayer-danmaku`) を専用窓へ移す。閉じると元の DOM 位置へ戻す。操作バーは元の窓に残る。
+- データ放送の表示中・非対応ブラウザ・ネイティブ実行では従来の Video PiP のまま。
+
+**実装場所**:
+- `client/src/util/media/MediaSessionController.ts`、`WakeLockController.ts`、`DocumentPipController.ts` (ブラウザ API は引数で注入する。import は持たない)
+- `client/src/components/video/VideoContainer.vue` (生成・破棄の呼び出し、映像コンポーネントの `play` イベントの受け取り、PiP ボタンのキャプチャ段階のクリック捕捉)
+- `client/src/views/WatchOnAir.vue` / `WatchRecorded.vue` / `WatchRecordedStreaming.vue` (番組名・局名を `VideoContainer` へ渡す)
+- 設定: `client/src/model/storage/setting/` (`isUseDocumentPictureInPicture`、既定 OFF)、`client/src/views/Settings.vue` (再生の項目)。端末のブラウザ能力に依存するため同期対象外
+- テスト: `test/ut/client-media-session.test.js` (25 件。登録・解除、ライブで seek を登録しない、ネイティブ・非対応で何もしない、wakeLock の取得・解放・前面復帰、PiP の移動・復元・ユーザーが閉じた場合)
+
+**注意点**:
+- ネイティブ実行 (`isNativeApp()`) では 3 つとも何もしない。Capacitor 側の BackgroundAudio / PiP が既にあり、Web 用の登録を二重にしないため。
+- Document PiP は元 DOM から映像を外すため、外している間は `BaseVideo` の DPlayer 機能 (字幕・実況の描画先) が画面外に出る可能性がある。プレイヤーが作り直された (`getDPlayer()` の参照が変わった) ときは PiP を閉じ、古いプレイヤーの映像を残さない。
+- 映像要素を移すとブラウザが一時停止することがあるため、移動前に再生中だったら移動後に `play()` を呼ぶ。
+- `nexttrack` のコールバックは `VideoContainer` では渡していない (次話の状態は親の視聴画面が持つため)。登録の仕組みだけ用意してある。
+- メディアセッションのアートワーク (サムネイル・局ロゴ) は未接続。局名は `channelName` prop で渡す。
+
+**未検証**: 実ブラウザでの動作 (Chrome の Document PiP 窓での描画・字幕と弾幕の位置、Media Session のロック画面表示と再生キー、wakeLock の実取得)。単体テストは API のモックでの確認のみ。

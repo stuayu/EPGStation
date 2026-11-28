@@ -610,6 +610,14 @@
                                     <v-switch v-model="storageModel.tmp.isEnableCmAutoSkip"></v-switch>
                                 </div>
                                 <div class="my-2 d-flex flex-row align-center">
+                                    <div style="flex: 1 1 auto; min-width: 0">
+                                        <v-list-item-title class="text-subtitle-1" style="white-space: normal">PiP で映像と字幕・実況を出す</v-list-item-title>
+                                        <v-list-item-subtitle style="white-space: normal">対応ブラウザでは PiP ボタンが専用の小窓を開きます。データ放送の表示中と非対応のブラウザは従来の PiP になります</v-list-item-subtitle>
+                                    </div>
+                                    <v-spacer></v-spacer>
+                                    <v-switch v-model="storageModel.tmp.isUseDocumentPictureInPicture"></v-switch>
+                                </div>
+                                <div class="my-2 d-flex flex-row align-center">
                                     <div>
                                         <v-list-item-title class="text-subtitle-1">ニコニコ実況コメントを表示する</v-list-item-title>
                                         <v-list-item-subtitle>ライブ視聴時に NX-Jikkyo のコメントを弾幕表示します</v-list-item-subtitle>

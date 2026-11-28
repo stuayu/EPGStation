@@ -11,6 +11,8 @@
         <VideoContainer
             v-if="videoParam !== null"
             v-bind:key="videoKey"
+            v-bind:programName="displayInfo === null ? '' : displayInfo.name"
+            v-bind:channelName="displayInfo === null ? '' : displayInfo.channelName"
             ref="videoContainer"
             v-bind:videoParam="videoParam"
             v-bind:dataBroadcastingAvailable="isFeatureEnabledDataBroadcasting"
