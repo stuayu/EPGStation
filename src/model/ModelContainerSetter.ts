@@ -220,6 +220,10 @@ import IBackendRouter from './backend/IBackendRouter';
 import MirakurunBackendProvider from './backend/MirakurunBackendProvider';
 import BackendRegistry from './backend/BackendRegistry';
 import BackendRouter from './backend/BackendRouter';
+import IBackendHealthMonitor from './backend/IBackendHealthMonitor';
+import BackendHealthMonitor from './backend/BackendHealthMonitor';
+import IBackendApiModel from './api/backend/IBackendApiModel';
+import BackendApiModel from './api/backend/BackendApiModel';
 import IIPCClient from './ipc/IIPCClient';
 import IIPCServer from './ipc/IIPCServer';
 import IPCClient from './ipc/IPCClient';
@@ -521,6 +525,8 @@ export const set = (container: Container): void => {
     container.bind<IMirakurunClientModel>('IMirakurunClientModel').to(MirakurunClientModel).inSingletonScope();
     container.bind<IBackendProvider>('IBackendProvider').to(MirakurunBackendProvider).inSingletonScope();
     container.bind<IBackendRegistry>('IBackendRegistry').to(BackendRegistry).inSingletonScope();
+    container.bind<IBackendHealthMonitor>('IBackendHealthMonitor').to(BackendHealthMonitor).inSingletonScope();
+    container.bind<IBackendApiModel>('IBackendApiModel').to(BackendApiModel).inSingletonScope();
     container.bind<IBackendRouter>('IBackendRouter').to(BackendRouter).inSingletonScope();
 
     container.bind<IEPGUpdateManageModel>('IEPGUpdateManageModel').to(EPGUpdateManageModel).inSingletonScope();
@@ -627,7 +633,11 @@ export const set = (container: Container): void => {
         .to(ExternalCommandManageModel)
         .inSingletonScope();
 
-    container.bind<IServiceServer>('IServiceServer').to(ServiceServer).inSingletonScope();
+    container.bind<IServiceServer>('IServiceServer').to(ServiceServer).inSingletonScope().onActivation((context, server) => {
+        // Service の設定オーバーレイ読込後、HTTP サーバの構築に合わせてライブ監視を開始する。
+        context.container.get<IBackendHealthMonitor>('IBackendHealthMonitor').ensureStarted();
+        return server;
+    });
 
     container.bind<IApiUtil>('IApiUtil').to(ApiUtil).inSingletonScope();
 

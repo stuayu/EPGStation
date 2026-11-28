@@ -1,31 +1,66 @@
-import { inject, injectable } from 'inversify';
+import { inject, injectable, optional } from 'inversify';
 import type * as apid from '../../../api';
+import IBackendHealthMonitor from './IBackendHealthMonitor';
 import IBackendProvider, { BackendPurpose, DEFAULT_BACKEND_ID } from './IBackendProvider';
-import IBackendRegistry from './IBackendRegistry';
+import IBackendRegistry, { BackendRegistryEntry } from './IBackendRegistry';
 import IBackendRouter from './IBackendRouter';
 
 /**
- * 取得要求の振り分け。段階 1 は振る舞いを変えないため、常に default を返す。
- * 段階 2 以降で channelId / purpose から候補を絞る (引数は今は使わない)。
+ * 取得要求の振り分け。
+ *
+ * - live: useForLive・channels・enabled・maxConcurrent と遮断器で絞り、priority 順に並べる。
+ *   単一の既定 Mirakurun だけの構成では、遮断器を適用せず従来どおり接続を試す。
+ * - record / data-broadcasting: 従来どおり既定の Mirakurun だけ
+ *
+ * 健全性の状態は IBackendHealthMonitor が持つ。監視を渡さない (テスト等) と絞り込みは行わない。
  */
 @injectable()
 export default class BackendRouter implements IBackendRouter {
     private registry: IBackendRegistry;
+    private healthMonitor: IBackendHealthMonitor | undefined;
 
-    constructor(@inject('IBackendRegistry') registry: IBackendRegistry) {
-        this.registry = registry;
+    public hasAdditionalBackends(): boolean {
+        return this.registry.getEntries().some(entry => entry.policy.isDefault === false);
     }
 
     /**
-     * ストリーム取得の候補を優先順に返す。段階 1 は常に default の 1 件
-     * @param _channelId: apid.ChannelId 段階 2 以降で使う
-     * @param _purpose: BackendPurpose 段階 2 以降で使う
+     * @param registry: IBackendRegistry
+     * @param healthMonitor: IBackendHealthMonitor 省略時は遮断器・上限を見ない
+     */
+    constructor(
+        @inject('IBackendRegistry') registry: IBackendRegistry,
+        @optional() @inject('IBackendHealthMonitor') healthMonitor?: IBackendHealthMonitor,
+    ) {
+        this.registry = registry;
+        this.healthMonitor = healthMonitor;
+    }
+
+    /**
+     * ストリーム取得の候補を優先順に返す
+     * @param channelId: apid.ChannelId
+     * @param purpose: BackendPurpose
      * @return IBackendProvider[]
      */
-    public selectForStream(_channelId: apid.ChannelId, _purpose: BackendPurpose): IBackendProvider[] {
-        const defaultProvider = this.registry.get(DEFAULT_BACKEND_ID);
+    public selectForStream(channelId: apid.ChannelId, purpose: BackendPurpose): IBackendProvider[] {
+        if (purpose !== 'live') {
+            const defaultProvider = this.registry.get(DEFAULT_BACKEND_ID);
 
-        return defaultProvider === undefined ? [] : [defaultProvider];
+            return defaultProvider === undefined ? [] : [defaultProvider];
+        }
+
+        const monitor = this.healthMonitor;
+        monitor?.ensureStarted();
+        const candidates = this.registry
+            .getEntries()
+            .filter(entry => this.isLiveEligible(entry, channelId))
+            .sort(compareByPriority)
+            .map(entry => entry.provider);
+        if (monitor === undefined) return candidates;
+
+        // 追加バックエンドの無い従来構成では、遮断によって既存の接続動作を変えない。
+        if (this.registry.getEntries().length === 1 && candidates[0]?.id === DEFAULT_BACKEND_ID) return candidates;
+
+        return candidates.filter(provider => monitor.canAttempt(provider.id));
     }
 
     /**
@@ -42,4 +77,74 @@ export default class BackendRouter implements IBackendRouter {
 
         return provider;
     }
+
+    /**
+     * ストリーム取得の試験開始を報告する
+     * @param backendId: string
+     */
+    public beginStreamAttempt(backendId: string): boolean {
+        if (this.registry.getEntries().length === 1 && backendId === DEFAULT_BACKEND_ID) return true;
+        return this.healthMonitor?.beginStreamAttempt(backendId) ?? true;
+    }
+
+    /**
+     * 初回データまで届いたことを報告する
+     * @param backendId: string
+     */
+    public reportStreamSuccess(backendId: string): void {
+        this.healthMonitor?.reportStreamSuccess(backendId);
+    }
+
+    /**
+     * 接続失敗・無データ・配信中の上流切断を報告する
+     * @param backendId: string
+     * @param message: string
+     */
+    public reportStreamFailure(backendId: string, message: string): void {
+        this.healthMonitor?.reportStreamFailure(backendId, message);
+    }
+
+    /**
+     * 上流を 1 本張ったことを報告する
+     * @param backendId: string
+     */
+    public retainUpstream(backendId: string): void {
+        this.healthMonitor?.retainUpstream(backendId);
+    }
+
+    /**
+     * 上流を 1 本閉じたことを報告する
+     * @param backendId: string
+     */
+    public releaseUpstream(backendId: string): void {
+        this.healthMonitor?.releaseUpstream(backendId);
+    }
+
+    /**
+     * ライブの候補として使ってよいか (遮断器以外の条件)
+     * @param entry: BackendRegistryEntry
+     * @param channelId: apid.ChannelId
+     * @return boolean
+     */
+    private isLiveEligible(entry: BackendRegistryEntry, channelId: apid.ChannelId): boolean {
+        const policy = entry.policy;
+        if (policy.enabled === false || policy.useForLive === false) return false;
+        if (policy.channels !== null && policy.channels.includes(channelId) === false) return false;
+        if (policy.maxConcurrent !== null) {
+            const active = this.healthMonitor?.getActiveUpstreams(policy.id) ?? 0;
+            if (active >= policy.maxConcurrent) return false;
+        }
+
+        return true;
+    }
+}
+
+/**
+ * priority の小さい順 (同順位は登録順)
+ * @param a: BackendRegistryEntry
+ * @param b: BackendRegistryEntry
+ * @return number
+ */
+function compareByPriority(a: BackendRegistryEntry, b: BackendRegistryEntry): number {
+    return a.policy.priority - b.policy.priority;
 }

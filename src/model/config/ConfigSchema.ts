@@ -234,6 +234,15 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         ],
     },
     {
+        key: 'backends',
+        label: '放送受信バックエンド (追加の Mirakurun / mirakc)',
+        hint: '既定の mirakurunPath とは別に、ライブ配信の候補となる受信元を URL ごとに登録する。省略時は mirakurunPath の 1 件だけ。録画は既定の Mirakurun だけを使う',
+        requiresRestart: false,
+        editable: 'ymlOnly',
+        reason: 'notYetWired',
+        fields: [{ path: 'backends.url', label: '接続先 URL', type: 'string', secret: true }],
+    },
+    {
         key: 'epgUpdateIntervalTime',
         label: 'EPG 更新間隔 (分)',
         requiresRestart: false,

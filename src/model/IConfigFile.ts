@@ -9,6 +9,31 @@ export interface HttpsConfig {
     socketioPort?: number;
 }
 
+/**
+ * config.backends の 1 件 (追加の放送受信バックエンド)。既定の Mirakurun (mirakurunPath) は含まない
+ */
+export interface BackendConfigItem {
+    // 英数字とハイフンのみ。'default' は既定の Mirakurun 用に予約
+    id: string;
+    name?: string;
+    kind: 'mirakurun' | 'mirakc';
+    // mirakurunPath と同じ形式 (http(s) / http+unix / named pipe)
+    url: string;
+    apiPath?: string;
+    // 小さいほど優先 (既定の Mirakurun は 0)。省略時 10
+    priority?: number;
+    // ライブ配信の候補にするか。省略時 true
+    useForLive?: boolean;
+    // 録画の切り替えは未実装。省略時 false
+    useForRecording?: boolean;
+    // 使う channelId (networkId * 100000 + serviceId) の許可リスト。省略時は全部
+    channels?: number[];
+    // このバックエンドへ同時に張る上流の上限。省略時は無制限
+    maxConcurrent?: number;
+    // 省略時 true
+    enabled?: boolean;
+}
+
 export interface RecordedDirInfo {
     name: string;
     path: string;
@@ -276,6 +301,8 @@ export default interface IConfigFile {
 
     mirakurunPath: string;
     mirakurunAPIPath?: string; // mirakurun の API エンドポイントのベースパス (省略時 /api)
+    // 追加の放送受信バックエンド (省略時は mirakurunPath の 1 件だけ)
+    backends?: BackendConfigItem[];
     // チューナーサーバーの種別 (省略時 'auto': getServerConfig() の成否で自動判定する)。
     // 互換実装の検証時など、自動判定を迂回して固定したい場合に指定する
     tunerServerType?: 'mirakurun' | 'mirakc' | 'auto';

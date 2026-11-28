@@ -263,6 +263,23 @@ mirakurunPath: 'http://localhost:40772'
 mirakurunPath: 'https://mirakurun.example.com'
 ```
 
+### backends
+
+ライブ配信用に追加する受信バックエンドの配列。省略時は空配列で、従来どおり `mirakurunPath` のみを使います。`mirakurunPath` は常に ID `default`、優先度 0 のバックエンドです。録画とデータ放送は既定のバックエンドを使います。
+
+各要素の `id` は一意な英数字・ハイフンで指定し、`default` は予約されています。`kind` は `mirakurun` または `mirakc`、`url` は `mirakurunPath` と同じ形式です。`name` は省略時 ID、`apiPath` は省略時 `/api` です。`priority` は整数で小さい値ほど優先され、省略時 10 です。`useForLive` は省略時 true、`useForRecording` は省略時 false ですが、録画先の切替はまだ行いません。`channels` は利用を許可する channelId の配列で、省略時は全チャンネルです。`maxConcurrent` は同時上流接続数の上限 (正の整数、省略時は無制限)、`enabled` は省略時 true です。
+
+```yaml
+backends:
+    - id: backup
+      name: 予備
+      kind: mirakc
+      url: 'http://localhost:40773'
+      priority: 10
+      useForLive: true
+      enabled: true
+```
+
 ### mirakurunAPIPath
 
 #### Mirakurun の API エンドポイントのベースパス

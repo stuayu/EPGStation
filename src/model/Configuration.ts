@@ -401,6 +401,7 @@ namespace Configuration {
             scheduler: 'planner',
         },
         mirakurunPath: 'http+unix://%2Fvar%2Frun%2Fmirakurun.sock/',
+        backends: [],
         apiServers: [],
         isAllowAllCORS: false,
         dbtype: 'sqlite',

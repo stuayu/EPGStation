@@ -9,6 +9,18 @@ info:
 servers: []
 
 paths:
+    /backends:
+        get:
+            summary: 受信バックエンドの登録と監視状態を取得
+            tags: [backends]
+            responses:
+                '200':
+                    description: バックエンド一覧 (管理者限定)
+                    content:
+                        application/json:
+                            schema:
+                                type: array
+                                items: { $ref: '#/components/schemas/BackendInfo' }
     /series/{seriesId}/episodes:
         get:
             summary: シリーズの話数別録画候補
@@ -371,6 +383,52 @@ paths:
 
 components:
     schemas:
+        BackendInfo:
+            type: object
+            required: [id, name, kind, isDefault, priority, enabled, useForLive, useForRecording, channels, maxConcurrent, displayUrl, runtime]
+            properties:
+                id: { type: string }
+                name: { type: string }
+                kind: { type: string, enum: [mirakurun, mirakc, edcb, http-ts, dlna-live] }
+                isDefault: { type: boolean }
+                priority: { type: number }
+                enabled: { type: boolean }
+                useForLive: { type: boolean }
+                useForRecording: { type: boolean }
+                channels: { type: array, nullable: true, items: { type: integer } }
+                maxConcurrent: { type: integer, nullable: true }
+                displayUrl: { type: string, description: 認証情報を伏せた接続先 }
+                runtime:
+                    type: object
+                    required: [backendId, health, breaker, lastStatus, lastStream, activeUpstreams, lastError]
+                    properties:
+                        backendId: { type: string }
+                        health: { type: string, enum: [healthy, degraded, down] }
+                        breaker:
+                            type: object
+                            required: [state, consecutiveFailures, openedAt]
+                            properties:
+                                state: { type: string, enum: [closed, open, half-open] }
+                                consecutiveFailures: { type: integer }
+                                openedAt: { type: number, nullable: true }
+                        lastStatus:
+                            type: object
+                            nullable: true
+                            required: [ok, checkedAt, error]
+                            properties:
+                                ok: { type: boolean }
+                                checkedAt: { type: number }
+                                error: { type: string, nullable: true }
+                        lastStream:
+                            type: object
+                            nullable: true
+                            required: [ok, at, error]
+                            properties:
+                                ok: { type: boolean }
+                                at: { type: number }
+                                error: { type: string, nullable: true }
+                        activeUpstreams: { type: integer }
+                        lastError: { type: string, nullable: true }
         SeriesEpisodesResult:
             type: object
             required: [total, offset, limit, episodes]

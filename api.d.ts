@@ -3332,3 +3332,27 @@ export interface SeriesEpisodeRecording {
     source: 'local';
     reasons: string[];
 }
+
+/** 受信バックエンドの登録内容と Service のライブ用監視状態 */
+export interface BackendInfo {
+    id: string;
+    name: string;
+    kind: 'mirakurun' | 'mirakc' | 'edcb' | 'http-ts' | 'dlna-live';
+    isDefault: boolean;
+    priority: number;
+    enabled: boolean;
+    useForLive: boolean;
+    useForRecording: boolean;
+    channels: number[] | null;
+    maxConcurrent: number | null;
+    displayUrl: string;
+    runtime: {
+        backendId: string;
+        health: 'healthy' | 'degraded' | 'down';
+        breaker: { state: 'closed' | 'open' | 'half-open'; consecutiveFailures: number; openedAt: number | null };
+        lastStatus: { ok: boolean; checkedAt: number; error: string | null } | null;
+        lastStream: { ok: boolean; at: number; error: string | null } | null;
+        activeUpstreams: number;
+        lastError: string | null;
+    };
+}

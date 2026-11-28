@@ -102,6 +102,7 @@ const ADMIN_API_PREFIXES: readonly string[] = [
     // 放送回コメントの修復 (シリーズ全体の書き換えとロールバック)
     '/series/comment-repair',
     '/power/cancel',
+    '/backends',
 ];
 
 /**

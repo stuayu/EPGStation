@@ -12,6 +12,19 @@ port: 8888
 # Linux/macOS: Unix socket。HTTP の場合は mirakurunPath: 'http://localhost:40772' のように書く。
 # Windows では named pipe または HTTP を指定する。別 PC なら、その PC のアドレスへ変更する。
 mirakurunPath: http+unix://%2Fvar%2Frun%2Fmirakurun.sock/
+# 追加バックエンド (省略時は mirakurunPath のみ)。ライブの切替先として使う。
+# backends:
+#   - id: backup
+#     name: 予備
+#     kind: mirakc
+#     url: 'http://localhost:40773'
+#     apiPath: /api
+#     priority: 10
+#     useForLive: true
+#     useForRecording: false
+#     channels: [3273601024]
+#     maxConcurrent: 1
+#     enabled: true
 # mirakurun の API エンドポイントのベースパス (省略時 /api)
 # mirakurunAPIPath: /api
 # チューナーサーバーの種別 (省略時 auto: getServerConfig() の成否で自動判定する)
