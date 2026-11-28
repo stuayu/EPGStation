@@ -16,7 +16,6 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 ### 索引
 
 - 視聴画面の NextUp シリーズタブを話数単位にし、次話を話数で判定する → 2026-11-28
-- 選別器の入力は API の応答から組み直す。API は `dropLog` を返さないため、表示用の `qualityLevel` から逆算している (`verified-normal` → 無事故、`drop-detected` → drop あり、`scramble-detected` → エラーあり)。`incomplete` と `unknown` は `dropLog: null` に写るため、実際より並びの順位が低く見えることがある。サーバ側の評価 (`evaluateQuality`) は `incomplete` を返さないので、現状の既定経路では起きない。
 - DLNA sidecar との JSON Lines RPC クライアントと機器 capability を追加 → 2026-11-28
 - シリーズ詳細を話数・放送回・録画候補で表示 → 2026-11-28
 - Web 実況コメントの描画を有界スケジューラに集約 → 2026-11-28
