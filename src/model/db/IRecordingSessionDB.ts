@@ -19,6 +19,7 @@ export default interface IRecordingSessionDB {
     updateAttempt(id: number, values: Partial<RecordingAttempt>): Promise<void>;
     findByState(state: RecordingSessionState): Promise<RecordingSession[]>;
     findByRecordedId(recordedId: number): Promise<RecordingSession[]>;
+    findByRecordedIds(recordedIds: number[]): Promise<RecordingSession[]>;
     findRecordingResults(query: RecordingResultQuery): Promise<{ items: RecordingSession[]; total: number }>;
     findById(id: number): Promise<RecordingSession | null>;
     findAttemptsBySessionId(sessionId: number): Promise<RecordingAttempt[]>;

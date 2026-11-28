@@ -632,9 +632,17 @@ export interface RecordedItem {
     recordingStatus?: 'completed' | 'partial' | 'failed' | 'canceled';
     endReason?: string;
     transportGaps?: RecordingTransportGap[];
+    // 録画セッションの結果 (status と欠落秒数)。セッションが無い録画・結果が確定していない録画では入らない
+    recordingResult?: RecordedRecordingResult;
     // シリーズに紐づいている場合の作品・話数情報 (一覧のタイトル表示に使う)。
     // featureFlags.seriesLibrary が無効な場合と、シリーズ未確定の録画では入らない
     series?: RecordedSeriesInfo;
+}
+
+/** 一覧・詳細で返す録画結果。gapSec は受信断の合計秒数 (区間の終わりが不明なら null) */
+export interface RecordedRecordingResult {
+    status: 'completed' | 'partial' | 'failed' | 'canceled';
+    gapSec: number | null;
 }
 
 export interface RecordingTransportGap {

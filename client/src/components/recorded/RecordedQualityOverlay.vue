@@ -20,16 +20,23 @@ class RecordedQualityOverlay extends Vue {
 
     public isOpen: boolean = false;
 
+    /**
+     * 欠落秒数。サーバが録画セッションから求めた recordingResult を優先し、
+     * 無い録画 (詳細の受信断区間だけがある場合など) は transportGaps から求める
+     */
     get gapSec(): number | null {
+        const result = this.recordedItem.recordingResult;
+        if (result !== undefined) return result.gapSec;
         const gaps = this.recordedItem.transportGaps;
         if (gaps === undefined || gaps.some(gap => gap.endAt === undefined)) return null;
         return gaps.reduce((total, gap) => total + Math.max(0, (gap.endAt! - gap.startAt) / 1000), 0);
     }
 
     get quality(): ReturnType<typeof evaluateRecordedQuality> {
+        const status = this.recordedItem.recordingResult?.status ?? this.recordedItem.recordingStatus ?? null;
         return evaluateRecordedQuality({
             dropLog: this.recordedItem.dropLogFile ?? null,
-            recordingResult: { status: this.recordedItem.recordingStatus ?? null, gapSec: this.gapSec },
+            recordingResult: { status, gapSec: this.gapSec },
             source: null,
         });
     }

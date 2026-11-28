@@ -8,6 +8,7 @@ import IVideoFileDB from '../../db/IVideoFileDB';
 import IWatchHistoryDB from '../../db/IWatchHistoryDB';
 import ISeriesDB from '../../db/ISeriesDB';
 import IVideoFileTsInfoDB from '../../db/IVideoFileTsInfoDB';
+import IRecordingSessionDB from '../../db/IRecordingSessionDB';
 import { isFeatureEnabled } from '../../FeatureFlags';
 import IConfiguration from '../../IConfiguration';
 import IIPCClient from '../../ipc/IIPCClient';
@@ -29,6 +30,7 @@ import {
 } from '../../../util/ImportDuplicateMatcher';
 import { isImportTsFile } from '../../../util/ImportTsFileExtension';
 import IRecordedApiModel, { NextUpOption, NextUpResult } from './IRecordedApiModel';
+import { buildRecordedRecordingResultIndex } from './RecordingResultIndex';
 
 @injectable()
 export default class RecordedApiModel implements IRecordedApiModel {
@@ -44,6 +46,7 @@ export default class RecordedApiModel implements IRecordedApiModel {
     private videoFileTsInfoDB?: IVideoFileTsInfoDB;
     private videoFileDB?: IVideoFileDB;
     private videoUtil?: IVideoUtil;
+    private recordingSessionDB?: IRecordingSessionDB;
 
     constructor(
         @inject('IIPCClient') ipc: IIPCClient,
@@ -58,6 +61,7 @@ export default class RecordedApiModel implements IRecordedApiModel {
         @inject('IVideoFileTsInfoDB') videoFileTsInfoDB?: IVideoFileTsInfoDB,
         @inject('IVideoFileDB') videoFileDB?: IVideoFileDB,
         @inject('IVideoUtil') videoUtil?: IVideoUtil,
+        @inject('IRecordingSessionDB') recordingSessionDB?: IRecordingSessionDB,
     ) {
         this.recordedDB = recordedDB;
         this.ipc = ipc;
@@ -71,6 +75,7 @@ export default class RecordedApiModel implements IRecordedApiModel {
         this.videoFileTsInfoDB = videoFileTsInfoDB;
         this.videoFileDB = videoFileDB;
         this.videoUtil = videoUtil;
+        this.recordingSessionDB = recordingSessionDB;
     }
 
     /**
@@ -189,7 +194,34 @@ export default class RecordedApiModel implements IRecordedApiModel {
         await this.attachWatchHistories(items);
         await this.attachSeriesInfo(items);
         await this.attachTsChannelNames(items);
+        await this.attachRecordingResults(items);
         return items;
+    }
+
+    /**
+     * 録画一覧・詳細へ録画セッションの結果 (status と欠落秒数) をまとめて付与する。
+     * セッションと attempt をそれぞれ 1 クエリで引くので件数が増えても N+1 にならない。
+     * セッションが無い録画には付与しない
+     * @param items: apid.RecordedItem[]
+     */
+    private async attachRecordingResults(items: apid.RecordedItem[]): Promise<void> {
+        if (items.length === 0 || typeof this.recordingSessionDB === 'undefined') return;
+        try {
+            const recordedIds = items.map(item => item.id);
+            const sessions = await this.recordingSessionDB.findByRecordedIds(recordedIds);
+            if (sessions.length === 0) return;
+            const attempts = await this.recordingSessionDB.findAttemptsBySessionIds(
+                sessions.map(session => session.id),
+            );
+            const index = buildRecordedRecordingResultIndex(sessions, attempts);
+            for (const item of items) {
+                const result = index.get(item.id);
+                if (typeof result !== 'undefined') item.recordingResult = result;
+            }
+        } catch (err) {
+            // 録画結果が引けなくても録画一覧そのものは返せるため、付与を諦めるだけにする
+            console.error(err);
+        }
     }
 
     /**

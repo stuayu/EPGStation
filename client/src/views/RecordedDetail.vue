@@ -27,6 +27,7 @@
                                         v-on:error="onThumbnailError"
                                         :eager="true"
                                     ></v-img>
+                                    <RecordedQualityOverlay class="quality-overlay" :recordedItem="recorded.recordedItem"></RecordedQualityOverlay>
                                 </div>
                                 <div class="content-description">
                                     <div class="title font-weight-bold">
@@ -179,6 +180,7 @@ import RecordedDetailSeries from '@/components/recorded/detail/RecordedDetailSer
 import RecordedDetailStopEncodeButton from '@/components/recorded/detail/RecordedDetailStopEncodeButton.vue';
 import OfflineVideoDownloadDialog from '@/components/recorded/detail/OfflineVideoDownloadDialog.vue';
 import OfflineDownloadBadge from '@/components/recorded/OfflineDownloadBadge.vue';
+import RecordedQualityOverlay from '@/components/recorded/RecordedQualityOverlay.vue';
 import type { OfflineVideoRecord } from '@/services/OfflineVideoStorage';
 import { getOfflineVideoKey } from '../../../src/util/OfflineUxUtil';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
@@ -209,6 +211,7 @@ import IRecordedDetailState from '../model/state/recorded/detail/IRecordedDetail
         DropLogDialog,
         OfflineVideoDownloadDialog,
         OfflineDownloadBadge,
+        RecordedQualityOverlay,
     },
 })
 class RecordedDetail extends Vue {
@@ -426,11 +429,18 @@ $sidebar-width: 320px
     min-width: 0
 
 .thumbnail
+    position: relative
     margin-top: auto
     margin-bottom: auto
     min-width: 100px
     max-height: 240px
     overflow: hidden
+
+    .quality-overlay
+        position: absolute
+        top: 0
+        right: 0
+        z-index: 1
 
 
 .content-description

@@ -2207,6 +2207,21 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/RecordingTransportGap'
+                recordingResult:
+                    $ref: '#/components/schemas/RecordedRecordingResult'
+
+        RecordedRecordingResult:
+            type: object
+            required: [status, gapSec]
+            properties:
+                status:
+                    description: 録画結果
+                    type: string
+                    enum: [completed, partial, failed, canceled]
+                gapSec:
+                    description: 受信断の合計秒数。区間の終わりが確定しない場合は null
+                    type: integer
+                    nullable: true
 
         RecordingTransportGap:
             type: object
