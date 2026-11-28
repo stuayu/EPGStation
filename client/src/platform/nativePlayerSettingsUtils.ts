@@ -47,13 +47,12 @@ export function saveNativePlayerSettings(settings: NativePlayerSettings): void {
 }
 
 /**
- * ネイティブプレイヤーを使うかを決める。ネイティブアプリで、設定が有効で、ライブのときだけ true。
- * 録画・オフライン保存は対象外 (録画の再生は既存の経路を変えない)。
+ * ネイティブアプリで設定が有効ならライブ・録画のネイティブ再生を試みる。
  * @param input.isNativeApp: boolean ネイティブアプリの中か
  * @param input.enabled: boolean 端末設定が有効か
  * @param input.isLive: boolean ライブ視聴か
  * @return boolean ネイティブプレイヤーを使うなら true
  */
 export function shouldUseNativePlayer(input: { isNativeApp: boolean; enabled: boolean; isLive: boolean }): boolean {
-    return input.isNativeApp === true && input.enabled === true && input.isLive === true;
+    return input.isNativeApp === true && input.enabled === true;
 }

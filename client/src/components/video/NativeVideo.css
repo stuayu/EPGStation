@@ -62,3 +62,35 @@ html.native-video-active *:has(.native-video-placeholder) {
     overflow-wrap: anywhere;
     opacity: 0.85;
 }
+
+.native-video-timeline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 100%;
+}
+
+.native-video-range {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.native-video-range input {
+    display: block;
+    width: 100%;
+}
+
+.native-video-chapter {
+    position: absolute;
+    top: 50%;
+    width: 2px;
+    height: 8px;
+    background: white;
+    pointer-events: none;
+    transform: translateY(-50%);
+}
+
+.native-video-timeline span {
+    white-space: nowrap;
+}

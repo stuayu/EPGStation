@@ -147,6 +147,11 @@ export function pauseNativePlayer(): Promise<void> {
     return EpgsNativePlayer.pause();
 }
 
+/** 再生位置を秒単位で変更する。 */
+export function seekNativePlayer(positionSec: number): Promise<void> {
+    return EpgsNativePlayer.seek({ positionSec });
+}
+
 /**
  * 再生時計を取得する
  * @return Promise<NativePlayerClock> 再生時計

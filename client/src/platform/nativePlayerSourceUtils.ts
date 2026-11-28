@@ -7,15 +7,28 @@ export type NativeSourceDecision =
     | { kind: 'hls'; channelId: number; mode: number }
     /** Android: TS を直接読む。original は MPEG-2 HW 端末、m2tsll はそれ以外 */
     | { kind: 'ts'; container: 'original' | 'm2tsll'; path: string }
+    | { kind: 'recorded-file'; path: string }
+    | { kind: 'recorded-hls'; videoFileId: number; mode: number }
     /** 再生方式を決められない (Web、不正な channelId / mode) */
     | { kind: 'unsupported'; reason: string };
 
 export interface NativeSourceInput {
+    kind?: 'live';
     os: NativeOs;
     hasMpeg2Hw: boolean;
     channelId: number;
     mode: number;
     /** original で NO_DECODER を受けた後か。true なら m2tsll へ切り替える */
+    noDecoderSeen: boolean;
+}
+
+export interface RecordedNativeSourceInput {
+    kind: 'recorded';
+    os: NativeOs;
+    videoFileId: number;
+    mode: number;
+    videoCodec: string | null;
+    decoders: readonly VideoDecoderInfo[] | null;
     noDecoderSeen: boolean;
 }
 
@@ -26,7 +39,18 @@ export interface NativeSourceInput {
  * @param input: NativeSourceInput 端末能力と配信対象
  * @return NativeSourceDecision 再生方式
  */
-export function decideNativeSource(input: NativeSourceInput): NativeSourceDecision {
+export function decideNativeSource(input: NativeSourceInput | RecordedNativeSourceInput): NativeSourceDecision {
+    if (input.kind === 'recorded') {
+        if (!Number.isInteger(input.videoFileId) || input.videoFileId <= 0 || !Number.isInteger(input.mode) || input.mode < 0) {
+            return { kind: 'unsupported', reason: 'videoFileId または mode が不正です' };
+        }
+        if (input.os === 'ios') return { kind: 'recorded-hls', videoFileId: input.videoFileId, mode: input.mode };
+        if (input.os === 'android' && !input.noDecoderSeen && hasRecordedHardwareDecoder(input.videoCodec, input.decoders)) {
+            return { kind: 'recorded-file', path: `/api/videos/${input.videoFileId}` };
+        }
+
+        return { kind: 'unsupported', reason: '録画を再生できるハードウェアデコーダがありません' };
+    }
     if (Number.isInteger(input.channelId) === false || input.channelId <= 0) {
         return { kind: 'unsupported', reason: 'channelId が不正です' };
     }
@@ -45,6 +69,15 @@ export function decideNativeSource(input: NativeSourceInput): NativeSourceDecisi
     }
 
     return { kind: 'unsupported', reason: 'ネイティブプレイヤーは Android / iOS のアプリでだけ使えます' };
+}
+
+/** 録画の映像コーデックに一致する HW デコーダが明示されているか判定する。 */
+export function hasRecordedHardwareDecoder(codec: string | null, decoders: readonly VideoDecoderInfo[] | null): boolean {
+    if (codec === null || decoders === null) return false;
+    const normalized = codec.trim().toLowerCase();
+    const mimes = normalized === 'mpeg2video' ? ['video/mpeg2', 'video/mpeg'] : normalized === 'h264' ? ['video/avc'] : normalized === 'hevc' ? ['video/hevc'] : [];
+
+    return decoders.some(decoder => decoder.hardwareAccelerated === true && mimes.includes(decoder.mime.trim().toLowerCase()));
 }
 
 /**

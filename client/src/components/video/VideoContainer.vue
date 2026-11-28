@@ -106,10 +106,22 @@
                     v-on:screenshotRequest="onScreenshotRequest"
                 ></OfflineHevcVideo>
                 <NativeVideo
-                    v-if="nativeLiveSource !== null"
+                    v-if="nativeLiveSource !== null || (nativeRecordedSource !== null && nativeResumeLoaded)"
                     ref="nativeVideo"
-                    v-bind:channelId="nativeLiveSource.channelId"
-                    v-bind:mode="nativeLiveSource.mode"
+                    v-bind:channelId="nativeLiveSource?.channelId ?? 0"
+                    v-bind:mode="nativeLiveSource?.mode ?? nativeRecordedSource?.mode ?? 0"
+                    v-bind:isLive="nativeRecordedSource === null"
+                    v-bind:videoFileId="nativeRecordedSource?.videoFileId ?? 0"
+                    v-bind:initialPosition="nativeInitialPosition"
+                    v-bind:durationSeconds="nativeRecordedDuration"
+                    v-bind:hlsMode="nativeRecordedHlsMode"
+                    v-bind:jikkyoStartAt="videoParam.jikkyoStartAt"
+                    v-bind:jikkyoEndAt="videoParam.jikkyoEndAt"
+                    v-on:playbackPosition="onNativePlaybackPosition"
+                    v-on:playbackTransition="onPlaybackTransition"
+                    v-on:nativeFallback="onNativeFallback"
+                    v-on:pause="onPause"
+                    v-on:ended="onEnded"
                     v-bind:programName="programName"
                     v-bind:jikkyoChannelId="videoParam.jikkyoChannelId"
                     v-on:jikkyoComment="onJikkyoComment"
@@ -136,7 +148,7 @@
                     v-on:screenshotRequest="onScreenshotRequest"
                 ></LiveHLSVideo>
                 <RecordedStreamingVideo
-                    v-if="videoParam.type == 'RecordedStreaming'"
+                    v-if="videoParam.type == 'RecordedStreaming' && nativeRecordedSource === null"
                     ref="video"
                     v-bind:programName="programName"
                     v-bind:recordedId="videoParam.recordedId"
@@ -165,7 +177,7 @@
                     v-on:screenshotRequest="onScreenshotRequest"
                 ></RecordedStreamingVideo>
                 <RecordedHLSStreamingVideo
-                    v-if="videoParam.type == 'RecordedHLS'"
+                    v-if="videoParam.type == 'RecordedHLS' && nativeRecordedSource === null"
                     ref="video"
                     v-bind:programName="programName"
                     v-bind:recordedId="videoParam.recordedId"
@@ -318,6 +330,56 @@ class VideoContainer extends Vue {
 
         return useNative ? { channelId: param.channelId, mode: param.mode } : null;
     }
+    public nativeFallback = false;
+    public nativeResumeLoaded = false;
+    public nativeInitialPosition = 0;
+    public nativeRecordedDuration = 0;
+    private nativePosition: { position: number; duration: number } | null = null;
+
+    public get nativeRecordedSource(): { videoFileId: number; mode: number } | null {
+        const param = this.videoParam;
+        if (this.nativeFallback || (param.type !== 'RecordedStreaming' && param.type !== 'RecordedHLS')) return null;
+        return shouldUseNativePlayer({ isNativeApp: isNativeApp(), enabled: readNativePlayerSettings().enabled, isLive: false })
+            ? { videoFileId: param.videoFileId, mode: param.mode }
+            : null;
+    }
+
+    public get nativeRecordedHlsMode(): number | null {
+        const selected = this.playbackProfiles.find(profile => profile.id === this.selectedPlaybackId);
+        return selected?.modes.hls ?? this.playbackProfiles.find(profile => typeof profile.modes.hls === 'number')?.modes.hls ?? null;
+    }
+
+    private async prepareNativeResume(): Promise<void> {
+        const source = this.nativeRecordedSource;
+        if (source === null) return;
+        const [history, duration] = await Promise.all([
+            this.videoApi.getPlaybackPosition(source.videoFileId).catch(() => null),
+            this.videoApi.getDuration(source.videoFileId).catch(() => 0),
+        ]);
+        this.nativeRecordedDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+        const requested = 'playPosition' in this.videoParam ? this.videoParam.playPosition : undefined;
+        this.nativeInitialPosition = typeof requested === 'number' && requested > 0 ? requested : history !== null && history.status !== 'watched' ? history.position : 0;
+        this.resumeReady = true;
+        this.nativeResumeLoaded = true;
+    }
+
+    public onNativePlaybackPosition(value: { position: number; duration: number }): void {
+        if (!Number.isFinite(value.position) || !Number.isFinite(value.duration) || value.duration <= 0) return;
+        this.nativePosition = value;
+        this.$emit('playbackPosition', value);
+        this.$emit('remainingTime', Math.max(0, value.duration - value.position));
+        if (Date.now() - this.lastSavedAt >= 10000) void this.savePlaybackPosition();
+    }
+
+    public onNativeFallback(): void {
+        this.nativeFallback = true;
+        this.nativeInitialPosition = this.nativePosition?.position ?? this.nativeInitialPosition;
+        this.nativePosition = null;
+        this.resumeReady = false;
+        this.resumeApplied = false;
+        void this.loadPlaybackOptions();
+    }
+
     private shortcutHelpListener(): void {
         this.isShortcutHelpOpen = true;
     }
@@ -382,7 +444,7 @@ class VideoContainer extends Vue {
         // 動画を切り替えると親が videoParam を差し替えてからこのコンポーネントを破棄するため、
         // 破棄時の再生位置保存で参照すると「古い再生位置を新しいビデオファイルの履歴に書く」ことになる
         this.playingVideoFileId = 'videoFileId' in this.videoParam && typeof this.videoParam.videoFileId === 'number' ? this.videoParam.videoFileId : null;
-        void this.loadPlaybackOptions();
+        void this.loadPlaybackOptions().then(() => this.prepareNativeResume());
 
         document.addEventListener('webkitfullscreenchange', this.fullScreenListener, false);
         document.addEventListener('mozfullscreenchange', this.fullScreenListener, false);
@@ -418,6 +480,7 @@ class VideoContainer extends Vue {
             this.resetPlaybackStallDetection(VideoContainer.PLAYBACK_STALL_STARTUP_GRACE_MS);
             this.startPlaybackStallMonitor();
             await this.$nextTick();
+            if (this.nativeRecordedSource !== null) return;
             const selectedProfile = this.playbackProfiles.find(profile => profile.id === this.selectedPlaybackId);
             const currentContainer = this.getPlaybackContainer();
             if (selectedProfile?.delivery === 'mpeg2toh264' && currentContainer !== 'original') {
@@ -936,11 +999,10 @@ class VideoContainer extends Vue {
         if (this.resumeReady === false) return;
         const id = this.getVideoFileId();
         const video = this.getVideo();
-        if (video === null) return;
         if (id === null) return;
-        const duration = video.getDuration();
+        const duration = this.nativePosition?.duration ?? video?.getDuration() ?? 0;
         if (Number.isFinite(duration) === false || duration <= 0) return;
-        const position = VideoContainer.normalizePosition(video.getCurrentTime(), duration);
+        const position = VideoContainer.normalizePosition(this.nativePosition?.position ?? video?.getCurrentTime() ?? 0, duration);
         this.lastSavedAt = Date.now();
         await this.videoApi.savePlaybackPosition(id, { position: position, duration }).catch(console.error);
     }
@@ -948,11 +1010,11 @@ class VideoContainer extends Vue {
     private savePlaybackPositionWithBeacon(): void {
         const id = this.getVideoFileId();
         const video = this.getVideo();
-        if (id === null || video === null) return;
-        const duration = video.getDuration();
+        if (id === null || (video === null && this.resumeReady === false)) return;
+        const duration = this.nativePosition?.duration ?? video?.getDuration() ?? 0;
         if (Number.isFinite(duration) === false || duration <= 0) return;
         this.videoApi.savePlaybackPositionWithBeacon(id, {
-            position: VideoContainer.normalizePosition(video.getCurrentTime(), duration),
+            position: VideoContainer.normalizePosition(this.nativePosition?.position ?? video?.getCurrentTime() ?? 0, duration),
             duration: duration,
         });
     }
@@ -967,6 +1029,11 @@ class VideoContainer extends Vue {
             return;
         }
         const id = this.getVideoFileId();
+        if (this.nativeFallback && this.nativeInitialPosition > 0) {
+            video.setCurrentTime(this.nativeInitialPosition);
+            this.resumeReady = true;
+            return;
+        }
         if (id === null) {
             const position = 'playPosition' in this.videoParam ? this.videoParam.playPosition : undefined;
             if (typeof position === 'number' && position > 0) video.setCurrentTime(position);

@@ -18,6 +18,26 @@ const { decideNativeSource, hasMpeg2HardwareDecoder, countHlsSegments, formatNat
 
 const base = { os: 'android', hasMpeg2Hw: false, channelId: 12, mode: 0, noDecoderSeen: false };
 
+test('録画は Android で対象コーデックの HW デコーダがある場合だけ元ファイルを使う', () => {
+    const recorded = { kind: 'recorded', os: 'android', videoFileId: 42, mode: 0, noDecoderSeen: false };
+    for (const [codec, mime] of [['mpeg2video', 'video/mpeg2'], ['h264', 'video/avc'], ['hevc', 'video/hevc']]) {
+        const decoder = { mime, hardwareAccelerated: true };
+        assert.deepEqual(decideNativeSource({ ...recorded, videoCodec: codec, decoders: [decoder] }), { kind: 'recorded-file', path: '/api/videos/42' });
+        assert.equal(decideNativeSource({ ...recorded, videoCodec: codec, decoders: [{ ...decoder, hardwareAccelerated: false }] }).kind, 'unsupported');
+        assert.equal(decideNativeSource({ ...recorded, videoCodec: codec, decoders: [decoder], noDecoderSeen: true }).kind, 'unsupported');
+    }
+    assert.equal(decideNativeSource({ ...recorded, videoCodec: null, decoders: null }).kind, 'unsupported');
+    assert.equal(decideNativeSource({ ...recorded, videoCodec: 'vp9', decoders: [{ mime: 'video/x-vnd.on2.vp9', hardwareAccelerated: true }] }).kind, 'unsupported');
+    assert.equal(decideNativeSource({ ...recorded, videoFileId: 0, videoCodec: 'h264', decoders: [] }).kind, 'unsupported');
+});
+
+test('録画は iOS ではコーデックに関係なく HLS を使う', () => {
+    const input = { kind: 'recorded', os: 'ios', videoFileId: 42, mode: 3, videoCodec: null, decoders: null, noDecoderSeen: false };
+    assert.deepEqual(decideNativeSource(input), { kind: 'recorded-hls', videoFileId: 42, mode: 3 });
+    assert.equal(decideNativeSource({ ...input, mode: -1 }).kind, 'unsupported');
+    assert.equal(decideNativeSource({ ...input, os: 'web' }).kind, 'unsupported');
+});
+
 test('iOS は HLS 固定 (MPEG-2 の有無に関係なく)', () => {
     assert.deepEqual(decideNativeSource({ ...base, os: 'ios' }), { kind: 'hls', channelId: 12, mode: 0 });
     assert.deepEqual(decideNativeSource({ ...base, os: 'ios', hasMpeg2Hw: true, mode: 3 }), { kind: 'hls', channelId: 12, mode: 3 });

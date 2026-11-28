@@ -3,6 +3,15 @@
         <div ref="placeholder" class="native-video-placeholder"></div>
         <canvas ref="danmakuCanvas" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"></canvas>
         <div class="native-video-bar">
+            <div v-if="!isLive" class="native-video-timeline">
+                <div class="native-video-range">
+                    <input type="range" aria-label="再生位置" min="0" :max="totalDuration || 1" :value="displayPosition" :disabled="!ready || totalDuration <= 0" @change="onSeekInput" />
+                    <span v-for="chapter in chapters" :key="chapter.id" class="native-video-chapter" :style="{ left: `${chapter.startAt / totalDuration * 100}%` }" :title="chapter.title || 'チャプター'"></span>
+                </div>
+                <span>{{ formatTime(displayPosition) }} / {{ formatTime(totalDuration) }}</span>
+            </div>
+            <v-btn v-if="!isLive" icon="mdi-rewind-10" aria-label="10秒戻る" variant="text" color="white" size="small" :disabled="!ready" @click="seekBy(-10)"></v-btn>
+            <v-btn v-if="!isLive" icon="mdi-fast-forward-10" aria-label="10秒進む" variant="text" color="white" size="small" :disabled="!ready" @click="seekBy(10)"></v-btn>
             <v-btn :icon="isPlaying === true ? 'mdi-pause' : 'mdi-play'" variant="text" color="white" size="small" :disabled="ready === false || ended === true" @click="togglePlay"></v-btn>
             <v-btn icon="mdi-camera" aria-label="キャプチャ" variant="text" color="white" size="small" :disabled="capturing" @click="captureFrame"></v-btn>
             <div class="native-video-status">{{ statusText }}</div>
@@ -14,8 +23,12 @@
 
 <script lang="ts">
 import './NativeVideo.css';
+import type { VideoChapter } from '../../../../api';
 import container from '@/model/ModelContainer';
 import IStreamApiModel from '@/model/api/streams/IStreamApiModel';
+import IVideoApiModel from '@/model/api/video/IVideoApiModel';
+import JikkyoKakologClient from '@/util/JikkyoKakologClient';
+import { resolveRecordedJikkyoPlaybackTime } from '../../../../src/util/RecordedJikkyoSync';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { BackgroundAudio } from '@/platform/BackgroundAudio';
@@ -41,6 +54,7 @@ import {
     pauseNativePlayer,
     playNativePlayer,
     releaseNativePlayer,
+    seekNativePlayer,
     setNativeRect,
 } from '@/platform/NativePlayer';
 import {
@@ -63,11 +77,32 @@ type NativeContainer = 'hls' | 'original' | 'm2tsll';
  */
 @Component({})
 class NativeVideo extends Vue {
-    @Prop({ required: true })
+    @Prop({ default: 0 })
     public channelId!: number;
+
+    @Prop({ default: true })
+    public isLive!: boolean;
+
+    @Prop({ default: 0 })
+    public videoFileId!: number;
+
+    @Prop({ default: 0 })
+    public initialPosition!: number;
+
+    @Prop({ default: 0 })
+    public durationSeconds!: number;
+
+    @Prop({ default: null })
+    public jikkyoStartAt!: number | null;
+
+    @Prop({ default: null })
+    public jikkyoEndAt!: number | null;
 
     @Prop({ required: true })
     public mode!: number;
+
+    @Prop({ default: null })
+    public hlsMode!: number | null;
 
     @Prop({ default: null })
     public jikkyoChannelId!: string | null;
@@ -83,6 +118,14 @@ class NativeVideo extends Vue {
     public statsText = '';
     public noDecoderSeen = false;
     public capturing = false;
+    public displayPosition = 0;
+    public totalDuration = 0;
+    public chapters: VideoChapter[] = [];
+    private hlsOffset = 0;
+    private pendingPosition = 0;
+    private kakologClient: JikkyoKakologClient | null = null;
+    private seekingRecorded = false;
+    private seekSequence = 0;
 
     // 直前に読み込んだ配信種別。NO_DECODER を受けたとき original からだけ切り替える
     private currentContainer: NativeContainer | null = null;
@@ -141,6 +184,9 @@ class NativeVideo extends Vue {
         this.refreshMuteSettings();
         window.addEventListener('storage', this.onMuteStorage);
         window.addEventListener('jikkyo-comment-mute-settings-updated', this.refreshMuteSettings);
+        this.pendingPosition = Math.max(0, this.initialPosition || 0);
+        this.displayPosition = this.pendingPosition;
+        this.totalDuration = Math.max(0, this.durationSeconds || 0);
         this.startComments();
         void this.initialize();
     }
@@ -183,6 +229,48 @@ class NativeVideo extends Vue {
         this.startComments();
     }
 
+    public formatTime(seconds: number): string {
+        const value = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
+        const hours = Math.floor(value / 3600);
+        const minutes = Math.floor(value / 60) % 60;
+        return `${hours > 0 ? `${hours}:` : ''}${hours > 0 ? String(minutes).padStart(2, '0') : minutes}:${String(value % 60).padStart(2, '0')}`;
+    }
+
+    public onSeekInput(event: Event): void {
+        void this.seekRecorded(Number((event.target as HTMLInputElement).value));
+    }
+
+    public seekBy(seconds: number): void {
+        void this.seekRecorded(this.displayPosition + seconds);
+    }
+
+    private async seekRecorded(position: number): Promise<void> {
+        if (this.isLive || !Number.isFinite(position)) return;
+        const target = Math.max(0, this.totalDuration > 0 ? Math.min(position, this.totalDuration) : position);
+        this.$emit('playbackTransition');
+        this.danmakuRenderer?.clear();
+        this.displayPosition = target;
+        this.pendingPosition = target;
+        this.seekingRecorded = true;
+        const sequence = ++this.seekSequence;
+        try {
+            if (getNativeOs() === 'ios') {
+                await this.reloadRecordedHls(target);
+            } else {
+                await seekNativePlayer(target);
+                this.clockPosition = target;
+                this.clockAt = performance.now();
+            }
+            if (sequence !== this.seekSequence || this.destroyed) return;
+            this.kakologClient?.sync(resolveRecordedJikkyoPlaybackTime(target));
+            this.$emit('playbackPosition', { position: target, duration: this.totalDuration });
+        } catch (err) {
+            this.failWith(err instanceof Error ? err.message : 'シークできません');
+        } finally {
+            if (sequence === this.seekSequence) this.seekingRecorded = false;
+        }
+    }
+
     /** 再生・一時停止を切り替える */
     public togglePlay(): void {
         const action = this.isPlaying === true ? pauseNativePlayer() : playNativePlayer();
@@ -197,8 +285,8 @@ class NativeVideo extends Vue {
             const generation = this.generation;
             const captured = await captureNativeFrame({ format: 'jpeg' });
             if (this.isStale(generation)) throw new Error('映像の切替中です');
-            if (Math.abs(this.getPlaybackClock() - captured.positionSec) > 5) throw new Error('映像と弾幕の時刻を合わせられません');
-            const overlay = this.danmakuRenderer?.captureAt(captured.positionSec) ?? null;
+            if (Math.abs(this.getPlaybackClock() - (captured.positionSec + (!this.isLive && getNativeOs() === 'ios' ? this.hlsOffset : 0))) > 5) throw new Error('映像と弾幕の時刻を合わせられません');
+            const overlay = this.danmakuRenderer?.captureAt(captured.positionSec + (!this.isLive && getNativeOs() === 'ios' ? this.hlsOffset : 0)) ?? null;
             const image = new Image();
             image.src = captured.dataUrl;
             await image.decode();
@@ -296,6 +384,29 @@ class NativeVideo extends Vue {
             const decoders = os === 'android' ? await loadVideoDecoders() : null;
             if (this.isStale(generation) === true) return;
 
+            if (!this.isLive) {
+                if (os === 'ios' && this.hlsMode === null) { this.$emit('nativeFallback'); return; }
+                let videoCodec: string | null = null;
+                const videoApi = container.get<IVideoApiModel>('IVideoApiModel');
+                try {
+                    const metadata = await videoApi.getMetadata(this.videoFileId);
+                    videoCodec = metadata.videoCodec;
+                    if (metadata.duration !== null && metadata.duration > 0) this.totalDuration = metadata.duration;
+                } catch (err) { console.error(err); }
+                void videoApi.getChapters(this.videoFileId).then(chapters => {
+                    if (!this.isStale(generation)) this.chapters = chapters;
+                }).catch(err => console.error(err));
+                if (this.isStale(generation)) return;
+                const recordedDecision = decideNativeSource({ kind: 'recorded', os, videoFileId: this.videoFileId, mode: this.hlsMode ?? this.mode, videoCodec, decoders, noDecoderSeen: this.noDecoderSeen });
+                if (recordedDecision.kind === 'unsupported') { this.$emit('nativeFallback'); return; }
+                if (recordedDecision.kind === 'recorded-file') {
+                    this.currentContainer = 'original';
+                    await loadNativePlayer({ path: recordedDecision.path, positionSec: this.pendingPosition, autoplay: true });
+                } else if (recordedDecision.kind === 'recorded-hls') {
+                    await this.startRecordedHls(this.pendingPosition, generation, true);
+                }
+                return;
+            }
             const decision = decideNativeSource({
                 os,
                 hasMpeg2Hw: hasMpeg2HardwareDecoder(decoders),
@@ -324,6 +435,7 @@ class NativeVideo extends Vue {
             return;
         }
 
+        if (decision.kind !== 'hls') return;
         this.currentContainer = 'hls';
         const streamId = await this.streamApi.startLiveHLS(decision.channelId, decision.mode);
         if (this.isStale(generation) === true) {
@@ -336,6 +448,30 @@ class NativeVideo extends Vue {
         await this.waitForVariantPlaylist(streamId, generation);
         if (this.isStale(generation) === true) return;
         await loadNativePlayer({ path: `/streamfiles/stream${streamId}.m3u8`, autoplay: true });
+    }
+
+    private async startRecordedHls(position: number, generation: number, autoplay: boolean): Promise<void> {
+        this.hlsOffset = position;
+        this.clockPosition = position;
+        this.clockAt = performance.now();
+        const streamId = await this.streamApi.startRecordedHLS(this.videoFileId, position, this.hlsMode ?? this.mode);
+        if (this.isStale(generation)) { await this.streamApi.stop(streamId).catch(err => console.error(err)); return; }
+        this.streamId = streamId;
+        this.keepTimerId = window.setInterval(this.keepStream, NativeVideo.KEEP_INTERVAL_MS);
+        await this.waitForVariantPlaylist(streamId, generation);
+        if (!this.isStale(generation)) await loadNativePlayer({ path: `/streamfiles/stream${streamId}.m3u8`, autoplay });
+    }
+
+    private async reloadRecordedHls(position: number): Promise<void> {
+        const autoplay = this.isPlaying;
+        const generation = ++this.generation;
+        const oldStream = this.streamId;
+        this.streamId = null;
+        this.clearKeepTimer();
+        this.ready = false;
+        this.setClockRunning(false);
+        await this.teardown(oldStream, false);
+        if (!this.isStale(generation)) await this.startRecordedHls(position, generation, autoplay);
     }
 
     /** iOS の AVPlayer は変種プレイリストに 2 本以上のセグメントが揃うまで読み込めないため待つ */
@@ -420,15 +556,27 @@ class NativeVideo extends Vue {
             this.ended = true;
             this.setClockRunning(false);
             this.$emit('loadeddata');
+            if (!this.isLive) {
+                if (this.totalDuration > 0) this.$emit('playbackPosition', { position: this.displayPosition, duration: this.totalDuration });
+                this.$emit('ended');
+            }
         }
     }
 
     private onNativeClock(clock: NativePlayerClock): void {
         if (this.destroyed === true) return;
         if (!this.audioOnly) this.awaitingResumeClock = false;
-        this.clockPosition = clock.positionSec;
+        this.clockPosition = clock.positionSec + (!this.isLive && getNativeOs() === 'ios' ? this.hlsOffset : 0);
+        if (!this.isLive && !this.seekingRecorded) {
+            this.displayPosition = this.clockPosition;
+            if (getNativeOs() !== 'ios' && clock.durationSec !== null && clock.durationSec > 0) this.totalDuration = clock.durationSec;
+            if (this.totalDuration > 0) this.$emit('playbackPosition', { position: this.displayPosition, duration: this.totalDuration });
+            if (clock.playing && !clock.buffering && !this.audioOnly) this.kakologClient?.tick();
+        }
         this.clockAt = performance.now();
+        const wasPlaying = this.isPlaying;
         this.isPlaying = clock.playing === true;
+        if (!this.isLive && wasPlaying && !this.isPlaying && !clock.buffering && !this.seekingRecorded && !this.audioOnly) this.$emit('pause');
         this.isBuffering = clock.buffering === true;
         this.clockRunning = this.isPlaying && !this.isBuffering && !this.audioOnly;
         this.danmakuRenderer?.setPlaying(this.clockRunning);
@@ -437,6 +585,7 @@ class NativeVideo extends Vue {
 
     private onNativeError(error: NativePlayerError): void {
         if (this.destroyed === true) return;
+        if (!this.isLive && error.code === 'NO_DECODER') { this.$emit('nativeFallback'); return; }
         // 映像デコーダが無い端末では original を諦めて m2tsll へ 1 回だけ切り替える
         if (error.code === 'NO_DECODER' && this.currentContainer === 'original' && this.noDecoderSeen === false) {
             this.noDecoderSeen = true;
@@ -494,9 +643,10 @@ class NativeVideo extends Vue {
         this.setClockRunning(false);
     }
 
-    private onResumeVideo(): void {
+    private onResumeVideo(event: { positionSec?: number }): void {
         this.audioOnly = false;
         this.awaitingResumeClock = true;
+        if (!this.isLive && typeof event.positionSec === 'number') void this.seekRecorded(event.positionSec);
         // 復帰後の clock を受け取るまで、古い再生位置を使わない。
     }
 
@@ -510,14 +660,35 @@ class NativeVideo extends Vue {
 
     private startComments(): void {
         const settings = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue();
-        if (settings.isEnableJikkyoComment !== true || this.jikkyoChannelId === null || this.commentClient !== null) return;
+        if (settings.isEnableJikkyoComment !== true || this.jikkyoChannelId === null || this.commentClient !== null || this.kakologClient !== null) return;
+        if (!this.isLive) {
+            if (this.jikkyoStartAt === null || this.jikkyoEndAt === null) return;
+            this.kakologClient = markRaw(new JikkyoKakologClient({ jikkyoChannelId: this.jikkyoChannelId, startAt: this.jikkyoStartAt, endAt: this.jikkyoEndAt, getCurrentTime: this.getRecordedCommentTime, onComment: this.showComment, onError: this.onKakologError }));
+            window.addEventListener('online', this.retryKakolog);
+            void this.kakologClient.start();
+            return;
+        }
         this.commentClient = markRaw(new JikkyoCommentClient({ serverUrl: settings.jikkyoServerUrl, jikkyoChannelId: this.jikkyoChannelId, onComment: this.onComment }));
         this.commentClient.start();
         void this.updateBroadcastTime();
         this.broadcastTimer = window.setInterval(this.updateBroadcastTime, 15000);
     }
 
+    private getRecordedCommentTime(): number | null {
+        return resolveRecordedJikkyoPlaybackTime(this.getPlaybackClock(), this.seekingRecorded);
+    }
+
+    private onKakologError(message: string): void {
+        this.$emit('jikkyoError', message);
+        this.snackbarState.open({ color: 'error', text: message });
+    }
+
+    private retryKakolog(): void { this.kakologClient?.retry(); }
+
     private stopComments(): void {
+        window.removeEventListener('online', this.retryKakolog);
+        this.kakologClient?.destroy();
+        this.kakologClient = null;
         this.commentClient?.destroy();
         this.commentClient = null;
         if (this.broadcastTimer !== null) window.clearInterval(this.broadcastTimer);

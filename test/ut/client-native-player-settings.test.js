@@ -28,10 +28,10 @@ test('保存値が不正・欠落のときは無効に戻す', () => {
     assert.deepEqual(normalizeNativePlayerSettings({ enabled: true }), { enabled: true });
 });
 
-test('ネイティブプレイヤーはアプリ内・設定 ON・ライブのときだけ使う', () => {
+test('ネイティブプレイヤーはアプリ内・設定 ON なら録画にも使う', () => {
     const on = { isNativeApp: true, enabled: true, isLive: true };
     assert.equal(shouldUseNativePlayer(on), true);
     assert.equal(shouldUseNativePlayer({ ...on, isNativeApp: false }), false);
     assert.equal(shouldUseNativePlayer({ ...on, enabled: false }), false);
-    assert.equal(shouldUseNativePlayer({ ...on, isLive: false }), false);
+    assert.equal(shouldUseNativePlayer({ ...on, isLive: false }), true);
 });

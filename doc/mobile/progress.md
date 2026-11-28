@@ -69,7 +69,7 @@
 
 | 項目 | 実装 | 検証 |
 | --- | --- | --- |
-| ネイティブプレイヤーの Web UI 統合 (設定「ネイティブプレイヤーを使う (実験的)」、既定 OFF、端末ごと、ライブのみ) | Web UI: `client/src/components/video/NativeVideo.vue`、`VideoContainer.vue` (`nativeLiveSource`)、`client/src/platform/nativePlayerSettingsUtils.ts`、`nativePlayerSourceUtils.ts`。Android: 方式は MPEG-2 HW デコーダがあれば `original`、無ければ `m2tsll` (`NO_DECODER` 通知後は `m2tsll`)。iOS: HLS | **Android エミュレータで実測**: 視聴画面の映像枠へ描画され、Web UI の操作バーが映像の上に重なることを確認。**iOS は統合後の画面操作の記録が無く未検証**。ライブ実況の重ね合わせを追加 (Android・iOS とも実機未検証)。字幕は未対応。録画・オフライン保存は対象外 (従来の経路) |
+| ネイティブプレイヤーの Web UI 統合 (設定「ネイティブプレイヤーを使う (実験的)」、既定 OFF、端末ごと) | `NativeVideo.vue` / `VideoContainer.vue`。ライブは Android の MPEG-2 HW 対応時に original、その他は m2tsll、iOS は HLS。録画は Android で元映像の HW デコーダがある場合に Range 対応ファイルを直接再生し、それ以外は従来経路へ戻す。iOS は録画 HLS を使用し、シーク時に再生成する。録画位置・過去ログ実況・チャプターを扱う。オフライン保存は従来経路 | ライブは **Android エミュレータで画面描画を実測**。録画の再生・シーク・位置復帰・実況・背景音声は **Android / iOS とも実機未検証**。iOS の統合後の画面操作も未検証。字幕は未対応 |
 | Android PiP | `MainActivity.onUserLeaveHint` → `PipController.kt` (視聴中にホームへ戻ると PiP へ入る) | **エミュレータで実測**: PiP に入り (pinned)、映像の配信が続くことを確認。JVM `PipPolicyTest` 8 件 |
 | PiP 中は映像だけを全面表示 (Android・iOS) | `client/src/platform/pictureInPicture.ts`、`pictureInPictureUtils.ts`、`client/src/components/watch/WatchPictureInPicture.css` (html の `app-pip-active`) | 単体テスト `test/ut/client-picture-in-picture.test.js`。**実機・エミュレータでの PiP 窓の見え方は未検証** |
 | iOS PiP (ネイティブプレイヤー使用時のみ) | `EpgsNativePlayer.swift`、`NativePlayerSession.swift`。PiP 中は背景音声へ切り替えず映像を維持し、2 秒以内に PiP が始まらない・背景で PiP が閉じた場合は背景音声へ切り替える | **ビルドのみ**。PiP の動作は未検証 |
