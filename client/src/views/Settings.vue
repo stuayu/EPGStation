@@ -602,6 +602,15 @@
                                     <v-switch v-model="storageModel.tmp.captureSaveToServer" hide-details></v-switch>
                                 </div>
                                 <div class="my-2 d-flex flex-row align-center">
+                                    <div><v-list-item-title class="text-subtitle-1">キャプチャに番組情報を埋め込む</v-list-item-title></div>
+                                    <v-spacer></v-spacer>
+                                    <v-switch v-model="storageModel.tmp.captureEmbedMetadata"></v-switch>
+                                </div>
+                                <div class="my-2">
+                                    <v-list-item-title class="text-subtitle-1">保存形式</v-list-item-title>
+                                    <v-select v-model="storageModel.tmp.captureFormat" :items="[{ title: 'JPEG', value: 'jpeg' }, { title: 'PNG', value: 'png' }]" hint="PNG には番組情報 (EXIF) を埋め込みません" persistent-hint></v-select>
+                                </div>
+                                <div class="my-2 d-flex flex-row align-center">
                                     <div>
                                         <v-list-item-title class="text-subtitle-1">字幕の縁取りを強制する</v-list-item-title>
                                         <v-list-item-subtitle>aribb24.js 使用時に有効になります</v-list-item-subtitle>

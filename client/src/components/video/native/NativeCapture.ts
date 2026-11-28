@@ -4,6 +4,7 @@ import {
     bytesToBlob,
     bytesToDataUrl,
     CaptureSnapshot,
+    CaptureImageFormat,
     dataUrlToBytes,
     embedCaptureMetadata,
     exportCanvas,
@@ -34,7 +35,7 @@ function hasVisibleOverlay(overlay: HTMLCanvasElement | null): overlay is HTMLCa
 /**
  * 取得した JPEG を Canvas で描き直し、弾幕を重ねて JPEG にする。弾幕が無いときは呼ばない (二重圧縮を避けるため)。
  */
-async function redrawNativeFrameWithOverlay(frame: NativeCaptureFrame, overlay: HTMLCanvasElement): Promise<Uint8Array> {
+async function redrawNativeFrameWithOverlay(frame: NativeCaptureFrame, overlay: HTMLCanvasElement | null, format: CaptureImageFormat): Promise<Uint8Array> {
     const image = await createImageBitmap(bytesToBlob(dataUrlToBytes(frame.dataUrl), 'image/jpeg'));
     try {
         const canvas = document.createElement('canvas');
@@ -43,9 +44,11 @@ async function redrawNativeFrameWithOverlay(frame: NativeCaptureFrame, overlay: 
         const context = canvas.getContext('2d');
         if (!context) throw new Error('映像を合成できません');
         context.drawImage(image, 0, 0, canvas.width, canvas.height);
-        const rect = getNativeCaptureSourceRect(overlay.width, overlay.height, canvas.width, canvas.height);
-        context.drawImage(overlay, rect.x, rect.y, rect.width, rect.height, 0, 0, canvas.width, canvas.height);
-        const blob = await exportCanvas(canvas, 'image/jpeg', NATIVE_JPEG_QUALITY);
+        if (overlay !== null) {
+            const rect = getNativeCaptureSourceRect(overlay.width, overlay.height, canvas.width, canvas.height);
+            context.drawImage(overlay, rect.x, rect.y, rect.width, rect.height, 0, 0, canvas.width, canvas.height);
+        }
+        const blob = await exportCanvas(canvas, format === 'png' ? 'image/png' : 'image/jpeg', NATIVE_JPEG_QUALITY);
 
         return new Uint8Array(await blob.arrayBuffer());
     } finally {
@@ -66,11 +69,12 @@ export async function composeNativeCaptureBytes(
     frame: NativeCaptureFrame,
     overlay: HTMLCanvasElement | null,
     metadata: NativeCaptureMetadataOptions | null,
+    format: CaptureImageFormat = 'jpeg',
 ): Promise<Uint8Array> {
     const hasOverlay = hasVisibleOverlay(overlay);
-    const plan = planCaptureEncoding({ isJpegFrame: true, hasOverlay, format: 'jpeg' });
-    const jpeg = plan === 'reuse-jpeg' || overlay === null ? dataUrlToBytes(frame.dataUrl) : await redrawNativeFrameWithOverlay(frame, overlay);
-    if (metadata === null) return jpeg;
+    const plan = planCaptureEncoding({ isJpegFrame: true, hasOverlay, format });
+    const jpeg = plan === 'reuse-jpeg' ? dataUrlToBytes(frame.dataUrl) : await redrawNativeFrameWithOverlay(frame, hasOverlay ? overlay : null, format);
+    if (metadata === null || format === 'png') return jpeg;
 
     const composited = { caption: false, superimpose: false, comment: hasOverlay };
     const bundle = buildCaptureMetadataBundle(metadata.snapshot, composited);
@@ -90,9 +94,10 @@ export async function composeNativeCapture(
     frame: NativeCaptureFrame,
     overlay: HTMLCanvasElement | null,
     metadata: NativeCaptureMetadataOptions | null = null,
+    format: CaptureImageFormat = 'jpeg',
 ): Promise<string> {
-    const plan = planCaptureEncoding({ isJpegFrame: true, hasOverlay: hasVisibleOverlay(overlay), format: 'jpeg' });
+    const plan = planCaptureEncoding({ isJpegFrame: true, hasOverlay: hasVisibleOverlay(overlay), format });
     if (plan === 'reuse-jpeg' && metadata === null) return frame.dataUrl;
 
-    return bytesToDataUrl(await composeNativeCaptureBytes(frame, overlay, metadata), 'image/jpeg');
+    return bytesToDataUrl(await composeNativeCaptureBytes(frame, overlay, metadata, format), format === 'png' ? 'image/png' : 'image/jpeg');
 }

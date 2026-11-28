@@ -28,6 +28,8 @@ class OfflineHevcVideo extends BaseVideo {
     // キャプチャのファイル名に使う番組名 (BaseVideo で宣言し、@Prop はここで付ける)
     @Prop({ default: '' })
     public programName!: string;
+    @Prop({ default: null })
+    public captureOfflineInfo!: import('@/util/capture/CaptureManager').CaptureOfflineInfo | null;
 
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
 

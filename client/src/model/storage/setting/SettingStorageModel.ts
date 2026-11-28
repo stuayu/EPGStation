@@ -94,6 +94,8 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
             captureCaptionMode: 'caption',
             captureSaveToServer: false,
             captureCopyToClipboard: false,
+            captureEmbedMetadata: true,
+            captureFormat: 'jpeg',
         };
     }
 

@@ -2,6 +2,8 @@ import DPlayer, { DPlayerType } from 'dplayer';
 import { markRaw } from 'vue';
 import { Component, Vue } from 'vue-facing-decorator';
 import container from '@/model/ModelContainer';
+import type ICaptureApiModel from '@/model/api/captures/ICaptureApiModel';
+import { CaptureServerSink } from '@/model/api/captures/CaptureServerSink';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import JikkyoCommentClient, { JikkyoComment } from '@/util/JikkyoCommentClient';
@@ -47,6 +49,7 @@ import {
     CaptureFrameSource,
     CaptureLayerInput,
     CaptureManager,
+    CaptureOfflineInfo,
     CaptureProgramSnapshot,
     CaptureResult,
     CaptureSnapshot,
@@ -57,6 +60,7 @@ import {
     planCaptureLayers,
     renderCaptureCommentLayer,
     resolveRecordedCaptureTime,
+    resolveCaptureOutputSettings,
 } from '@/util/capture/CaptureManager';
 import IChannelModel from '@/model/channels/IChannelModel';
 import IRecordedApiModel from '@/model/api/recorded/IRecordedApiModel';
@@ -103,6 +107,7 @@ interface CaptureTarget {
     readonly broadcastTimeMs: number | null;
     readonly playbackPositionSec: number | null;
     readonly recordedRef: CaptureRecordedRef | null;
+    readonly offlineInfo: CaptureOfflineInfo | null;
 }
 
 export default abstract class BaseVideo extends Vue {
@@ -116,6 +121,7 @@ export default abstract class BaseVideo extends Vue {
     protected containerElement: HTMLElement | null = null;
     private virtualTimeline: VirtualTimeline | null = null;
     private jikkyoCommentClient: JikkyoCommentClient | null = null;
+    private liveJikkyoErrorShown = false;
     private jikkyoKakologClient: JikkyoKakologClient | null = null;
     private commentScheduler: CommentScheduler<JikkyoComment> | null = null;
     private commentSchedulerTimer: number | null = null;
@@ -329,7 +335,15 @@ export default abstract class BaseVideo extends Vue {
             this.jikkyoCommentClient = new JikkyoCommentClient({
                 serverUrl: setting.jikkyoServerUrl,
                 jikkyoChannelId: jikkyoChannelId,
-                onComment: comment => this.drawJikkyoCommentWithDelay(comment),
+                onComment: comment => {
+                    this.clearLiveJikkyoError();
+                    this.drawJikkyoCommentWithDelay(comment);
+                },
+                onError: message => {
+                    this.liveJikkyoErrorShown = true;
+                    window.dispatchEvent(new CustomEvent('jikkyo-connection-error', { detail: message }));
+                    this.$emit('jikkyoError', message);
+                },
             });
             this.jikkyoCommentClient.start();
             this.startBroadcastTimePolling();
@@ -403,7 +417,7 @@ export default abstract class BaseVideo extends Vue {
                 filename: createCaptureFilename(
                     this.programName || (this.dp as any).options?.video?.title || this.dp.container.querySelector('.dplayer-title')?.textContent || 'capture',
                     new Date(target.broadcastTimeMs ?? Date.now()),
-                ),
+                ).replace(/\.jpg$/i, resolveCaptureOutputSettings(container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue()).format === 'png' ? '.png' : '.jpg'),
                 claim: () => {
                     state.claimed = true;
                 },
@@ -430,12 +444,17 @@ export default abstract class BaseVideo extends Vue {
     private freezeCaptureTarget(): CaptureTarget {
         const channelId = this.getChannelId();
         const isLive = channelId !== null;
+        const offlineInfo = (this.$props as unknown as { captureOfflineInfo?: CaptureOfflineInfo | null }).captureOfflineInfo;
 
         return Object.freeze({
             channelId,
             broadcastTimeMs: this.broadcastTime === null ? null : this.broadcastTime.time + Date.now() - this.broadcastTime.receivedAt,
             playbackPositionSec: isLive ? null : this.getJikkyoPlaybackTime(),
             recordedRef: isLive ? null : this.readCaptureRecordedRef(),
+            offlineInfo: isLive || !offlineInfo ? null : {
+                ...offlineInfo,
+                program: offlineInfo.program ? { ...offlineInfo.program } : null,
+            },
         });
     }
 
@@ -518,13 +537,17 @@ export default abstract class BaseVideo extends Vue {
         const frameSource: Promise<CaptureFrameSource> = frameBitmapPromise ?? Promise.resolve(frameCanvas as HTMLCanvasElement);
         const [frame, snapshot] = await Promise.all([frameSource, this.resolveCaptureSnapshot(target)]);
         try {
-            const result = await new CaptureManager(env).capture({
+            // 端末設定でサーバ保存が有効なときだけキャプチャライブラリへ送る (失敗しても撮影結果は返る)
+            const sink =
+                container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().captureSaveToServer === true
+                    ? new CaptureServerSink(container.get<ICaptureApiModel>('ICaptureApiModel'))
+                    : null;
+            const result = await new CaptureManager(env, { sink }).capture({
                 frame,
                 layers,
                 snapshot,
                 output: {
-                    format: 'jpeg',
-                    embedMetadata: true,
+                    ...resolveCaptureOutputSettings(settings),
                     software: formatCaptureSoftware(this.getEpgstationVersion()),
                 },
             });
@@ -619,10 +642,10 @@ export default abstract class BaseVideo extends Vue {
             });
         }
 
-        let program: CaptureProgramSnapshot | null = null;
-        let channelName: string | null = null;
-        let videoFileStartAt: number | null = null;
-        if (target.recordedRef !== null) {
+        let program: CaptureProgramSnapshot | null = target.offlineInfo?.program ?? null;
+        let channelName: string | null = target.offlineInfo?.channelName ?? null;
+        let videoFileStartAt: number | null = target.offlineInfo?.videoFileStartAt ?? null;
+        if (target.offlineInfo === null && target.recordedRef !== null) {
             const { recordedId, videoFileId } = target.recordedRef;
             try {
                 const item = await container.get<IRecordedApiModel>('IRecordedApiModel').get(recordedId, isHalfWidth);
@@ -738,8 +761,9 @@ export default abstract class BaseVideo extends Vue {
                     error => clipboard.reject(error),
                 );
             }
-            // 保存・共有は SNS 添付と同じ、KonomiTV 互換 EXIF 付きの JPEG を使う
-            const file = new File([image.blob], request.filename ?? 'capture.jpg', { type: image.mimeType });
+            // 保存・共有は実際の画像形式に合う拡張子を使う
+            const filename = (request.filename ?? 'capture.jpg').replace(/\.(?:jpe?g|png)$/i, image.mimeType === 'image/png' ? '.png' : '.jpg');
+            const file = new File([image.blob], filename, { type: image.mimeType });
             // 共有シートは iOS / iPadOS だけで使う (a[download] で保存できないため)。
             // macOS の Chrome / Safari も canShare({ files }) が true を返すので、条件に含めないと PC で保存の代わりに共有シートが開く
             if (UaUtil.isiOS() === true && typeof navigator.canShare === 'function' && typeof navigator.share === 'function' && navigator.canShare({ files: [file] })) {
@@ -2021,6 +2045,22 @@ export default abstract class BaseVideo extends Vue {
         this.extraHotkeyPointerHandler = null;
     }
 
+    /** 実況の接続状態を返す。 */
+    public getJikkyoConnectionState(): ReturnType<JikkyoCommentClient['getState']> | null {
+        return this.jikkyoCommentClient?.getState() ?? null;
+    }
+
+    /** コメント描画の統計を返す。 */
+    public getCommentStats(): ReturnType<CommentScheduler<JikkyoComment>['getStats']> | null {
+        return this.commentScheduler?.getStats() ?? null;
+    }
+
+    private clearLiveJikkyoError(): void {
+        if (!this.liveJikkyoErrorShown) return;
+        this.liveJikkyoErrorShown = false;
+        window.dispatchEvent(new CustomEvent('jikkyo-connection-error', { detail: null }));
+    }
+
     /**
      * ニコニコ実況の実況チャンネル ID (jk1 など) を返す
      * 実況コメントを表示する場合はサブクラスでオーバーライドする
@@ -2103,6 +2143,7 @@ export default abstract class BaseVideo extends Vue {
                 lastProgress = now;
             }
             if (isLive) {
+                if (this.jikkyoCommentClient?.getState() === 'live') this.clearLiveJikkyoError();
                 const nextOffset = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().jikkyoLiveOffsetSec;
                 if (offset !== nextOffset) {
                     offset = nextOffset;
@@ -2307,6 +2348,7 @@ export default abstract class BaseVideo extends Vue {
         this.destroyDataBroadcastingControl();
         this.stopJikkyoDelay();
         this.stopCommentScheduler();
+        this.clearLiveJikkyoError();
         if (this.jikkyoCommentClient !== null) {
             this.jikkyoCommentClient.destroy();
             this.jikkyoCommentClient = null;

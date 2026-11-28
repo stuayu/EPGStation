@@ -56,6 +56,7 @@ export interface MediaSessionMetadata {
     artist?: string; // 局名
     album?: string;
     artworkSrc?: string | null; // サムネイル / 局ロゴの URL
+    artworkType?: string;
 }
 
 export interface MediaSessionControllerOptions {
@@ -139,6 +140,16 @@ export default class MediaSessionController {
         return this.enabled && this.disposed === false;
     }
 
+    /** 非同期に解決された次話の有無に応じて操作を更新する */
+    public setNextTrack(nextTrack: (() => void) | null): void {
+        if (this.isEnabled() === false || this.session === null) return;
+        try {
+            this.session.setActionHandler('nexttrack', nextTrack === null ? null : () => nextTrack());
+        } catch {
+            // 非対応ブラウザでは再生を継続する
+        }
+    }
+
     /**
      * OS 側に出す番組情報を設定する
      * @param metadata 番組名・局名・サムネイル
@@ -148,7 +159,7 @@ export default class MediaSessionController {
         const Constructor = this.options.MediaMetadataConstructor ?? null;
         if (Constructor === null) return;
 
-        const artwork = typeof metadata.artworkSrc === 'string' && metadata.artworkSrc !== '' ? [{ src: metadata.artworkSrc, sizes: '512x512', type: 'image/jpeg' }] : [];
+        const artwork = typeof metadata.artworkSrc === 'string' && metadata.artworkSrc !== '' ? [{ src: metadata.artworkSrc, sizes: '512x512', type: metadata.artworkType ?? 'image/jpeg' }] : [];
         try {
             this.session.metadata = new Constructor({
                 title: metadata.title,

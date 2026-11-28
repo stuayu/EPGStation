@@ -437,3 +437,44 @@ test('ネイティブ: 弾幕があるときだけ Canvas で描き直し、弾�
         globalThis.createImageBitmap = previousCreateImageBitmap;
     }
 });
+
+test('キャプチャ設定の既定値と形式・メタデータ指定を解決する', () => {
+    assert.deepEqual(M.resolveCaptureOutputSettings({}), { format: 'jpeg', embedMetadata: true });
+    assert.deepEqual(M.resolveCaptureOutputSettings({ captureFormat: 'png', captureEmbedMetadata: true }), { format: 'png', embedMetadata: false });
+    assert.deepEqual(M.resolveCaptureOutputSettings({ captureFormat: 'jpeg', captureEmbedMetadata: false }), { format: 'jpeg', embedMetadata: false });
+});
+
+test('保存済み録画スナップショットから番組と対象ファイルの開始時刻を得る', () => {
+    const info = M.createOfflineCaptureInfo({ videoId: 42, program: { id: 7, channelId: 12300456, programId: 1230045600078, name: '番組', description: '説明', startAt: 1000, endAt: 3000, videoFiles: [{ id: 41, startAt: 500 }, { id: 42, startAt: 800 }] } }, '局');
+    assert.equal(info.recordedId, 7);
+    assert.equal(info.videoFileStartAt, 800);
+    assert.equal(info.program.eventId, 78);
+    assert.equal(info.program.title, '番組');
+    assert.equal(info.channelName, '局');
+    assert.equal(M.createOfflineCaptureInfo({ videoId: 42, program: null }, null), null);
+});
+
+test('ネイティブ PNG は弾幕がなくても変換し EXIF を付けない', async () => {
+    const native = loadTs(path.resolve(__dirname, '../../client/src/components/video/native/NativeCapture.ts'));
+    const previousDocument = globalThis.document;
+    const previousBitmap = globalThis.createImageBitmap;
+    const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    globalThis.document = { createElement: () => ({ getContext: () => ({ drawImage() {} }), toBlob: (callback, type) => callback(new Blob([png], { type })) }) };
+    globalThis.createImageBitmap = async () => ({ close() {} });
+    try {
+        const frame = { dataUrl: M.bytesToDataUrl(jpegOfSize(1000), 'image/jpeg'), width: 1920, height: 1080 };
+        const result = await native.composeNativeCapture(frame, null, { snapshot: liveSnapshot(), software: null }, 'png');
+        assert.match(result, /^data:image\/png;base64,/);
+        assert.deepEqual(M.dataUrlToBytes(result), png);
+    } finally {
+        globalThis.document = previousDocument;
+        globalThis.createImageBitmap = previousBitmap;
+    }
+});
+
+test('録画 ID と動画ファイル ID を EPGS1 メタデータに保持する', () => {
+    const snapshot = M.createCaptureSnapshot({ source: 'recorded', capturedAtMs: null, playbackPositionSec: 10, program: null, channelName: null, recordedId: 12, videoFileId: 34 });
+    const bundle = M.buildCaptureMetadataBundle(snapshot, { caption: false, superimpose: false, comment: false });
+    assert.equal(bundle.epgs.recorded_id, 12);
+    assert.equal(bundle.epgs.video_file_id, 34);
+});

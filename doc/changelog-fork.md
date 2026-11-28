@@ -20,6 +20,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - DTCP-IP 認証情報の管理 → 2026-11-28
 - DLNA 機器とコンテンツのキャッシュ・読み取り API → 2026-11-28
 - 複数バックエンドのライブ切替と死活監視 → 2026-11-28
+- 視聴画面の残り (実況の状態接続・キャプチャ EXIF と設定・Media Session の次話・視聴 URL の position) → 2026-11-28
 - 再生診断のクライアント表示 → 2026-11-28
 - キャプチャ生成を CaptureManager に集約し KonomiTV 互換 EXIF を付与 → 2026-11-28
 - 放送回の所属競合と録画品質の判定を修正 → 2026-11-28
@@ -3456,7 +3457,7 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
 - **字幕と文字スーパー**: 以前は字幕 canvas が無いときだけ文字スーパーを使っていたが、両方が表示中なら両方を重ねる (`planCaptureLayers()`)。
 - **テスト**: `test/ut/client-capture-manager.test.js` (番組 ID の分解、要求後の書き換えに影響されないこと、sentinel、録画の撮影時刻、合成フラグの実測、書き出し失敗時の撮り直し、メタデータなし・PNG で EXIF を入れないこと、JPEG の再圧縮回避、縮小時の EXIF 保持、ネイティブの分岐)。
 - **未検証**: 実ブラウザでの保存・クリップボード・共有シートの動作、実機 (Android / iOS) でのネイティブキャプチャと EXIF の読み取り、KonomiTV 側での読み取り互換。
-- **残課題**: `NativeVideo.vue` は `composeNativeCapture` を番組情報なしで呼んでいるため、ネイティブの保存画像にはまだ EXIF が入らない (編集許可外のため未変更)。設定画面にメタデータ有無・PNG 出力の項目はまだ無い (`ISettingStorageModel` 編集許可外のため未追加。CaptureManager の `embedMetadata` / `format` で切り替え可能)。オフライン保存動画の視聴は番組情報を持たないため sentinel で書く。ライブの番組解決は放映中一覧 (全局) を 1 回取得する。
+- **残課題 (解消済み)**: ネイティブの EXIF・設定画面の項目は「視聴画面の残り」節で対応した。オフライン保存動画の視聴は番組情報を持たないため sentinel で書く。ライブの番組解決は放映中一覧 (全局) を 1 回取得する。
 
 ## 再生診断のクライアント表示 (2026-11-28)
 
@@ -3566,3 +3567,21 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
     - 録画視聴画面は `position` のクエリをまだ読まない (`WatchRecorded.vue` は対象外)。遷移先の URL には `position` を付けるが、位置は適用されない。
 - **テスト**: `test/ut/capture-library-pure.test.js` (画像判定・寸法・保存名・パス解決・EXIF の写像・sentinel・正規化・業務エラー・アルバム・管理者 API の判定)、`test/ita/capture-library-sqlite.test.js` (実 sqlite でのマイグレーション、アップロード、KonomiTV 形式、PNG、拒否、重複、所有者の分離、検索、LIKE の特殊文字、タグ、削除、パストラバーサル、アルバム、撮影位置、再構築)、`test/ut/client-capture-library.test.js` と `client-capture-sink.test.js` (クライアントの純粋関数と sink)。
 - **未検証**: HTTP 経由の multipart アップロードと配信 (`test:itb` は実行していない)、実ブラウザでの一覧・詳細・アルバム・タグ・複数選択の表示 (狭い端末での操作を含む)、mysql での動作、保存したキャプチャを KonomiTV で読めること。
+
+**未完了・未検証**: 実況の接続状態と統計は「視聴画面の残り」節で接続済み。複数の視聴コンテナが同時に存在する場合のセッション分離、実ブラウザ・ネイティブ実機での再生と診断表示も未検証。
+
+## 視聴画面の残り (実況の状態接続・キャプチャ EXIF と設定・Media Session の次話・視聴 URL の position) (2026-11-28)
+
+再生診断・キャプチャ・Media Session の追加で残っていた接続を揃えた。
+
+- **実況の状態**: `BaseVideo` に `getJikkyoConnectionState()` / `getCommentStats()` を公開ゲッターとして足し、`VideoContainer` の詳細統計パネルへ接続した (未生成のときは null)。実況クライアントの `onError` は `BaseVideo` から `jikkyoError` を $emit し、`jikkyo-connection-error` の window イベントで `WatchPanelComments` の「再接続を試行中」表示へ届ける。再接続の通知はクライアントあたり1回に抑え、コメント受信・接続復帰で消す。初期化は `createPlayer()` に置く (`mounted()` の上書きを避けるため)。
+- **ネイティブのキャプチャ EXIF**: `NativeVideo.vue` は `composeNativeCapture` の第 3 引数に撮影時の番組情報を渡す。ライブは放映中一覧から撮影時刻の番組を選び、録画は `recordedId` / `videoFileId` と再生位置から録画番組を解決する (`BaseVideo` の `resolveCaptureSnapshot` と同じ解決手順)。`recordedId` は録画視聴の `VideoContainer` から prop で渡す。
+- **キャプチャ設定**: 端末設定に `captureEmbedMetadata` (既定 true = 番組情報を埋め込む) と `captureFormat` (既定 `jpeg`) を追加し、`resolveCaptureOutputSettings()` (純粋関数) で解決して `BaseVideo` / `NativeVideo` の出力に使う。**PNG は EXIF を付けない** (設定画面の hint にも書いた)。SNS 添付も同じ撮影経路のため、PNG 設定では添付が PNG になり EXIF が入らない (上限超過時は従来どおり `fitCaptureDataUrl()` が JPEG へ変換する)。
+- **オフライン保存動画のキャプチャ**: `OfflineVideoWatch.vue` が保存スナップショットから `createOfflineCaptureInfo()` で番組・局名・ファイル開始時刻・録画 ID を作り、`VideoContainer` → オフラインの各映像コンポーネントへ `captureOfflineInfo` prop で渡す。`BaseVideo` は要求時点の値をそのまま凍結して使う。
+- **Media Session**: `MediaSessionController.setNextTrack()` で `nexttrack` を次話の有無に合わせて登録・解除する。録画の次話は `NextUpPanel` が `nextEpisodeAvailable` を出し、サイドパネルを使わない設定 (`isEnabledNextUpPanel` = false) でも media-only の非表示 `NextUpPanel` を置いて候補を得る (自動カウントダウン・キーボードは無効)。アートワークは録画がサムネイル (`./api/thumbnails/{id}`、JPEG)、ライブは局ロゴ (`./api/channels/{id}/logo`、PNG)。
+- **視聴 URL の position**: `WatchRecorded.vue` が `?position=<秒>` を読み、通常の録画 (`type: 'Normal'`) の初回再生位置 `playPosition` にする。`VideoContainer.applyResumePosition()` は長さの範囲内 (`0 <= position < duration`) の値だけを視聴位置の履歴より優先し、範囲外・長さ不明は無視して従来どおり履歴から復元する。ストリーミング録画は対象外 (従来どおり)。解析は `ResumePositionUtil.ts` の純粋関数。
+- **テスト**: `test/ut/client-capture-manager.test.js` (設定解決・オフライン情報・PNG の EXIF なし・EPGS1 の録画 ID)、`test/ut/client-media-session.test.js` (nexttrack の登録・解除、アートワークの type)、`test/ut/base-video-jikkyo-stats.test.js` (ゲッターの null 安全と現在値)、`test/ut/client-resume-position.test.js` (position の解析と範囲判定)。
+- **未検証**: 実ブラウザでの EXIF 付き保存・クリップボード・共有シート、Media Session の次トラックボタン (OS 側のハードウェアキー) と再生中のアートワーク表示、詳細統計パネルの実況表示、オフライン保存動画のキャプチャ EXIF の実機確認、`?position=` の実ブラウザ確認。
+- **未対応 (指示役統合待ち)**: 指示役の追加依頼「キャプチャを設定 `captureSaveToServer` が true のとき `CaptureServerSink` へ送る」は、この worktree に `CaptureServerSink.ts` / `ICaptureApiModel` / `captureSaveToServer` が無いため未配線。統合時の差分案は報告に書いた。
+- **同期**: 新しいキャプチャ設定 2 項目は `ClientSettingsSyncKeys.ts` (編集許可外) に未登録のため端末間では同期しない。`captureCaptionMode` と同じく同期させるかは指示役の判断。
+

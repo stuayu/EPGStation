@@ -27,6 +27,11 @@ import type { VideoChapter } from '../../../../api';
 import container from '@/model/ModelContainer';
 import IStreamApiModel from '@/model/api/streams/IStreamApiModel';
 import IVideoApiModel from '@/model/api/video/IVideoApiModel';
+import IRecordedApiModel from '@/model/api/recorded/IRecordedApiModel';
+import IScheduleApiModel from '@/model/api/schedule/IScheduleApiModel';
+import IChannelModel from '@/model/channels/IChannelModel';
+import IVersionState from '@/model/state/version/IVersionState';
+import { buildCaptureProgramSnapshot, CaptureProgramSnapshot, createCaptureSnapshot, formatCaptureSoftware, resolveCaptureOutputSettings, resolveRecordedCaptureTime } from '@/util/capture/CaptureManager';
 import JikkyoKakologClient from '@/util/JikkyoKakologClient';
 import { resolveRecordedJikkyoPlaybackTime } from '../../../../src/util/RecordedJikkyoSync';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
@@ -94,6 +99,9 @@ class NativeVideo extends Vue {
 
     @Prop({ default: 0 })
     public videoFileId!: number;
+
+    @Prop({ default: null })
+    public recordedId!: number | null;
 
     @Prop({ default: 0 })
     public initialPosition!: number;
@@ -298,6 +306,10 @@ class NativeVideo extends Vue {
         this.capturing = true;
         try {
             const generation = this.generation;
+            const capturedAtMs = this.broadcastTime === null ? Date.now() : this.broadcastTime.time + Date.now() - this.broadcastTime.receivedAt;
+            const target = { isLive: this.isLive, channelId: this.channelId, recordedId: this.recordedId, videoFileId: this.videoFileId };
+            const settings = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue();
+            const output = resolveCaptureOutputSettings(settings);
             const captured = await captureNativeFrame({ format: 'jpeg' });
             if (this.isStale(generation)) throw new Error('映像の切替中です');
             const sourceTime = captured.positionSec + this.getHlsOffset();
@@ -305,9 +317,12 @@ class NativeVideo extends Vue {
                 throw new Error('映像と弾幕の時刻を合わせられません');
             }
             const overlay = this.danmakuRenderer?.captureAt(sourceTime) ?? null;
-            const dataUrl = await composeNativeCapture(captured, overlay);
+            const snapshot = output.embedMetadata ? await this.captureSnapshot(target, capturedAtMs, sourceTime, settings.isHalfWidthDisplayed === true) : null;
+            const software = formatCaptureSoftware(container.get<IVersionState>('IVersionState').getInfo()?.version ?? null);
+            const dataUrl = await composeNativeCapture(captured, overlay, snapshot === null ? null : { snapshot, software }, output.format);
+            if (this.isStale(generation)) throw new Error('映像の切替中です');
             const now = this.broadcastTime === null ? new Date() : new Date(this.broadcastTime.time + Date.now() - this.broadcastTime.receivedAt);
-            const filename = createCaptureFilename(this.programName || 'capture', now);
+            const filename = createCaptureFilename(this.programName || 'capture', now).replace(/\.jpg$/i, output.format === 'png' ? '.png' : '.jpg');
             let claimed = false;
             this.$emit('screenshotRequest', { dataUrl, filename, claim: () => { claimed = true; } });
             if (claimed) return;
@@ -324,6 +339,32 @@ class NativeVideo extends Vue {
         } finally {
             this.capturing = false;
         }
+    }
+
+    /** 撮影時の放送・録画情報を取得し、EXIF 用に固定する。 */
+    private async captureSnapshot(target: { isLive: boolean; channelId: number; recordedId: number | null; videoFileId: number }, capturedAtMs: number, position: number, isHalfWidth: boolean) {
+        let program: CaptureProgramSnapshot | null = null;
+        let channelName: string | null = null;
+        let startAt: number | null = null;
+        if (target.isLive) {
+            channelName = container.get<IChannelModel>('IChannelModel').findChannel(target.channelId, isHalfWidth)?.name ?? null;
+            try {
+                const schedules = await container.get<IScheduleApiModel>('IScheduleApiModel').getScheduleOnAir({ isHalfWidth, time: Math.round(capturedAtMs - Date.now()) });
+                const item = schedules.find(schedule => schedule.channel.id === target.channelId)?.programs.find(p => p.startAt <= capturedAtMs && capturedAtMs < p.endAt);
+                if (item) program = buildCaptureProgramSnapshot({ channelId: target.channelId, eventId: item.id % 100000, title: item.name, description: item.description, startAt: item.startAt, endAt: item.endAt });
+            } catch (err) { console.warn('キャプチャ用の番組情報を取得できませんでした', err); }
+        } else {
+            if (target.recordedId !== null) {
+                try {
+                    const item = await container.get<IRecordedApiModel>('IRecordedApiModel').get(target.recordedId, isHalfWidth);
+                    program = buildCaptureProgramSnapshot({ channelId: item.channelId, eventId: item.programId === undefined ? null : item.programId % 100000, title: item.name, description: item.description, startAt: item.startAt, endAt: item.endAt });
+                    channelName = item.tsChannelName ?? item.channelName ?? null;
+                } catch (err) { console.warn('キャプチャ用の録画番組情報を取得できませんでした', err); }
+            }
+            try { startAt = (await container.get<IVideoApiModel>('IVideoApiModel').getMetadata(target.videoFileId)).startAt ?? null; }
+            catch (err) { console.warn('キャプチャ用の録画ファイル情報を取得できませんでした', err); }
+        }
+        return createCaptureSnapshot({ source: target.isLive ? 'live' : 'recorded', capturedAtMs: target.isLive ? capturedAtMs : resolveRecordedCaptureTime(startAt, position), playbackPositionSec: target.isLive ? null : position, program, channelName, recordedId: target.isLive ? null : target.recordedId, videoFileId: target.isLive ? null : target.videoFileId });
     }
 
     private showCaptureError(error: unknown): void {

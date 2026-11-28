@@ -20,6 +20,8 @@ class OfflineMpeg2Video extends BaseVideo {
     // キャプチャのファイル名に使う番組名 (BaseVideo で宣言し、@Prop はここで付ける)
     @Prop({ default: '' })
     public programName!: string;
+    @Prop({ default: null })
+    public captureOfflineInfo!: import('@/util/capture/CaptureManager').CaptureOfflineInfo | null;
 
     // オフライン視聴画面はコメントタブに取得失敗を出すので、プレイヤー上の通知は出さない
     protected override shouldNoticeJikkyoError(): boolean {

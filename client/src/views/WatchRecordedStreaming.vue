@@ -11,6 +11,9 @@
         <VideoContainer
             :programName="displayInfo === null ? '' : displayInfo.name"
             :channelName="displayInfo === null ? '' : displayInfo.channelName"
+            :mediaRecordedId="videoParam?.recordedId ?? null"
+            :hasNextEpisode="hasNextEpisode"
+            @nextEpisode="($refs.nextUpPanel as any)?.playNextEpisode()"
             v-if="videoParam !== null && isVideoSuspended === false"
             v-bind:key="videoKey"
             ref="videoContainer"
@@ -29,6 +32,7 @@
             <v-icon size="40">mdi-music-note</v-icon>
             <p>{{ backgroundAudioPlaceholderText }}</p>
         </div>
+        <NextUpPanel v-if="!isEnabledNextUpPanel && videoParam !== null" v-show="false" ref="nextUpPanel" :recordedId="videoParam.recordedId" :isHalfWidth="false" :mediaOnly="true" :streamingType="videoParam.type === 'RecordedStreaming' ? videoParam.streamingType : 'hls'" :mode="videoParam.mode" @nextEpisodeAvailable="hasNextEpisode = $event"></NextUpPanel>
         <v-alert v-if="streamingErrorMessage !== null" class="streaming-error" type="error" variant="tonal" role="alert">
             {{ streamingErrorMessage }}
         </v-alert>
@@ -46,6 +50,8 @@
                 <template v-slot:nextup>
                     <NextUpPanel
                         v-if="videoParam !== null"
+                        ref="nextUpPanel"
+                        @nextEpisodeAvailable="hasNextEpisode = $event"
                         :recordedId="videoParam.recordedId"
                         :isHalfWidth="false"
                         :streamingType="videoParam.type === 'RecordedStreaming' ? videoParam.streamingType : 'hls'"
@@ -119,6 +125,7 @@ type RecordedTargetValidation = { valid: true; videoFileType: apid.VideoFileType
     },
 })
 class WatchRecordedStreaming extends Vue {
+    public hasNextEpisode = false;
     public videoParam: VideoParam.RecordedStreamingParam | VideoParam.RecordedHLSParam | null = null;
     public streamingErrorMessage: string | null = null;
 

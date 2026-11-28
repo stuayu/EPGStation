@@ -100,6 +100,7 @@ class NextUpPanel extends Vue {
     @Prop({ default: false }) public isHalfWidth!: boolean;
     @Prop({ default: null }) public streamingType!: RecordedStreamingType | null;
     @Prop({ default: null }) public mode!: number | null;
+    @Prop({ default: false }) public mediaOnly!: boolean;
 
     public data: NextUpData | null = null;
     public loading = false;
@@ -176,18 +177,32 @@ class NextUpPanel extends Vue {
         return this.resolveSeriesNextTarget();
     }
 
+    @Watch('seriesNextTarget', { immediate: true })
+    public onSeriesNextTargetChanged(target: NextUpTarget | null): void {
+        this.$emit('nextEpisodeAvailable', target !== null);
+    }
+
+    /** OS の次トラック操作から次話へ進む */
+    public playNextEpisode(): void {
+        const target = this.seriesNextTarget;
+        if (target === null) return;
+        this.cancelCountdown();
+        this.play(target);
+    }
+
     public created(): void {
         // §11: タブ選択をクライアント設定から復元する
         this.tab = this.settingModel.tmp.nextUpPanelTab;
         // §12: 将来のリモコン操作を見据えたキーボードショートカット (N キーで次を再生)
-        document.addEventListener('keydown', this.onKeydown);
+        if (!this.mediaOnly) document.addEventListener('keydown', this.onKeydown);
     }
 
     public mounted(): void {
-        this.setupObserver();
+        if (!this.mediaOnly) this.setupObserver();
     }
 
     public beforeUnmount(): void {
+        this.$emit('nextEpisodeAvailable', false);
         document.removeEventListener('keydown', this.onKeydown);
         this.clearCountdownTimer();
         this.teardownObserver();
@@ -244,6 +259,7 @@ class NextUpPanel extends Vue {
      * 監視対象は 1 つだけに保ち、続きが無い場合は監視自体を止める
      */
     private setupObserver(): void {
+        if (this.mediaOnly) return;
         this.teardownObserver();
 
         if (typeof IntersectionObserver === 'undefined') {
@@ -567,6 +583,7 @@ class NextUpPanel extends Vue {
      * @param remainingSeconds: number
      */
     public onVideoRemainingTime(remainingSeconds: number): void {
+        if (this.mediaOnly) return;
         if (this.countdownCanceled === true || this.showCountdown === true) return;
         if (this.isAutoPlayEnabled() === false) return;
         if (remainingSeconds > NextUpPanel.COUNTDOWN_TRIGGER_SECONDS) return;
@@ -581,6 +598,7 @@ class NextUpPanel extends Vue {
      * 動画が短くカウントダウンが発火しなかった場合のみ即座に次へ遷移する
      */
     public onVideoEnded(): void {
+        if (this.mediaOnly) return;
         if (this.showCountdown === true || this.countdownCanceled === true) return;
         if (this.isAutoPlayEnabled() === false) return;
 

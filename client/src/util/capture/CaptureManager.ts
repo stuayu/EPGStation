@@ -19,6 +19,12 @@ export const CAPTURE_DEFAULT_SOFTWARE = 'EPGStation';
 export type CaptureSource = 'live' | 'recorded';
 export type CaptureLayerKind = 'caption' | 'superimpose' | 'comment';
 export type CaptureImageFormat = 'jpeg' | 'png';
+
+/** 旧設定も含む端末設定から保存形式と EXIF の有効状態を解決する。 */
+export function resolveCaptureOutputSettings(settings: { captureFormat?: string; captureEmbedMetadata?: boolean }): { format: CaptureImageFormat; embedMetadata: boolean } {
+    const format = settings.captureFormat === 'png' ? 'png' : 'jpeg';
+    return { format, embedMetadata: format === 'jpeg' && settings.captureEmbedMetadata !== false };
+}
 /** reuse-jpeg: 入力 JPEG をそのまま使う (再圧縮しない) / reencode: Canvas で描き直して書き出す */
 export type CaptureEncodingPlan = 'reuse-jpeg' | 'reencode';
 export type CaptureFrameSource = Blob | ImageBitmap | HTMLCanvasElement | OffscreenCanvas | HTMLVideoElement;
@@ -43,6 +49,15 @@ export interface CaptureProgramSnapshot {
     endAt: number;
 }
 
+/** オフライン保存時に保持した録画情報。 */
+export interface CaptureOfflineInfo {
+    program: CaptureProgramSnapshot | null;
+    channelName: string | null;
+    videoFileStartAt: number | null;
+    recordedId: number | null;
+    videoFileId: number;
+}
+
 export interface CaptureSnapshotInput {
     source: CaptureSource;
     /** 映像の放送時刻 (UNIX ms)。取れなければ null (sentinel 時刻で書く) */
@@ -52,6 +67,8 @@ export interface CaptureSnapshotInput {
     /** 番組情報。取れなければ null (sentinel で書く) */
     program: CaptureProgramSnapshot | null;
     channelName: string | null;
+    recordedId?: number | null;
+    videoFileId?: number | null;
 }
 
 /** 要求時点で固定したキャプチャ条件。createCaptureSnapshot() 以外で作らない */
@@ -61,11 +78,13 @@ export interface CaptureSnapshot {
     readonly playbackPositionSec: number | null;
     readonly program: Readonly<CaptureProgramSnapshot> | null;
     readonly channelName: string | null;
+    readonly recordedId: number | null;
+    readonly videoFileId: number | null;
 }
 
 export interface CaptureMetadataBundle {
     konomi: KonomiCaptureMetadata;
-    epgs: EpgsCaptureExtension;
+    epgs: EpgsCaptureExtension & { recorded_id: number | null; video_file_id: number | null };
 }
 
 /**
@@ -188,6 +207,20 @@ export function buildCaptureProgramSnapshot(input: {
     };
 }
 
+/** 保存された録画スナップショットから対象ファイルと番組を取り出す。 */
+export function createOfflineCaptureInfo(video: { videoId: number; program: unknown }, channelName: string | null): CaptureOfflineInfo | null {
+    if (video.program === null || typeof video.program !== 'object') return null;
+    const item = video.program as Record<string, unknown>;
+    const files = Array.isArray(item.videoFiles) ? item.videoFiles : [];
+    const file = files.find((value: { id?: number } | null) => value?.id === video.videoId) as { startAt?: unknown } | undefined;
+    const program = typeof item.channelId === 'number' && typeof item.startAt === 'number' && typeof item.endAt === 'number'
+        ? buildCaptureProgramSnapshot({ channelId: item.channelId, eventId: typeof item.programId === 'number' ? item.programId % 100000 : null,
+            title: typeof item.name === 'string' ? item.name : '', description: typeof item.description === 'string' ? item.description : null,
+            startAt: item.startAt, endAt: item.endAt }) : null;
+    return { program, channelName, videoFileStartAt: typeof file?.startAt === 'number' ? file.startAt : null,
+        recordedId: typeof item.id === 'number' ? item.id : null, videoFileId: video.videoId };
+}
+
 /**
  * 要求時点の値を凍結した CaptureSnapshot を作る。入力オブジェクトを後から書き換えても結果は変わらない。
  * 放送時刻が不正な番組は番組未取得として扱う (sentinel で書く)。
@@ -217,6 +250,8 @@ export function createCaptureSnapshot(input: CaptureSnapshotInput): CaptureSnaps
         playbackPositionSec: position !== null && position >= 0 ? position : null,
         program,
         channelName: typeof input.channelName === 'string' && input.channelName !== '' ? input.channelName : null,
+        recordedId: finiteOrNull(input.recordedId ?? null),
+        videoFileId: finiteOrNull(input.videoFileId ?? null),
     });
 }
 
@@ -244,7 +279,7 @@ export function buildCaptureMetadataBundle(snapshot: CaptureSnapshot, composited
         is_comment_composited: composited.comment,
         captured_playback_position: snapshot.playbackPositionSec ?? undefined,
     });
-    const epgs: EpgsCaptureExtension = {
+    const epgs: CaptureMetadataBundle['epgs'] = {
         schema_version: 1,
         series_title: null,
         season_number: null,
@@ -258,6 +293,8 @@ export function buildCaptureMetadataBundle(snapshot: CaptureSnapshot, composited
         recording_mode: null,
         recording_quality: null,
         is_superimpose_composited: composited.superimpose,
+        recorded_id: snapshot.recordedId,
+        video_file_id: snapshot.videoFileId,
     };
 
     return { konomi, epgs };

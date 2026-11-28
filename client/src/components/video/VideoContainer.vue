@@ -19,6 +19,7 @@
                     v-on:loadeddata="onLoadeddata"
                     v-on:canplay="onCanplay"
                     v-on:jikkyoComment="onJikkyoComment"
+                    v-on:jikkyoError="onJikkyoError"
                     v-on:timeupdate="onTimeupdate"
                     v-on:pause="onPause"
                     v-on:ended="onEnded"
@@ -30,6 +31,7 @@
                     v-if="videoParam.type == 'OfflineHLS'"
                     ref="video"
                     v-bind:programName="programName"
+                    v-bind:captureOfflineInfo="captureOfflineInfo"
                     v-bind:videoSrc="videoParam.src"
                     v-bind:durationSeconds="videoParam.durationSeconds"
                     v-bind:offlineChapters="videoParam.chapters"
@@ -57,6 +59,7 @@
                     v-if="videoParam.type == 'OfflineOriginalMpeg2'"
                     ref="video"
                     v-bind:programName="programName"
+                    v-bind:captureOfflineInfo="captureOfflineInfo"
                     v-bind:videoSrc="videoParam.src"
                     v-bind:durationSeconds="videoParam.durationSeconds"
                     v-bind:offlineChapters="videoParam.chapters"
@@ -83,6 +86,7 @@
                     v-if="videoParam.type == 'OfflineOriginalHevc'"
                     ref="video"
                     v-bind:programName="programName"
+                    v-bind:captureOfflineInfo="captureOfflineInfo"
                     v-bind:videoSrc="videoParam.src"
                     v-bind:durationSeconds="videoParam.durationSeconds"
                     v-bind:offlineOriginalFileSize="videoParam.offlineOriginalFileSize"
@@ -116,6 +120,7 @@
                     v-bind:mode="nativeLiveSource?.mode ?? nativeRecordedSource?.mode ?? 0"
                     v-bind:isLive="nativeRecordedSource === null"
                     v-bind:videoFileId="nativeRecordedSource?.videoFileId ?? 0"
+                    v-bind:recordedId="nativeRecordedSource !== null && 'recordedId' in videoParam ? videoParam.recordedId : null"
                     v-bind:initialPosition="nativeInitialPosition"
                     v-bind:durationSeconds="nativeRecordedDuration"
                     v-bind:hlsMode="nativeRecordedHlsMode"
@@ -147,6 +152,7 @@
                     v-on:loadeddata="onLoadeddata"
                     v-on:canplay="onCanplay"
                     v-on:jikkyoComment="onJikkyoComment"
+                    v-on:jikkyoError="onJikkyoError"
                     v-on:error="onVideoError"
                     v-on:playbackTransition="onPlaybackTransition"
                     v-on:qualitySwitched="onQualitySwitched"
@@ -174,6 +180,7 @@
                     v-on:loadeddata="onLoadeddata"
                     v-on:canplay="onCanplay"
                     v-on:jikkyoComment="onJikkyoComment"
+                    v-on:jikkyoError="onJikkyoError"
                     v-on:timeupdate="onTimeupdate"
                     v-on:pause="onPause"
                     v-on:ended="onEnded"
@@ -202,6 +209,7 @@
                     v-on:loadeddata="onLoadeddata"
                     v-on:canplay="onCanplay"
                     v-on:jikkyoComment="onJikkyoComment"
+                    v-on:jikkyoError="onJikkyoError"
                     v-on:timeupdate="onTimeupdate"
                     v-on:pause="onPause"
                     v-on:ended="onEnded"
@@ -227,6 +235,7 @@
                     v-on:loadeddata="onLoadeddata"
                     v-on:canplay="onCanplay"
                     v-on:jikkyoComment="onJikkyoComment"
+                    v-on:jikkyoError="onJikkyoError"
                     v-on:error="onVideoError"
                     v-on:playbackTransition="onPlaybackTransition"
                     v-on:qualitySwitched="onQualitySwitched"
@@ -280,6 +289,7 @@
 </template>
 
 <script lang="ts">
+import { isRequestedPlayPositionInRange } from '@/components/video/ResumePositionUtil';
 import LiveHLSVideo from '@/components/video/LiveHLSVideo.vue';
 import NormalVideo from '@/components/video/NormalVideo.vue';
 import RecordedHLSStreamingVideo from '@/components/video/RecordedHLSStreamingVideo.vue';
@@ -320,6 +330,7 @@ import UaUtil from '@/util/UaUtil';
 import BaseVideo, { PlaybackContainerSwitchRequest, ScreenshotRequest } from '@/components/video/BaseVideo';
 import container from '@/model/ModelContainer';
 import IVideoApiModel from '@/model/api/video/IVideoApiModel';
+import IRecordedApiModel from '@/model/api/recorded/IRecordedApiModel';
 import DPlayer from 'dplayer';
 import { DataBroadcastingConnectParam } from '@/util/DataBroadcastingManager';
 import { JikkyoComment } from '@/util/JikkyoCommentClient';
@@ -366,6 +377,12 @@ import {
     },
 })
 class VideoContainer extends Vue {
+    @Prop({ default: null }) public captureOfflineInfo!: import('@/util/capture/CaptureManager').CaptureOfflineInfo | null;
+    @Prop({ default: null }) public artworkSrc!: string | null;
+    @Prop({ default: null }) public mediaRecordedId!: number | null;
+    @Prop({ default: false }) public hasNextEpisode!: boolean;
+    private recordedArtworkSrc: string | null = null;
+    private artworkRequest = 0;
     @Prop({ default: '' })
     public programName!: string;
 
@@ -1124,6 +1141,7 @@ class VideoContainer extends Vue {
     private collectPlaybackStatRows(): PlaybackStatRow[] {
         const el = this.getHtmlVideo();
         const nativeRef = this.$refs.nativeVideo as { getNativeStatsSnapshot?: () => { stats: NativePlayerStats | null; bufferedSec: number }; getJikkyoConnectionState?: () => PlaybackStatsInput['jikkyoState'] } | undefined;
+        const video = this.getVideo();
         const native = nativeRef?.getNativeStatsSnapshot?.() ?? null;
         const selected = this.playbackProfiles.find(profile => profile.id === this.selectedPlaybackId) ?? null;
         const mpegtsSpeed = (this.getPlaybackDPlayer() as any)?.plugins?.mpegts?.statisticsInfo?.speed;
@@ -1140,9 +1158,8 @@ class VideoContainer extends Vue {
             decodedFrames: el !== null ? VideoContainer.readDecodedFrameCount(el) : (native?.stats?.totalFrames ?? null),
             droppedFrames: el !== null ? VideoContainer.readDroppedFrameCount(el) : (native?.stats?.droppedFrames ?? null),
             stallCount: this.stallCount,
-            // 実況の接続状態とコメント統計は BaseVideo が持つため、ここからは取れない (不明と表示する)
-            jikkyoState: nativeRef?.getJikkyoConnectionState?.() ?? null,
-            commentStats: null,
+            jikkyoState: nativeRef?.getJikkyoConnectionState?.() ?? video?.getJikkyoConnectionState() ?? null,
+            commentStats: video?.getCommentStats() ?? null,
         };
 
         return buildPlaybackStatRows(input);
@@ -1763,6 +1780,13 @@ class VideoContainer extends Vue {
             this.resumeReady = true;
             return;
         }
+        // 視聴 URL で位置が指定された通常の録画は、視聴位置の履歴より優先する (長さの範囲外は無視して従来どおり)
+        const requestedPosition = this.videoParam.type === 'Normal' && 'playPosition' in this.videoParam ? this.videoParam.playPosition : undefined;
+        if (typeof requestedPosition === 'number' && isRequestedPlayPositionInRange(requestedPosition, video.getDuration())) {
+            video.setCurrentTime(requestedPosition);
+            this.resumeReady = true;
+            return;
+        }
         if (id === null) {
             const position = 'playPosition' in this.videoParam ? this.videoParam.playPosition : undefined;
             if (typeof position === 'number' && position > 0) video.setCurrentTime(position);
@@ -1861,6 +1885,8 @@ class VideoContainer extends Vue {
             }),
         );
         this.updateMediaSessionMetadata();
+        this.onNextEpisodeAvailabilityChanged();
+        void this.onMediaRecordedIdChanged();
     }
 
     /** 再生種別がライブか (ライブは seek 系を Media Session に出さない) */
@@ -1873,13 +1899,38 @@ class VideoContainer extends Vue {
         this.mediaSessionController?.setMetadata({
             title: this.programName === '' ? 'EPGStation' : this.programName,
             artist: this.channelName,
+            artworkSrc: this.mediaRecordedId === null ? this.artworkSrc : this.recordedArtworkSrc,
+            artworkType: this.isLivePlayback() ? 'image/png' : 'image/jpeg',
         });
     }
 
     @Watch('programName')
     @Watch('channelName')
+    @Watch('artworkSrc')
     public onMediaSessionMetadataChanged(): void {
         this.updateMediaSessionMetadata();
+    }
+
+    @Watch('mediaRecordedId')
+    public async onMediaRecordedIdChanged(): Promise<void> {
+        const request = ++this.artworkRequest;
+        const id = this.mediaRecordedId;
+        this.recordedArtworkSrc = null;
+        this.updateMediaSessionMetadata();
+        if (id === null) return;
+        try {
+            const recorded = await container.get<IRecordedApiModel>('IRecordedApiModel').get(id, false);
+            if (request !== this.artworkRequest) return;
+            this.recordedArtworkSrc = recorded.thumbnails?.length ? `./api/thumbnails/${recorded.thumbnails[0]}` : null;
+            this.updateMediaSessionMetadata();
+        } catch {
+            // サムネイルが取れない場合も再生を続ける
+        }
+    }
+
+    @Watch('hasNextEpisode')
+    public onNextEpisodeAvailabilityChanged(): void {
+        this.mediaSessionController?.setNextTrack(this.hasNextEpisode ? () => this.$emit('nextEpisode') : null);
     }
 
     /**

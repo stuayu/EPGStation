@@ -112,6 +112,21 @@ test('nexttrack は呼び出し側がコールバックを渡したときだけ�
     assert.equal(nextCount, 1);
 });
 
+test('次話の取得後に nexttrack を登録し、候補が消えたら解除する', () => {
+    const session = fakeMediaSession();
+    const { handlers } = handlerHandlers();
+    const controller = new MediaSessionController({ kind: 'recorded', isNative: false, mediaSession: session, handlers });
+    let count = 0;
+    controller.setNextTrack(() => count++);
+    session.handlers.get('nexttrack')({});
+    assert.equal(count, 1);
+    controller.setNextTrack(null);
+    assert.equal(session.handlers.get('nexttrack'), null);
+    controller.dispose();
+    controller.setNextTrack(() => count++);
+    assert.equal(session.handlers.get('nexttrack'), null);
+});
+
 test('ネイティブ実行では何も登録せず、メタデータ・再生状態も触らない', () => {
     const session = fakeMediaSession();
     const { handlers } = handlerHandlers();
@@ -178,6 +193,8 @@ test('メタデータは番組名・局名・サムネイルを MediaMetadata �
 
     controller.setMetadata({ title: '番組名' });
     assert.deepEqual(received[1].artwork, []);
+    controller.setMetadata({ title: '番組名', artworkSrc: './api/channels/1/logo', artworkType: 'image/png' });
+    assert.equal(received[2].artwork[0].type, 'image/png');
 });
 
 test('再生状態は playing / paused で反映する', () => {
