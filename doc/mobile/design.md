@@ -1,6 +1,6 @@
 # EPGStation モバイルアプリ (Android / iOS / iPadOS) 設計書
 
-状態: **Phase 0 (設計) 完了 / Phase 1〜2 着手**。本書は設計判断とその根拠の正。実装の進捗は [progress.md](progress.md)。
+状態: **Phase 0 (設計) 完了 / Phase 1〜3 着手** (Phase 3 のネイティブプレイヤーは実験機能として Web UI から使える。既定 OFF)。本書は設計判断とその根拠の正。実装の進捗は [progress.md](progress.md)。
 
 - 設計・レビュー: 指示役 (Opus)。実装: Codex (gpt-6.1-terra / effort medium)
 - 調査の一次資料: Phase 0 のコード調査 (本書末尾「調査結果の要点」)。プラットフォーム挙動は**実機未検証**のものを「仮説」と書く
@@ -138,7 +138,8 @@ SecureCredentialStore: iOS Keychain / Android Keystore + EncryptedFile。キー�
    ゲートウェイ経由で全機能 (実況・字幕・データ放送・SNS・キャプチャ) が Web 版と同一コードで動くことを確認する。
    キャプチャの canvas 汚染も同一オリジンなので起きない
 2. **Phase 3 (性能)**: ネイティブプレイヤーをオプションとして追加。映像は WebView の背面のネイティブ Surface に描画し、
-   WebView を透過させて既存の UI・字幕・弾幕を重ねる
+   WebView を透過させて既存の UI を重ねる。**実装状況**: 設定「ネイティブプレイヤーを使う (実験的)」(既定 OFF、ライブのみ) で有効。
+   Android は ExoPlayer、iOS は AVPlayer。実況・字幕の重ね合わせは未実装 (progress.md 第 3 波)
 
 ### 4.2 PlaybackEngine 抽象
 
@@ -159,6 +160,7 @@ interface PlaybackEngine {
 }
 ```
 
+- **実装状況**: 下記の interface と `client/src/player/` は**未導入**。ネイティブ経路は `client/src/components/video/NativeVideo.vue` と `client/src/platform/NativePlayer.ts` に直接実装し、DPlayer 側 (`VideoContainer.vue`) から分岐している。抽象化は実況・字幕の重ね合わせを足す段で検討する
 - `WebPlaybackEngine`: 既存 DPlayer を包む。**最初の実装はここ**。`BaseVideo.ts` の責務 (調査結果 3 章の表) のうち
   DPlayer 非依存の部分 (実況の時刻計算・キャプチャ合成・音声選択ロジック・チャプター) を順に `player/managers/` へ移す
 - `NativePlaybackEngine`: Capacitor プラグイン `EpgsPlayer` (Swift / Kotlin) を呼ぶ。状態は 250ms 以下の間隔ではなく
@@ -234,19 +236,20 @@ interface PlaybackEngine {
 
 | 機能 | Web | Android (WebView 経由) | iOS (WebView 経由) | ネイティブプレイヤー |
 | --- | --- | --- | --- | --- |
-| 番組表・予約・録画一覧・ルール | ✅ | ⏳ (ゲートウェイで無変更) | ⏳ | — |
-| EPGStation 標準ログイン | ✅ | ⏳ | ⏳ | — |
-| CF Access Service Token | — | ⏳ | ⏳ | ⏳ (ゲートウェイ経由) |
-| CF Access ブラウザログイン / Managed OAuth | — | ⏳ | ⏳ | ⏳ |
-| ライブ / 録画再生 (DPlayer) | ✅ | ⏳ | ⏳ | — |
-| MPEG-2 Direct Play (HW) | mpeg2toh264 | ⏳ mpeg2toh264 | ⏳ mpeg2toh264 | ⏳ Android のみ |
-| 実況・字幕・データ放送 | ✅ | ⏳ (同一コード) | ⏳ | ⏳ (透過 WebView 重畳) |
-| キャプチャ・SNS 添付 | ✅ | ⏳ | ⏳ | ⏳ |
-| 音声専用配信 (サーバ) | — | ⏳ | ⏳ | ⏳ |
-| バックグラウンド音声 | — | — | — | ⏳ |
-| PiP | ブラウザ依存 | — | — | ⏳ |
+| 番組表・予約・録画一覧・ルール | ✅ | 🟡 (ダッシュボード・録画一覧の表示のみ確認) | 🟡 (ダッシュボードの表示のみ確認) | — |
+| EPGStation 標準ログイン | ✅ | ⏳ (認証有効のサーバで未確認) | ⏳ | — |
+| CF Access Service Token | — | 🟡 (Cloudflare 実環境は未確認) | 🟡 (同左) | 🟡 (ゲートウェイが付与) |
+| CF Access ブラウザログイン | — | 🟡 (Cloudflare 実環境は未確認) | 🟡 (同左) | 🟡 (同左) |
+| CF Access Managed OAuth | — | ⏳ | ⏳ | ⏳ |
+| ライブ / 録画再生 (DPlayer) | ✅ | 🟡 (ライブは映像フレーム 0、録画は未確認) | ⏳ | — |
+| MPEG-2 Direct Play (HW) | mpeg2toh264 | ⏳ mpeg2toh264 | ⏳ mpeg2toh264 | 🟡 Android のみ (HW デコーダが無ければ m2tsll。実機未確認) |
+| 実況・字幕・データ放送 | ✅ | ⏳ (同一コード) | ⏳ | ⏳ 未対応 (画面に注記) |
+| キャプチャ・SNS 添付 | ✅ | ⏳ | ⏳ | 🟡 ネイティブ層のみ (iOS は Simulator で JPEG 取得。Web UI から未接続) |
+| 音声専用配信 (サーバ) | — | 🟡 (上流を差し替えた環境で確認、サーバの `/aac` 未デプロイ) | ⏳ | — |
+| バックグラウンド音声 | — | 🟡 (エミュレータで 1 回実測) | 🟡 (Simulator で実測) | — |
+| PiP | ブラウザ依存 | 🟡 (エミュレータで映像の継続を確認。映像のみ表示は未検証) | 🟡 (ビルドのみ) | — |
 | オフライン保存 | ✅ | ⏳ (SW が動けば既存のまま) | ⏳ | ⏳ ネイティブダウンロード |
-| 複数サーバ・LAN/外部切替 | — | ⏳ | ⏳ | ⏳ |
+| 複数サーバ・LAN/外部切替 | — | 🟡 (指紋確認・ネットワーク変化での再判定は実装、実環境未確認) | 🟡 (同左) | — |
 
 ## 9. 実装フェーズとタスク分割
 

@@ -2,7 +2,7 @@
 
 EPGStation を Cloudflare Access で保護しているとき、モバイルアプリから接続するための設定手順です。
 
-- 状態: Service Token は**実装済み** (Cloudflare 実環境での検証は未実施)。ブラウザログインと Managed OAuth は**予定**です。
+- 状態: Service Token とブラウザログインは **Android・iOS で実装済み** (どちらも Cloudflare 実環境での検証は未実施)。Managed OAuth は**予定**です。
 - 進捗の正は [progress.md](progress.md)、アプリ側の操作は [user-guide.md](user-guide.md) を参照してください。
 - 設定画面の名前や手順は Cloudflare 側の更新で変わることがあります。以下の手順は公式ドキュメントを基にした案です。設定時には必ず公式ドキュメントと照合してください。
   - Service Token: https://developers.cloudflare.com/cloudflare-one/identity/service-tokens/
@@ -14,11 +14,11 @@ EPGStation を Cloudflare Access で保護しているとき、モバイルア�
 | --- | --- | --- |
 | Service Token | 上流へ `CF-Access-Client-Id` / `CF-Access-Client-Secret` ヘッダーを付与 | 実装済み。Cloudflare 実環境での確認は未実施 |
 | Basic 認証 (Access より前段のリバースプロキシ向け) | 上流へ `Authorization: Basic` を付与 | 実装済み (Android・iOS とも。実環境での確認は未実施) |
-| ブラウザログイン (`CF_Authorization` Cookie を認証専用の画面で取得) | 未実装 | 予定 |
+| ブラウザログイン (`CF_Authorization` Cookie を認証専用の画面で取得) | 認証専用の WebView でログインし、取得した Cookie を上流への要求に付与 | 実装済み (Android・iOS)。Cloudflare 実環境での確認は未実施。3 章 |
 | Managed OAuth (Authorization Code + PKCE) | 未実装 | 予定。下記 4 章 |
 | Binding Cookie (`CF_Binding`) | 未実装 | 予定 |
 
-ゲートウェイは、上流の応答が Cloudflare Access のログイン画面 (`*.cloudflareaccess.com` への転送) だった場合、その HTML を WebView へ渡さず 401 (`{"gatewayError":"authRequired"}`) を返します。アプリはこの応答を受けて再認証の画面を出す処理をまだ持っていません。
+ゲートウェイは、上流の応答が Cloudflare Access のログイン画面 (`*.cloudflareaccess.com` への転送) だった場合、その HTML を WebView へ渡さず 401 (`{"gatewayError":"authRequired"}`) を返します。アプリはこの応答を受けて認証画面を開き、ログインが済むと Cookie を取り込んで Web UI を読み直します。
 
 ## 2. Service Token を使う手順
 
@@ -64,11 +64,13 @@ curl -i \
 
 EPGStation 自体の認証機能 (`auth.enabled`) を有効にしている場合、Service Token は Cloudflare の手前の通行証にすぎません。EPGStation のログイン画面は別途必要です。この組み合わせの実機確認は未実施です。
 
-## 3. 通常ログイン (ブラウザ) は予定
+## 3. ブラウザログイン (実装済み、実環境は未確認)
 
-Cloudflare Access のブラウザログインは、認証専用の画面で Access のログインページを開き、`CF_Authorization` Cookie を取得して端末へ保存する方式です。アプリにはまだ実装がありません。
+認証専用の画面で Access のログインページを開き、`CF_Authorization` Cookie を取得してアプリ内に保存する方式です。取得した Cookie は上流への要求に付与します (Android は `CloudflareLoginActivity`、iOS は `CloudflareAccessLogin.swift`)。
 
-設計上の注意として、Google を ID プロバイダーにしている場合、Google は埋め込み WebView での OAuth を許可していません。その構成では、ブラウザログインではなく Managed OAuth へ誘導する想定です (実装は予定)。
+- 接続が認証切れで弾かれると、アプリが自動で認証画面を開きます。手動で開く入口は接続先の編集画面にもあります。
+- ログイン完了後は Cookie を取り込み、Web UI を読み直します。
+- 注意: 認証画面は埋め込みの WebView で開きます。Google を ID プロバイダーにしている構成では、Google が埋め込み WebView でのログインを拒否する可能性があり、その場合は Managed OAuth (4 章、予定) が必要になります。この組み合わせは未確認です。
 
 ## 4. Managed OAuth は予定
 

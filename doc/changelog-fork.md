@@ -15,6 +15,8 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- モバイルのネイティブ映像プレイヤー (実験的) と PiP・フレームキャプチャを追加 → 2026-11-28
+- モバイルの複数サーバ・CF Access ブラウザログイン・ネットワーク変化への追従を追加 → 2026-11-28
 - iOS モバイルのローカルゲートウェイを追加 → 2026-11-28
 - Android モバイルのローカルゲートウェイ PoC を追加 → 2026-11-28
 
@@ -107,6 +109,22 @@ Android と同じ同一オリジン方式を iOS に追加。Swift Package の�
 ### ライブ・録画の音声専用 AAC 配信 API を追加
 
 モバイルアプリのバックグラウンド再生向けに、ライブと録画の `/api/streams/.../aac` を追加した。ADTS 音声を1本だけ返し、既存の音声トラック選択とライブ受信の上流共有、録画入力とシークを再利用する。ビットレート指定または副音声の分離・フィルタが必要な場合は AAC 再エンコードし、それ以外はコピーする。64 / 96 / 128 / 192 kbps を指定でき、`audioTrack=all` は受け付けない。外部プレイヤーの query token 認証に対応し、直接配信中はサーバー側で keep を継続する。配信設定の画質プロファイルや Web UI には追加しない。
+
+### モバイルのネイティブ映像プレイヤー (実験的) と PiP・フレームキャプチャを追加
+
+- **背景**: モバイルアプリのライブ映像は WebView 内の DPlayer で再生していたが、Android エミュレータでは映像フレームが描画されず、映像の性能を端末側の経路で測れていなかった
+- **変更**: Android は ExoPlayer、iOS は AVPlayer で映像を描画し、WebView を透過させて背面へ重ねる `EpgsNativePlayer` を追加した。Web UI の設定「ネイティブプレイヤーを使う (実験的)」(既定 OFF、端末ごと) が有効なときだけ、ライブ視聴でこれを使う。録画・オフライン保存は従来の経路のまま。Android は MPEG-2 の HW デコーダがあれば元 TS (`original`)、無ければ `m2tsll`、iOS は HLS を読む。実況・字幕は未対応 (画面に注記)
+- **変更**: Android は視聴中にホームへ戻ると PiP に入り、映像の配信を続ける。iOS の PiP はネイティブプレイヤー使用時だけ動き、PiP 中は背景音声へ切り替えず映像を維持する。PiP 中は視聴画面を映像だけの全面表示にする (前項目)
+- **変更**: フレームキャプチャは Android (PixelCopy) と iOS (AVPlayerItemVideoOutput) のネイティブ層に実装した。Web UI からはまだ呼んでいない (SNS 添付は従来の経路)
+- **実装場所**: `client/src/components/video/NativeVideo.vue`、`client/src/components/video/VideoContainer.vue` (`nativeLiveSource`)、`client/src/platform/` (`NativePlayer.ts`、`nativePlayerSettingsUtils.ts`、`nativePlayerSourceUtils.ts`、`pictureInPicture.ts`)、`mobile/android/app/src/main/java/io/github/stuayu/epgstation/player/`、`mobile/android/app/src/main/java/io/github/stuayu/epgstation/PipController.kt`、`mobile/ios/App/App/EpgsNativePlayer.swift`、`mobile/ios/App/App/NativePlayerSession.swift`
+- **注意点**: 検証は `doc/mobile/progress.md` の第 3 波を参照。Android エミュレータで映像表示と PiP での配信継続を確認し、iOS は Simulator で実サーバのライブ HEVC 1080p を再生しフレームを取得した。iOS の PiP と Android の PiP 窓の見え方、実機は未検証。Android の BG⇄FG 100 回試験では WebView の renderer がクラッシュする事象が出ており、修正中
+
+### モバイルの複数サーバ・CF Access ブラウザログイン・ネットワーク変化への追従を追加
+
+- **背景**: 接続先は 1 件しか保存できず、接続先を変えるにはアプリのデータを消す必要があった。Cloudflare Access の認証切れも再認証の入口が無かった。LAN と外部の切替は起動時に 1 回だけ判定していた
+- **変更**: 接続先を複数保存でき、一覧から選んで接続・編集・削除できるようにした (Android・iOS。旧形式の 1 件は移行)。Cloudflare Access のログイン画面へ転送されたときは認証画面を開き、取り込んだ Cookie で Web UI を読み直す (Android・iOS)。LAN の応答は初回登録時の指紋 (`/api/channels` から作る) と一致したときだけ使い、既定ネットワークの変化を 1 秒まとめて受けて上流を選び直す (Android: ConnectivityManager、iOS: NWPathMonitor)。背景音声の既定は原音 (再エンコードなし) に変えた
+- **実装場所**: `mobile/android/app/src/main/java/io/github/stuayu/epgstation/{ServerProfileModel.kt,ServerProfileJson.kt,ProfileEditActivity.kt,CloudflareLoginActivity.kt,CloudflareAccessCookies.kt,MainActivity.kt}`、`mobile/android/app/src/main/java/io/github/stuayu/epgstation/gateway/Gateway.kt`、`mobile/ios/App/App/{ProfileList.swift,ProfileStore.swift,CloudflareAccessLogin.swift,NetworkChangeMonitor.swift}`、`client/src/platform/backgroundAudioSettingsUtils.ts`
+- **注意点**: LAN の確認は 1.5 秒で打ち切る。実 Cloudflare Access 環境での認証と、実ネットワークでの LAN ↔ 外部の切替は未検証。Managed OAuth は未実装
 
 ## 2026-10-24
 

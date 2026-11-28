@@ -19,7 +19,7 @@
 | 起動 → 同梱 Web UI 表示 → API 中継 | 実装済み | **API 36 エミュレータで実測**: Web UI (DPlayer 含む JS) がゲートウェイから読み込まれ、`/api/auth` が上流 `/epg/api/auth` へ転送され `CF-Access-Client-Id` が付与された。ゲートウェイ secret は上流へ漏れていない。上流はスタブのため画面描画は未確認 |
 | 平文 HTTP 接続先の検証 (認証情報付き公開 HTTP を拒否) | 実装済み | JVM テスト 4 件 |
 | Keystore (AES-GCM) による設定保存 | 実装済み | エミュレータで保存・復号して起動できた |
-| LAN 到達性判定 (バックグラウンド、最大 2 秒待機) | 実装済み | JVM テスト 2 件。サーバ同一性確認・ネットワーク変化時の再判定は未実装 |
+| LAN 到達性判定 (起動時。確認は 1.5 秒で打ち切り、確認中の要求は最大 2 秒待機) | 実装済み | JVM テスト 2 件。サーバ同一性確認 (指紋) とネットワーク変化時の再判定は第 2 波の行を参照 |
 | 実 EPGStation (認証無効・Cloudflare 経由) での表示 | 実装済み | **エミュレータで実測**: ダッシュボード「録画済み 24/20885」、サムネイル・局ロゴ 26/26 枚表示、API 応答 67〜181ms。Service Worker が 127.0.0.1 origin で登録される |
 | Socket.IO | 実装済み | **実測**: WebSocket へ upgrade 済み (40 秒間 polling 要求が増えない) |
 | ライブ HLS | 既存 Web プレイヤー | **実測**: NHK総合・佐賀でデータ受信 (buffered 74 秒)、視聴画面を離れるとサーバの配信も停止 (`/api/streams` が空)。**映像フレームは 0** (エミュレータのソフトウェア GPU では復号できない見込み。実機未検証) |
@@ -60,8 +60,21 @@
 | アプリ診断 (通信量・速度・デコーダ一覧) | Web UI | UT。画面表示は未確認 |
 | デコーダ能力の検出 (`EpgsCodecs`) | Android | **実測 (API 36 エミュレータ)**: H.264 / HEVC は HW (`c2.goldfish.*`)、**MPEG-2 デコーダは無し**。実機未検証 |
 | iOS バックグラウンド音声 | iOS | **実測 (Simulator)**: 背景化 1 秒後に音声要求、音声再生後に映像接続を切断、復帰で映像を再接続 (0.5 秒) |
-| ネイティブ映像プレイヤー (`EpgsNativePlayer`、ExoPlayer、WebView 背面の SurfaceView) | Android | **実測 (エミュレータ)**: H.264 TS を HW デコーダ `c2.goldfish.h264.decoder` で 7.8 秒 234 フレーム・ドロップ 0。**WebView を透過にすると Web UI の下に映像が描画される** (重ね合わせ方式が成立)。サーバの HEVC (m2tsll) はエミュレータでフレームが出ない (WebView の HLS も同じ。エミュレータの HEVC の問題と推定、実機未検証)。MPEG-2 はデコーダが無いと ExoPlayer が映像を黙って外し音声のみ再生になる → **`NO_DECODER` を通知するよう修正し、エミュレータで `NO_DECODER: video/mpeg2 を再生できるデコーダがありません` を確認**。Web UI からはまだ使っていない |
+| ネイティブ映像プレイヤー (`EpgsNativePlayer`、ExoPlayer、WebView 背面の SurfaceView) | Android | **実測 (エミュレータ)**: H.264 TS を HW デコーダ `c2.goldfish.h264.decoder` で 7.8 秒 234 フレーム・ドロップ 0。**WebView を透過にすると Web UI の下に映像が描画される** (重ね合わせ方式が成立)。サーバの HEVC (m2tsll) はエミュレータでフレームが出ない (WebView の HLS も同じ。エミュレータの HEVC の問題と推定、実機未検証)。MPEG-2 はデコーダが無いと ExoPlayer が映像を黙って外し音声のみ再生になる → **`NO_DECODER` を通知するよう修正し、エミュレータで `NO_DECODER: video/mpeg2 を再生できるデコーダがありません` を確認**。Web UI への接続は第 3 波の行を参照 |
 | ネイティブ映像プレイヤー | iOS (AVPlayer、HLS のみ) | **実測 (Simulator、実サーバ)**: ライブ HEVC 1080p の in-memory HLS を再生、位置が実時間で進む (3 秒ごとに 1.7→4.7→7.7→10.7→13.7)、ドロップ 0、2.7Mbps。透過 WebView の背面に描画される。HLS 開始直後は master だけ存在して variant が 404 になり、iOS の AVPlayer はそこで失敗する (macOS は回復した) → **再生前に variant playlist が 2 セグメント以上になるまで待つ必要がある** (Web UI 統合時に既存の ready 判定を使う)。ゲートウェイ secret は `AVURLAssetHTTPCookiesKey` の Cookie で variant・セグメントにも付く (macOS で確認) |
+
+### 第 3 波 (2026-11-28、ネイティブプレイヤーの Web UI 統合・PiP・フレームキャプチャ)
+
+コミット 7251f8f5 / 8e1945e6 / de386984 の範囲。ネイティブ映像プレイヤーは Web UI から設定付きで使えるようになったが、既定は OFF の実験機能。
+
+| 項目 | 実装 | 検証 |
+| --- | --- | --- |
+| ネイティブプレイヤーの Web UI 統合 (設定「ネイティブプレイヤーを使う (実験的)」、既定 OFF、端末ごと、ライブのみ) | Web UI: `client/src/components/video/NativeVideo.vue`、`VideoContainer.vue` (`nativeLiveSource`)、`client/src/platform/nativePlayerSettingsUtils.ts`、`nativePlayerSourceUtils.ts`。Android: 方式は MPEG-2 HW デコーダがあれば `original`、無ければ `m2tsll` (`NO_DECODER` 通知後は `m2tsll`)。iOS: HLS | **Android エミュレータで実測**: 視聴画面の映像枠へ描画され、Web UI の操作バーが映像の上に重なることを確認。**iOS は統合後の画面操作の記録が無く未検証**。実況・字幕は未対応 (画面に注記)。録画・オフライン保存は対象外 (従来の経路)。単体テスト (`test/ut/client-native-player-*.test.js`) を追加したが、本書の更新時点では再実行していない |
+| Android PiP | `MainActivity.onUserLeaveHint` → `PipController.kt` (視聴中にホームへ戻ると PiP へ入る) | **エミュレータで実測**: PiP に入り (pinned)、映像の配信が続くことを確認。JVM `PipPolicyTest` 8 件 |
+| PiP 中は映像だけを全面表示 (Android・iOS) | `client/src/platform/pictureInPicture.ts`、`pictureInPictureUtils.ts`、`client/src/components/watch/WatchPictureInPicture.css` (html の `app-pip-active`) | 単体テスト `test/ut/client-picture-in-picture.test.js`。**実機・エミュレータでの PiP 窓の見え方は未検証** |
+| iOS PiP (ネイティブプレイヤー使用時のみ) | `EpgsNativePlayer.swift`、`NativePlayerSession.swift`。PiP 中は背景音声へ切り替えず映像を維持し、2 秒以内に PiP が始まらない・背景で PiP が閉じた場合は背景音声へ切り替える | **ビルドのみ**。PiP の動作は未検証 |
+| ネイティブプレイヤーのフレームキャプチャ | Android: `EpgsNativePlayerPlugin.captureFrame` (PixelCopy、`FrameCapturer.kt`)。iOS: `EpgsNativePlayer.captureFrame` (AVPlayerItemVideoOutput) | **iOS Simulator で実測**: 実サーバのライブ HEVC 1080p 再生中に 1920x1080 の JPEG を 252ms で取得し、再生は継続、画像内容も確認。**Android はビルドと単体テスト** (`FrameCaptureMathTest` 11 件) のみで実機未検証。**Web UI からはまだ呼んでいない** (`client/src` に `captureFrame` の橋渡しが無く、SNS 添付のキャプチャは従来の DOM 経路のまま) |
+| 耐久試験 (Android エミュレータ、BG⇄FG 100 回) | バックグラウンド音声への切替と映像への復帰 (Android) | 40 回目まで PSS 130→152MB でクラッシュ無し。41〜50 回の間に **WebView の renderer がクラッシュし、アプリごと終了** (crashpad、renderer PSS 161MB)。50〜100 回は PSS 123〜130MB で安定したが、プロセス再起動後に視聴画面へ戻らず、音声切替は 100 回中 47 回だけ完了。**修正中** (renderer 落ちからの復帰)。再試験は未実施 |
 
 ## iOS
 
@@ -86,7 +99,13 @@
 
 ## 共通・未着手
 
-Managed OAuth、ネイティブプレイヤーの Web UI 統合 (実況・字幕の重ね合わせ、自動選択)、PiP、キャプチャのネイティブ化、オフラインのネイティブダウンロード、長時間耐久試験、実機での性能測定。
+- Managed OAuth (実環境で返るトークン形式の確認が先)
+- ネイティブプレイヤーの実況・字幕の重ね合わせ (現状は未対応)。設計書 4.2 の `PlaybackEngine` 抽象は未導入で、ネイティブ経路は `NativeVideo.vue` と `platform/NativePlayer.ts` に直接実装している
+- フレームキャプチャの Web UI 接続 (SNS 添付)
+- PiP 中の映像のみ表示の実機確認、iOS PiP の動作確認
+- 耐久試験で見つかった renderer クラッシュの修正と再試験 (BG⇄FG 100 回)
+- Wi-Fi / モバイル回線別の設定、オフライン保存のネイティブダウンロード
+- 実機での性能測定
 
 モバイル CI (`.github/workflows/mobile.yml`) は Android と iOS のビルド・自動テストを実行する。GitHub Actions 上での実行結果は未確認。
 
@@ -97,3 +116,10 @@ Managed OAuth、ネイティブプレイヤーの Web UI 統合 (実況・字幕
 - iOS Simulator の自動検証: DEBUG 起動引数 `-EPGSDevInitialHash '#/...'` (画面を開く) と `-EPGSDevEvalJS '0||(async()=>{...})()'` (起動 6 秒後に実行し結果を `EPGSDEV` で console へ)。`simctl launch --console-pty` で読む。**値が `(` で始まると UserDefaults が plist 配列として解釈して nil になる**ので先頭に `0||` を付ける。console を読むプロセスは同じコマンド内で待つ (コマンドを分けると終了して読めない)
 - iOS: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` を付けて `xcodebuild` / `swift test`。Simulator での接続先は DEBUG ビルド限定の起動引数 `-EPGSDevExternalURL <url>` で渡せる (`xcrun simctl launch <udid> io.github.stuayu.epgstation -EPGSDevExternalURL https://...`)
 - debug 署名の鍵がビルド環境ごとに異なると `INSTALL_FAILED_UPDATE_INCOMPATIBLE` になる。`adb uninstall io.github.stuayu.epgstation` してから入れ直す
+
+### WebView の描画プロセスのメモリ (Android エミュレータ、2026-11-28 実測)
+
+ライブ `type=original` (WebView 内で mpeg2toh264 が MPEG-2 → H.264 を WASM 変換し MSE で再生) を連続再生したときの WebView renderer の PSS:
+起動 12 秒後 425〜617MB、その後 30 秒ごとに 725 / 727 / 678 / 764 / 708 / 796MB (アプリ本体は約 130MB で安定)。
+耐久試験で renderer が落ちた直前は 161MB だったので、メモリ不足だけが原因とは断定できない (crashpad の minidump あり)。
+**Web 経路の MPEG-2 再生は端末メモリを大きく使う**ため、MPEG-2 HW デコーダのある端末ではネイティブプレイヤー (映像は WebView 外で復号) を使う価値が高い。実機の値は未計測。
