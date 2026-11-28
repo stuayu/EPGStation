@@ -61,6 +61,8 @@ import ISeriesEpisodesApiModel from './api/series/ISeriesEpisodesApiModel';
 import IEpisodeWatchApiModel from './api/series/IEpisodeWatchApiModel';
 import EpisodeWatchApiModel from './api/series/EpisodeWatchApiModel';
 import SeriesEpisodesApiModel from './api/series/SeriesEpisodesApiModel';
+import ISeriesCollectionApiModel from './api/series/ISeriesCollectionApiModel';
+import SeriesCollectionApiModel from './api/series/SeriesCollectionApiModel';
 import SeriesApiModel from './api/series/SeriesApiModel';
 import IAnnictSyncApiModel from './api/series/IAnnictSyncApiModel';
 import AnnictSyncApiModel from './api/series/AnnictSyncApiModel';
@@ -733,6 +735,7 @@ export const set = (container: Container): void => {
         .inSingletonScope();
     container.bind<ISeriesApiModel>('ISeriesApiModel').to(SeriesApiModel).inSingletonScope();
     container.bind<ISeriesEpisodesApiModel>('ISeriesEpisodesApiModel').to(SeriesEpisodesApiModel).inSingletonScope();
+    container.bind<ISeriesCollectionApiModel>('ISeriesCollectionApiModel').to(SeriesCollectionApiModel).inSingletonScope();
     container.bind<IEpisodeWatchApiModel>('IEpisodeWatchApiModel').to(EpisodeWatchApiModel).inSingletonScope();
     container.bind<IAnnictSyncApiModel>('IAnnictSyncApiModel').to(AnnictSyncApiModel).inSingletonScope();
     container.bind<ISeriesMappingApiModel>('ISeriesMappingApiModel').to(SeriesMappingApiModel).inSingletonScope();

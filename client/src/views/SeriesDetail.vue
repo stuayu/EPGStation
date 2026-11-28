@@ -148,6 +148,14 @@
                 複数録画・再放送: {{ duplicateEpisodeText }}
             </v-alert>
 
+            <!-- 話数の収集状況 (欠番・品質異常・未放送)。マスを押すと話数一覧の該当話へ移動して展開する -->
+            <SeriesCollectionHeatmap
+                v-if="collection && collection.episodes.length > 0"
+                :collection="collection"
+                @open-episode="openEpisodeFromCollection"
+            ></SeriesCollectionHeatmap>
+            <v-alert v-else-if="collectionError" type="warning" density="compact" variant="tonal" class="mb-3">収集状況を取得できませんでした</v-alert>
+
             <v-card v-if="futureProposals.length > 0" class="mb-3" variant="outlined">
                 <v-card-title class="text-subtitle-1">今後の放送予定・欠番補完</v-card-title>
                 <v-list>
@@ -428,6 +436,7 @@
 <script lang="ts">
 import SeriesExternalLinks from '@/components/series/SeriesExternalLinks.vue';
 import SeriesEpisodeList from '@/components/series/SeriesEpisodeList.vue';
+import SeriesCollectionHeatmap from '@/components/series/SeriesCollectionHeatmap.vue';
 import SeriesTitleDisplayMenu from '@/components/series/SeriesTitleDisplayMenu.vue';
 import SyobocalComment from '@/components/series/SyobocalComment.vue';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
@@ -453,7 +462,7 @@ interface BulkEdit {
     airType: apid.SeriesAirType;
 }
 
-@Component({ components: { TitleBar, SeriesTitleDisplayMenu, SeriesExternalLinks, SyobocalComment, SeriesEpisodeList } })
+@Component({ components: { TitleBar, SeriesTitleDisplayMenu, SeriesExternalLinks, SyobocalComment, SeriesEpisodeList, SeriesCollectionHeatmap } })
 class SeriesDetailView extends Vue {
     // 録画の再問い合わせ後に進捗を見に行く間隔と回数 (最大 2 分待って終わらなければ画面更新だけ行う)
     private static readonly BACKFILL_POLL_INTERVAL_MS = 2000;
@@ -479,6 +488,9 @@ class SeriesDetailView extends Vue {
     reanalyzeRefreshMetadata = true;
     annictMessage = '';
     futureProposals: MissingEpisodeProposal[] = [];
+    // 話数の収集状況 (ヒートマップ)。取得に失敗しても詳細画面の他の部分は表示する
+    collection: apid.SeriesCollection | null = null;
+    collectionError = false;
     reservingKey: string | null = null;
 
     isOpenCommentDialog = false;
@@ -768,6 +780,42 @@ class SeriesDetailView extends Vue {
     async load() {
         this.detail = await this.api.get(this.id, this.channelId ?? undefined);
         await this.loadEpisodes();
+        // 収集状況は話数一覧と独立に取る (失敗しても一覧は表示する)
+        void this.loadCollection();
+    }
+    /**
+     * 話数の収集状況 (ヒートマップ) を取り直す
+     */
+    async loadCollection(): Promise<void> {
+        try {
+            this.collection = await this.api.getCollection(this.id);
+            this.collectionError = false;
+        } catch (err) {
+            console.error(err);
+            this.collection = null;
+            this.collectionError = true;
+        }
+    }
+    /**
+     * ヒートマップのマスから該当話を話数一覧で展開し、その位置へスクロールする。
+     * 一覧は放送局の絞り込み・一括編集で表示されないことがあるので、その場合は理由を知らせる
+     * @param slot 押された話数の枠 (episodeId が無い枠はここへ来ない)
+     */
+    async openEpisodeFromCollection(slot: apid.SeriesCollectionEpisode): Promise<void> {
+        if (slot.episodeId === null) return;
+        if (this.isBulkMode || this.isSplitMode) {
+            this.snackbarState.open({ color: 'info', text: '一括編集・分割中は話数一覧を表示していません' });
+            return;
+        }
+        const episodeId = slot.episodeId;
+        if (!this.displayedEpisodes.some(episode => episode.episodeId === episodeId)) {
+            this.snackbarState.open({ color: 'info', text: '放送局の絞り込みで、この話数は表示されていません' });
+            return;
+        }
+        const key = String(episodeId);
+        if (!this.expandedEpisodes.includes(key)) this.expandedEpisodes = [...this.expandedEpisodes, key];
+        await this.$nextTick();
+        document.querySelector(`[data-episode-key="${key}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     /**
      * 作品コメントの編集ダイアログを開く

@@ -16,6 +16,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 ### 索引
 
 - 視聴画面のキーボードショートカットと、話数の別録画への再生位置引き継ぎ → 2026-11-29
+- シリーズ詳細の収集状況ヒートマップ (話数ごとの欠番・品質異常・未放送と再放送候補の提案) → 2026-11-29
 - 外部機器 (DLNA) の WebGUI と転送管理画面 → 2026-11-28
 - レコーダーとの転送ジョブ (Move / ダビング受信) → 2026-11-28
 - 録画のバックエンド切替 (Cold Standby) と切替の診断記録 → 2026-11-28
@@ -3682,3 +3683,22 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
 **実装場所**: `client/src/util/media/KeyboardShortcutController.ts` / `EpisodePlaybackCarry.ts` / `DocumentPipController.ts` (callback 追加のみ) / `src/util/VideoShortcutUtil.ts` (別名の項目と一覧の絞り込み) / `client/src/components/video/VideoContainer.vue` (生成・破棄・別名の処理・再生状態の登録) / `client/src/components/recorded/watch/NextUpPanel.vue` (シリーズタブの再生経路) / `client/src/views/WatchRecordedStreaming.vue` (position の読み取り) / `client/src/views/Settings.vue` と `client/src/model/storage/setting/**`。
 
 **未検証**: 実ブラウザでのキー操作 (既存のキーとの二重動作がないこと)、Document PiP 窓でのキー操作、NextUp からの引き継ぎ遷移、配信方式での開始位置 (ss) の実測。単体テストはキー判定・listener の付け外し・一覧の絞り込み・URL 組み立てだけを確かめている。
+## シリーズ詳細の収集状況ヒートマップと品質補完の提案 (2026-11-29)
+
+- 品質不明は `unknown` とし、未来の放送予定を後続話からの推定より優先する。総話数だけ既知でも枠を作り、再放送候補はシーズンを照合して 4K を含めて検索する。
+
+- **背景**: シリーズ詳細は録画の一覧と「欠番 N」「重複 N」のチップしか無く、どの話が保存済みで、どの話が品質異常 (ドロップ・スクランブル・欠落) か、未放送の話をどう扱うかが一目で分からなかった。欠番チップは SeriesContinuity の算出 (放送予定の総話数まで欠番の枠を広げる) のため、まだ放送されていない話も欠番に出ていた。
+- **変更**: `GET /api/series/{seriesId}/collection` を追加した。話数ごとに `saved` (正常な録画あり) / `alternative` (品質異常の録画と正常な別放送回の録画があり、正常側が最良) / `quality-issue` (最良候補でも異常) / `missing` (放送済みと判定でき録画なし) / `not-aired` (放送予定の未来分しか根拠が無い) / `unknown` (判定できない・話数不明) を返す。集計は正常話数・欠番・品質異常・録画件数・話数の件数・重複を持つ。シリーズ詳細の上部に 1 マス 1 話のヒートマップを置き、マスを押すと話数一覧の該当話を展開してその位置へスクロールする。
+- **判定の根拠**: 録画の品質は `RecordedQualityUtil` と `SeriesRecordingSelector` (最良候補の選び方) をそのまま使う。放送済みの根拠は (1) 放送回 (`series_broadcast`) の開始時刻が過去 (2) 話数の `airedAt` が過去 (3) 後続の話に録画がある、のいずれか。未来の放送回・`airedAt` があれば未放送。**総話数だけでは欠番にしない**。どの根拠も無い話は `unknown`。総話数が不明なら枠は既知の録画・話数の範囲だけ。
+- **録画の件数と話数**: 枠は話数番号で作る。`recordedCount` は紐づく録画の件数、`playableCount` はそのうち保存先ファイルが実在する件数 (ファイル数ではない)。保存先が無い録画は再生候補に数えず、理由に「保存先が見つからない」を出す。
+- **再放送候補 (提案のみ)**: `quality-issue` の話数だけ、EPG の番組 (作品名で 1 回だけ検索) から同じ作品・同じ話数 (話数番号の完全一致) の未来の番組を最大 5 件返す。予約・取り込み・元録画の削除は行わない。画面には日時付きで並べるだけ。
+- **実装場所**: 判定は純粋関数 `src/model/series/SeriesCollection.ts` (`buildSeriesCollection` / `pickReplacementCandidates`)。材料の集めは `src/model/api/series/SeriesCollectionApiModel.ts` (録画・録画結果・保存先の確認は件数によらず定数回・200 件ずつのまとめ取り)。放送回の一覧は `ISeriesBroadcastDB.listBySeriesId()` を追加。ルートは `src/model/service/api/series/{seriesId}/collection.ts`。画面は `client/src/components/series/SeriesCollectionHeatmap.vue`、表示の純粋関数は `client/src/util/SeriesCollectionView.ts`。色だけに頼らず、アイコン・文字・`aria-label` で状態を示す。スマホ幅では折り返す。
+- **注意点 (既存の SeriesContinuity を直接使わない理由)**: `analyzeSeriesContinuity()` は総話数で欠番の枠を広げ、録画間隔からのペース推定で「放送済みのはず」の話まで列挙する。録画の開始時刻が近い (間隔が数秒〜数分) と推定ペースが極小になり、欠番の列挙が数十億件になってメモリを使い切る (単体テストで OOM を再現)。そのため新しい判定では使わず、重複の数え方だけを同じ定義 (同じ話数に録画が 2 件以上) で再実装した。既存の「欠番 N」チップ・アラートは従来どおり SeriesContinuity の値を出すので、この画面の欠番数とは一致しない場合がある (新しい集計は未放送と不明を欠番に含めない)。
+- **注意点 (同じ放送の判定)**: 両方の録画に放送回 ID があればそれで決める。放送回が無い録画どうしは、同じ放送局で開始時刻の差が 15 分未満なら同じ放送とみなす (録画の開始余白の違いを吸収するための近似)。
+- **注意点 (切り詰め)**: 話数の枠は 1 回の応答で最大 2000 件 (`SERIES_COLLECTION_MAX_SLOTS`)。超えたら先頭から切り詰め `truncated` を立てる。集計は切り詰め前の全体で数える。話数不明の枠は切り詰めても残す。
+- **テスト**:
+  - UT `series-collection.test.js` (状態ごとの判定、未放送を欠番にしない、放送済みの欠番、録画件数と話数の区別、総話数不明、話数不明の枠、保存先なし、一覧の位置、切り詰め、重複、シーズン、再放送候補の絞り込み)
+  - UT `series-collection-api-model.test.js` (材料の取得が定数回・200 件ごとのまとめ取り、EPG 検索は作品ごとに 1 回、機能無効とシリーズ不在)
+  - UT `client-series-collection-view.test.js` (表示の純粋関数)
+  - ITA `series-broadcast-sqlite.test.js` の追加ケース (実 SQLite で放送回・話数・保存先の有無を読んで判定する)
+- **未検証**: 実ブラウザでの画面 (375px / 1280px のマスの折り返し、クリックでの展開とスクロール) は未検証。指示役が実機で、`curl -s 'http://localhost:8888/api/series/<seriesId>/collection' | head -c 800` で応答を、シリーズ詳細画面でマスの押下を確認すること。EPG の再放送候補は作品名の検索に依存するため、同名の別作品や表記ゆれは拾えない場合がある。

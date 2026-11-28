@@ -10,6 +10,8 @@ export type SeriesPendingMatchItem = apid.SeriesPendingMatchItem;
 export type SeriesPendingListResult = apid.SeriesPendingListResult;
 export type SeriesAliasItem = apid.SeriesAliasItem;
 export type MissingEpisodeProposal = apid.MissingEpisodeProposal;
+export type SeriesCollection = apid.SeriesCollection;
+export type SeriesCollectionEpisode = apid.SeriesCollectionEpisode;
 export type SeriesBackfillOption = apid.SeriesBackfillOption;
 export type SeriesBackfillResult = apid.SeriesBackfillResult;
 export type SeriesAnalyzeResult = apid.SeriesAnalyzeResult;
@@ -121,6 +123,12 @@ export default interface ISeriesApiModel {
     getMissingEpisodeProposals(seriesId: number): Promise<MissingEpisodeProposal[]>;
     get(id: number, channelId?: number): Promise<SeriesDetail>;
     getEpisodes(seriesId: number, offset?: number, limit?: number): Promise<apid.SeriesEpisodesResult>;
+    /**
+     * シリーズの話数ごとの収集状況 (ヒートマップ用)。再放送候補は提案のみで、予約はこの取得では行わない
+     * @param seriesId: number
+     * @return Promise<apid.SeriesCollection>
+     */
+    getCollection(seriesId: number): Promise<apid.SeriesCollection>;
     /**
      * 話数単位の視聴履歴一覧 (視聴状態を持つ話数を最後に更新された順に返す)
      * @param option: 取得条件

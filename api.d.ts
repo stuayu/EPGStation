@@ -2758,6 +2758,74 @@ export interface MissingEpisodeProposals {
     proposals: MissingEpisodeProposal[];
 }
 
+/**
+ * 話数の収集状態 (シリーズ詳細のヒートマップ)
+ * - saved: 正常な録画がある
+ * - alternative: 品質異常の録画と、正常な別放送回の録画の両方がある (正常側が最良候補)
+ * - quality-issue: 録画はあるが最良候補でも drop / scramble / 欠落がある
+ * - missing: 放送済みと判定できるが録画が無い
+ * - not-aired: まだ放送されていないと判定できる (放送予定の未来分のみ)
+ * - unknown: 放送済みかどうか判定できない、または話数が不明
+ */
+export type SeriesCollectionState = 'saved' | 'alternative' | 'quality-issue' | 'missing' | 'not-aired' | 'unknown';
+/** 品質異常の話数に対する将来の再放送予定 (提案のみ。予約・取り込み・元録画の削除は行わない) */
+export interface SeriesCollectionReplacement {
+    programId: ProgramId;
+    channelId: ChannelId;
+    name: string;
+    startAt: UnixtimeMS;
+    endAt: UnixtimeMS;
+}
+export interface SeriesCollectionEpisode {
+    /** 話数の所属シーズン。話数が不明な枠は null */
+    seasonNumber: number | null;
+    /** 話数番号。話数が不明な枠は null */
+    episodeNumber: number | null;
+    /** 話数 ID (シリーズ詳細の話数一覧と結び付ける)。録画もエピソードも無い枠は null */
+    episodeId: number | null;
+    state: SeriesCollectionState;
+    /** この話数に紐づく録画の件数 (録画ファイル数ではない) */
+    recordedCount: number;
+    /** そのうち保存先が実在し再生候補にできる録画の件数 */
+    playableCount: number;
+    /** 最良候補の録画 ID。再生候補が無い枠は null */
+    bestRecordedId: number | null;
+    /** シリーズ詳細の話数一覧 (GET /api/series/{seriesId}/episodes) での位置。その一覧に出ない枠は null */
+    listIndex: number | null;
+    /** 状態の理由 (画面の説明文に使う) */
+    reasons: string[];
+    /** 品質異常の話数に対する再放送候補。他の状態では空 */
+    replacements: SeriesCollectionReplacement[];
+}
+export interface SeriesCollectionSummary {
+    /** 正常な録画がある話数 (saved + alternative) */
+    normalEpisodes: number;
+    /** 欠番 (放送済みで録画が無い話数) */
+    missingEpisodes: number;
+    /** 録画はあるが品質異常の話数 */
+    qualityIssueEpisodes: number;
+    notAiredEpisodes: number;
+    /** 判定できない話数と、話数が不明な録画の枠 */
+    unknownEpisodes: number;
+    /** 話数として判定した枠の数 (話数が不明な枠を除く) */
+    episodeCount: number;
+    /** シリーズに紐づく録画の件数 */
+    recordedCount: number;
+    /** 同じ話数に録画が 2 件以上ある話数の数 (SeriesContinuity の重複と同じ数え方) */
+    duplicateEpisodeCount: number;
+    counts: Record<SeriesCollectionState, number>;
+}
+export interface SeriesCollection {
+    seriesId: number;
+    title: string;
+    /** 放送予定総話数。不明なら null (不明な場合は欠番を判定せず、既知の録画の範囲内だけを扱う) */
+    totalEpisodes: number | null;
+    /** 話数の枠が多すぎるため episodes を切り詰めたとき true (summary は切り詰め前の全体) */
+    truncated: boolean;
+    summary: SeriesCollectionSummary;
+    episodes: SeriesCollectionEpisode[];
+}
+
 // システム設定 (トップレベルキーごとの値。詳細な形は src/model/api/config/AppSettingSchema.ts が正)
 export type AppSettingValue = Record<string, any>;
 

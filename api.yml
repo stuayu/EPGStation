@@ -329,6 +329,24 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/SeriesEpisodesResult'
                 '404': { description: シリーズが存在しない }
+    /series/{seriesId}/collection:
+        get:
+            summary: シリーズの話数ごとの収集状況 (ヒートマップ用)
+            description: 話数ごとに saved / alternative / quality-issue / missing / not-aired / unknown を返す。欠番は放送済みと判定できた話数だけで、未放送は欠番にしない。品質異常の話数には EPG の再放送候補を提案として付けるが、予約はしない。
+            tags: [series]
+            parameters:
+                - name: seriesId
+                  in: path
+                  required: true
+                  schema: { type: integer }
+            responses:
+                '200':
+                    description: 話数ごとの収集状況と集計
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SeriesCollection'
+                '404': { description: 機能無効 / シリーズが存在しない }
     /playback/sessions/{playbackSessionId}:
         get:
             summary: 再生セッションの状態と最新診断を取得
@@ -855,6 +873,65 @@ components:
             required: [interface]
             properties:
                 interface: { type: string, description: 'LAN 側の IPv4 アドレス (私的アドレスのみ)' }
+        SeriesCollectionState:
+            type: string
+            enum: [saved, alternative, quality-issue, missing, not-aired, unknown]
+        SeriesCollectionReplacement:
+            type: object
+            required: [programId, channelId, name, startAt, endAt]
+            properties:
+                programId: { type: integer }
+                channelId: { type: integer }
+                name: { type: string }
+                startAt: { type: integer }
+                endAt: { type: integer }
+        SeriesCollectionEpisode:
+            type: object
+            required: [seasonNumber, episodeNumber, episodeId, state, recordedCount, playableCount, bestRecordedId, listIndex, reasons, replacements]
+            properties:
+                seasonNumber: { type: integer, nullable: true }
+                episodeNumber: { type: number, nullable: true }
+                episodeId: { type: integer, nullable: true }
+                state: { $ref: '#/components/schemas/SeriesCollectionState' }
+                recordedCount: { type: integer }
+                playableCount: { type: integer }
+                bestRecordedId: { type: integer, nullable: true }
+                listIndex: { type: integer, nullable: true }
+                reasons:
+                    type: array
+                    items: { type: string }
+                replacements:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SeriesCollectionReplacement'
+        SeriesCollectionSummary:
+            type: object
+            required: [normalEpisodes, missingEpisodes, qualityIssueEpisodes, notAiredEpisodes, unknownEpisodes, episodeCount, recordedCount, duplicateEpisodeCount, counts]
+            properties:
+                normalEpisodes: { type: integer }
+                missingEpisodes: { type: integer }
+                qualityIssueEpisodes: { type: integer }
+                notAiredEpisodes: { type: integer }
+                unknownEpisodes: { type: integer }
+                episodeCount: { type: integer }
+                recordedCount: { type: integer }
+                duplicateEpisodeCount: { type: integer }
+                counts:
+                    type: object
+                    additionalProperties: { type: integer }
+        SeriesCollection:
+            type: object
+            required: [seriesId, title, totalEpisodes, truncated, summary, episodes]
+            properties:
+                seriesId: { type: integer }
+                title: { type: string }
+                totalEpisodes: { type: integer, nullable: true }
+                truncated: { type: boolean }
+                summary: { $ref: '#/components/schemas/SeriesCollectionSummary' }
+                episodes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SeriesCollectionEpisode'
         SeriesEpisodesResult:
             type: object
             required: [total, offset, limit, episodes]

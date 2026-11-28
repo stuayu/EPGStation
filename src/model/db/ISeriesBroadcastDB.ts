@@ -33,6 +33,12 @@ export default interface ISeriesBroadcastDB {
      */
     findById(id: number): Promise<SeriesBroadcast | null>;
     findByIds(ids: number[]): Promise<SeriesBroadcast[]>;
+    /**
+     * 作品に紐づく放送回を全件返す (話数ごとの放送済み・放送予定の判定に使う。収集状況の表示用の読み取り)
+     * @param seriesId: number
+     * @return Promise<SeriesBroadcast[]>
+     */
+    listBySeriesId(seriesId: number): Promise<SeriesBroadcast[]>;
 
     /**
      * 放送局 + 放送開始時刻で放送回を保存する (無ければ作成、あれば内容を更新する)。

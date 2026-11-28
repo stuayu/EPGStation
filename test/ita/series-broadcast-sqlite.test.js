@@ -326,3 +326,66 @@ test('同一放送回の別話数競合は手動リンクを保護し、自動�
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('実 SQLite の収集状況 API は放送回・話数を読み、保存先の無い録画を再生候補に数えない', async () => {
+    const Model = require('../../dist/model/api/series/SeriesCollectionApiModel').default;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epgstation-collection-'));
+    const ds = createDataSource(path.join(dir, 'database.db'));
+    await ds.initialize();
+    try {
+        await ds.runMigrations();
+        const op = { getConnection: async () => ds };
+        const db = new SeriesDB(op, logger);
+        const broadcasts = new SeriesBroadcastDB(op);
+        const now = 10000000;
+        const series = await db.createSeries({ title: '作品', normalizedTitle: '作品', preferredChannelId: 20, createdAt: 1, updatedAt: 1 });
+        const ep1 = await db.createEpisode({ seriesId: series.id, seasonNumber: 1, episodeNumber: 1, episodeLabel: null, title: null, airedAt: 1000, createdAt: 1, updatedAt: 1 });
+        const ep2 = await db.createEpisode({ seriesId: series.id, seasonNumber: 1, episodeNumber: 2, episodeLabel: null, title: null, airedAt: 2000, createdAt: 1, updatedAt: 1 });
+        const ep3 = await db.createEpisode({ seriesId: series.id, seasonNumber: 1, episodeNumber: 3, episodeLabel: null, title: null, airedAt: null, createdAt: 1, updatedAt: 1 });
+        const ep4 = await db.createEpisode({ seriesId: series.id, seasonNumber: 1, episodeNumber: 4, episodeLabel: null, title: null, airedAt: null, createdAt: 1, updatedAt: 1 });
+        // 3 話目は過去の放送回だけがあり、4 話目は未来の放送回だけがある
+        await broadcasts.upsertFromSyobocal({ seriesId: series.id, episodeId: ep3.id, channelId: 20, startAt: 3000, endAt: 4000, comment: null, airType: 'first', confidence: 0.9 }, 10);
+        await broadcasts.upsertFromSyobocal({ seriesId: series.id, episodeId: ep4.id, channelId: 20, startAt: 50000000, endAt: 51000000, comment: null, airType: 'first', confidence: 0.9 }, 10);
+        await insertRecorded(ds, 1, 20, '録画1', 1000);
+        await insertRecorded(ds, 2, 20, '録画2', 2000);
+        fs.writeFileSync(path.join(dir, '1.ts'), 'fixture');
+        await ds.query('INSERT INTO video_file (id, parentDirectoryName, filePath, type, name, recordedId) VALUES (?, ?, ?, ?, ?, ?)', [1, 'test', '1.ts', 'ts', '1.ts', 1]);
+        // 2 話目の保存先ファイルは存在しない
+        await ds.query('INSERT INTO video_file (id, parentDirectoryName, filePath, type, name, recordedId) VALUES (?, ?, ?, ?, ?, ?)', [2, 'test', 'missing.ts', 'ts', 'missing.ts', 2]);
+        await db.saveLink(link(1, series.id, ep1.id, null));
+        await db.saveLink(link(2, series.id, ep2.id, null));
+
+        const model = new Model(
+            { getConfig: () => ({}) },
+            db,
+            broadcasts,
+            { resolve: async () => ({ 1: 4 }) },
+            { getFullFilePathFromVideoFile: file => path.join(dir, file.filePath) },
+            { findByRecordedIds: async () => [], findAttemptsBySessionIds: async () => [] },
+            { findRule: async () => [] },
+        );
+        const result = await model.get(series.id, now);
+        const byNumber = Object.fromEntries(result.episodes.map(item => [item.episodeNumber, item]));
+        assert.equal(result.totalEpisodes, 4);
+        assert.equal(byNumber[1].state, 'unknown');
+        assert.equal(byNumber[1].playableCount, 1);
+        // 2 話目: 放送日時は過去だが保存先が無いので再生候補は 0 件。録画 1 件として数える
+        assert.equal(byNumber[2].recordedCount, 1);
+        assert.equal(byNumber[2].playableCount, 0);
+        assert.equal(byNumber[2].state, 'missing');
+        assert.equal(byNumber[3].state, 'missing');
+        assert.equal(byNumber[4].state, 'not-aired');
+        assert.equal(result.summary.normalEpisodes, 0);
+        assert.equal(result.summary.unknownEpisodes, 1);
+        assert.equal(result.summary.missingEpisodes, 2);
+        assert.equal(result.summary.notAiredEpisodes, 1);
+        assert.equal(result.summary.recordedCount, 2);
+        // 一覧の位置は録画のある話数の順 (1, 2)、録画の無い話数は null
+        assert.equal(byNumber[1].listIndex, 0);
+        assert.equal(byNumber[2].listIndex, 1);
+        assert.equal(byNumber[3].listIndex, null);
+    } finally {
+        await ds.destroy();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

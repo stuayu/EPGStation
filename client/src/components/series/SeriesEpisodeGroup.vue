@@ -1,5 +1,5 @@
 <template>
-    <section class="episode-group" v-bind:class="{ 'episode-group--compact': compact, 'episode-group--current': containsCurrent }">
+    <section class="episode-group" :data-episode-key="episodeKey" v-bind:class="{ 'episode-group--compact': compact, 'episode-group--current': containsCurrent }">
         <button class="episode-group__header" type="button" :aria-expanded="expanded" @click="$emit('toggle')">
             <img :src="episode.thumbnail || './img/noimg.png'" alt="" class="episode-group__image" />
             <span class="episode-group__body">
@@ -43,6 +43,10 @@ class SeriesEpisodeGroup extends Vue {
     // 視聴中の録画 ID / 次に再生する録画 ID (該当の録画行へ「再生中」「次」を付ける)
     @Prop({ default: null }) readonly currentRecordedId!: number | null;
     @Prop({ default: null }) readonly nextRecordedId!: number | null;
+    // 話数の位置へ移動するための DOM 属性の値 (SeriesCollectionHeatmap から話数一覧の該当話を探す)
+    get episodeKey(): string {
+        return this.episode.episodeId === null ? 'unknown' : String(this.episode.episodeId);
+    }
     get containsCurrent(): boolean {
         return this.currentRecordedId !== null && this.episode.broadcasts.some(broadcast => broadcast.recordings.some(recording => recording.recordedId === this.currentRecordedId));
     }

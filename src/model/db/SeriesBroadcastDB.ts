@@ -24,6 +24,11 @@ export default class SeriesBroadcastDB implements ISeriesBroadcastDB {
         return await c.getRepository(SeriesBroadcast).find({ where: { id: In(ids) } });
     }
 
+    public async listBySeriesId(seriesId: number): Promise<SeriesBroadcast[]> {
+        const c = await this.op.getConnection();
+        return await c.getRepository(SeriesBroadcast).find({ where: { seriesId }, order: { startAt: 'ASC' } });
+    }
+
     /**
      * 放送局 + 放送開始時刻で放送回を保存する (無ければ作成、あれば内容を更新する)。
      * 同じ放送回を別の録画が同時に解決した場合は一意制約で作成が失敗しうるので、

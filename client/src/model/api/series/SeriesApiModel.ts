@@ -67,6 +67,9 @@ export default class SeriesApiModel implements ISeriesApiModel {
     async get(id: number, channelId?: number): Promise<SeriesDetail> {
         return (await this.repository.get(`/series/${id}`, { params: { channelId } })).data;
     }
+    public async getCollection(seriesId: number): Promise<apid.SeriesCollection> {
+        return (await this.repository.get(`/series/${seriesId}/collection`)).data;
+    }
     public async getEpisodes(seriesId: number, offset = 0, limit = 100): Promise<apid.SeriesEpisodesResult> {
         return (await this.repository.get(`/series/${seriesId}/episodes`, { params: { offset, limit } })).data;
     }
