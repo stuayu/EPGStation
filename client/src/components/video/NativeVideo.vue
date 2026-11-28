@@ -67,6 +67,7 @@ import {
 import NativeVideoControls from './native/NativeVideoControls.vue';
 import NativeRectTracker from './native/NativeRectTracker';
 import NativeHlsSession from './native/NativeHlsSession';
+import NativeStallWatchdog from './native/NativeStallWatchdog';
 import { composeNativeCapture } from './native/NativeCapture';
 import { markRaw } from 'vue';
 import type { PluginListenerHandle } from '@capacitor/core';
@@ -157,7 +158,18 @@ class NativeVideo extends Vue {
     private audioOnly = false;
     private awaitingResumeClock = false;
 
+    // 再生が止まったままになったときの読み直し判定 (位置が進まない / buffering が続く)
+    private stallWatchdog: NativeStallWatchdog = markRaw(new NativeStallWatchdog());
+    private stallTimerId: number | null = null;
+    // clock が報告した生の再生位置 (補間前)。停止の判定に使う
+    private lastClockPosition: number | null = null;
+    // 利用者が一時停止していない (再生を求めている) か。clock の一時停止報告で false になる
+    private wantsPlayback = true;
+    // 読み直しの最中。読み直しの結果を待つ間は監視しない
+    private recovering = false;
+
     private static readonly STATS_INTERVAL_MS = 5000;
+    private static readonly STALL_CHECK_INTERVAL_MS = 1000;
 
     private streamApi: IStreamApiModel = markRaw(container.get<IStreamApiModel>('IStreamApiModel'));
     private hlsSession: NativeHlsSession = markRaw(
@@ -179,6 +191,7 @@ class NativeVideo extends Vue {
         this.rectTracker = markRaw(new NativeRectTracker(() => this.getPlaceholder(), setNativeRect));
         this.rectTracker.start();
         this.statsTimerId = window.setInterval(this.refreshStats, NativeVideo.STATS_INTERVAL_MS);
+        this.startStallWatch();
         const canvas = this.$refs.danmakuCanvas as HTMLCanvasElement | undefined;
         if (canvas !== undefined) this.danmakuRenderer = markRaw(new NativeDanmakuRenderer(canvas, this.getPlaybackClock));
         this.refreshMuteSettings();
@@ -193,6 +206,7 @@ class NativeVideo extends Vue {
 
     public beforeUnmount(): void {
         this.destroyed = true;
+        this.stopStallWatch();
         this.stopComments();
         this.danmakuRenderer?.dispose();
         this.danmakuRenderer = null;
@@ -238,6 +252,7 @@ class NativeVideo extends Vue {
     private async seekRecorded(position: number): Promise<void> {
         if (this.isLive || !Number.isFinite(position)) return;
         const target = Math.max(0, this.totalDuration > 0 ? Math.min(position, this.totalDuration) : position);
+        this.stallWatchdog.reset(performance.now());
         this.$emit('playbackTransition');
         this.danmakuRenderer?.clear();
         this.displayPosition = target;
@@ -264,7 +279,10 @@ class NativeVideo extends Vue {
 
     /** 再生・一時停止を切り替える */
     public togglePlay(): void {
-        const action = this.isPlaying === true ? pauseNativePlayer() : playNativePlayer();
+        const shouldPlay = this.isPlaying !== true;
+        this.wantsPlayback = shouldPlay;
+        if (shouldPlay === true) this.stallWatchdog.reset(performance.now());
+        const action = shouldPlay === false ? pauseNativePlayer() : playNativePlayer();
         action.catch(err => console.error(err));
     }
 
@@ -346,6 +364,7 @@ class NativeVideo extends Vue {
     /** 端末能力と配信対象から再生方式を決めて読み込む */
     private async startPlayback(): Promise<void> {
         const generation = ++this.generation;
+        this.stallWatchdog.arm(performance.now());
         try {
             const os = getNativeOs();
             const decoders = os === 'android' ? await loadVideoDecoders() : null;
@@ -444,6 +463,8 @@ class NativeVideo extends Vue {
     /** 配信先の変更: 今の再生を止めてから読み直す */
     private async reloadSource(): Promise<void> {
         const generation = ++this.generation;
+        this.stallWatchdog.reset(performance.now());
+        this.wantsPlayback = true;
         const streamId = this.streamId;
         this.streamId = null;
         this.hlsSession.stopKeep();
@@ -504,6 +525,10 @@ class NativeVideo extends Vue {
     private onNativeClock(clock: NativePlayerClock): void {
         if (this.destroyed === true) return;
         if (!this.audioOnly) this.awaitingResumeClock = false;
+        this.lastClockPosition = clock.positionSec;
+        // 読み込み中の buffering 待ちは再生を求めている扱い。読み込み完了後の一時停止報告だけで停止と見なす
+        if (clock.playing === true || clock.buffering === true) this.wantsPlayback = true;
+        else if (this.ready === true) this.wantsPlayback = false;
         this.clockPosition = clock.positionSec + this.getHlsOffset();
         if (!this.isLive && !this.seekingRecorded) {
             this.displayPosition = this.clockPosition;
@@ -676,6 +701,64 @@ class NativeVideo extends Vue {
         if (isJikkyoCommentMuted(comment, this.compiledMuteSettings)) return;
         this.$emit('jikkyoComment', comment);
         this.danmakuRenderer?.enqueue(comment);
+    }
+
+    /** 停止の監視を始める。二重に呼んでも監視は 1 組だけ */
+    private startStallWatch(): void {
+        if (this.stallTimerId !== null) return;
+        this.stallTimerId = window.setInterval(this.checkStall, NativeVideo.STALL_CHECK_INTERVAL_MS);
+    }
+
+    private stopStallWatch(): void {
+        if (this.stallTimerId !== null) window.clearInterval(this.stallTimerId);
+        this.stallTimerId = null;
+    }
+
+    /** 再生を求めている間だけ停止を見て、必要なら読み直す。回数を使い切ったらエラーにする */
+    private checkStall(): void {
+        if (this.destroyed === true) return;
+        const action = this.stallWatchdog.observe({
+            now: performance.now(),
+            position: this.lastClockPosition,
+            buffering: this.isBuffering,
+            watching: this.isStallWatchActive(),
+        });
+        if (action.kind === 'recover') {
+            console.info('native stall recover', action.attempt);
+            void this.recoverStall();
+        } else if (action.kind === 'give-up') {
+            this.failWith('再生が止まっています。画質を変えるか再読み込みしてください');
+        }
+    }
+
+    /** 停止を監視してよい状態か。一時停止・背景音声・画面非表示・シーク中・終了・エラーでは監視しない */
+    private isStallWatchActive(): boolean {
+        if (this.wantsPlayback === false || this.audioOnly === true || this.seekingRecorded === true || this.recovering === true) return false;
+        if (this.ended === true || this.errorMessage !== '') return false;
+
+        return document.visibilityState !== 'hidden';
+    }
+
+    /**
+     * 止まった再生を読み直す。ライブは配信を止めてから開始処理をもう一度行い、
+     * 録画は現在位置から読み直す。回数の管理は NativeStallWatchdog が行う。
+     */
+    private async recoverStall(): Promise<void> {
+        this.recovering = true;
+        try {
+            const streamId = this.streamId;
+            this.streamId = null;
+            this.hlsSession.stopKeep();
+            this.ready = false;
+            this.lastClockPosition = null;
+            this.setClockRunning(false);
+            if (!this.isLive) this.pendingPosition = this.displayPosition;
+            await this.teardown(streamId, false);
+            if (this.destroyed === true) return;
+            await this.startPlayback();
+        } finally {
+            this.recovering = false;
+        }
     }
 
     private clearTimers(): void {
