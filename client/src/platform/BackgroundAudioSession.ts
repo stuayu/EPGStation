@@ -29,11 +29,25 @@ class BackgroundAudioSession {
         BackgroundAudio.clearPlaybackContext().catch(err => console.error(err));
     }
 
+    /** ネイティブが映像ストリームを止めて背景音声へ切り替えたときのリスナーを登録する。戻り値で解除する。 */
+    public onAudioOnlyStarted(listener: () => void): () => void {
+        return this.subscribe(() => BackgroundAudio.addListener('audioOnlyStarted', listener));
+    }
+
     /** ネイティブが音声から映像へ戻すよう求めたときのリスナーを登録する。戻り値で解除する。 */
     public onResumeVideo(listener: (event: { positionSec?: number }) => void): () => void {
+        return this.subscribe(() => BackgroundAudio.addListener('resumeVideo', listener));
+    }
+
+    /**
+     * ネイティブのリスナー登録を解除関数へ包む。登録完了前に解除されたら、後から届いた handle もすぐ外す。
+     * @param register 登録処理 (BackgroundAudio.addListener の呼び出し)
+     * @return () => void 解除関数
+     */
+    private subscribe(register: () => Promise<{ remove: () => Promise<void> }>): () => void {
         let removed = false;
         let handle: { remove: () => Promise<void> } | null = null;
-        BackgroundAudio.addListener('resumeVideo', listener)
+        register()
             .then(h => {
                 if (removed) {
                     void h.remove();

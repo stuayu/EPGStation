@@ -10,7 +10,7 @@
         </template>
         <VideoContainer
             :programName="displayInfo === null ? '' : displayInfo.name"
-            v-if="videoParam !== null"
+            v-if="videoParam !== null && isVideoSuspended === false"
             v-bind:key="videoKey"
             ref="videoContainer"
             v-bind:videoParam="videoParam"
@@ -24,6 +24,10 @@
             v-on:playbackContainerSwitch="onPlaybackContainerSwitch"
             v-on:playbackPosition="onPlaybackPosition"
         ></VideoContainer>
+        <div v-else-if="videoParam !== null" class="background-audio-placeholder" role="status">
+            <v-icon size="40">mdi-music-note</v-icon>
+            <p>{{ backgroundAudioPlaceholderText }}</p>
+        </div>
         <v-alert v-if="streamingErrorMessage !== null" class="streaming-error" type="error" variant="tonal" role="alert">
             {{ streamingErrorMessage }}
         </v-alert>
@@ -95,6 +99,7 @@ import { markRaw } from 'vue';
 import type { RouteLocationNormalized as Route, NavigationGuardNext } from 'vue-router';
 import backgroundAudioSession from '@/platform/BackgroundAudioSession';
 import { buildAudioPath } from '@/platform/backgroundAudioUtils';
+import { BACKGROUND_AUDIO_PLACEHOLDER_TEXT, nextVideoSuspended } from '@/platform/backgroundAudioVideoUtils';
 import * as apid from '../../../api';
 
 type RecordedTargetValidation = { valid: true; videoFileType: apid.VideoFileType | null } | { valid: false; kind: 'recorded' | 'videoFile' };
@@ -122,6 +127,16 @@ class WatchRecordedStreaming extends Vue {
      */
     public videoReloadCount: number = 0;
     private stopResumeVideoListener: (() => void) | null = null;
+    private stopAudioOnlyListener: (() => void) | null = null;
+
+    /**
+     * ネイティブが背景音声へ切り替えて映像ストリームを止めているか。
+     * true の間は VideoContainer を破棄して、接続・プレイヤーを解放しておく
+     */
+    public isVideoSuspended: boolean = false;
+
+    /** 映像の代わりに出す案内文 */
+    public backgroundAudioPlaceholderText: string = BACKGROUND_AUDIO_PLACEHOLDER_TEXT;
 
     /**
      * 上部バー・右パネルに出す録画番組の情報
@@ -347,6 +362,7 @@ class WatchRecordedStreaming extends Vue {
     }
 
     public created(): void {
+        this.stopAudioOnlyListener = backgroundAudioSession.onAudioOnlyStarted(this.onAudioOnlyStarted);
         this.stopResumeVideoListener = backgroundAudioSession.onResumeVideo(this.onResumeVideo);
     }
 
@@ -355,6 +371,17 @@ class WatchRecordedStreaming extends Vue {
         backgroundAudioSession.clear();
         this.stopResumeVideoListener?.();
         this.stopResumeVideoListener = null;
+        this.stopAudioOnlyListener?.();
+        this.stopAudioOnlyListener = null;
+    }
+
+    /**
+     * ネイティブアプリがバックグラウンド音声へ切り替わったとき、映像の表示を止める。
+     * VideoContainer を v-if で外して接続・プレイヤー・タイマーを解放し、データ放送も破棄する
+     */
+    public onAudioOnlyStarted(): void {
+        this.isVideoSuspended = nextVideoSuspended(this.isVideoSuspended, 'audioOnlyStarted');
+        void this.teardownDataBroadcasting();
     }
 
     /**
@@ -364,6 +391,7 @@ class WatchRecordedStreaming extends Vue {
      * @param event: { positionSec?: number }
      */
     public onResumeVideo(event: { positionSec?: number }): void {
+        this.isVideoSuspended = nextVideoSuspended(this.isVideoSuspended, 'resumeVideo');
         if (this.videoParam === null) {
             return;
         }
@@ -554,6 +582,21 @@ export default Object.assign(toNative(WatchRecordedStreaming), {
 </script>
 
 <style lang="sass" scoped>
+// バックグラウンド音声再生中に映像の代わりに出す枠 (映像と同じ 16:9 の大きさを保つ)
+.background-audio-placeholder
+    width: 100%
+    max-width: calc((100vh - 64px) * 16 / 9)
+    aspect-ratio: 16 / 9
+    display: flex
+    flex-direction: column
+    align-items: center
+    justify-content: center
+    gap: 8px
+    padding: 16px
+    background: #000
+    color: #fff
+    text-align: center
+
 .streaming-error
     width: 100%
     min-height: 180px

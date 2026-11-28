@@ -11,7 +11,7 @@
         </template>
         <VideoContainer
             :programName="displayInfo === null ? '' : displayInfo.name"
-            v-if="videoParam !== null"
+            v-if="videoParam !== null && isVideoSuspended === false"
             v-bind:key="videoKey"
             ref="videoContainer"
             v-bind:videoParam="videoParam"
@@ -23,6 +23,10 @@
             v-on:screenshotRequest="onScreenshotRequest"
             v-on:playbackContainerSwitch="onPlaybackContainerSwitch"
         ></VideoContainer>
+        <div v-else-if="videoParam !== null" class="background-audio-placeholder" role="status">
+            <v-icon size="40">mdi-music-note</v-icon>
+            <p>{{ backgroundAudioPlaceholderText }}</p>
+        </div>
         <v-alert v-if="streamingErrorMessage !== null" class="streaming-error" type="error" variant="tonal" role="alert">
             {{ streamingErrorMessage }}
         </v-alert>
@@ -95,6 +99,7 @@ import StreamQualityUtil from '@/util/StreamQualityUtil';
 import { isWatchModeInRange, parseWatchRouteInteger } from '@/util/WatchRouteParamUtil';
 import backgroundAudioSession from '@/platform/BackgroundAudioSession';
 import { buildAudioPath } from '@/platform/backgroundAudioUtils';
+import { BACKGROUND_AUDIO_PLACEHOLDER_TEXT, nextVideoSuspended } from '@/platform/backgroundAudioVideoUtils';
 import * as apid from '../../../api';
 
 interface WatchParam {
@@ -133,6 +138,16 @@ class WatchOnAir extends Vue {
      */
     public videoReloadCount: number = 0;
     private stopResumeVideoListener: (() => void) | null = null;
+    private stopAudioOnlyListener: (() => void) | null = null;
+
+    /**
+     * ネイティブが背景音声へ切り替えて映像ストリームを止めているか。
+     * true の間は VideoContainer を破棄して、接続・プレイヤーを解放しておく
+     */
+    public isVideoSuspended: boolean = false;
+
+    /** 映像の代わりに出す案内文 */
+    public backgroundAudioPlaceholderText: string = BACKGROUND_AUDIO_PLACEHOLDER_TEXT;
 
     /**
      * 上部バー・右パネルに出す視聴中番組の情報
@@ -359,7 +374,17 @@ class WatchOnAir extends Vue {
         this.socketIoModel.onUpdateState(this.onUpdateStatus);
         this.socketIoModel.onUpdateOnAirProgram(this.onUpdateOnAirProgram);
         this.socketIoModel.onUpdateProgram(this.onUpdateProgram);
+        this.stopAudioOnlyListener = backgroundAudioSession.onAudioOnlyStarted(this.onAudioOnlyStarted);
         this.stopResumeVideoListener = backgroundAudioSession.onResumeVideo(this.onResumeVideo);
+    }
+
+    /**
+     * ネイティブアプリがバックグラウンド音声へ切り替わったとき、映像の表示を止める。
+     * VideoContainer を v-if で外して接続・プレイヤー・タイマーを解放し、データ放送も破棄する
+     */
+    public onAudioOnlyStarted(): void {
+        this.isVideoSuspended = nextVideoSuspended(this.isVideoSuspended, 'audioOnlyStarted');
+        void this.teardownDataBroadcasting();
     }
 
     /**
@@ -367,6 +392,7 @@ class WatchOnAir extends Vue {
      * 切替時にゲートウェイが映像接続を切っているため、VideoContainer ごと再生成して接続し直す
      */
     public onResumeVideo(): void {
+        this.isVideoSuspended = nextVideoSuspended(this.isVideoSuspended, 'resumeVideo');
         if (this.videoParam === null) {
             return;
         }
@@ -393,6 +419,8 @@ class WatchOnAir extends Vue {
         backgroundAudioSession.clear();
         this.stopResumeVideoListener?.();
         this.stopResumeVideoListener = null;
+        this.stopAudioOnlyListener?.();
+        this.stopAudioOnlyListener = null;
 
         // socket.io イベント
         this.socketIoModel.offUpdateState(this.onUpdateStatus);
@@ -652,6 +680,21 @@ export default Object.assign(toNative(WatchOnAir), {
     .v-btn
         background: rgba(0, 0, 0, 0.5)
         color: #fff
+
+// バックグラウンド音声再生中に映像の代わりに出す枠 (映像と同じ 16:9 の大きさを保つ)
+.background-audio-placeholder
+    width: 100%
+    max-width: calc((100vh - 64px) * 16 / 9)
+    aspect-ratio: 16 / 9
+    display: flex
+    flex-direction: column
+    align-items: center
+    justify-content: center
+    gap: 8px
+    padding: 16px
+    background: #000
+    color: #fff
+    text-align: center
 
 .streaming-error
     width: 100%
