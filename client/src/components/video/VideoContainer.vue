@@ -269,17 +269,26 @@ import DPlayer from 'dplayer';
 import { DataBroadcastingConnectParam } from '@/util/DataBroadcastingManager';
 import { JikkyoComment } from '@/util/JikkyoCommentClient';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
+import { markRaw } from 'vue';
 import IPlaybackOptionsState from '@/model/state/video/IPlaybackOptionsState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import StreamSupportUtil from '@/util/StreamSupportUtil';
 import { isOriginalHevcPlayback } from '@/util/PlaybackProfileSelectUtil';
+import {
+    canRecoverPlaybackFreeze,
+    createPlaybackFreezeRecoveryState,
+    decidePlaybackFreezeRecovery,
+    PLAYBACK_FREEZE_NUDGE_SEC,
+    PlaybackFreezeRecoveryState,
+} from '@/util/PlaybackFreezeRecoveryUtil';
 import * as apid from '../../../../api';
 import { VIDEO_SHORTCUTS } from '../../../../src/util/VideoShortcutUtil';
 import {
-    detectPlaybackStall,
     canAutoFallback,
+    classifyPlaybackFreeze,
     isPlaybackThroughputSufficient,
-    PlaybackStallSample,
+    PlaybackFreezeKind,
+    PlaybackFreezeSample,
     PlaybackThroughputSample,
     selectThroughputFallback,
 } from '../../../../src/util/PlaybackStallDetector';
@@ -395,15 +404,32 @@ class VideoContainer extends Vue {
     private fallbackNoticeShown = false;
     private pendingPlaybackError: unknown = null;
     private autoPlayback = false;
-    private playbackStallSamples: PlaybackStallSample[] = [];
+    private playbackStallSamples: PlaybackFreezeSample[] = [];
     private playbackThroughputSamples: PlaybackThroughputSample[] = [];
     private playbackStallTimerId: number | undefined;
     private playbackStallSuppressedUntil = 0;
     private playbackStallCooldownUntil = 0;
     private lastStallCurrentTime: number | null = null;
     private wasPlaybackTabHidden = false;
+    // 映像の固まり (buffered-freeze / video-frozen) からの復旧状態。手動画質でも使う。
+    private playbackFreezeRecoveryState: PlaybackFreezeRecoveryState = createPlaybackFreezeRecoveryState();
+    private playbackFreezeCooldownUntil = 0;
+    // 復旧で作り直した映像が canplay するまでの間は、次の復旧を始めない (多重実行防止)
+    private playbackFreezeRecoveringUntil = 0;
+    // 復旧を打ち切った後は、利用者が画質を選び直すか画面を開き直すまで自動復旧しない
+    private playbackFreezeGaveUp = false;
+    // requestVideoFrameCallback で数えた表示フレーム数。描画ループの変数を Vue の反応性へ載せない (markRaw)
+    private playbackFrameProbe = markRaw({
+        element: null as HTMLVideoElement | null,
+        handle: null as number | null,
+        presentedFrames: null as number | null,
+    });
 
     private static readonly PLAYBACK_STALL_POLL_INTERVAL_MS = 1000;
+    // 固まりからの復旧後、次の判定までの最短間隔。作り直し直後の再判定を抑える。
+    private static readonly PLAYBACK_FREEZE_COOLDOWN_MS = 10_000;
+    // 作り直した映像が canplay するまでの最長待ち。届かなければ次の判定を再び許す。
+    private static readonly PLAYBACK_FREEZE_RELOAD_GUARD_MS = 30_000;
     // 起動・切替直後は demuxer/decoder の準備や最初のセグメント取得で waiting になり得る。
     // 実測した M2TS-LL の最大起動時間 10 秒に余裕を足し、12 秒間は回線不足と判定しない。
     private static readonly PLAYBACK_STALL_STARTUP_GRACE_MS = 12_000;
@@ -476,6 +502,7 @@ class VideoContainer extends Vue {
             this.fallbackTried.clear();
             this.fallbackNoticeShown = false;
             this.playbackStallCooldownUntil = 0;
+            this.resetPlaybackFreezeRecovery();
             this.wasPlaybackTabHidden = false;
             this.resetPlaybackStallDetection(VideoContainer.PLAYBACK_STALL_STARTUP_GRACE_MS);
             this.startPlaybackStallMonitor();
@@ -543,6 +570,8 @@ class VideoContainer extends Vue {
         this.autoPlayback = false;
         this.fallbackTried.clear();
         this.fallbackAttempts = 0;
+        // 利用者が選び直した画質では、固まりの復旧を最初からやり直す
+        this.resetPlaybackFreezeRecovery();
     }
 
     /**
@@ -624,6 +653,14 @@ class VideoContainer extends Vue {
     public onPlaybackContainerSwitch(request: PlaybackContainerSwitchRequest): void {
         this.onQualitySwitched(request.profileId);
         this.$emit('playbackContainerSwitch', request);
+    }
+
+    /** 固まり復旧の状態を初期化する (画質の選び直し・再読み込み時)。 */
+    private resetPlaybackFreezeRecovery(): void {
+        this.playbackFreezeRecoveryState = createPlaybackFreezeRecoveryState();
+        this.playbackFreezeCooldownUntil = 0;
+        this.playbackFreezeRecoveringUntil = 0;
+        this.playbackFreezeGaveUp = false;
     }
 
     /** 子コンポーネントへ渡す配信方式の一覧 (自分の再生成時に一覧が縮まないよう prop で持たせる) */
@@ -755,6 +792,8 @@ class VideoContainer extends Vue {
     // 再生可能
     public onCanplay(): void {
         this.isLoading = false;
+        // 固まり復旧で作り直した映像が再生可能になった (次の復旧判定を許す)
+        this.playbackFreezeRecoveringUntil = 0;
         this.observePlaybackStall('timeupdate');
         this.applyDataBroadcastingControl();
         void this.applyResumePosition();
@@ -817,10 +856,13 @@ class VideoContainer extends Vue {
         if (Number.isFinite(duration) && duration > 0) this.$emit('playbackPosition', { position: video.getCurrentTime(), duration });
     }
 
-    /** 自動画質時だけ再生停滞を定期観測する。 */
+    /**
+     * 再生停滞を定期観測する。
+     * 自動画質はバッファ枯渇による画質降格のため、手動画質は映像の固まりからの復旧のために動かす。
+     */
     private startPlaybackStallMonitor(): void {
         this.stopPlaybackStallMonitor();
-        if (this.autoPlayback === false) return;
+        if (this.autoPlayback === false && canRecoverPlaybackFreeze(this.videoParam.type) === false) return;
         this.playbackStallTimerId = window.setInterval(() => {
             this.observePlaybackStall('poll');
         }, VideoContainer.PLAYBACK_STALL_POLL_INTERVAL_MS);
@@ -830,6 +872,63 @@ class VideoContainer extends Vue {
         if (typeof this.playbackStallTimerId !== 'undefined') {
             window.clearInterval(this.playbackStallTimerId);
             this.playbackStallTimerId = undefined;
+        }
+        this.releasePlaybackFrameProbe();
+    }
+
+    /**
+     * requestVideoFrameCallback の購読を、現在の video 要素へ付け替える。
+     * 作り直しで video 要素が変わったときは古い購読を解除してから付け直す。
+     * @param video: HTMLVideoElement 監視対象の video 要素
+     */
+    private ensurePlaybackFrameProbe(video: HTMLVideoElement): void {
+        const probe = this.playbackFrameProbe;
+        if (probe.element === video) return;
+
+        this.releasePlaybackFrameProbe();
+        probe.element = video;
+        if (typeof video.requestVideoFrameCallback !== 'function') return;
+        probe.handle = video.requestVideoFrameCallback(this.onPlaybackVideoFrame);
+    }
+
+    /** requestVideoFrameCallback の購読を解除する。監視停止・破棄・要素の付け替え時に呼ぶ。 */
+    private releasePlaybackFrameProbe(): void {
+        const probe = this.playbackFrameProbe;
+        if (probe.element !== null && probe.handle !== null && typeof probe.element.cancelVideoFrameCallback === 'function') {
+            probe.element.cancelVideoFrameCallback(probe.handle);
+        }
+        probe.element = null;
+        probe.handle = null;
+        probe.presentedFrames = null;
+    }
+
+    /**
+     * 表示フレームが描画されるたびに呼ばれ、表示フレーム数を記録して次の購読を登録する。
+     * @param _now: number 描画時刻 (未使用)
+     * @param metadata: { presentedFrames?: number } 描画時のフレーム情報
+     */
+    private onPlaybackVideoFrame(_now: number, metadata: { presentedFrames?: number }): void {
+        const probe = this.playbackFrameProbe;
+        if (probe.element === null) return;
+        if (typeof metadata.presentedFrames === 'number') probe.presentedFrames = metadata.presentedFrames;
+        probe.handle = probe.element.requestVideoFrameCallback(this.onPlaybackVideoFrame);
+    }
+
+    /**
+     * 復号済みフレーム数を返す。getVideoPlaybackQuality が無い Safari は webkitDecodedFrameCount を使う。
+     * @param video: HTMLVideoElement
+     * @return number | null 取得できないときは null
+     */
+    private static readDecodedFrameCount(video: HTMLVideoElement): number | null {
+        try {
+            if (typeof video.getVideoPlaybackQuality === 'function') {
+                const count = video.getVideoPlaybackQuality().totalVideoFrames;
+                if (Number.isFinite(count)) return count;
+            }
+            const webkitCount = (video as unknown as { webkitDecodedFrameCount?: unknown }).webkitDecodedFrameCount;
+            return typeof webkitCount === 'number' && Number.isFinite(webkitCount) ? webkitCount : null;
+        } catch {
+            return null;
         }
     }
 
@@ -879,7 +978,7 @@ class VideoContainer extends Vue {
 
     /** mpegts.js の連続配信速度を Resource Timing と同じ形式で蓄積する。 */
     private recordPlaybackThroughputSample(at: number): void {
-        const statistics = (this.getVideo()?.getDPlayer() as any)?.plugins?.mpegts?.statisticsInfo;
+        const statistics = (this.getPlaybackDPlayer() as any)?.plugins?.mpegts?.statisticsInfo;
         const speedKbPerSecond = Number(statistics?.speed);
         if (Number.isFinite(speedKbPerSecond) === false || speedKbPerSecond <= 0) return;
         if (this.playbackThroughputSamples.some(sample => sample.at === at)) return;
@@ -897,8 +996,9 @@ class VideoContainer extends Vue {
      * video 要素の実測値を停滞判定へ渡す。
      * `seeking` / 非表示タブは回線不足と区別し、復帰後に再観測する。
      */
-    private observePlaybackStall(event: PlaybackStallSample['event']): void {
-        if (this.autoPlayback === false) return;
+    private observePlaybackStall(event: PlaybackFreezeSample['event']): void {
+        // 監視を始めていない (読み込み前・破棄後) ときは観測しない
+        if (this.playbackStallTimerId === undefined) return;
         if (document.visibilityState === 'hidden') {
             // 非表示中はブラウザーが video の進行を止めるため、回線不足の観測値を捨てる。
             this.wasPlaybackTabHidden = true;
@@ -912,7 +1012,7 @@ class VideoContainer extends Vue {
             this.suppressPlaybackStallDetection();
             return;
         }
-        const video = this.getVideo()?.getDPlayer()?.video;
+        const video = this.getPlaybackDPlayer()?.video;
         if (video === null || typeof video === 'undefined' || Number.isFinite(video.currentTime) === false) return;
 
         const now = Date.now();
@@ -931,22 +1031,85 @@ class VideoContainer extends Vue {
         }
         this.lastStallCurrentTime = currentTime;
 
+        this.ensurePlaybackFrameProbe(video);
         let bufferedEnd: number | null = null;
         try {
             if (video.buffered.length > 0) bufferedEnd = video.buffered.end(video.buffered.length - 1);
         } catch {
             // buffered は source buffer の更新中に例外を投げることがある。currentTime だけ記録する。
         }
-        this.playbackStallSamples.push({ at: now, currentTime, bufferedEnd, playing: video.paused === false, event });
+        this.playbackStallSamples.push({
+            at: now,
+            currentTime,
+            bufferedAhead: bufferedEnd === null ? null : bufferedEnd - currentTime,
+            paused: video.paused === true,
+            seeking: false,
+            readyState: video.readyState,
+            hidden: false,
+            hasVideoTrack: video.videoWidth > 0 && video.videoHeight > 0,
+            totalVideoFrames: VideoContainer.readDecodedFrameCount(video),
+            presentedFrames: this.playbackFrameProbe.presentedFrames,
+            event,
+        });
         if (this.playbackStallSamples.length > 90) this.playbackStallSamples.shift();
         if (now < this.playbackStallSuppressedUntil) return;
 
-        const decision = detectPlaybackStall(this.playbackStallSamples, now);
-        if (decision.shouldFallback === true && now >= this.playbackStallCooldownUntil) {
-            this.playbackStallCooldownUntil = now + VideoContainer.PLAYBACK_STALL_COOLDOWN_MS;
-            this.tryFallback(new Error(`再バッファリング (${decision.reason})`), true);
-            this.resetPlaybackStallDetection(VideoContainer.PLAYBACK_STALL_TRANSITION_GRACE_MS);
+        const decision = classifyPlaybackFreeze(this.playbackStallSamples, now);
+        if (decision.kind === 'buffer-underrun') {
+            // 前方バッファ枯渇は従来どおり、おまかせ時だけ画質を1段降格する
+            if (this.autoPlayback === true && now >= this.playbackStallCooldownUntil) {
+                this.playbackStallCooldownUntil = now + VideoContainer.PLAYBACK_STALL_COOLDOWN_MS;
+                this.tryFallback(new Error(`再バッファリング (${decision.reason})`), true);
+                this.resetPlaybackStallDetection(VideoContainer.PLAYBACK_STALL_TRANSITION_GRACE_MS);
+            }
+            return;
         }
+        if (decision.kind === 'buffered-freeze' || decision.kind === 'video-frozen') {
+            this.recoverPlaybackFreeze(decision.kind, now);
+        }
+    }
+
+    /**
+     * 映像の固まり (バッファはあるのに再生が進まない / 音声だけ進んで映像が止まる) から復旧する。
+     * 1 回目の buffered-freeze は微小シークを試し、それ以外は同一画質のまま作り直す。
+     * 画質は変えない (手動画質でも同じ)。上限を超えたら自動復旧を止めて snackbar で知らせる。
+     * @param kind: 'buffered-freeze' | 'video-frozen' 検出された固まりの種類
+     * @param now: number 判定時刻 (ms)
+     */
+    private recoverPlaybackFreeze(kind: Extract<PlaybackFreezeKind, 'buffered-freeze' | 'video-frozen'>, now: number): void {
+        if (canRecoverPlaybackFreeze(this.videoParam.type) === false) return;
+        if (this.playbackFreezeGaveUp === true) return;
+        if (now < this.playbackFreezeCooldownUntil || now < this.playbackFreezeRecoveringUntil) return;
+
+        const decision = decidePlaybackFreezeRecovery(kind, this.playbackFreezeRecoveryState, now);
+        this.playbackFreezeRecoveryState = decision.state;
+        if (decision.action === 'give-up') {
+            this.playbackFreezeGaveUp = true;
+            console.error(`映像の固まりから回復できなかったため、自動復旧を停止します (${kind})`);
+            this.snackbarState.open({
+                color: 'error',
+                text: '映像が固まり、自動では回復できませんでした。画質を選び直すか、画面を再読み込みしてください。',
+                timeout: 8000,
+            });
+            return;
+        }
+
+        this.playbackFreezeCooldownUntil = now + VideoContainer.PLAYBACK_FREEZE_COOLDOWN_MS;
+        if (decision.action === 'nudge') {
+            const video = this.getPlaybackDPlayer()?.video;
+            if (typeof video !== 'undefined' && Number.isFinite(video.currentTime)) {
+                video.currentTime = video.currentTime + PLAYBACK_FREEZE_NUDGE_SEC;
+            }
+            this.suppressPlaybackStallDetection(VideoContainer.PLAYBACK_STALL_TRANSITION_GRACE_MS);
+            return;
+        }
+
+        // 同一画質の作り直し。画質切替と同じ経路 (URL 解決 → DPlayer の切替) を使い、再生位置も切替と同じく引き継ぐ。
+        const video = this.getVideo();
+        const started = video !== null && typeof video.reloadCurrentQuality === 'function' && video.reloadCurrentQuality();
+        if (started === false) return;
+        this.playbackFreezeRecoveringUntil = now + VideoContainer.PLAYBACK_FREEZE_RELOAD_GUARD_MS;
+        this.suppressPlaybackStallDetection(VideoContainer.PLAYBACK_STALL_STARTUP_GRACE_MS);
     }
 
     /**
@@ -1068,6 +1231,18 @@ class VideoContainer extends Vue {
 
     private getVideo(): BaseVideo | null {
         return (this.$refs.video as BaseVideo | undefined) ?? null;
+    }
+
+    /**
+     * 停滞監視・固まり復旧の対象になる DPlayer を返す。
+     * ネイティブプレイヤー (NativeVideo) は DPlayer を持たないため、メソッドの有無を確かめてから呼ぶ。
+     * @return DPlayer | null
+     */
+    private getPlaybackDPlayer(): DPlayer | null {
+        const video = this.getVideo();
+        if (video === null || typeof video.getDPlayer !== 'function') return null;
+
+        return video.getDPlayer();
     }
     private getVideoFileId(): number | null {
         return this.playingVideoFileId;

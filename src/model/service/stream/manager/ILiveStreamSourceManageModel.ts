@@ -5,6 +5,15 @@ import * as apid from '../../../../../api';
 export interface LiveStreamSourceLease {
     stream: internal.Readable;
     release(): void;
+    getStats(): LiveStreamSourceBranchStats;
+}
+
+/** 各枝へ書き込んだ量と現在・最大の滞留量 (単位は byte) */
+export interface LiveStreamSourceBranchStats {
+    sentBytes: number;
+    queuedBytes: number;
+    maxQueuedBytes: number;
+    disconnectReason: string | null;
 }
 
 export default interface ILiveStreamSourceManageModel {

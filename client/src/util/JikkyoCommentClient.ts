@@ -1,3 +1,4 @@
+import { JikkyoConnectionState, JikkyoConnectionEvent, transitionJikkyoState, jikkyoRetryDelay } from './JikkyoConnectionState';
 import { createJikkyoThreadKey, createJikkyoPostPayload, shouldDropJikkyoEcho, validateJikkyoPost } from '../../../src/util/JikkyoPostUtil';
 
 /**
@@ -40,8 +41,22 @@ export default class JikkyoCommentClient {
     private postWaiters = new Set<() => void>();
     private static readonly POST_TIMEOUT_MS = 10_000;
 
-    private static readonly MAX_RECONNECT_COUNT = 5;
-    private static readonly RECONNECT_INTERVAL = 5 * 1000;
+    private state: JikkyoConnectionState = 'idle';
+    private syncTimerId: ReturnType<typeof setTimeout> | null = null;
+    private watchTimerId: ReturnType<typeof setTimeout> | null = null;
+    private commentTimerId: ReturnType<typeof setTimeout> | null = null;
+    private seenComments = new Set<string>();
+    private threadId: string = '';
+    private readonly onOnline = (): void => {
+        if (this.state !== 'reconnecting') return;
+        if (this.reconnectTimerId !== null) clearTimeout(this.reconnectTimerId);
+        this.reconnectTimerId = null;
+        this.transition('retry');
+        this.connectWatchSession();
+    };
+    private static readonly SYNC_TIMEOUT_MS = 10_000;
+    private static readonly INACTIVITY_TIMEOUT_MS = 120_000;
+    private static readonly SEEN_LIMIT = 1000;
 
     // コメントコマンド (mail) の色指定 -> カラーコード変換テーブル
     private static readonly COLOR_TABLE: { [name: string]: string } = {
@@ -82,7 +97,19 @@ export default class JikkyoCommentClient {
      * コメントの受信を開始する
      */
     public start(): void {
+        if (this.state !== 'idle') return;
+        window.addEventListener('online', this.onOnline);
+        this.transition('start');
         this.connectWatchSession();
+    }
+
+    /** 現在の接続状態を返す。 */
+    public getState(): JikkyoConnectionState {
+        return this.state;
+    }
+
+    private transition(event: JikkyoConnectionEvent): void {
+        this.state = transitionJikkyoState(this.state, event);
     }
 
     /**
@@ -90,6 +117,8 @@ export default class JikkyoCommentClient {
      */
     public destroy(): void {
         this.isDestroyed = true;
+        this.transition('close');
+        window.removeEventListener('online', this.onOnline);
         for (const cancel of [...this.postWaiters]) cancel();
         this.cleanup();
     }
@@ -103,12 +132,19 @@ export default class JikkyoCommentClient {
         }
 
         const baseUrl = this.option.serverUrl.replace(/\/+$/, '').replace(/^http/, 'ws');
-        const ws = new WebSocket(`${baseUrl}/api/v1/channels/${this.option.jikkyoChannelId}/ws/watch`);
+        let ws: WebSocket;
+        try {
+            ws = new WebSocket(`${baseUrl}/api/v1/channels/${this.option.jikkyoChannelId}/ws/watch`);
+        } catch {
+            this.scheduleReconnect();
+            return;
+        }
+        this.resetWatchTimer();
         this.watchSession = ws;
 
         ws.onopen = () => {
-            // 接続に成功したので再接続カウントをリセット
-            this.reconnectCount = 0;
+            this.transition('watch-open');
+            this.resetWatchTimer();
 
             // 視聴開始要求
             ws.send(
@@ -131,11 +167,13 @@ export default class JikkyoCommentClient {
             );
         };
         ws.onmessage = event => {
+            this.resetWatchTimer();
             this.onWatchSessionMessage(event);
         };
         ws.onclose = () => {
             this.scheduleReconnect();
         };
+        ws.onerror = () => this.scheduleReconnect();
     }
 
     /**
@@ -143,10 +181,21 @@ export default class JikkyoCommentClient {
      * @param event: MessageEvent
      */
     private onWatchSessionMessage(event: MessageEvent): void {
-        let message: any;
+        let message: {
+            type?: string;
+            data?: {
+                keepIntervalSec?: number;
+                uri?: string;
+                messageServer?: { uri?: string };
+                threadId?: string | number;
+                vposBaseTime?: string;
+                yourPostKey?: string;
+                hashedUserId?: string;
+            };
+        };
         try {
             message = JSON.parse(event.data);
-        } catch (err) {
+        } catch {
             return;
         }
 
@@ -181,7 +230,10 @@ export default class JikkyoCommentClient {
                         ? message.data.yourPostKey
                         : createJikkyoThreadKey(message.data?.hashedUserId);
                 if (typeof uri === 'string' && typeof threadId !== 'undefined') {
-                    this.connectCommentSession(uri, String(threadId));
+                    if (this.state === 'fetching-room') {
+                        this.transition('room');
+                        this.connectCommentSession(uri, String(threadId));
+                    }
                 } else {
                     console.warn('JikkyoCommentClient: comment room information is missing', message.data);
                 }
@@ -222,16 +274,28 @@ export default class JikkyoCommentClient {
 
         if (this.commentSession !== null) {
             this.commentSession.onclose = null;
+            this.commentSession.onerror = null;
             this.commentSession.close();
             this.commentSession = null;
         }
 
         this.isInitialCommentsReceived = false;
 
-        const ws = new WebSocket(uri);
+        this.threadId = threadId;
+        let ws: WebSocket;
+        try {
+            ws = new WebSocket(uri);
+        } catch {
+            this.scheduleReconnect();
+            return;
+        }
         this.commentSession = ws;
+        this.resetCommentTimer();
 
         ws.onopen = () => {
+            this.transition('comment-open');
+            this.resetCommentTimer();
+            this.syncTimerId = setTimeout(() => this.finishSync(), JikkyoCommentClient.SYNC_TIMEOUT_MS);
             // スレッドへの接続要求
             // res_from: -10 で直近 10 件の過去コメントを受信する (過去コメントは描画しない)
             ws.send(
@@ -256,11 +320,13 @@ export default class JikkyoCommentClient {
             );
         };
         ws.onmessage = event => {
+            this.resetCommentTimer();
             this.onCommentSessionMessage(event);
         };
         ws.onclose = () => {
             this.scheduleReconnect();
         };
+        ws.onerror = () => this.scheduleReconnect();
     }
 
     /**
@@ -268,17 +334,17 @@ export default class JikkyoCommentClient {
      * @param event: MessageEvent
      */
     private onCommentSessionMessage(event: MessageEvent): void {
-        let message: any;
+        let message: { ping?: { content?: string }; chat?: { no?: number; id?: string; content?: string; yourpost?: number; mail?: string; user_id?: string } };
         try {
             message = JSON.parse(event.data);
-        } catch (err) {
+        } catch {
             return;
         }
 
         // rf:0 は接続直後に受信する過去コメントの受信完了通知
         if (typeof message.ping !== 'undefined') {
             if (message.ping.content === 'rf:0') {
-                this.isInitialCommentsReceived = true;
+                this.finishSync();
             }
             return;
         }
@@ -287,6 +353,15 @@ export default class JikkyoCommentClient {
             return;
         }
 
+        // 同期中にも ID を記録し、同期直後の再送を除外する。
+        const chat = message.chat;
+        const identifier = chat.no != null ? `no:${chat.no}` : chat.id != null ? `id:${chat.id}` : null;
+        if (identifier !== null) {
+            const key = `${this.threadId}:${identifier}`;
+            if (this.seenComments.has(key)) return;
+            this.seenComments.add(key);
+            if (this.seenComments.size > JikkyoCommentClient.SEEN_LIMIT) this.seenComments.delete(this.seenComments.values().next().value!);
+        }
         // 過去コメントは描画しない
         if (this.isInitialCommentsReceived === false) {
             return;
@@ -338,7 +413,7 @@ export default class JikkyoCommentClient {
         const ws = this.watchSession;
         this.pendingEchoes.push({ text, sentAt: now });
         const onMessage = (event: MessageEvent): void => {
-            let message: any;
+            let message: { type?: string; data?: { code?: string } };
             try {
                 message = JSON.parse(event.data);
             } catch {
@@ -394,27 +469,39 @@ export default class JikkyoCommentClient {
         return { color: color, type: type, size: size };
     }
 
-    /**
-     * 再接続を予約する
-     */
+    private finishSync(): void {
+        if (this.state !== 'syncing') return;
+        if (this.syncTimerId !== null) clearTimeout(this.syncTimerId);
+        this.syncTimerId = null;
+        this.isInitialCommentsReceived = true;
+        this.transition('synced');
+        this.reconnectCount = 0;
+    }
+
+    private resetWatchTimer(): void {
+        if (this.watchTimerId !== null) clearTimeout(this.watchTimerId);
+        this.watchTimerId = setTimeout(() => this.scheduleReconnect(), JikkyoCommentClient.INACTIVITY_TIMEOUT_MS);
+    }
+
+    private resetCommentTimer(): void {
+        if (this.commentTimerId !== null) clearTimeout(this.commentTimerId);
+        this.commentTimerId = setTimeout(() => this.scheduleReconnect(), JikkyoCommentClient.INACTIVITY_TIMEOUT_MS);
+    }
+
+    /** 再接続を予約する。 */
     private scheduleReconnect(): void {
-        if (this.isDestroyed === true) {
-            return;
-        }
-
+        if (this.isDestroyed || this.state === 'reconnecting') return;
         this.cleanup();
-
-        if (this.reconnectCount >= JikkyoCommentClient.MAX_RECONNECT_COUNT) {
-            if (typeof this.option.onError !== 'undefined') {
-                this.option.onError('ニコニコ実況サーバーへの再接続に失敗しました');
-            }
-            return;
-        }
+        this.transition('failure');
         this.reconnectCount++;
-
-        this.reconnectTimerId = setTimeout(() => {
-            this.connectWatchSession();
-        }, JikkyoCommentClient.RECONNECT_INTERVAL);
+        this.reconnectTimerId = setTimeout(
+            () => {
+                this.reconnectTimerId = null;
+                this.transition('retry');
+                this.connectWatchSession();
+            },
+            jikkyoRetryDelay(this.reconnectCount, Math.random()),
+        );
     }
 
     /**
@@ -422,6 +509,10 @@ export default class JikkyoCommentClient {
      */
     private cleanup(): void {
         for (const cancel of [...this.postWaiters]) cancel();
+        if (this.syncTimerId !== null) clearTimeout(this.syncTimerId);
+        if (this.watchTimerId !== null) clearTimeout(this.watchTimerId);
+        if (this.commentTimerId !== null) clearTimeout(this.commentTimerId);
+        this.syncTimerId = this.watchTimerId = this.commentTimerId = null;
         if (this.keepSeatIntervalId !== null) {
             clearInterval(this.keepSeatIntervalId);
             this.keepSeatIntervalId = null;
@@ -436,6 +527,7 @@ export default class JikkyoCommentClient {
             this.watchSession.onopen = null;
             this.watchSession.onmessage = null;
             this.watchSession.onclose = null;
+            this.watchSession.onerror = null;
             if (this.watchSession.readyState === WebSocket.OPEN || this.watchSession.readyState === WebSocket.CONNECTING) {
                 this.watchSession.close();
             }
@@ -446,6 +538,7 @@ export default class JikkyoCommentClient {
             this.commentSession.onopen = null;
             this.commentSession.onmessage = null;
             this.commentSession.onclose = null;
+            this.commentSession.onerror = null;
             if (this.commentSession.readyState === WebSocket.OPEN || this.commentSession.readyState === WebSocket.CONNECTING) {
                 this.commentSession.close();
             }

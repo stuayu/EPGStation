@@ -296,6 +296,13 @@ export default abstract class LiveStreamBaseModel
                 });
             }
 
+            // 共有受信の枝が切断された (遅い枝の上限超過など) 場合、pipe は stdin を EOF にしないため
+            // エンコーダが入力待ちのまま残る。配信ごと止めて後始末を起動する
+            this.stream.on('error', err => {
+                this.log.stream.warn(`live source stream error: ${err.message}`);
+                this.emitExitStream();
+            });
+
             // パイプ処理
             if (this.streamProcess.stdin !== null) {
                 // 実況コメントの遅延補正のため、エンコード前の TS から放送時刻 (TDT / TOT) を読む

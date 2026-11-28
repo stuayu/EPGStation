@@ -15,6 +15,10 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- ライブ共有受信の枝ごとに有界キューを設ける → 2026-11-28
+- 実況ライブコメントの接続復旧を状態管理 → 2026-11-28
+- モバイル Gateway が録画直接再生を映像として分類するよう修正 → 2026-11-28
+- 映像の固まりを検出して同一画質で復旧 → 2026-11-28
 - モバイルのネイティブ録画再生を追加 → 2026-11-28
 - ネイティブプレイヤーのキャプチャを SNS 添付・保存・共有へ接続 → 2026-11-28
 - ネイティブライブ再生に実況弾幕を追加 → 2026-11-28
@@ -3210,3 +3214,38 @@ EPG の番組更新と EIT[p/f] 更新で保存済み番組情報を再取得し
 - 休止 60 秒前に `power.suspending` 通知と Socket.IO イベントを送る。`POST /api/power/cancel` と Web UI バナーで取消可能。認証有効時は管理者限定。
 - Service からエンコード・配信件数を IPC で報告する。
 - テスト: `test/ut/power-manage.test.js` (休止、取消、ウェイク再登録、登録失敗) と既存 `power-policy.test.js`。
+
+## ライブ共有受信の枝ごとに有界キューを設ける (2026-11-28)
+
+同一局を共有するライブ配信では、遅い配信枝の backpressure が上流と他の視聴者へ波及しないようにした。
+枝ごとに最大 32 MiB のキューを設け、超過した枝だけを理由付きで切断して警告する。lease から送出バイト数、
+キュー長とその最大値、切断理由を取得できる。最後の枝の解放時には従来どおり上流を閉じる。
+実装: `src/model/service/stream/manager/LiveStreamSourceManageModel.ts`、テスト: `test/ut/live-stream-source-manage.test.js`。
+
+## 実況ライブコメントの接続復旧を状態管理 (2026-11-28)
+
+視聴 WebSocket 接続時ではなく、コメントの初期同期完了時に再試行回数をリセットする。指数バックオフとジッターで再試行を継続し、online イベントでも再接続する。接続・無通信の監視は 120 秒、初期同期の待機は 10 秒で、待機中のコメントは表示しない。スレッドとコメント番号または ID の組を最大 1000 件保持し、再送を除外する。`rf:0` を初期同期終了とみなす扱いは従来コードに基づく推定であり、実サーバー応答の検証は別途必要。実装: `client/src/util/JikkyoCommentClient.ts`, `client/src/util/JikkyoConnectionState.ts`。
+
+## モバイル Gateway が録画直接再生を映像として分類するよう修正 (2026-11-28)
+
+Android / iOS の通信分類で `/api/videos/{videoFileId}` 本体と `/original`・`/offline` を映像として扱う。これによりバックグラウンド音声へ切り替える際、録画直接再生の映像要求も切断対象になる。`chapters`・`audio-tracks`・`thumbnail` などのメタデータは OTHER のままにし、サブディレクトリ付きパスにも対応した。`/api/streams/` 配下は AAC 以外を映像として分類し、一覧取得の `GET /api/streams` (配下のパスなし) は OTHER のまま。
+
+## 映像の固まりを検出して同一画質で復旧 (2026-11-28)
+
+**背景**: ライブ視聴中に映像が固まり、リロードするまで戻らない症状があった。従来の停滞判定は前方バッファ枯渇 (`waiting` / バッファ 1 秒以下) しか見ておらず、バッファが十分あるのに `currentTime` が進まない状態や、音声は進むのに映像フレームだけ止まる状態を見逃していた。また復旧は「おまかせ」画質のときだけ動いていた。
+
+**何をしたか**:
+- `classifyPlaybackFreeze()` を `src/util/PlaybackStallDetector.ts` に追加。`buffer-underrun` (従来判定) / `buffered-freeze` (前方バッファ 1.5 秒以上で 5 秒間 `currentTime` 無進行) / `video-frozen` (`currentTime` が半分以上進むのに表示フレーム数 `requestVideoFrameCallback` と復号フレーム数 `getVideoPlaybackQuality` が増えない、映像トラックあり) / `none` を返す。一時停止・シーク中・非表示・readyState 2 未満・音声のみは判定しない。
+- `client/src/util/PlaybackFreezeRecoveryUtil.ts` で復旧手順を決める。`buffered-freeze` は 1 回目だけ現在位置を 0.1 秒進める微小シーク、以降と `video-frozen` は同一画質の作り直し。60 秒以内の連続 3 回で打ち切り、自動復旧を止めて error snackbar を出す。
+- `BaseVideo.reloadCurrentQuality()` を追加。現在の `qualityIndex` のまま画質切替の経路を通す。DPlayer の `switchQuality` は同じ index を無視するため、作り直し要求の間だけ `qualityIndex` を -1 にして通す。画質は変わらず、利用者の選択としても扱わない。
+- `VideoContainer.vue` は手動画質でも停滞監視を動かす。固まりの復旧は録画・ライブの配信だけが対象。画質の自動降格 (`buffer-underrun`) は従来どおり「おまかせ」時だけ。requestVideoFrameCallback の購読は監視停止・破棄・video 要素の付け替え時に必ず解除する。
+- 復旧は 10 秒のクールダウン、作り直した映像が canplay するまでの多重実行防止、画質を選び直したときのリセットを持つ。
+
+**実装場所**: `src/util/PlaybackStallDetector.ts` (`classifyPlaybackFreeze`)、`client/src/util/PlaybackFreezeRecoveryUtil.ts`、`client/src/components/video/VideoContainer.vue` (`observePlaybackStall` / `recoverPlaybackFreeze`)、`client/src/components/video/BaseVideo.ts` (`reloadCurrentQuality`)。
+
+**注意点**:
+- `video-frozen` は表示フレームと復号フレームの両方が止まったときだけ判定する。表示だけ止まって復号が進む場合は、画面外描画の停止と区別できないため判定しない。
+- NativeVideo は DPlayer を持たないため、監視と復旧の入口で `getPlaybackDPlayer()` を通して存在を確かめる (直接 `getDPlayer()` を呼ぶと毎秒の監視が例外になる)。
+- 検証は単体テストのみ。実ブラウザで固まりを再現した確認は未実施 (未検証)。
+
+**テスト**: `test/ut/playback-freeze-detector.test.js` (分類の各種類と誤判定しないケース)、`test/ut/playback-freeze-recovery.test.js` (復旧手順・上限・エピソードの区切り)。既存の `test/ut/playback-stall-detector.test.js` は変更なし。

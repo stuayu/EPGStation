@@ -4,6 +4,8 @@
 
 最終更新: 2026-11-28 (ブランチ `feature/native-mobile-app`)
 
+2026-11-28: Android / iOS Gateway の通信分類で `/api/videos/{id}`・`original`・`offline` を映像として扱い、メタデータを除外する。
+
 ## サーバ
 
 | 項目 | 実装 | 検証 |

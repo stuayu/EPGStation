@@ -618,6 +618,43 @@ final class GatewayTests: XCTestCase {
   }
 }
 
+final class TrafficCategoryTests: XCTestCase {
+  func testClassifiesRecordedVideoAndMetadata() {
+    XCTAssertEqual(TrafficCategory(target: "/api/videos/42").isVideo, true)
+    XCTAssertEqual(TrafficCategory(target: "/api/videos/42?Range=bytes%3D0-100").isVideo, true)
+    XCTAssertEqual(TrafficCategory(target: "/epg/api/videos/42/original").isVideo, true)
+    XCTAssertEqual(TrafficCategory(target: "/epg/streamfiles/42.ts").isVideo, true)
+    XCTAssertEqual(
+      TrafficCategory(target: "/epg/api/videos/42/offline?profile=original-mpeg2").isVideo, true)
+    XCTAssertEqual(TrafficCategory(target: "/api/videos/42/chapters").isVideo, false)
+    XCTAssertEqual(TrafficCategory(target: "/api/videos/42/audio-tracks").isVideo, false)
+    XCTAssertEqual(TrafficCategory(target: "/api/videos/42/thumbnail").isVideo, false)
+  }
+
+  func testClassifiesStreams() {
+    XCTAssertEqual(TrafficCategory(target: "/epg/api/streams/live/1/aac?bitrate=128").isAudio, true)
+    XCTAssertEqual(TrafficCategory(target: "/epg/api/streams/recorded/2/hls").isVideo, true)
+    XCTAssertEqual(TrafficCategory(target: "/api/channels").isOther, true)
+    XCTAssertEqual(TrafficCategory(target: "/api/streams").isOther, true)
+    XCTAssertEqual(TrafficCategory(target: "/api/streams?isHalfWidth=true").isOther, true)
+  }
+}
+
+extension TrafficCategory {
+  fileprivate var isVideo: Bool {
+    if case .video = self { return true }
+    return false
+  }
+  fileprivate var isAudio: Bool {
+    if case .audio = self { return true }
+    return false
+  }
+  fileprivate var isOther: Bool {
+    if case .other = self { return true }
+    return false
+  }
+}
+
 final class NoRedirect: NSObject, URLSessionTaskDelegate {
   func urlSession(
     _ session: URLSession, task: URLSessionTask,

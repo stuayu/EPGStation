@@ -93,6 +93,7 @@ export default abstract class BaseVideo extends Vue {
     } | null = null;
     private qualitySwitchTraceId = 0;
     private isProgrammaticQualitySwitch: boolean = false; // 親から起こした画質切替か (ユーザー操作と区別する)
+    private forceQualityReloadRequested: boolean = false; // 現在の画質を同じ画質のまま作り直す要求中か (映像停止からの復旧)
     private playbackContainer: PlaybackContainer | null = null;
     private qualityPanelResizeObserver: ResizeObserver | null = null;
     private qualityPanelOpenObserver: MutationObserver | null = null;
@@ -855,6 +856,8 @@ export default abstract class BaseVideo extends Vue {
             if (isNaN(mode) === true || typeof quality[mode] === 'undefined') {
                 return;
             }
+            // 映像停止からの復旧で同じ画質を作り直す要求か (reloadCurrentQuality() が立てる)
+            const forceReload = this.forceQualityReloadRequested;
 
             const qualityItem = quality[mode] as PlaybackQuality;
             if (qualityItem.container !== option.container) {
@@ -871,7 +874,7 @@ export default abstract class BaseVideo extends Vue {
             }
 
             // 切替中の多重実行を防ぐ
-            if (this.isResolvingQuality === true || dp.switchingQuality === true || dp.qualityIndex === mode) {
+            if (this.isResolvingQuality === true || dp.switchingQuality === true || (dp.qualityIndex === mode && forceReload === false)) {
                 return;
             }
 
@@ -977,6 +980,8 @@ export default abstract class BaseVideo extends Vue {
                     elapsedMs: Math.round(performance.now() - trace.startedAt),
                     oldVideo: BaseVideo.getVideoTransitionState(trace.oldVideo),
                 });
+                // DPlayer の switchQuality は現在の qualityIndex と同じ値を無視するため、作り直しでは一時的に外す
+                if (forceReload === true) dp.qualityIndex = -1;
                 if (option.resetCurrentTime === true) {
                     // ストリームを再生位置から作り直しているため切替前の再生位置への seek を抑止し、
                     // 先頭 (= 切替前の再生位置) から再生させる
@@ -1044,6 +1049,31 @@ export default abstract class BaseVideo extends Vue {
         } finally {
             this.isProgrammaticQualitySwitch = false;
         }
+    }
+
+    /**
+     * 現在選択中の画質を、同じ画質・同じ方式のまま作り直す (映像が固まったときの復旧用)。
+     * 画質は変えず、画質切替と同じ経路で URL を解決し直して DPlayer の media backend を作り直す。
+     * 利用者の選択ではないため、画質切替の通知は親へ送らない。
+     * @return boolean 作り直しを要求できたか (画質一覧が無い映像や未生成のプレイヤーは false)
+     */
+    public reloadCurrentQuality(): boolean {
+        if (this.dp === null) return false;
+
+        const dp = this.dp as any;
+        const index = dp.qualityIndex;
+        if (typeof index !== 'number' || index < 0 || Array.isArray(dp.options?.video?.quality) === false) return false;
+
+        this.isProgrammaticQualitySwitch = true;
+        this.forceQualityReloadRequested = true;
+        try {
+            dp.switchQuality(index);
+        } finally {
+            this.forceQualityReloadRequested = false;
+            this.isProgrammaticQualitySwitch = false;
+        }
+
+        return true;
     }
 
     /**

@@ -8,7 +8,7 @@ const LiveStreamSourceManageModel = require('../../dist/model/service/stream/man
 
 const logger = {
     getLogger: () => ({
-        stream: { info: () => {}, debug: () => {} },
+        stream: { info: () => {}, debug: () => {}, warn: () => {} },
         system: { error: () => {} },
     }),
 };
@@ -135,4 +135,121 @@ test('共有上流の終了後は新しいMirakurun受信を開く', async () =>
     const second = await manager.acquire(501, 1);
     assert.equal(calls, 2);
     second.release();
+});
+
+test('停滞枝だけが上限超過で異常終了し、上流と速い枝は全データを流し続ける', async () => {
+    const upstream = new PassThrough();
+    const { manager } = makeManager(async () => upstream);
+    const slow = await manager.acquire(601, 1);
+    const fast = await manager.acquire(601, 1);
+    const errors = [];
+    slow.stream.on('error', err => errors.push(err));
+    let received = 0;
+    fast.stream.on('data', chunk => {
+        assert.ok(chunk.every(byte => byte === 0x47));
+        received += chunk.length;
+    });
+
+    // 188 byte 単位の chunk を 34 MiB 以上送り、停滞枝を意図的に詰まらせる。
+    const chunk = Buffer.alloc(188 * 350, 0x47);
+    const count = 550;
+    try {
+        for (let i = 0; i < count; i++) {
+            upstream.write(chunk);
+            await new Promise(resolve => setImmediate(resolve));
+        }
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(slow.stream.destroyed, true, '停滞枝は破棄される');
+        assert.equal(errors.length, 1, '正常 EOF ではなくエラーを通知する');
+        assert.match(errors[0].message, /buffer limit/i);
+        assert.equal(received, chunk.length * count, '速い枝は全データを受信する');
+        assert.equal(upstream.destroyed, false, '速い枝が残る間は上流を閉じない');
+        const stats = slow.getStats();
+        assert.ok(stats.sentBytes > 0);
+        assert.ok(stats.maxQueuedBytes > 31 * 1024 * 1024);
+        assert.ok(stats.disconnectReason);
+        fast.release();
+        assert.equal(upstream.destroyed, true, '最後の lease の解放で上流を閉じる');
+    } finally {
+        slow.release();
+        fast.release();
+        upstream.destroy();
+    }
+});
+
+test('上流終了時に滞留中の枝も順序どおり全データを受信してから終了する', { timeout: 5000 }, async () => {
+    const upstream = new PassThrough();
+    const { manager } = makeManager(async () => upstream);
+    const lease = await manager.acquire(602, 1);
+    const chunks = Array.from({ length: 30 }, (_, i) => Buffer.alloc(188 * 200, i));
+    try {
+        for (const chunk of chunks) {
+            upstream.write(chunk);
+            await new Promise(resolve => setImmediate(resolve));
+        }
+        upstream.end();
+        await new Promise(resolve => setImmediate(resolve));
+        const actual = [];
+        for await (const chunk of lease.stream) actual.push(chunk);
+        assert.deepEqual(Buffer.concat(actual), Buffer.concat(chunks));
+    } finally {
+        lease.release();
+        upstream.destroy();
+    }
+});
+
+test('停滞が解消するとキューを順番に送出し統計も更新される', { timeout: 5000 }, async () => {
+    const upstream = new PassThrough();
+    const { manager } = makeManager(async () => upstream);
+    const lease = await manager.acquire(604, 1);
+    const chunks = Array.from({ length: 10 }, (_, i) => Buffer.alloc(188 * 200, i));
+    try {
+        for (const chunk of chunks) {
+            upstream.write(chunk);
+            await new Promise(resolve => setImmediate(resolve));
+        }
+        const before = lease.getStats();
+        assert.ok(before.queuedBytes > 0);
+        assert.ok(before.maxQueuedBytes >= before.queuedBytes);
+        const received = [];
+        let receivedBytes = 0;
+        await new Promise((resolve, reject) => {
+            lease.stream.on('error', reject);
+            lease.stream.on('data', chunk => {
+                received.push(chunk);
+                receivedBytes += chunk.length;
+                if (receivedBytes === 376000) resolve();
+            });
+        });
+        assert.deepEqual(Buffer.concat(received), Buffer.concat(chunks));
+        const after = lease.getStats();
+        assert.equal(after.sentBytes, 376000);
+        assert.equal(after.queuedBytes, 0);
+        assert.ok(after.maxQueuedBytes >= before.queuedBytes);
+        assert.equal(after.disconnectReason, null);
+    } finally {
+        lease.release();
+        upstream.destroy();
+    }
+});
+
+test('枝が外部から破棄されたら lease を解放し最後の枝なら上流も閉じる', async () => {
+    const upstream = new PassThrough();
+    const { manager } = makeManager(async () => upstream);
+    const first = await manager.acquire(603, 1);
+    const second = await manager.acquire(603, 1);
+    try {
+        const firstClosed = new Promise(resolve => first.stream.once('close', resolve));
+        first.stream.destroy();
+        await firstClosed;
+        assert.equal(upstream.destroyed, false);
+        const secondClosed = new Promise(resolve => second.stream.once('close', resolve));
+        second.stream.destroy();
+        await secondClosed;
+        assert.equal(upstream.destroyed, true);
+    } finally {
+        first.release();
+        second.release();
+        upstream.destroy();
+    }
 });

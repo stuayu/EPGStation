@@ -206,6 +206,9 @@ EIT[p/f]・実況時刻・字幕が配信間で共有状態にならない。無
 
 各枝は lease の `release()` を1回だけ実行でき、参照が0になった時点で枝と Mirakurun 上流を閉じる。
 上流の `close` / `end` / `error` でも共有表から除去するため、切替失敗や受信異常で残留しない。
+上流からの chunk は各枝へ個別に書き込み、backpressure が発生した枝だけで最大 32 MiB のキューに保持する。
+上限を超えた枝は理由付きで切断して警告し、他の枝と上流は継続する。lease の `getStats()` で送出バイト数、
+現在と最大のキュー長、切断理由を取得できる。chunk は分割せず順序どおりに扱う。
 参加時は以後の PAT/PMT 到着を待つ。放送波の PAT/PMT 周期が短いため、現状はリングバッファを持たず、
 受信データを無制限に保持しない。録画 (`RecorderModel`) と EPG 更新の受信はこの共有対象外。
 
@@ -214,7 +217,9 @@ EIT[p/f]・実況時刻・字幕が配信間で共有状態にならない。無
 
 ### 再生停滞時の自動画質 fallback
 
-`VideoContainer` は「おまかせ」選択時だけ、全配信方式で video 要素の実測値を共通監視する。直近 30 秒の低バッファ `waiting` 3 回、または再生中の `currentTime` 無進行 5 秒 + バッファ残量 1 秒以下を停滞と判定する。Resource Timing API のセグメント/パート取得実績、または mpegts.js の連続配信速度が2件以上あれば、取得時間とサイズから実効帯域を推定し、API が返す `PlaybackProfile.videoBitrate` のうち安全率75%に収まる低負荷段へ直接降格する。停滞中でも帯域が現在画質に十分なら、回線ではなく配信側エンコード遅延の候補として扱う。Safari の一部やクロスオリジンなどで帯域を観測できない場合は推定せず、1段ずつの fallback に戻す。起動・シーク・画質切替・タブ復帰の猶予と fallback 後 25 秒のクールダウンを持つため、一時的な decoder 待ちやバックグラウンド停止で誤降下しない。明示画質は変更しない。判定本体は `src/util/PlaybackStallDetector.ts` の純粋関数で、UT から直接検証する。
+`VideoContainer` は全配信方式で video 要素の実測値を共通監視する。画質の自動降格は「おまかせ」選択時だけ行う。直近 30 秒の低バッファ `waiting` 3 回、または再生中の `currentTime` 無進行 5 秒 + バッファ残量 1 秒以下を停滞と判定する。Resource Timing API のセグメント/パート取得実績、または mpegts.js の連続配信速度が2件以上あれば、取得時間とサイズから実効帯域を推定し、API が返す `PlaybackProfile.videoBitrate` のうち安全率75%に収まる低負荷段へ直接降格する。停滞中でも帯域が現在画質に十分なら、回線ではなく配信側エンコード遅延の候補として扱う。Safari の一部やクロスオリジンなどで帯域を観測できない場合は推定せず、1段ずつの fallback に戻す。起動・シーク・画質切替・タブ復帰の猶予と fallback 後 25 秒のクールダウンを持つため、一時的な decoder 待ちやバックグラウンド停止で誤降下しない。明示画質は変更しない。判定本体は `src/util/PlaybackStallDetector.ts` の純粋関数で、UT から直接検証する。
+
+映像の固まりは降格とは別に分類する (`PlaybackStallDetector.classifyPlaybackFreeze()`)。`buffer-underrun` は上記の従来判定。`buffered-freeze` は前方バッファが 1.5 秒以上あるのに 5 秒間 `currentTime` が進まない場合。`video-frozen` は `currentTime` が窓の半分以上進んでいるのに、取得できた表示フレーム数 (`requestVideoFrameCallback`) と復号フレーム数 (`getVideoPlaybackQuality`) のどちらも増えない場合で、映像トラックがあり計数器を 1 つ以上取得できることが条件。一時停止・シーク中・タブ非表示・readyState 2 未満・音声のみ再生は判定しない。検知は観測窓の 4〜5 秒後。復旧は `PlaybackFreezeRecoveryUtil` が決める。`buffered-freeze` の 1 回目は現在位置を 0.1 秒進める微小シーク、それ以外は `BaseVideo.reloadCurrentQuality()` で**現在の画質と方式のまま**作り直す (画質切替と同じ経路で URL を解決し直し、再生位置も切替と同じく引き継ぐ)。手動画質でも画質は変えない。作り直し後 10 秒は判定を止め、作り直した映像が canplay するまで次の復旧を始めない。60 秒以内の連続で 3 回復旧しても直らなければ自動復旧を止め、error snackbar で画質の選び直しを促す。画質を選び直すと一件のカウントはリセットされる。対象は録画・ライブの配信 (LiveHLS / LiveMpegTs / RecordedHLS / RecordedStreaming)。ネイティブプレイヤーは DPlayer を持たないため対象外。
 
 録画済み HLS の範囲外シークは、サーバーの ready 判定を 1 セグメントへ緩和し、クライアントの有効化確認を初回即時 + 200ms 間隔で行う。ライブ HLS の ready 判定はライブエッジ追従のため 2 セグメントのまま。
 
