@@ -268,7 +268,7 @@ mirakurunPath: 'https://mirakurun.example.com'
 
 ライブ配信用に追加する受信バックエンドの配列。省略時は空配列で、従来どおり `mirakurunPath` のみを使います。`mirakurunPath` は常に ID `default`、優先度 0 のバックエンドです。録画とデータ放送は既定のバックエンドを使います。
 
-各要素の `id` は一意な英数字・ハイフンで指定し、`default` は予約されています。`kind` は `mirakurun` または `mirakc`、`url` は `mirakurunPath` と同じ形式です。`name` は省略時 ID、`apiPath` は省略時 `/api` です。`priority` は整数で小さい値ほど優先され、省略時 10 です。`useForLive` は省略時 true、`useForRecording` は省略時 false ですが、録画先の切替はまだ行いません。`channels` は利用を許可する channelId の配列で、省略時は全チャンネルです。`maxConcurrent` は同時上流接続数の上限 (正の整数、省略時は無制限)、`enabled` は省略時 true です。
+各要素の `id` は一意な英数字・ハイフンで指定し、`default` は予約されています。`kind` は `mirakurun` または `mirakc`、`url` は `mirakurunPath` と同じ形式です。`name` は省略時 ID、`apiPath` は省略時 `/api` です。`priority` は整数で小さい値ほど優先され、省略時 10 です。`useForLive` は省略時 true、`useForRecording` は省略時 false です。true にすると、録画の取得で既定の Mirakurun が接続失敗・初回データ未到達・配信中の上流切断になったとき、この候補を priority の順に試します (Cold Standby)。既定の Mirakurun は `useForRecording` の値に関係なく常に先頭に使われ、追加のバックエンドを登録しなければ録画の動作は変わりません。切替の前後は欠落になり、その理由は録画の接続履歴 (attempt の `backendId` / `failoverReason`) に残ります。録画の候補には `maxConcurrent` を適用しません。`channels` は利用を許可する channelId の配列で、省略時は全チャンネルです。`maxConcurrent` は同時上流接続数の上限 (正の整数、省略時は無制限)、`enabled` は省略時 true です。
 
 ```yaml
 backends:

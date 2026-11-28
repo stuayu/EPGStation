@@ -11,7 +11,8 @@ export default interface IBackendRouter {
     /**
      * ストリーム取得の候補を優先順に返す。
      * live は useForLive・channels・enabled・maxConcurrent と遮断器で絞り、priority 順にする。
-     * record / data-broadcasting は既定の Mirakurun の 1 件だけ
+     * record は既定の Mirakurun を先頭に、useForRecording の追加バックエンドを優先順に続ける (追加が無ければ既定の 1 件)。
+     * data-broadcasting は既定の Mirakurun の 1 件だけ
      * @param channelId: apid.ChannelId
      * @param purpose: BackendPurpose
      * @return IBackendProvider[] 候補が無ければ空配列

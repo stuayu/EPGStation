@@ -2,6 +2,13 @@ import * as http from 'http';
 import * as mapid from '../../../../node_modules/mirakurun/api';
 import Reserve from '../../../db/entities/Reserve';
 
+/** 録画 stream を出したバックエンドと、直前の候補から切り替えた理由 */
+export interface RecordingStreamBackend {
+    backendId: string;
+    /** 同じ取得で失敗した候補の記録 (`id: 理由` を `; ` で連結)。失敗が無ければ null */
+    failoverReason: string | null;
+}
+
 interface IRecordingStreamCreator {
     setTuner(tuners: mapid.TunerDevice[]): void;
     /** 現在ストリームを保持する予約のチューナー割当を返す */
@@ -19,6 +26,8 @@ interface IRecordingStreamCreator {
     markClose(stream: http.IncomingMessage, reason: Exclude<IRecordingStreamCreator.CloseReason, null>): void;
     /** 理由を記録して stream を破棄する */
     closeStream(stream: http.IncomingMessage, reason: Exclude<IRecordingStreamCreator.CloseReason, null>): void;
+    /** 録画 stream を出したバックエンドを返す (テストのスタブでは未実装でもよい) */
+    getStreamBackend?(stream: http.IncomingMessage): RecordingStreamBackend | null;
 }
 
 namespace IRecordingStreamCreator {

@@ -863,7 +863,7 @@ class RecorderModel implements IRecorderModel {
                 await this.finishRecordingAttempt(recordedReason, err, recordedReason !== 'process-shutdown');
             },
             onChunk: () => {},
-            onFirstData: async source => {
+            onFirstData: async (source, info) => {
                 clearTimeout(firstDataTimeout);
                 if (this.telemetryStartDelayRecorded === false) {
                     telemetry.recordingStartDelay(Math.max(0, Date.now() - this.reserve.startAt));
@@ -878,6 +878,15 @@ class RecorderModel implements IRecorderModel {
                             this.log.system.warn(`recording attempt first-data update failed: ${attempt.id}`);
                             this.log.system.warn(err);
                         });
+                }
+                // どのバックエンドの上流で録画しているか (切替があれば理由も) を attempt に残す
+                if (info.backendId !== null) {
+                    await this.sessionTracker.recordAttemptBackend(info.backendId, info.failoverReason);
+                }
+                if (info.failoverReason !== null) {
+                    this.log.system.warn(
+                        `recording backend switched: reserveId: ${this.reserve.id}, backendId: ${info.backendId ?? 'unknown'}, reason: ${info.failoverReason}`,
+                    );
                 }
                 this.stream = source;
                 this.attachProgramBoundaryMonitor(source, []);

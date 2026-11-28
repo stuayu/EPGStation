@@ -86,3 +86,49 @@ test('2KiB に切られた先頭行を破棄し UTF-8 と途中の秘密情報�
     assert.equal(redactStderrTail(Buffer.from('a'.repeat(2048))), '[redacted]');
     assert.equal(redactStderrTail(Buffer.from('token=abc\n正常')), 'token=[redacted]\n正常');
 });
+
+test('ライブの上流切替は、その channel を視聴中の世代へ UPSTREAM_UNREACHABLE (likely) として届ける', () => {
+    let listener = null;
+    const liveSources = { onBackendSwitch: fn => { listener = fn; return () => {}; } };
+    const sent = [];
+    const m = new PlaybackSessionManageModel({ notifyPlaybackDiagnostic: (e, u) => sent.push([e, u]) }, liveSources);
+    const onChannel = m.begin(undefined, 1);
+    m.attachChannel(onChannel.playbackSessionId, onChannel.generation, 100);
+    const otherChannel = m.begin(undefined, 1);
+    m.attachChannel(otherChannel.playbackSessionId, otherChannel.generation, 200);
+    const stopped = m.begin(undefined, 1);
+    m.attachChannel(stopped.playbackSessionId, stopped.generation, 100);
+    m.stop(stopped.playbackSessionId, stopped.generation);
+
+    listener({
+        channelId: 100,
+        fromBackendId: 'default',
+        toBackendId: 'standby',
+        reason: 'upstream error: read ECONNRESET token=abc123 /var/lib/x.ts',
+        at: Date.now(),
+    });
+
+    const onState = m.get(onChannel.playbackSessionId, 1);
+    assert.equal(onState.diagnostics.length, 1);
+    const [event] = onState.diagnostics;
+    assert.equal(event.errorCode, 'UPSTREAM_UNREACHABLE');
+    assert.equal(event.certainty, 'likely');
+    assert.equal(event.severity, 'info');
+    assert.equal(event.backendId, 'standby');
+    assert.equal(event.origin, 'upstream');
+    assert.equal(event.generation, onChannel.generation);
+    assert.equal(event.detail.fromBackendId, 'default');
+    assert.equal(event.detail.toBackendId, 'standby');
+    assert.ok(!event.detail.reason.includes('abc123'), 'トークンを診断に残さない');
+    assert.ok(!event.detail.reason.includes('/var/lib'), 'パスを診断に残さない');
+    assert.equal(m.get(otherChannel.playbackSessionId, 1).diagnostics.length, 0);
+    assert.equal(m.get(stopped.playbackSessionId, 1).diagnostics.length, 0);
+    assert.equal(sent.length, 1);
+});
+
+test('上流切替の購読先が無い構成 (liveSources を渡さない) でも生成できる', () => {
+    const m = new PlaybackSessionManageModel({ notifyPlaybackDiagnostic() {} });
+    const { playbackSessionId, generation } = m.begin(undefined, null);
+    m.attachChannel(playbackSessionId, generation, 1);
+    assert.equal(m.get(playbackSessionId, null).diagnostics.length, 0);
+});

@@ -43,3 +43,13 @@ test('再接続後に一度もデータを受信せず録画が終わった場�
     assert.deepEqual(deriveRecordingGaps(attempts), [{ startAt: 10, reason: 'upstream-eof' }]);
     assert.equal(countRecordingGaps(attempts), 0);
 });
+
+test('バックエンドを切り替えた attempt も前の attempt の終了理由付きの欠落として数える', () => {
+    const attempts = [
+        { firstDataAt: 1000, endedAt: 5000, closeReason: 'ECONNRESET' },
+        { firstDataAt: 6200, endedAt: 9000, closeReason: 'scheduled-end' },
+    ];
+    const gaps = deriveRecordingGaps(attempts);
+    assert.deepEqual(gaps, [{ startAt: 5000, endAt: 6200, reason: 'ECONNRESET' }]);
+    assert.equal(countRecordingGaps(attempts), 1);
+});

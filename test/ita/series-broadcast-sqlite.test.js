@@ -96,6 +96,7 @@ test('series broadcast migration runs in the full sqlite chain and can be revert
         await ds.runMigrations();
         assert.equal(await hasTable(ds, 'series_broadcast'), true);
         assert.equal(await hasColumn(ds, 'recorded_series_link', 'broadcastId'), true);
+        assert.equal(await hasColumn(ds, 'recording_attempt', 'backendId'), true);
     } finally {
         await ds.destroy();
         fs.rmSync(dir, { recursive: true, force: true });

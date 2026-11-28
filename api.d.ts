@@ -664,6 +664,10 @@ export interface RecordingAttemptItem {
     bytesReceived: number;
     fileOffsetStart?: number;
     fileOffsetEnd?: number;
+    /** 録画 stream を出した放送受信バックエンドの id (追加バックエンド導入前の記録は無い) */
+    backendId?: string;
+    /** 直前の候補・上流から切り替えた理由。切替が無ければ無い */
+    failoverReason?: string;
 }
 
 export interface RecordingSessionItem {

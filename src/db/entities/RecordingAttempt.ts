@@ -40,6 +40,14 @@ export default class RecordingAttempt extends BaseEntity {
     @Column({ type: 'bigint', nullable: true })
     public fileOffsetEnd!: number | null;
 
+    /** 録画 stream を出した放送受信バックエンドの id (追加バックエンド導入前の行は null) */
+    @Column({ type: 'text', nullable: true })
+    public backendId!: string | null;
+
+    /** 直前の候補・上流から切り替えた理由 (切替が無ければ null) */
+    @Column({ type: 'text', nullable: true })
+    public failoverReason!: string | null;
+
     @ManyToOne(() => RecordingSession, session => session.attempts, { onDelete: 'CASCADE' })
     @JoinColumn({ name: 'sessionId' })
     public session?: RecordingSession;

@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- 録画のバックエンド切替 (Cold Standby) と切替の診断記録 → 2026-11-28
 - キャプチャライブラリ (サーバ保存・検索・アルバム・録画への遷移) を追加 → 2026-11-29
 - 話数単位の視聴履歴 (話数の視聴状態・手動の視聴済み・別録画への再生位置引き継ぎ判定・Annict 重複防止) → 2026-11-28
 - DTCP-IP 認証情報の管理 → 2026-11-28
@@ -3585,3 +3586,17 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
 - **未対応 (指示役統合待ち)**: 指示役の追加依頼「キャプチャを設定 `captureSaveToServer` が true のとき `CaptureServerSink` へ送る」は、この worktree に `CaptureServerSink.ts` / `ICaptureApiModel` / `captureSaveToServer` が無いため未配線。統合時の差分案は報告に書いた。
 - **同期**: 新しいキャプチャ設定 2 項目は `ClientSettingsSyncKeys.ts` (編集許可外) に未登録のため端末間では同期しない。`captureCaptionMode` と同じく同期させるかは指示役の判断。
 
+## 録画のバックエンド切替 (Cold Standby) と切替の診断記録 (2026-11-28)
+
+段階 2 までライブだけだった複数バックエンドの候補選択を、録画の取得にも広げた。`backends` の追加バックエンドで `useForRecording: true` のものを、既定の Mirakurun が失敗したときの予備 (Cold Standby) として使う。既定の Mirakurun は `useForRecording` の値に関係なく常に先頭で、追加が無い従来の構成では録画の経路は変わらない。
+
+- 候補の選択: `BackendRouter.selectForStream(channelId, 'record')`。既定を先頭に、`enabled`・`channels`・遮断器で絞った `useForRecording` の追加バックエンドを priority 順に続ける。録画の候補には `maxConcurrent` を適用していない (仕様どおり enabled・channels・遮断器のみ)。`data-broadcasting` は従来どおり既定の 1 件。録画の候補を初めて選んだ時点で Operator 側の健全性監視を開始する (Service とは別インスタンスで状態は共有しない)。
+- 切替の試行: `RecordingStreamCreator` の `openWithFailover()` が候補を順に試す。接続失敗・HTTP エラー・`recording.firstDataTimeoutMs` 内に TS が来ないものは次へ進み、最後の候補の失敗は従来どおり呼び出し側へ返す。候補が 2 件以上のときだけ初回データを確かめる (`openServiceCandidate()` / `waitForFirstChunk()`)。確かめた chunk は `readable` で読んで `unshift()` で戻すため、読み手は失わない。録画の中止後は別の上流を開かない。プログラム単位の取得 (`programStreamMode: program`) は既定の 1 件のまま。
+- 再接続: `RecordingUpstreamSession` の再接続 (`creator.reconnect()`) も同じ候補順で試す。直前と違うバックエンドの上流に切り替わった場合は `TsPatPmtGate` を通し、PAT → PMT がそろうまで TS を書かない (PAT から溜めた分をまとめて書く)。同じバックエンドへの再接続は従来どおり門を通さない (初回データの確認も従来どおり)。切替で捨てた byte は gap として数える (初回データ時刻は門が開いた時点に置く)。
+- 記録: `recording_attempt` に nullable の `backendId` / `failoverReason` を追加 (sqlite `1794400000000`、mysql `1794400020000`)。`failoverReason` は直前の上流の終了理由と、同じ取得で失敗した候補の `id: 理由` を `; ` で連結したもの。理由は `BackendUrlRedactor` で資格情報を伏せる。録画単位の API (`GET /api/recorded/{recordedId}/recording-sessions`) と録画結果詳細 (`GET /api/recording-results/{sessionId}`) の attempt に任意項目として返す。既存の gap 計算 (`deriveRecordingGaps`) はそのまま切替を欠落として数える。
+- 共有上流: `shareUpstreamStream` の lease の鍵は `priority:<値>:decode:true:backend:<id>` とし、別バックエンドの上流を同じ lease に混ぜない。初回データ確認付きで開いた上流は、最初の枝へ届いた chunk を渡す。
+- ライブの切替の診断: `LiveStreamSourceManageModel` の切替イベントを `PlaybackSessionManageModel` が購読し、`attachChannel()` で channel を紐付けた視聴世代へ `UPSTREAM_UNREACHABLE` (`likely`、切替そのものは `info`、`backendId` は切替先) を出す。**`attachChannel()` を呼ぶ配線は未完了** (`StreamManageModel` / `LiveStreamBaseModel` の変更が必要で、この変更の範囲外。そのため現状はライブの切替診断は実際には出ない)。
+
+実装場所: `src/model/backend/BackendRouter.ts`、`src/model/operator/recording/{RecordingStreamCreator,RecordingUpstreamSession,RecordingSourceLeaseManager,RecordingSessionTracker,TsPatPmtGate}.ts`、`src/model/service/playback/PlaybackSessionManageModel.ts`。
+
+注意点: 切替は欠落を伴う。録画 TS は別の上流の途中から書き継がれるため、PAT/PMT 前の PES 断片を書かないことで復号の破綻を防ぐが、切替の前後の番組内容は連続しない。既定の Mirakurun の遮断器は録画の失敗も受け取るため、録画の失敗が続くとライブの遮断器にも効く。単体テストで候補の選択・切替・門・lease の分離を確かめた。**実際の複数 Mirakurun での録画切替は未検証**。mysql の migration は実 DB で動かしていない (sqlite の実行のみ)。

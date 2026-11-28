@@ -2574,6 +2574,8 @@ components:
                 bytesReceived: { type: integer }
                 fileOffsetStart: { type: integer }
                 fileOffsetEnd: { type: integer }
+                backendId: { type: string }
+                failoverReason: { type: string }
 
         RecordingSessionItem:
             type: object

@@ -50,6 +50,10 @@ class StreamManageModel implements IStreamManageModel {
             this.sessions[streamId] = session;
             this.playbackSessions.attachStream(session.playbackSessionId, session.generation, streamId);
             stream.setPlaybackSession?.(this.playbackSessions, session, streamId);
+            const liveChannelId = stream.getLiveChannelId?.() ?? null;
+            if (liveChannelId !== null) {
+                this.playbackSessions.attachChannel(session.playbackSessionId, session.generation, liveChannelId);
+            }
         }
         this.log.stream.info(`start stream: ${streamId.toString(10)}`);
 

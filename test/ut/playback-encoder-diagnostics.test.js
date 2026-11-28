@@ -203,6 +203,7 @@ function makeManager(events, sessionStops) {
         { notifyClient() {} },
         {
             attachStream() {},
+            attachChannel() {},
             emit: (_id, _generation, event) => events.push(event),
             stop: (id, generation) => sessionStops.push([id, generation]),
         },

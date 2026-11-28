@@ -1,17 +1,22 @@
 import { randomUUID } from 'crypto';
-import { inject, injectable } from 'inversify';
+import { inject, injectable, optional } from 'inversify';
 import { PlaybackDiagnosticEvent, PlaybackSessionSnapshot } from '../../../../api';
 import ISocketIOManageModel from '../socketio/ISocketIOManageModel';
+import ILiveStreamSourceManageModel from '../stream/manager/ILiveStreamSourceManageModel';
+import { LiveStreamSourceBackendSwitch } from '../stream/manager/ILiveStreamSourceManageModel';
 import IPlaybackSessionManageModel, {
     PlaybackDiagnosticInput,
     PlaybackSessionGeneration,
 } from './IPlaybackSessionManageModel';
+import { redactPlaybackDiagnostic } from './PlaybackDiagnosticRedaction';
 
 interface Session {
     userId: number | null;
     generation: number;
     sequence: number;
     streams: Map<number, number | null>;
+    /** 世代ごとの視聴中 channelId (ライブ配信の世代だけ持つ) */
+    channels: Map<number, number>;
     active: Set<number>;
     diagnostics: PlaybackDiagnosticEvent[];
     timer: ReturnType<typeof setTimeout> | null;
@@ -21,7 +26,16 @@ interface Session {
 export default class PlaybackSessionManageModel implements IPlaybackSessionManageModel {
     private readonly sessions = new Map<string, Session>();
 
-    constructor(@inject('ISocketIOManageModel') private readonly socket: ISocketIOManageModel) {}
+    /**
+     * @param socket: ISocketIOManageModel 診断の通知先
+     * @param liveSources: ILiveStreamSourceManageModel 省略可。指定すると上流の切替を該当 channel の世代へ届ける
+     */
+    constructor(
+        @inject('ISocketIOManageModel') private readonly socket: ISocketIOManageModel,
+        @optional() @inject('ILiveStreamSourceManageModel') liveSources?: ILiveStreamSourceManageModel,
+    ) {
+        liveSources?.onBackendSwitch(event => this.onLiveBackendSwitch(event));
+    }
 
     /** 配信の世代を開始する。所有者が異なる ID と上限超過は拒否する。 */
     public begin(playbackSessionId: string | undefined, userId: number | null): PlaybackSessionGeneration {
@@ -35,6 +49,7 @@ export default class PlaybackSessionManageModel implements IPlaybackSessionManag
                 generation: 0,
                 sequence: 0,
                 streams: new Map(),
+                channels: new Map(),
                 active: new Set(),
                 diagnostics: [],
                 timer: null,
@@ -56,6 +71,12 @@ export default class PlaybackSessionManageModel implements IPlaybackSessionManag
     public attachStream(id: string, generation: number, streamId: number): void {
         const session = this.sessions.get(id);
         if (session?.streams.has(generation) === true) session.streams.set(generation, streamId);
+    }
+
+    /** 世代に視聴中の channelId を紐付ける。 */
+    public attachChannel(id: string, generation: number, channelId: number): void {
+        const session = this.sessions.get(id);
+        if (session?.streams.has(generation) === true) session.channels.set(generation, channelId);
     }
 
     /** 診断を保存して所有者へ通知する。 */
@@ -82,6 +103,7 @@ export default class PlaybackSessionManageModel implements IPlaybackSessionManag
     public stop(id: string, generation: number): void {
         const session = this.sessions.get(id);
         if (session === undefined || !session.active.delete(generation)) return;
+        session.channels.delete(generation);
         while (session.streams.size - session.active.size > 200) {
             const oldest = [...session.streams.keys()].find(key => !session.active.has(key));
             if (oldest === undefined) break;
@@ -90,6 +112,35 @@ export default class PlaybackSessionManageModel implements IPlaybackSessionManag
         if (session.active.size !== 0) return;
         session.timer = setTimeout(() => this.sessions.delete(id), 10 * 60 * 1000);
         session.timer.unref();
+    }
+
+    /**
+     * ライブの上流が別バックエンドへ切り替わったことを、その channel を視聴中の世代へ診断として届ける。
+     * 切替は上流が途切れた後の回復なので、原因は上流側 (UPSTREAM_UNREACHABLE) と推定し、切替そのものは info とする。
+     * @param event: LiveStreamSourceBackendSwitch
+     */
+    private onLiveBackendSwitch(event: LiveStreamSourceBackendSwitch): void {
+        for (const [id, session] of this.sessions) {
+            for (const generation of session.active) {
+                if (session.channels.get(generation) !== event.channelId) continue;
+                this.emit(id, generation, {
+                    origin: 'upstream',
+                    severity: 'info',
+                    certainty: 'likely',
+                    errorCode: 'UPSTREAM_UNREACHABLE',
+                    message: `受信元を ${event.toBackendId} へ切り替えました`,
+                    detail: {
+                        fromBackendId: event.fromBackendId,
+                        toBackendId: event.toBackendId,
+                        reason: redactPlaybackDiagnostic(event.reason).slice(0, 200),
+                    },
+                    backendId: event.toBackendId,
+                    recoverable: true,
+                    retryable: false,
+                    resolved: false,
+                });
+            }
+        }
     }
 
     /** 所有者が一致するとき最新50件を返す。 */

@@ -32,6 +32,8 @@ export interface RecordedStreamInfo extends BaseStreamInfo {
 
 export default interface IStreamBaseModel<T> {
     setOption(option: T, mode: number): void;
+    /** ライブ配信なら視聴中の channelId を返す (上流切替の診断を視聴セッションへ紐付けるため) */
+    getLiveChannelId?(): number | null;
     setPlaybackSession?(manager: IPlaybackSessionManageModel, context: PlaybackStreamContext, streamId: number): void;
     getStopReason?(): StreamStopReason;
     start(streamId: apid.StreamId): Promise<void>;

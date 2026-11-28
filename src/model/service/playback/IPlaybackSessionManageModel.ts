@@ -13,6 +13,8 @@ export interface PlaybackSessionGeneration {
 export default interface IPlaybackSessionManageModel {
     begin(playbackSessionId: string | undefined, userId: number | null): PlaybackSessionGeneration;
     attachStream(playbackSessionId: string, generation: number, streamId: number): void;
+    /** 世代に視聴中の channelId を紐付ける。上流の切替をこの世代へ診断として届けるために使う */
+    attachChannel(playbackSessionId: string, generation: number, channelId: number): void;
     emit(playbackSessionId: string, generation: number, input: PlaybackDiagnosticInput): PlaybackDiagnosticEvent | null;
     stop(playbackSessionId: string, generation: number): void;
     get(playbackSessionId: string, userId: number | null): PlaybackSessionSnapshot | null;

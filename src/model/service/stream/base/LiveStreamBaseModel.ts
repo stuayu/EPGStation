@@ -443,6 +443,14 @@ export default abstract class LiveStreamBaseModel
     }
 
     /**
+     * 視聴中の channelId を返す (上流切替の診断を視聴セッションへ紐付けるため)
+     * @return number | null
+     */
+    public getLiveChannelId(): number | null {
+        return this.processOption === null ? null : this.processOption.channelId;
+    }
+
+    /**
      * Fmp4Packager のロール (video/audio0/audio1) を HLSMemoryStoreModel のロール (v/a0/a1) へ変換する
      */
     private toHLSRole(role: Fmp4PackagerTrackRole): HLSMemoryTrackRole {

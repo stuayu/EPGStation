@@ -45,3 +45,15 @@ test('無変換ライブの監視は初期 TS を欠落させず issue と resol
     assert.ok(diagnostics.some(e => e.errorCode === 'STREAM_FIRST_OUTPUT'));
     await model.stop();
 });
+
+test('ライブ配信は視聴セッションへ channelId を紐付け、録画配信は紐付けない', async () => {
+    const attached = [];
+    const session = { attachStream() {}, attachChannel: (...args) => attached.push(args), emit() {}, stop() {} };
+    const log = { stream: { info() {}, error() {} }, system: { error() {} } };
+    const model = new StreamManageModel({ getLogger: () => log }, { getExecution: async () => 1, unLockExecution() {} }, { notifyClient() {} }, session);
+    const live = { getLiveChannelId: () => 3273601024, async start() {}, async stop() {}, setExitStream() {} };
+    const recorded = { async start() {}, async stop() {}, setExitStream() {} };
+    await model.start(live, { playbackSessionId: 'live', generation: 2 });
+    await model.start(recorded, { playbackSessionId: 'rec', generation: 1 });
+    assert.deepEqual(attached, [['live', 2, 3273601024]]);
+});

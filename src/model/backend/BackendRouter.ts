@@ -10,7 +10,8 @@ import IBackendRouter from './IBackendRouter';
  *
  * - live: useForLive・channels・enabled・maxConcurrent と遮断器で絞り、priority 順に並べる。
  *   単一の既定 Mirakurun だけの構成では、遮断器を適用せず従来どおり接続を試す。
- * - record / data-broadcasting: 従来どおり既定の Mirakurun だけ
+ * - record: 既定の Mirakurun を先頭に、useForRecording の追加バックエンドを priority 順に続ける (Cold Standby)
+ * - data-broadcasting: 従来どおり既定の Mirakurun だけ
  *
  * 健全性の状態は IBackendHealthMonitor が持つ。監視を渡さない (テスト等) と絞り込みは行わない。
  */
@@ -42,6 +43,7 @@ export default class BackendRouter implements IBackendRouter {
      * @return IBackendProvider[]
      */
     public selectForStream(channelId: apid.ChannelId, purpose: BackendPurpose): IBackendProvider[] {
+        if (purpose === 'record') return this.selectRecordingCandidates(channelId);
         if (purpose !== 'live') {
             const defaultProvider = this.registry.get(DEFAULT_BACKEND_ID);
 
@@ -61,6 +63,27 @@ export default class BackendRouter implements IBackendRouter {
         if (this.registry.getEntries().length === 1 && candidates[0]?.id === DEFAULT_BACKEND_ID) return candidates;
 
         return candidates.filter(provider => monitor.canAttempt(provider.id));
+    }
+
+    /**
+     * 録画の候補を返す。既定の Mirakurun は useForRecording に関係なく常に先頭に置く (従来どおり)。
+     * 追加バックエンドは useForRecording・enabled・channels を満たし、遮断中でないものを priority 順に続ける。
+     * 追加バックエンドが無ければ既定の 1 件だけになり、従来の録画経路と同じ。
+     * @param channelId: apid.ChannelId
+     * @return IBackendProvider[]
+     */
+    private selectRecordingCandidates(channelId: apid.ChannelId): IBackendProvider[] {
+        const defaultProvider = this.registry.get(DEFAULT_BACKEND_ID);
+        // Operator は録画の経路でだけ監視を始める (Service 側は配信の Router が起動する)
+        if (this.hasAdditionalBackends()) this.healthMonitor?.ensureStarted();
+        const additional = this.registry
+            .getEntries()
+            .filter(entry => entry.policy.isDefault === false && this.isRecordingEligible(entry, channelId))
+            .sort(compareByPriority)
+            .map(entry => entry.provider)
+            .filter(provider => this.healthMonitor?.canAttempt(provider.id) ?? true);
+
+        return defaultProvider === undefined ? additional : [defaultProvider, ...additional];
     }
 
     /**
@@ -118,6 +141,20 @@ export default class BackendRouter implements IBackendRouter {
      */
     public releaseUpstream(backendId: string): void {
         this.healthMonitor?.releaseUpstream(backendId);
+    }
+
+    /**
+     * 録画の候補として使ってよいか (遮断器と既定の除外を除く条件)
+     * @param entry: BackendRegistryEntry
+     * @param channelId: apid.ChannelId
+     * @return boolean
+     */
+    private isRecordingEligible(entry: BackendRegistryEntry, channelId: apid.ChannelId): boolean {
+        const policy = entry.policy;
+        if (policy.enabled === false || policy.useForRecording === false) return false;
+        if (policy.channels !== null && policy.channels.includes(channelId) === false) return false;
+
+        return true;
     }
 
     /**
