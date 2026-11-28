@@ -56,7 +56,14 @@ class MainActivity : BridgeActivity() {
 
     override fun onStop() {
         super.onStop()
-        gateway?.let { BackgroundAudio.background(this, it) }
+        // PiP 中は映像を維持し、音声専用へは切り替えない (PiP を閉じたときの onStop だけ切り替える)
+        if (PipPolicy.shouldSwitchToAudioOnStop(isInPictureInPictureMode))
+            gateway?.let { BackgroundAudio.background(this, it) }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        PipController.enterIfPreferred(this)
     }
 
     override fun load() {

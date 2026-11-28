@@ -105,8 +105,15 @@
                     v-on:playbackTransition="onPlaybackTransition"
                     v-on:screenshotRequest="onScreenshotRequest"
                 ></OfflineHevcVideo>
+                <NativeVideo
+                    v-if="nativeLiveSource !== null"
+                    ref="nativeVideo"
+                    v-bind:channelId="nativeLiveSource.channelId"
+                    v-bind:mode="nativeLiveSource.mode"
+                    v-on:loadeddata="onLoadeddata"
+                ></NativeVideo>
                 <LiveHLSVideo
-                    v-if="videoParam.type == 'LiveHLS'"
+                    v-if="videoParam.type == 'LiveHLS' && nativeLiveSource === null"
                     ref="video"
                     v-bind:programName="programName"
                     v-bind:channelId="videoParam.channelId"
@@ -181,7 +188,7 @@
                     v-on:screenshotRequest="onScreenshotRequest"
                 ></RecordedHLSStreamingVideo>
                 <LiveMpegTsVideo
-                    v-if="videoParam.type == 'LiveMpegTs'"
+                    v-if="videoParam.type == 'LiveMpegTs' && nativeLiveSource === null"
                     ref="video"
                     v-bind:programName="programName"
                     v-model:videoSrc="videoParam.src"
@@ -234,6 +241,9 @@ import LiveMpegTsVideo from '@/components/video/LiveMpegTsVideo.vue';
 import OfflineHLSVideo from '@/components/video/OfflineHLSVideo.vue';
 import OfflineMpeg2Video from '@/components/video/OfflineMpeg2Video.vue';
 import OfflineHevcVideo from '@/components/video/OfflineHevcVideo.vue';
+import NativeVideo from '@/components/video/NativeVideo.vue';
+import { isNativeApp } from '@/platform/nativeApp';
+import { readNativePlayerSettings, shouldUseNativePlayer } from '@/platform/nativePlayerSettingsUtils';
 import * as VideoParam from '@/components/video/ViedoParam';
 import UaUtil from '@/util/UaUtil';
 import BaseVideo, { PlaybackContainerSwitchRequest, ScreenshotRequest } from '@/components/video/BaseVideo';
@@ -268,6 +278,7 @@ import {
         OfflineHLSVideo,
         OfflineMpeg2Video,
         OfflineHevcVideo,
+        NativeVideo,
     },
 })
 class VideoContainer extends Vue {
@@ -291,6 +302,17 @@ class VideoContainer extends Vue {
     public readonly videoShortcuts = VIDEO_SHORTCUTS;
     public get isMobile(): boolean {
         return this.$vuetify.display.smAndDown;
+    }
+    /**
+     * ネイティブプレイヤーで再生するライブの対象。対象外は null (既存の映像コンポーネントを使う)
+     * @return { channelId: number; mode: number } | null 対象の channelId と mode
+     */
+    public get nativeLiveSource(): { channelId: number; mode: number } | null {
+        const param = this.videoParam;
+        if (param.type !== 'LiveHLS' && param.type !== 'LiveMpegTs') return null;
+        const useNative = shouldUseNativePlayer({ isNativeApp: isNativeApp(), enabled: readNativePlayerSettings().enabled, isLive: true });
+
+        return useNative ? { channelId: param.channelId, mode: param.mode } : null;
     }
     private shortcutHelpListener(): void {
         this.isShortcutHelpOpen = true;

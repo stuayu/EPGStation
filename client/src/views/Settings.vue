@@ -213,6 +213,13 @@
                                             class="playback-small-setting"
                                         ></v-select>
                                     </div>
+                                    <div class="my-2 d-flex flex-row align-center">
+                                        <div style="flex: 1 1 auto; min-width: 0">
+                                            <v-list-item-title class="text-subtitle-1 setting-wrap-title">ネイティブプレイヤーを使う (実験的)</v-list-item-title>
+                                            <v-list-item-subtitle>ライブ視聴を端末の映像プレイヤーで再生します。実況・字幕は未対応です</v-list-item-subtitle>
+                                        </div>
+                                        <v-switch v-model="nativePlayerEnabled" hide-details></v-switch>
+                                    </div>
                                     <v-btn size="small" variant="outlined" class="mt-2" @click="openConnectionSettingsScreen">接続先の設定を開く</v-btn>
                                     <v-btn size="small" variant="outlined" class="mt-2 ml-2" @click="showAppDiagnosticsDialog = true">アプリ診断</v-btn>
                                     <AppDiagnosticsDialog v-model="showAppDiagnosticsDialog"></AppDiagnosticsDialog>
@@ -765,6 +772,7 @@ import { isNativeApp } from '@/platform/nativeApp';
 import { openConnectionSettings } from '@/platform/EpgsApp';
 import { BACKGROUND_AUDIO_BITRATES, BackgroundAudioSettings, readBackgroundAudioSettings } from '@/platform/backgroundAudioSettingsUtils';
 import { updateBackgroundAudioSettings } from '@/platform/BackgroundAudioSettings';
+import { NativePlayerSettings, readNativePlayerSettings, saveNativePlayerSettings } from '@/platform/nativePlayerSettingsUtils';
 import AppDiagnosticsDialog from '@/components/settings/AppDiagnosticsDialog.vue';
 
 interface GuideModeItem {
@@ -1065,6 +1073,14 @@ class Settings extends Vue {
     }
     set backgroundAudioEnabled(value: boolean) {
         this.backgroundAudioSettings = updateBackgroundAudioSettings({ enabled: value });
+    }
+    public nativePlayerSettings: NativePlayerSettings = readNativePlayerSettings();
+    get nativePlayerEnabled(): boolean {
+        return this.nativePlayerSettings.enabled;
+    }
+    set nativePlayerEnabled(value: boolean) {
+        this.nativePlayerSettings = { enabled: value };
+        saveNativePlayerSettings(this.nativePlayerSettings);
     }
     get backgroundAudioBitrate(): number {
         return this.backgroundAudioSettings.bitrate;

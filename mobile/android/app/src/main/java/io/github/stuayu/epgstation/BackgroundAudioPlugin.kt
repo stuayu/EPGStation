@@ -47,6 +47,7 @@ class BackgroundAudioPlugin : Plugin() {
                 call.getString("title") ?: "",
                 call.getString("subtitle") ?: "",
             )
+        getActivity()?.let { PipController.refresh(it) }
         call.resolve()
     }
 
@@ -61,6 +62,7 @@ class BackgroundAudioPlugin : Plugin() {
     @PluginMethod
     fun clearPlaybackContext(call: PluginCall) {
         BackgroundAudio.context = null
+        getActivity()?.let { PipController.refresh(it) }
         call.resolve()
     }
 
@@ -73,12 +75,15 @@ class BackgroundAudioPlugin : Plugin() {
             call.reject("Invalid bitrate")
             return
         }
+        val pipPreferred = call.getBoolean("pipPreferred") ?: PipController.isPipPreferred(context)
         context
             .getSharedPreferences("background_audio", Context.MODE_PRIVATE)
             .edit()
             .putBoolean("enabled", enabled)
             .putInt("bitrate", bitrate)
             .apply()
+        PipController.savePipPreferred(context, pipPreferred)
+        getActivity()?.let { PipController.refresh(it) }
         call.resolve()
     }
 
