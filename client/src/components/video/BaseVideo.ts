@@ -5,6 +5,7 @@ import container from '@/model/ModelContainer';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import JikkyoCommentClient, { JikkyoComment } from '@/util/JikkyoCommentClient';
+import { getJikkyoLiveDelayMs, isJikkyoCommentMuted } from '@/util/JikkyoLiveCommentUtil';
 import JikkyoKakologClient from '@/util/JikkyoKakologClient';
 import VirtualTimeline from '@/components/video/VirtualTimeline';
 import IStreamApiModel from '@/model/api/streams/IStreamApiModel';
@@ -15,7 +16,7 @@ import { resolveDataBroadcastingTime } from '../../../../src/model/service/dataB
 import DPlayerEnhancer from '@/util/DPlayerEnhancer';
 import UaUtil from '@/util/UaUtil';
 import { isFeatureEnabled } from '@/util/FeatureFlags';
-import { compileCommentMuteSettings, shouldMuteCompiledComment, CompiledCommentMuteSettings } from '@/util/CommentMuteUtil';
+import { compileCommentMuteSettings, CompiledCommentMuteSettings } from '@/util/CommentMuteUtil';
 import { getPlaybackOptionLabel } from '@/util/PlaybackLabelUtil';
 import * as apid from '../../../../api';
 import { findPlaybackUrl, requirePlaybackUrl } from '../../../../src/util/PlaybackUrlUtil';
@@ -174,8 +175,6 @@ export default abstract class BaseVideo extends Vue {
     private static readonly JIKKYO_COMMENT_QUEUE_LIMIT = 100;
     // 放送時刻の取り直し間隔
     private static readonly BROADCAST_TIME_INTERVAL = 15 * 1000;
-    // 補正しすぎて明らかにおかしくなるのを防ぐための遅延上限
-    private static readonly JIKKYO_MAX_DELAY_MS = 60 * 1000;
     // コマ送りの 1 回あたりの移動量 (秒)。29.97fps の 1 フレーム相当
     private static readonly FRAME_STEP_SECONDS = 1 / 30;
     // 再生速度の選択肢。標準の 8 段階に微調整と高速送りを足す
@@ -1800,24 +1799,8 @@ export default abstract class BaseVideo extends Vue {
      *   手動補正    : 設定値 (環境ごとのずれを詰めるため)
      */
     private getJikkyoDelayMs(): number {
-        let delay = 0;
-
-        if (this.broadcastTime !== null) {
-            // チューナー → Mirakurun → EPGStation までの遅れ
-            delay += this.broadcastTime.receivedAt - this.broadcastTime.time;
-        }
-
-        delay += this.getPlaybackBufferDelayMs();
-
         const setting = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue();
-        const offset = typeof setting.jikkyoLiveOffsetSec === 'number' ? setting.jikkyoLiveOffsetSec : 0;
-        delay += offset * 1000;
-
-        if (delay < 0) {
-            return 0;
-        }
-
-        return Math.min(delay, BaseVideo.JIKKYO_MAX_DELAY_MS);
+        return getJikkyoLiveDelayMs(this.broadcastTime, this.getPlaybackBufferDelayMs(), setting.jikkyoLiveOffsetSec);
     }
 
     /**
@@ -1899,11 +1882,7 @@ export default abstract class BaseVideo extends Vue {
     private drawJikkyoComment(comment: JikkyoComment): void {
         // サブクラスの多くは mounted() を上書きして super を呼ばないため、ミュート設定の読み込みはここで遅延して行う
         this.ensureCommentMuteSettings();
-        if (
-            this.compiledCommentMuteSettings !== null &&
-            shouldMuteCompiledComment(comment.text, this.compiledCommentMuteSettings, { userId: comment.userId, color: comment.color, position: comment.type, size: comment.size })
-        )
-            return;
+        if (isJikkyoCommentMuted(comment, this.compiledCommentMuteSettings)) return;
         // 右パネルのコメント一覧へ流す (描画タイミング = 遅延補正後なので弾幕と表示が揃う)
         this.$emit('jikkyoComment', comment);
 

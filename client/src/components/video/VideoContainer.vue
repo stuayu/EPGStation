@@ -110,6 +110,8 @@
                     ref="nativeVideo"
                     v-bind:channelId="nativeLiveSource.channelId"
                     v-bind:mode="nativeLiveSource.mode"
+                    v-bind:jikkyoChannelId="videoParam.jikkyoChannelId"
+                    v-on:jikkyoComment="onJikkyoComment"
                     v-on:loadeddata="onLoadeddata"
                 ></NativeVideo>
                 <LiveHLSVideo

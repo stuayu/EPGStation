@@ -69,7 +69,7 @@
 
 | 項目 | 実装 | 検証 |
 | --- | --- | --- |
-| ネイティブプレイヤーの Web UI 統合 (設定「ネイティブプレイヤーを使う (実験的)」、既定 OFF、端末ごと、ライブのみ) | Web UI: `client/src/components/video/NativeVideo.vue`、`VideoContainer.vue` (`nativeLiveSource`)、`client/src/platform/nativePlayerSettingsUtils.ts`、`nativePlayerSourceUtils.ts`。Android: 方式は MPEG-2 HW デコーダがあれば `original`、無ければ `m2tsll` (`NO_DECODER` 通知後は `m2tsll`)。iOS: HLS | **Android エミュレータで実測**: 視聴画面の映像枠へ描画され、Web UI の操作バーが映像の上に重なることを確認。**iOS は統合後の画面操作の記録が無く未検証**。実況・字幕は未対応 (画面に注記)。録画・オフライン保存は対象外 (従来の経路)。単体テスト (`test/ut/client-native-player-*.test.js`) を追加したが、本書の更新時点では再実行していない |
+| ネイティブプレイヤーの Web UI 統合 (設定「ネイティブプレイヤーを使う (実験的)」、既定 OFF、端末ごと、ライブのみ) | Web UI: `client/src/components/video/NativeVideo.vue`、`VideoContainer.vue` (`nativeLiveSource`)、`client/src/platform/nativePlayerSettingsUtils.ts`、`nativePlayerSourceUtils.ts`。Android: 方式は MPEG-2 HW デコーダがあれば `original`、無ければ `m2tsll` (`NO_DECODER` 通知後は `m2tsll`)。iOS: HLS | **Android エミュレータで実測**: 視聴画面の映像枠へ描画され、Web UI の操作バーが映像の上に重なることを確認。**iOS は統合後の画面操作の記録が無く未検証**。ライブ実況の重ね合わせを追加 (Android・iOS とも実機未検証)。字幕は未対応。録画・オフライン保存は対象外 (従来の経路) |
 | Android PiP | `MainActivity.onUserLeaveHint` → `PipController.kt` (視聴中にホームへ戻ると PiP へ入る) | **エミュレータで実測**: PiP に入り (pinned)、映像の配信が続くことを確認。JVM `PipPolicyTest` 8 件 |
 | PiP 中は映像だけを全面表示 (Android・iOS) | `client/src/platform/pictureInPicture.ts`、`pictureInPictureUtils.ts`、`client/src/components/watch/WatchPictureInPicture.css` (html の `app-pip-active`) | 単体テスト `test/ut/client-picture-in-picture.test.js`。**実機・エミュレータでの PiP 窓の見え方は未検証** |
 | iOS PiP (ネイティブプレイヤー使用時のみ) | `EpgsNativePlayer.swift`、`NativePlayerSession.swift`。PiP 中は背景音声へ切り替えず映像を維持し、2 秒以内に PiP が始まらない・背景で PiP が閉じた場合は背景音声へ切り替える | **ビルドのみ**。PiP の動作は未検証 |
@@ -100,7 +100,7 @@
 ## 共通・未着手
 
 - Managed OAuth (実環境で返るトークン形式の確認が先)
-- ネイティブプレイヤーの実況・字幕の重ね合わせ (現状は未対応)。設計書 4.2 の `PlaybackEngine` 抽象は未導入で、ネイティブ経路は `NativeVideo.vue` と `platform/NativePlayer.ts` に直接実装している
+- ネイティブプレイヤーの字幕の重ね合わせ (未対応) とライブ実況の実機確認。設計書 4.2 の `PlaybackEngine` 抽象は未導入で、ネイティブ経路は `NativeVideo.vue` と `platform/NativePlayer.ts` に直接実装している
 - フレームキャプチャの Web UI 接続 (SNS 添付)
 - PiP 中の映像のみ表示の実機確認、iOS PiP の動作確認
 - 耐久試験で見つかった renderer クラッシュの修正と再試験 (BG⇄FG 100 回)

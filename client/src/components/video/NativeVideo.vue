@@ -1,11 +1,12 @@
 <template>
     <div class="native-video">
         <div ref="placeholder" class="native-video-placeholder"></div>
+        <canvas ref="danmakuCanvas" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"></canvas>
         <div class="native-video-bar">
             <v-btn :icon="isPlaying === true ? 'mdi-pause' : 'mdi-play'" variant="text" color="white" size="small" :disabled="ready === false || ended === true" @click="togglePlay"></v-btn>
             <div class="native-video-status">{{ statusText }}</div>
             <div v-if="ready === true" class="native-video-stats">{{ statsText }}</div>
-            <div class="native-video-note">ネイティブプレイヤーでは実況・字幕は未対応です</div>
+            <div class="native-video-note">ネイティブプレイヤーでは字幕は未対応です</div>
         </div>
     </div>
 </template>
@@ -14,6 +15,13 @@
 import './NativeVideo.css';
 import container from '@/model/ModelContainer';
 import IStreamApiModel from '@/model/api/streams/IStreamApiModel';
+import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
+import { BackgroundAudio } from '@/platform/BackgroundAudio';
+import JikkyoCommentClient, { JikkyoComment } from '@/util/JikkyoCommentClient';
+import { compileCommentMuteSettings, CompiledCommentMuteSettings } from '@/util/CommentMuteUtil';
+import { getJikkyoLiveDelayMs, isJikkyoCommentMuted } from '@/util/JikkyoLiveCommentUtil';
+import NativeDanmakuRenderer from '@/util/NativeDanmakuRenderer';
+import { playbackClock, takeDueComments } from '@/util/NativeCommentClock';
 import { loadVideoDecoders } from '@/platform/EpgsCodecs';
 import {
     getNativeOs,
@@ -56,6 +64,9 @@ class NativeVideo extends Vue {
     @Prop({ required: true })
     public mode!: number;
 
+    @Prop({ default: null })
+    public jikkyoChannelId!: string | null;
+
     public ready = false;
     public isPlaying = false;
     public isBuffering = false;
@@ -76,6 +87,19 @@ class NativeVideo extends Vue {
     private keepTimerId: number | null = null;
     private statsTimerId: number | null = null;
     private listenerHandles: PluginListenerHandle[] = [];
+    private danmakuRenderer: NativeDanmakuRenderer | null = null;
+    private commentClient: JikkyoCommentClient | null = null;
+    private compiledMuteSettings: CompiledCommentMuteSettings | null = null;
+    private pendingComments: Array<{ comment: JikkyoComment; due: number }> = [];
+    private commentTimer: number | null = null;
+    private broadcastTimer: number | null = null;
+    private broadcastTime: { time: number; receivedAt: number } | null = null;
+    private bufferedSec = 0;
+    private clockPosition = 0;
+    private clockAt = 0;
+    private clockRunning = false;
+    private audioOnly = false;
+    private awaitingResumeClock = false;
 
     private static readonly KEEP_INTERVAL_MS = 5000;
     private static readonly STATS_INTERVAL_MS = 5000;
@@ -102,11 +126,22 @@ class NativeVideo extends Vue {
         window.addEventListener('resize', this.scheduleRectUpdate);
         window.addEventListener('orientationchange', this.scheduleRectUpdate);
         this.statsTimerId = window.setInterval(this.refreshStats, NativeVideo.STATS_INTERVAL_MS);
+        const canvas = this.$refs.danmakuCanvas as HTMLCanvasElement | undefined;
+        if (canvas !== undefined) this.danmakuRenderer = markRaw(new NativeDanmakuRenderer(canvas, this.getPlaybackClock));
+        this.refreshMuteSettings();
+        window.addEventListener('storage', this.onMuteStorage);
+        window.addEventListener('jikkyo-comment-mute-settings-updated', this.refreshMuteSettings);
+        this.startComments();
         void this.initialize();
     }
 
     public beforeUnmount(): void {
         this.destroyed = true;
+        this.stopComments();
+        this.danmakuRenderer?.dispose();
+        this.danmakuRenderer = null;
+        window.removeEventListener('storage', this.onMuteStorage);
+        window.removeEventListener('jikkyo-comment-mute-settings-updated', this.refreshMuteSettings);
         document.documentElement.classList.remove('native-video-active');
         this.resizeObserver?.disconnect();
         this.resizeObserver = null;
@@ -129,6 +164,13 @@ class NativeVideo extends Vue {
     @Watch('mode')
     public onSourceChange(): void {
         void this.reloadSource();
+    }
+
+    @Watch('jikkyoChannelId')
+    public onJikkyoChannelChange(): void {
+        this.stopComments();
+        this.danmakuRenderer?.clear();
+        this.startComments();
     }
 
     /** 再生・一時停止を切り替える */
@@ -162,6 +204,8 @@ class NativeVideo extends Vue {
                 onNativeState(this.onNativeState),
                 onNativeClock(this.onNativeClock),
                 onNativeError(this.onNativeError),
+                BackgroundAudio.addListener('audioOnlyStarted', this.onAudioOnlyStarted),
+                BackgroundAudio.addListener('resumeVideo', this.onResumeVideo),
             ]);
             if (this.destroyed === true) {
                 await Promise.all(handles.map(handle => handle.remove()));
@@ -261,9 +305,13 @@ class NativeVideo extends Vue {
 
     /** 配信先の変更: 今の再生を止めてから読み直す */
     private async reloadSource(): Promise<void> {
+        const generation = ++this.generation;
         const streamId = this.streamId;
         this.streamId = null;
         this.clearKeepTimer();
+        this.stopComments();
+        this.danmakuRenderer?.clear();
+        this.setClockRunning(false);
         this.ready = false;
         this.ended = false;
         this.isPlaying = false;
@@ -273,6 +321,8 @@ class NativeVideo extends Vue {
         this.noDecoderSeen = false;
         this.scheduleRectUpdate();
         await this.teardown(streamId, false);
+        if (this.isStale(generation)) return;
+        this.startComments();
         await this.startPlayback();
     }
 
@@ -289,12 +339,14 @@ class NativeVideo extends Vue {
         if (this.destroyed === true) return;
         if (state === 'buffering') {
             this.isBuffering = true;
+            this.setClockRunning(false);
 
             return;
         }
         if (state === 'ready') {
             this.isBuffering = false;
             this.ready = true;
+            this.setClockRunning(this.isPlaying && !this.audioOnly && !this.awaitingResumeClock);
             this.$emit('loadeddata');
             this.refreshStats().catch(err => console.error(err));
 
@@ -302,14 +354,21 @@ class NativeVideo extends Vue {
         }
         if (state === 'ended') {
             this.ended = true;
+            this.setClockRunning(false);
             this.$emit('loadeddata');
         }
     }
 
     private onNativeClock(clock: NativePlayerClock): void {
         if (this.destroyed === true) return;
+        if (!this.audioOnly) this.awaitingResumeClock = false;
+        this.clockPosition = clock.positionSec;
+        this.clockAt = performance.now();
         this.isPlaying = clock.playing === true;
         this.isBuffering = clock.buffering === true;
+        this.clockRunning = this.isPlaying && !this.isBuffering && !this.audioOnly;
+        this.danmakuRenderer?.setPlaying(this.clockRunning);
+        this.updateCommentTimer();
     }
 
     private onNativeError(error: NativePlayerError): void {
@@ -332,6 +391,7 @@ class NativeVideo extends Vue {
     private failWith(message: string): void {
         this.errorMessage = message;
         this.ready = false;
+        this.setClockRunning(false);
         this.$emit('loadeddata');
     }
 
@@ -340,6 +400,7 @@ class NativeVideo extends Vue {
         if (this.destroyed === true || this.ready === false) return;
         try {
             const stats = await getNativeStats();
+            this.bufferedSec = Math.max(0, stats.bufferedSec ?? 0);
             this.statsText = formatNativeStatsLine({
                 decoderName: stats.decoderName,
                 width: stats.videoFormat?.width ?? null,
@@ -349,6 +410,99 @@ class NativeVideo extends Vue {
             console.error(err);
             this.statsText = formatNativeStatsLine({ decoderName: null, width: null, height: null });
         }
+    }
+
+    /** clock イベントの間は単調時計で再生位置を補間する。 */
+    private getPlaybackClock(): number {
+        return playbackClock(this.clockPosition, this.clockAt, this.clockRunning, performance.now());
+    }
+
+    private setClockRunning(running: boolean): void {
+        this.clockPosition = this.getPlaybackClock();
+        this.clockAt = performance.now();
+        this.clockRunning = running;
+        this.danmakuRenderer?.setPlaying(running);
+        this.updateCommentTimer();
+    }
+
+    private onAudioOnlyStarted(): void {
+        this.audioOnly = true;
+        this.setClockRunning(false);
+    }
+
+    private onResumeVideo(): void {
+        this.audioOnly = false;
+        this.awaitingResumeClock = true;
+        // 復帰後の clock を受け取るまで、古い再生位置を使わない。
+    }
+
+    private refreshMuteSettings(): void {
+        this.compiledMuteSettings = compileCommentMuteSettings(container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().jikkyoCommentMuteSettings);
+    }
+
+    private onMuteStorage(event: StorageEvent): void {
+        if (event.key === 'settings') this.refreshMuteSettings();
+    }
+
+    private startComments(): void {
+        const settings = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue();
+        if (settings.isEnableJikkyoComment !== true || this.jikkyoChannelId === null || this.commentClient !== null) return;
+        this.commentClient = markRaw(new JikkyoCommentClient({ serverUrl: settings.jikkyoServerUrl, jikkyoChannelId: this.jikkyoChannelId, onComment: this.onComment }));
+        this.commentClient.start();
+        void this.updateBroadcastTime();
+        this.broadcastTimer = window.setInterval(this.updateBroadcastTime, 15000);
+    }
+
+    private stopComments(): void {
+        this.commentClient?.destroy();
+        this.commentClient = null;
+        if (this.broadcastTimer !== null) window.clearInterval(this.broadcastTimer);
+        this.broadcastTimer = null;
+        if (this.commentTimer !== null) window.clearInterval(this.commentTimer);
+        this.commentTimer = null;
+        this.pendingComments = [];
+        this.broadcastTime = null;
+    }
+
+    private async updateBroadcastTime(): Promise<void> {
+        const channelId = this.channelId;
+        try {
+            const info = await this.streamApi.getStreamInfo(false);
+            if (this.destroyed || channelId !== this.channelId || this.commentClient === null) return;
+            this.broadcastTime = info.items.find(item => item.channelId === channelId && item.broadcastTime !== undefined)?.broadcastTime ?? null;
+        } catch (err) { console.error(err); }
+    }
+
+    private onComment(comment: JikkyoComment): void {
+        const settings = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue();
+        const delay = getJikkyoLiveDelayMs(this.broadcastTime, this.bufferedSec * 1000, settings.jikkyoLiveOffsetSec);
+        if (this.pendingComments.length >= 300) this.pendingComments.shift();
+        this.pendingComments.push({ comment, due: this.getPlaybackClock() + delay / 1000 });
+        this.flushPendingComments();
+        this.updateCommentTimer();
+    }
+
+    private flushPendingComments(): void {
+        const { ready, pending } = takeDueComments(this.pendingComments, this.getPlaybackClock(), this.clockRunning);
+        this.pendingComments = pending;
+        ready.forEach(comment => this.showComment(comment));
+        this.updateCommentTimer();
+    }
+
+    private updateCommentTimer(): void {
+        if ((!this.clockRunning || this.pendingComments.length === 0) && this.commentTimer !== null) {
+            window.clearInterval(this.commentTimer);
+            this.commentTimer = null;
+        }
+        if (this.clockRunning && this.pendingComments.length > 0 && this.commentTimer === null) {
+            this.commentTimer = window.setInterval(this.flushPendingComments, 100);
+        }
+    }
+
+    private showComment(comment: JikkyoComment): void {
+        if (isJikkyoCommentMuted(comment, this.compiledMuteSettings)) return;
+        this.$emit('jikkyoComment', comment);
+        this.danmakuRenderer?.enqueue(comment);
     }
 
     private clearKeepTimer(): void {

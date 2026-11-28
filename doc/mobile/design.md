@@ -139,7 +139,7 @@ SecureCredentialStore: iOS Keychain / Android Keystore + EncryptedFile。キー�
    キャプチャの canvas 汚染も同一オリジンなので起きない
 2. **Phase 3 (性能)**: ネイティブプレイヤーをオプションとして追加。映像は WebView の背面のネイティブ Surface に描画し、
    WebView を透過させて既存の UI を重ねる。**実装状況**: 設定「ネイティブプレイヤーを使う (実験的)」(既定 OFF、ライブのみ) で有効。
-   Android は ExoPlayer、iOS は AVPlayer。実況・字幕の重ね合わせは未実装 (progress.md 第 3 波)
+   Android は ExoPlayer、iOS は AVPlayer。ライブ実況は canvas で重ねる (実機未検証)。字幕の重ね合わせは未実装 (progress.md 第 3 波)
 
 ### 4.2 PlaybackEngine 抽象
 
