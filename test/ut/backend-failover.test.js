@@ -36,6 +36,29 @@ test('切替後30秒内は別バックエンドへ再切替しない', async () 
     } finally { Date.now = original; streams.forEach(s => s.destroy()); }
 });
 
+test('前回と同じ予備への再切替も各 open で一度通知し相乗りは通知しない', async () => {
+    let now = 100000;
+    const original = Date.now;
+    Date.now = () => now;
+    const streams = [];
+    const providers = [
+        { id: 'default', getServiceStream: async () => { throw Error('failed'); } },
+        { id: 'other', getServiceStream: async () => { const stream = new PassThrough(); streams.push(stream); process.nextTick(() => stream.write('data')); return stream; } },
+    ];
+    const manager = new Manager(log, {}, { selectForStream: () => providers });
+    const events = [];
+    manager.onBackendSwitch(e => events.push(e));
+    try {
+        const first = await manager.acquire(1, 0);
+        first.release();
+        now += 31000;
+        const second = await manager.acquire(1, 0);
+        const shared = await manager.acquire(1, 0);
+        assert.deepEqual(events.map(e => [e.fromBackendId, e.toBackendId]), [['default', 'other'], ['default', 'other']]);
+        second.release(); shared.release();
+    } finally { Date.now = original; streams.forEach(s => s.destroy()); }
+});
+
 test('応答待ちの接続を期限で打ち切り次のバックエンドを使う', async () => {
     const previous = Manager.FIRST_DATA_TIMEOUT_MS;
     Manager.FIRST_DATA_TIMEOUT_MS = 20;

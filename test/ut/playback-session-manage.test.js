@@ -7,6 +7,16 @@ const { redactPlaybackDiagnostic, appendStderrTail, redactStderrTail } = require
 const event = { origin: 'server', severity: 'info', certainty: 'confirmed', errorCode: 'STREAM_STARTED', message: '開始', recoverable: false, retryable: false, resolved: false };
 const create = () => { const sent = []; return [new PlaybackSessionManageModel({ notifyPlaybackDiagnostic: (e, u) => sent.push([e, u]) }), sent]; };
 
+test('バックエンドは世代ごとに保持し明示値を優先する', () => {
+    const [m] = create();
+    const { playbackSessionId: id } = m.begin(undefined, null);
+    m.attachBackend(id, 1, 'backup');
+    m.begin(id, null);
+    assert.equal(m.emit(id, 1, event).backendId, 'backup');
+    assert.equal(m.emit(id, 2, event).backendId, 'default');
+    assert.equal(m.emit(id, 1, { ...event, backendId: 'explicit' }).backendId, 'explicit');
+});
+
 test('同じ所有者の再開始で世代を進め、診断は世代と streamId を保つ', () => {
     const [m, sent] = create();
     const first = m.begin(undefined, 1);

@@ -92,6 +92,7 @@ export default class SeriesCollectionApiModel implements ISeriesCollectionApiMod
         return {
             seriesId: Number(series.id),
             title: series.title,
+            ...(programs === null ? { replacementSearchFailed: true } : {}),
             totalEpisodes: totals?.[1] ?? null,
             truncated: result.truncated,
             summary: result.summary,
@@ -105,7 +106,7 @@ export default class SeriesCollectionApiModel implements ISeriesCollectionApiMod
                 bestRecordedId: slot.bestRecordedId,
                 listIndex: slot.listIndex,
                 reasons: slot.reasons,
-                replacements: this.needsReplacement(slot) && programs.length > 0
+                replacements: this.needsReplacement(slot) && programs !== null && programs.length > 0
                     ? pickReplacementCandidates(programs, series.normalizedTitle, slot.episodeNumber!, now, slot.seasonNumber ?? 1)
                     : [],
             })),
@@ -218,9 +219,9 @@ export default class SeriesCollectionApiModel implements ISeriesCollectionApiMod
     /**
      * 再放送候補を探すため、作品名で EPG の番組を 1 回だけ検索する (MissingEpisodeApiModel と同じ検索条件)
      * @param keyword: string 作品名
-     * @return Promise<FutureProgramCandidate[]> 検索に失敗した場合は空配列 (提案が出ないだけで画面は止めない)
+     * @return Promise<FutureProgramCandidate[] | null> 検索に失敗した場合は null
      */
-    private async findFuturePrograms(keyword: string): Promise<FutureProgramCandidate[]> {
+    private async findFuturePrograms(keyword: string): Promise<FutureProgramCandidate[] | null> {
         const searchOption: apid.RuleSearchOption = { keyword, name: true, GR: true, BS: true, CS: true, SKY: true, BS4K: true, CS4K: true };
         for (let i = 1; i <= 40; i++) (searchOption as Record<string, unknown>)[`NW${i}`] = true;
         try {
@@ -233,7 +234,7 @@ export default class SeriesCollectionApiModel implements ISeriesCollectionApiMod
                 endAt: Number(program.endAt),
             }));
         } catch {
-            return [];
+            return null;
         }
     }
 }

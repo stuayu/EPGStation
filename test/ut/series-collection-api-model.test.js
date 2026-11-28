@@ -137,6 +137,7 @@ test('品質異常の話数だけ EPG の再放送候補を付け、EPG 検索�
     });
     const result = await model.get(1, NOW);
     assert.equal(calls.findRule, 1);
+    assert.equal(result.replacementSearchFailed, undefined);
     const second = result.episodes.find(item => item.episodeNumber === 2);
     assert.equal(second.state, 'quality-issue');
     assert.deepEqual(second.replacements.map(item => item.programId), [77]);
@@ -155,7 +156,7 @@ test('品質異常の話数が無ければ EPG は検索しない', async () => 
     assert.equal(calls.findRule, 0);
 });
 
-test('EPG の検索が失敗しても収集状況は返し、再放送候補だけ空にする', async () => {
+test('EPG の検索失敗を空の検索結果と区別し、収集状況は返す', async () => {
     const { model } = fixture({
         rows: [linkRow(1, 1)],
         episodes: [episodeRow(1)],
@@ -166,6 +167,19 @@ test('EPG の検索が失敗しても収集状況は返し、再放送候補だ�
     const result = await model.get(1, NOW);
     assert.equal(result.episodes[0].state, 'quality-issue');
     assert.deepEqual(result.episodes[0].replacements, []);
+    assert.equal(result.replacementSearchFailed, true);
+});
+
+test('EPG の検索に成功して候補が無い場合は検索失敗と区別する', async () => {
+    const { model } = fixture({
+        rows: [linkRow(1, 1)],
+        episodes: [episodeRow(1)],
+        recordings: id => recorded(id, { drop: true }),
+        totals: { 1: 1 },
+    });
+    const result = await model.get(1, NOW);
+    assert.deepEqual(result.episodes[0].replacements, []);
+    assert.equal(result.replacementSearchFailed, undefined);
 });
 
 test('シリーズが無い場合は null、機能が無効なら SeriesLibraryFeatureIsDisabled を投げる', async () => {

@@ -519,6 +519,7 @@ class VideoContainer extends Vue {
     private playbackSessionId: string | null = null;
     private diagnosticState: PlaybackDiagnosticState = createPlaybackDiagnosticState(null);
     private readonly socketIoModel = markRaw(container.get<ISocketIOModel>('ISocketIOModel'));
+    private playbackSessionStartedAt: number = 0; // 視聴セッションを始めた時刻 (初回接続での空振り取得を避ける)
     private readonly playbackSessionApi = markRaw(new PlaybackSessionApiModel(container.get<IRepositoryModel>('IRepositoryModel')));
     private healthReporter: ClientHealthReporter = markRaw(createClientHealthReporter());
     private localDiagnosticSequence = 0;
@@ -861,6 +862,7 @@ class VideoContainer extends Vue {
         this.playbackSessionId = renew ? renewPlaybackSessionId() : acquirePlaybackSessionId();
         this.diagnosticState = createPlaybackDiagnosticState(this.playbackSessionId);
         this.healthReporter = markRaw(createClientHealthReporter());
+        this.playbackSessionStartedAt = Date.now();
         this.localDiagnosticSequence = 0;
         this.waitingSince = null;
         this.diagnosticNow = 0;
@@ -879,7 +881,7 @@ class VideoContainer extends Vue {
             // socket.io が使えなくても映像は止めない (診断が出ないだけ)
             console.error(err);
         }
-        void this.refreshPlaybackSnapshot();
+        // ここでは取得しない。セッションは配信開始 API が作るため、この時点では必ず 404 になる
     }
 
     private unsubscribePlaybackDiagnostics(): void {
@@ -902,6 +904,8 @@ class VideoContainer extends Vue {
 
     /** socket.io が繋ぎ直ったら、切断中に届かなかった診断を GET で取り直す */
     public onPlaybackSocketConnected(): void {
+        // 視聴開始直後の初回接続では、まだ配信 (= セッション) が無く取り直すものも無い
+        if (Date.now() - this.playbackSessionStartedAt < 3000) return;
         void this.refreshPlaybackSnapshot();
     }
 

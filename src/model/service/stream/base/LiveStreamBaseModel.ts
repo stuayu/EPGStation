@@ -554,6 +554,7 @@ export default abstract class LiveStreamBaseModel
                 config.streamingPriority,
             );
             this.stream = this.mirakurunStreamLease.stream;
+            this.setPlaybackBackend(this.mirakurunStreamLease.getStats().backendId);
 
             return;
         }

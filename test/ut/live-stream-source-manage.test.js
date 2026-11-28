@@ -37,6 +37,19 @@ function waitForData(stream) {
     return new Promise(resolve => stream.once('data', resolve));
 }
 
+test('ライブ上流の lease から実際の backendId を再生世代へ設定する', async () => {
+    const upstream = new PassThrough();
+    const attached = [];
+    const instance = {
+        processOption: { channelId: 123 },
+        liveStreamSourceManageModel: { acquire: async () => ({ stream: upstream, getStats: () => ({ backendId: 'backup' }) }) },
+        setPlaybackBackend: id => attached.push(id),
+    };
+    await LiveStreamBaseModel.prototype.setMirakurunStream.call(instance, { streamingPriority: 7 });
+    assert.deepEqual(attached, ['backup']);
+    upstream.destroy();
+});
+
 test('共有マネージャが無い旧経路でも優先度を引数で渡し共有クライアントを変更しない', async () => {
     const upstream = new PassThrough();
     let request;

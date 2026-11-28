@@ -2818,6 +2818,8 @@ export interface SeriesCollectionSummary {
 export interface SeriesCollection {
     seriesId: number;
     title: string;
+    /** 再放送候補の検索に失敗した場合のみ true */
+    replacementSearchFailed?: boolean;
     /** 放送予定総話数。不明なら null (不明な場合は欠番を判定せず、既知の録画の範囲内だけを扱う) */
     totalEpisodes: number | null;
     /** 話数の枠が多すぎるため episodes を切り詰めたとき true (summary は切り詰め前の全体) */

@@ -31,7 +31,7 @@ test('無変換ライブの監視は初期 TS を欠落させず issue と resol
         { notifyClient() {} }, {}, {}, { clear() {} }, { acquire: async () => lease },
     );
     model.setOption({ channelId: 100001 }, 0);
-    model.setPlaybackSession({ emit: (_id, _gen, event) => diagnostics.push(event) }, { playbackSessionId: 's', generation: 1 }, 3);
+    model.setPlaybackSession({ attachBackend() {}, emit: (_id, _gen, event) => diagnostics.push(event) }, { playbackSessionId: 's', generation: 1 }, 3);
     const initial = Buffer.alloc(188 * 8, 0xff);
     for (let i = 0; i < initial.length; i += 188) { initial[i] = 0x47; initial[i + 1] = 0x1f; initial[i + 2] = 0xff; initial[i + 3] = 0x10; }
     source.write(initial);

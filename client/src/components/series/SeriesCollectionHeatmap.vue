@@ -55,7 +55,8 @@
                 </ul>
                 <div v-if="selected.state === 'quality-issue'" class="mt-2">
                     <div class="text-subtitle-2">再放送の予定 (提案)</div>
-                    <ul v-if="selected.replacements.length > 0" class="series-collection__replacements">
+                    <div v-if="collection.replacementSearchFailed" class="text-caption text-medium-emphasis">再放送予定を確認できませんでした</div>
+                    <ul v-else-if="selected.replacements.length > 0" class="series-collection__replacements">
                         <li v-for="replacement in selected.replacements" :key="replacement.programId" class="text-body-2">
                             {{ replacementTextOf(replacement) }}
                         </li>

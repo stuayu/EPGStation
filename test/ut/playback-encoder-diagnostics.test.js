@@ -204,6 +204,7 @@ function makeManager(events, sessionStops) {
         {
             attachStream() {},
             attachChannel() {},
+            attachBackend() {},
             emit: (_id, _generation, event) => events.push(event),
             stop: (id, generation) => sessionStops.push([id, generation]),
         },

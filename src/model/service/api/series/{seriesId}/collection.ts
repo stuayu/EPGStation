@@ -19,7 +19,7 @@ export const get: Operation = async (req, res) => {
 get.apiDoc = {
     summary: 'シリーズの話数ごとの収集状況 (ヒートマップ用)',
     description:
-        '話数ごとに saved / alternative / quality-issue / missing / not-aired / unknown を返す。欠番は放送済みと判定できた話数だけ、未放送は欠番にしない。品質異常の話数には EPG の再放送候補を提案として付けるが、予約はしない。',
+        '話数ごとに saved / alternative / quality-issue / missing / not-aired / unknown を返す。欠番は放送済みと判定できた話数だけ、未放送は欠番にしない。品質異常の話数には EPG の再放送候補を提案として付けるが、予約はしない。検索に失敗した場合は replacementSearchFailed を true にする。',
     tags: ['series'],
     parameters: [{ name: 'seriesId', in: 'path', required: true, schema: { type: 'integer' } }],
     responses: {

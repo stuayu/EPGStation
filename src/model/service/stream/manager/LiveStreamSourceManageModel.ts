@@ -518,7 +518,7 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
     private commitSwitch(channelId: apid.ChannelId, backendId: string, failures: BackendFailure[]): void {
         const now = Date.now();
         const previous = this.channelBackends.get(channelId);
-        const fromBackendId = previous?.backendId ?? failures[0]?.backendId ?? null;
+        const fromBackendId = failures[0]?.backendId ?? previous?.backendId ?? null;
         if (fromBackendId === null || fromBackendId === backendId) {
             this.channelBackends.set(channelId, {
                 backendId,
@@ -533,7 +533,11 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
             failures.length > 0
                 ? failures.map(failure => `${failure.backendId}: ${failure.reason}`).join('; ')
                 : (previous?.lostReason ?? 'candidate changed');
-        this.channelBackends.set(channelId, { backendId, switchedAt: now, lostReason: null });
+        this.channelBackends.set(channelId, {
+            backendId,
+            switchedAt: previous?.backendId === backendId ? previous.switchedAt : now,
+            lostReason: null,
+        });
         this.log.stream.warn(`live backend switched: ${channelId} ${fromBackendId} -> ${backendId} (${reason})`);
         this.emitSwitch({ channelId, fromBackendId, toBackendId: backendId, reason, at: now });
     }

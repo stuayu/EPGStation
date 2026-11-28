@@ -15,6 +15,7 @@ interface Session {
     generation: number;
     sequence: number;
     streams: Map<number, number | null>;
+    backends: Map<number, string>;
     /** 世代ごとの視聴中 channelId (ライブ配信の世代だけ持つ) */
     channels: Map<number, number>;
     active: Set<number>;
@@ -49,6 +50,7 @@ export default class PlaybackSessionManageModel implements IPlaybackSessionManag
                 generation: 0,
                 sequence: 0,
                 streams: new Map(),
+                backends: new Map(),
                 channels: new Map(),
                 active: new Set(),
                 diagnostics: [],
@@ -79,6 +81,12 @@ export default class PlaybackSessionManageModel implements IPlaybackSessionManag
         if (session?.streams.has(generation) === true) session.channels.set(generation, channelId);
     }
 
+    /** 世代に実際の上流バックエンドを紐付ける。 */
+    public attachBackend(id: string, generation: number, backendId: string): void {
+        const session = this.sessions.get(id);
+        if (session?.streams.has(generation) === true) session.backends.set(generation, backendId);
+    }
+
     /** 診断を保存して所有者へ通知する。 */
     public emit(id: string, generation: number, input: PlaybackDiagnosticInput): PlaybackDiagnosticEvent | null {
         const session = this.sessions.get(id);
@@ -88,7 +96,7 @@ export default class PlaybackSessionManageModel implements IPlaybackSessionManag
             playbackSessionId: id,
             generation,
             streamId: input.streamId === undefined ? (session.streams.get(generation) ?? null) : input.streamId,
-            backendId: input.backendId === undefined ? 'default' : input.backendId,
+            backendId: input.backendId === undefined ? (session.backends.get(generation) ?? 'default') : input.backendId,
             sequence: ++session.sequence,
             timestamp: Date.now(),
         };
@@ -108,6 +116,7 @@ export default class PlaybackSessionManageModel implements IPlaybackSessionManag
             const oldest = [...session.streams.keys()].find(key => !session.active.has(key));
             if (oldest === undefined) break;
             session.streams.delete(oldest);
+            session.backends.delete(oldest);
         }
         if (session.active.size !== 0) return;
         session.timer = setTimeout(() => this.sessions.delete(id), 10 * 60 * 1000);
