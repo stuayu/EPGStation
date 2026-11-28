@@ -27,7 +27,8 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
   private let origin: String
   private var context: Context?
   private var enabled = true
-  private var bitrate = 128
+  // 0 は原音 (bitrate を付けず、サーバが再エンコードしない)
+  private var bitrate = 0
   private var player: AVPlayer?
   private var observation: NSKeyValueObservation?
   private var timeout: DispatchWorkItem?
@@ -123,7 +124,7 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
 
   @objc func setOptions(_ call: CAPPluginCall) {
     guard let enabled = call.getBool("enabled"), let bitrate = call.getInt("bitrate"),
-      [64, 96, 128, 192].contains(bitrate)
+      [0, 64, 96, 128, 192].contains(bitrate)
     else {
       call.reject("Invalid options")
       return
@@ -156,7 +157,9 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
       ])
     else { return }
     var query = (components.queryItems ?? []).filter { $0.name != "ss" && $0.name != "bitrate" }
-    query.append(URLQueryItem(name: "bitrate", value: String(bitrate)))
+    if bitrate > 0 {
+      query.append(URLQueryItem(name: "bitrate", value: String(bitrate)))
+    }
     if context.kind == "recorded" {
       // サーバの ss は整数秒
       query.append(URLQueryItem(name: "ss", value: String(Int(context.position.rounded(.down)))))

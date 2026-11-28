@@ -1,0 +1,228 @@
+package io.github.stuayu.epgstation.player
+
+import android.webkit.WebView
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+
+/**
+ * ネイティブの映像プレイヤー (Media3 ExoPlayer) を WebView から操作する Capacitor プラグイン。 映像は WebView の背面の SurfaceView
+ * で描き、映像データは JS へ渡さない。 状態は `state` / `clock` / `error` イベントで返す。
+ */
+@CapacitorPlugin(name = "EpgsNativePlayer")
+class EpgsNativePlayerPlugin : Plugin() {
+    private var gatewayPort: Int? = null
+    private var gatewaySecret: String? = null
+    private var attachedWebView: WebView? = null
+    private var surface: NativePlayerSurface? = null
+    private var engine: NativePlayerEngine? = null
+
+    /**
+     * ゲートウェイの待ち受けポートと secret を渡す。MainActivity から呼ぶ。
+     *
+     * @param port ゲートウェイの待ち受けポート
+     * @param secret ゲートウェイの secret (ヘッダーにだけ載せる)
+     */
+    fun attachGateway(port: Int, secret: String) {
+        gatewayPort = port
+        gatewaySecret = secret
+    }
+
+    /**
+     * 映像の描画先を WebView の背面へ置く。WebView は透過になる。 読み込み時にも同じ WebView へ付け直すため、release 後の load でも再度置かれる。
+     *
+     * @param webView 上に重ねる WebView
+     */
+    fun attachToWebView(webView: WebView) {
+        attachedWebView = webView
+        ensureSurface().attach(webView)
+    }
+
+    /**
+     * ゲートウェイ経由の映像を読み込む。既存のプレイヤーは破棄する。
+     *
+     * @param call `path` (ゲートウェイ相対), `positionSec?`, `autoplay?` (既定 false)
+     */
+    @PluginMethod
+    fun load(call: PluginCall) {
+        val path = call.getString("path")
+        val port = gatewayPort
+        val secret = gatewaySecret
+        if (path == null || port == null || secret == null) {
+            call.reject("Gateway is not attached or path is missing")
+            return
+        }
+        val url = buildGatewayPlaybackUrl(port, path)
+        if (url == null) {
+            call.reject("Invalid path")
+            return
+        }
+        val startSec = call.getDouble("positionSec") ?: 0.0
+        val autoplay = call.getBoolean("autoplay") ?: false
+        runOnMain(call) {
+            val s = ensureSurface()
+            // WebView の透過は実際に再生するときだけ行う (起動時から透過にすると Web 版の描画に影響しうるため)
+            if (attachedWebView == null) attachedWebView = bridge.webView
+            attachedWebView?.let { s.attach(it) }
+            val e =
+                engine
+                    ?: NativePlayerEngine(context, s.view) { name, data ->
+                            notifyListeners(name, data)
+                        }
+                        .also { engine = it }
+            e.load(url, secret, startSec, autoplay)
+            call.resolve()
+        }
+    }
+
+    /**
+     * 映像を載せる矩形を CSS ピクセルで指定する。width=0 で非表示。
+     *
+     * @param call `x`, `y`, `width`, `height` (CSS ピクセル、WebView 基準)
+     */
+    @PluginMethod
+    fun setRect(call: PluginCall) {
+        val x = call.getDouble("x")
+        val y = call.getDouble("y")
+        val width = call.getDouble("width")
+        val height = call.getDouble("height")
+        if (x == null || y == null || width == null || height == null) {
+            call.reject("Invalid rect")
+            return
+        }
+        runOnMain(call) {
+            ensureSurface().setCssRect(x, y, width, height)
+            call.resolve()
+        }
+    }
+
+    /** 再生を始める。 */
+    @PluginMethod
+    fun play(call: PluginCall) {
+        runOnMain(call) {
+            engine?.play()
+            call.resolve()
+        }
+    }
+
+    /** 一時停止する。 */
+    @PluginMethod
+    fun pause(call: PluginCall) {
+        runOnMain(call) {
+            engine?.pause()
+            call.resolve()
+        }
+    }
+
+    /**
+     * 指定位置へシークする。
+     *
+     * @param call `positionSec` (秒)
+     */
+    @PluginMethod
+    fun seek(call: PluginCall) {
+        val sec = call.getDouble("positionSec")
+        if (sec == null || !sec.isFinite()) {
+            call.reject("Invalid positionSec")
+            return
+        }
+        runOnMain(call) {
+            engine?.seek(sec)
+            call.resolve()
+        }
+    }
+
+    /**
+     * 再生速度を変える。
+     *
+     * @param call `rate` (0 より大きく 4 以下)
+     */
+    @PluginMethod
+    fun setRate(call: PluginCall) {
+        val rate = call.getDouble("rate")
+        if (rate == null || !PlayerClockMath.isValidRate(rate)) {
+            call.reject("Invalid rate")
+            return
+        }
+        runOnMain(call) {
+            engine?.setRate(rate.toFloat())
+            call.resolve()
+        }
+    }
+
+    /**
+     * 音声トラックを選ぶ。
+     *
+     * @param call `index` (映像入力内の音声トラックの位置、0 始まり)
+     */
+    @PluginMethod
+    fun selectAudioTrack(call: PluginCall) {
+        val index = call.getInt("index")
+        if (index == null || index < 0) {
+            call.reject("Invalid index")
+            return
+        }
+        runOnMain(call) {
+            val e = engine
+            if (e == null || !e.selectAudioTrack(index)) {
+                call.reject("Audio track not found")
+            } else {
+                call.resolve()
+            }
+        }
+    }
+
+    /** 現在の再生時計 `{ positionSec, playing, buffering, durationSec }` を返す。 */
+    @PluginMethod
+    fun getClock(call: PluginCall) {
+        runOnMain(call) { call.resolve(engine?.clock() ?: NativePlayerEngine.emptyClock()) }
+    }
+
+    /** 映像・音声・デコーダの統計を返す。取れない値は null。 */
+    @PluginMethod
+    fun getStats(call: PluginCall) {
+        runOnMain(call) { call.resolve(engine?.stats() ?: NativePlayerEngine.idleStats()) }
+    }
+
+    /** プレイヤーを解放し、映像の描画先を WebView から外す。 */
+    @PluginMethod
+    fun release(call: PluginCall) {
+        runOnMain(call) {
+            releaseAll()
+            call.resolve()
+        }
+    }
+
+    override fun handleOnDestroy() {
+        releaseAll()
+        attachedWebView = null
+        super.handleOnDestroy()
+    }
+
+    private fun releaseAll() {
+        engine?.release()
+        engine = null
+        surface?.detach()
+    }
+
+    private fun ensureSurface(): NativePlayerSurface {
+        return surface ?: NativePlayerSurface(context).also { surface = it }
+    }
+
+    /** ExoPlayer と SurfaceView は main スレッドでだけ扱う。例外は reject へ変換する。 */
+    private fun runOnMain(call: PluginCall, block: () -> Unit) {
+        val act = activity
+        if (act == null) {
+            call.reject("Activity is not available")
+            return
+        }
+        act.runOnUiThread {
+            try {
+                block()
+            } catch (e: Exception) {
+                call.reject("NativePlayer failed: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+}

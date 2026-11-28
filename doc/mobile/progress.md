@@ -48,6 +48,21 @@
 
 未検証: ロック画面・通知の操作、電話着信、イヤホン切断、実機、iOS での切替 (ビルドと `swift test` のみ)、実サーバの `/aac` (デプロイ後)。
 
+### 第 2 波 (2026-11-28、Haiku 並列実装 + 指示役が実測)
+
+| 項目 | 実装 | 検証 |
+| --- | --- | --- |
+| 複数サーバ管理 (一覧・編集・削除・選択、旧形式から移行、ポートは接続先ごと) | Android / iOS | **実測**: Android エミュレータ・iOS Simulator とも旧形式の保存データから起動。Android は移行前と同じポート (= 同じ origin、localStorage 維持)。JVM テスト 19 件 |
+| LAN 接続先の同一性確認 (`/api/channels` の指紋) とネットワーク変化での再選択 | Android / iOS | JVM / swift テスト。実ネットワークでの切替は未検証 |
+| Cloudflare Access ブラウザログイン (bridge 無しの WebView で `CF_Authorization` を取得) と再ログイン誘導 | Android / iOS | 純粋関数のテストのみ。**CF Access の実環境では未検証** |
+| Web UI の「接続先の設定を開く」(`EpgsApp`) | Android / iOS | **実測 (Android)**: Web UI から一覧画面が開く |
+| バックグラウンド再生の設定 (有効・音質)、既定は原音 (再エンコードなし) | Web UI + ネイティブ | UT。実サーバの `/aac` (copy) での再生は未検証 (未デプロイ) |
+| アプリ診断 (通信量・速度・デコーダ一覧) | Web UI | UT。画面表示は未確認 |
+| デコーダ能力の検出 (`EpgsCodecs`) | Android | **実測 (API 36 エミュレータ)**: H.264 / HEVC は HW (`c2.goldfish.*`)、**MPEG-2 デコーダは無し**。実機未検証 |
+| iOS バックグラウンド音声 | iOS | **実測 (Simulator)**: 背景化 1 秒後に音声要求、音声再生後に映像接続を切断、復帰で映像を再接続 (0.5 秒) |
+| ネイティブ映像プレイヤー (`EpgsNativePlayer`、ExoPlayer、WebView 背面の SurfaceView) | Android | **実測 (エミュレータ)**: H.264 TS を HW デコーダ `c2.goldfish.h264.decoder` で 7.8 秒 234 フレーム・ドロップ 0。**WebView を透過にすると Web UI の下に映像が描画される** (重ね合わせ方式が成立)。サーバの HEVC (m2tsll) はエミュレータでフレームが出ない (WebView の HLS も同じ。エミュレータの HEVC の問題と推定、実機未検証)。MPEG-2 はデコーダが無いと ExoPlayer が映像を黙って外し音声のみ再生になる → **`NO_DECODER` を通知するよう修正し、エミュレータで `NO_DECODER: video/mpeg2 を再生できるデコーダがありません` を確認**。Web UI からはまだ使っていない |
+| ネイティブ映像プレイヤー | iOS (AVPlayer、HLS のみ) | **実測 (Simulator、実サーバ)**: ライブ HEVC 1080p の in-memory HLS を再生、位置が実時間で進む (3 秒ごとに 1.7→4.7→7.7→10.7→13.7)、ドロップ 0、2.7Mbps。透過 WebView の背面に描画される。HLS 開始直後は master だけ存在して variant が 404 になり、iOS の AVPlayer はそこで失敗する (macOS は回復した) → **再生前に variant playlist が 2 セグメント以上になるまで待つ必要がある** (Web UI 統合時に既存の ready 判定を使う)。ゲートウェイ secret は `AVURLAssetHTTPCookiesKey` の Cookie で variant・セグメントにも付く (macOS で確認) |
+
 ## iOS
 
 | 項目 | 実装 | 検証 |
@@ -71,7 +86,7 @@
 
 ## 共通・未着手
 
-複数サーバ管理 UI、CF Access ブラウザログイン / Managed OAuth、ネイティブプレイヤー、バックグラウンド音声、キャプチャのネイティブ化、オフラインのネイティブダウンロード。
+Managed OAuth、ネイティブプレイヤーの Web UI 統合 (実況・字幕の重ね合わせ、自動選択)、PiP、キャプチャのネイティブ化、オフラインのネイティブダウンロード、長時間耐久試験、実機での性能測定。
 
 モバイル CI (`.github/workflows/mobile.yml`) は Android と iOS のビルド・自動テストを実行する。GitHub Actions 上での実行結果は未確認。
 
@@ -79,5 +94,6 @@
 
 - Kotlin は Spotless 7.0.2 + ktfmt 0.53 (kotlinlang style)。`./gradlew spotlessApply`
 - エミュレータ: `system-images;android-36;google_apis;arm64-v8a`、AVD 名 `epgs36`。ホストのサービスは `10.0.2.2` で見える
+- iOS Simulator の自動検証: DEBUG 起動引数 `-EPGSDevInitialHash '#/...'` (画面を開く) と `-EPGSDevEvalJS '0||(async()=>{...})()'` (起動 6 秒後に実行し結果を `EPGSDEV` で console へ)。`simctl launch --console-pty` で読む。**値が `(` で始まると UserDefaults が plist 配列として解釈して nil になる**ので先頭に `0||` を付ける。console を読むプロセスは同じコマンド内で待つ (コマンドを分けると終了して読めない)
 - iOS: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` を付けて `xcodebuild` / `swift test`。Simulator での接続先は DEBUG ビルド限定の起動引数 `-EPGSDevExternalURL <url>` で渡せる (`xcrun simctl launch <udid> io.github.stuayu.epgstation -EPGSDevExternalURL https://...`)
 - debug 署名の鍵がビルド環境ごとに異なると `INSTALL_FAILED_UPDATE_INCOMPATIBLE` になる。`adb uninstall io.github.stuayu.epgstation` してから入れ直す
