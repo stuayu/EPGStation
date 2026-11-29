@@ -61,6 +61,16 @@ export default class DashboardLayoutSyncModel {
             const merged = this.storage.applyServer(response.personal, true);
             response.personal = merged.layouts as Record<DashboardDevice, VersionedUserDashboardLayout>;
         }
+        for (const device of DASHBOARD_DEVICES) {
+            const personal = response.personal[device];
+            response.effective[device] = personal.mode === 'custom' && personal.layout !== null
+                ? { source: 'personal', revision: personal.revision, layout: personal.layout }
+                : {
+                    source: response.defaults.revision === 0 ? 'builtin' : 'system',
+                    revision: response.defaults.revision,
+                    layout: response.defaults.layouts[device],
+                };
+        }
         return response;
     }
 

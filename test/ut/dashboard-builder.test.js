@@ -112,3 +112,19 @@ test('drag, touch resize, and keyboard alternatives are wired in the editor', ()
     assert.match(properties, /aria-label="幅を広げる"[\s\S]*?aria-label="高さを上げる"/);
     assert.match(builder, /:touch-mode="true"/);
 });
+
+test('restoring presets preserves other draft changes and tracks inheritance through undo and redo', () => {
+    const initial = emptyLayouts();
+    const defaults = emptyLayouts();
+    const session = new DashboardEditSession(initial);
+    session.commit({ ...session.layouts, tablet: { ...initial.tablet, widgets: [widget('new', 0, 0)] } });
+    session.restore(defaults, ['desktop']);
+    assert.deepEqual(session.changedDevices(), ['desktop', 'tablet']);
+    assert.deepEqual(session.restoredDevices(), ['desktop']);
+    assert.equal(session.layouts.tablet.widgets[0].id, 'new');
+    session.undo();
+    assert.deepEqual(session.changedDevices(), ['tablet']);
+    session.redo();
+    session.commit({ ...session.layouts, desktop: { ...initial.desktop, widgets: [widget('custom', 0, 0)] } });
+    assert.deepEqual(session.restoredDevices(), []);
+});

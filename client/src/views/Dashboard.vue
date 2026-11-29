@@ -14,14 +14,13 @@
                         v-if="isEditing"
                         context="personal"
                         :layouts="editingLayouts"
+                        :reset-layouts="layoutResponse?.defaults.layouts ?? editingLayouts"
                         :reset-token="resetToken"
                         :saving="saving"
                         :initial-device="device"
                         :inheritance="inheritance"
                         @save="onSave"
                         @cancel="closeEditor"
-                        @reset-device="onInheritDevice"
-                        @reset-all="onInheritAll"
                         @device-change="onBuilderDeviceChange"
                     >
                         <template #widget="slotProps">
@@ -128,7 +127,6 @@ class Dashboard extends Vue {
     public resetToken: number = 0;
     public layoutResponse: DashboardLayoutSettingsResponse | null = null;
     public editingLayouts: Record<DashboardGridDevice, DashboardLayout> = createEmptyLayouts();
-    public inheritedDevices: string[] = [];
     public conflictDevice: DashboardGridDevice = 'desktop';
 
     public dashboardState: IDashboardState = container.get<IDashboardState>('IDashboardState');
@@ -234,7 +232,6 @@ class Dashboard extends Vue {
             this.placements = effective.widgets.filter(widget => this.dashboardState.isEnabled() === true || DASHBOARD_FLAG_WIDGETS.includes(widget.type) === false) as DashboardWidgetPlacement[];
             return;
         }
-        this.placements = [];
     }
 
     public async loadDashboard(): Promise<void> {
@@ -280,18 +277,17 @@ class Dashboard extends Vue {
         const response = this.layoutResponse;
         if (!response) return;
         this.editingLayouts = Object.fromEntries(['desktop', 'tablet', 'mobile'].map(device => [device, cloneLayout(response.effective[device as DashboardGridDevice].layout)])) as Record<DashboardGridDevice, DashboardLayout>;
-        this.inheritedDevices = [];
         this.resetToken++;
         this.isEditing = true;
     }
 
-    public async onSave(payload: { layouts: Record<DashboardGridDevice, DashboardLayout>; changedDevices: DashboardGridDevice[] }): Promise<void> {
+    public async onSave(payload: { layouts: Record<DashboardGridDevice, DashboardLayout>; changedDevices: DashboardGridDevice[]; restoredDevices: readonly DashboardGridDevice[] }): Promise<void> {
         if (!this.layoutResponse) return;
         this.saving = true;
         try {
             for (const device of payload.changedDevices) {
                 const previous = this.layoutResponse.personal[device];
-                const inherited = this.inheritedDevices.includes(device);
+                const inherited = payload.restoredDevices.includes(device);
                 const next: VersionedUserDashboardLayout = inherited
                     ? { mode: 'inherit', layout: null, baseDefaultRevision: this.layoutResponse.defaults.revision, updatedAt: Date.now(), revision: previous.revision }
                     : { mode: 'custom', layout: cloneLayout(payload.layouts[device]), baseDefaultRevision: this.layoutResponse.defaults.revision, updatedAt: Date.now(), revision: previous.revision };
@@ -313,20 +309,6 @@ class Dashboard extends Vue {
         } catch (error) {
             console.error(error);
         } finally { this.saving = false; }
-    }
-
-    public onInheritDevice(device: DashboardGridDevice): void {
-        if (!this.layoutResponse) return;
-        this.editingLayouts = { ...this.editingLayouts, [device]: cloneLayout(this.layoutResponse.defaults.layouts[device]) };
-        this.inheritedDevices = [...new Set([...this.inheritedDevices, device])];
-        this.resetToken++;
-    }
-
-    public onInheritAll(): void {
-        if (!this.layoutResponse) return;
-        this.editingLayouts = Object.fromEntries(['desktop', 'tablet', 'mobile'].map(device => [device, cloneLayout(this.layoutResponse!.defaults.layouts[device as DashboardGridDevice])])) as Record<DashboardGridDevice, DashboardLayout>;
-        this.inheritedDevices = ['desktop', 'tablet', 'mobile'];
-        this.resetToken++;
     }
 
     public onBuilderDeviceChange(device: DashboardGridDevice): void { this.conflictDevice = device; }
@@ -354,7 +336,7 @@ class Dashboard extends Vue {
         if (choice !== 'continueEditing') this.updatePlacements();
     }
 
-    public closeEditor(): void { this.isEditing = false; this.inheritedDevices = []; this.updatePlacements(); }
+    public closeEditor(): void { this.isEditing = false; this.updatePlacements(); }
 
     public isKnownKind(type: unknown): boolean { return isDashboardWidgetKind(type); }
 

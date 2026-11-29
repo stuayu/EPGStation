@@ -16,6 +16,7 @@ export class DashboardEditSession {
     private current: DashboardLayouts;
     private past: DashboardLayouts[] = [];
     private future: DashboardLayouts[] = [];
+    private readonly restorations = new WeakMap<DashboardLayouts, readonly DashboardDevice[]>();
 
     /**
      * @param initial 編集の出発点 (保存済みの内容)
@@ -43,13 +44,35 @@ export class DashboardEditSession {
      * @return 変更があったか
      */
     public commit(next: DashboardLayouts): boolean {
-        if (JSON.stringify(next) === JSON.stringify(this.current)) {
+        const restored = this.restoredDevices().filter(device => JSON.stringify(next[device]) === JSON.stringify(this.current[device]));
+        return this.commitSnapshot(next, restored);
+    }
+
+    /** 指定端末だけ初期値へ戻し、ほかの編集内容は保つ。 */
+    public restore(defaults: DashboardLayouts, devices: readonly DashboardDevice[]): boolean {
+        const next = { ...this.current };
+        const cloned = cloneLayouts(defaults);
+        for (const device of devices) {
+            next[device] = cloned[device];
+        }
+        const restored = DASHBOARD_DEVICES.filter(device => devices.includes(device) || this.restoredDevices().includes(device));
+        return this.commitSnapshot(next, restored);
+    }
+
+    /** 現在の下書きで初期値への復帰を指示した端末。 */
+    public restoredDevices(): readonly DashboardDevice[] {
+        return this.restorations.get(this.current) ?? [];
+    }
+
+    private commitSnapshot(next: DashboardLayouts, restored: readonly DashboardDevice[]): boolean {
+        if (JSON.stringify(next) === JSON.stringify(this.current) && JSON.stringify(restored) === JSON.stringify(this.restoredDevices())) {
             return false;
         }
         this.past.push(this.current);
         if (this.past.length > HISTORY_LIMIT) {
             this.past.shift();
         }
+        this.restorations.set(next, restored);
         this.current = next;
         this.future = [];
         return true;
@@ -84,7 +107,7 @@ export class DashboardEditSession {
 
     /** 保存済みの内容から変わった端末区分 */
     public changedDevices(): DashboardDevice[] {
-        return DASHBOARD_DEVICES.filter(device => JSON.stringify(this.baseline[device]) !== JSON.stringify(this.current[device]));
+        return DASHBOARD_DEVICES.filter(device => this.restoredDevices().includes(device) || JSON.stringify(this.baseline[device]) !== JSON.stringify(this.current[device]));
     }
 
     /**

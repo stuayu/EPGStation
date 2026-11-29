@@ -3881,6 +3881,11 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
 - 検証: `npm run compile`、`npm run lint`、`npm run test:ci`、`cd client && npm run build`、`git diff --check` は成功。ITA 249 件、ITB 83 件が成功し、UT カバレッジは 82.86%。build には Vite の既存 deprecation / chunk size warning が出る。実 WebKit 320px の修正後 bounding box とタップ操作は未検証。ブラウザ起動は Playwright cache 作成時の `EPERM` で止まったため再試行せず、レビュー時に計測された修正前 scrollWidth 336px / 編集ボタン右端 335.7px を記録する。
 - WebKit 録画一覧の console error は実アプリ再現を確認できていない。実 API は `/api/rules/keyword` から `{ items: [...] }` を返すが、fixture は未実装時に `{}` を返し得る。PWA の Service Worker が有効な状態では `page.route()` interception が迂回される可能性があるため、実ブラウザでの確認時は Service Worker を block し、fixture に正しい API 応答を用意する。
 
+## 2026-11-30 ホームの個人レイアウトと初期配置の復帰を修正
+
+- ログインなしの端末ローカル設定と、同期前の個人レイアウトを、ホームの表示と編集に反映する。ほかの端末は引き続き標準を継承する。
+- 編集中の標準・組み込み初期値への復帰は、保存前の編集として扱う。別端末の下書きを維持し、元に戻す・やり直す操作でも復帰の指定を復元する。
+
 ## 2026-11-30 トル数連携を既定で有効にする
 
 - 認証情報6項目が揃っていれば、`EPGSTATION_TORU_ENABLED` を省略してもトル数を取得する。明示的な `false` は停止指定として扱い、認証情報が不足する場合は外部通信しない。

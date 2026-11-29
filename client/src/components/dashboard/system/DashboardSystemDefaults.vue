@@ -48,13 +48,12 @@
             <DashboardBuilder
                 context="system"
                 :layouts="workingLayouts"
+                :reset-layouts="builtinLayouts"
                 :reset-token="resetToken"
                 :saving="saving"
                 :definitions="definitions"
                 v-on:save="onSave"
                 v-on:cancel="load"
-                v-on:reset-device="onResetDevice"
-                v-on:reset-all="onResetAll"
             >
                 <template v-slot:widget="slotProps">
                     <DashboardWidgetItem :type="slotProps.widget.type" :settings="slotProps.widget.settings"></DashboardWidgetItem>
@@ -144,6 +143,7 @@ class DashboardSystemDefaults extends Vue {
     public state: SystemDashboardState | null = null;
 
     /** ビルダーへ渡す編集の出発点。resetToken を増やしたときだけ下書きが作り直される */
+    public readonly builtinLayouts: Layouts = createBuiltinDashboardLayouts();
     public workingLayouts: Layouts = createBuiltinDashboardLayouts();
     public resetToken: number = 0;
     /** 編集の基準にしている下書きの版 (保存・公開のたびに更新) */
@@ -220,23 +220,6 @@ class DashboardSystemDefaults extends Vue {
         } finally {
             this.saving = false;
         }
-    }
-
-    /**
-     * 組み込み初期値へ戻す (下書きの該当端末だけ。保存するまで確定しない)
-     * @param device: 端末区分
-     */
-    public onResetDevice(device: DashboardDevice): void {
-        this.workingLayouts = { ...this.workingLayouts, [device]: createBuiltinDashboardLayout(device) };
-        this.resetToken++;
-    }
-
-    /**
-     * 全端末を組み込み初期値へ戻す (保存するまで確定しない)
-     */
-    public onResetAll(): void {
-        this.workingLayouts = createBuiltinDashboardLayouts();
-        this.resetToken++;
     }
 
     public confirmPublish(): void {

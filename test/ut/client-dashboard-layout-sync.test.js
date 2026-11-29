@@ -125,3 +125,21 @@ test('offline pending edits survive and a real 409 retains both local and server
     if (previousNavigator === undefined) delete globalThis.navigator;
     else Object.defineProperty(globalThis, 'navigator', previousNavigator);
 });
+
+test('reload renders anonymous custom layouts while inheriting other devices', async () => {
+    global.window = { location: { href: 'http://localhost/' } };
+    const storage = makeStorage();
+    const repository = { get: async () => ({ data: response('anonymous') }) };
+    const sync = new DashboardLayoutSyncModel(repository, storage);
+    sync.setScope('http://epg.example/', false, null);
+    await sync.load();
+    await sync.saveDevice('desktop', entry('custom', 'storage'), 0);
+
+    const loaded = await sync.load();
+    assert.equal(loaded.effective.desktop.source, 'personal');
+    assert.equal(loaded.effective.desktop.layout.widgets[0].type, 'storage');
+    assert.equal(loaded.effective.mobile.source, 'builtin');
+
+    await sync.resetDevice('desktop');
+    assert.equal((await sync.load()).effective.desktop.source, 'builtin');
+});

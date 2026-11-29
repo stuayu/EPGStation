@@ -237,6 +237,7 @@ import {
 } from './DashboardEditOps';
 import type { GridCommitPayload } from './GridStackAdapter.vue';
 import {
+    DASHBOARD_DEVICES,
     DASHBOARD_MAX_WIDGETS,
     dashboardWidgetRegistry,
     validateDashboardLayout,
@@ -251,6 +252,7 @@ import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 export interface DashboardSavePayload {
     layouts: DashboardLayouts;
     changedDevices: DashboardDevice[];
+    restoredDevices: readonly DashboardDevice[];
 }
 
 export interface DashboardInheritance {
@@ -270,7 +272,7 @@ const createEmptyLayouts = (): DashboardLayouts => ({
 
 @Component({
     components: { DashboardCanvas, DashboardToolbar, WidgetPalette, WidgetProperties },
-    emits: ['save', 'cancel', 'dirty', 'device-change', 'reset-device', 'reset-all'],
+    emits: ['save', 'cancel', 'dirty', 'device-change'],
 })
 class DashboardBuilder extends Vue {
     /** 個人設定かシステム標準か。文言の切替だけに使い、挙動は変えない */
@@ -280,6 +282,9 @@ class DashboardBuilder extends Vue {
     /** 編集の出発点。resetToken が変わったときだけ下書きへ反映する */
     @Prop({ required: true, type: Object })
     public layouts!: DashboardLayouts;
+
+    @Prop({ required: true, type: Object })
+    public resetLayouts!: DashboardLayouts;
 
     /** 親が再読込・保存後に増やす。下書きを基準へ作り直す合図 */
     @Prop({ default: 0, type: Number })
@@ -593,6 +598,7 @@ class DashboardBuilder extends Vue {
         const payload: DashboardSavePayload = {
             layouts: JSON.parse(JSON.stringify(this.session.layouts)) as DashboardLayouts,
             changedDevices: this.session.changedDevices(),
+            restoredDevices: this.session.restoredDevices(),
         };
         this.$emit('save', payload);
     }
@@ -634,10 +640,10 @@ class DashboardBuilder extends Vue {
                 this.$emit('cancel');
                 break;
             case 'reset-device':
-                this.$emit('reset-device', this.confirmDevice);
+                if (this.session.restore(this.resetLayouts, [this.confirmDevice])) this.syncFromSession();
                 break;
             case 'reset-all':
-                this.$emit('reset-all');
+                if (this.session.restore(this.resetLayouts, DASHBOARD_DEVICES)) this.syncFromSession();
                 break;
         }
     }
