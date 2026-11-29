@@ -22,7 +22,7 @@ test('Service 終了時に共有状態を消し再登録後は新しい child �
     const monitor = new Monitor({ getEntries: () => entries }, logger);
     container.bind('IBackendHealthMonitor').toConstantValue(monitor);
     try {
-        const server = new IPCServer(...Array.from({ length: 14 }, () => ({})));
+        const server = new IPCServer(...Array.from({ length: 15 }, () => ({})));
         const old = child();
         server.register(old);
         const state = {

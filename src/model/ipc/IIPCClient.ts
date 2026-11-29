@@ -20,6 +20,10 @@ import {
     SeriesBackfillResult,
 } from '../operator/series/ISeriesBackfillManageModel';
 import { SeriesRepairOption, SeriesRepairStatus } from '../operator/series/ISeriesRepairManageModel';
+import {
+    SeriesQualityInspectionOption,
+    SeriesQualityInspectionStatus,
+} from '../operator/series/ISeriesQualityInspectionManageModel';
 
 export interface IPCReservationManageModel {
     getBroadcastStatus(): Promise<apid.BroadcastStatus>;
@@ -102,6 +106,10 @@ export interface IPCSeriesManageModel {
     startRepair(option: SeriesRepairOption): Promise<SeriesRepairStatus>;
     getRepairStatus(): Promise<SeriesRepairStatus>;
     cancelRepair(): Promise<void>;
+    // 録画品質の自動検査 (SERIES-05)
+    startQualityInspection(option: SeriesQualityInspectionOption): Promise<SeriesQualityInspectionStatus>;
+    getQualityInspectionStatus(): Promise<SeriesQualityInspectionStatus>;
+    cancelQualityInspection(): Promise<void>;
 }
 
 export interface IPCAppSettingManageModel {

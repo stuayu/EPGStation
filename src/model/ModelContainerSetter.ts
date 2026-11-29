@@ -87,6 +87,8 @@ import SeriesBackfillApiModel from './api/series/SeriesBackfillApiModel';
 import ISeriesCommentRepairApiModel from './api/series/ISeriesCommentRepairApiModel';
 import ISeriesRepairApiModel from './api/series/ISeriesRepairApiModel';
 import SeriesRepairApiModel from './api/series/SeriesRepairApiModel';
+import ISeriesQualityInspectionApiModel from './api/series/ISeriesQualityInspectionApiModel';
+import SeriesQualityInspectionApiModel from './api/series/SeriesQualityInspectionApiModel';
 import SeriesCommentRepairApiModel from './api/series/SeriesCommentRepairApiModel';
 import IScheduleApiModel from './api/schedule/IScheduleApiModel';
 import ScheduleApiModel from './api/schedule/ScheduleApiModel';
@@ -144,6 +146,8 @@ import ISeriesBroadcastDB from './db/ISeriesBroadcastDB';
 import SeriesBroadcastDB from './db/SeriesBroadcastDB';
 import ISeriesRepairStateDB from './db/ISeriesRepairStateDB';
 import SeriesRepairStateDB from './db/SeriesRepairStateDB';
+import IVideoQualityInspectionDB from './db/IVideoQualityInspectionDB';
+import VideoQualityInspectionDB from './db/VideoQualityInspectionDB';
 import ISyobocalTitleDB from './db/ISyobocalTitleDB';
 import SyobocalTitleDB from './db/SyobocalTitleDB';
 import IAnnictWorkDB from './db/IAnnictWorkDB';
@@ -295,6 +299,12 @@ import ISeriesMaintenanceLock from './operator/series/ISeriesMaintenanceLock';
 import SeriesMaintenanceLock from './operator/series/SeriesMaintenanceLock';
 import ISeriesRepairManageModel from './operator/series/ISeriesRepairManageModel';
 import SeriesRepairManageModel from './operator/series/SeriesRepairManageModel';
+import ISeriesQualityInspectionManageModel, {
+    IIPCServerProvider,
+} from './operator/series/ISeriesQualityInspectionManageModel';
+import SeriesQualityInspectionManageModel from './operator/series/SeriesQualityInspectionManageModel';
+import IVideoQualityInspectModel from './video/IVideoQualityInspectModel';
+import VideoQualityInspectModel from './video/VideoQualityInspectModel';
 import ISeriesRecordingRepairer from './series/ISeriesRecordingRepairer';
 import SeriesRecordingRepairer from './series/SeriesRecordingRepairer';
 import ISeriesCommentRepairModel from './series/ISeriesCommentRepairModel';
@@ -567,6 +577,10 @@ export const set = (container: Container): void => {
     container.bind<ISeriesDB>('ISeriesDB').to(SeriesDB).inSingletonScope();
     container.bind<ISeriesBroadcastDB>('ISeriesBroadcastDB').to(SeriesBroadcastDB).inSingletonScope();
     container.bind<ISeriesRepairStateDB>('ISeriesRepairStateDB').to(SeriesRepairStateDB).inSingletonScope();
+    container
+        .bind<IVideoQualityInspectionDB>('IVideoQualityInspectionDB')
+        .to(VideoQualityInspectionDB)
+        .inSingletonScope();
     container.bind<ISyobocalTitleDB>('ISyobocalTitleDB').to(SyobocalTitleDB).inSingletonScope();
     container.bind<IAnnictWorkDB>('IAnnictWorkDB').to(AnnictWorkDB).inSingletonScope();
     container.bind<IWikidataProgramDB>('IWikidataProgramDB').to(WikidataProgramDB).inSingletonScope();
@@ -664,6 +678,26 @@ export const set = (container: Container): void => {
     container.bind<ISeriesMaintenanceLock>('ISeriesMaintenanceLock').to(SeriesMaintenanceLock).inSingletonScope();
     container.bind<ISeriesRecordingRepairer>('ISeriesRecordingRepairer').to(SeriesRecordingRepairer).inSingletonScope();
     container.bind<ISeriesRepairManageModel>('ISeriesRepairManageModel').to(SeriesRepairManageModel).inSingletonScope();
+    container
+        .bind<ISeriesQualityInspectionManageModel>('ISeriesQualityInspectionManageModel')
+        .to(SeriesQualityInspectionManageModel)
+        .inSingletonScope();
+    container
+        .bind<IVideoQualityInspectModel>('IVideoQualityInspectModel')
+        .to(VideoQualityInspectModel)
+        .inSingletonScope();
+    // 品質検査は IPCServer から注入されるため、IIPCServer は遅延取得の provider で渡す (循環を避ける)
+    container.bind<IIPCServerProvider>('IIPCServerProvider').toProvider(context => {
+        return () => {
+            return new Promise<IIPCServer>((resolve, reject) => {
+                try {
+                    resolve(context.container.get<IIPCServer>('IIPCServer'));
+                } catch (err) {
+                    reject(err);
+                }
+            });
+        };
+    });
 
     container.bind<IUpdateManageModel>('IUpdateManageModel').to(UpdateManageModel).inSingletonScope();
 
@@ -798,6 +832,10 @@ export const set = (container: Container): void => {
         .to(SeriesCommentRepairApiModel)
         .inSingletonScope();
     container.bind<ISeriesRepairApiModel>('ISeriesRepairApiModel').to(SeriesRepairApiModel).inSingletonScope();
+    container
+        .bind<ISeriesQualityInspectionApiModel>('ISeriesQualityInspectionApiModel')
+        .to(SeriesQualityInspectionApiModel)
+        .inSingletonScope();
 
     container.bind<IRecordingApiModel>('IRecordingApiModel').to(RecordingApiModel).inSingletonScope();
 

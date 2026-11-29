@@ -71,7 +71,7 @@ test('Operator の DLNA IPC は 3 操作と機器 ID を転送する', async () 
         discoverNow: async () => { seen.push('discover'); return 4; },
         syncDevice: async id => { seen.push(id); return id; },
     });
-    const server = new IPCServer(...Array(14).fill({}));
+    const server = new IPCServer(...Array(15).fill({}));
     const child = new EventEmitter();
     const replies = [];
     child.send = reply => replies.push(reply);

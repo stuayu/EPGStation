@@ -37,6 +37,16 @@ export default interface ISeriesRepairStateDB {
     resetRunning(now: number): Promise<number>;
 
     /**
+     * 録画完了・取り込み後の録画を修復の対象 (pending) として登録する。
+     * 紐付けが無い、または話数が決まっていない録画だけを対象にする (手動確定・手動紐付けは対象外)。
+     * 既に succeeded の録画には触らず、再試行待ちの録画は期限を外して次回の実行で拾えるようにする
+     * @param recordedId: number
+     * @param now: number
+     * @return Promise<boolean> 対象として登録したら true
+     */
+    enqueueIfIncomplete(recordedId: number, now: number): Promise<boolean>;
+
+    /**
      * 修復状態ごとの件数を返す (画面表示用)
      * @return Promise<Record<string, number>> 件数が 0 の状態も含める
      */

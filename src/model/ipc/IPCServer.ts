@@ -20,6 +20,9 @@ import IRuleManageModel from '../operator/rule/IRuleManageModel';
 import ISeriesBackfillManageModel, { SeriesBackfillOption } from '../operator/series/ISeriesBackfillManageModel';
 import ISeriesCommentRepairModel from '../series/ISeriesCommentRepairModel';
 import ISeriesRepairManageModel, { SeriesRepairOption } from '../operator/series/ISeriesRepairManageModel';
+import ISeriesQualityInspectionManageModel, {
+    SeriesQualityInspectionOption,
+} from '../operator/series/ISeriesQualityInspectionManageModel';
 import IThumbnailManageModel from '../operator/thumbnail/IThumbnailManageModel';
 import ICmDetectionManageModel from '../operator/cmDetection/ICmDetectionManageModel';
 import IUpdateManageModel from '../update/IUpdateManageModel';
@@ -75,6 +78,7 @@ export default class IPCServer implements IIPCServer {
     private seriesBackfillManage: ISeriesBackfillManageModel;
     private seriesCommentRepair: ISeriesCommentRepairModel;
     private seriesRepairManage: ISeriesRepairManageModel;
+    private seriesQualityInspectionManage: ISeriesQualityInspectionManageModel;
     private appSettingChangeEvent: IAppSettingChangeEvent;
     private updateManage: IUpdateManageModel;
     private eitPresentStore: IEitPresentStore;
@@ -100,6 +104,8 @@ export default class IPCServer implements IIPCServer {
         @inject('ICmDetectionManageModel') cmDetectionManage: ICmDetectionManageModel,
         @inject('ISeriesCommentRepairModel') seriesCommentRepair: ISeriesCommentRepairModel,
         @inject('ISeriesRepairManageModel') seriesRepairManage: ISeriesRepairManageModel,
+        @inject('ISeriesQualityInspectionManageModel')
+        seriesQualityInspectionManage: ISeriesQualityInspectionManageModel,
     ) {
         this.reservationManage = reservationManage;
         this.recordedManage = recordedManage;
@@ -113,6 +119,7 @@ export default class IPCServer implements IIPCServer {
         this.seriesBackfillManage = seriesBackfillManage;
         this.seriesCommentRepair = seriesCommentRepair;
         this.seriesRepairManage = seriesRepairManage;
+        this.seriesQualityInspectionManage = seriesQualityInspectionManage;
         this.appSettingChangeEvent = appSettingChangeEvent;
         this.updateManage = updateManage;
         this.eitPresentStore = eitPresentStore;
@@ -831,6 +838,23 @@ export default class IPCServer implements IIPCServer {
         // cancelRepair
         index[SeriesFunctions.cancelRepair] = async () => {
             await this.seriesRepairManage.cancel();
+        };
+
+        // startQualityInspection (録画品質の自動検査の開始。実行はバックグラウンドで続く)
+        index[SeriesFunctions.startQualityInspection] = async msg => {
+            const option = this.getArgsValue<SeriesQualityInspectionOption>(msg, 'option');
+
+            return await this.seriesQualityInspectionManage.start(option);
+        };
+
+        // getQualityInspectionStatus
+        index[SeriesFunctions.getQualityInspectionStatus] = async () => {
+            return await this.seriesQualityInspectionManage.getStatus();
+        };
+
+        // cancelQualityInspection
+        index[SeriesFunctions.cancelQualityInspection] = async () => {
+            await this.seriesQualityInspectionManage.cancel();
         };
 
         return index;

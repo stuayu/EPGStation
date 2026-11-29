@@ -8,8 +8,9 @@ const Model = require('../../dist/model/api/series/SeriesEpisodesApiModel').defa
 
 const row = (recordedId, episodeId, episodeNumber, broadcastId = null) => ({ recordedId, episodeId, episodeNumber, broadcastId, episodeTitle: '副題', episodeComment: '共通', channelName: '局' });
 const recording = id => ({ id, videoFiles: [{ id, type: 'ts', name: 'a.ts', size: 123 }], thumbnails: [{ id: 100 + id, filePath: '/private/image.jpg' }], dropLogFile: null });
-function fixture(rows, { histories = null, manuals = [] } = {}) {
+function fixture(rows, { histories = null, manuals = [], inspectionRows = [] } = {}) {
     const calls = { series: 0, rows: 0, details: 0, broadcasts: 0, sessions: 0, manuals: [] };
+    const quality = { calls: [] };
     const db = {
         getSeries: async () => { calls.series++; return { id: 1 }; },
         listRecorded: async () => { calls.rows++; return rows; },
@@ -18,7 +19,9 @@ function fixture(rows, { histories = null, manuals = [] } = {}) {
     const broadcasts = { findByIds: async ids => { calls.broadcasts++; return ids.map(id => ({ id, channelId: 10, startAt: 1000, airType: 'rerun', comment: '放送コメント', manualLock: false })); } };
     const sessions = { findByRecordedIds: async () => { calls.sessions++; return []; } };
     const episodeWatch = { findManualStates: async (userId, ids) => { calls.manuals.push({ userId, ids }); return manuals; } };
-    return { model: new Model({ getConfig: () => ({}) }, db, broadcasts, { getFullFilePathFromVideoFile: () => __filename }, sessions, episodeWatch), calls };
+    // 検査行は既定で無し。テストごとの検査行は inspectionRows から返す (呼び出し回数は inspectionCalls に積む)
+    const qualityInspections = { findByVideoFileIds: async ids => { quality.calls.push(ids); return inspectionRows; } };
+    return { model: new Model({ getConfig: () => ({}) }, db, broadcasts, { getFullFilePathFromVideoFile: () => __filename }, sessions, episodeWatch, qualityInspections), calls, quality };
 }
 test('ページ境界で同じ話数の録画は分割されず一括取得される', async () => {
     const { model, calls } = fixture([row(1, 10, 1, 5), row(2, 10, 1, 5), row(3, 11, 2, 6)]);

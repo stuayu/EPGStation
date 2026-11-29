@@ -164,6 +164,15 @@ export default class SeriesRepairManageModel implements ISeriesRepairManageModel
     }
 
     /**
+     * 録画完了・取り込み後の録画を次回の修復の対象として登録する。実行は行わない
+     * @param recordedId: number
+     * @return Promise<boolean>
+     */
+    public async enqueueRecorded(recordedId: number): Promise<boolean> {
+        return await this.stateDB.enqueueIfIncomplete(recordedId, Date.now());
+    }
+
+    /**
      * 初回の実行と定期実行を予約する
      */
     public schedule(): void {

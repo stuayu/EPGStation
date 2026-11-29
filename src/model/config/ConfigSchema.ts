@@ -1231,6 +1231,46 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         ],
     },
     {
+        key: 'seriesQualityInspection',
+        label: '録画品質の自動検査',
+        hint: '録画ファイルの存在・形式・再生時間を軽量に確かめる (全編デコードはしない)。検査済みで変化のないファイルは再検査しない。有効・無効は機能フラグ seriesLibrary に従う',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [
+            { path: 'seriesQualityInspection.enable', label: '定期検査を行う', type: 'boolean', hint: '既定 有効' },
+            {
+                path: 'seriesQualityInspection.delayMs',
+                label: '起動後の初回実行までの待ち (ms)',
+                type: 'number',
+                hint: '既定 900000 (15 分)',
+            },
+            {
+                path: 'seriesQualityInspection.intervalMs',
+                label: '定期実行の間隔 (ms)',
+                type: 'number',
+                hint: '既定 21600000 (6 時間)。直前の実行の終わりから数える',
+            },
+            {
+                path: 'seriesQualityInspection.maxItemsPerRun',
+                label: '1 回の実行の上限件数',
+                type: 'number',
+                hint: '既定 50 (1〜1000)。残りは次回の定期実行で続きから処理する',
+            },
+            {
+                path: 'seriesQualityInspection.itemIntervalMs',
+                label: 'ファイル間の待ち (ms)',
+                type: 'number',
+                hint: '既定 1000。録画・エンコード・配信の最中は自動的に長くなる',
+            },
+            {
+                path: 'seriesQualityInspection.recheckDays',
+                label: '解析失敗の再確認期限 (日)',
+                type: 'number',
+                hint: '既定 30。7〜90 に丸める',
+            },
+        ],
+    },
+    {
         key: 'seriesStartup',
         label: 'サーバー起動時のシリーズ照合パイプライン',
         requiresRestart: false,
