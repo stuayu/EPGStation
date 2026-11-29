@@ -1,12 +1,16 @@
 <template>
     <div class="video-container" ref="container">
-        <div class="video-content" v-bind:class="{ 'is-ipad': isiPad === true }">
+        <div
+            class="video-content"
+            v-bind:class="{ 'is-ipad': isiPad === true, 'is-seek-locked': isExternalDlnaPlayback === true }"
+            v-bind:title="isExternalDlnaPlayback === true ? seekLockedTitle : undefined"
+        >
             <div v-if="isLoading === true" class="loading">
                 <v-progress-circular :size="50" color="primary" indeterminate></v-progress-circular>
             </div>
             <div class="video-wrap">
                 <NormalVideo
-                    v-if="videoParam.type == 'Normal' && nativeRecordedWanted === false"
+                    v-if="(videoParam.type == 'Normal' || videoParam.type == 'ExternalDlna') && nativeRecordedWanted === false"
                     ref="video"
                     v-bind:programName="programName"
                     v-model:videoSrc="videoParam.src"
@@ -434,6 +438,17 @@ class VideoContainer extends Vue {
         return this.$vuetify.display.smAndDown;
     }
     /**
+     * 外部録画 (DLNA) か。Range 非対応の直接配信のためシークを止め、通常録画の保存先が無いためキャプチャも出さない
+     * @return boolean
+     */
+    public get isExternalDlnaPlayback(): boolean {
+        return this.videoParam.type === 'ExternalDlna';
+    }
+    /** シークを止めている理由 (ツールチップ) */
+    public get seekLockedTitle(): string {
+        return '外部録画は範囲指定の再生に未対応のため、シークできません';
+    }
+    /**
      * ネイティブプレイヤーで再生するライブの対象。対象外は null (既存の映像コンポーネントを使う)
      * @return { channelId: number; mode: number } | null 対象の channelId と mode
      */
@@ -682,6 +697,7 @@ class VideoContainer extends Vue {
     }
 
     public created(): void {
+        window.addEventListener('keydown', this.onSeekLockedKeyCapture, true);
         this.startPlaybackSession(false);
         this.markWaiting(true);
         // 再生対象は生成時に固定する。
@@ -1400,6 +1416,20 @@ class VideoContainer extends Vue {
         }
     }
 
+    /**
+     * 外部録画のとき、シークに当たるキーを capture 段階で止める (DPlayer の hotkey と視聴のショートカットより先に受ける)。
+     * 入力欄にフォーカスがあるときは横取りしない
+     * @param e: KeyboardEvent
+     */
+    public onSeekLockedKeyCapture(e: KeyboardEvent): void {
+        if (this.isExternalDlnaPlayback === false) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable === true) return;
+        if (['ArrowLeft', 'ArrowRight', ',', '.', '[', ']'].includes(e.key) === false) return;
+        e.stopPropagation();
+        e.preventDefault();
+    }
+
     /** 操作バーの再読み込みボタン (BaseVideo が発火し、ルート要素で受ける) */
     public onPlayerRestartRequest(): void {
         void this.requestPlayerReload();
@@ -1641,6 +1671,7 @@ class VideoContainer extends Vue {
     }
 
     public beforeUnmount(): void {
+        window.removeEventListener('keydown', this.onSeekLockedKeyCapture, true);
         this.disconnectControlsObservation();
         this.playerReloadGate.reset();
         this.$el.removeEventListener(BaseVideo.PLAYER_RESTART_EVENT, this.onPlayerRestartRequest);
@@ -1758,6 +1789,10 @@ class VideoContainer extends Vue {
 
     /** DPlayer のカメラボタンから届いたキャプチャ要求を親へ中継する。 */
     public onScreenshotRequest(request: ScreenshotRequest): void {
+        if (this.isExternalDlnaPlayback === true) {
+            this.snackbarState.open({ color: 'info', text: '外部録画のキャプチャは未対応です' });
+            return;
+        }
         this.$emit('screenshotRequest', request);
     }
 
@@ -2605,6 +2640,12 @@ export default toNative(VideoContainer);
         &.is-ipad
             .dplayer-subtitle
                 font-size: 26px
+
+        // 外部録画はシーク不可 (Range 非対応)。シークバーのクリック・タップを受けない
+        // DPlayer が作る要素は Vue の scoped 属性を持たないため :deep で届かせる
+        &.is-seek-locked
+            :deep(.dplayer-bar-wrap)
+                pointer-events: none
 
     .playback-status-tools
         position: absolute

@@ -1,5 +1,5 @@
 import type * as apid from '../../../../../api';
-import { DlnaItemPageView } from './DlnaTypes';
+import { DlnaItemPageView, DlnaPlaybackAvailability } from './DlnaTypes';
 
 /**
  * DLNA 機器の探索・一覧・同期の API (/api/dlna/*)。
@@ -25,6 +25,13 @@ export default interface IDlnaApiModel {
      * @return Promise<DlnaItemPageView>
      */
     getItems(deviceId: number, parentId: string, offset: number, limit: number): Promise<DlnaItemPageView>;
+    /**
+     * 録画の再生可否と再生候補の版を取得する (管理者限定)。判定はサーバが行い、画面はその結果を表示する
+     * @param deviceId: number
+     * @param itemId: number 録画の item id (DlnaItemView.id)
+     * @return Promise<DlnaPlaybackAvailability>
+     */
+    getPlaybackAvailability(deviceId: number, itemId: number): Promise<DlnaPlaybackAvailability>;
     /**
      * SSDP で機器を探索する
      * @return Promise<apid.DlnaDiscoverResult>

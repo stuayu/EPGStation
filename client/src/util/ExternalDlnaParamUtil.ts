@@ -1,0 +1,116 @@
+import type { BaseVideoParam, ExternalDlnaParam } from '../components/video/ViedoParam';
+
+/**
+ * 外部機器 (DLNA) の録画を視聴画面で扱うための純粋関数群。
+ * 通常録画 (videoFileId / recordedId) と識別子を混ぜないことが目的。I/O と Node API を使わない。
+ */
+
+/** 視聴画面の URL のクエリ (/dlna/watch?deviceId=&itemId=&resource=&title=) を読んだ結果 */
+export interface ExternalDlnaTarget {
+    deviceId: number;
+    itemId: number;
+    resource: number;
+    title: string;
+}
+
+/** 表示用の録画名の上限 (URL が長くなりすぎないように切る) */
+const TITLE_MAX_LENGTH = 200;
+
+/**
+ * 視聴 URL のクエリを読む。ID・リソース番号は正の整数だけ通す。title は省略可 (無ければ「外部録画」)
+ * @param query: Record<string, unknown> vue-router の route.query
+ * @return ExternalDlnaTarget | null 不正なら null
+ */
+export const parseExternalDlnaQuery = (query: Record<string, unknown>): ExternalDlnaTarget | null => {
+    const deviceId = parsePositiveInteger(query.deviceId);
+    const itemId = parsePositiveInteger(query.itemId);
+    const resource = parsePositiveInteger(query.resource);
+    if (deviceId === null || itemId === null || resource === null) {
+        return null;
+    }
+
+    const rawTitle = firstString(query.title);
+    const title = rawTitle === null || rawTitle.trim() === '' ? '外部録画' : rawTitle.trim().slice(0, TITLE_MAX_LENGTH);
+
+    return { deviceId, itemId, resource, title };
+};
+
+/**
+ * 外部録画の VideoParam を作る。通常録画の識別子 (videoFileId / recordedId) は含めない
+ * @param target: ExternalDlnaTarget
+ * @param src: string 配信 URL (buildDlnaStreamPath の結果)
+ * @return ExternalDlnaParam
+ */
+export const buildExternalDlnaParam = (target: ExternalDlnaTarget, src: string): ExternalDlnaParam => {
+    return {
+        type: 'ExternalDlna',
+        deviceId: String(target.deviceId),
+        itemId: String(target.itemId),
+        resource: target.resource,
+        src: src,
+        title: target.title,
+    };
+};
+
+/**
+ * 視聴履歴・再生位置の保存に使う通常録画の videoFileId。外部録画は null (履歴へ混ぜない)
+ * @param param: BaseVideoParam
+ * @return number | null
+ */
+export const getHistoryVideoFileId = (param: BaseVideoParam): number | null => {
+    if (param.type === 'ExternalDlna') {
+        return null;
+    }
+    const videoFileId = 'videoFileId' in param ? param.videoFileId : undefined;
+
+    return typeof videoFileId === 'number' && Number.isSafeInteger(videoFileId) === true && videoFileId > 0 ? videoFileId : null;
+};
+
+/** 外部録画で使えない機能と、その理由 */
+export interface ExternalDlnaDisabledFeature {
+    feature: string;
+    reason: string;
+}
+
+/**
+ * 外部録画の視聴画面で無効にする機能の一覧 (画面の表示・説明文の根拠)。
+ * 理由は画面に出すため、利用者に分かる言葉で書く
+ * @return ExternalDlnaDisabledFeature[]
+ */
+export const getExternalDlnaDisabledFeatures = (): ExternalDlnaDisabledFeature[] => {
+    return [
+        { feature: 'シーク (時間の移動)', reason: '機器の配信は範囲指定 (Range) に非対応のため、先頭からの再生のみです' },
+        { feature: '再生位置の保存・レジューム', reason: '外部録画は通常録画の視聴履歴と混ぜないため保存しません' },
+        { feature: '画質の切替', reason: '画質は録画一覧の詳細から選び直してください' },
+        { feature: '音声の切替', reason: '外部録画の音声切替には対応していません' },
+        { feature: 'チャプター', reason: '機器からの章情報の取得は未実装です' },
+        { feature: 'ニコニコ実況', reason: '実況コメントは録画の放送時刻と結び付けられないため対応していません' },
+        { feature: 'キャプチャ', reason: 'キャプチャは通常録画の保存先に紐付くため、外部録画では保存しません' },
+        { feature: 'SNS 投稿', reason: '放送局・番組情報が無いため投稿の文面を作れません' },
+        { feature: 'データ放送', reason: '外部録画は BML を含まないため表示できません' },
+        { feature: '次の話への移動', reason: '通常録画の連続再生に含まれないため対象外です' },
+        { feature: 'オフライン保存', reason: '外部録画は保存の対象外です' },
+        { feature: '視聴済みの記録', reason: '外部録画は視聴履歴に記録しません' },
+    ];
+};
+
+const parsePositiveInteger = (value: unknown): number | null => {
+    const raw = firstString(value);
+    if (raw === null || /^[0-9]+$/.test(raw) === false) {
+        return null;
+    }
+    const parsed = Number(raw);
+
+    return Number.isSafeInteger(parsed) === true && parsed > 0 ? parsed : null;
+};
+
+const firstString = (value: unknown): string | null => {
+    if (typeof value === 'string') {
+        return value;
+    }
+    if (Array.isArray(value) === true && typeof value[0] === 'string') {
+        return value[0];
+    }
+
+    return null;
+};
