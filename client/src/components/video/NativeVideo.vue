@@ -71,6 +71,7 @@ import {
     NativeSourceDecision,
 } from '@/platform/nativePlayerSourceUtils';
 import { currentPlaybackSessionId } from '@/util/PlaybackSessionRegistry';
+import { resolveNativeAutoplay, resolveRetryPosition, shouldAcceptRetry } from '@/util/NativeReloadIntentUtil';
 import NativeVideoControls from './native/NativeVideoControls.vue';
 import NativeRectTracker from './native/NativeRectTracker';
 import NativeHlsSession from './native/NativeHlsSession';
@@ -180,6 +181,8 @@ class NativeVideo extends Vue {
     private wantsPlayback = true;
     // 読み直しの最中。読み直しの結果を待つ間は監視しない
     private recovering = false;
+    // 配信先の読み直し (reloadSource) を進めている世代。進行中の再試行 (連打) を捨てるために使う
+    private reloadingGeneration: number | null = null;
 
     private static readonly STATS_INTERVAL_MS = 5000;
     private static readonly STALL_CHECK_INTERVAL_MS = 1000;
@@ -401,15 +404,19 @@ class NativeVideo extends Vue {
             console.error(err);
         }
         this.rectTracker?.schedule();
-        await this.startPlayback();
+        // 初回の読み込みは従来どおり再生を始める
+        await this.startPlayback(true);
     }
 
     private isStale(generation: number): boolean {
         return this.destroyed === true || generation !== this.generation;
     }
 
-    /** 端末能力と配信対象から再生方式を決めて読み込む */
-    private async startPlayback(): Promise<void> {
+    /**
+     * 端末能力と配信対象から再生方式を決めて読み込む。
+     * @param autoplay 読み込み後に再生するか。読み直しでは利用者の再生意図 (一時停止の保持) を渡す
+     */
+    private async startPlayback(autoplay: boolean): Promise<void> {
         const generation = ++this.generation;
         this.stallWatchdog.arm(performance.now());
         try {
@@ -434,9 +441,9 @@ class NativeVideo extends Vue {
                 if (recordedDecision.kind === 'unsupported') { this.$emit('nativeFallback'); return; }
                 if (recordedDecision.kind === 'recorded-file') {
                     this.currentContainer = 'original';
-                    await loadNativePlayer({ path: recordedDecision.path, positionSec: this.pendingPosition, autoplay: true });
+                    await loadNativePlayer({ path: recordedDecision.path, positionSec: this.pendingPosition, autoplay });
                 } else if (recordedDecision.kind === 'recorded-hls') {
-                    await this.startRecordedHls(this.pendingPosition, generation, true);
+                    await this.startRecordedHls(this.pendingPosition, generation, autoplay);
                 }
                 return;
             }
@@ -448,7 +455,7 @@ class NativeVideo extends Vue {
                 noDecoderSeen: this.noDecoderSeen,
                 playbackSessionId: currentPlaybackSessionId(),
             });
-            await this.loadDecision(decision, generation);
+            await this.loadDecision(decision, generation, autoplay);
         } catch (err) {
             if (this.isStale(generation) === true) return;
             console.error(err);
@@ -456,7 +463,7 @@ class NativeVideo extends Vue {
         }
     }
 
-    private async loadDecision(decision: NativeSourceDecision, generation: number): Promise<void> {
+    private async loadDecision(decision: NativeSourceDecision, generation: number, autoplay: boolean): Promise<void> {
         if (decision.kind === 'unsupported') {
             this.failWith(decision.reason);
 
@@ -464,7 +471,7 @@ class NativeVideo extends Vue {
         }
         if (decision.kind === 'ts') {
             this.currentContainer = decision.container;
-            await loadNativePlayer({ path: decision.path, autoplay: true });
+            await loadNativePlayer({ path: decision.path, autoplay });
 
             return;
         }
@@ -481,7 +488,7 @@ class NativeVideo extends Vue {
         this.hlsSession.startKeep(() => this.streamId);
         await this.hlsSession.waitForVariantPlaylist(streamId, () => this.isStale(generation));
         if (this.isStale(generation) === true) return;
-        await loadNativePlayer({ path: `/streamfiles/stream${streamId}.m3u8`, autoplay: true });
+        await loadNativePlayer({ path: `/streamfiles/stream${streamId}.m3u8`, autoplay });
     }
 
     private async startRecordedHls(position: number, generation: number, autoplay: boolean): Promise<void> {
@@ -497,7 +504,8 @@ class NativeVideo extends Vue {
     }
 
     private async reloadRecordedHls(position: number): Promise<void> {
-        const autoplay = this.isPlaying;
+        // シーク時の読み直し: バッファリング中でも再生を求めていれば再生を続け、一時停止中は止めたままにする
+        const autoplay = resolveNativeAutoplay({ initial: false, wantsPlayback: this.wantsPlayback, reason: 'quality-switch' });
         const generation = ++this.generation;
         const oldStream = this.streamId;
         this.streamId = null;
@@ -511,31 +519,44 @@ class NativeVideo extends Vue {
     /** 配信先の変更: 今の再生を止めてから読み直す */
     private async reloadSource(): Promise<void> {
         const generation = ++this.generation;
-        this.stallWatchdog.reset(performance.now());
-        this.wantsPlayback = true;
-        const streamId = this.streamId;
-        this.streamId = null;
-        this.hlsSession.stopKeep();
-        this.stopComments();
-        this.danmakuRenderer?.clear();
-        this.setClockRunning(false);
-        this.ready = false;
-        this.ended = false;
-        this.isPlaying = false;
-        this.isBuffering = false;
-        this.errorMessage = '';
-        this.statsText = '';
-        this.noDecoderSeen = false;
-        this.rectTracker?.schedule();
-        await this.teardown(streamId, false);
-        if (this.isStale(generation)) return;
-        this.startComments();
-        await this.startPlayback();
+        // 読み直す前に利用者の再生意図を確定する。一時停止なら止めたまま、再生中・バッファリング中なら再生を続ける
+        const autoplay = resolveNativeAutoplay({ initial: false, wantsPlayback: this.wantsPlayback, reason: 'quality-switch' });
+        this.wantsPlayback = autoplay;
+        this.reloadingGeneration = generation;
+        try {
+            this.stallWatchdog.reset(performance.now());
+            const streamId = this.streamId;
+            this.streamId = null;
+            this.hlsSession.stopKeep();
+            this.stopComments();
+            this.danmakuRenderer?.clear();
+            this.setClockRunning(false);
+            this.ready = false;
+            this.ended = false;
+            this.isPlaying = false;
+            this.isBuffering = false;
+            this.errorMessage = '';
+            this.statsText = '';
+            this.noDecoderSeen = false;
+            this.rectTracker?.schedule();
+            // 古いプレイヤーを release し、配信を止めてから新しい再生を始める
+            await this.teardown(streamId, false);
+            if (this.isStale(generation)) return;
+            this.startComments();
+            await this.startPlayback(autoplay);
+        } finally {
+            // 自分が進めている読み直しだけ解除する (後から来た読み直しの印は消さない)
+            if (this.reloadingGeneration === generation) this.reloadingGeneration = null;
+        }
     }
 
-    /** 現在の再生位置を保って同じ配信を再試行する。 */
+    /**
+     * 現在の再生位置を保って同じ配信を再試行する。読み直しの進行中に来た再試行は捨てる (連打の二重起動を防ぐ)。
+     */
     public async retryPlayback(): Promise<void> {
-        if (!this.isLive) this.pendingPosition = this.getPlaybackClock();
+        if (shouldAcceptRetry(this.reloadingGeneration !== null) === false) return;
+        // シーク中は確定済みのシーク位置を使い、古い論理時計で上書きしない
+        if (!this.isLive) this.pendingPosition = resolveRetryPosition(this.seekingRecorded, this.pendingPosition, this.getPlaybackClock());
         await this.reloadSource();
     }
 
@@ -615,7 +636,7 @@ class NativeVideo extends Vue {
 
     private async restartForDecoder(): Promise<void> {
         await releaseNativePlayer().catch(err => console.error(err));
-        await this.startPlayback();
+        await this.startPlayback(resolveNativeAutoplay({ initial: false, wantsPlayback: this.wantsPlayback, reason: 'quality-switch' }));
     }
 
     private failWith(message: string): void {
@@ -829,6 +850,8 @@ class NativeVideo extends Vue {
     private async recoverStall(): Promise<void> {
         this.recovering = true;
         try {
+            // 一時停止していたなら復旧後も止めたままにする
+            const autoplay = resolveNativeAutoplay({ initial: false, wantsPlayback: this.wantsPlayback, reason: 'live-stall' });
             const streamId = this.streamId;
             this.streamId = null;
             this.hlsSession.stopKeep();
@@ -838,7 +861,7 @@ class NativeVideo extends Vue {
             if (!this.isLive) this.pendingPosition = this.displayPosition;
             await this.teardown(streamId, false);
             if (this.destroyed === true) return;
-            await this.startPlayback();
+            await this.startPlayback(autoplay);
         } finally {
             this.recovering = false;
         }
