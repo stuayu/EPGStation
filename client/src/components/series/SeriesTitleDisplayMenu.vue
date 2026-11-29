@@ -28,6 +28,27 @@
                     </v-list-item>
                     <v-divider></v-divider>
                 </template>
+                <!-- システム管理者だけに出す保守操作 (このシリーズだけを対象にする)。アイコンを増やさずこのメニューへ入れる -->
+                <template v-if="showMaintenanceActions === true">
+                    <v-list-subheader>管理者の操作</v-list-subheader>
+                    <v-list-item v-on:click="onRepair" slim>
+                        <template #prepend>
+                            <v-icon>mdi-database-refresh-outline</v-icon>
+                        </template>
+                        <div class="v-list-item-content">
+                            <v-list-item-title>不足情報の再取得</v-list-item-title>
+                        </div>
+                    </v-list-item>
+                    <v-list-item v-on:click="onQualityInspection" slim>
+                        <template #prepend>
+                            <v-icon>mdi-file-check-outline</v-icon>
+                        </template>
+                        <div class="v-list-item-content">
+                            <v-list-item-title>品質情報の再検査</v-list-item-title>
+                        </div>
+                    </v-list-item>
+                    <v-divider></v-divider>
+                </template>
                 <v-list-subheader>エピソード名の表示</v-list-subheader>
                 <v-list-item v-on:click="setUseDictionaryEpisodeTitle(true)" slim>
                     <template #prepend>
@@ -68,6 +89,12 @@ class SeriesTitleDisplayMenu extends Vue {
     @Prop({ required: false, default: false })
     public showEditActions!: boolean;
 
+    /**
+     * 管理者の保守操作 (不足情報の再取得・品質情報の再検査) を出すか。呼び出し側が管理者のときだけ true にする
+     */
+    @Prop({ required: false, default: false })
+    public showMaintenanceActions!: boolean;
+
     public isOpened: boolean = false;
 
     private settingStorageModel: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
@@ -99,6 +126,16 @@ class SeriesTitleDisplayMenu extends Vue {
     public onSplit(): void {
         this.isOpened = false;
         this.$emit('split');
+    }
+
+    public onRepair(): void {
+        this.isOpened = false;
+        this.$emit('repair');
+    }
+
+    public onQualityInspection(): void {
+        this.isOpened = false;
+        this.$emit('quality-inspection');
     }
 
     @Emit('changed')
