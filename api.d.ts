@@ -2611,6 +2611,59 @@ export interface SeriesRepairStatus {
 }
 
 /**
+ * 録画品質の自動検査の対象範囲
+ */
+export type SeriesQualityInspectionScope = 'all' | 'series' | 'recorded';
+
+/**
+ * 録画品質の自動検査の開始オプション
+ */
+export interface SeriesQualityInspectionOption {
+    scope?: SeriesQualityInspectionScope;
+    // scope が series のとき必須
+    seriesIds?: SeriesId[];
+    // scope が recorded のとき必須
+    recordedIds?: RecordedId[];
+}
+
+/**
+ * 録画品質の自動検査の進捗・直近の実行結果・検査状態ごとの件数
+ */
+export interface SeriesQualityInspectionStatus {
+    state: 'idle' | 'running' | 'completed' | 'canceled' | 'failed';
+    // 直近の実行の対象範囲 (一度も実行していなければ null)
+    scope: SeriesQualityInspectionScope | null;
+    startedAt: UnixtimeMS | null;
+    finishedAt: UnixtimeMS | null;
+    error: string | null;
+    // 今回の実行の候補件数 (開始時に数えた動画ファイル数)
+    total: number;
+    // 検査を試みた件数 (上限件数の対象)
+    processed: number;
+    // 検査が完了した件数
+    inspected: number;
+    // 検査済みで変化がない、または再試行期限内のため触らなかった件数
+    skipped: number;
+    // ffprobe のタイムアウトなど一時失敗の件数
+    transientFailed: number;
+    // 保存先のディレクトリが見えず再試行待ちにした件数 (削除扱いはしない)
+    storageOffline: number;
+    // ffprobe の失敗・ファイル欠落で解析に失敗した件数
+    analysisFailed: number;
+    // 検査中に録画や動画ファイルが無くなり対象外にした件数
+    excluded: number;
+    // 録画・エンコード・配信の負荷を避けるため待った回数
+    throttled: number;
+    // 1 回の上限件数に達して止まったか
+    limitReached: boolean;
+    lastVideoFileId: VideoFileId;
+    lastRunAt: UnixtimeMS | null;
+    nextRunAt: UnixtimeMS | null;
+    // 検査状態ごとの動画ファイル件数 (DB 上の全件)
+    stateCounts: { [state: string]: number };
+}
+
+/**
  * 放送回コメントの修復の開始オプション
  */
 export interface SeriesCommentRepairOption {

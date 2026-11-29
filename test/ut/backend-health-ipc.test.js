@@ -19,7 +19,7 @@ test('Operator はバックエンド通知を Service と双方向に渡す', ()
         },
     });
     try {
-        const server = new IPCServer(...Array.from({ length: 14 }, () => ({})));
+        const server = new IPCServer(...Array.from({ length: 15 }, () => ({})));
         const child = new EventEmitter();
         const sent = [];
         child.connected = true;

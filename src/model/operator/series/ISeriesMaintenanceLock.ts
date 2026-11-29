@@ -3,8 +3,9 @@
  * - backfill: 既存録画のシリーズ化バックフィル (手動・起動時・シリーズ再解析を含む)
  * - repair: 自動メタデータ修復 (SERIES-04)
  * - comment-repair: 放送回コメントの修復
+ * - quality-inspection: 録画品質の自動検査 (SERIES-05)。ffprobe の負荷と DB 書き込みが重なるのを避けるため修復と排他する
  */
-export type SeriesMaintenanceOwner = 'backfill' | 'repair' | 'comment-repair';
+export type SeriesMaintenanceOwner = 'backfill' | 'repair' | 'comment-repair' | 'quality-inspection';
 
 export default interface ISeriesMaintenanceLock {
     /**

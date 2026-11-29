@@ -12,6 +12,7 @@ import {
 } from '../operator/recorded/IRecordedManageModel';
 import { SeriesBackfillOption } from '../operator/series/ISeriesBackfillManageModel';
 import { SeriesRepairOption } from '../operator/series/ISeriesRepairManageModel';
+import { SeriesQualityInspectionOption } from '../operator/series/ISeriesQualityInspectionManageModel';
 import IEncodeManageModel from '../service/encode/IEncodeManageModel';
 import ISocketIOManageModel from '../service/socketio/ISocketIOManageModel';
 import IEitPresentStore from '../service/stream/util/IEitPresentStore';
@@ -780,6 +781,30 @@ export default class IPCClient implements IIPCClient {
                 return this.send({
                     model: ModelName.series,
                     func: SeriesFunctions.cancelRepair,
+                });
+            },
+            startQualityInspection: (option: SeriesQualityInspectionOption) => {
+                return this.send(
+                    {
+                        model: ModelName.series,
+                        func: SeriesFunctions.startQualityInspection,
+                        args: {
+                            option: option,
+                        },
+                    },
+                    0, // タイムアウトなし (バックグラウンドで開始するだけなので即座に返る)
+                );
+            },
+            getQualityInspectionStatus: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.getQualityInspectionStatus,
+                });
+            },
+            cancelQualityInspection: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.cancelQualityInspection,
                 });
             },
             rollbackCommentRepair: (runId: string) => {

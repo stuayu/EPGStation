@@ -289,6 +289,10 @@ test('anonymous users must never reach the admin only endpoints', () => {
         '/series/repair',
         '/series/repair/status',
         '/series/repair/cancel',
+        // 録画品質の自動検査 (管理者限定)
+        '/series/quality-inspection',
+        '/series/quality-inspection/status',
+        '/series/quality-inspection/cancel',
     ]) {
         assert.equal(isAdminApiPath(path), true, path);
     }

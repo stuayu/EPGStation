@@ -5586,6 +5586,124 @@ components:
                     allOf:
                         - $ref: '#/components/schemas/SeriesBackfillResult'
 
+        SeriesQualityInspectionScope:
+            description: 録画品質の自動検査の対象範囲 (all = 全録画 / series = 指定シリーズ / recorded = 指定録画)
+            type: string
+            enum:
+                - all
+                - series
+                - recorded
+
+        SeriesQualityInspectionOption:
+            description: 録画品質の自動検査の開始オプション
+            type: object
+            properties:
+                scope:
+                    $ref: '#/components/schemas/SeriesQualityInspectionScope'
+                seriesIds:
+                    description: scope が series のとき必須。これらのシリーズにリンク済みの録画だけを対象にする
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SeriesId'
+                recordedIds:
+                    description: scope が recorded のとき必須。これらの録画だけを対象にする
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/RecordedId'
+
+        SeriesQualityInspectionStatus:
+            description: 録画品質の自動検査の進捗・直近の実行結果・検査状態ごとの件数
+            type: object
+            required:
+                - state
+                - total
+                - processed
+                - inspected
+                - skipped
+                - transientFailed
+                - storageOffline
+                - analysisFailed
+                - excluded
+                - throttled
+                - limitReached
+                - lastVideoFileId
+                - stateCounts
+            properties:
+                state:
+                    description: 実行状態 (idle / running / completed / canceled / failed)
+                    type: string
+                    enum:
+                        - idle
+                        - running
+                        - completed
+                        - canceled
+                        - failed
+                scope:
+                    description: 直近の実行の対象範囲 (一度も実行していなければ null)
+                    type: string
+                    nullable: true
+                    enum:
+                        - all
+                        - series
+                        - recorded
+                startedAt:
+                    description: 直近の実行の開始時刻 (ms)
+                    type: integer
+                    nullable: true
+                finishedAt:
+                    description: 直近の実行の終了時刻 (ms)
+                    type: integer
+                    nullable: true
+                error:
+                    type: string
+                    nullable: true
+                total:
+                    description: 今回の実行の候補件数 (開始時に数えた動画ファイル数)
+                    type: integer
+                processed:
+                    description: 検査を試みた件数 (上限件数の対象)
+                    type: integer
+                inspected:
+                    description: 検査が完了した件数
+                    type: integer
+                skipped:
+                    description: 検査済みで変化がない、または再試行期限内のため触らなかった件数
+                    type: integer
+                transientFailed:
+                    description: ffprobe のタイムアウトなど一時失敗の件数
+                    type: integer
+                storageOffline:
+                    description: 保存先のディレクトリが見えず、再試行待ちにした件数 (削除扱いはしない)
+                    type: integer
+                analysisFailed:
+                    description: ffprobe の失敗・ファイル欠落で解析に失敗した件数
+                    type: integer
+                excluded:
+                    description: 検査中に録画や動画ファイルが無くなり対象外にした件数
+                    type: integer
+                throttled:
+                    description: 録画・エンコード・配信の負荷を避けるため待った回数
+                    type: integer
+                limitReached:
+                    description: 1 回の上限件数に達して止まったか (残りは次回の定期実行で処理する)
+                    type: boolean
+                lastVideoFileId:
+                    description: 直近に処理した動画ファイル ID
+                    type: integer
+                lastRunAt:
+                    description: 直近に完了した時刻 (ms)。未実行なら null
+                    type: integer
+                    nullable: true
+                nextRunAt:
+                    description: 次の定期実行予定時刻 (ms)。定期実行が無効なら null
+                    type: integer
+                    nullable: true
+                stateCounts:
+                    description: 検査状態ごとの動画ファイル件数 (DB 上の全件。件数 0 の状態も含む)
+                    type: object
+                    additionalProperties:
+                        type: integer
+
         SeriesRepairScope:
             description: 自動メタデータ修復の対象範囲 (all = 欠落のある録画すべて / series = 指定シリーズ / recorded = 指定録画)
             type: string

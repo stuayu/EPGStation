@@ -664,6 +664,23 @@ export default interface IConfigFile {
         noDataRecheckDays?: number;
     };
 
+    // 録画品質の自動検査 (SERIES-05)。ファイルの存在・形式・再生時間を ffprobe で軽量に確かめる (全編デコードはしない)。
+    // 修復 (SERIES-04) とは別ジョブで、同時には走らない。featureFlags.seriesLibrary が有効な場合のみ動く
+    seriesQualityInspection?: {
+        // false で定期実行と起動後の実行を止める (手動の開始 API は動く)。既定 true
+        enable?: boolean;
+        // サーバー起動から最初の検査までの待ち時間 (ms)。既定 900000 (15 分)
+        delayMs?: number;
+        // 定期検査の間隔 (ms)。直前の実行の終わりから数える。既定 21600000 (6 時間)
+        intervalMs?: number;
+        // 1 回の実行で検査を試みるファイル数の上限。既定 50 (1〜1000)
+        maxItemsPerRun?: number;
+        // ファイル 1 件ごとの待ち時間 (ms)。既定 1000。録画・エンコード・配信の最中は延びる
+        itemIntervalMs?: number;
+        // 解析失敗 (ffprobe 失敗・ファイル欠落) を再確認する期限 (日)。7〜90 に丸める。既定 30
+        recheckDays?: number;
+    };
+
     // サーバー起動時のシリーズ照合パイプライン (featureFlags.seriesLibrary 有効時は既定で動作する)。
     // 作品辞書の自動同期の完了を待ってから、未リンク録画のバックフィルを自動実行する
     seriesStartup?: {

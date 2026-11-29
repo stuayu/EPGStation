@@ -79,6 +79,14 @@ export default interface ISeriesRepairManageModel {
     cancel(): Promise<void>;
 
     /**
+     * 録画完了・取り込み後の録画を次回の修復の対象として登録する (即時には実行しない)。
+     * 紐付けが無い・話数未確定の録画だけが登録される (詳細は ISeriesRepairStateDB.enqueueIfIncomplete)
+     * @param recordedId: number
+     * @return Promise<boolean> 登録したら true
+     */
+    enqueueRecorded(recordedId: number): Promise<boolean>;
+
+    /**
      * 起動後の初回実行と定期実行を予約する (config の seriesRepair.enable が false なら何もしない)
      */
     schedule(): void;

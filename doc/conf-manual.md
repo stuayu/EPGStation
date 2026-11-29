@@ -143,7 +143,7 @@ config.yml 自体は変更されない。また、画面で編集した値を co
 **単に GUI 側の実装が追いついていないだけの項目** (将来 GUI 化しうる):
 
 `https` / `uid` / `gid` / `notifications` (config.yml 側) / `metadataChannelMappingPath` /
-`metadataSharedDataUrl` / `metadataSharedDataUpdateIntervalMs` / `seriesStartup` / `seriesRepair` /
+`metadataSharedDataUrl` / `metadataSharedDataUpdateIntervalMs` / `seriesStartup` / `seriesRepair` / `seriesQualityInspection` /
 `dataBroadcasting` / `metadataDefaults` / `seriesDefaults` / `importDirs` / `encodePresets` /
 `urlscheme` / `kodiHosts`。このうち `metadataDefaults` / `seriesDefaults` は画面 (システム設定)
 側に対応項目があり、そちらが未入力のときにのみ使われる既定値という位置づけである。
@@ -837,6 +837,43 @@ seriesRepair:
     enable: true
     maxItemsPerRun: 100
     noDataRecheckDays: 14
+```
+
+---
+
+### seriesQualityInspection
+
+#### 録画品質の自動検査
+
+録画ファイルの存在・形式・再生時間を ffprobe で軽量に確かめる (SERIES-05)。**全編デコードはしない**。
+検査結果は録画品質の判定 (`evaluateRecordedQuality`) の材料として使うだけで、品質は断定しない。
+メタデータ修復 (`seriesRepair`) とは別ジョブで、同時には走らない (先に走っている方を優先し、定期実行は 10 分後に再試行)。
+有効・無効は機能フラグ `seriesLibrary` に従う。
+
+- 起動から `delayMs` 後に 1 回目を実行し、以後は直前の実行の終わりから `intervalMs` ごとに実行する
+- 1 回の実行は `maxItemsPerRun` 件 (ffprobe を呼んだ件数) まで。残りは次回の定期実行で続きから処理する
+- ファイルは 1 件ずつ逐次に検査し、件ごとに `itemIntervalMs` 待つ。録画・エンコード・ライブ配信の最中は待ちを延ばし、定期実行は開始しない
+- **検査済みで、サイズ・更新時刻・検査版のどれも変わっていないファイルは再検査しない** (ファイルの stat だけで飛ばす)
+- 録画中の録画は対象外
+- 保存先のディレクトリが見えない・アクセスできないときは「保存先オフライン」として再試行待ちにする (削除扱いにしない。約 30 分後に再確認)
+- ffprobe のタイムアウトは一時失敗として指数バックオフ (1 時間ずつ倍増、上限 24 時間。連続 5 回で解析失敗へ移す)
+- ffprobe の失敗・ファイル欠落は解析失敗。`recheckDays` 日後に一度だけ再確認する
+
+| 項目              | 型      | 必須 | 説明                                                                                 |
+| ----------------- | ------- | ---- | ------------------------------------------------------------------------------------ |
+| enable            | boolean | no   | false で定期実行と起動後の実行を止める。手動の開始 API は動く。省略時 true             |
+| delayMs           | number  | no   | 起動後の初回実行までの待ち (ms)。省略時 900000 (15 分)                               |
+| intervalMs        | number  | no   | 定期実行の間隔 (ms)。省略時 21600000 (6 時間)。1 分〜7 日に丸める                    |
+| maxItemsPerRun    | number  | no   | 1 回の実行で ffprobe を呼ぶ件数の上限。省略時 50 (1〜1000)                           |
+| itemIntervalMs    | number  | no   | ファイル 1 件ごとの待ち (ms)。省略時 1000。負荷の最中は 4 倍                          |
+| recheckDays       | number  | no   | 解析失敗を再確認するまでの日数。省略時 30。7〜90 に丸める                            |
+
+```yaml
+seriesQualityInspection:
+    enable: true
+    maxItemsPerRun: 50
+    itemIntervalMs: 1000
+    recheckDays: 30
 ```
 
 ---

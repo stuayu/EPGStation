@@ -1,5 +1,6 @@
 import { inject, injectable } from 'inversify';
 import SeriesRepairRecord from '../../db/entities/SeriesRepairRecord';
+import RecordedSeriesLink from '../../db/entities/RecordedSeriesLink';
 import { SERIES_REPAIR_STATES } from '../series/SeriesRepairPolicy';
 import IDBOperator from './IDBOperator';
 import ISeriesRepairStateDB, { SeriesRepairStatePatch } from './ISeriesRepairStateDB';
@@ -70,6 +71,36 @@ export default class SeriesRepairStateDB implements ISeriesRepairStateDB {
             .execute();
 
         return result.affected ?? 0;
+    }
+
+    /**
+     * 録画完了・取り込み後の録画を修復の対象として登録する (詳細は ISeriesRepairStateDB)
+     * @param recordedId: number
+     * @param now: number
+     * @return Promise<boolean>
+     */
+    public async enqueueIfIncomplete(recordedId: number, now: number): Promise<boolean> {
+        const c = await this.op.getConnection();
+        const link = await c.getRepository(RecordedSeriesLink).findOne({ where: { recordedId } });
+        // 手動で確定・紐付けた録画は触らない
+        if (link !== null && (link.manualLock === true || link.matchMethod === 'manual')) return false;
+        // 話数が決まっている録画は、既存の欠落判定 (バッチ) に任せる。ここでは未紐付け・話数未確定だけを登録する
+        if (link !== null && link.episodeId !== null) return false;
+
+        const current = await this.findByRecordedId(recordedId);
+        if (current !== null && (current.state === 'running' || current.state === 'manual-locked')) return false;
+        await this.save(
+            recordedId,
+            {
+                state: 'pending',
+                reason: null,
+                attemptCount: current?.attemptCount ?? 0,
+                lastAttemptAt: current?.lastAttemptAt ?? null,
+                nextAttemptAt: null,
+            },
+            now,
+        );
+        return true;
     }
 
     /**

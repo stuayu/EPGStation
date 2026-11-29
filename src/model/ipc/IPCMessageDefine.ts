@@ -251,6 +251,10 @@ export enum SeriesFunctions {
     startRepair = 'startRepair',
     getRepairStatus = 'getRepairStatus',
     cancelRepair = 'cancelRepair',
+    // 録画品質の自動検査 (SERIES-05)
+    startQualityInspection = 'startQualityInspection',
+    getQualityInspectionStatus = 'getQualityInspectionStatus',
+    cancelQualityInspection = 'cancelQualityInspection',
 }
 
 /**

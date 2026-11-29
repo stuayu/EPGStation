@@ -4,6 +4,13 @@ import * as apid from '../../../../api';
 import IRecordingSessionDB from '../../db/IRecordingSessionDB';
 import { buildRecordedRecordingResultIndex } from '../recorded/RecordingResultIndex';
 import { evaluateRecordedQuality } from '../../../util/RecordedQualityUtil';
+import type { RecordedQuality } from '../../../../api';
+import IVideoQualityInspectionDB, { QualityInspectionRows } from '../../db/IVideoQualityInspectionDB';
+import {
+    QUALITY_INSPECTION_ANALYSIS_VERSION,
+    QUALITY_UNKNOWN_REASON_CODES,
+    qualityEvidenceForRecorded,
+} from '../../series/SeriesQualityInspectionPolicy';
 import { selectSeriesRecordings } from '../../../util/SeriesRecordingSelector';
 import { isFeatureEnabled } from '../../FeatureFlags';
 import IConfiguration from '../../IConfiguration';
@@ -16,6 +23,17 @@ import IVideoUtil from '../video/IVideoUtil';
 import VideoFile from '../../../db/entities/VideoFile';
 import IEpisodeWatchStateDB from '../../db/IEpisodeWatchStateDB';
 import { summarizeEpisodeWatch } from '../../series/EpisodeWatchStatus';
+
+/**
+ * 録画品質が unknown のときの不足理由コード (qualityReasonCodes)。判定が unknown でなければ空配列
+ * @param quality: RecordedQuality
+ * @return apid.RecordedQualityReasonCode[]
+ */
+function qualityReasonCodesOf(quality: RecordedQuality): RecordedQuality['reasons'][number]['code'][] {
+    if (quality.level !== 'unknown') return [];
+    const codes = quality.reasons.map(reason => reason.code);
+    return [...new Set(codes.filter(code => QUALITY_UNKNOWN_REASON_CODES.includes(code)))];
+}
 
 /**
  * 話数グループを作る途中の集計単位 (話数が確定したものと、話数不明の録画の束)
@@ -56,6 +74,7 @@ export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
         @inject('IVideoUtil') private videoUtil: IVideoUtil,
         @inject('IRecordingSessionDB') private recordingSessions: IRecordingSessionDB,
         @inject('IEpisodeWatchStateDB') private episodeWatch: IEpisodeWatchStateDB,
+        @inject('IVideoQualityInspectionDB') private qualityInspections: IVideoQualityInspectionDB,
     ) {}
 
     /**
@@ -127,10 +146,45 @@ export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
                 }),
             );
         }
+        // 判定材料: 検査行はページ分をまとめて 1 クエリで引く (録画ごとに問い合わせない)。
+        // 保存先の切断 (録画の全ファイルが読めない) と検査は、絞り込む前の動画ファイルで数える
+        const inspectionRows: QualityInspectionRows = new Map(
+            (await this.qualityInspections.findByVideoFileIds(files.map(file => file.id))).map(row => [
+                Number(row.videoFileId),
+                row,
+            ]),
+        );
+        const allFilesByRecorded = new Map(
+            details.recorded.map(recorded => [Number(recorded.id), recorded.videoFiles ?? []]),
+        );
+        const storageOffline = new Set<number>();
+        for (const [recordedId, all] of allFilesByRecorded) {
+            if (all.length > 0 && all.every(file => !available.has(file.id))) storageOffline.add(recordedId);
+        }
         for (const recorded of details.recorded) {
             recorded.videoFiles = (recorded.videoFiles ?? []).filter(file => available.has(file.id));
         }
         const recordings = new Map(details.recorded.map(item => [Number(item.id), item]));
+        // 録画ごとの品質判定 (検査材料つき)。候補の並びと表示の両方がこの結果を使う
+        const qualities = new Map<number, RecordedQuality>();
+        for (const rec of details.recorded) {
+            const evidence = qualityEvidenceForRecorded(
+                allFilesByRecorded.get(Number(rec.id)) ?? [],
+                inspectionRows,
+                QUALITY_INSPECTION_ANALYSIS_VERSION,
+            );
+            qualities.set(
+                Number(rec.id),
+                evaluateRecordedQuality({
+                    dropLog: rec.dropLogFile ?? null,
+                    recordingResult: recordingResults.get(rec.id) ?? null,
+                    source: 'local',
+                    inspection: evidence.inspection,
+                    storageOffline: storageOffline.has(Number(rec.id)),
+                    analysisFailed: evidence.analysisFailed,
+                }),
+            );
+        }
         const byBroadcast = new Map(broadcastItems.map(item => [Number(item.id), item]));
         const episodes: apid.SeriesEpisodeGroup[] = page.map(bucket => {
             const { episodeId: key, rows: items } = bucket;
@@ -138,11 +192,7 @@ export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
                 items.flatMap(row => {
                     const rec = recordings.get(Number(row.recordedId));
                     if (!rec) return [];
-                    const quality = evaluateRecordedQuality({
-                        dropLog: rec.dropLogFile ?? null,
-                        recordingResult: recordingResults.get(rec.id) ?? null,
-                        source: 'local',
-                    });
+                    const quality = qualities.get(Number(rec.id))!;
                     return [
                         {
                             recordedId: rec.id,
@@ -209,6 +259,9 @@ export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
                         bitRate: f.bitRate,
                     })),
                     qualityLevel: selected.candidate.qualityLevel,
+                    ...(selected.candidate.qualityLevel === 'unknown'
+                        ? { qualityReasonCodes: qualityReasonCodesOf(qualities.get(Number(rec.id))!) }
+                        : {}),
                     source: 'local',
                     reasons: selected.candidate.reasons,
                 });

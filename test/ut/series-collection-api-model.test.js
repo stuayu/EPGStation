@@ -66,7 +66,9 @@ function fixture({ rows, episodes = [], recordings, config = {}, findRuleResult 
             return findRuleResult;
         },
     };
-    const model = new Model({ getConfig: () => config }, db, broadcasts, totalEpisodes, videoUtil, recordingSessions, programDB);
+    // 検査行は既定で無し (従来どおりの判定)。テストごとに差し替えられるよう calls へ件数を積む
+    const qualityInspections = { findByVideoFileIds: async () => { calls.inspections = (calls.inspections ?? 0) + 1; return []; } };
+    const model = new Model({ getConfig: () => config }, db, broadcasts, totalEpisodes, videoUtil, recordingSessions, programDB, qualityInspections);
     return { model, calls };
 }
 
@@ -186,7 +188,7 @@ test('シリーズが無い場合は null、機能が無効なら SeriesLibraryF
     const notFound = new Model(
         { getConfig: () => ({}) },
         { getSeries: async () => null, listRecorded: async () => [] },
-        {}, {}, {}, {}, {},
+        {}, {}, {}, {}, {}, {},
     );
     assert.equal(await notFound.get(999, NOW), null);
 

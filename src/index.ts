@@ -22,6 +22,7 @@ import ISyobocalTitleDictionary from './model/metadata/syobocal/ISyobocalTitleDi
 import IImportWatchManageModel from './model/operator/recorded/IImportWatchManageModel';
 import ISeriesStartupPipeline from './model/operator/series/ISeriesStartupPipeline';
 import ISeriesRepairManageModel from './model/operator/series/ISeriesRepairManageModel';
+import ISeriesQualityInspectionManageModel from './model/operator/series/ISeriesQualityInspectionManageModel';
 import ISeriesMetadataFiller from './model/series/ISeriesMetadataFiller';
 import IRecordingManageModel from './model/operator/recording/IRecordingManageModel';
 import IReservationManageModel from './model/operator/reservation/IReservationManageModel';
@@ -215,6 +216,12 @@ const runOperator = async () => {
     // (seriesRepair.enable: false で無効化。保守ジョブとは排他する)
     const seriesRepairManage = container.get<ISeriesRepairManageModel>('ISeriesRepairManageModel');
     seriesRepairManage.schedule();
+
+    // 録画品質の自動検査 (SERIES-05)。修復とは別ジョブで、同時には走らせない (seriesQualityInspection.enable: false で無効化)
+    const seriesQualityInspectionManage = container.get<ISeriesQualityInspectionManageModel>(
+        'ISeriesQualityInspectionManageModel',
+    );
+    seriesQualityInspectionManage.schedule();
 
     // 設定変更を受け取って再適用できるようにする
     const configOverlayLoader = container.get<IConfigOverlayLoader>('IConfigOverlayLoader');
