@@ -69,3 +69,27 @@ test('Release の再利用経路は、skipped の job の先でも公開まで�
     assert.match(job('verify'), /needs\.build\.result == 'success' && needs\.test\.result == 'success'/);
     for (const name of ['docker-publish', 'publish']) assert.match(job(name), /needs\.verify\.result == 'success'/);
 });
+test('iOS の smoke test は別 job で、同じ run が登録したアプリを検査する', { skip: process.platform === 'win32' }, t => {
+    const ios = read('.github/workflows/_ios.yml');
+    assert.match(ios, /\n  smoke:\n/);
+    for (const name of ['ci.yml', 'nightly.yml']) assert.match(read(`.github/workflows/${name}`), /_ios\.yml\n(?: +#.*\n)? +permissions:\n +contents: read\n +actions: read/);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epgs-ios-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const bin = (name, body) => fs.writeFileSync(path.join(dir, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    const run = job => {
+        bin('gh', `echo "$*" >> "${dir}/calls"; case "$*" in *jobs*) echo '${job}';; *artifacts?name*) echo 42;; *) echo zip;; esac`);
+        bin('ditto', 'echo "$4" > "${0%/*}/extracted"; echo x > "$4/SHA256SUMS"');
+        bin('shasum', 'exit 0');
+        bin('sleep', 'echo "unexpected wait" >&2; exit 9');
+        fs.rmSync(path.join(dir, 'calls'), { force: true });
+        const r = spawnSync('bash', [path.join(root, 'scripts/ci/ios-wait-app.sh'), path.join(dir, 'out')], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '2' } });
+        return { status: r.status, calls: fs.readFileSync(path.join(dir, 'calls'), 'utf8') };
+    };
+    const ok = run('in_progress null success');
+    assert.equal(ok.status, 0);
+    assert.match(ok.calls, /attempts\/2\/jobs/);
+    assert.match(ok.calls, /artifacts\/42\/zip/);
+    assert.equal(run('completed failure failure').status, 1);
+    assert.equal(run('completed failure null').status, 1);
+    assert.equal(run('in_progress null null').status, 9);
+});

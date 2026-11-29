@@ -155,7 +155,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### CI のキャッシュを node_modules と Docker の途中の層まで広げ、Release と共有
 
-npm のダウンロードをキャッシュしても `npm ci` は git 依存 (mirakurun / web-bml 等) を毎回組み立て直し、Windows では 10 分を超えていた。`.github/actions/node-install` が node_modules を完全一致のキーで共有し、復元後に lock との一致と native addon の動作を検査して、使えなければ `npm ci` へ戻る。キーは ref に依存しないため、タグの Release と nightly も main のキャッシュを使う。Docker は `mode=max` で npm ci の層まで保存し、iOS は Simulator の起動をビルドと並行させる。
+npm のダウンロードをキャッシュしても `npm ci` は git 依存 (mirakurun / web-bml 等) を毎回組み立て直し、Windows では 10 分を超えていた。`.github/actions/node-install` が node_modules を完全一致のキーで共有し、復元後に lock との一致と native addon の動作を検査して、使えなければ `npm ci` へ戻る。キーは ref に依存しないため、タグの Release と nightly も main のキャッシュを使う。Docker は `mode=max` で npm ci の層まで保存し、iOS の smoke test は別の runner で Simulator の起動を先に進める (同じ runner で並べると CPU を取り合い 492 → 626 秒に悪化した)。
 
 Release の再利用経路は、`docker-build` が skipped になるため `docker-publish` と `publish` も自動で skipped になり、公開まで進まなかった。`!cancelled()` と明示の条件に直した。再ビルドの経路は検査とビルドを並行させ、検査と成果物の検証が成功するまで Docker タグも公開しない。
 

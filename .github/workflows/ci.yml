@@ -103,6 +103,10 @@ jobs:
     needs: [changes, web]
     if: needs.changes.outputs.duplicate != 'true' && (needs.changes.outputs.full == 'true' || (github.event_name == 'pull_request' && needs.changes.outputs.ios == 'true'))
     uses: ./.github/workflows/_ios.yml
+    # actions: read は、smoke test が同じ run の成果物を受け取るため
+    permissions:
+      contents: read
+      actions: read
     with:
       ref: ${{ github.sha }}
       web-artifact: web-dist

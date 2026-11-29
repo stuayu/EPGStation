@@ -14,21 +14,25 @@ sys.exit("No available iPhone simulator")
 '
 }
 
-if [[ ${1:-} == --select ]]; then
-  select_device
+device=$(select_device)
+boot_device() {
+  echo "Using simulator $device"
+  xcrun simctl boot "$device" || {
+    state=$(xcrun simctl list devices -j | python3 -c 'import json,sys; u=sys.argv[1]; print(next(d["state"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["udid"] == u))' "$device")
+    [[ "$state" == Booted ]] || exit 1
+  }
+  xcrun simctl bootstatus "$device" -b
+}
+
+if [[ ${1:-} == --boot ]]; then
+  boot_device
   exit 0
 fi
 
 app=${1:?Usage: ios-smoke.sh /path/to/App.app}
 [[ -d "$app" ]] || { echo "App not found: $app" >&2; exit 1; }
 bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
-device=${IOS_SIMULATOR_UDID:-$(select_device)}
-echo "Using simulator $device"
-xcrun simctl boot "$device" || {
-  state=$(xcrun simctl list devices -j | python3 -c 'import json,sys; u=sys.argv[1]; print(next(d["state"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["udid"] == u))' "$device")
-  [[ "$state" == Booted ]] || exit 1
-}
-xcrun simctl bootstatus "$device" -b
+boot_device
 xcrun simctl install "$device" "$app"
 launch=$(xcrun simctl launch "$device" "$bundle_id")
 echo "$launch"

@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   ios:
@@ -31,12 +32,6 @@ jobs:
         with:
           name: ${{ inputs.web-artifact }}
           path: client/dist
-      # Simulator の初回起動は数分かかるため、ビルドの間に進めておく。成否は smoke test が判定する
-      - name: Start booting the simulator
-        run: |
-          udid="$(scripts/ci/ios-smoke.sh --select)"
-          echo "IOS_SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
-          xcrun simctl boot "$udid"
       - name: Record Xcode version
         id: xcode
         run: |
@@ -87,8 +82,6 @@ jobs:
         run: xcrun swift-format lint --strict --recursive mobile/ios/App/App mobile/ios/EPGSGateway/Sources mobile/ios/EPGSGateway/Tests
       - name: Test gateway
         run: swift test --package-path mobile/ios/EPGSGateway
-      - name: Simulator smoke test
-        run: scripts/ci/ios-smoke.sh "$RUNNER_TEMP/ios-derived-data/Build/Products/Debug-iphonesimulator/App.app"
       - name: Save SwiftPM cache
         if: github.ref == 'refs/heads/main' && steps.swift-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -97,3 +90,26 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
             ${{ runner.temp }}/SourcePackages
           key: ${{ steps.swift-cache.outputs.cache-primary-key }}
+
+  # Simulator の初回起動は数分かかり、同じ runner でビルドと並べると CPU を取り合って双方が遅くなる。
+  # 別の runner で起動を進め、ios job が登録したアプリを受け取って検査する。
+  smoke:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Boot the simulator
+        run: scripts/ci/ios-smoke.sh --boot
+      - name: Wait for the app built in this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/ios-wait-app.sh "$RUNNER_TEMP/ios-apps"
+      - name: Simulator smoke test
+        run: |
+          ditto -x -k "$RUNNER_TEMP/ios-apps/EPGStation-ios-simulator.zip" "$RUNNER_TEMP/app"
+          scripts/ci/ios-smoke.sh "$RUNNER_TEMP/app/App.app"
