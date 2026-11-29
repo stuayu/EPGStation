@@ -3431,7 +3431,13 @@ export interface SeriesEpisodesResult {
     episodes: SeriesEpisodeGroup[];
 }
 export interface SeriesEpisodeGroup {
+    /** 話数が確定している場合の話数 ID。話数不明は null (一時キーは入れない) */
     episodeId: number | null;
+    /**
+     * 一覧内で一意な話数グループのキー。`e:<episodeId>` (話数確定)、`b:<broadcastId>` (話数不明で同じ放送回の録画を束ねたもの)、
+     * `r:<recordedId>` (話数不明で放送回も無い録画)。画面の :key や一覧の識別に使う
+     */
+    episodeGroupKey: string;
     number: number | null;
     title: string | null;
     comment: string | null;
@@ -3440,7 +3446,17 @@ export interface SeriesEpisodeGroup {
     broadcasts: SeriesEpisodeBroadcast[];
 }
 export interface SeriesEpisodeBroadcast {
+    /** 放送回 ID。放送回が無い録画のグループは null */
     broadcastId: number | null;
+    /**
+     * 話数グループ内で一意な放送回グループのキー。`b:<broadcastId>` (放送回あり) または `r:<recordedId>` (放送回なし、録画ごと)
+     */
+    broadcastGroupKey: string;
+    /**
+     * 局名・開始時刻の出所。`confirmed` は放送回 (放送予定) 由来、`recording-only` は放送回が無く録画由来の値だけを出している。
+     * recording-only の値を放送予定で確認済みとして扱わないこと
+     */
+    metadataStatus: 'confirmed' | 'recording-only';
     channelId: number | null;
     channelName: string | null;
     startAt: number | null;

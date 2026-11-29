@@ -14,12 +14,14 @@
                 <SyobocalComment v-if="episode.comment" :comment="episode.comment" class="episode-group__comment"></SyobocalComment>
                 <v-btn v-if="episode.episodeId !== null" icon variant="text" size="small" title="話数共通コメントを編集" aria-label="話数共通コメントを編集" @click="$emit('edit-comment', episode.episodeId)"><v-icon size="small">mdi-comment-edit-outline</v-icon></v-btn>
             </div>
-            <section v-for="broadcast in episode.broadcasts" :key="broadcast.broadcastId ?? 'unknown'" class="episode-group__broadcast">
+            <section v-for="broadcast in episode.broadcasts" :key="broadcast.broadcastGroupKey" class="episode-group__broadcast">
                 <div class="d-flex align-center flex-wrap ga-2">
-                    <strong>{{ broadcast.broadcastId === null ? '放送回不明' : (broadcast.channelName || broadcast.channelId || '放送局不明') }}</strong>
+                    <strong>{{ broadcastChannelLabel(broadcast) }}</strong>
                     <span v-if="broadcast.startAt !== null" class="text-caption">{{ new Date(broadcast.startAt).toLocaleString() }}</span>
-                    <v-chip v-if="broadcast.broadcastId !== null" size="x-small">{{ airTypeLabel(broadcast.airType) }}</v-chip>
+                    <span v-if="broadcast.metadataStatus === 'recording-only'" class="text-caption text-medium-emphasis">放送回の情報なし (録画の値)</span>
+                    <v-chip v-if="broadcast.metadataStatus === 'confirmed'" size="x-small">{{ airTypeLabel(broadcast.airType) }}</v-chip>
                 </div>
+                <div v-if="visibleSubTitle(broadcast)" class="episode-group__subtitle">{{ visibleSubTitle(broadcast) }}</div>
                 <SyobocalComment v-if="broadcast.broadcastComment" :comment="broadcast.broadcastComment" class="episode-group__comment"></SyobocalComment>
                 <SeriesEpisodeRecording v-for="recording in broadcast.recordings" :key="recording.recordedId" :recording="recording" :emitPlay="emitPlay" :current="recording.recordedId === currentRecordedId" :next="recording.recordedId === nextRecordedId" :recommendationReason="recommendation?.recordedId === recording.recordedId ? recommendation.reason : null" @play="$emit('play', $event)"></SeriesEpisodeRecording>
             </section>
@@ -58,6 +60,25 @@ class SeriesEpisodeGroup extends Vue {
     get watchLabel(): string | null {
         return this.episode.watchStatus === 'watched' ? '視聴済み' : this.episode.watchStatus === 'watching' ? '視聴中' : this.episode.watchStatus === 'unwatched' ? '未視聴' : null;
     }
+    /**
+     * 放送回の見出しに出す局名。局名が無ければ局 ID、どちらも無ければ「放送局不明」(文字列の補完はしない)
+     * @param broadcast 放送回グループ
+     * @return 表示文字列
+     */
+    broadcastChannelLabel(broadcast: apid.SeriesEpisodeBroadcast): string {
+        if (broadcast.channelName) return broadcast.channelName;
+        return broadcast.channelId === null ? '放送局不明' : String(broadcast.channelId);
+    }
+    /**
+     * 放送回のサブタイトルを表示用に整える。空白だけのものは無く、エピソード見出しと同じ文言なら重複表示しない
+     * @param broadcast 放送回グループ
+     * @return 表示するサブタイトル、表示しないときは null
+     */
+    visibleSubTitle(broadcast: apid.SeriesEpisodeBroadcast): string | null {
+        const subTitle = typeof broadcast.subTitle === 'string' ? broadcast.subTitle.trim() : '';
+        if (subTitle === '' || subTitle === this.episode.title) return null;
+        return subTitle;
+    }
     airTypeLabel(value: string): string {
         return ({ first: '初回', rerun: '再放送', delayed: '遅れ放送', unknown: '不明' } as Record<string, string>)[value] ?? '不明';
     }
@@ -70,7 +91,8 @@ export default toNative(SeriesEpisodeGroup);
 .episode-group__header:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .episode-group__image { width: 112px; aspect-ratio: 16 / 9; object-fit: cover; flex: none; }
 .episode-group__body { display: flex; flex: 1; min-width: 0; flex-direction: column; }
-.episode-group__title, .episode-group__comment { overflow-wrap: anywhere; }
+.episode-group__title, .episode-group__comment, .episode-group__subtitle { overflow-wrap: anywhere; }
+.episode-group__subtitle { margin-top: 4px; }
 .episode-group__content { padding: 0 8px 12px 16px; }
 .episode-group--current { box-shadow: inset 3px 0 0 0 rgb(var(--v-theme-primary)); }
 .episode-group--compact .episode-group__image { width: 64px; }

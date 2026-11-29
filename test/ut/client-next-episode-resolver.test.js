@@ -134,3 +134,26 @@ test('sortEpisodeGroups は 1 話順・最新話順で並べ、話数不明は�
     assert.deepEqual(sortEpisodeGroups(input, 'episodeDesc').map(e => e.number), [3, 2, 1, null]);
     assert.deepEqual(input.map(e => e.number), snapshot);
 });
+
+// 話数不明のグループは API の episodeGroupKey が r: / b: になり、number は null のまま。正式な話数として扱わない
+const unknownEpisode = (groupKey, recordings) => ({ ...episode(null, recordings), episodeGroupKey: groupKey });
+test('話数不明グループ (r: / b: キー) は次話の候補にも正式な話数にもしない', () => {
+    const episodes = [
+        { ...episode(1, [rec(11)]), episodeGroupKey: 'e:101' },
+        unknownEpisode('r:91', [rec(91)]),
+        unknownEpisode('b:8', [rec(92), rec(93)]),
+    ];
+    // 現在は話数 1。話数不明の録画は次話にならず、次の正式な話数も存在しないので none
+    assert.deepEqual(resolveNextEpisode(episodes, 11), { kind: 'none' });
+});
+test('現在の録画が話数不明グループにあれば unknown を返し、従来の判定へ委ねる', () => {
+    const episodes = [{ ...episode(2, [rec(21)]), episodeGroupKey: 'e:102' }, unknownEpisode('b:8', [rec(92), rec(93)])];
+    assert.deepEqual(resolveNextEpisode(episodes, 92), { kind: 'unknown' });
+});
+test('話数不明グループは sortEpisodeGroups で末尾に回り、確定話数の次話選択を乱さない', () => {
+    const episodes = [unknownEpisode('r:91', [rec(91)]), { ...episode(2, [rec(21)]), episodeGroupKey: 'e:102' }, { ...episode(1, [rec(11)]), episodeGroupKey: 'e:101' }];
+    assert.deepEqual(sortEpisodeGroups(episodes, 'episodeAsc').map(e => e.episodeGroupKey), ['e:101', 'e:102', 'r:91']);
+    const result = resolveNextEpisode(episodes, 11);
+    assert.equal(result.kind, 'found');
+    assert.equal(result.target.recordedId, 21);
+});

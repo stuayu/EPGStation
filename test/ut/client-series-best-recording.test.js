@@ -64,3 +64,8 @@ test('外部録画も共通選別器の品質順位で選ぶ', () => {
         reason: '異常情報なし',
     });
 });
+test('話数不明グループ (b: キー) の中のおすすめは同じ群の選別に留まり、話数を確定させない', () => {
+    // おすすめは話数グループ内の録画どうしの比較だけで決まり、number / episodeId は null のまま変わらない
+    const unknown = { episodeGroupKey: 'b:8', episodeId: null, number: null, broadcasts: [{ broadcastGroupKey: 'b:8', recordings: [rec(1), rec(2)] }] };
+    assert.deepEqual(recommendEpisodeRecording(unknown), { recordedId: 1, reason: 'ドロップログに異常なし' });
+});
