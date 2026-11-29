@@ -47,15 +47,26 @@ sidecar (`python -m epgstation_dlna_sidecar`) と EPGStation (Node) の JSON Lin
 - `startReceive.interface`: 待受に使う**私的 IPv4 アドレス** (必須。`null` と `0.0.0.0` は不可)。`port`: 0〜65535 (既定 57000、0 で OS 任せ)。`allowedSources`: 受け入れる録画機の私的アドレス (1 件以上必須)。`outputDir`: 既存の絶対ディレクトリ。`name`: 録画機の一覧に出る名前。
 - `stopReceive.receiveId` が現在の受信と一致しなければ `{stopped: false}` (何もしない)。
 
+## 互換性
+
+- `protocolVersion` は 1 のまま。今回の変更 (`moveSupport` / `transactionMoveSupport` / resource の `isMoveOnly` / `variantKind`、`isConverted` の null 保持) は**追加のみ**で、既存フィールドの削除・意味変更はしていない。
+- 旧 sidecar の応答には新フィールドが無い。TypeScript 側はこれらを optional として扱い、無いときは `unknown` とする。
+- `isConverted` は `false` への読み替えをやめ、不明なら `null` を返す (旧 sidecar は常に bool)。
+
 ## 結果の型
 
 - `DlnaDevice`: `{location, udn, friendlyName, manufacturer, modelName, modelNumber, profile: {name, unverified}}`。`profile.unverified` は実機検証が不足している機器族。
-- `DlnaObject`: フォルダは `{kind: "container", objectId, parentId, title, childCount}`、録画は `{kind: "item", objectId, referenceId, title, upnpClass, date, durationMs, writeStatus, isBroadcast, isProtected, resources, remainingCopies, isMoveSupported, isTransactionMoveSupported}`。
-- `DlnaResource`: `{index (1 始まり), url, protocolInfo, isDtcp, isOriginal (null = 不明), isConverted, qualityLabel, durationMs, resolution, videoCodec, bitrate, sizeBytes, cleartextSizeBytes}`。`url` は機器が返した値 (認証情報を含みうるためログへ出さない)。
+- `DlnaObject`: フォルダは `{kind: "container", objectId, parentId, title, childCount}`、録画は `{kind: "item", objectId, referenceId, title, upnpClass, date, durationMs, writeStatus, isBroadcast, isProtected, resources, remainingCopies, isMoveSupported, isTransactionMoveSupported, moveSupport, transactionMoveSupport, ...}` (番組情報は後述)。
+- `DlnaResource`: `{index (1 始まり), url, protocolInfo, isDtcp, isOriginal (null = 不明), isConverted (null = 不明), isMoveOnly (null = 版の情報なし), variantKind ("main" / "mobile" / null), qualityLabel, durationMs, resolution, videoCodec, bitrate, sizeBytes, cleartextSizeBytes}`。`url` は機器が返した値 (認証情報を含みうるためログへ出さない)。`isMoveOnly` は Move 専用の版 (コピーできず移動だけ可能) かどうかで、pydtcpip の `ResourceVariant.is_move_only` を写す。
 - `ProtectionValue` (残りコピー回数): `{copyCount: number | null, known: boolean, source: string}`。
   - `known: true` かつ `copyCount: 0` は「残りコピー不可 (最後の Move のみ)」。
   - `known: false` は機器が報告しなかった・非対応。`copyCount` は必ず `null`、`source` は空文字列。
   - 「不明」と「0」を取り違えない (テスト `test_dto.py` / `test_media_server.py` で確認)。
+- **Move 対応の三値** (`moveSupport` / `transactionMoveSupport`): `{status: "supported" | "unsupported" | "unknown", source: string | null}`。
+  - `supported`: 機器のコピー制御情報 (DTCP.COM_FLAGS) で対応と確認できた。`source` は取得元 (`protocol_info`)。
+  - `unsupported`: 機器が非対応と示した (フラグが 0)、または形式を解釈できなかった。
+  - `unknown`: 機器が値を省略した、または未観測。pydtcpip は「省略は非対応を意味しない」と明記しているため、**非対応とは区別する**。`source` は null。
+  - 旧フィールド `isMoveSupported` / `isTransactionMoveSupported` は `supported` のときだけ true (意味は変えていない。省略を false に読み替えない)。利用側は三値の方を使う。
 - `DlnaChapterList`: `{known: boolean, chapters: {positionMs, isEstimated}[]}`。`known: false` のとき `chapters` は空。
 - `DlnaProbeResult`: `{host, port, contentLength (null = 不明), isDtcp}`。
 - `DlnaMoveResult`: `{transferId, outputPath, bytes, sha256}`。`sha256` は保存済みファイルの 16 進 SHA-256。
@@ -71,7 +82,7 @@ sidecar (`python -m epgstation_dlna_sidecar`) と EPGStation (Node) の JSON Lin
 - `bytes`: 書き込み済みバイト数。`total`: 総量 (不明なら `null`)。
 - `finalizeSent`: FINALIZE を送信済みなら `true`。`true` になった後は取り消せない。途中で切れた場合は `resumeMove` で最終化する。
 - 完了時のみ `path` (保存先の絶対パス) を付ける。失敗時は `error: {code, message}` を付ける (`TRANSFER_FAILED` など)。
-- **追加フィールド (TypeScript の型には無い)**: 完了通知 (`COMPLETED`) は `sha256` も持つ (16 進)。TypeScript 側の型へ入れるかは要検討。
+- 完了通知 (`COMPLETED`) は `sha256` も持つ (16 進)。TypeScript 側の `DlnaTransferEvent.sha256` がこれを受ける。
 - 進捗通知は状態が変わったとき、または前回通知から 8 MiB 以上進んだときだけ出す (通知が毎パケットで出ないように間引く)。
 - `startReceive` の受信も同じ形式。`transferId` は `receiveId` と同じ値。完了時は `path` と `sha256` を付ける。
 

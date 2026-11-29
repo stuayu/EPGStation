@@ -168,6 +168,20 @@ test('事前確認は機器へ probe だけを送り、保護・最後の Move�
     assert.ok(copy.items[0].rejects.includes('COPY_NOT_ALLOWED'));
 });
 
+test('事前確認: 機器が Move 非対応と示した録画だけ拒否し、省略・旧キャッシュの録画は通す', async () => {
+    const resources = '[{"index":1,"isOriginal":true,"sizeBytes":5000}]';
+    const { model } = make({ items: {
+        'obj-unsupported': { kind: 'item', title: '非対応', metadata: '{"moveSupport":{"status":"unsupported","source":"protocol_info"}}', protection: '{"copyCount":3,"known":true,"source":"metadata"}', resources },
+        'obj-unknown': { kind: 'item', title: '省略', metadata: '{"moveSupport":{"status":"unknown","source":null}}', protection: '{"copyCount":3,"known":true,"source":"metadata"}', resources },
+        'obj-legacy': { kind: 'item', title: '旧キャッシュ', metadata: '{"isMoveSupported":false}', protection: '{"copyCount":3,"known":true,"source":"metadata"}', resources },
+    } });
+    const preview = await model.preview({ deviceId: 1, objectIds: ['obj-unsupported', 'obj-unknown', 'obj-legacy'], mode: 'move' });
+    assert.ok(preview.items[0].rejects.includes('MOVE_NOT_SUPPORTED'));
+    assert.equal(preview.items[1].rejects.includes('MOVE_NOT_SUPPORTED'), false, '未検証の機器は自動で拒否しない');
+    assert.equal(preview.items[2].rejects.includes('MOVE_NOT_SUPPORTED'), false, '旧 boolean の false を非対応と読み替えない');
+    assert.equal(preview.canCreate, false, '非対応の録画が 1 件でもあれば作成は拒否される');
+});
+
 test('事前確認は容量の推定値を probe の総量から求め、不足なら拒否する', async () => {
     const { model, sidecar } = make({ configuration: makeConfig({ recorded: [{ name: 'rec', path: TMP }], recording: { storageFallbackMarginMB: 0 } }) });
     sidecar.handlers.probe = async () => ({ probe: { host: 'h', port: 1, contentLength: 1e18, isDtcp: false } });

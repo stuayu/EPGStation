@@ -16,14 +16,20 @@ namespace TransferPolicy {
     /** 保存先ファイル名の番組名部分の最大文字数 (コードポイント) */
     export const FILE_NAME_TITLE_MAX_LENGTH = 60;
 
+    /**
+     * 機器の Move 対応の三値 (metadata.moveSupport)。
+     * unsupported だけを拒否の根拠にする。unknown (機器が広告しない・旧キャッシュ) は非対応とは限らないので拒否しない
+     */
+    export type MoveSupportStatus = 'supported' | 'unsupported' | 'unknown';
+
     /** 事前確認の入力 (1 件分) */
     export interface PreviewInput {
         mode: TransferMode;
         // ContentDirectory の item か (container は拒否)
         isItem: boolean;
         isProtected: boolean;
-        // 機器が Move を許可しているか (metadata.isMoveSupported)
-        isMoveSupported: boolean;
+        // 機器の Move 対応 (metadata.moveSupport の三値)
+        moveSupport: MoveSupportStatus;
         protection: TransferProtection | null;
         // 容量推定。不明は null
         totalBytes: number | null;
@@ -46,6 +52,20 @@ namespace TransferPolicy {
         if (value === null || value.known !== true || typeof value.copyCount !== 'number') return null;
 
         return value.copyCount;
+    };
+
+    /**
+     * 保存済みメタデータの Move 対応を読む。新キー (moveSupport) が無い旧キャッシュや形の崩れたものは unknown。
+     * 旧 boolean (isMoveSupported) からは推定しない (false を unsupported と読み替えない)
+     * @param raw: unknown metadata.moveSupport の値
+     * @return MoveSupportStatus
+     */
+    export const readMoveSupportStatus = (raw: unknown): MoveSupportStatus => {
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw) === true) return 'unknown';
+        const status = (raw as Record<string, unknown>).status;
+        if (status === 'supported' || status === 'unsupported') return status;
+
+        return 'unknown';
     };
 
     /**
@@ -74,7 +94,7 @@ namespace TransferPolicy {
             if (copyCount === 0) rejects.push('COPY_NOT_ALLOWED');
             else if (copyCount === null) warnings.push('COPY_COUNT_UNKNOWN');
         } else if (input.mode === 'move') {
-            if (input.isMoveSupported !== true) rejects.push('MOVE_NOT_SUPPORTED');
+            if (input.moveSupport === 'unsupported') rejects.push('MOVE_NOT_SUPPORTED');
             if (copyCount === null) warnings.push('COPY_COUNT_UNKNOWN');
             else if (copyCount === 0) warnings.push('LAST_MOVE');
         }
