@@ -4,7 +4,7 @@
             <v-btn size="small" variant="text" @click="$emit('expand-all')">全展開</v-btn>
             <v-btn size="small" variant="text" @click="$emit('collapse-all')">全折りたたみ</v-btn>
         </div>
-        <SeriesEpisodeGroup v-for="episode in episodes" :key="keyOf(episode)" :episode="episode" :expanded="expanded.includes(keyOf(episode))" @toggle="$emit('toggle', keyOf(episode))" @edit-comment="$emit('edit-comment', $event)"></SeriesEpisodeGroup>
+        <SeriesEpisodeGroup v-for="episode in episodes" :key="episode.episodeGroupKey" :episode="episode" :expanded="expanded.includes(keyOf(episode))" @toggle="$emit('toggle', keyOf(episode))" @edit-comment="$emit('edit-comment', $event)"></SeriesEpisodeGroup>
         <v-alert v-if="episodes.length === 0" type="info">この放送局の録画はありません</v-alert>
     </div>
 </template>
