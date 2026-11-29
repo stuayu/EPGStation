@@ -8,6 +8,7 @@ import asyncio
 import importlib.metadata
 import json
 import logging
+import re
 import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -51,6 +52,8 @@ DEFAULT_RECEIVE_PORT = 57000
 RECEIVER_STOP_TIMEOUT = 5.0
 RECEIVER_SHUTDOWN_TIMEOUT = 2.0
 ID_MAX_LENGTH = 128
+PLAYBACK_TOKEN_PATTERN = re.compile(r'[0-9a-f]{64}')
+PLAYBACK_CONNECT_TIMEOUT = 10.0
 LOCATION_MAX_LENGTH = 2048
 COUNTER_MAX = 2**53 - 1
 
@@ -140,6 +143,8 @@ class RPCServer:
         self.dlna: SafeDLNAClient | None = None
         self.session = None
         self.tasks: set[asyncio.Task] = set()
+        # DTCP-IP の再生 (復号データの中継) の実行中タスク。転送ジョブとは別管理
+        self.playbacks: dict[str, asyncio.Task] = {}
         self.handlers: dict[str, Handler] = {
             'ping': self._ping,
             'discover': self._discover,
@@ -152,6 +157,8 @@ class RPCServer:
             'cancel': self._cancel,
             'startReceive': self._start_receive,
             'stopReceive': self._stop_receive,
+            'startPlayback': self._start_playback,
+            'stopPlayback': self._stop_playback,
         }
 
     # ---- 出力 -----------------------------------------------------------
@@ -828,6 +835,132 @@ class RPCServer:
             return
         self.on_transfer_event(job, event)
 
+    async def _start_playback(self, request_id: int, params: dict[str, Any]) -> dict[str, Any]:
+        """
+        DTCP-IP の録画を復号し、Service の 127.0.0.1 の受け口へ送り始める。
+        録画は GET のストリームで読むだけで、コピー回数を消費しない (Move / FINALIZE / COMPLETE は呼ばない)。
+        受け口へ接続してトークンを送れたら応答する。以後の終了は playback 通知で知らせる。
+
+        Args:
+            request_id (int): 要求 id
+            params (dict[str, Any]): {playbackId, location, objectId, resourceIndex, feedPort, feedToken}
+
+        Returns:
+            dict[str, Any]: {playbackId}
+        """
+        playback_id = p.get_str(params, 'playbackId', max_length=ID_MAX_LENGTH)
+        location = p.get_str(params, 'location', max_length=LOCATION_MAX_LENGTH)
+        object_id = p.get_str(params, 'objectId', max_length=LOCATION_MAX_LENGTH)
+        resource_index = p.get_int(params, 'resourceIndex', minimum=1, maximum=1000)
+        feed_port = p.get_int(params, 'feedPort', minimum=1, maximum=65535)
+        feed_token = p.get_str(params, 'feedToken', max_length=64)
+        # get_int は欠落を None で返すため、必須項目は明示的に確かめる
+        if resource_index is None or feed_port is None or feed_token is None:
+            raise RPCError('INVALID_PARAMS', 'a required playback parameter is missing')
+        if PLAYBACK_TOKEN_PATTERN.fullmatch(feed_token) is None:
+            raise RPCError('INVALID_PARAMS', 'feedToken is invalid')
+        if playback_id in self.playbacks:
+            raise RPCError('DUPLICATE_TRANSFER', 'playbackId is already active')
+        credential = credentials()
+        await validate_url(location)
+        recording = await self.recording_at(location, object_id)
+        try:
+            resource = select_resource(recording, for_move=False, resource_index=resource_index)
+        except ResourceSelectionError:
+            raise RPCError('RESOURCE_UNAVAILABLE', 'The requested resource cannot be streamed') from None
+        # 受け口は loopback だけ。接続先は params の port のみで、ホストは固定する
+        try:
+            _reader, writer = await asyncio.wait_for(
+                asyncio.open_connection('127.0.0.1', feed_port), timeout=PLAYBACK_CONNECT_TIMEOUT
+            )
+        except (OSError, TimeoutError):
+            raise RPCError('IO_ERROR', 'Could not connect to the playback feed') from None
+        try:
+            writer.write(feed_token.encode('ascii'))
+            await writer.drain()
+        except OSError:
+            writer.close()
+            raise RPCError('IO_ERROR', 'Could not connect to the playback feed') from None
+        if playback_id in self.playbacks:
+            writer.close()
+            raise RPCError('DUPLICATE_TRANSFER', 'playbackId is already active')
+        task = asyncio.create_task(self._run_playback(playback_id, resource, credential, writer))
+        self.playbacks[playback_id] = task
+        # 開始直後に取り消されても後始末 (finally) が走るよう、本体の try へ入るまで一度譲る
+        await asyncio.sleep(0)
+        return {'playbackId': playback_id}
+
+    async def _run_playback(self, playback_id: str, resource: Any, credential: DeviceCredentials, writer: Any) -> None:
+        """
+        DTCP-IP の復号を受け口へ流し、終わりを playback 通知で知らせる。
+        通知とログには値 (URL・鍵・トークン) を含めない。
+
+        Args:
+            playback_id (str): 再生 ID
+            resource (Any): 選択済みの resource
+            credential (DeviceCredentials): 認証情報
+            writer (Any): 受け口への接続
+        """
+        total = 0
+        state = 'COMPLETED'
+        error: dict[str, Any] | None = None
+        session = make_session(limited=False)
+
+        async def on_data(chunk: bytes) -> None:
+            nonlocal total
+            writer.write(chunk)
+            # 受け口が読まないあいだは受信を止める (メモリに溜めない)
+            await writer.drain()
+            total += len(chunk)
+
+        try:
+            await SafeDTCPClient(credential, http_session=session).stream(resource, on_data)
+        except asyncio.CancelledError:
+            state = 'CANCELLED'
+            raise
+        except DLNAError as ex:
+            state, error = 'FAILED', {'code': 'DLNA_ERROR', 'message': 'Device request failed'}
+            LOG.warning('DTCP playback failed at the device (%s)', type(ex).__name__)
+        except PyDTCPIPError as ex:
+            state, error = 'FAILED', {'code': 'DTCP_ERROR', 'message': 'DTCP request failed'}
+            LOG.warning('DTCP playback failed (%s)', type(ex).__name__)
+        except OSError:
+            state, error = 'FAILED', {'code': 'IO_ERROR', 'message': 'File or network operation failed'}
+        except Exception as ex:
+            state, error = 'FAILED', {'code': 'INTERNAL_ERROR', 'message': 'Request failed'}
+            # 例外の文言には機器 URL が含まれうるため、型名だけを残す
+            LOG.error('DTCP playback failed unexpectedly (%s)', type(ex).__name__)
+        finally:
+            self.playbacks.pop(playback_id, None)
+            notice: dict[str, Any] = {'event': 'playback', 'playbackId': playback_id, 'state': state, 'bytes': total}
+            if error is not None:
+                notice['error'] = error
+            self.send(notice)
+            await session.close()
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
+
+    async def _stop_playback(self, request_id: int, params: dict[str, Any]) -> dict[str, Any]:
+        """
+        DTCP-IP の再生を取り消す。取消は非同期に効き、終わりは playback 通知で知らせる。
+
+        Args:
+            request_id (int): 要求 id
+            params (dict[str, Any]): {playbackId}
+
+        Returns:
+            dict[str, Any]: {stopped}
+        """
+        playback_id = p.get_str(params, 'playbackId', max_length=ID_MAX_LENGTH)
+        task = self.playbacks.get(playback_id)
+        if task is None or task.done():
+            return {'stopped': False}
+        task.cancel()
+        return {'stopped': True}
+
     # ---- 終了処理 ---------------------------------------------------------
 
     async def close(self) -> None:
@@ -840,6 +973,11 @@ class RPCServer:
         for job in list(self.jobs.values()):
             if job.task is not None and not job.finalize_sent:
                 job.task.cancel()
+        playback_tasks = list(self.playbacks.values())
+        for task in playback_tasks:
+            task.cancel()
+        if playback_tasks:
+            await asyncio.gather(*playback_tasks, return_exceptions=True)
         if self.tasks:
             await asyncio.gather(*self.tasks, return_exceptions=True)
         if self.session is not None:

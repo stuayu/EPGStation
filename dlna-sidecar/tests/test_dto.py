@@ -163,3 +163,27 @@ def test_resource_keeps_unknown_conversion_as_none_and_resource_index_one_based(
 
     recording = make_recording(resources=(make_resource(converted='0'), make_resource(converted='1')))
     assert [res['index'] for res in dto.item(recording)['resources']] == [1, 2]
+
+
+def test_resource_reports_time_seek_only_when_org_op_first_digit_is_one():
+    from pydtcpip.models import ProtocolInfo
+
+    from support import make_resource
+
+    def with_org_op(value):
+        base = make_resource()
+        parameters = {'DLNA.ORG_CI': '0'}
+        if value is not None:
+            parameters['DLNA.ORG_OP'] = value
+        info = ProtocolInfo(raw='', protocol='http-get', network='*', content_type='application/x-dtcp1',
+                            parameters=parameters, content_type_parameters={})
+        return base.model_copy(update={'protocol_info': info})
+
+    assert dto.resource(1, with_org_op('10'))['supportsTimeSeek'] is True
+    assert dto.resource(1, with_org_op('11'))['supportsTimeSeek'] is True
+    # 2 桁目 (Byte Range) だけでは時間シークとみなさない
+    assert dto.resource(1, with_org_op('01'))['supportsTimeSeek'] is False
+    assert dto.resource(1, with_org_op('00'))['supportsTimeSeek'] is False
+    # 広告が無い・空のときは対応とみなさない
+    assert dto.resource(1, with_org_op(None))['supportsTimeSeek'] is False
+    assert dto.resource(1, with_org_op(''))['supportsTimeSeek'] is False

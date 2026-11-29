@@ -3531,6 +3531,9 @@ export interface BackendInfo {
 export type DlnaStatus = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaStatus;
 export type DlnaDiscoverResult = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaDiscoverResult;
 export type DlnaSyncResult = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaSyncResult;
+export type DlnaPlaybackAvailability = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaPlaybackAvailability;
+export type DlnaPlaybackStatus = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaPlaybackStatus;
+export type DlnaPlaybackResourceInfo = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaPlaybackResourceInfo;
 export interface DlnaDevice {
     id: number; udn: string; friendlyName: string; manufacturer: string | null; modelName: string | null;
     modelNumber: string | null; firmware: string | null; location: string; profile: string;

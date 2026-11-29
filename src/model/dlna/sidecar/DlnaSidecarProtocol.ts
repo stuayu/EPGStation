@@ -25,7 +25,9 @@ export type DlnaSidecarMethod =
     | 'resumeMove'
     | 'cancel'
     | 'startReceive'
-    | 'stopReceive';
+    | 'stopReceive'
+    | 'startPlayback'
+    | 'stopPlayback';
 
 /**
  * 機能 (Move など) の対応状況の三値。
@@ -98,6 +100,11 @@ export interface DlnaResource {
     isMoveOnly?: boolean | null;
     /** 版の種別 (main / mobile)。版の情報が無いときは省略または null。旧 sidecar は省略 */
     variantKind?: string | null;
+    /**
+     * DLNA.ORG_OP の時間シーク対応 (機器が広告した場合のみ true)。旧 sidecar は省略。
+     * HTTP の Byte Range 対応とは別物
+     */
+    supportsTimeSeek?: boolean;
     qualityLabel: string | null;
     durationMs: number | null;
     resolution: string | null;
@@ -227,8 +234,23 @@ export interface DlnaTransferEvent {
     error?: DlnaTransferError | null;
 }
 
-/** sidecar からの通知 (現状は転送イベントのみ) */
+/**
+ * DTCP-IP の再生 (復号データの中継) の終了通知。startPlayback の後、ストリームが終わったときに 1 回だけ送る。
+ * 録画本体は含まない。bytes は復号して渡したバイト数。
+ */
+export interface DlnaPlaybackEvent {
+    event: 'playback';
+    playbackId: string;
+    state: 'COMPLETED' | 'FAILED' | 'CANCELLED';
+    bytes: number;
+    /** 失敗時の理由 (秘密・URL・パスを含まない) */
+    error?: DlnaTransferError | null;
+}
+
+/** sidecar からの転送通知 (従来どおり 'event' で流す) */
 export type DlnaSidecarNotification = DlnaTransferEvent;
+/** sidecar からの再生終了通知 ('playback' で流す。転送の購読者には混ぜない) */
+export type DlnaSidecarPlaybackNotification = DlnaPlaybackEvent;
 
 /** cancel の応答 (sidecar 側の判断)。reason は sidecar が返す理由 (例: FINALIZE_SENT / NOT_FOUND) */
 export interface DlnaSidecarCancelResult {
@@ -286,6 +308,20 @@ export interface DlnaSidecarParams {
         outputDir: string;
     };
     stopReceive: { receiveId: string };
+    startPlayback: {
+        /** Service が採番する再生 ID (UUID)。stopPlayback と通知の宛先に使う */
+        playbackId: string;
+        /** 機器記述 URL (Operator が DB から取り出したもの。ブラウザへ渡さない) */
+        location: string;
+        objectId: string;
+        /** 1 始まり。DTCP-IP の resource であること */
+        resourceIndex: number;
+        /** Service が 127.0.0.1 で待つ受け口のポート。sidecar はこの 1 か所へだけ接続する */
+        feedPort: number;
+        /** 受け口へ接続したときの先頭 64 文字の 16 進トークン (1 回限り) */
+        feedToken: string;
+    };
+    stopPlayback: { playbackId: string };
 }
 
 /** 各メソッドの result */
@@ -306,6 +342,9 @@ export interface DlnaSidecarResults {
     cancel: DlnaSidecarCancelResult;
     startReceive: { receiveId: string; baseUrl: string | null };
     stopReceive: { stopped: boolean };
+    /** 接続して復号を始めたら返す。以後の終了は playback 通知で知らせる */
+    startPlayback: { playbackId: string };
+    stopPlayback: { stopped: boolean };
 }
 
 /** エラー応答の data (値は文字列・数値・真偽・null のみ) */
@@ -413,6 +452,7 @@ export type DlnaSidecarInboundMessage =
     | { kind: 'error'; id: number; error: DlnaSidecarErrorBody }
     | { kind: 'malformed'; id: number }
     | { kind: 'notification'; notification: DlnaSidecarNotification }
+    | { kind: 'playback'; notification: DlnaSidecarPlaybackNotification }
     | { kind: 'ignored' };
 
 const TRANSFER_STATES: readonly string[] = [
@@ -439,6 +479,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * @param value: Record<string, unknown>
  * @return boolean
  */
+function isPlaybackEvent(value: Record<string, unknown>): boolean {
+    return (
+        typeof value.playbackId === 'string' &&
+        (value.state === 'COMPLETED' || value.state === 'FAILED' || value.state === 'CANCELLED') &&
+        typeof value.bytes === 'number'
+    );
+}
+
 function isTransferEvent(value: Record<string, unknown>): boolean {
     return (
         typeof value.transferId === 'string' &&
@@ -491,6 +539,9 @@ export function parseDlnaSidecarLine(text: string): DlnaSidecarInboundMessage | 
     if (typeof value.event === 'string') {
         if (value.event === 'transfer' && isTransferEvent(value) === true) {
             return { kind: 'notification', notification: value as unknown as DlnaTransferEvent };
+        }
+        if (value.event === 'playback' && isPlaybackEvent(value) === true) {
+            return { kind: 'playback', notification: value as unknown as DlnaPlaybackEvent };
         }
 
         return { kind: 'ignored' };

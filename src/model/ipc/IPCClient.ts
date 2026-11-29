@@ -105,6 +105,12 @@ export default class IPCClient implements IIPCClient {
                     func: 'getPlaybackResource',
                     args: { deviceId, itemId, resourceIndex },
                 }),
+            getPlaybackAvailability: (deviceId, itemId) =>
+                this.send({ model: ModelName.dlna, func: 'getPlaybackAvailability', args: { deviceId, itemId } }),
+            startDtcpPlayback: option =>
+                this.send({ model: ModelName.dlna, func: 'startDtcpPlayback', args: { option } }, 30000),
+            stopDtcpPlayback: playbackId =>
+                this.send({ model: ModelName.dlna, func: 'stopDtcpPlayback', args: { playbackId } }),
             getStatus: () => this.send({ model: ModelName.dlna, func: 'getStatus' }),
             discoverNow: () => this.send({ model: ModelName.dlna, func: 'discoverNow' }, 0),
             syncDevice: deviceId => this.send({ model: ModelName.dlna, func: 'syncDevice', args: { deviceId } }, 0),

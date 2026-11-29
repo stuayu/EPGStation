@@ -1,5 +1,6 @@
 import { Operation } from 'express-openapi';
 import IDlnaApiModel from '../../../../../../../api/dlna/IDlnaApiModel';
+import IDlnaDtcpFeed from '../../../../../../../dlna/playback/IDlnaDtcpFeed';
 import IDlnaPlaybackProxy from '../../../../../../../dlna/playback/IDlnaPlaybackProxy';
 import container from '../../../../../../../ModelContainer';
 import * as api from '../../../../../../api';
@@ -24,19 +25,22 @@ export const get: Operation = async (req, res) => {
         const result = await container
             .get<IDlnaApiModel>('IDlnaApiModel')
             .getPlaybackResource(deviceId, itemId, resourceIndex);
-        if (result.status === 'protected') {
-            res.status(403).json({ code: 'PROTECTED' });
-        } else if (result.status === 'notFound') {
+        if (result.status === 'notFound') {
             api.responseError(res, { code: 404, message: 'Not Found' });
         } else if (result.status === 'conflict') {
             api.responseError(res, { code: 409, message: 'Unavailable' });
         } else if (result.status === 'unavailable') {
             api.responseError(res, { code: 502, message: 'Bad Gateway' });
-        } else {
-            if (result.status === 'ok')
-                await container
-                    .get<IDlnaPlaybackProxy>('IDlnaPlaybackProxy')
-                    .stream(req, res, result.url, result.location);
+        } else if (result.status === 'dtcp') {
+            // DTCP-IP の録画は sidecar で復号したデータを受け口経由で中継する (機器 URL は Service に渡らない)
+            await container.get<IDlnaDtcpFeed>('IDlnaDtcpFeed').serve(req, res, {
+                deviceId,
+                itemId,
+                resourceIndex: result.resourceIndex,
+                mimeType: result.mimeType,
+            });
+        } else if (result.status === 'ok') {
+            await container.get<IDlnaPlaybackProxy>('IDlnaPlaybackProxy').stream(req, res, result.url, result.location);
         }
     } catch (e) {
         const message = api.getErrorMessage(e);
@@ -59,7 +63,6 @@ get.apiDoc = {
     responses: {
         200: { description: '録画データ' },
         206: { description: '範囲指定の録画データ' },
-        403: { description: '保護された録画' },
         404: { description: '録画が存在しない' },
         409: { description: '機器または録画が利用できない' },
         416: { description: '範囲指定が不正' },

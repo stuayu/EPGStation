@@ -9,16 +9,24 @@ import IDtcpCredentialProvider from '../credentials/IDtcpCredentialProvider';
 import IExternalSeriesLinkModel from '../series/IExternalSeriesLinkModel';
 import { DlnaConfig, resolveDlnaConfig } from '../DlnaConfig';
 import IDlnaSidecarClient from '../sidecar/IDlnaSidecarClient';
-import { DLNA_SIDECAR_PROTOCOL_VERSION, DlnaSidecarError } from '../sidecar/DlnaSidecarProtocol';
+import { DLNA_SIDECAR_PROTOCOL_VERSION, DlnaResource, DlnaSidecarError } from '../sidecar/DlnaSidecarProtocol';
 import { resolveDlnaCapability } from '../capability/DlnaCapability';
 import { DlnaCacheMapper, toDeviceFields, toItemRow } from './DlnaCacheMapper';
+import {
+    DlnaResourceRoute,
+    isPlaybackExcluded,
+    resolvePlaybackAvailability,
+    resolveResourceRoute,
+} from '../playback/DlnaPlaybackAvailability';
 import { planDlnaItemUpserts } from './DlnaItemSyncPlanner';
 import IDlnaSyncModel, {
     DlnaDiscoverResult,
     DlnaLastError,
     DlnaStatus,
     DlnaSyncResult,
+    DlnaPlaybackAvailability,
     DlnaPlaybackResource,
+    DlnaPlaybackTarget,
 } from './IDlnaSyncModel';
 
 /** Operator が所有する DLNA sidecar とキャッシュの同期。 */
@@ -208,36 +216,34 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
         }
     }
 
+    /**
+     * 録画の再生経路を決める。保護の有無では拒否しない (非保護は HTTP 中継、DTCP-IP は sidecar 経由の復号)。
+     * move-only の版と存在しない版は notFound、機器・項目の状態は conflict、sidecar の失敗は unavailable。
+     * @param deviceId: number
+     * @param itemId: number
+     * @param resourceIndex: number 1 始まり
+     * @return Promise<DlnaPlaybackResource>
+     */
     public async getPlaybackResource(
         deviceId: number,
         itemId: number,
         resourceIndex: number,
     ): Promise<DlnaPlaybackResource> {
         try {
-            const [device, item] = await Promise.all([this.db.findDeviceById(deviceId), this.db.findItemById(itemId)]);
-            if (!device || !item || item.deviceId !== deviceId || item.kind !== 'item') return { status: 'notFound' };
-            if (!device.online || item.stale) return { status: 'conflict' };
-            // DLNA 無効・sidecar 停止は「機器・録画が利用できない」(409)。sidecar の呼び出し失敗だけ 502 にする
-            if (!this.config.enabled || !this.sidecar.isRunning()) return { status: 'conflict' };
-            const result = await this.sidecar.call('getMetadata', {
-                location: device.location,
-                objectId: item.objectId,
-                withChapters: false,
-            });
-            const object = result?.object;
-            if (!object || object.kind !== 'item' || !Array.isArray(object.resources)) return { status: 'notFound' };
-            const resource = object.resources.find(value => value.index === resourceIndex);
-            if (!resource) return { status: 'notFound' };
-            if (
-                object.isProtected !== false ||
-                resource.isDtcp !== false ||
-                typeof resource.protocolInfo !== 'string' ||
-                /dtcp|application\/x-dtcp1/i.test(resource.protocolInfo)
-            ) {
-                return { status: 'protected' };
+            const lookup = await this.lookupPlayback(deviceId, itemId, resourceIndex);
+            if (lookup.status !== 'found') return { status: lookup.status };
+            const { device, resource, route } = lookup;
+            const mimeType = resource.protocolInfo.split(':')[2] || null;
+            if (route === 'dtcp') {
+                return {
+                    status: 'dtcp',
+                    isDtcp: true,
+                    resourceIndex: resource.index,
+                    mimeType,
+                    sizeBytes: resource.sizeBytes ?? null,
+                };
             }
             if (typeof resource.url !== 'string' || resource.url.length === 0) return { status: 'unavailable' };
-            const mimeType = resource.protocolInfo.split(':')[2] || null;
             return {
                 status: 'ok',
                 url: resource.url,
@@ -249,6 +255,143 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
         } catch {
             // sidecar の例外には URL が含まれうるため、文言を外部へ渡さない。
             return { status: 'unavailable' };
+        }
+    }
+
+    /**
+     * DTCP-IP の録画を sidecar で復号するための接続情報を返す (Operator 内部用。Service へは返さない)。
+     * @param deviceId: number
+     * @param itemId: number
+     * @param resourceIndex: number 1 始まり
+     * @return Promise<DlnaPlaybackTarget>
+     */
+    public async getPlaybackTarget(
+        deviceId: number,
+        itemId: number,
+        resourceIndex: number,
+    ): Promise<DlnaPlaybackTarget> {
+        try {
+            const lookup = await this.lookupPlayback(deviceId, itemId, resourceIndex);
+            if (lookup.status !== 'found') return { status: lookup.status };
+            if (lookup.route !== 'dtcp') return { status: 'notDtcp' };
+            return {
+                status: 'dtcp',
+                location: lookup.device.location,
+                objectId: lookup.item.objectId,
+                resourceIndex: lookup.resource.index,
+            };
+        } catch {
+            return { status: 'unavailable' };
+        }
+    }
+
+    /**
+     * 再生に使う版を機器・項目の状態と併せて解決する。sidecar への問い合わせは 1 回。
+     * @param deviceId: number
+     * @param itemId: number
+     * @param resourceIndex: number
+     * @return 見つかった版と経路、または応答の状態
+     */
+    private async lookupPlayback(
+        deviceId: number,
+        itemId: number,
+        resourceIndex: number,
+    ): Promise<
+        | {
+              status: 'found';
+              device: ExternalDevice;
+              item: ExternalItem;
+              resource: DlnaResource;
+              route: DlnaResourceRoute;
+          }
+        | { status: 'notFound' | 'conflict' | 'unavailable' }
+    > {
+        const rows = await this.findPlaybackRows(deviceId, itemId);
+        if (rows === null) return { status: 'notFound' };
+        if (!rows.device.online || rows.item.stale) return { status: 'conflict' };
+        // DLNA 無効・sidecar 停止は「機器・録画が利用できない」(409)。sidecar の呼び出し失敗だけ 502 にする
+        if (!this.isSidecarAvailable()) return { status: 'conflict' };
+        const fetched = await this.fetchPlaybackMetadata(rows.device, rows.item);
+        if (fetched.resources === null) return { status: 'unavailable' };
+        if (!fetched.isItem) return { status: 'notFound' };
+        const resource = fetched.resources.find(value => value.index === resourceIndex);
+        if (!resource || isPlaybackExcluded(resource)) return { status: 'notFound' };
+        const route = resolveResourceRoute(resource, this.credentialsConfigured);
+        if (route === 'unsupported' || route === 'dtcp-no-credentials') return { status: 'conflict' };
+        return { status: 'found', device: rows.device, item: rows.item, resource, route };
+    }
+
+    /**
+     * 録画の再生可否と候補の版を返す。sidecar の応答が無いときは sidecar-unavailable になる。
+     * @param deviceId: number
+     * @param itemId: number
+     * @return Promise<DlnaPlaybackAvailability | null> 機器・項目が無ければ null
+     */
+    public async getPlaybackAvailability(deviceId: number, itemId: number): Promise<DlnaPlaybackAvailability | null> {
+        const rows = await this.findPlaybackRows(deviceId, itemId);
+        if (rows === null) return null;
+        const offline = !rows.device.online || rows.item.stale;
+        // オフラインや停止中は sidecar に問い合わせず、その理由を返す
+        const fetched =
+            offline || !this.isSidecarAvailable()
+                ? { isItem: true, resources: null }
+                : await this.fetchPlaybackMetadata(rows.device, rows.item);
+        return resolvePlaybackAvailability({
+            deviceOnline: rows.device.online,
+            itemStale: rows.item.stale,
+            sidecarAvailable: this.isSidecarAvailable(),
+            credentialsConfigured: this.credentialsConfigured,
+            // API は管理者限定 (AuthGuard)。権限が無い場合は呼び出し前に 403 になるため、ここでは許可として渡す
+            accessAllowed: true,
+            metadata: fetched.resources === null ? null : { isItem: fetched.isItem, resources: fetched.resources },
+        });
+    }
+
+    /** DLNA が有効で sidecar が動いているか */
+    private isSidecarAvailable(): boolean {
+        return this.config.enabled && this.sidecar.isRunning();
+    }
+
+    /**
+     * 機器と項目の行を読む。組み合わせが合わない・フォルダの項目は null (notFound 扱い)。
+     * @param deviceId: number
+     * @param itemId: number
+     * @return 機器と項目。該当しなければ null
+     */
+    private async findPlaybackRows(
+        deviceId: number,
+        itemId: number,
+    ): Promise<{ device: ExternalDevice; item: ExternalItem } | null> {
+        const [device, item] = await Promise.all([this.db.findDeviceById(deviceId), this.db.findItemById(itemId)]);
+        if (!device || !item || item.deviceId !== deviceId || item.kind !== 'item') return null;
+        return { device, item };
+    }
+
+    /**
+     * sidecar へ録画の詳細を 1 回問い合わせる。sidecar が使えないか失敗したときは resources: null。
+     * @param device: ExternalDevice
+     * @param item: ExternalItem
+     * @return 録画か否かと版の一覧
+     */
+    private async fetchPlaybackMetadata(
+        device: ExternalDevice,
+        item: ExternalItem,
+    ): Promise<{ isItem: boolean; resources: DlnaResource[] | null }> {
+        if (!this.isSidecarAvailable()) return { isItem: true, resources: null };
+        try {
+            const result = await this.sidecar.call('getMetadata', {
+                location: device.location,
+                objectId: item.objectId,
+                withChapters: false,
+            });
+            const object = result?.object;
+            if (!object || object.kind !== 'item' || !Array.isArray(object.resources)) {
+                return { isItem: false, resources: null };
+            }
+            return { isItem: true, resources: object.resources };
+        } catch {
+            // sidecar の例外には URL が含まれうるため、文言は残さない
+            return { isItem: true, resources: null };
         }
     }
 

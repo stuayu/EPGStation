@@ -1,4 +1,5 @@
 import IDlnaSyncModel from '../dlna/sync/IDlnaSyncModel';
+import IDlnaDtcpPlaybackModel, { DlnaDtcpPlaybackStartOption } from '../dlna/playback/IDlnaDtcpPlaybackModel';
 import ITransferJobManageModel from '../transfer/ITransferJobManageModel';
 import { TransferProgressEvent } from '../transfer/TransferTypes';
 import { ChildProcess } from 'child_process';
@@ -315,6 +316,21 @@ export default class IPCServer implements IIPCServer {
                         this.getArgsValue<number>(msg, 'itemId'),
                         this.getArgsValue<number>(msg, 'resourceIndex'),
                     ),
+            getPlaybackAvailability: async msg =>
+                container
+                    .get<IDlnaSyncModel>('IDlnaSyncModel')
+                    .getPlaybackAvailability(
+                        this.getArgsValue<number>(msg, 'deviceId'),
+                        this.getArgsValue<number>(msg, 'itemId'),
+                    ),
+            startDtcpPlayback: async msg =>
+                container
+                    .get<IDlnaDtcpPlaybackModel>('IDlnaDtcpPlaybackModel')
+                    .start(this.getArgsValue<DlnaDtcpPlaybackStartOption>(msg, 'option')),
+            stopDtcpPlayback: async msg =>
+                container
+                    .get<IDlnaDtcpPlaybackModel>('IDlnaDtcpPlaybackModel')
+                    .stop(this.getArgsValue<string>(msg, 'playbackId')),
             getStatus: async () => container.get<IDlnaSyncModel>('IDlnaSyncModel').getStatus(),
             discoverNow: async () => container.get<IDlnaSyncModel>('IDlnaSyncModel').discoverNow(),
             syncDevice: async msg =>

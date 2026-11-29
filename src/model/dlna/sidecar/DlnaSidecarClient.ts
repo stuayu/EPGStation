@@ -14,6 +14,7 @@ import {
     DlnaSidecarErrorData,
     DlnaSidecarMethod,
     DlnaSidecarNotification,
+    DlnaSidecarPlaybackNotification,
     DlnaSidecarParams,
     DlnaSidecarResults,
     isDlnaSidecarRemoteErrorCode,
@@ -235,8 +236,10 @@ export default class DlnaSidecarClient extends EventEmitter implements IDlnaSide
      * @param listener: 転送イベントを受け取る関数
      * @return this
      */
-    public override on(event: 'event', listener: (notification: DlnaSidecarNotification) => void): this {
-        return super.on(event, listener);
+    public override on(event: 'event', listener: (notification: DlnaSidecarNotification) => void): this;
+    public override on(event: 'playback', listener: (notification: DlnaSidecarPlaybackNotification) => void): this;
+    public override on(event: string, listener: (...args: never[]) => void): this {
+        return super.on(event, listener as (...args: unknown[]) => void);
     }
 
     /**
@@ -245,8 +248,10 @@ export default class DlnaSidecarClient extends EventEmitter implements IDlnaSide
      * @param listener: on で渡した関数
      * @return this
      */
-    public override off(event: 'event', listener: (notification: DlnaSidecarNotification) => void): this {
-        return super.off(event, listener);
+    public override off(event: 'event', listener: (notification: DlnaSidecarNotification) => void): this;
+    public override off(event: 'playback', listener: (notification: DlnaSidecarPlaybackNotification) => void): this;
+    public override off(event: string, listener: (...args: never[]) => void): this {
+        return super.off(event, listener as (...args: unknown[]) => void);
     }
 
     /**
@@ -466,6 +471,9 @@ export default class DlnaSidecarClient extends EventEmitter implements IDlnaSide
             case 'notification':
                 this.emitNotification(message.notification);
                 return;
+            case 'playback':
+                this.emitPlayback(message.notification);
+                return;
             case 'ignored':
                 this.log.system.debug('DLNA sidecar の未対応の行を無視した');
                 return;
@@ -528,6 +536,18 @@ export default class DlnaSidecarClient extends EventEmitter implements IDlnaSide
             this.emit('event', notification);
         } catch (error) {
             this.log.system.error(`DLNA sidecar の通知処理で例外が発生した: ${this.maskText(errorMessage(error))}`);
+        }
+    }
+
+    /**
+     * 再生の終了通知を購読者へ渡す。購読者の例外で読み取りを止めない。
+     * @param notification: DlnaSidecarPlaybackNotification
+     */
+    private emitPlayback(notification: DlnaSidecarPlaybackNotification): void {
+        try {
+            this.emit('playback', notification);
+        } catch (error) {
+            this.log.system.error(`DLNA sidecar の再生通知処理で例外が発生した: ${this.maskText(errorMessage(error))}`);
         }
     }
 

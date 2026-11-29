@@ -438,6 +438,10 @@ import TransferApiModel from './api/transfer/TransferApiModel';
 import DlnaApiModel from './api/dlna/DlnaApiModel';
 import IDlnaPlaybackProxy from './dlna/playback/IDlnaPlaybackProxy';
 import DlnaPlaybackProxy from './dlna/playback/DlnaPlaybackProxy';
+import IDlnaDtcpPlaybackModel from './dlna/playback/IDlnaDtcpPlaybackModel';
+import DlnaDtcpPlaybackModel from './dlna/playback/DlnaDtcpPlaybackModel';
+import IDlnaDtcpFeed from './dlna/playback/IDlnaDtcpFeed';
+import DlnaDtcpFeed from './dlna/playback/DlnaDtcpFeed';
 
 /**
  * container に 各 Model を登録する
@@ -452,6 +456,8 @@ export const set = (container: Container): void => {
     container.bind<IExternalSeriesLinkDB>('IExternalSeriesLinkDB').to(ExternalSeriesLinkDB).inSingletonScope();
     container.bind<IDlnaApiModel>('IDlnaApiModel').to(DlnaApiModel).inSingletonScope();
     container.bind<IDlnaPlaybackProxy>('IDlnaPlaybackProxy').to(DlnaPlaybackProxy).inSingletonScope();
+    container.bind<IDlnaDtcpPlaybackModel>('IDlnaDtcpPlaybackModel').to(DlnaDtcpPlaybackModel).inSingletonScope();
+    container.bind<IDlnaDtcpFeed>('IDlnaDtcpFeed').to(DlnaDtcpFeed).inSingletonScope();
     // 転送ジョブ (Move / ダビング受信)。管理・登録は Operator、API の読み取りは Service が DB から行う
     container.bind<ITransferJobDB>('ITransferJobDB').to(TransferJobDB).inSingletonScope();
     container.bind<ITransferRegistrar>('ITransferRegistrar').to(TransferRegistrar).inSingletonScope();
