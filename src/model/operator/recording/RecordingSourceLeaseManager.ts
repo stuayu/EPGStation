@@ -45,13 +45,14 @@ export default class RecordingSourceLeaseManager {
         compatibilityKey: string = '',
         details: { reserveId: number; priority: number } = { reserveId: -1, priority: 0 },
         firstDataTimeoutMs: number | null = null,
+        retainSource?: (stream: internal.Readable) => void,
     ): Promise<RecordingSourceLease> {
         const sourceKey = `${channelId}:${compatibilityKey}`;
         let source = this.sources.get(sourceKey);
         if (source === undefined || source.closed === true) {
             let opening = this.openings.get(sourceKey);
             if (opening === undefined) {
-                opening = this.open(sourceKey, openSource, firstDataTimeoutMs);
+                opening = this.open(sourceKey, openSource, firstDataTimeoutMs, retainSource);
                 this.openings.set(sourceKey, opening);
             }
             try {
@@ -62,7 +63,7 @@ export default class RecordingSourceLeaseManager {
         }
 
         if (source.closed === true || this.sources.get(sourceKey) !== source) {
-            return this.acquire(channelId, openSource, compatibilityKey, details, firstDataTimeoutMs);
+            return this.acquire(channelId, openSource, compatibilityKey, details, firstDataTimeoutMs, retainSource);
         }
 
         const branch = new internal.PassThrough();
@@ -96,6 +97,7 @@ export default class RecordingSourceLeaseManager {
         sourceKey: string,
         openSource: () => Promise<internal.Readable>,
         firstDataTimeoutMs: number | null,
+        retainSource?: (stream: internal.Readable) => void,
     ): Promise<SharedSource> {
         const startedAt = Date.now();
         const stream =
@@ -165,6 +167,7 @@ export default class RecordingSourceLeaseManager {
                 throw err;
             }
         }
+        if (source.closed === false) retainSource?.(stream);
         this.sources.set(sourceKey, source);
         return source;
     }

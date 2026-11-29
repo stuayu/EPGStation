@@ -391,13 +391,18 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
             if (config.recording?.programStreamMode === 'program') {
                 // 番組単位の取得は既定の Mirakurun だけで行う (追加バックエンドは番組取得を持たない前提)
                 const provider = this.backendRouter.selectPrimaryForStream(reserve.channelId, 'record');
-                return provider.getProgramStream({
+                const stream = provider.getProgramStream({
                     programId: reserve.programId,
                     decode: true,
                     priority: priority,
                     signal: abortSignal,
                     purpose: 'record',
                 }) as Promise<http.IncomingMessage>;
+                if (this.backendRouter.hasAdditionalBackends?.() !== true) return stream;
+                return stream.then(result => {
+                    this.retainUpstream(result, provider.id, abortSignal);
+                    return result;
+                });
             }
             if (config.recording?.shareUpstreamStream !== false) {
                 return this.getSharedServiceStream(reserve, priority, abortSignal);
@@ -463,6 +468,9 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
             const timeoutMs = failover === true && isLast === false ? firstDataTimeoutMs : null;
             try {
                 const stream = await open(provider, timeoutMs);
+                if (failover === true && this.streamLeaseReleases.has(stream) === false) {
+                    this.retainUpstream(stream, provider.id, abortSignal);
+                }
                 // 試行権 (半開きの試験) を必ず結果で閉じる。最後の候補は初回データを確かめないため接続の成立を成功とみなす
                 if (failover === true) this.backendRouter.reportStreamSuccess(provider.id);
                 this.streamBackends.set(stream, {
@@ -658,11 +666,34 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
             `priority:${priority}:decode:true:backend:${provider.id}`,
             { reserveId: reserve.id, priority },
             firstDataTimeoutMs,
+            this.backendRouter.hasAdditionalBackends?.() === true
+                ? stream => this.retainUpstream(stream, provider.id)
+                : undefined,
         );
         const branch = lease.stream as unknown as http.IncomingMessage;
         this.streamLeaseReleases.set(branch, () => lease.release());
         this.streamBackends.set(branch, { backendId: provider.id, failoverReason: null });
         return branch;
+    }
+
+    /** 実上流の寿命を 1 本単位で追跡する。 */
+    private retainUpstream(stream: Readable, backendId: string, abortSignal?: AbortSignal): void {
+        if (stream.destroyed === true || stream.readableEnded === true || abortSignal?.aborted === true) return;
+        this.backendRouter.retainUpstream(backendId);
+        let released = false;
+        const release = (): void => {
+            if (released === true) return;
+            released = true;
+            abortSignal?.removeEventListener('abort', release);
+            stream.removeListener('end', release);
+            stream.removeListener('close', release);
+            stream.removeListener('error', release);
+            this.backendRouter.releaseUpstream(backendId);
+        };
+        stream.once('end', release);
+        stream.once('close', release);
+        stream.once('error', release);
+        abortSignal?.addEventListener('abort', release, { once: true });
     }
 
     /**

@@ -16,6 +16,7 @@ import IProgramDB from '../db/IProgramDB';
 import IHardwareEncoderDetector from '../encoder/IHardwareEncoderDetector';
 import IStreamManageModel from './stream/manager/IStreamManageModel';
 import telemetry from '../observability/Telemetry';
+import IBackendHealthMonitor from '../backend/IBackendHealthMonitor';
 install();
 
 containerSetter.set(container);
@@ -61,6 +62,16 @@ process.on('SIGINT', () => void shutdownTelemetry());
         .get<ILogLevelApplier>('ILogLevelApplier')
         .apply()
         .catch(err => log.system.error(err));
+
+    const healthMonitor = container.get<IBackendHealthMonitor>('IBackendHealthMonitor');
+    process.on('message', (message: { type?: string; value?: unknown }) => {
+        if (message?.type === 'notifyBackendHealth') healthMonitor.receiveSharedHealth(message.value);
+    });
+    healthMonitor.configureSharing('service', value => {
+        if (typeof process.send !== 'undefined' && process.connected === true) {
+            process.send({ type: 'notifyBackendHealth', value }, () => {});
+        }
+    });
 
     const encodeFinishModel = container.get<IEncodeFinishModel>('IEncodeFinishModel');
     encodeFinishModel.set();

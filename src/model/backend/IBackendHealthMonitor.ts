@@ -1,5 +1,18 @@
 import { BackendBreakerState } from './BackendCircuitBreaker';
 
+export interface BackendHealthMessage {
+    origin: 'operator' | 'service';
+    instanceId: string;
+    backendId: string;
+    breakerState: BackendBreakerState;
+    openedAt: number | null;
+    streamFailedAt: number | null;
+    streamSucceededAt: number | null;
+    activeUpstreams: number;
+    sequence: number;
+    at: number;
+}
+
 /** バックエンドの健全性。HTTP の状態取得とストリーム取得の結果を組み合わせて決める */
 export type BackendHealth = 'healthy' | 'degraded' | 'down';
 
@@ -27,6 +40,12 @@ export interface BackendRuntimeSnapshot {
  * 監視は Service プロセスのライブ用だけで動かし、チューナーを占有する処理はしない。
  */
 export default interface IBackendHealthMonitor {
+    configureSharing(origin: 'operator' | 'service', send: (message: BackendHealthMessage) => void): void;
+    receiveSharedHealth(message: unknown): void;
+    clearRemoteHealth(): void;
+    canAttemptLocally(backendId: string): boolean;
+    isRemoteOpen(backendId: string): boolean;
+
     /**
      * 定期監視を開始する (既に開始済みなら何もしない)。タイマーは unref する
      */

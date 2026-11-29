@@ -127,6 +127,8 @@ export default class IPCClient implements IIPCClient {
             this.listener.emit('ipcDisconnect');
         });
         process.on('message', async (msg: ReplayMessage | ParentMessage) => {
+            // 健全性通知は ServiceExecutor が処理する。応答 ID を含んでも IPC 応答にしない。
+            if ((<ParentMessage>msg).type === 'notifyBackendHealth') return;
             if (typeof (<ReplayMessage>msg).id !== 'undefined') {
                 // 送信したメッセージの応答
                 this.listener.emit((<ReplayMessage>msg).id.toString(10), msg);
