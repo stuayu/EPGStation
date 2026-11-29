@@ -3,6 +3,7 @@
         <div class="recording-row__details">
             <v-chip v-if="current" size="x-small" color="primary" label class="mr-1">再生中</v-chip>
             <v-chip v-else-if="next" size="x-small" variant="outlined" label class="mr-1">次</v-chip>
+            <v-chip v-if="recommendationReason !== null" size="x-small" color="primary" label class="mr-1">おすすめ · {{ recommendationReason }}</v-chip>
             <router-link :to="`/recorded/detail/${recording.recordedId}`">録画 #{{ recording.recordedId }}</router-link>
             <span class="text-caption text-medium-emphasis ml-2">{{ fileSummary }}</span>
             <span class="text-caption text-medium-emphasis ml-2">{{ qualityLabel }}</span>
@@ -23,6 +24,7 @@ class SeriesEpisodeRecording extends Vue {
     @Prop({ default: false }) readonly emitPlay!: boolean;
     @Prop({ default: false }) readonly current!: boolean;
     @Prop({ default: false }) readonly next!: boolean;
+    @Prop({ default: null }) readonly recommendationReason!: string | null;
 
     get fileSummary(): string {
         return this.recording.videoFiles.map(file => file.name || (file.type === 'ts' ? 'TS' : 'エンコード')).join(' / ');
