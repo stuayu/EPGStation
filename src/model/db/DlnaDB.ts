@@ -13,6 +13,11 @@ export default class DlnaDB implements IDlnaDB {
 
     constructor(@inject('IDBOperator') private readonly op: IDBOperator) {}
 
+    public async findItemById(id: number): Promise<ExternalItem | null> {
+        const c = await this.op.getConnection();
+        return await c.getRepository(ExternalItem).findOne({ where: { id } });
+    }
+
     public async findDeviceById(id: number): Promise<ExternalDevice | null> {
         const c = await this.op.getConnection();
 

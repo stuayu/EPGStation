@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- DLNA 外部録画 (非保護) の直接再生 API → 2026-11-29
 - 録画 TS のキーフレーム索引の部品 → 2026-11-29
 - DLNA 外部録画のシリーズ紐付け → 2026-11-29
 - Operator と Service のバックエンド健全性共有 → 2026-11-29
@@ -139,6 +140,10 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
 ## 2026-11-29
+
+### DLNA 外部録画 (非保護) の直接再生 API
+
+`GET / HEAD /api/dlna/devices/{deviceId}/items/{itemId}/stream?resource=N` を追加 (管理者限定、media token 不可)。Operator が sidecar の getMetadata で配信 URL を解決し、Service は検査済み IP へ固定して中継する (全アドレス検査・再解決なし・リダイレクト非追従・http のみ・機器 location と同一 IP)。保護または不明は 403。無データ 30 秒で切るが、**視聴側の一時停止 (res が drain 待ち) は無データと数えない** — 区別しないと 30 秒の一時停止で再生が切れる (実測で再現)。DTCP 復号・remux・UI は未実装、実機器は未検証。
 
 ### 録画 TS のキーフレーム索引の部品
 

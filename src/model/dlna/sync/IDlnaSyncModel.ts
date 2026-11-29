@@ -1,5 +1,10 @@
 import type { DlnaCapability } from '../capability/DlnaCapability';
 
+/** Service 内部だけで使用し、URL を利用者へ返さない。 */
+export type DlnaPlaybackResource =
+    | { status: 'ok'; url: string; isDtcp: false; mimeType: string | null; sizeBytes: number | null; location: string }
+    | { status: 'notFound' | 'conflict' | 'protected' | 'unavailable' };
+
 /** sidecar の状態 (API・画面の表示に使う) */
 export type DlnaSidecarState = 'disabled' | 'stopped' | 'starting' | 'running' | 'error';
 
@@ -69,6 +74,8 @@ export interface DlnaSyncResult {
  * 機器・コンテンツの行は DlnaDB で保存し、Service は DB を読むだけにする。
  */
 export default interface IDlnaSyncModel {
+    /** 外部録画の指定リソースを sidecar に照会する。 */
+    getPlaybackResource(deviceId: number, itemId: number, resourceIndex: number): Promise<DlnaPlaybackResource>;
     /**
      * dlna.enabled が true のときだけ sidecar を起動し、定期探索を始める。無効なら何もしない。
      * @return Promise<void>

@@ -33,7 +33,8 @@ main の初回 CI (run 46230407769) は **Docker publish だけ失敗**、ほか
 | P2-06 | Codex Luna medium | 不採用 (実測で UI 停止が減らない) |
 | P3-01 | Codex Luna medium | 差し戻し 1 回目 (ホーム全体の表示が次話の解決待ちになる、重複、配置) |
 | P3-06 / P3-08 | Codex Terra low | 統合済み |
-| P0-04 段階 1 | Codex Terra medium | 実装中 |
+| P0-04 段階 1 (サーバ) | Codex Terra → Haiku medium → 指示役 | 統合済み (一時停止で切れる不具合を指示役が修正)。実機器は未検証。Codex のレビュー待ち |
+| P0-04 段階 2 (DTCP) | - | 待ち (段階 1 のレビュー後) |
 | P0-05 | - | 待ち (放送中 item と channelId の対応契約、実機器) |
 | P0-07 / P0-08 | - | 待ち (P0-06 後に直列。P0-08 は「1 予約 1 videoFile」前提を崩すため設計が先) |
 | P0-09 | - | 除外 (channel 表へ入るのは既定 Mirakurun の getServices だけ。追加バックエンドの局は取り込まれず重複の発生源が無い) |
@@ -74,3 +75,4 @@ main の初回 CI (run 46230407769) は **Docker publish だけ失敗**、ほか
 - `src/model/api/series/SeriesMaintenanceApiModel.ts.orig` が git に入っている (不要ファイル。v2 では消していない)
 - **P2-06 の実測** (headless Chrome、1920x1080 JPEG 783KB、10 枚、各 6 回の中央値、他の作業で負荷あり): 等速は変更前から longtask 0 ms。CPU 1/6・並列 10 で longtask 102 → 116 ms、最大停止 114.5 → 124 ms。出力は 1 byte も変わらない。JPEG 圧縮は toBlob で元から別スレッドのため効かない
 - PR #45 は利用者がマージ済み。v2 へ取り込んだ
+- CI: v2 `f52ef358` と main `5d0b70bb` は完走し成功 (2026-11-29)

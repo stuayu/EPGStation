@@ -307,6 +307,14 @@ export default class IPCServer implements IIPCServer {
         this.functions[ModelName.update] = this.getUpdateFunctions();
         this.functions[ModelName.reminder] = this.getReminderFunctions();
         this.functions[ModelName.dlna] = {
+            getPlaybackResource: async msg =>
+                container
+                    .get<IDlnaSyncModel>('IDlnaSyncModel')
+                    .getPlaybackResource(
+                        this.getArgsValue<number>(msg, 'deviceId'),
+                        this.getArgsValue<number>(msg, 'itemId'),
+                        this.getArgsValue<number>(msg, 'resourceIndex'),
+                    ),
             getStatus: async () => container.get<IDlnaSyncModel>('IDlnaSyncModel').getStatus(),
             discoverNow: async () => container.get<IDlnaSyncModel>('IDlnaSyncModel').discoverNow(),
             syncDevice: async msg =>
