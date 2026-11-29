@@ -261,3 +261,15 @@ html.native-video-active *:has(.native-video-placeholder) {
         animation: none;
     }
 }
+
+/*
+ * 画質メニュー。v-menu の中身は body 直下へ出るため、幅はこのファイルのトップレベルに置く。
+ * 希望幅は width で持たせ、狭い端末では共通の .menu-card (max-width: calc(100vw - 32px)) で縮む。
+ */
+.native-video-quality-card {
+    width: 260px;
+}
+
+.native-video-quality-card .v-list-item-title {
+    white-space: normal;
+}
