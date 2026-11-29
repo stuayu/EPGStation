@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import android.util.Rational
+import androidx.annotation.RequiresApi
 
 /** ピクチャーインピクチャー (PiP) の判定を行う純粋関数の集まり。JVM テストの対象。 */
 object PipPolicy {
@@ -125,7 +126,7 @@ object PipController {
                 hasPlaybackContext = BackgroundAudio.context != null,
                 pipPreferred = isPipPreferred(activity),
             )
-        if (!enter) return
+        if (!enter || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         try {
             activity.enterPictureInPictureMode(buildParams(autoEnter = true))
         } catch (e: IllegalStateException) {
@@ -167,6 +168,7 @@ object PipController {
      * @param autoEnter 画面から離れたときに自動で PiP へ入るか (API 31 未満では無視される)
      * @return PiP のパラメータ
      */
+    @RequiresApi(Build.VERSION_CODES.O)
     private fun buildParams(autoEnter: Boolean): PictureInPictureParams {
         val builder =
             PictureInPictureParams.Builder()

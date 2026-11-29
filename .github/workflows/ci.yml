@@ -123,7 +123,9 @@ jobs:
       push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
   gate:
-    name: CI Gate
+    # 必須チェックの名前 (CI Gate) を出すのは、全検査を行う PR と main だけ。
+    # 作業ブランチの push は検査を省くため、同じコミットに同名の成功を付けると PR の失敗を隠す。
+    name: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && 'CI Gate' || 'CI Gate (branch)' }}
     if: always()
     needs: [changes, test, web, build, android, ios, sidecar, docker]
     runs-on: ubuntu-latest
@@ -137,22 +139,7 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
-        run: |
-          EXPECTED_JSON="$(node -e '
-            const n = JSON.parse(process.env.NEEDS_JSON);
-            const o = n.changes.outputs || {};
-            const active = o.duplicate !== "true";
-            const full = o.full === "true";
-            const required = v => v ? "required" : "optional-skip";
-            console.log(JSON.stringify({ changes: "required", test: required(active),
-              web: required(active && (o.web === "true" || o.android === "true" || o.ios === "true" || process.env.EVENT_NAME === "pull_request" || full)),
-              build: required(active && (process.env.EVENT_NAME === "pull_request" || full)),
-              android: required(active && (full || (process.env.EVENT_NAME === "pull_request" && o.android === "true"))),
-              ios: required(active && (full || (process.env.EVENT_NAME === "pull_request" && o.ios === "true"))),
-              sidecar: required(active && (full || (process.env.EVENT_NAME === "pull_request" && o.sidecar === "true"))),
-              docker: required(active && (full || (process.env.EVENT_NAME === "pull_request" && o.docker === "true"))) }));')"
-          export EXPECTED_JSON
-          node scripts/ci/gate.js
+        run: node scripts/ci/gate.js
 
   # main への push で、この run の digest (docker job が push 済み) を main タグへ付ける。
   # gate の成功後だけ動く。再ビルドはしない。タグの公開は release.yml から呼ぶ。

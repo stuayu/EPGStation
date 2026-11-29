@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { detectChanges, parsePaths } = require('./detect-changes');
-const { evaluateGate } = require('./gate');
+const { evaluateGate, expectedJobs } = require('./gate');
 
 test('共有 API や lockfile、workflow、scripts は全対象', () => {
     for (const file of ['api.yml', 'api.d.ts', 'client/package-lock.json', '.github/workflows/ci.yml', 'scripts/foo.js']) {
@@ -38,4 +38,50 @@ test('必須ジョブの成功と任意ジョブの意図した省略だけを�
     assert.notEqual(evaluateGate({ changes: { result: 'success' }, web: { result: 'failure' } }, expected).length, 0);
     assert.notEqual(evaluateGate({ changes: { result: 'success' } }, expected).length, 0);
     assert.notEqual(evaluateGate({ changes: { result: 'success' } }, { changes: 'unknown' }).length, 0);
+});
+
+const outputNames = ['duplicate', 'full', 'web', 'android', 'ios', 'sidecar', 'docker'];
+const contexts = [
+    { eventName: 'pull_request', ref: 'refs/pull/1/merge' },
+    { eventName: 'push', ref: 'refs/heads/main' },
+    { eventName: 'push', ref: 'refs/heads/feature/x' },
+    { eventName: 'workflow_dispatch', ref: 'refs/heads/feature/x' },
+];
+test('gate の期待値は ci.yml の各 job の if と全組み合わせで一致する', () => {
+    const yaml = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../.github/workflows/ci.yml'), 'utf8');
+    const jobs = ['test', 'web', 'build', 'android', 'ios', 'sidecar', 'docker'];
+    const conditions = Object.fromEntries(
+        jobs.map(job => {
+            const body = yaml.match(new RegExp(`\\n  ${job}:\\n([\\s\\S]*?)(?=\\n  [a-z-]+:\\n|$)`))[1];
+            const raw = body.match(/^    if: (.+)$/m)[1].replace(/^\$\{\{\s*|\s*\}\}$/g, '');
+            assert.match(raw, /^[\w\s.'!=&|()/-]+$/, job);
+            return [job, raw];
+        }),
+    );
+    for (const context of contexts) {
+        for (let bits = 0; bits < 1 << outputNames.length; bits++) {
+            const outputs = Object.fromEntries(outputNames.map((name, i) => [name, String(Boolean(bits & (1 << i)))]));
+            // detect step が出し得ない値は対象外 (duplicate は作業ブランチの push だけ、main と手動は full)
+            if (outputs.duplicate === 'true' && context !== contexts[2]) continue;
+            if ((outputs.full === 'true') !== (context === contexts[1] || context === contexts[3])) continue;
+            const github = { event_name: context.eventName, ref: context.ref };
+            const expected = expectedJobs(outputs, context);
+            for (const job of jobs) {
+                const runs = Function('github', 'needs', `return (${conditions[job]})`)(github, { changes: { outputs } });
+                assert.equal(expected[job], runs ? 'required' : 'optional-skip', `${job} ${JSON.stringify({ context, outputs })}`);
+            }
+        }
+    }
+});
+test('PR と main は duplicate と言われても検査の省略を認めない', () => {
+    for (const context of contexts.slice(0, 2)) {
+        const expected = expectedJobs({ duplicate: 'true', full: 'false' }, context);
+        for (const job of ['test', 'web', 'build']) assert.equal(expected[job], 'required', job);
+    }
+});
+test('CI Gate の名前は PR と main だけが名乗る', () => {
+    const yaml = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../.github/workflows/ci.yml'), 'utf8');
+    const name = yaml.match(/name: \$\{\{ (.*'CI Gate \(branch\)') \}\}/)[1];
+    const names = contexts.map(c => Function('github', `return ${name}`)({ event_name: c.eventName, ref: c.ref }));
+    assert.deepEqual(names, ['CI Gate', 'CI Gate', 'CI Gate (branch)', 'CI Gate (branch)']);
 });

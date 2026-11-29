@@ -151,7 +151,7 @@ fun queryDecoders(sdkInt: Int = Build.VERSION.SDK_INT): List<DecoderCapability> 
         for (info in codecInfos) {
             if (info.isEncoder) continue
             if (info.supportedTypes.none { it.equals(mime, ignoreCase = true) }) continue
-            val raw = readRawDecoderInfo(info, mime, sdkInt)
+            val raw = readRawDecoderInfo(info, mime)
             result.add(CodecCapabilities.toCapability(raw, sdkInt))
         }
     }
@@ -159,12 +159,11 @@ fun queryDecoders(sdkInt: Int = Build.VERSION.SDK_INT): List<DecoderCapability> 
 }
 
 /** MediaCodecInfo から 1 MIME 分の生データを読む。取得できない値は null のまま返す。 */
-private fun readRawDecoderInfo(info: MediaCodecInfo, mime: String, sdkInt: Int): RawDecoderInfo {
+private fun readRawDecoderInfo(info: MediaCodecInfo, mime: String): RawDecoderInfo {
     val apiHardware: Boolean? =
-        if (sdkInt >= CodecCapabilities.API_HARDWARE_FLAG_LEVEL) info.isHardwareAccelerated
-        else null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) info.isHardwareAccelerated else null
     val apiSoftware: Boolean? =
-        if (sdkInt >= CodecCapabilities.API_HARDWARE_FLAG_LEVEL) info.isSoftwareOnly else null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) info.isSoftwareOnly else null
     val codecCaps = info.getCapabilitiesForType(mime)
     val profileLevels = codecCaps.profileLevels.map { ProfileLevel(it.profile, it.level) }
 

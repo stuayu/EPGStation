@@ -40,15 +40,6 @@ jobs:
       - name: Sync Android
         working-directory: mobile
         run: npx cap sync android
-      - name: Check formatting
-        working-directory: mobile/android
-        run: ./gradlew spotlessCheck
-      - name: Android lint
-        working-directory: mobile/android
-        run: ./gradlew lintDebug
-      - name: Unit tests
-        working-directory: mobile/android
-        run: ./gradlew testDebugUnitTest
       - name: Build debug APK
         working-directory: mobile/android
         run: ./gradlew assembleDebug
@@ -58,7 +49,17 @@ jobs:
           name: android-debug-apk
           path: mobile/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 3
+          compression-level: 0
+          retention-days: ${{ github.ref == 'refs/heads/main' && 30 || 14 }}
+      - name: Check formatting
+        working-directory: mobile/android
+        run: ./gradlew spotlessCheck
+      - name: Android lint
+        working-directory: mobile/android
+        run: ./gradlew lintDebug
+      - name: Unit tests
+        working-directory: mobile/android
+        run: ./gradlew testDebugUnitTest
       - name: Upload failure reports
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
