@@ -173,6 +173,9 @@ export default abstract class BaseVideo extends Vue {
     private cmSkipMenuItem: HTMLElement | null = null;
     private cmSkipMenuHandler: ((event: MouseEvent) => void) | null = null;
     private dataBroadcastingButton: HTMLButtonElement | null = null;
+    // 操作バーの再読み込みボタン (DPlayer ごとに 1 個。destroyPlayer で外す)
+    private playerRestartButton: HTMLElement | null = null;
+    private playerRestartClickHandler: (() => void) | null = null;
     protected audioContext: AudioContext | null = null;
     protected audioSource: MediaElementAudioSourceNode | null = null;
     protected audioSplitter: ChannelSplitterNode | null = null;
@@ -295,6 +298,7 @@ export default abstract class BaseVideo extends Vue {
         // 別オブジェクトになるため判定が成立し、**自分自身を pause してしまう**。
         // 再生ボタン・ホットキー・シーク後の再開が軒並み効かなくなる
         this.dp = markRaw(BaseVideo.createDPlayer(options));
+        this.installPlayerRestartControl();
         // backend の生成直後に通知し、最初の EOF / fatal error を監視できるようにする。
         const backendPlayer = this.dp as any;
         if (typeof backendPlayer.initMSE === 'function') {
@@ -1340,6 +1344,118 @@ export default abstract class BaseVideo extends Vue {
         }
     }
 
+    /**
+     * 画質一覧が無い直接再生 (NormalVideo) で、同じ video 要素の再初期化を許可するか。
+     * 既定は false。許可する映像だけが reloadDirectPlayback() を実行する。
+     * @return boolean
+     */
+    protected canReloadDirectPlayback(): boolean {
+        return false;
+    }
+
+    /**
+     * 画質一覧が無い直接再生を、再生位置・一時停止・音量・ミュート・再生速度を保って作り直す。
+     * 再生位置は HTMLVideoElement のローカル時間 (currentTime) を使う。全体時間軸 (VirtualTimeline) は持たない映像だけが対象。
+     * 完了 (loadedmetadata)・失敗・タイムアウトのいずれかで解決する。古い個体へは何もしない。
+     * @return Promise<boolean> 作り直しを完了したら true
+     */
+    public reloadDirectPlayback(): Promise<boolean> {
+        const current = this.dp as any;
+        const before = current?.video as HTMLVideoElement | undefined;
+        if (this.dp === null || before === undefined || this.canReloadDirectPlayback() === false) return Promise.resolve(false);
+
+        const snapshot = {
+            position: Number.isFinite(before.currentTime) && before.currentTime > 0 ? before.currentTime : 0,
+            paused: before.paused,
+            volume: before.volume,
+            muted: before.muted,
+            playbackRate: before.playbackRate,
+        };
+
+        return new Promise<boolean>(resolve => {
+            this.destroyPlayer(true);
+            this.initVideoSetting();
+            const target = this.dp;
+            const next = (target as any)?.video as HTMLVideoElement | undefined;
+            if (target === null || next === undefined) {
+                resolve(false);
+                return;
+            }
+
+            let timer: number | undefined;
+            const finish = (ok: boolean): void => {
+                if (timer !== undefined) window.clearTimeout(timer);
+                next.removeEventListener('loadedmetadata', onMetadata);
+                next.removeEventListener('error', onError);
+                resolve(ok);
+            };
+            const onMetadata = (): void => {
+                // 読み込み中にさらに作り直されていたら、新しい個体を触らない
+                if (this.dp !== target) {
+                    finish(false);
+                    return;
+                }
+                next.volume = snapshot.volume;
+                next.muted = snapshot.muted;
+                next.playbackRate = snapshot.playbackRate;
+                if (snapshot.position > 0) next.currentTime = snapshot.position;
+                if (snapshot.paused === true) next.pause();
+                finish(true);
+            };
+            const onError = (): void => finish(false);
+            timer = window.setTimeout(() => finish(false), BaseVideo.DIRECT_RELOAD_TIMEOUT_MS);
+            next.addEventListener('loadedmetadata', onMetadata);
+            next.addEventListener('error', onError);
+        });
+    }
+
+    private static readonly DIRECT_RELOAD_TIMEOUT_MS = 15_000;
+
+    /** 操作バーの再読み込みボタンを DPlayer の右アイコン先頭へ 1 つだけ置く (既存があれば再利用する) */
+    private installPlayerRestartControl(): void {
+        const dp = this.dp as any;
+        const right = dp?.container?.querySelector?.('.dplayer-icons-right') as HTMLElement | null | undefined;
+        if (right === null || right === undefined) return;
+
+        const existing = right.querySelector<HTMLElement>(`.${BaseVideo.PLAYER_RESTART_CLASS}`);
+        if (existing !== null) {
+            this.playerRestartButton = existing;
+            return;
+        }
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `dplayer-icon ${BaseVideo.PLAYER_RESTART_CLASS}`;
+        button.innerHTML =
+            '<span class="dplayer-icon-content" aria-hidden="true"><svg viewBox="0 0 24 24" width="100%" height="100%"><path fill="currentColor" d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></span>';
+        button.setAttribute('aria-label', '再読み込み');
+        button.title = '再読み込み';
+        button.setAttribute('data-balloon-nofocus', '');
+        button.setAttribute('data-balloon-pos', 'up');
+        // 押下は映像コンポーネントの外 (VideoContainer) で扱うため、バブリングする事象として知らせる
+        this.playerRestartClickHandler = (): void => {
+            button.dispatchEvent(new CustomEvent(BaseVideo.PLAYER_RESTART_EVENT, { bubbles: true }));
+        };
+        button.addEventListener('click', this.playerRestartClickHandler);
+        right.insertBefore(button, right.firstChild);
+        this.playerRestartButton = button;
+    }
+
+    /** 再読み込みボタンのリスナーを外して要素を取り除く。無ければ何もしない */
+    private destroyPlayerRestartControl(): void {
+        const button = this.playerRestartButton;
+        if (button !== null && this.playerRestartClickHandler !== null) {
+            button.removeEventListener('click', this.playerRestartClickHandler);
+        }
+        button?.remove();
+        this.playerRestartButton = null;
+        this.playerRestartClickHandler = null;
+    }
+
+    /** 再読み込みボタンの DOM クラス名 (1 インスタンス 1 個の判定にも使う) */
+    public static readonly PLAYER_RESTART_CLASS = 'dplayer-player-restart-icon';
+    /** 再読み込みボタン押下を映像の外へ知らせるイベント名 (bubbles) */
+    public static readonly PLAYER_RESTART_EVENT = 'epgstation-player-restart';
+
     /** 現在の画質切替世代。完了または失敗した場合は null。 */
     public getActiveQualitySwitchId(): number | null {
         return this.qualitySwitchTrace?.id ?? null;
@@ -2360,6 +2476,7 @@ export default abstract class BaseVideo extends Vue {
      * DPlayer インスタンスを破棄する
      */
     protected destroyPlayer(preserveRecordedJikkyo: boolean = false): void {
+        this.destroyPlayerRestartControl();
         this.isCommentMuteDisposed = true;
         window.removeEventListener('storage', this.onCommentMuteSettingsStorage);
         window.removeEventListener('jikkyo-comment-mute-settings-updated', this.refreshCommentMuteSettings);
