@@ -60,10 +60,10 @@ test('ci.yml は main への push で gate の成功後に main 版の digest �
     assert.match(job, /digest-run-id: \$\{\{ github\.run_id \}\}/);
     assert.doesNotMatch(job, /push:/);
 });
-test('_docker.yml のキャッシュは mode=min (max は使わない)', () => {
+test('_docker.yml は途中の層 (npm ci) までキャッシュし、保存は main だけ', () => {
     const docker = read('_docker.yml');
-    assert.match(docker, /mode=min,scope=/);
-    assert.doesNotMatch(docker, /mode=max/);
+    assert.equal(docker.match(/cache-to: \$\{\{ github\.ref == 'refs\/heads\/main' && format\('type=gha,mode=max,scope=/g)?.length, 2);
+    assert.doesNotMatch(docker, /mode=min/);
 });
 
 // workflow の文字列照合では event_name の取り違えを検出できなかったため、公開対象を決める script を実際に動かす。

@@ -119,8 +119,9 @@ jobs:
       ref: ${{ needs.validate.outputs.sha }}
 
   build:
-    needs: [validate, web, test]
-    if: needs.validate.outputs.reusable != 'true' && needs.web.result == 'success' && needs.test.result == 'success'
+    # test と並行に進める。test の成功は verify が要求する
+    needs: [validate, web]
+    if: needs.validate.outputs.reusable != 'true' && needs.web.result == 'success'
     uses: ./.github/workflows/_build.yml
     with:
       ref: ${{ needs.validate.outputs.sha }}
@@ -140,8 +141,9 @@ jobs:
 
   # 同じ run の digest (再利用なら候補 run、再ビルドなら本 run) を正式タグへ付ける。tag 指定の経路のみ。
   docker-publish:
-    needs: [validate, docker-build]
-    if: needs.validate.outputs.dry_run != 'true' && needs.validate.result == 'success' && (needs.validate.outputs.reusable == 'true' || needs.docker-build.result == 'success')
+    # 再利用のときは docker-build が skipped になる。状態関数が無いと、skipped の先にあるこの job も自動で skipped になる
+    needs: [validate, docker-build, verify]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.validate.outputs.dry_run != 'true' && needs.validate.result == 'success' && (needs.validate.outputs.reusable == 'true' || needs.docker-build.result == 'success') }}
     uses: ./.github/workflows/docker.yml
     permissions:
       contents: read
@@ -153,8 +155,8 @@ jobs:
       digest-run-id: ${{ needs.validate.outputs.artifact_run_id }}
 
   verify:
-    needs: [validate, build]
-    if: always() && needs.validate.result == 'success' && (needs.validate.outputs.reusable == 'true' || needs.build.result == 'success')
+    needs: [validate, build, test]
+    if: always() && needs.validate.result == 'success' && (needs.validate.outputs.reusable == 'true' || (needs.build.result == 'success' && needs.test.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -195,7 +197,7 @@ jobs:
   # contents: write はここだけ。dry_run では起動しない。
   publish:
     needs: [validate, verify, docker-publish]
-    if: needs.validate.outputs.dry_run != 'true' && needs.validate.result == 'success' && needs.verify.result == 'success' && needs.docker-publish.result == 'success'
+    if: ${{ !cancelled() && needs.validate.outputs.dry_run != 'true' && needs.validate.result == 'success' && needs.verify.result == 'success' && needs.docker-publish.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
