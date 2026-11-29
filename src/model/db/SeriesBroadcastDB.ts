@@ -3,7 +3,12 @@ import { inject, injectable } from 'inversify';
 import RecordedSeriesLink from '../../db/entities/RecordedSeriesLink';
 import SeriesBroadcast from '../../db/entities/SeriesBroadcast';
 import IDBOperator from './IDBOperator';
-import ISeriesBroadcastDB, { SeriesBroadcastSnapshot, SyobocalBroadcastDraft } from './ISeriesBroadcastDB';
+import ISeriesBroadcastDB, {
+    FillLinkMissingInput,
+    FillLinkMissingResult,
+    SeriesBroadcastSnapshot,
+    SyobocalBroadcastDraft,
+} from './ISeriesBroadcastDB';
 import type { SaveSeriesLink } from './ISeriesDB';
 
 /**
@@ -186,6 +191,88 @@ export default class SeriesBroadcastDB implements ISeriesBroadcastDB {
         await repo.update({ id: current.id }, SeriesBroadcastDB.toSyncValues(value, now));
 
         return current.id;
+    }
+
+    /**
+     * 録画リンクの欠落項目 (話数・放送回) を、読み直し・CAS (更新時刻の一致) つきで埋める。
+     * 所属が違う既存の放送回は書き換えない (この録画は放送回を指さず broadcastSkipped にする)。
+     * 手動確定の録画リンク・手動の所属は触らない (manualLock / matchMethod: manual は conflict)
+     * @param value: FillLinkMissingInput
+     * @return Promise<FillLinkMissingResult>
+     */
+    public async fillLinkMissing(value: FillLinkMissingInput): Promise<FillLinkMissingResult> {
+        const c = await this.op.getConnection();
+        const conflict = new Error('SeriesRepairLinkConflict');
+        try {
+            return await c.transaction(async manager => {
+                const linkRepo = manager.getRepository(RecordedSeriesLink);
+                const current = await linkRepo.findOne({
+                    where: { recordedId: value.recordedId },
+                    ...(manager.connection.options.type === 'mysql'
+                        ? { lock: { mode: 'pessimistic_write' as const } }
+                        : {}),
+                });
+                const { expected } = value;
+                if (
+                    current === null ||
+                    current.manualLock === true ||
+                    current.matchMethod === 'manual' ||
+                    current.seriesId !== expected.seriesId ||
+                    (current.episodeId ?? null) !== (expected.episodeId ?? null) ||
+                    (current.broadcastId ?? null) !== (expected.broadcastId ?? null) ||
+                    Number(current.updatedAt) !== Number(expected.updatedAt)
+                ) {
+                    throw conflict;
+                }
+                // 話数は欠落している場合だけ埋める (既に値がある話数は付け替えない)
+                if (value.episodeId !== null && current.episodeId !== null) throw conflict;
+                const episodeId = value.episodeId ?? current.episodeId;
+
+                let broadcastId: number | null = null;
+                let broadcastSkipped = false;
+                if (value.broadcast !== null && current.broadcastId === null) {
+                    const repo = manager.getRepository(SeriesBroadcast);
+                    const draft = { ...value.broadcast, seriesId: current.seriesId, episodeId };
+                    const existing = await repo.findOne({
+                        where: { channelId: draft.channelId, startAt: draft.startAt },
+                    });
+                    if (existing === null) {
+                        const created = await repo.save(
+                            repo.create(SeriesBroadcastDB.toInsertValues(draft, value.now)),
+                        );
+                        broadcastId = created.id;
+                    } else if (
+                        existing.seriesId === draft.seriesId &&
+                        (existing.episodeId ?? null) === (draft.episodeId ?? null)
+                    ) {
+                        // 同じ作品・同じ話数の放送回なら指すだけ (放送回の内容は変えない)
+                        broadcastId = existing.id;
+                    } else {
+                        // 別の作品・別の話数の放送回は書き換えない
+                        broadcastSkipped = true;
+                    }
+                }
+
+                if (episodeId === current.episodeId && broadcastId === null) {
+                    return { kind: 'written', broadcastSkipped };
+                }
+
+                const result = await linkRepo
+                    .createQueryBuilder()
+                    .update()
+                    .set({ episodeId, broadcastId: broadcastId ?? current.broadcastId, updatedAt: value.now })
+                    .where('recordedId = :recordedId', { recordedId: value.recordedId })
+                    .andWhere('updatedAt = :updatedAt', { updatedAt: current.updatedAt })
+                    .andWhere('manualLock = :manualLock', { manualLock: false })
+                    .execute();
+                if (result.affected !== 1) throw conflict;
+
+                return { kind: 'written', broadcastSkipped };
+            });
+        } catch (err) {
+            if (err === conflict) return { kind: 'conflict' };
+            throw err;
+        }
     }
 
     /**

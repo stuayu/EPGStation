@@ -92,6 +92,21 @@ function makeTitleDictionary(match = null) {
         getStatus: async () => ({ titleCount: 0, lastUpdate: null, lastSyncedAt: null, running: false, error: null }),
     };
 }
+// 保守ジョブの排他 (SeriesMaintenanceLock と同じ振る舞いのテスト用スタブ)
+function makeMaintenanceLock() {
+    let holder = null;
+    return {
+        tryAcquire: owner => {
+            if (holder !== null) return false;
+            holder = owner;
+            return true;
+        },
+        release: owner => {
+            if (holder === owner) holder = null;
+        },
+        current: () => holder,
+    };
+}
 function makeModel({ rows, seriesDB, settingsDB, resolver, titleDictionary, linkedIds, seriesOfRecorded }) {
     return new SeriesBackfillManageModel(
         logger,
@@ -101,6 +116,7 @@ function makeModel({ rows, seriesDB, settingsDB, resolver, titleDictionary, link
         resolver ?? makeResolver(),
         titleDictionary ?? makeTitleDictionary(),
         { lookup: async () => ({ match: null }) },
+        makeMaintenanceLock(),
     );
 }
 
@@ -216,6 +232,68 @@ test('start() while already running just returns the current status without star
 
     await waitUntil(async () => (await model.getStatus()).state === 'completed');
     assert.equal((await model.getStatus()).processed, 3);
+});
+
+test('同時に 2 回 start() しても、下限の取得などの await を挟んでも実行は 1 本だけ (二重起動の防止)', async () => {
+    const rows = [1, 2, 3].map(id => ({ id, name: `title${id}`, channelId: 10, startAt: id * 1000 }));
+    let scans = 0;
+    const base = makeRecordedDB(rows);
+    const recordedDB = {
+        ...base,
+        findForSeriesBackfill: async (afterId, limit, filter) => {
+            scans++;
+            return base.findForSeriesBackfill(afterId, limit, filter);
+        },
+        // 下限の取得に await を挟む経路 (latest 指定) で、以前は二重起動が通ってしまった
+        findSeriesBackfillFloorId: async count => {
+            await new Promise(resolve => setTimeout(resolve, 10));
+            return base.findSeriesBackfillFloorId(count);
+        },
+    };
+    const model = new SeriesBackfillManageModel(
+        logger,
+        recordedDB,
+        makeSeriesDB(),
+        makeSettingsDB(),
+        makeResolver(),
+        makeTitleDictionary(),
+        { lookup: async () => ({ match: null }) },
+        makeMaintenanceLock(),
+    );
+
+    const [a, b] = await Promise.all([
+        model.start({ latest: 2, chunkSize: 10, intervalMs: 0 }),
+        model.start({ latest: 2, chunkSize: 10, intervalMs: 0 }),
+    ]);
+    assert.equal(a.state, 'running');
+    // 2 本目は実行中の状態を返すだけ (開始の途中で返るため状態は idle のこともある)
+    assert.notEqual(b.state, 'failed');
+    await waitUntil(async () => (await model.getStatus()).state === 'completed');
+    // 1 本の実行なら、2 件分のチャンク (2 件 + 空の終端) だけ DB を読む
+    assert.equal(scans, 2);
+});
+
+test('別の保守ジョブが保持中は開始を SeriesMaintenanceIsBusy で拒否し、終わったら保持を解放する', async () => {
+    const lock = makeMaintenanceLock();
+    const model = new SeriesBackfillManageModel(
+        logger,
+        makeRecordedDB([{ id: 1, name: 'title1', channelId: 10, startAt: 1000 }]),
+        makeSeriesDB(),
+        makeSettingsDB(),
+        makeResolver(),
+        makeTitleDictionary(),
+        { lookup: async () => ({ match: null }) },
+        lock,
+    );
+    assert.equal(lock.tryAcquire('repair'), true);
+    await assert.rejects(model.start({ intervalMs: 0 }), { message: 'SeriesMaintenanceIsBusy' });
+    assert.equal(lock.current(), 'repair', '他のジョブの保持を奪わない');
+
+    lock.release('repair');
+    await model.start({ intervalMs: 0 });
+    assert.equal(lock.current(), 'backfill');
+    await waitUntil(async () => (await model.getStatus()).state === 'completed');
+    assert.equal(lock.current(), null, '完了したら保持を解放する');
 });
 
 test('cancel() stops the batch and a later start() resumes from the last processed recordedId', async () => {

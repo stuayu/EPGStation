@@ -143,7 +143,7 @@ config.yml 自体は変更されない。また、画面で編集した値を co
 **単に GUI 側の実装が追いついていないだけの項目** (将来 GUI 化しうる):
 
 `https` / `uid` / `gid` / `notifications` (config.yml 側) / `metadataChannelMappingPath` /
-`metadataSharedDataUrl` / `metadataSharedDataUpdateIntervalMs` / `seriesStartup` /
+`metadataSharedDataUrl` / `metadataSharedDataUpdateIntervalMs` / `seriesStartup` / `seriesRepair` /
 `dataBroadcasting` / `metadataDefaults` / `seriesDefaults` / `importDirs` / `encodePresets` /
 `urlscheme` / `kodiHosts`。このうち `metadataDefaults` / `seriesDefaults` は画面 (システム設定)
 側に対応項目があり、そちらが未入力のときにのみ使われる既定値という位置づけである。
@@ -799,6 +799,45 @@ seriesLlm:
 ```
 
 - reasoning 系モデルは思考にトークンを使うため、`maxTokens` が小さいと本文が空のまま切れる。その場合は**自動で 4 倍ずつ引き上げて再試行**し、成功した値を以後の既定として使うため通常は指定不要
+
+---
+
+### seriesRepair
+
+#### 既存録画のシリーズ情報の自動補完
+
+話数・サブタイトル・放送回が欠けた録画だけを、しょぼいカレンダーの放送予定と作品辞書で後から補完する
+(SERIES-04)。全録画を定期的に再解析するのではなく、欠落がある録画だけを DB の条件で抽出する。
+**LLM は使わない**。手動確定・手動紐付けの録画には書かず、既存の話数・放送回・所属は変えない
+(欠けた項目だけを埋める)。有効・無効は機能フラグ `seriesLibrary` に従う。
+
+- 起動から `delayMs` 後に 1 回目を実行し、以後は直前の実行の終わりから `intervalMs` ごとに実行する
+- 1 回の実行は `maxItemsPerRun` 件まで。残りは次回の定期実行で続きから処理する
+- 録画が放送中・録画中の間は `chunkIntervalMs` より長く待つ (録画を止めはしない)
+- 外部 API の一時障害は指数バックオフで再試行 (1 時間ずつ倍増、上限 24 時間。429 は 6 時間から)。
+  連続 5 回失敗したら判定不能として `noDataRecheckDays` 日後に一度だけ再確認する
+- バックフィル・放送回コメント修復と同時には走らない (先に走っている方を優先し、定期実行は 10 分後に再試行)
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| object | -            | no   |
+
+| 子プロパティ名      | 種類    | 必須 | 説明                                                                                                  |
+| ------------------- | ------- | ---- | ----------------------------------------------------------------------------------------------------- |
+| enable              | boolean | no   | 定期実行と起動後の実行を行うか。省略時 true (手動の開始 API は動く)                                   |
+| delayMs             | number  | no   | 起動から最初の実行までの待ち (ms)。省略時 600000 (10 分)                                              |
+| intervalMs          | number  | no   | 定期実行の間隔 (ms)。省略時 21600000 (6 時間)。下限 60000                                             |
+| chunkSize           | number  | no   | 1 チャンクで取得する録画件数。省略時 25 (1〜500)                                                      |
+| maxItemsPerRun      | number  | no   | 1 回の実行で処理する件数の上限。省略時 100                                                            |
+| chunkIntervalMs     | number  | no   | チャンク間の待ち (ms)。省略時 750                                                                     |
+| noDataRecheckDays   | number  | no   | 判定不能の録画を再確認するまでの日数。省略時 14。7〜30 に丸める                                       |
+
+```yaml
+seriesRepair:
+    enable: true
+    maxItemsPerRun: 100
+    noDataRecheckDays: 14
+```
 
 ---
 

@@ -82,7 +82,19 @@ export default class SeriesStartupPipeline implements ISeriesStartupPipeline {
                 rescan === true ? 'rescan all unlinked recordings' : 'resume from last position'
             })`,
         );
-        await this.backfill.start(rescan === true ? { restart: true, onlyUnlinked: true } : {});
+        try {
+            await this.backfill.start(rescan === true ? { restart: true, onlyUnlinked: true } : {});
+        } catch (err) {
+            // 自動メタデータ修復など別の保守ジョブが走っている場合は、今回の再照合を見送る (次回の保留再試行で拾う)
+            if (err instanceof Error && err.message === 'SeriesMaintenanceIsBusy') {
+                this.log.system.warn(
+                    'series startup pipeline: skipped backfill because another maintenance job is running',
+                );
+                this.schedulePendingRetry();
+                return;
+            }
+            throw err;
+        }
         await this.waitForBackfill();
         this.schedulePendingRetry();
     }
@@ -113,7 +125,15 @@ export default class SeriesStartupPipeline implements ISeriesStartupPipeline {
             return;
         }
         this.log.system.info('series pending retry: starting daily retry of queued recordings');
-        await this.backfill.start({ pendingOnly: true, onlyUnlinked: true, restart: true });
+        try {
+            await this.backfill.start({ pendingOnly: true, onlyUnlinked: true, restart: true });
+        } catch (err) {
+            if (err instanceof Error && err.message === 'SeriesMaintenanceIsBusy') {
+                this.log.system.warn('series pending retry: skipped because another maintenance job is running');
+                return;
+            }
+            throw err;
+        }
         await this.waitForBackfill();
     }
 

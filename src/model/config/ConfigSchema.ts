@@ -1185,6 +1185,52 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         reason: 'shadowedByAppSetting',
     },
     {
+        key: 'seriesRepair',
+        label: '既存録画のシリーズ情報の自動補完',
+        hint: '話数・サブタイトル・放送回が欠けた録画だけを放送予定と作品辞書で後から補完する (LLM は使わない。有効・無効は機能フラグ seriesLibrary に従う)',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [
+            { path: 'seriesRepair.enable', label: '定期補完を行う', type: 'boolean', hint: '既定 有効' },
+            {
+                path: 'seriesRepair.delayMs',
+                label: '起動後の初回実行までの待ち (ms)',
+                type: 'number',
+                hint: '既定 600000 (10 分)',
+            },
+            {
+                path: 'seriesRepair.intervalMs',
+                label: '定期実行の間隔 (ms)',
+                type: 'number',
+                hint: '既定 21600000 (6 時間)。直前の実行の終わりから数える',
+            },
+            {
+                path: 'seriesRepair.chunkSize',
+                label: '1 チャンクの件数',
+                type: 'number',
+                hint: '既定 25 (1〜500)',
+            },
+            {
+                path: 'seriesRepair.maxItemsPerRun',
+                label: '1 回の実行の上限件数',
+                type: 'number',
+                hint: '既定 100。残りは次回の定期実行で続きから処理する',
+            },
+            {
+                path: 'seriesRepair.chunkIntervalMs',
+                label: 'チャンク間の待ち (ms)',
+                type: 'number',
+                hint: '既定 750。録画中は自動的に長くなる',
+            },
+            {
+                path: 'seriesRepair.noDataRecheckDays',
+                label: '判定不能の再確認期限 (日)',
+                type: 'number',
+                hint: '既定 14。7〜30 に丸める',
+            },
+        ],
+    },
+    {
         key: 'seriesStartup',
         label: 'サーバー起動時のシリーズ照合パイプライン',
         requiresRestart: false,

@@ -20,6 +20,25 @@ export interface SeriesBackfillCandidateRow {
     startAt: number;
 }
 
+// 自動メタデータ修復 (SERIES-04) の候補行。話数・放送回が欠落しているか、未確定のまま残っている録画
+export interface SeriesRepairCandidateRow {
+    id: number;
+    name: string;
+    channelId: number;
+    startAt: number;
+}
+
+// 自動メタデータ修復の候補の絞り込み
+export interface SeriesRepairFilter {
+    // true の場合、再試行待ち (nextAttemptAt の前) の録画も対象にする (手動の部分実行用)。
+    // 'excluded' (対象外) だけは常に除く
+    ignoreBackoff?: boolean;
+    // 指定した場合、これらのシリーズにリンク済みの録画だけを対象にする (空配列は対象なし)
+    seriesIds?: number[];
+    // 現在時刻 (ms)。再試行待ちの判定に使う
+    now: number;
+}
+
 // シリーズ化バックフィルの対象絞り込み
 export interface SeriesBackfillFilter {
     // true の場合、まだシリーズへリンクされていない録画だけを対象にする
@@ -31,6 +50,13 @@ export interface SeriesBackfillFilter {
     // 指定した場合、これらのシリーズにリンク済みの録画だけを対象にする
     // (シリーズ単位の再解析。空配列を渡した場合は対象なし)
     seriesIds?: number[];
+    // true の場合、話数・サブタイトル・放送回が欠けた録画と未確定キューの録画だけを対象にする (自動メタデータ修復)。
+    // 手動確定・手動紐付けは除く。再試行待ち (修復状態の nextAttemptAt より前) の録画は ignoreBackoff でない限り除く
+    repairIncompleteOnly?: boolean;
+    // repairIncompleteOnly の再試行待ち判定に使う現在時刻 (ms)
+    now?: number;
+    // true の場合、再試行待ちの録画も対象にする (repairIncompleteOnly のときだけ使う。'excluded' は常に除く)
+    ignoreBackoff?: boolean;
 }
 
 /**
@@ -219,6 +245,29 @@ export default interface IRecordedDB {
      * @return Promise<number>
      */
     countForSeriesBackfill(afterId: number, filter?: SeriesBackfillFilter): Promise<number>;
+
+    /**
+     * 自動メタデータ修復の候補を id 昇順でチャンク取得する。
+     * 話数・サブタイトル・放送回が欠落したリンク済み録画、未確定キューの録画 (リンク無し) だけを返す。
+     * 手動確定・手動紐付けの録画は除く。再試行待ち (修復状態の nextAttemptAt より前) の録画は filter.ignoreBackoff 以外で除く
+     * @param afterId: number この id より大きいものを対象とする
+     * @param limit: number
+     * @param filter: SeriesRepairFilter
+     * @return Promise<SeriesRepairCandidateRow[]>
+     */
+    findForSeriesRepair(
+        afterId: number,
+        limit: number,
+        filter: SeriesRepairFilter,
+    ): Promise<SeriesRepairCandidateRow[]>;
+
+    /**
+     * 自動メタデータ修復の候補の件数を数える (findForSeriesRepair と同じ条件)
+     * @param afterId: number
+     * @param filter: SeriesRepairFilter
+     * @return Promise<number>
+     */
+    countForSeriesRepair(afterId: number, filter: SeriesRepairFilter): Promise<number>;
 
     /**
      * 直近 (id 降順) の録画 count 件のうち、最も小さい id を返す (バックフィルの対象下限)

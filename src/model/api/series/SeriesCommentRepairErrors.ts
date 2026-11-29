@@ -20,6 +20,7 @@ export function commentRepairErrorStatus(message: string): number | null {
         case 'CommentRepairAlreadyRolledBack':
         case 'OnlyLatestCommentRepairCanBeRolledBack':
         case 'SeriesBackfillIsRunning':
+        case 'SeriesMaintenanceIsBusy':
             return 409;
         default:
             return null;

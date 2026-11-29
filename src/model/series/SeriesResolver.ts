@@ -356,12 +356,17 @@ export default class SeriesResolver implements ISeriesResolver {
             // ローカル LLM フォールバック (seriesLlm 設定時のみ): 正規表現ベースの照合キーで辞書に
             // 当たらなかった場合のみ、LLM に作品名を抽出させて辞書を引き直す。
             // 抽出結果は必ず辞書で検証されるため、LLM の誤生成単体で誤リンクには至らない
-            match = await this.lookupViaLlm(recording.title, airedAt);
+            match = recording.skipLlm === true ? null : await this.lookupViaLlm(recording.title, airedAt);
             viaLlm = match !== null;
             this.trace(trace, {
                 step: 'llmDictionary',
                 label: 'LLM で作品名を抽出して辞書を引き直し',
-                input: this.isLlmEnabled() === false ? 'LLM 未設定のためスキップ' : recording.title,
+                input:
+                    recording.skipLlm === true
+                        ? 'LLM を使わない指定のためスキップ'
+                        : this.isLlmEnabled() === false
+                          ? 'LLM 未設定のためスキップ'
+                          : recording.title,
                 output: match === null ? '該当なし' : `${match.title} (${match.source}, 確度 ${match.confidence})`,
                 matched: match !== null,
                 detail: match === null ? undefined : JSON.stringify(match),
@@ -759,7 +764,7 @@ export default class SeriesResolver implements ISeriesResolver {
         now: number,
         trace?: SeriesResolveTrace,
     ): Promise<RecordedSeriesLink | null> {
-        if (this.isLlmEnabled() === false) {
+        if (recording.skipLlm === true || this.isLlmEnabled() === false) {
             this.trace(trace, {
                 step: 'llmGrouping',
                 label: 'LLM 抽出名で既存シリーズへ束ねる',
