@@ -51,10 +51,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [lint, format:check, ut, ita, itb, mysql]
+        # run-itb が false のときは itb の job を作らない (実行していない検査を緑に見せない)
+        check: ${{ fromJSON(inputs.run-itb && '["lint","format:check","ut","ita","itb","mysql"]' || '["lint","format:check","ut","ita","mysql"]') }}
     services:
       mysql:
-        image: mysql:8.4
+        # image が空なら service は起動しない
+        image: ${{ matrix.check == 'mysql' && 'mysql:8.4' || '' }}
         env:
           MYSQL_ROOT_PASSWORD: ci-password
           MYSQL_DATABASE: epgstation_ci
@@ -72,6 +74,10 @@ jobs:
         id: install
         with:
           cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Fetch tags for UT
+        if: matrix.check == 'ut'
+        # release-tag.test.js が実在する全タグを判定する。浅い checkout にはタグが無い
+        run: git fetch --depth=1 --no-recurse-submodules origin '+refs/tags/*:refs/tags/*'
       - name: Install client dependencies for UT
         if: matrix.check == 'ut'
         uses: ./.github/actions/node-install
@@ -86,7 +92,6 @@ jobs:
         id: test
         env:
           CHECK: ${{ matrix.check }}
-          RUN_ITB: ${{ inputs.run-itb }}
           MYSQL_HOST: 127.0.0.1
           MYSQL_PORT: '3306'
           MYSQL_USER: root
@@ -97,7 +102,7 @@ jobs:
           case "$CHECK" in
             lint|format:check) npm run "$CHECK" ;;
             ut|ita) npm run "test:$CHECK:run" ;;
-            itb) if [ "$RUN_ITB" = true ]; then npm run test:itb:run; else echo 'ITB intentionally omitted'; fi ;;
+            itb) npm run test:itb:run ;;
             mysql) node scripts/ci/mysql-migration-check.js ;;
           esac
           echo "seconds=$((SECONDS-start))" >> "$GITHUB_OUTPUT"

@@ -53,7 +53,7 @@ main → `main`, `main-<distro>` / 正式版 → `<ver>`, `<ver>-<distro>`, `<di
 build 1,690〜2,449 秒 (成功時) / Release 1,942 秒 / Docker 584〜1,380 秒 (1 回 21,654 秒でキャンセル)。内訳は baseline-steps.txt。
 
 ## 重点 (実測に基づく)
-- Windows の `Install all` (server + client の npm ci) が 1,427〜1,526 秒で全体の約 8 割 (Linux 63〜88 秒)。git 参照の依存 (client: mpegts.js, dplayer, web-bml, mpeg2toh264, aribts, css / server: mirakurun, web-bml, aribts, css, webworkify-webpack) の clone・準備が疑わしい (ログ期限切れで未確定)。
+- Windows の `Install all` (server + client の npm ci) が 1,427〜1,526 秒で全体の約 8 割 (Linux 63〜88 秒)。git 参照の依存 (client: mpegts.js, dplayer, web-bml, mpeg2toh264, aribts, css / server: mirakurun, web-bml, aribts, css, webworkify-webpack) の取得・梱包が主因。ログでは git 依存の梱包 (gitignore-fallback 警告) の前後に 90〜450 秒の無出力が並ぶ (どの依存が何秒かは未確定)。
 - よって **3 OS の build job は client の npm ci をせず** `web-dist` artifact を展開する。client/node_modules は配布物に入れない (実行時に不要)。`_build.yml` は server の npm ci の所要時間を git 依存とそれ以外に分けて Job Summary へ出し、次に原因を確定できるようにする (`npm ci --timing` 等)。
 - 圧縮 155〜510 秒: `-mx=9 -md=256m` をやめる。
 - Docker に timeout が無く 21,654 秒の run があった。

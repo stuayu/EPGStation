@@ -14,10 +14,15 @@ internal fun classifyStream(target: String): StreamKind {
     val apiIndex = segments.indexOf("api")
     val apiResource = segments.getOrNull(apiIndex + 1)
     return when {
-        apiIndex >= 0 && apiResource == "streams" && segments.lastOrNull() == "aac" -> StreamKind.AUDIO
-        apiIndex >= 0 && apiResource == "streams" && segments.size > apiIndex + 2 -> StreamKind.VIDEO
-        apiIndex >= 0 && apiResource == "videos" && segments.size == apiIndex + 3 -> StreamKind.VIDEO
-        apiIndex >= 0 && apiResource == "videos" && segments.size == apiIndex + 4 &&
+        apiIndex >= 0 && apiResource == "streams" && segments.lastOrNull() == "aac" ->
+            StreamKind.AUDIO
+        apiIndex >= 0 && apiResource == "streams" && segments.size > apiIndex + 2 ->
+            StreamKind.VIDEO
+        apiIndex >= 0 && apiResource == "videos" && segments.size == apiIndex + 3 ->
+            StreamKind.VIDEO
+        apiIndex >= 0 &&
+            apiResource == "videos" &&
+            segments.size == apiIndex + 4 &&
             segments.last() in setOf("original", "offline") -> StreamKind.VIDEO
         "streamfiles" in segments -> StreamKind.VIDEO
         else -> StreamKind.OTHER

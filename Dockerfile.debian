@@ -33,6 +33,9 @@ COPY --from=server-builder /app/dlna-sidecar/pyproject.toml ./dlna-sidecar/pypro
 COPY --from=client-builder /app/client/dist ./client/dist
 # .dockerignore で除いた実行時ディレクトリ。ボリューム無しでも起動できるように作る。
 RUN mkdir -p data/key data/streamfiles drop logs/EPGUpdater logs/Operator logs/Service recorded thumbnail
+# dash は単独コマンドを exec せず、docker stop の SIGTERM がアプリへ届く前に npm ごと終わる。
+# bash は exec するため、録画の書き出しなどの終了処理が動く。
+ENV npm_config_script_shell=/bin/bash
 EXPOSE 8888
 ENTRYPOINT ["npm"]
 CMD ["start"]
