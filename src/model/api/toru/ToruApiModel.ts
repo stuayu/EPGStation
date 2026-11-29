@@ -35,6 +35,7 @@ export default class ToruApiModel implements IToruApiModel {
             const count = countMap[String(program.id)];
             if (!count) return [];
             const item = this.toItem(program, count, snapshot?.updatedAt ?? null, channelsById.get(program.channelId)?.channelType);
+            if (item === null) return [];
             return item && (regionId === undefined || item.regionId === regionId) && (groupId === undefined || item.groupId === groupId) ? [item] : [];
         });
         return { updatedAt: snapshot?.updatedAt ?? null, stale: snapshot === null || Date.now() - snapshot.updatedAt >= 6 * 60 * 60_000, items };
@@ -126,8 +127,10 @@ export default class ToruApiModel implements IToruApiModel {
 
     private toItem(program: Program, count: any, updatedAt: number | null, channelType?: string): apid.ToruCountItem | null {
         if (count === null) return null;
+        const groupId = groupForType(channelType);
+        if (groupId === null) return null;
         return { programId: program.id, count: count.count, highlightBase: count.highlightBase, ratio: count.ratio, popularityLevel: count.popularityLevel,
-            regionId: count.regions[0] ?? null, groupId: groupForType(channelType), updatedAt: count.updatedAt ?? updatedAt,
+            regionId: count.regions[0] ?? null, groupId, updatedAt: count.updatedAt ?? updatedAt,
             stale: Date.now() - (count.updatedAt ?? updatedAt ?? 0) >= 6 * 60 * 60_000 };
     }
 
@@ -141,12 +144,15 @@ export default class ToruApiModel implements IToruApiModel {
     }
 }
 
-function groupForType(type?: string): 1 | 2 | 5 {
-    return type === 'GR' || /^NW\d+$/.test(type ?? '') ? 1 : type === 'CS' ? 5 : 2;
+function groupForType(type?: string): 1 | 2 | 5 | null {
+    if (type === 'GR' || /^NW(?:[1-9]|[1-3]\d|40)$/.test(type ?? '')) return 1;
+    if (type === 'BS') return 2;
+    if (type === 'CS') return 5;
+    return null;
 }
 function reservationSummary(reserves: any[], recorded: any[]): apid.ToruReservationSummary {
-    const completedRecords = recorded.filter(row => !row.isRecording && (row.recordingStatus === 'completed' || row.recordingStatus === null));
-    const hasUnsuccessfulRecording = recorded.some(row => ['partial', 'failed', 'canceled'].includes(row.recordingStatus));
+    const completedRecords = recorded.filter(row => !row.isRecording && row.recordingStatus === 'completed');
+    const hasUnconfirmedRecording = recorded.some(row => !row.isRecording && row.recordingStatus !== 'completed');
     const status: apid.ToruReservationStatus = recorded.some(row => row.isRecording)
         ? 'recording'
         : reserves.some(row => row.isConflict)
@@ -161,7 +167,7 @@ function reservationSummary(reserves: any[], recorded: any[]): apid.ToruReservat
                     ? 'rule'
                     : reserves.length > 0
                       ? 'manual'
-                      : hasUnsuccessfulRecording
+                      : hasUnconfirmedRecording
                         ? 'unknown'
                         : 'unreserved';
     return {

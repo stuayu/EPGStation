@@ -69,6 +69,25 @@ test('正常録画は recorded、部分録画は unknown とし、どちらも�
     assert.equal(result.items.find(item => item.program.id === 2).reservation.status, 'unknown');
 });
 
+test('失敗・中止・状態不明の録画を正常録画済みにしない', async () => {
+    const recordedRows = [
+        { id: 21, programId: 1, isRecording: false, recordingStatus: 'failed' },
+        { id: 22, programId: 2, isRecording: false, recordingStatus: null },
+    ];
+    const { model } = createModel(recordedRows, []);
+    const result = await model.ranking({ startAt: NOW, endAt: NOW + 86_400_000, limit: 20 });
+    assert.equal(result.items.find(item => item.program.id === 1).reservation.status, 'unknown');
+    assert.equal(result.items.find(item => item.program.id === 2).reservation.status, 'unknown');
+});
+
+test('未対応の放送種別へBSトル数を誤って割り当てない', async () => {
+    const { model } = createModel();
+    model['programs'] = { findIds: async () => [program(2, 303, 0x0004)] };
+    model['channels'] = { findAll: async () => [{ id: 303, channelType: 'BS4K' }] };
+    const result = await model.counts([2]);
+    assert.deepEqual(result.items, []);
+});
+
 test('手動更新応答は更新受付状態を返す', async () => {
     const { model } = createModel();
     assert.deepEqual(await model.refresh(), { accepted: true, refreshing: false, retryAfterMs: 15 * 60_000 });

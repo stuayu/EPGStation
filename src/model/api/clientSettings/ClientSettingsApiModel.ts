@@ -1,4 +1,5 @@
 import { inject, injectable } from 'inversify';
+import type { DataSource } from 'typeorm';
 import * as apid from '../../../../api';
 import ClientSetting from '../../../db/entities/ClientSetting';
 import { DASHBOARD_DEVICES } from '../../../shared/dashboard/DashboardLayoutTypes';
@@ -9,7 +10,8 @@ import IClientSettingsApiModel, { DashboardPersonalLayoutEntry } from './IClient
 
 @injectable()
 export default class ClientSettingsApiModel implements IClientSettingsApiModel {
-    private readonly putTails = new Map<number, Promise<void>>();
+    private static readonly putTailsByOperator = new WeakMap<IDBOperator, Map<number, Promise<void>>>();
+    private static readonly writeTailsByConnection = new WeakMap<object, Promise<void>>();
 
     constructor(@inject('IDBOperator') private readonly dbOperator: IDBOperator) {}
 
@@ -28,7 +30,11 @@ export default class ClientSettingsApiModel implements IClientSettingsApiModel {
     ): Promise<apid.ClientSettingsResponse> {
         if (Object.hasOwn(settings, 'dashboardLayouts')) throw new Error('InvalidClientSettings');
         const normalizedUserId = userId ?? 0;
-        return this.withUserLock(normalizedUserId, () => this.putTransaction(normalizedUserId, settings, baseUpdatedAt));
+        const connection = await this.dbOperator.getConnection();
+        return this.withConnectionLock(connection, () => this.withUserLock(
+            normalizedUserId,
+            () => this.putTransaction(connection, normalizedUserId, settings, baseUpdatedAt),
+        ));
     }
 
     /** 個人レイアウトを取得する。認証無効環境では共有匿名行を読まず、ローカル用初期値を返す。 */
@@ -57,9 +63,9 @@ export default class ClientSettingsApiModel implements IClientSettingsApiModel {
             throw new Error('DashboardPersonalSettingsInvalid');
         }
         const normalizedValue = this.validateDashboardEntry(value, device);
-        return this.withUserLock(userId, async () => {
+        const connection = await this.dbOperator.getConnection();
+        return this.withConnectionLock(connection, () => this.withUserLock(userId, async () => {
             for (let attempt = 0; attempt < 5; attempt++) {
-                const connection = await this.dbOperator.getConnection();
                 const result = await connection.transaction(async manager => {
                     const repository = manager.getRepository(ClientSetting);
                     const entity = await repository.findOneBy({ userId });
@@ -91,7 +97,7 @@ export default class ClientSettingsApiModel implements IClientSettingsApiModel {
                 current: latest[device],
                 personal: latest,
             });
-        });
+        }));
     }
 
     private isDuplicateClientSettingError(error: unknown): boolean {
@@ -105,17 +111,43 @@ export default class ClientSettingsApiModel implements IClientSettingsApiModel {
     }
 
     private async withUserLock<T>(normalizedUserId: number, operation: () => Promise<T>): Promise<T> {
-        const previous = this.putTails.get(normalizedUserId) ?? Promise.resolve();
+        let putTails = ClientSettingsApiModel.putTailsByOperator.get(this.dbOperator);
+        if (putTails === undefined) {
+            putTails = new Map<number, Promise<void>>();
+            ClientSettingsApiModel.putTailsByOperator.set(this.dbOperator, putTails);
+        }
+        const previous = putTails.get(normalizedUserId) ?? Promise.resolve();
         let release!: () => void;
         const current = new Promise<void>(resolve => (release = resolve));
         const tail = previous.then(() => current);
-        this.putTails.set(normalizedUserId, tail);
+        putTails.set(normalizedUserId, tail);
         await previous;
         try {
             return await operation();
         } finally {
             release();
-            if (this.putTails.get(normalizedUserId) === tail) this.putTails.delete(normalizedUserId);
+            if (putTails.get(normalizedUserId) === tail) putTails.delete(normalizedUserId);
+        }
+    }
+
+    private async withConnectionLock<T>(connection: DataSource, operation: () => Promise<T>): Promise<T> {
+        const databaseType = connection.options.type as string;
+        if (databaseType !== 'sqlite' && databaseType !== 'better-sqlite3') {
+            return operation();
+        }
+        const previous = ClientSettingsApiModel.writeTailsByConnection.get(connection) ?? Promise.resolve();
+        let release!: () => void;
+        const current = new Promise<void>(resolve => (release = resolve));
+        const tail = previous.then(() => current);
+        ClientSettingsApiModel.writeTailsByConnection.set(connection, tail);
+        await previous;
+        try {
+            return await operation();
+        } finally {
+            release();
+            if (ClientSettingsApiModel.writeTailsByConnection.get(connection) === tail) {
+                ClientSettingsApiModel.writeTailsByConnection.delete(connection);
+            }
         }
     }
 
@@ -183,12 +215,12 @@ export default class ClientSettingsApiModel implements IClientSettingsApiModel {
     }
 
     private async putTransaction(
+        connection: DataSource,
         normalizedUserId: number,
         settings: Record<string, unknown>,
         baseUpdatedAt: number,
     ): Promise<apid.ClientSettingsResponse> {
         for (let attempt = 0; attempt < 5; attempt++) {
-            const connection = await this.dbOperator.getConnection();
             const result = await connection.transaction(async manager => {
                 const repository = manager.getRepository(ClientSetting);
                 const entity = await repository.findOneBy({ userId: normalizedUserId });

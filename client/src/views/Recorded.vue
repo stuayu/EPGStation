@@ -23,6 +23,18 @@
                     <v-icon>{{ isShowAsSeries === true ? 'mdi-view-list' : 'mdi-folder-play' }}</v-icon>
                 </v-btn>
                 <RecordedSearchMenu v-if="sourceMode === 'local'"></RecordedSearchMenu>
+                <v-btn
+                    v-if="sourceMode === 'local'"
+                    icon
+                    variant="text"
+                    size="small"
+                    :title="isShowAsSeries ? 'シリーズ表示ではトル数順を利用できません' : (isToruSort ? '録画日時順に並べ替え' : 'トル数順に並べ替え')"
+                    :aria-label="isShowAsSeries ? 'シリーズ表示ではトル数順を利用できません' : (isToruSort ? '録画日時順に並べ替え' : 'トル数順に並べ替え')"
+                    :disabled="isShowAsSeries"
+                    v-on:click="toggleToruSort"
+                >
+                    <v-icon>{{ isToruSort ? 'mdi-sort-clock-descending' : 'mdi-chart-line' }}</v-icon>
+                </v-btn>
                 <RecordedMainMenu
                     v-if="sourceMode === 'local'"
                     v-on:edit="onEdit"
@@ -130,7 +142,7 @@ import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISe
 import { isFeatureEnabled } from '@/util/FeatureFlags';
 import Util from '@/util/Util';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
-import type { RouteLocationNormalized as Route } from 'vue-router';
+import type { LocationQueryRaw, RouteLocationNormalized as Route } from 'vue-router';
 import * as apid from '../../../api';
 import type { OfflineVideoRecord } from '@/services/OfflineVideoStorage';
 import { getOfflineVideoKey } from '../../../src/util/OfflineUxUtil';
@@ -199,6 +211,21 @@ class Recorded extends Vue {
         const info = this.recordedState.getSelectedCnt();
 
         return `${info.cnt} 件選択 (${Util.getFileSizeStr(info.size)})`;
+    }
+
+    get isToruSort(): boolean {
+        return this.$route.query.sortBy === 'toruCount';
+    }
+
+    /** 録画時点のトル数順と通常の録画日時順を切り替える。 */
+    public toggleToruSort(): void {
+        if (this.isShowAsSeries === true) {
+            return;
+        }
+        const query: LocationQueryRaw = { ...this.$route.query, page: '1' };
+        if (this.isToruSort) delete query.sortBy;
+        else query.sortBy = 'toruCount';
+        void this.$router.replace({ path: this.$route.path, query });
     }
 
     get contentWrapStyle(): any {
@@ -480,6 +507,7 @@ class Recorded extends Vue {
             offset: (Util.getPageNum(this.$route) - 1) * this.settingValue.recordedLength,
             limit: this.settingValue.recordedLength,
         };
+        if (this.$route.query.sortBy === 'toruCount') option.sortBy = 'toruCount';
 
         // query から読み取り
         if (typeof this.$route.query.keyword === 'string') {

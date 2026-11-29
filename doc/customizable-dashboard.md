@@ -2,9 +2,7 @@
 
 トル数 (視聴の勢いを示す指標) の表示、人気番組ランキング、ホーム画面のウィジェットとダッシュボードビルダー、端末別・ユーザー別・システム標準のレイアウトについてまとめる。
 
-> **状態: 実装途中の草稿。** 本書は 2026-11-29 時点の作業ツリーを基に書いた。
-> 「1. 実装状況」の表で **実装済み** と書いた項目だけが今のコードに存在する。それ以外は利用者向けの手順ではなく **目標仕様** である。
-> 機能が揃った時点で、各節の「状態」と手順を実際の画面に合わせて更新すること。
+本書は 2026-11-29 の `feature/customizable-dashboard-and-toru-ranking` を基準に、実装済みの操作と現行 API 契約を記録する。外部 torne 認証情報を使った実通信は別途管理者が確認する。
 
 ---
 
@@ -17,21 +15,21 @@
 | 領域 | 状態 | 主な場所 |
 | --- | --- | --- |
 | レイアウトの型・ウィジェット一覧・検証 | 実装済み (テストファイルあり) | `src/shared/dashboard/` |
-| トル数の取得・解析・統計・照合・キャッシュ置換 (サーバー内部) | 実装済み。ただし DI に未登録、定期実行・永続化・鮮度判定は未接続 | `src/model/torne/` |
-| 録画開始時のトル数の書き込み | コードあり (6 時間以内の正常キャッシュだけを書く)。ただし `IToruCountModel` が DI に未登録のため、現状は書き込まれない | `src/model/operator/recording/RecorderModel.ts` |
+| トル数の取得・解析・統計・照合・キャッシュ置換 | 実装済み。認証情報が明示設定された場合だけ有効 | `src/model/torne/` |
+| 録画開始時のトル数スナップショット | 6 時間以内の正常キャッシュから記録。録画経路から外部通信しない | `src/model/operator/recording/RecorderModel.ts` |
 | 録画のトル数の保存項目 (DB 列・マイグレーション・API の返却変換) | 実装済み | `src/db/entities/Recorded.ts`、`src/db/migrations/`、`src/model/api/RecordedItemUtil.ts` |
 | 録画項目の API 定義 (`toruCount` / `toruHighlightBase` / `toruCapturedAt` / `toruStale`) | `api.yml` に定義あり | `api.yml` (RecordedItem) |
 | レイアウト設定 API・保存 (`/api/dashboard/layouts`、システム標準の下書き・公開・履歴・復元) | サーバー実装済み。認可・検証・端末別 revision あり | `src/model/service/api/dashboard/`、`src/model/api/dashboard/` |
 | 個人レイアウトの端末別ローカル保存・同期 | ホーム画面へ接続済み。認証ユーザー別・匿名ローカル保存・端末別競合選択に対応 | `client/src/views/Dashboard.vue`、`client/src/model/storage/dashboard/` |
-| トル数・ランキング API (`/api/schedules/toru-*`) | Toru 担当の実装状況を参照 | `doc/toru-integration.md` |
+| トル数・ランキング API (`/api/schedules/toru-*`) | 実装済み。実 torne 通信は認証情報なしのため未検証 | `doc/toru-integration.md` |
 | クライアントのトル数 API モデル・状態クラス | 実装済み | `client/src/model/api/toru/`、`client/src/model/state/toru/`、`client/src/model/state/ranking/` |
-| 番組表・番組詳細・検索へのトル数表示と予約状態表示 | 未実装 | — |
-| 人気番組ランキング (`/ranking`) | 実装済み。外部 Torne 実通信は別途確認が必要 | `client/src/views/Ranking.vue` |
-| ホーム画面のウィジェット描画・ダッシュボードビルダー | 実装済み。表示・編集・保存・端末別継承に対応 | `client/src/views/Dashboard.vue`、`client/src/components/dashboard/` |
+| 番組表・検索・録画一覧・視聴パネルのトル数表示 | 実装済み。録画一覧はトル数順をサーバー側でページング前に適用 | `client/src/model/state/guide/GuideState.ts`、`client/src/views/Recorded.vue` |
+| 人気番組ランキング (`/ranking`) | 実装済み。外部 torne 実通信は別途確認が必要 | `client/src/views/Ranking.vue` |
+| ホーム画面の16ウィジェット・ダッシュボードビルダー | 16 種別のコンポーネントと設定を登録。表示・編集・保存・端末別継承に対応 | `client/src/views/Dashboard.vue`、`client/src/components/dashboard/` |
 | 管理者向け標準レイアウト編集 | 下書き・公開・履歴・復元を設定画面へ接続済み | `client/src/components/dashboard/system/`、`client/src/model/api/dashboardSystemLayout/` |
-| 設定項目 (`config.yml` / `featureFlags.toruCount`) | 未追加 | — |
+| Torne の有効化 | 管理者指定の環境変数で制御。`config.yml` に認証情報を置かない | `doc/toru-integration.md` |
 
-本書全体はトル数・番組表連携を含むため草稿を継続する。下記のダッシュボード操作は実装済み機能の説明であり、未実装領域は節ごとに明記する。
+ホームの組み込みレイアウトは PC・タブレット・スマートフォン別に保存する。編集画面は通常表示と分かれ、標準レイアウトは管理者が下書き・公開・履歴復元できる。個人設定がある端末は共通標準の更新後も維持される。
 
 ### 2. トル数とは
 
@@ -52,7 +50,7 @@
 | 人気度 `so-many` (とても多い) | 基準値の 6 倍以上 |
 | 人気度 `festival` (お祭り) | 基準値の 12 倍以上 |
 
-(括弧内の表示名は目安。画面に出す文言は実装時に確定する。)
+(括弧内は状態名と表示の目安。)
 | 「古いデータ」 | 最後に正常に取得できてから 6 時間以上経過。数値は残すが警告を付ける |
 
 人気度は **地域ごと・放送波ごと** に計算する。そのため、地上デジタルとBS・CS、または地域の違う番組のトル数を生の数値だけで比べると不正確になる。ランキングには、この注意書きが表示される。
@@ -60,10 +58,10 @@
 #### 2.2 放送波と地域
 
 - 対応する放送波は **地上デジタル・BS・110度CS** の 3 つである。BS4K、SKY、その他の独自サービスは対象外で、トル数は表示されない。
-- 県外地上波 (NW1〜NW40) の扱いは未確定。現在のトル数コアは放送グループ 1 を `GR` のチャンネルだけから作るため、NW チャンネルは対象外になっている (開発者ガイド 20 章)。
+- 県外地上波 (`NW1`〜`NW40`) は地上波グループとして扱い、serviceId 由来の地域 ID を使う。
 - 複数の地域を受信している場合は、地域ごとのデータを取得し、番組の一致が取れたものを使う。同じ番組が複数地域にある場合は、**トル数が最大のものを採用し、その時の基準値も一緒に採用する**。トル数を地域間で足し合わせることはない。
 
-### 3. 人気番組ランキング (目標仕様)
+### 3. 人気番組ランキング
 
 ランキングは `/ranking` にあり、ホーム画面・ナビゲーション・番組表から開ける。
 
@@ -75,7 +73,7 @@
 - **予約状態**: 予約済みには予約種別 (手動・自動) を示すチェックを付ける。競合やスキップを「予約済み」と表示することはない。
 - **操作**: 番組詳細を開く、番組表で見る、未予約の番組をその場で録画予約する。視聴可能な番組は再生への導線を出す。
 
-### 4. 番組表・検索・録画済み一覧での表示 (目標仕様)
+### 4. 番組表・検索・録画済み一覧での表示
 
 - **番組表**: 番組名、放送時刻、予約・競合の状態、トル数、概要の順に優先して表示する。ジャンルの色と予約の表示は従来どおり。人気度でセル全体の背景色は変えない。トル数は色・アイコン・細いアクセント線で示す。狭いセルや短い番組では省略し、番組詳細で確認できる。
 - **表示設定**: 標準・人気番組のみ強調・人気かつ未予約を強調・数値のみ・非表示。色だけで状態を区別しない。
@@ -343,7 +341,7 @@ interface SystemDashboardDefaults { schemaVersion: number; revision: number; lay
 - `settings` は安全な値だけを含む: 文字列は 4096 文字以下、制御文字なし、配列は 1000 要素以下、ネストは 12 段以下、キーは 128 文字以下。`__proto__`・`prototype`・`constructor` のキーは拒否する。
 - 登録済みの `migrateSettings` を通す。移行できなければそのウィジェットを拒否する。
 
-**未検証の項目 (要確認)**: グリッド衝突の解消、端末ごとの最大サイズ、XSS や危険なリンクの検査は、検証関数ではまだ行っていない。クライアント側で描画する前に、これらを必ず確認すること。
+検証では端末列数、配置範囲、衝突解消、設定値のサイズ・深さ・危険な prototype key、widget 固有設定を扱う。未知 widget は既存保存データの互換性を保つため読み込み時に残すが、編集画面から新規追加はできない。
 
 ### 15. ウィジェットを追加する
 
@@ -365,24 +363,23 @@ interface SystemDashboardDefaults { schemaVersion: number; revision: number; lay
 | 単体 | `test/ut/dashboard-layout-validation.test.js` | レイアウトの検証・移行 (実装済み) |
 | 単体 | `test/ut/dashboard-layout-settings-util.test.js` | 下書き・公開・履歴・復元、端末単位の競合回復 |
 | 単体 | `test/ut/dashboard-layout-api-model.test.js` | ClientSetting のユーザー分離、匿名拒否、同時更新、AppSetting 保存境界 |
+| 単体 | `test/ut/client-dashboard-layout-sync.test.js` | サーバー/ユーザー別ローカル保存、オフライン pending、409競合の保持・解決 |
+| 単体 | `test/ut/dashboard-widget-settings.test.js` | 16 ウィジェットの登録・既定値・設定検証 |
+| 結合 (実 SQLite) | `test/ita/dashboard-layout-settings-sqlite.test.js` | 標準設定と個人設定の CAS、別端末分離、保存値維持 |
+| 結合 (HTTP / OpenAPI) | `test/ita/dashboard-layout-openapi-auth.test.js` | 一般利用者と管理者の認可境界 |
 | 単体 | `test/ut/dashboard-continue-watching-state.test.js` | 視聴再開の状態 (既存) |
 | 結合 (実 SQLite) | `test/ita/recorded-toru-snapshot-migration.test.js` | 録画のトル数列の up/down/up、既存行は NULL のまま、0 の保存 |
 
-仕様上、追加が必要なテスト (未作成):
-
-- KonomiTV と同一入力・同一出力の統計 (基準値・倍率・人気度・順序)。3 倍・6 倍・12 倍の境界。BS と CS の補正。
-- 異常なバイナリ、重複レコード、0 と未取得の区別、基準値なし。
-- 複数地域、EID 再利用、不明な番組 ID、外部 API のタイムアウト、一部地域の失敗、キャッシュ復元・破損・期限切れ、同時更新防止、機能無効化。
-- レイアウト設定の認証済み API を通した管理者拒否、異端末の同時編集、保存失敗後の実ブラウザ再同期、インポート UI の検証。
+関連テストは `test:ci` に含まれる。ダッシュボードではレイアウト検証・履歴・16 widget registry・ユーザー分離・同一/異端末競合・オフライン同期・SQLite CAS・管理 API 認証を確認する。ホーム集約 API は録画中・最近の録画・予約一覧・予約件数を1応答で返し、残る widget は必要な機能 API を使う。Toru ではバイナリ境界・重複・統計境界・キャッシュ・0/未取得・予約状態一括取得・録画スナップショット・マイグレーションを確認する。
 
 テストの方法は [testing.md](testing.md) を参照する。テストにはテスト用データを使い、**本番データ取得処理にフィクスチャを残さない**。
 
 ### 17. 設定・DB・API
 
-- **設定**: トル数機能の項目 (有効/無効、更新間隔など) は未追加。追加するときは `src/model/config/ConfigSchema.ts` に定義し、両テンプレートと `conf-manual.md` を更新する (`add-config-option` を使う)。機能フラグ `featureFlags` は opt-out (未指定は有効) である。
-- **DB**: 録画のトル数列は `recorded` に NULL 許容で追加済み (SQLite / MySQL 両方)。新しい列を足すときは `db-migration` を使い、両方のマイグレーションを生成する。
-- **API**: レイアウト API は実装済み。トル数の API は Toru 実装状況を参照し、追加・変更時は `api.yml` を正として `add-api-endpoint` を使う。
-  - 契約案 (作業中。確定ではない): `GET /api/schedules/toru-counts`、`GET /api/schedules/toru-ranking`、`GET /api/schedules/toru-status`、`POST /api/schedules/toru-refresh` (管理者のみ)。
+- **設定**: Torne 連携は `EPGSTATION_TORU_ENABLED=true` と6個の管理者設定環境変数が揃った場合だけ有効。認証情報は GUI/API から読み書きしない。
+- **DB**: 録画のトル数列は NULL 許容。SQLite / MySQL / PostgreSQL の migration を用意する。
+- **API**: レイアウト API とトル数 API は実装済み。API 契約は `api.yml`、共有型は `api.d.ts` を参照する。
+  - `GET /api/schedules/toru-counts`、`GET /api/schedules/toru-ranking`、`GET /api/schedules/toru-status`、`POST /api/schedules/toru-refresh` (管理者のみ)。
   - レイアウト: `GET /api/dashboard/layouts`、`PUT /api/dashboard/layouts` (単一端末区分を `baseRevision` 比較で保存。不一致は 409)。`GET /api/dashboard/layouts/system`、`PUT /api/dashboard/layouts/system/draft`、`POST /api/dashboard/layouts/system/publish`、`POST /api/dashboard/layouts/system/rollback` は管理者限定。
   - 未取得は `items` に含めない。`count: 0` は有効な値。
   - 予約状態は番組ごとに問い合わせず、一括で取得する (N+1 の禁止)。
@@ -401,28 +398,23 @@ interface SystemDashboardDefaults { schemaVersion: number; revision: number; lay
 - **KonomiTV 由来のコード** (トル数の通信仕様とバイナリ解析、人気度の計算) は MIT ライセンスに基づく。`ToruCountParser.ts` のヘッダーに著作権表示を残している (`Copyright (c) 2021-2026 tsukumijima. MIT License.`)。移植した箇所には同じ表示を残すこと。
 - **外部 API の利用条件**: 公式の利用条件でのサービス利用は、ユーザーの利用契約に依存する。認証情報を別の目的で流用しない。第三者の認証情報をリポジトリに含めない。
 
-### 20. 既知の未完了事項 (開発者向け)
+### 20. 残っている確認 (開発者向け)
 
-本書を書いた時点で、次が未完了である。完了したら、この表から削除し、第1部の表を更新する。
+次はコード実装済みかどうかではなく、今回の環境で実測できていない項目である。
 
-| 項目 | 内容 |
+| 項目 | 未検証の理由 |
 | --- | --- |
-| トル数の DI 登録 | `TorneClient` と `ToruCountModel` が `ModelContainerSetter.ts` に登録されていない。録画側の `@optional` 注入は未束縛のため常に `undefined` になる |
-| 定期実行と起動時の初回取得 | 配線されていない。EPG 準備後の初回実行と 3 時間間隔 |
-| 鮮度と有効期限 | キャッシュに「古い」判定と 24 時間の期限が無い (録画側の 6 時間判定だけがある) |
-| 永続化 | キャッシュの保存・起動時の復元が配線されていない |
-| 番組との照合 | networkId を使っていない。放送時間帯の照合が無く、EID 再利用に対して安全ではない (13.3) |
-| API・設定・UI | 追加されていない (部品のみ作成中) |
-| レイアウト検証 | グリッド衝突・端末ごとの上限・危険な文字列の検査が未完成 |
+| 実ブラウザの desktop / tablet / mobile 操作と録画ソート表示 | Playwright Chromium が macOS sandbox の Mach port 制限で起動せず、接続ブラウザも利用不可だった |
+| iOS / Android / Capacitor 実機 | 実機・WebView を使った確認を今回実施できる接続先がない |
+| Torne 外部 API 実通信 | 認可済み認証情報が提供されていない。固定 fixture / unit test で確認 |
+| 性能の改修前後比較 | ブラウザ計測器を起動できず今回の改修コードでは比較できない。過去 `/tmp/epg-dashboard-work/` 計測は今回の実測として扱わない |
+| PostgreSQL migration 実サーバー適用 | SQL 形状テストのみで PostgreSQL サーバーなし |
 
 ### 21. 検証状況
 
-この文書を書いた作業は **ドキュメントの変更だけ** で、テストは実行していない。ドキュメントに書いた数値や挙動は、コードと契約ファイルを読んで確認したものである。
+2026-11-29 に現行 HEAD `9f46ecc7` で実施。`npm run compile`、`npm run lint`、`npm run test:ci`、`client` の `npm run build` は成功。`test:ci` は UT 3205、ITA 248、ITB 83 件が成功。管理者専用 API の 401 / 403 / 管理者成功は ITA で検証した。固定データで Toru API の契約と録画スナップショットは自動テストした。
 
-未検証の項目 (実機・外部通信・性能・iOS / Android) は、本書では「検証済み」とは書かない。検証結果は実施したときに、ここへ日付・環境・実測値とともに追記する。
-
-- 未検証: Web・iOS・Android の実機確認、番組表の性能測定、外部 API との実通信 (正規の認証情報が必要)、ダッシュボードビルダーの操作確認。
-- 未照合: トル数の通信・解析・統計が KonomiTV (`TorneClient.py` / `ProgramsRouter.py` / `ToruCountStore.ts`) と同じ出力になるか。同一入力での比較テストはまだ無い。
+Web の見た目・操作、ネイティブ実機、外部 Torne 通信、改修前後性能、PostgreSQL 実サーバーは上の表の理由で未検証。過去作業メモと今回の結果は別扱いにする。
 
 ---
 

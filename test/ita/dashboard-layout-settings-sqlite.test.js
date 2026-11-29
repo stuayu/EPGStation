@@ -76,7 +76,11 @@ test('AppSetting と ClientSetting の CAS は SQLite に永続化され、隠�
             userA.putDashboardLayout(7, 'desktop', value, 0),
             userB.putDashboardLayout(7, 'desktop', value, 0),
         ]);
-        assert.equal(personalWrites.filter(result => result.status === 'fulfilled').length, 1);
+        assert.equal(
+            personalWrites.filter(result => result.status === 'fulfilled').length,
+            1,
+            JSON.stringify(personalWrites.map(result => result.status === 'rejected' ? result.reason.message : 'fulfilled')),
+        );
         assert.equal(personalWrites.filter(result => result.status === 'rejected').length, 1);
         const personal = await userA.getDashboardLayouts(7);
         assert.equal(personal.desktop.layout.widgets[0].hidden, true);
@@ -86,6 +90,33 @@ test('AppSetting と ClientSetting の CAS は SQLite に永続化され、隠�
         assert.equal((await userA.getDashboardLayouts(7)).desktop.layout.widgets[0].hidden, true);
         assert.equal((await userA.getDashboardLayouts(8)).desktop.mode, 'inherit');
         await assert.rejects(userA.put(7, { dashboardLayouts: {} }, syncState.updatedAt), /InvalidClientSettings/);
+
+        const mixedWrites = await Promise.allSettled([
+            userA.put(15, { settings: { themeColor: 'blue' } }, 0),
+            userB.putDashboardLayout(16, 'desktop', value, 0),
+            userA.put(17, { settings: { themeColor: 'green' } }, 0),
+        ]);
+        assert.deepEqual(
+            mixedWrites.map(result => result.status),
+            ['fulfilled', 'fulfilled', 'fulfilled'],
+            JSON.stringify(mixedWrites.map(result => result.status === 'rejected' ? result.reason.message : 'fulfilled')),
+        );
+        assert.deepEqual((await userA.get(15)).settings, { settings: { themeColor: 'blue' } });
+        assert.equal((await userB.getDashboardLayouts(16)).desktop.revision, 1);
+        assert.deepEqual((await userA.get(17)).settings, { settings: { themeColor: 'green' } });
+
+        const sameUserState = await userA.get(7);
+        const sameUserWrites = await Promise.allSettled([
+            userA.put(7, { settings: { themeColor: 'navy' } }, sameUserState.updatedAt),
+            userB.putDashboardLayout(7, 'tablet', value, 0),
+        ]);
+        assert.deepEqual(
+            sameUserWrites.map(result => result.status),
+            ['fulfilled', 'fulfilled'],
+            JSON.stringify(sameUserWrites.map(result => result.status === 'rejected' ? result.reason.message : 'fulfilled')),
+        );
+        assert.deepEqual((await userA.get(7)).settings.settings, { themeColor: 'navy' });
+        assert.equal((await userA.getDashboardLayouts(7)).tablet.revision, 1);
     } finally {
         await dataSource.destroy();
     }

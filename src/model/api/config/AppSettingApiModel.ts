@@ -318,6 +318,9 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
             const currentValue = typeof current?.value === 'object' && current.value !== null && !Array.isArray(current.value)
                 ? current.value as Record<string, unknown>
                 : {};
+            if (Object.hasOwn(currentValue, 'systemLayouts')) {
+                throw new Error('AppSettingInvalid:dashboard.systemLayouts must use the dedicated dashboard layout API');
+            }
             const latest = await this.history.findLatest(key);
             let previousHasSystemLayouts = false;
             if (latest !== null) {
@@ -329,7 +332,7 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
                     // popLatest() の既存 validation が不正な履歴を拒否する。
                 }
             }
-            if (Object.hasOwn(currentValue, 'systemLayouts') || previousHasSystemLayouts) {
+            if (previousHasSystemLayouts) {
                 throw new Error('AppSettingInvalid:dashboard.systemLayouts must use the dedicated dashboard layout API');
             }
         }

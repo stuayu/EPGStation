@@ -20,6 +20,9 @@ export const get: Operation = async (req, res) => {
         if (typeof req.query.isReverse !== 'undefined') {
             option.isReverse = req.query.isReverse as any;
         }
+        if (req.query.sortBy === 'toruCount') {
+            option.sortBy = 'toruCount';
+        }
         if (typeof req.query.ruleId !== 'undefined') {
             option.ruleId = parseInt(req.query.ruleId as any, 10);
         }
@@ -61,6 +64,13 @@ get.apiDoc = {
         },
         {
             $ref: '#/components/parameters/IsReverse',
+        },
+        {
+            name: 'sortBy',
+            in: 'query',
+            required: false,
+            schema: { type: 'string', enum: ['toruCount'] },
+            description: '録画時点のトル数降順。未取得値は末尾、同数は録画日時・IDの降順',
         },
         {
             $ref: '#/components/parameters/QueryRuleId',

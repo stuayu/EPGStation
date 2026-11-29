@@ -32,7 +32,7 @@ EPGSTATION_TORNE_VERSION=...
 
 ## API
 
-`GET /api/schedules/toru-counts` は任意の `programIds` (カンマ区切り、最大500件) と `regionId` を受け付ける。未取得番組は items に含めず、0 は count=0 で返す。ランキング API は `startAt` / `endAt`、放送グループ、地域、genre、無料放送、放送中の除外、予約カテゴリ (`reserved` / `unreserved` / `conflict` / `skipped` / `duplicate`)、sort、offset、limit を受け付け、フィルターとソート後にページングする。予約と録画状態は番組IDをまとめて検索し、N+1 の状態照会はしない。失敗・部分録画は正常な `recorded` と誤認せず `unknown` にする。ランキングの未取得値は `toru: null`。
+`GET /api/schedules/toru-counts` は任意の `programIds` (カンマ区切り、最大500件) と `regionId` を受け付ける。未取得番組は items に含めず、0 は count=0 で返す。対応放送波は GR / NW1〜NW40、BS、CS に限り、BS4K や SKY などを BS / CS へ読み替えない。ランキング API は `startAt` / `endAt`、放送グループ、地域、genre、無料放送、放送中の除外、予約カテゴリ (`reserved` / `unreserved` / `conflict` / `skipped` / `duplicate`)、sort、offset、limit を受け付け、フィルターとソート後にページングする。予約と録画状態は番組IDをまとめて検索し、N+1 の状態照会はしない。`recordingStatus=completed` の録画だけを `recorded` とし、失敗・部分録画・中止・状態不明は `unknown` にする。ランキングの未取得値は `toru: null`。
 
 手動更新は管理者のみ。認証情報不足・機能無効は 503、15 分内の再要求は 429、上流取得失敗は資格情報や応答内容を含めず 502 とする。更新中の同時要求は同じ更新 Promise を共有する。
 
@@ -50,6 +50,7 @@ EPGSTATION_TORNE_VERSION=...
 - **ランキング** (`/ranking`) の絞り込み・並び替え・ページングはすべてサーバ側。画面は 20 件ずつ、最大 100 件まで読み込む。詳細・予約は既存の `ProgramDialog` を使う (予約状態は `toDialogReserve()` で渡す)。
 - **検索** は `ScheduleSearchOption.toruSort` を送り、並び替えは次の検索からサーバ側で行う。取得済みページだけを並べ替えない。
 - **録画済み** は録画開始時点の `toruCount` / `toruHighlightBase` / `toruCapturedAt` を「録画時 トル」として表示する。値が null の録画には何も出さず、現在値で補完しない (`RecordedToruSnapshot`、`getRecordedToruSnapshot()`)。
+- 録画一覧のタイトルバーの並べ替えボタンで、通常の録画日時順と録画スナップショットのトル数順を切り替える。トル数順は DB がページ取得前に並べ、未取得を末尾、同数を録画日時・録画 ID の降順で安定させる。
 - **視聴画面** は放送中・次番組のトル数を番組一覧に表示する。プレイヤー・再生処理には触れない。
 - **更新のタイミング**: 番組表は再接続・タブの前面復帰時に全件を取り直す (10 分以内は省略)。予約一覧・ランキングは既存の `onUpdateState` (予約変更の通知) で読み込み済みの範囲を取り直す。
 

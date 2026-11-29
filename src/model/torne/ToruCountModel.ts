@@ -7,7 +7,12 @@ import ToruCountParser from './ToruCountParser';
 import ToruCountStatistics from './ToruCountStatistics';
 import { RegionalToruRecord, ToruCacheSnapshot, ToruProgramCount, ToruProgramIdentity } from './ToruCountTypes';
 
-const GROUP_BY_TYPE: Record<string, 1 | 2 | 5> = { GR: 1, BS: 2, CS: 5 };
+const GROUP_BY_TYPE: Record<string, 1 | 2 | 5> = {
+    GR: 1,
+    BS: 2,
+    CS: 5,
+    ...Object.fromEntries(Array.from({ length: 40 }, (_value, index) => [`NW${index + 1}`, 1])),
+};
 
 @injectable()
 export default class ToruCountModel implements IToruCountModel {
@@ -121,7 +126,7 @@ export default class ToruCountModel implements IToruCountModel {
             if (!channel.isWatchable || group === undefined) continue;
             serviceMap.set(`${group}/${channel.serviceId}`, channel.networkId);
             const regionId = channel.serviceId >>> 10;
-            if (channel.type === 'GR' && regionId >= 10 && regionId <= 62) regions.add(regionId);
+            if ((channel.type === 'GR' || /^NW(?:[1-9]|[1-3]\d|40)$/.test(channel.type)) && regionId >= 10 && regionId <= 62) regions.add(regionId);
         }
         if (serviceMap.size === 0) return false;
         if (regions.size === 0) regions.add(23);

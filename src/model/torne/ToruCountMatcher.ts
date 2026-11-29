@@ -1,6 +1,9 @@
 import { RegionalToruRecord, ToruProgramIdentity } from './ToruCountTypes';
 
-const GROUP_BY_TYPE: Record<string, number> = { GR: 1, BS: 2, CS: 5 };
+const GROUP_BY_TYPE: Record<string, number> = {
+    GR: 1, BS: 2, CS: 5,
+    ...Object.fromEntries(Array.from({ length: 40 }, (_value, index) => [`NW${index + 1}`, 1])),
+};
 
 export interface MatchedToruCount {
     programId: string;

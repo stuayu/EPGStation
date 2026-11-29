@@ -15,7 +15,7 @@ function response(records, group = 1) {
     buffer.writeBigUInt64BE((BigInt(group) << 60n) | BigInt(records.length), 8);
     records.forEach(([sid, eid, count], index) => {
         const offset = 16 + index * 8;
-        buffer.writeUInt32BE((sid << 16) | eid, offset);
+        buffer.writeUInt32BE((sid * 0x10000 + eid) >>> 0, offset);
         buffer.writeUInt32BE(count, offset + 4);
     });
     return buffer;
@@ -225,4 +225,24 @@ test('model atomically refreshes every region, preserves zero and retains old da
     assert.equal(await model.refreshManually(channels, programs, new Date('2026-01-01T16:05:00Z')), false);
     model.rematch([]);
     assert.deepEqual(model.snapshot().programCounts, {});
+});
+
+test('model treats NW1 through NW40 as terrestrial channels and fetches their encoded region', async () => {
+    const sid = (41 << 10) | 1;
+    const requestedRegions = [];
+    const model = new Model({
+        fetchRegion: async regionId => {
+            requestedRegions.push(regionId);
+            return response([[sid, 7, 20]]);
+        },
+    });
+    const channels = [{ type: 'NW32', serviceId: sid, networkId: 1, isWatchable: true }];
+    const programs = [{
+        id: 'nw-program', networkId: 1, serviceId: sid, eventId: 7,
+        startAt: Date.parse('2026-01-01T16:00:00Z'), endAt: Date.parse('2026-01-01T17:00:00Z'), channelType: 'NW32',
+    }];
+
+    assert.equal(await model.refresh(channels, programs, new Date('2026-01-01T12:00:00Z')), true);
+    assert.deepEqual(requestedRegions, [41]);
+    assert.equal(model.snapshot().programCounts['nw-program'].count, 20);
 });

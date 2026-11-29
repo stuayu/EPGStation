@@ -5,6 +5,7 @@ const path = require('node:path');
 const { createRequire } = require('node:module');
 const test = require('node:test');
 const clientRequire = createRequire(path.resolve(__dirname, '../../client/package.json'));
+clientRequire('reflect-metadata');
 const ts = clientRequire('typescript');
 const loaded = new Map();
 

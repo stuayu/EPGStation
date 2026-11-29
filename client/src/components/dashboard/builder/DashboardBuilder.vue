@@ -97,10 +97,10 @@
             </DashboardCanvas>
 
             <div class="mobile-actions d-flex ga-2 pt-1">
-                <v-btn class="flex-grow-1" variant="tonal" color="primary" min-height="48" prepend-icon="mdi-plus" v-on:click="paletteOpen = true">
+                <v-btn class="mobile-action-button" variant="tonal" color="primary" min-height="48" prepend-icon="mdi-plus" v-on:click="paletteOpen = true">
                     ウィジェットを追加
                 </v-btn>
-                <v-btn class="flex-grow-1" variant="tonal" min-height="48" prepend-icon="mdi-tune" :disabled="selectedWidget === null" v-on:click="propertiesOpen = true">
+                <v-btn class="mobile-action-button" variant="tonal" min-height="48" prepend-icon="mdi-tune" :disabled="selectedWidget === null" v-on:click="propertiesOpen = true">
                     選択中を編集
                 </v-btn>
             </div>
@@ -760,4 +760,13 @@ export default toNative(DashboardBuilder);
     overflow: hidden
     text-overflow: ellipsis
     white-space: nowrap
+
+.mobile-actions
+    width: 100%
+    min-width: 0
+
+.mobile-action-button
+    flex: 1 1 0
+    min-width: 0
+
 </style>

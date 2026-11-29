@@ -19,7 +19,7 @@ function makeSettingsModel() {
     const rows = new Map();
     const repository = {
         findOneBy: async ({ userId }) => rows.get(userId) ?? null,
-        create: value => ({ ...value, settings: '{}', updatedAt: 0 }),
+        create: value => ({ ...value, settings: value.settings ?? '{}', updatedAt: value.updatedAt ?? 0 }),
         save: async entity => { rows.set(entity.userId, { ...entity }); return entity; },
         insert: async entity => {
             if (rows.has(entity.userId)) throw Object.assign(new Error('duplicate userId'), { code: 'ER_DUP_ENTRY' });
@@ -34,7 +34,7 @@ function makeSettingsModel() {
         },
     };
     const manager = { getRepository: () => repository };
-    const connection = { getRepository: () => repository, transaction: callback => callback(manager) };
+    const connection = { options: { type: 'better-sqlite3' }, getRepository: () => repository, transaction: callback => callback(manager) };
     const model = new ClientSettingsApiModel({ getConnection: async () => connection });
     return { model, rows, repository };
 }
@@ -83,7 +83,11 @@ test('別プロセスの同じ revision 更新は ClientSetting.updatedAt CAS �
     const first = makeSettingsModel();
     const second = new ClientSettingsApiModel({ getConnection: async () => {
         const repository = first.repository;
-        return { getRepository: () => repository, transaction: callback => callback({ getRepository: () => repository }) };
+        return {
+            options: { type: 'better-sqlite3' },
+            getRepository: () => repository,
+            transaction: callback => callback({ getRepository: () => repository }),
+        };
     } });
     const results = await Promise.allSettled([
         first.model.putDashboardLayout(31, 'desktop', custom('desktop'), 0),
@@ -150,4 +154,44 @@ test('システム標準の同一 revision は複数モデル間でも永続 CAS
     assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
     assert.match(results.find(result => result.status === 'rejected').reason.message, /DashboardDefaultsConflict/);
     assert.equal(stored.systemLayouts.draft.revision, 1);
+});
+
+test('SQLite 接続だけは書き込み transaction を直列化し、MySQL pool は並行実行する', async () => {
+    const measureMaxActiveTransactions = async type => {
+        const rows = new Map();
+        let activeTransactions = 0;
+        let maxActiveTransactions = 0;
+        const repository = {
+            findOneBy: async ({ userId }) => rows.get(userId) ?? null,
+            create: value => value,
+            insert: async entity => {
+                rows.set(entity.userId, entity);
+                return { identifiers: [{ userId: entity.userId }] };
+            },
+        };
+        const manager = { getRepository: () => repository };
+        const connection = {
+            options: { type },
+            transaction: async callback => {
+                activeTransactions++;
+                maxActiveTransactions = Math.max(maxActiveTransactions, activeTransactions);
+                await Promise.resolve();
+                try {
+                    return await callback(manager);
+                } finally {
+                    activeTransactions--;
+                }
+            },
+        };
+        const model = new ClientSettingsApiModel({ getConnection: async () => connection });
+        await Promise.all([
+            model.put(51, { source: 'sqlite-or-pool-test' }, 0),
+            model.put(52, { source: 'sqlite-or-pool-test' }, 0),
+        ]);
+        return maxActiveTransactions;
+    };
+
+    assert.equal(await measureMaxActiveTransactions('better-sqlite3'), 1);
+    assert.equal(await measureMaxActiveTransactions('sqlite'), 1);
+    assert.equal(await measureMaxActiveTransactions('mysql'), 2);
 });

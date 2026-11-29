@@ -1069,6 +1069,8 @@ export interface GetRecordedOption {
     offset?: number;
     limit?: number;
     isReverse?: boolean;
+    /** Sort by the recording-time Toru snapshot before applying offset/limit. */
+    sortBy?: 'toruCount';
     ruleId?: RuleId;
     channelId?: ChannelId;
     genre?: ProgramGenreLv1;

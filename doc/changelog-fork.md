@@ -3802,3 +3802,20 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
 - レイアウト JSON は共有レジストリ検証器で検証する。汎用 `/client-settings` PUT からのレイアウト更新を拒否し、専用 API の revision 検証を迂回させない。
 - 詳細: `doc/customizable-dashboard.md` の第 1・16〜18 節。
 - 検証: `npm run test:ut` 成功 (全体行カバレッジ 82.87%)。client build は同作業の別記録を参照。実ブラウザ同期、管理者権限の HTTP 結合確認は未検証。
+
+## 2026-11-29 ダッシュボード同期テストとトル数録画一覧の補完
+
+- 個人設定の UT Repository が `create()` で保存値を空 JSON に置き換えていたため、ユーザー分離・同端末競合・別プロセス CAS の再現性が失われていた。スタブを TypeORM の受け渡しに合わせ、別端末更新の独立保存も含めて確認する。
+- クライアント設定同期テストに `reflect-metadata` をロードし、テストファイル単体でも decorator 初期化できるようにした。AppSetting undo は現在値にシステム標準がある場合、履歴 DB を参照する前に専用 API の利用を拒否する。
+- 録画一覧へ録画時点トル数順の切替を追加。API の `sortBy=toruCount` は SQL で `NULL` を末尾にしてから offset / limit を適用し、同数は録画日時・ID の降順で整列する。
+- Toru 状態は `recordingStatus=completed` だけを録画済みにし、partial / failed / canceled / null を `unknown` とする。トル数の放送グループは GR / NW1〜NW40 / BS / CS を明示し、未対応波を BS に割り当てない。
+- 詳細: `doc/customizable-dashboard.md`、`doc/toru-integration.md`。
+- 検証: `npm run compile`・`npm run lint`・`npm run test:ci`・`cd client && npm run build` 成功。UT 3205 / ITA 248 / ITB 83 件が成功し、dashboard layout OpenAPI の匿名 401・一般ユーザー 403・管理者 200 も ITA で確認した。録画一覧の URL 切替 UI を追加したが、Playwright Chromium はこの macOS sandbox で Mach port 起動制限により開始できず、接続済みブラウザも利用不可だったため画面幅・操作・実測性能は未検証。iOS / Android 実機と Torne 認証情報も今回利用できず未検証。過去 `/tmp/epg-dashboard-work/` の画像・計測は今回の証拠として扱わない。
+
+## 2026-11-29 レビュー指摘の修正
+
+- Recorded のトル数順で CASE 式を直接 `ORDER BY` せず、NULL 判定の計算列を選択して別名で並べる。TypeORM の JOIN + skip/take distinct pagination で alias error を避け、NULL 末尾・0 件・同値時の録画日時 / ID 降順を保つ。`hasOriginalFile` の再取得後もページ内 ID 順を維持する。
+- クライアント設定の transaction は SQLite / better-sqlite3 の DataSource ごとに直列化する。標準設定と個人 dashboard の両方を同じ queue に通し、ユーザー単位のロック、CAS / 409、ユーザー分離を維持する。MySQL pool は並行 transaction のままにする。
+- ダッシュボード編集のモバイル操作ボタンは可用幅内で縮む。シリーズ表示中は録画トル数順を無効化し、ハンドラも URL を変更しない。
+- 検証: `npm run compile`、`npm run lint`、`npm run test:ci`、`cd client && npm run build`、`git diff --check` は成功。ITA 249 件、ITB 83 件が成功し、UT カバレッジは 82.86%。build には Vite の既存 deprecation / chunk size warning が出る。実 WebKit 320px の修正後 bounding box とタップ操作は未検証。ブラウザ起動は Playwright cache 作成時の `EPERM` で止まったため再試行せず、レビュー時に計測された修正前 scrollWidth 336px / 編集ボタン右端 335.7px を記録する。
+- WebKit 録画一覧の console error は実アプリ再現を確認できていない。実 API は `/api/rules/keyword` から `{ items: [...] }` を返すが、fixture は未実装時に `{}` を返し得る。PWA の Service Worker が有効な状態では `page.route()` interception が迂回される可能性があるため、実ブラウザでの確認時は Service Worker を block し、fixture に正しい API 応答を用意する。
