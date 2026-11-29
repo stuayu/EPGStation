@@ -2,7 +2,7 @@ import BaseVide from './BaseVideo';
 import type { RecordedStreamingType } from '@/util/StreamingTypeUtil';
 import * as apid from '../../../../api';
 
-export type VideoType = 'Normal' | 'RecordedStreaming' | 'LiveHLS' | 'RecordedHLS' | 'LiveMpegTs' | 'OfflineHLS' | 'OfflineOriginalMpeg2' | 'OfflineOriginalHevc';
+export type VideoType = 'Normal' | 'ExternalDlna' | 'RecordedStreaming' | 'LiveHLS' | 'RecordedHLS' | 'LiveMpegTs' | 'OfflineHLS' | 'OfflineOriginalMpeg2' | 'OfflineOriginalHevc';
 
 interface VideoParamBase {
     type: VideoType;
@@ -27,6 +27,22 @@ export interface NormalVideoParam extends VideoParamBase {
     videoFileId?: apid.VideoFileId;
     src: string;
     playPosition?: number; // 視聴 URL の position (秒)。視聴位置の履歴より優先し、範囲外は無視する
+}
+
+/**
+ * 外部機器 (DLNA) の録画を直接再生する。通常録画の識別子 (videoFileId / recordedId) は持たない。
+ * videoFileId / recordedId は never で宣言し、値を入れると型エラーになる (履歴・録画 API へ流れ込ませない)。
+ * 再生は Range 非対応の直接配信 (DPlayer の normal) で、シーク・チャプター・実況・データ放送などは対象外。
+ */
+export interface ExternalDlnaParam extends VideoParamBase {
+    type: 'ExternalDlna';
+    deviceId: string;
+    itemId: string;
+    resource: number; // 再生するリソース番号 (1 始まり)
+    src: string; // ./api/dlna/devices/{deviceId}/items/{itemId}/stream?resource={n}
+    title: string; // 表示用の録画名
+    videoFileId?: never;
+    recordedId?: never;
 }
 
 export interface OfflineHLSVideoParam extends OfflineVideoParamBase {
@@ -80,4 +96,4 @@ export interface LiveMpegTsVideoParam extends VideoParamBase {
     directMpeg2?: boolean;
 }
 
-export type BaseVideoParam = NormalVideoParam | OfflineHLSVideoParam | OfflineOriginalMpeg2Param | OfflineOriginalHevcParam | RecordedStreamingParam | LiveHLSParam | RecordedHLSParam | LiveMpegTsVideoParam;
+export type BaseVideoParam = NormalVideoParam | ExternalDlnaParam | OfflineHLSVideoParam | OfflineOriginalMpeg2Param | OfflineOriginalHevcParam | RecordedStreamingParam | LiveHLSParam | RecordedHLSParam | LiveMpegTsVideoParam;

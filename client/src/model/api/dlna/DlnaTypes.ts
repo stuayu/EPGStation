@@ -4,6 +4,7 @@
  * 画面はこの型へ変換 (DlnaItemUtil.parseDlnaItem) してから使う。
  * 形は src/model/dlna/sync/DlnaCacheMapper.ts (保存時の要約) と一致させること。
  */
+import type * as apid from '../../../../../api';
 
 /** 残りコピー回数。null = 不明 (機器が返さない・非対応) */
 export interface DlnaCopyProtection {
@@ -92,3 +93,12 @@ export interface DlnaItemPageView {
     total: number;
     items: DlnaItemView[];
 }
+
+/** 再生可否の状態 (サーバ判定の結果をそのまま使う。UI で再判定しない) */
+export type DlnaPlaybackStatus = apid.DlnaPlaybackStatus;
+
+/** 再生候補の版 (移動専用の版は含まれない) */
+export type DlnaPlaybackResourceInfo = apid.DlnaPlaybackResourceInfo;
+
+/** 再生可否の応答 (GET /api/dlna/devices/{deviceId}/items/{itemId}/playback) */
+export type DlnaPlaybackAvailability = apid.DlnaPlaybackAvailability;
