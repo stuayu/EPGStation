@@ -516,6 +516,37 @@
                                     </v-table>
                                 </v-card>
 
+                                <!-- 管理者だけに出す保守ジョブ (認証が解決してから出す) -->
+                                <template v-if="isMaintenanceVisible === true">
+                                    <v-divider class="my-4"></v-divider>
+                                    <SeriesMaintenanceJobPanel
+                                        title="不足情報の自動修復"
+                                        description="話数・サブタイトル・放送回が欠けた録画だけを、しょぼいカレンダーと作品辞書で補完します。手動で確定した録画は変更しません。"
+                                        kind="repair"
+                                        start-label="未確定情報だけ一括修復"
+                                        :status="repairStatus"
+                                        :disabled="repairDisabled"
+                                        :starting="repairStarting"
+                                        :other-busy="repairOtherBusy"
+                                        @start="startMaintenance('repair')"
+                                        @cancel="cancelMaintenance('repair')"
+                                    ></SeriesMaintenanceJobPanel>
+
+                                    <v-divider class="my-4"></v-divider>
+                                    <SeriesMaintenanceJobPanel
+                                        title="録画品質の自動検査"
+                                        description="動画ファイルの存在・形式・再生時間を軽く確認します。全編のデコードはしません。録画中の録画は対象外です。"
+                                        kind="quality"
+                                        start-label="録画品質を一括検査"
+                                        :status="qualityStatus"
+                                        :disabled="qualityDisabled"
+                                        :starting="qualityStarting"
+                                        :other-busy="qualityOtherBusy"
+                                        @start="startMaintenance('quality')"
+                                        @cancel="cancelMaintenance('quality')"
+                                    ></SeriesMaintenanceJobPanel>
+                                </template>
+
                                 <v-divider class="my-4"></v-divider>
                                 <div class="text-subtitle-1 mb-2">放送回コメントの修復 (旧データの移し替え)</div>
                                 <div class="text-caption mb-2">
@@ -1053,6 +1084,8 @@ import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import IScrollPositionState from '@/model/state/IScrollPositionState';
 import { isFeatureEnabled } from '@/util/FeatureFlags';
+import SeriesMaintenanceJobPanel from '@/components/series/SeriesMaintenanceJobPanel.vue';
+import SeriesMaintenanceUtil, { MaintenanceBusyStates, MaintenanceJobKind } from '@/util/SeriesMaintenanceUtil';
 import DateUtil from '@/util/DateUtil';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../api';
@@ -1086,7 +1119,7 @@ interface ChannelMapEntryForm {
     syobocal: boolean;
 }
 
-@Component({ components: { TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager } })
+@Component({ components: { TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager, SeriesMaintenanceJobPanel } })
 class SystemSetting extends Vue {
     // 一括解析ジョブの進捗ポーリング間隔
     private static readonly ANALYZE_JOB_POLLING_INTERVAL = 2000;
@@ -1207,6 +1240,8 @@ class SystemSetting extends Vue {
             this.authUsers = await this.authApi.listUsers();
         } catch (err) {
             console.error(err);
+        } finally {
+            this.authResolved = true;
         }
     }
 
@@ -1332,6 +1367,19 @@ class SystemSetting extends Vue {
     backfillOnlyUnlinked = false;
     backfillLatest: string = '';
     private backfillPollTimer: ReturnType<typeof setInterval> | null = null;
+    // 不足情報の自動修復・録画品質の自動検査 (管理者だけ。状態はサーバの status を唯一の正にする)
+    repairStatus: apid.SeriesRepairStatus | null = null;
+    repairStarting = false;
+    repairDisabled = false;
+    qualityStatus: apid.SeriesQualityInspectionStatus | null = null;
+    qualityStarting = false;
+    qualityDisabled = false;
+    // 認証状態の取得が終わったか (終わるまで管理操作は出さない)
+    authResolved = false;
+    private maintenancePollTimers: { repair: ReturnType<typeof setInterval> | null; quality: ReturnType<typeof setInterval> | null } = {
+        repair: null,
+        quality: null,
+    };
     // 放送回コメントの修復 (旧データの移し替え)
     commentRepairStatus: SeriesCommentRepairStatus | null = null;
     commentRepairStarting = false;
@@ -1520,6 +1568,33 @@ class SystemSetting extends Vue {
         return DateUtil.format(new Date(unixtimeMs), 'yyyy/MM/dd hh:mm:ss');
     }
 
+    /**
+     * 管理操作 (修復・検査) を出してよいか。認証が解決済みで、システム管理者のときだけ true
+     */
+    get isMaintenanceVisible(): boolean {
+        return this.authResolved === true && this.isAdmin === true && this.isEnabledSeriesLibrary === true;
+    }
+
+    /**
+     * 他の保守ジョブ (バックフィル・再解析・コメント修復・もう一方の修復/検査) の実行状態。サーバの status から読む
+     */
+    get maintenanceBusyStates(): MaintenanceBusyStates {
+        return {
+            backfill: this.backfillStatus?.state,
+            commentRepair: this.commentRepairStatus?.running,
+            repair: this.repairStatus?.state,
+            quality: this.qualityStatus?.state,
+        };
+    }
+
+    get repairOtherBusy(): boolean {
+        return SeriesMaintenanceUtil.isOtherJobBusy('repair', this.maintenanceBusyStates);
+    }
+
+    get qualityOtherBusy(): boolean {
+        return SeriesMaintenanceUtil.isOtherJobBusy('quality', this.maintenanceBusyStates);
+    }
+
     settings: any = {
         metadata: {
             annict: { enabled: false, token: '', syncEnabled: true, workSyncIntervalMs: 7 * 24 * 60 * 60 * 1000 },
@@ -1564,6 +1639,10 @@ class SystemSetting extends Vue {
 
     async mounted() {
         try {
+            // シリーズ詳細などからの「進捗を見る」導線は ?tab=series で開く
+            if (this.$route.query.tab === 'series') {
+                this.tab = 'series';
+            }
             // 認証有効時、一般ユーザーはこの画面を開けない (API 側も 403 で弾く)
             await this.loadAuth();
             if (this.isAdmin === false) {
@@ -1618,6 +1697,10 @@ class SystemSetting extends Vue {
             if (this.isEnabledSeriesLibrary === true) {
                 await this.refreshBackfillStatus();
                 await this.refreshCommentRepairStatus();
+                if (this.isMaintenanceVisible === true) {
+                    await this.refreshMaintenanceStatus('repair');
+                    await this.refreshMaintenanceStatus('quality');
+                }
                 await this.loadAliases();
                 await this.loadEmptySeries();
                 await this.loadMetrics();
@@ -1736,6 +1819,8 @@ class SystemSetting extends Vue {
 
     beforeUnmount() {
         this.stopBackfillPolling();
+        this.stopMaintenancePolling('repair');
+        this.stopMaintenancePolling('quality');
         this.stopCommentRepairPolling();
         // ジョブ自体はサーバー側で進み続けるので、ここでは進捗の取得だけをやめる
         this.stopAnalyzeJobPolling();
@@ -1980,6 +2065,103 @@ class SystemSetting extends Vue {
         } finally {
             this.annictWorkSyncing = false;
         }
+    }
+
+    /**
+     * 不足情報の自動修復 / 録画品質の自動検査の状態をサーバから取り直す。
+     * 404 は機能が無効、それ以外の失敗は表示を変えず記録だけする
+     * @param kind: MaintenanceJobKind
+     */
+    async refreshMaintenanceStatus(kind: MaintenanceJobKind): Promise<void> {
+        try {
+            if (kind === 'repair') {
+                this.repairStatus = await this.seriesApi.getRepairStatus();
+                this.repairDisabled = false;
+            } else {
+                this.qualityStatus = await this.seriesApi.getQualityInspectionStatus();
+                this.qualityDisabled = false;
+            }
+            if (this.maintenanceStatusOf(kind)?.state === 'running') {
+                this.startMaintenancePolling(kind);
+            } else {
+                this.stopMaintenancePolling(kind);
+            }
+        } catch (err: any) {
+            if (err?.response?.status === 404) {
+                if (kind === 'repair') this.repairDisabled = true;
+                else this.qualityDisabled = true;
+            } else {
+                console.error(err);
+            }
+            this.stopMaintenancePolling(kind);
+        }
+    }
+
+    private maintenanceStatusOf(kind: MaintenanceJobKind): { state: string } | null {
+        return kind === 'repair' ? this.repairStatus : this.qualityStatus;
+    }
+
+    startMaintenancePolling(kind: MaintenanceJobKind): void {
+        if (this.maintenancePollTimers[kind] !== null) {
+            return;
+        }
+        this.maintenancePollTimers[kind] = setInterval(() => {
+            void this.refreshMaintenanceStatus(kind);
+        }, 2000);
+    }
+
+    stopMaintenancePolling(kind: MaintenanceJobKind): void {
+        const timer = this.maintenancePollTimers[kind];
+        if (timer !== null) {
+            clearInterval(timer);
+            this.maintenancePollTimers[kind] = null;
+        }
+    }
+
+    /**
+     * 不足情報の自動修復 / 録画品質の自動検査を「欠けた情報すべて (scope=all)」で開始する。
+     * 送信中・実行中・他ジョブ実行中は押せない。409 はサーバ側の排他なので理由を出す
+     * @param kind: MaintenanceJobKind
+     */
+    async startMaintenance(kind: MaintenanceJobKind): Promise<void> {
+        if (kind === 'repair') {
+            if (this.repairStarting === true) return;
+            this.repairStarting = true;
+        } else {
+            if (this.qualityStarting === true) return;
+            this.qualityStarting = true;
+        }
+        try {
+            if (kind === 'repair') {
+                this.repairStatus = await this.seriesApi.startRepair({ scope: 'all' });
+            } else {
+                this.qualityStatus = await this.seriesApi.startQualityInspection({ scope: 'all' });
+            }
+            this.snackbarState.open({ color: 'success', text: SeriesMaintenanceUtil.startedMessage(kind) });
+            if (this.maintenanceStatusOf(kind)?.state === 'running') {
+                this.startMaintenancePolling(kind);
+            }
+        } catch (err: any) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: SeriesMaintenanceUtil.startErrorText(kind, err?.response?.status) });
+            // 排他で拒否された場合も含め、サーバの状態へ揃え直す
+            await this.refreshMaintenanceStatus(kind);
+        } finally {
+            if (kind === 'repair') this.repairStarting = false;
+            else this.qualityStarting = false;
+        }
+    }
+
+    async cancelMaintenance(kind: MaintenanceJobKind): Promise<void> {
+        try {
+            if (kind === 'repair') await this.seriesApi.cancelRepair();
+            else await this.seriesApi.cancelQualityInspection();
+            this.snackbarState.open({ color: 'success', text: 'キャンセルを要求しました' });
+        } catch (err: any) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: SeriesMaintenanceUtil.startErrorText(kind, err?.response?.status) });
+        }
+        await this.refreshMaintenanceStatus(kind);
     }
 
     async refreshBackfillStatus(): Promise<void> {

@@ -32,9 +32,12 @@
                 </v-btn>
                 <SeriesTitleDisplayMenu
                     :show-edit-actions="isMobile === true && isBulkMode === false && isSplitMode === false"
+                    :show-maintenance-actions="isAdmin === true"
                     v-on:changed="onChangedTitleDisplay"
                     v-on:bulkedit="startBulkEdit"
                     v-on:split="isSplitMode = true"
+                    v-on:repair="startSeriesMaintenance('repair')"
+                    v-on:quality-inspection="startSeriesMaintenance('quality')"
                 ></SeriesTitleDisplayMenu>
             </template>
         </TitleBar>
@@ -450,6 +453,8 @@ import ISeriesApiModel, {
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import IScrollPositionState from '@/model/state/IScrollPositionState';
 import SeriesDisplay from '@/util/SeriesDisplay';
+import SeriesMaintenanceUtil, { MaintenanceJobKind } from '@/util/SeriesMaintenanceUtil';
+import IAuthApiModel from '@/model/api/auth/IAuthApiModel';
 import { seriesCollectionEpisodeKey } from '@/util/SeriesCollectionView';
 import { expandAllEpisodeGroupKeys, sanitizeExpandedEpisodeKeys, toggleEpisodeGroupKey } from '@/util/SeriesEpisodeGroupKey';
 import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISettingStorageModel';
@@ -486,6 +491,10 @@ class SeriesDetailView extends Vue {
     metadataSyncing = false;
     isOpenReanalyzeDialog = false;
     reanalyzing = false;
+    // システム管理者か (認証無効時は true)。確認できるまでは false にして管理操作を出さない
+    isAdmin = false;
+    // 不足情報の再取得・品質情報の再検査の送信中 (送信中の種類)
+    seriesMaintenanceStarting: MaintenanceJobKind | null = null;
     // 再解析時にシリーズのメタデータも引き直すか (録画側の再判定は常に行う)
     reanalyzeRefreshMetadata = true;
     annictMessage = '';
@@ -637,6 +646,7 @@ class SeriesDetailView extends Vue {
             if (typeof saved?.scrollY === 'number') scrollY = saved.scrollY;
         } catch (err) { console.error(err); }
         void this.loadFutureProposals();
+        void this.loadAdminStatus();
         try {
             await this.load();
             await this.$nextTick();
@@ -647,6 +657,19 @@ class SeriesDetailView extends Vue {
             if (scrollY !== null) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, scrollY!)));
         }
     }
+    /**
+     * 管理者かどうかを認証状態から判定する (認証無効時は全員が管理者相当)
+     */
+    async loadAdminStatus(): Promise<void> {
+        try {
+            const status = await container.get<IAuthApiModel>('IAuthApiModel').getStatus();
+            this.isAdmin = status.enabled === false || status.user?.role === 'admin';
+        } catch (err) {
+            console.error(err);
+            this.isAdmin = false;
+        }
+    }
+
     beforeUnmount(): void {
         try { sessionStorage.setItem(`series-detail-${this.id}`, JSON.stringify({ expanded: this.expandedEpisodes, scrollY: window.scrollY })); }
         catch (err) { console.error(err); }
@@ -738,6 +761,39 @@ class SeriesDetailView extends Vue {
             this.metadataSyncing = false;
         }
     }
+    /**
+     * このシリーズだけを対象に、不足情報の再取得 (修復) または品質情報の再検査を開始する (管理者のみ)。
+     * 進捗はサーバー設定 > シリーズ管理で見られるため、通知からそこへ移動できるようにする
+     * @param kind: MaintenanceJobKind
+     */
+    async startSeriesMaintenance(kind: MaintenanceJobKind): Promise<void> {
+        if (this.isAdmin !== true || this.seriesMaintenanceStarting !== null) return;
+        this.seriesMaintenanceStarting = kind;
+        try {
+            if (kind === 'repair') {
+                await this.api.startRepair({ scope: 'series', seriesIds: [this.id] });
+            } else {
+                await this.api.startQualityInspection({ scope: 'series', seriesIds: [this.id] });
+            }
+            this.snackbarState.open({
+                color: 'success',
+                text: SeriesMaintenanceUtil.startedMessage(kind),
+                timeout: 6000,
+                action: {
+                    text: '進捗を見る',
+                    onClick: () => {
+                        void this.$router.push({ path: '/settings/system', query: { tab: 'series' } });
+                    },
+                },
+            });
+        } catch (err: any) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: SeriesMaintenanceUtil.startErrorText(kind, err?.response?.status) });
+        } finally {
+            this.seriesMaintenanceStarting = null;
+        }
+    }
+
     /**
      * このシリーズの録画をまとめてシリーズ判定にかけ直す。
      * 録画側の判定は Operator でバックグラウンドに進むため、終わるまで進捗を見て画面を更新する
