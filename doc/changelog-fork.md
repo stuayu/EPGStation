@@ -18,6 +18,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - ライブ配信の上流切断から同一画質で再接続 → 2026-11-29
 - 再生診断のバックエンド識別と再放送検索失敗の表示を修正 → 2026-11-29
 - 偽 Mirakurun によるライブ / 録画バックエンド切替の計測シナリオ → 2026-11-29
+- CI のキャッシュを node_modules と Docker の途中の層まで広げ、Release と共有 → 2026-11-29
 - CI/CD を検査・3 OS ビルド・Release 再利用の workflow に分離 → 2026-11-29
 
 - 視聴画面のキーボードショートカットと、話数の別録画への再生位置引き継ぎ → 2026-11-29
@@ -151,6 +152,12 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 ### 偽 Mirakurun によるバックエンド切替の計測
 
 `tools/playback-harness` に `live-failover` と `recording-failover` を追加。ローカルの指定ポートで ffmpeg を使う偽 Mirakurun を2台起動し、ライブの正常 / 503 / 無データ / 配信中切断と、時刻指定録画中の主系切断を計測する。開始前に `GET /api/backends` の登録先が指定 URL 2台と一致するか確認し、不一致なら対象 API を呼ばず安全停止する。ライブは HTTP 状態・初回データ時間・接続先・残留上流数、録画は TS の 188 byte 整合・同期バイト・録画 attempt・gapSec を出力する。実サーバを使う前に隔離された検証環境と専用ポートを用意する。
+
+### CI のキャッシュを node_modules と Docker の途中の層まで広げ、Release と共有
+
+npm のダウンロードをキャッシュしても `npm ci` は git 依存 (mirakurun / web-bml 等) を毎回組み立て直し、Windows では 10 分を超えていた。`.github/actions/node-install` が node_modules を完全一致のキーで共有し、復元後に lock との一致と native addon の動作を検査して、使えなければ `npm ci` へ戻る。キーは ref に依存しないため、タグの Release と nightly も main のキャッシュを使う。Docker は `mode=max` で npm ci の層まで保存し、iOS は Simulator の起動をビルドと並行させる。
+
+Release の再利用経路は、`docker-build` が skipped になるため `docker-publish` と `publish` も自動で skipped になり、公開まで進まなかった。`!cancelled()` と明示の条件に直した。再ビルドの経路は検査とビルドを並行させ、検査と成果物の検証が成功するまで Docker タグも公開しない。
 
 ### CI/CD を検査・3 OS ビルド・Release 再利用の workflow に分離
 

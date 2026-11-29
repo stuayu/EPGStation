@@ -59,7 +59,7 @@ jobs:
           labels: org.opencontainers.image.revision=${{ steps.image.outputs.revision }}
           load: true
           cache-from: type=gha,scope=${{ matrix.distro }}-${{ matrix.arch }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=min,scope={0}-{1}', matrix.distro, matrix.arch) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope={0}-{1}', matrix.distro, matrix.arch) || '' }}
       - name: Build, push by digest and load for smoke test
         id: pushed
         if: inputs.push
@@ -73,7 +73,7 @@ jobs:
             type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=true
             type=docker,name=epgstation-smoke:local
           cache-from: type=gha,scope=${{ matrix.distro }}-${{ matrix.arch }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=min,scope={0}-{1}', matrix.distro, matrix.arch) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope={0}-{1}', matrix.distro, matrix.arch) || '' }}
       - name: Smoke test
         run: bash scripts/ci/docker-smoke.sh epgstation-smoke:local
       - name: Save digest

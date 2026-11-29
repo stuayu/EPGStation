@@ -20,7 +20,6 @@ jobs:
         id: install
         with:
           directory: client
-          cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Build web
         id: build
         shell: bash
