@@ -3,6 +3,7 @@ import { DataSource, In, IsNull, Not, SelectQueryBuilder } from 'typeorm';
 import * as apid from '../../../api';
 import Recorded from '../../db/entities/Recorded';
 import RecordedSeriesLink from '../../db/entities/RecordedSeriesLink';
+import Series from '../../db/entities/Series';
 import SeriesPendingMatch from '../../db/entities/SeriesPendingMatch';
 import Thumbnail from '../../db/entities/Thumbnail';
 import VideoFile from '../../db/entities/VideoFile';
@@ -17,6 +18,11 @@ import ILoggerModel from '../ILoggerModel';
 import IPromiseRetry from '../IPromiseRetry';
 import IDBOperator from './IDBOperator';
 import IRecordedDB, {
+    DlnaChannelFolderRow,
+    DlnaSeriesFolderRow,
+    DlnaThumbnailRow,
+    DlnaVideoFileFilter,
+    DlnaVideoFileRow,
     FindAllOption,
     RecordedChannelUpdateValues,
     RecordedColumnOption,
@@ -29,6 +35,9 @@ import IRecordedTagDB from './IRecordedTagDB';
 
 @injectable()
 export default class RecordedDB implements IRecordedDB {
+    // DLNA 公開対象の録画状態 (録画完了・部分録画・旧データの null)。失敗・録画中は含めない
+    private static readonly DLNA_PUBLISHABLE_STATUSES: string[] = ['completed', 'partial'];
+
     private op: IDBOperator;
     private promieRetry: IPromiseRetry;
     private config: IConfiguration;
@@ -734,6 +743,370 @@ export default class RecordedDB implements IRecordedDB {
         });
 
         return rows.length === 0 ? 0 : rows[rows.length - 1].id;
+    }
+
+    /**
+     * DLNA 公開対象の VideoFile を startAt 降順 (同時刻は id 降順) で取得する
+     * @param filter: DlnaVideoFileFilter
+     * @param offset: number
+     * @param limit: number
+     * @return Promise<DlnaVideoFileRow[]>
+     */
+    public async findDlnaVideoFilePage(
+        filter: DlnaVideoFileFilter,
+        offset: number,
+        limit: number,
+    ): Promise<DlnaVideoFileRow[]> {
+        if (limit <= 0) {
+            return [];
+        }
+        const connection = await this.op.getConnection();
+        const queryBuilder = this.createDlnaVideoFileQuery(connection, filter)
+            .orderBy('recorded.startAt', 'DESC')
+            .addOrderBy('videoFile.id', 'DESC')
+            .offset(offset)
+            .limit(limit);
+
+        const rows = await this.promieRetry.run(() => {
+            return queryBuilder.getMany();
+        });
+
+        return await this.toDlnaVideoFileRows(connection, rows);
+    }
+
+    /**
+     * DLNA 公開対象の VideoFile 件数
+     * @param filter: DlnaVideoFileFilter
+     * @return Promise<number>
+     */
+    public async countDlnaVideoFiles(filter: DlnaVideoFileFilter): Promise<number> {
+        const connection = await this.op.getConnection();
+        const queryBuilder = this.createDlnaVideoFileQuery(connection, filter);
+
+        return await this.promieRetry.run(() => {
+            return queryBuilder.getCount();
+        });
+    }
+
+    /**
+     * DLNA 公開対象の VideoFile を 1 件引く
+     * @param videoFileId: number
+     * @return Promise<DlnaVideoFileRow | null>
+     */
+    public async findDlnaVideoFile(videoFileId: number): Promise<DlnaVideoFileRow | null> {
+        const connection = await this.op.getConnection();
+        const queryBuilder = this.createDlnaVideoFileQuery(connection, {}).andWhere('videoFile.id = :videoFileId', {
+            videoFileId,
+        });
+
+        const rows = await this.promieRetry.run(() => {
+            return queryBuilder.getMany();
+        });
+        const result = await this.toDlnaVideoFileRows(connection, rows);
+
+        return result.length === 0 ? null : result[0];
+    }
+
+    /**
+     * DLNA のシリーズ別フォルダを取得する (タイトル昇順、同名は seriesId 昇順)
+     * @param offset: number
+     * @param limit: number
+     * @return Promise<DlnaSeriesFolderRow[]>
+     */
+    public async findDlnaSeriesFolderPage(offset: number, limit: number): Promise<DlnaSeriesFolderRow[]> {
+        if (limit <= 0) {
+            return [];
+        }
+        const connection = await this.op.getConnection();
+        const queryBuilder = this.createDlnaSeriesFolderQuery(connection)
+            .select('link.seriesId', 'seriesId')
+            .addSelect('series.title', 'title')
+            .addSelect('COUNT(DISTINCT link.recordedId)', 'count')
+            .groupBy('link.seriesId')
+            .addGroupBy('series.title')
+            .orderBy('series.title', 'ASC')
+            .addOrderBy('link.seriesId', 'ASC')
+            .offset(offset)
+            .limit(limit);
+
+        const rows = await this.promieRetry.run(() => {
+            return queryBuilder.getRawMany<{ seriesId: number; title: string; count: number | string }>();
+        });
+
+        return rows.map(row => ({
+            seriesId: Number(row.seriesId),
+            title: row.title,
+            count: Number(row.count),
+        }));
+    }
+
+    /**
+     * DLNA のシリーズ別フォルダの件数
+     * @return Promise<number>
+     */
+    public async countDlnaSeriesFolders(): Promise<number> {
+        const connection = await this.op.getConnection();
+        const queryBuilder = this.createDlnaSeriesFolderQuery(connection).select(
+            'COUNT(DISTINCT link.seriesId)',
+            'count',
+        );
+
+        const row = await this.promieRetry.run(() => {
+            return queryBuilder.getRawOne<{ count: number | string }>();
+        });
+
+        return Number(row?.count ?? 0);
+    }
+
+    /**
+     * 公開対象の録画があるシリーズのタイトルを取得する
+     * @param seriesId: number
+     * @return Promise<string | null>
+     */
+    public async findDlnaSeriesFolderTitle(seriesId: number): Promise<string | null> {
+        const connection = await this.op.getConnection();
+        const queryBuilder = this.createDlnaSeriesFolderQuery(connection)
+            .select('series.title', 'title')
+            .andWhere('link.seriesId = :seriesId', { seriesId })
+            .groupBy('series.title')
+            .limit(1);
+
+        const row = await this.promieRetry.run(() => {
+            return queryBuilder.getRawOne<{ title: string }>();
+        });
+
+        return row === undefined ? null : row.title;
+    }
+
+    /**
+     * DLNA の局別フォルダを取得する (放送局 ID 昇順)
+     * @param offset: number
+     * @param limit: number
+     * @return Promise<DlnaChannelFolderRow[]>
+     */
+    public async findDlnaChannelFolderPage(offset: number, limit: number): Promise<DlnaChannelFolderRow[]> {
+        if (limit <= 0) {
+            return [];
+        }
+        const connection = await this.op.getConnection();
+        const queryBuilder = this.createDlnaChannelFolderQuery(connection)
+            .select('recorded.channelId', 'channelId')
+            .addSelect('MAX(recorded.channelName)', 'name')
+            .addSelect('COUNT(recorded.id)', 'count')
+            .groupBy('recorded.channelId')
+            .orderBy('recorded.channelId', 'ASC')
+            .offset(offset)
+            .limit(limit);
+
+        const rows = await this.promieRetry.run(() => {
+            return queryBuilder.getRawMany<{
+                channelId: number | string;
+                name: string | null;
+                count: number | string;
+            }>();
+        });
+
+        return rows.map(row => ({
+            channelId: Number(row.channelId),
+            name: row.name ?? null,
+            count: Number(row.count),
+        }));
+    }
+
+    /**
+     * DLNA の局別フォルダの件数
+     * @return Promise<number>
+     */
+    public async countDlnaChannelFolders(): Promise<number> {
+        const connection = await this.op.getConnection();
+        const queryBuilder = this.createDlnaChannelFolderQuery(connection).select(
+            'COUNT(DISTINCT recorded.channelId)',
+            'count',
+        );
+
+        const row = await this.promieRetry.run(() => {
+            return queryBuilder.getRawOne<{ count: number | string }>();
+        });
+
+        return Number(row?.count ?? 0);
+    }
+
+    /**
+     * 公開対象の録画がある放送局の名前を取得する (対象外は undefined)
+     * @param channelId: number
+     * @return Promise<string | null | undefined>
+     */
+    public async findDlnaChannelFolderName(channelId: number): Promise<string | null | undefined> {
+        const connection = await this.op.getConnection();
+        const queryBuilder = this.createDlnaChannelFolderQuery(connection)
+            .select('MAX(recorded.channelName)', 'name')
+            .addSelect('COUNT(recorded.id)', 'count')
+            .andWhere('recorded.channelId = :channelId', { channelId });
+
+        const row = await this.promieRetry.run(() => {
+            return queryBuilder.getRawOne<{ name: string | null; count: number | string }>();
+        });
+
+        if (row === undefined || Number(row.count) === 0) {
+            return undefined;
+        }
+
+        return row.name ?? null;
+    }
+
+    /**
+     * DLNA の録画に紐付くサムネイルを 1 件引く (対象の録画に属するものだけ)
+     * @param thumbnailId: number
+     * @return Promise<DlnaThumbnailRow | null>
+     */
+    public async findDlnaThumbnail(thumbnailId: number): Promise<DlnaThumbnailRow | null> {
+        const connection = await this.op.getConnection();
+        const thumbnail = await this.promieRetry.run(() => {
+            return connection.getRepository(Thumbnail).findOne({ where: { id: thumbnailId } });
+        });
+        if (thumbnail === null || thumbnail === undefined) {
+            return null;
+        }
+
+        const recorded = await this.promieRetry.run(() => {
+            return this.createDlnaEligibleRecordedQuery(connection, 'recorded')
+                .andWhere('recorded.id = :recordedId', { recordedId: thumbnail.recordedId })
+                .getCount();
+        });
+        if (recorded === 0) {
+            return null;
+        }
+
+        return { filePath: thumbnail.filePath, format: thumbnail.format };
+    }
+
+    /**
+     * DLNA 公開対象の録画 (録画完了・録画中でない) の条件を付けたクエリビルダ
+     * @param connection: DataSource
+     * @param alias: string
+     * @return SelectQueryBuilder<Recorded>
+     */
+    private createDlnaEligibleRecordedQuery(connection: DataSource, alias: string): SelectQueryBuilder<Recorded> {
+        return connection
+            .getRepository(Recorded)
+            .createQueryBuilder(alias)
+            .where(`${alias}.isRecording = :dlnaIsRecording`, { dlnaIsRecording: false })
+            .andWhere(`(${alias}.recordingStatus IS NULL OR ${alias}.recordingStatus IN (:...dlnaStatuses))`, {
+                dlnaStatuses: RecordedDB.DLNA_PUBLISHABLE_STATUSES,
+            });
+    }
+
+    /**
+     * DLNA の VideoFile 一覧用クエリビルダ (録画と VideoFile を結合し、対象だけに絞る)
+     * @param connection: DataSource
+     * @param filter: DlnaVideoFileFilter
+     * @return SelectQueryBuilder<VideoFile>
+     */
+    private createDlnaVideoFileQuery(
+        connection: DataSource,
+        filter: DlnaVideoFileFilter,
+    ): SelectQueryBuilder<VideoFile> {
+        const queryBuilder = connection
+            .getRepository(VideoFile)
+            .createQueryBuilder('videoFile')
+            .innerJoinAndSelect('videoFile.recorded', 'recorded')
+            .where('recorded.isRecording = :dlnaIsRecording', { dlnaIsRecording: false })
+            .andWhere('(recorded.recordingStatus IS NULL OR recorded.recordingStatus IN (:...dlnaStatuses))', {
+                dlnaStatuses: RecordedDB.DLNA_PUBLISHABLE_STATUSES,
+            });
+
+        if (typeof filter.channelId === 'number') {
+            queryBuilder.andWhere('recorded.channelId = :dlnaChannelId', { dlnaChannelId: filter.channelId });
+        }
+
+        if (typeof filter.seriesId === 'number') {
+            queryBuilder.andWhere(qb => {
+                const sub = qb
+                    .subQuery()
+                    .select('1')
+                    .from(RecordedSeriesLink, 'dlnaLink')
+                    .where('dlnaLink.recordedId = recorded.id')
+                    .andWhere('dlnaLink.seriesId = :dlnaSeriesId')
+                    .getQuery();
+                return `EXISTS ${sub}`;
+            });
+            queryBuilder.setParameter('dlnaSeriesId', filter.seriesId);
+        }
+
+        return queryBuilder;
+    }
+
+    /**
+     * 録画に紐付くサムネイルを付けて DlnaVideoFileRow へ変換する (ポスターを優先)
+     * @param connection: DataSource
+     * @param videoFiles: VideoFile[]
+     * @return Promise<DlnaVideoFileRow[]>
+     */
+    private async toDlnaVideoFileRows(connection: DataSource, videoFiles: VideoFile[]): Promise<DlnaVideoFileRow[]> {
+        if (videoFiles.length === 0) {
+            return [];
+        }
+        const recordedIds = [...new Set(videoFiles.map(item => item.recordedId))];
+        const thumbnails = await this.promieRetry.run(() => {
+            return connection
+                .getRepository(Thumbnail)
+                .createQueryBuilder('thumbnail')
+                .where('thumbnail.recordedId IN (:...dlnaRecordedIds)', { dlnaRecordedIds: recordedIds })
+                .orderBy('thumbnail.id', 'DESC')
+                .getMany();
+        });
+        // 新しい順に見て、poster を優先する (同じ種別なら最初に見た = 最新の id)
+        const best = new Map<number, { id: number; isPoster: boolean }>();
+        for (const thumbnail of thumbnails) {
+            const isPoster = thumbnail.variant === 'poster';
+            const current = best.get(thumbnail.recordedId);
+            if (current === undefined || (isPoster && current.isPoster === false)) {
+                best.set(thumbnail.recordedId, { id: thumbnail.id, isPoster });
+            }
+        }
+
+        return videoFiles.map(item => ({
+            videoFileId: item.id,
+            parentDirectoryName: item.parentDirectoryName,
+            filePath: item.filePath,
+            size: Number(item.size),
+            videoCodec: item.videoCodec,
+            width: item.width,
+            height: item.height,
+            recordedId: item.recordedId,
+            name: item.recorded?.name ?? '',
+            startAt: Number(item.recorded?.startAt ?? 0),
+            durationMs: Number(item.recorded?.duration ?? 0),
+            channelId: Number(item.recorded?.channelId ?? 0),
+            channelName: item.recorded?.channelName ?? null,
+            thumbnailId: best.get(item.recordedId)?.id ?? null,
+        }));
+    }
+
+    /**
+     * DLNA のシリーズ別フォルダ用クエリビルダ (公開対象の録画にリンクされたシリーズだけ)
+     * @param connection: DataSource
+     * @return SelectQueryBuilder<RecordedSeriesLink>
+     */
+    private createDlnaSeriesFolderQuery(connection: DataSource): SelectQueryBuilder<RecordedSeriesLink> {
+        return connection
+            .getRepository(RecordedSeriesLink)
+            .createQueryBuilder('link')
+            .innerJoin(Recorded, 'recorded', 'recorded.id = link.recordedId')
+            .innerJoin(Series, 'series', 'series.id = link.seriesId')
+            .where('recorded.isRecording = :dlnaIsRecording', { dlnaIsRecording: false })
+            .andWhere('(recorded.recordingStatus IS NULL OR recorded.recordingStatus IN (:...dlnaStatuses))', {
+                dlnaStatuses: RecordedDB.DLNA_PUBLISHABLE_STATUSES,
+            });
+    }
+
+    /**
+     * DLNA の局別フォルダ用クエリビルダ (公開対象の録画だけ)
+     * @param connection: DataSource
+     * @return SelectQueryBuilder<Recorded>
+     */
+    private createDlnaChannelFolderQuery(connection: DataSource): SelectQueryBuilder<Recorded> {
+        return this.createDlnaEligibleRecordedQuery(connection, 'recorded');
     }
 
     /**

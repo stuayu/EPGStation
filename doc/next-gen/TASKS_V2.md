@@ -38,7 +38,7 @@ main の初回 CI (run 46230407769) は **Docker publish だけ失敗**、ほか
 | P0-05 | - | 待ち (放送中 item と channelId の対応契約、実機器) |
 | P0-07 / P0-08 | - | 待ち (P0-06 後に直列。P0-08 は「1 予約 1 videoFile」前提を崩すため設計が先) |
 | P0-09 | - | 除外 (channel 表へ入るのは既定 Mirakurun の getServices だけ。追加バックエンドの局は取り込まれず重複の発生源が無い) |
-| P0-10 | Codex Terra medium | 実装中 (2026-11-29 利用者が承認。IP 許可リスト無し) |
+| P0-10 | Haiku medium → 指示役 | 統合済み (枠の漏れ・0.0.0.0・UDP 例外・一覧の位置ずれを指示役が修正)。実 LAN は未検証。Codex のレビュー待ち |
 | P0-11 | - | 待ち (P0-03 後。品質評価の呼び出しは全て source:local) |
 | P2-03 | - | 待ち (ThumbnailExtractor を流用。P2-01 後) |
 | P2-04 | - | 待ち (材料は無音だけ。正解付き評価データが先) |

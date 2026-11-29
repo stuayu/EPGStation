@@ -747,4 +747,17 @@ export default interface IConfigFile {
         // ダビング受信の待受ポート (既定 57000)
         receivePort?: number;
     };
+
+    // EPGStation の録画を DLNA MediaServer として LAN へ公開する。既定 enabled: false (socket を開かない)
+    // dlna (録画機からの取り込み sidecar) とは独立した設定
+    dlnaMediaServer?: {
+        // true で Service が専用の HTTP サーバ (SSDP / ContentDirectory) を起動する。既定 false
+        enabled?: boolean;
+        // 専用 HTTP サーバの待受ポート (既定 8200)。Web UI のポートとは別
+        port?: number;
+        // 機器一覧に出す名前 (既定 EPGStation)
+        friendlyName?: string;
+        // 待受する LAN 側 IPv4 (任意)。省略 (null) で非ループバックのプライベート IPv4 すべて
+        interface?: string | null;
+    };
 }

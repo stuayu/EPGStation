@@ -363,6 +363,10 @@ import ServiceServer from './service/ServiceServer';
 import ISocketIOManageModel from './service/socketio/ISocketIOManageModel';
 import SocketIOManageModel from './service/socketio/SocketIOManageModel';
 import IPlaybackSessionManageModel from './service/playback/IPlaybackSessionManageModel';
+import IDlnaLibrary from './dlna/server/IDlnaLibrary';
+import DlnaLibrary from './dlna/server/DlnaLibrary';
+import IDlnaMediaServerManageModel from './dlna/server/IDlnaMediaServerManageModel';
+import DlnaMediaServerManageModel from './dlna/server/DlnaMediaServerManageModel';
 import PlaybackSessionManageModel from './service/playback/PlaybackSessionManageModel';
 import ILiveStreamBaseModel, {
     LiveHLSStreamModelProvider,
@@ -662,6 +666,12 @@ export const set = (container: Container): void => {
     container
         .bind<IPlaybackSessionManageModel>('IPlaybackSessionManageModel')
         .to(PlaybackSessionManageModel)
+        .inSingletonScope();
+
+    container.bind<IDlnaLibrary>('IDlnaLibrary').to(DlnaLibrary).inSingletonScope();
+    container
+        .bind<IDlnaMediaServerManageModel>('IDlnaMediaServerManageModel')
+        .to(DlnaMediaServerManageModel)
         .inSingletonScope();
 
     container

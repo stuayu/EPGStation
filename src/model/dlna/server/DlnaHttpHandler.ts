@@ -1,0 +1,181 @@
+import * as http from 'http';
+import DlnaMediaStreamer from './DlnaMediaStreamer';
+import DlnaSoapController, { DlnaControlService } from './DlnaSoapController';
+import { resolveDlnaRoute } from './DlnaRoute';
+import { DLNA_SOAP_BODY_LIMIT } from './DlnaSoapRequest';
+import { CONNECTION_MANAGER_SCPD, CONTENT_DIRECTORY_SCPD, buildDeviceDescription } from './DlnaDescriptionXml';
+
+export interface DlnaHttpHandlerOptions {
+    // この待受の "IP:port"。Host ヘッダーがこれと一致しない要求は 403 にする
+    host: string;
+    udn: string;
+    friendlyName: string;
+    soap: DlnaSoapController;
+    streamer: DlnaMediaStreamer;
+}
+
+/**
+ * 1 つの待受 (IP:port) に対する HTTP 要求の処理。
+ * Host の検証 → 経路の解決 → 処理、の順で行う。CORS ヘッダーは出さない
+ * @param options: DlnaHttpHandlerOptions
+ * @return http.RequestListener
+ */
+export const createDlnaHttpHandler = (options: DlnaHttpHandlerOptions): http.RequestListener => {
+    const description = buildDeviceDescription({ udn: options.udn, friendlyName: options.friendlyName });
+
+    return (req, res) => {
+        const handle = async (): Promise<void> => {
+            const host = req.headers.host;
+            if (typeof host !== 'string' || host.toLowerCase() !== options.host.toLowerCase()) {
+                return sendText(req, res, 403, 'Forbidden');
+            }
+
+            const method = req.method ?? '';
+            const pathname = (req.url ?? '').split('?')[0];
+
+            if (method === 'SUBSCRIBE' || method === 'UNSUBSCRIBE') {
+                return sendText(req, res, 501, 'Not Implemented');
+            }
+
+            const route = resolveDlnaRoute(pathname);
+            if (route === null) return sendText(req, res, 404, 'Not Found');
+
+            const isRead = method === 'GET' || method === 'HEAD';
+            switch (route.kind) {
+                case 'description':
+                    if (isRead === false) return sendText(req, res, 404, 'Not Found');
+                    return sendXml(req, res, description);
+                case 'scpd':
+                    if (isRead === false) return sendText(req, res, 404, 'Not Found');
+                    return sendXml(req, res, route.service === 'cd' ? CONTENT_DIRECTORY_SCPD : CONNECTION_MANAGER_SCPD);
+                case 'control':
+                    if (method !== 'POST') return sendText(req, res, 404, 'Not Found');
+                    return await handleControl(req, res, route.service, options);
+                case 'event':
+                    return sendText(req, res, 404, 'Not Found');
+                case 'media':
+                    if (isRead === false) return sendText(req, res, 404, 'Not Found');
+                    return await options.streamer.serveMedia(req, res, route.videoFileId);
+                case 'thumb':
+                    if (isRead === false) return sendText(req, res, 404, 'Not Found');
+                    return await options.streamer.serveThumbnail(res, route.thumbnailId, method === 'HEAD');
+            }
+        };
+
+        handle().catch(() => {
+            if (res.headersSent === false) sendText(req, res, 500, 'Internal Server Error');
+            else res.destroy();
+        });
+    };
+};
+
+/**
+ * SOAP の制御要求を処理する。本文は 64KiB まで読み、超えたら 413 (読み切らずに接続を閉じる)
+ * @param req: http.IncomingMessage
+ * @param res: http.ServerResponse
+ * @param service: DlnaControlService
+ * @param options: DlnaHttpHandlerOptions
+ */
+const handleControl = async (
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    service: DlnaControlService,
+    options: DlnaHttpHandlerOptions,
+): Promise<void> => {
+    const declared = Number(req.headers['content-length']);
+    if (Number.isFinite(declared) && declared > DLNA_SOAP_BODY_LIMIT) {
+        return sendTooLarge(res);
+    }
+
+    const body = await readLimitedBody(req, DLNA_SOAP_BODY_LIMIT);
+    if (body === null) {
+        return sendTooLarge(res);
+    }
+
+    const reply = await options.soap.handle({
+        service,
+        soapActionHeader: typeof req.headers.soapaction === 'string' ? req.headers.soapaction : undefined,
+        contentType: req.headers['content-type'],
+        body,
+        baseUrl: `http://${options.host}`,
+    });
+    res.statusCode = reply.status;
+    res.setHeader('Content-Type', reply.contentType);
+    res.setHeader('Content-Length', Buffer.byteLength(reply.body));
+    res.end(reply.body);
+};
+
+/**
+ * 本文を上限付きで読む。上限を超えたら null (読むのを止める)
+ * @param req: http.IncomingMessage
+ * @param limit: number
+ * @return Promise<string | null>
+ */
+export const readLimitedBody = (req: http.IncomingMessage, limit: number): Promise<string | null> => {
+    return new Promise(resolve => {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        let finished = false;
+        const finish = (value: string | null): void => {
+            if (finished) return;
+            finished = true;
+            req.removeListener('data', onData);
+            req.removeListener('end', onEnd);
+            req.removeListener('error', onError);
+            resolve(value);
+        };
+        const onData = (chunk: Buffer): void => {
+            total += chunk.length;
+            if (total > limit) {
+                req.pause();
+                finish(null);
+                return;
+            }
+            chunks.push(chunk);
+        };
+        const onEnd = (): void => finish(Buffer.concat(chunks).toString('utf8'));
+        const onError = (): void => finish(null);
+        req.on('data', onData);
+        req.on('end', onEnd);
+        req.on('error', onError);
+    });
+};
+
+/**
+ * 413 を返す。超過分の本文は読み捨てず、接続を閉じる (大きな送信で読み続けないため)
+ * @param res: http.ServerResponse
+ */
+const sendTooLarge = (res: http.ServerResponse): void => {
+    res.statusCode = 413;
+    res.setHeader('Connection', 'close');
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.end('Payload Too Large');
+};
+
+/**
+ * 本文を持たない短い応答 (本文が残っていれば読み捨てる)
+ * @param req: http.IncomingMessage
+ * @param res: http.ServerResponse
+ * @param status: number
+ * @param message: string
+ */
+const sendText = (req: http.IncomingMessage, res: http.ServerResponse, status: number, message: string): void => {
+    req.resume();
+    res.statusCode = status;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.end(req.method === 'HEAD' ? undefined : message);
+};
+
+/**
+ * XML の応答 (GET / HEAD)
+ * @param req: http.IncomingMessage
+ * @param res: http.ServerResponse
+ * @param xml: string
+ */
+const sendXml = (req: http.IncomingMessage, res: http.ServerResponse, xml: string): void => {
+    req.resume();
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'text/xml; charset="utf-8"');
+    res.setHeader('Content-Length', Buffer.byteLength(xml));
+    res.end(req.method === 'HEAD' ? undefined : xml);
+};

@@ -1195,6 +1195,25 @@ transfer:
 - `finalizeDelaySec`: FINALIZE の前に待つ秒数 (0〜60、既定 0)。機器によっては待ちが要る。
 - `receivePort`: ダビング受信の待受ポート (既定 57000)。
 
+### dlnaMediaServer
+
+EPGStation の録画を DLNA MediaServer として LAN の機器 (テレビ・DLNA プレイヤー等) へ公開する設定。既定では無効で、socket を 1 つも開かない。**認証はない**ため、LAN 内でだけ使う。設定変更には EPGStation の再起動が必要。`dlna` (録画機からの取り込み) とは独立している。
+
+```yaml
+dlnaMediaServer:
+    enabled: false
+    port: 8200
+    friendlyName: EPGStation
+    # interface: 192.168.0.10
+```
+
+- `enabled`: true で Service が専用の HTTP サーバ (Web UI とは別ポート) と SSDP (UDP 1900 のマルチキャスト) を起動する。
+- `port`: 専用 HTTP サーバの待受ポート (既定 8200)。
+- `friendlyName`: 機器一覧に出す名前 (既定 EPGStation)。
+- `interface`: 待受する LAN 側 IPv4 (任意)。省略すると非ループバックのプライベート IPv4 すべてで待ち受ける。`0.0.0.0` には bind しない。
+
+公開するのは録画完了済み (録画中・失敗を除く) の録画ファイルだけで、一覧は「すべて / シリーズ別 / 局別」の 3 階層。Host ヘッダーが待受の `IP:port` と一致しない要求は 403 にする (DNS rebinding 対策で、IP による許可制限ではない)。機器ごとの識別子 (UDN) は `data/dlnaMediaServer.json` に保存し、削除すると機器から別の機器として見える。
+
 ### epgRealtime
 
 ### power

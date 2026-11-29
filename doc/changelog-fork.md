@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- DLNA MediaServer (録画の LAN 公開) → 2026-11-29
 - ホームに「視聴を続ける」「次の話」を追加 → 2026-11-29
 - DLNA 外部録画 (非保護) の直接再生 API → 2026-11-29
 - 録画 TS のキーフレーム索引の部品 → 2026-11-29
@@ -141,6 +142,12 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
 ## 2026-11-29
+
+### DLNA MediaServer (録画の LAN 公開)
+
+`dlnaMediaServer.enabled` (既定 false) で、Service が専用ポート (既定 8200) の HTTP と SSDP を起動し、完了した録画を読み取り専用で公開する。認証は無く、LAN の全端末から見える。Web ポートはプロキシや Tunnel で外部公開されることがあるため絶対に載せない。Host ヘッダーの一致を必須にし DNS rebinding を防ぐ (IP 許可リストは無い)。SSDP の LOCATION は送信元と同じサブネットの自分の IP (Node の dgram は受信 interface が分からない)。実装は `src/model/dlna/server/`。
+
+注意点: 録画を調べている間に切断されると `close` は二度と来ないため、同時配信の枠を取る前に `res.destroyed` を見る (見ないと 8 回で以後ずっと 503)。一覧は実ファイルの有無で抜かない (続きの取得位置がずれる)。dgram は同期例外を投げるので必ず `sendSafely()` を通す。実 LAN・実クライアント・Windows は未検証。
 
 ### ホームに「視聴を続ける」「次の話」を追加
 
