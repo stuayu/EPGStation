@@ -20,17 +20,36 @@ export interface NativeSourceInput {
     mode: number;
     /** original で NO_DECODER を受けた後か。true なら m2tsll へ切り替える */
     noDecoderSeen: boolean;
+    /** 論理視聴の再生セッション ID。付くのは配信 URL だけ (null / 省略なら付けない) */
+    playbackSessionId?: string | null;
 }
 
 export interface RecordedNativeSourceInput {
     kind: 'recorded';
     os: NativeOs;
     videoFileId: number;
+    /** 変換 HLS (録画 HLS プロファイル) の mode */
     mode: number;
     videoCodec: string | null;
     decoders: readonly VideoDecoderInfo[] | null;
     noDecoderSeen: boolean;
+    /**
+     * 変換 HLS を開始できるか。省略時は mode が有効な整数なら true (呼び出し側が mode を渡すのは HLS が使えるとき)。
+     * false のときは変換先が無いため、直接再生できない場合は unsupported にする
+     */
+    hlsAvailable?: boolean;
+    /** 元ファイルのコンテナ (ffprobe の format_name 相当)。不明は null。iOS の無変換判定に使う */
+    container?: string | null;
+    /** 元ファイルの音声コーデック (ffprobe の codec_name 相当)。不明は null。iOS の無変換判定に使う */
+    audioCodec?: string | null;
 }
+
+/**
+ * iOS の録画を元ファイル (/api/videos/{id}) のまま AVPlayer へ渡してよいかの判定を有効にするか。
+ * 現在の iOS ネイティブプラグイン (EpgsNativePlayer.load) は .m3u8 以外を UNSUPPORTED_CONTAINER で拒否するため false。
+ * プラグインが元ファイルを扱えるようになったら true にする (判定関数 isIosDirectPlayableRecorded はこの値に関係なくテストする)。
+ */
+export const IOS_RECORDED_FILE_PLUGIN_SUPPORTED = false;
 
 /**
  * ネイティブプレイヤーの再生方式を決める純粋関数。
@@ -40,17 +59,7 @@ export interface RecordedNativeSourceInput {
  * @return NativeSourceDecision 再生方式
  */
 export function decideNativeSource(input: NativeSourceInput | RecordedNativeSourceInput): NativeSourceDecision {
-    if (input.kind === 'recorded') {
-        if (!Number.isInteger(input.videoFileId) || input.videoFileId <= 0 || !Number.isInteger(input.mode) || input.mode < 0) {
-            return { kind: 'unsupported', reason: 'videoFileId または mode が不正です' };
-        }
-        if (input.os === 'ios') return { kind: 'recorded-hls', videoFileId: input.videoFileId, mode: input.mode };
-        if (input.os === 'android' && !input.noDecoderSeen && hasRecordedHardwareDecoder(input.videoCodec, input.decoders)) {
-            return { kind: 'recorded-file', path: `/api/videos/${input.videoFileId}` };
-        }
-
-        return { kind: 'unsupported', reason: '録画を再生できるハードウェアデコーダがありません' };
-    }
+    if (input.kind === 'recorded') return decideRecordedNativeSource(input);
     if (Number.isInteger(input.channelId) === false || input.channelId <= 0) {
         return { kind: 'unsupported', reason: 'channelId が不正です' };
     }
@@ -62,13 +71,84 @@ export function decideNativeSource(input: NativeSourceInput | RecordedNativeSour
     }
     if (input.os === 'android') {
         if (input.hasMpeg2Hw === true && input.noDecoderSeen === false) {
-            return { kind: 'ts', container: 'original', path: `/api/streams/live/${input.channelId}/original` };
+            return { kind: 'ts', container: 'original', path: withSessionQuery(`/api/streams/live/${input.channelId}/original`, input.playbackSessionId) };
         }
 
-        return { kind: 'ts', container: 'm2tsll', path: `/api/streams/live/${input.channelId}/m2tsll?mode=${input.mode}` };
+        return { kind: 'ts', container: 'm2tsll', path: withSessionQuery(`/api/streams/live/${input.channelId}/m2tsll?mode=${input.mode}`, input.playbackSessionId) };
     }
 
     return { kind: 'unsupported', reason: 'ネイティブプレイヤーは Android / iOS のアプリでだけ使えます' };
+}
+
+/**
+ * 録画の再生方式を決める。フォールバック順は 直接再生 → ネイティブ用の変換 HLS → (呼び出し側が DPlayer へ) → 理由付き unsupported。
+ * - iOS: 直接再生の条件を満たし、かつプラグインが元ファイルを扱える (IOS_RECORDED_FILE_PLUGIN_SUPPORTED) ときだけ元ファイル。それ以外は変換 HLS。
+ * - Android: 対象コーデックの HW デコーダがあり NO_DECODER を受けていなければ元ファイル。無ければ変換 HLS。
+ * - 変換 HLS が使えない (hlsAvailable が false) ときは unsupported (理由付き)。呼び出し側は DPlayer へ落とす。
+ * @param input: RecordedNativeSourceInput 録画の端末能力と対象
+ * @return NativeSourceDecision 再生方式
+ */
+function decideRecordedNativeSource(input: RecordedNativeSourceInput): NativeSourceDecision {
+    if (!Number.isInteger(input.videoFileId) || input.videoFileId <= 0 || !Number.isInteger(input.mode) || input.mode < 0) {
+        return { kind: 'unsupported', reason: 'videoFileId または mode が不正です' };
+    }
+    const hlsAvailable = input.hlsAvailable ?? true;
+    const hlsDecision: NativeSourceDecision = { kind: 'recorded-hls', videoFileId: input.videoFileId, mode: input.mode };
+    const directPath = `/api/videos/${input.videoFileId}`;
+
+    if (input.os === 'ios') {
+        const direct = isIosDirectPlayableRecorded({ container: input.container ?? null, videoCodec: input.videoCodec, audioCodec: input.audioCodec ?? null });
+        if (IOS_RECORDED_FILE_PLUGIN_SUPPORTED && direct.ok) return { kind: 'recorded-file', path: directPath };
+        if (hlsAvailable) return hlsDecision;
+
+        return { kind: 'unsupported', reason: 'iOS で録画を再生する変換 HLS がありません' };
+    }
+    if (input.os === 'android') {
+        if (!input.noDecoderSeen && hasRecordedHardwareDecoder(input.videoCodec, input.decoders)) {
+            return { kind: 'recorded-file', path: directPath };
+        }
+        if (hlsAvailable) return hlsDecision;
+        const cause = input.noDecoderSeen ? 'デコーダが映像を再生できず' : 'ハードウェアデコーダがなく';
+
+        return { kind: 'unsupported', reason: `${cause}、変換 HLS もありません` };
+    }
+
+    return { kind: 'unsupported', reason: 'ネイティブプレイヤーは Android / iOS のアプリでだけ使えます' };
+}
+
+/**
+ * iOS (AVPlayer) が元ファイルを直接再生できる見込みかを判定する。
+ * 条件: コンテナが mp4 / m4v / mov 系、映像が H.264 または HEVC、音声が AAC。どれか不明なら ok にしない。
+ * @param input.container: string | null コンテナ (format_name 形式のカンマ区切りも可)
+ * @param input.videoCodec: string | null 映像コーデック
+ * @param input.audioCodec: string | null 音声コーデック
+ * @return { ok: boolean; reason: string } 判定結果と理由
+ */
+export function isIosDirectPlayableRecorded(input: { container: string | null; videoCodec: string | null; audioCodec: string | null }): { ok: boolean; reason: string } {
+    if (input.container === null || input.container.trim() === '') return { ok: false, reason: 'コンテナが不明です' };
+    const containers = input.container.toLowerCase().split(',').map(token => token.trim());
+    if (!containers.some(token => ['mp4', 'm4v', 'mov'].includes(token))) return { ok: false, reason: 'コンテナが MP4 / MOV ではありません' };
+    const video = input.videoCodec === null ? '' : input.videoCodec.trim().toLowerCase();
+    if (video !== 'h264' && video !== 'hevc') return { ok: false, reason: '映像コーデックが H.264 / HEVC ではありません' };
+    const audio = input.audioCodec === null ? '' : input.audioCodec.trim().toLowerCase();
+    if (audio !== 'aac') return { ok: false, reason: '音声コーデックが AAC ではありません' };
+
+    return { ok: true, reason: 'AVPlayer で直接再生できる見込みです' };
+}
+
+/**
+ * 配信 URL へ playbackSessionId を付ける。Node API を使わない純粋関数だけの場所なので
+ * util の共通関数を import せず、ここで完結させる (UT がこのファイル単体を読むため)。
+ * @param path: string 配信パス
+ * @param playbackSessionId: string | null | undefined 付与する ID (UUID v4 以外は付けない)
+ * @return string
+ */
+function withSessionQuery(path: string, playbackSessionId: string | null | undefined): string {
+    if (typeof playbackSessionId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(playbackSessionId)) {
+        return path;
+    }
+
+    return `${path}${path.includes('?') ? '&' : '?'}playbackSessionId=${encodeURIComponent(playbackSessionId)}`;
 }
 
 /** 録画の映像コーデックに一致する HW デコーダが明示されているか判定する。 */

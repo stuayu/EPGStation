@@ -8,6 +8,7 @@
     "@capacitor/ios": "8.6.2"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.6.2"
+    "@capacitor/cli": "8.6.2",
+    "typescript": "6.0.3"
   }
 }

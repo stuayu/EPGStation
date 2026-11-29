@@ -16,9 +16,23 @@ class StreamTrackerTest {
         assertEquals(StreamKind.VIDEO, classifyStream("/api/streams/live/1/m2tsll?mode=0"))
         assertEquals(StreamKind.VIDEO, classifyStream("/api/streams/recorded/2/hls"))
         assertEquals(StreamKind.VIDEO, classifyStream("/streamfiles/a/b.m4s"))
+        assertEquals(StreamKind.VIDEO, classifyStream("/epg/streamfiles/a/b.m4s"))
+        assertEquals(StreamKind.VIDEO, classifyStream("/api/videos/42"))
+        assertEquals(StreamKind.VIDEO, classifyStream("/api/videos/42?Range=bytes%3D0-100"))
+        assertEquals(StreamKind.VIDEO, classifyStream("/api/videos/42/original"))
+        assertEquals(
+            StreamKind.VIDEO,
+            classifyStream("/epg/api/videos/42/offline?profile=original-mpeg2"),
+        )
         assertEquals(StreamKind.AUDIO, classifyStream("/api/streams/live/1/aac?audioTrack=main"))
         assertEquals(StreamKind.AUDIO, classifyStream("/api/streams/recorded/2/aac"))
+        assertEquals(StreamKind.OTHER, classifyStream("/api/videos/42/chapters"))
+        assertEquals(StreamKind.OTHER, classifyStream("/api/videos/42/audio-tracks"))
+        assertEquals(StreamKind.OTHER, classifyStream("/api/videos/42/thumbnail"))
+        assertEquals(StreamKind.OTHER, classifyStream("/epg/videos/42"))
         assertEquals(StreamKind.OTHER, classifyStream("/api/channels"))
+        assertEquals(StreamKind.OTHER, classifyStream("/api/streams"))
+        assertEquals(StreamKind.OTHER, classifyStream("/api/streams?isHalfWidth=true"))
     }
 
     @Test

@@ -13,6 +13,9 @@ export const post: Operation = async (req, res) => {
             api.responseError(res, { code: 404, message });
         } else if (message === 'InvalidRequestBody' || message === 'TooManySeries') {
             api.responseError(res, { code: 400, message });
+        } else if (message === 'SeriesMaintenanceIsBusy') {
+            // 他の保守ジョブ (自動メタデータ修復・放送回コメント修復・バックフィル) が実行中
+            api.responseError(res, { code: 409, message });
         } else {
             api.responseServerError(res, message);
         }

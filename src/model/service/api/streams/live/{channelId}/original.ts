@@ -1,4 +1,5 @@
 import { Operation } from 'express-openapi';
+import { beginPlaybackSession, failPlaybackSession } from '../../../../../api/stream/PlaybackSessionRequest';
 import IStreamApiModel from '../../../../../api/stream/IStreamApiModel';
 import container from '../../../../../ModelContainer';
 import * as api from '../../../../api';
@@ -14,7 +15,7 @@ export const get: Operation = async (req, res) => {
         clearInterval(keepTimer);
         if (result === undefined || stopped === true) return;
         stopped = true;
-        await streamApiModel.stop(result.streamId, true);
+        await streamApiModel.stop(result.streamId, true, 'client-close');
     };
 
     res.on('close', () => {
@@ -22,8 +23,12 @@ export const get: Operation = async (req, res) => {
         if (res.writableEnded !== true) void stop().catch(() => undefined);
     });
 
+    const playbackSession = await beginPlaybackSession(req, res);
+    if (playbackSession === null) return;
+
     try {
         result = await streamApiModel.startLiveOriginalMpeg2Stream({
+            playbackSession,
             channelId: api.parseRequestParamInt(req.params.channelId, 'channelId'),
         });
         // ライブ配信は StreamBaseModel の停止タイマー (15 秒) で keep されないと止まる。
@@ -41,6 +46,7 @@ export const get: Operation = async (req, res) => {
             return;
         }
     } catch (err: unknown) {
+        failPlaybackSession(playbackSession);
         api.responseStreamStartError(res, err);
         return;
     }
@@ -61,7 +67,10 @@ get.apiDoc = {
     summary: 'ライブ MPEG-2 オリジナルストリーム',
     tags: ['streams'],
     description: 'tsreadex のみを通した MPEG-2 TS を mpeg2toh264 用に直接配信する。',
-    parameters: [{ $ref: '#/components/parameters/PathChannelId' }],
+    parameters: [
+        { $ref: '#/components/parameters/PathChannelId' },
+        { $ref: '#/components/parameters/PlaybackSessionId' },
+    ],
     responses: {
         200: { description: 'ライブ MPEG-2 TS ストリーム', content: { 'video/mp2t': {} } },
         default: {

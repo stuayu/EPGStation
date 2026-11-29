@@ -1,3 +1,5 @@
+import Recorded from '../../db/entities/Recorded';
+import WatchHistory from '../../db/entities/WatchHistory';
 import RecordedSeriesLink, { SeriesAirType } from '../../db/entities/RecordedSeriesLink';
 import Series from '../../db/entities/Series';
 import SeriesAlias from '../../db/entities/SeriesAlias';
@@ -36,9 +38,9 @@ export interface NewEpisode {
     episodeLabel: string | null;
     // 作品辞書 (しょぼいカレンダー) から引けたサブタイトル。引けなければ null
     title: string | null;
-    // 放送予定から引けた放送回コメント (省略可)
+    // 旧: 話数へ直接コメントを書いていた名残。新規作成では書かない (放送回コメントは SeriesBroadcast へ保存する)
     comment?: string | null;
-    // コメントの出所 ('dictionary' | 'manual')。コメントが無ければ null
+    // 旧: コメントの出所 ('dictionary' | 'manual')
     commentSource?: string | null;
     airedAt: number | null;
     createdAt: number;
@@ -49,6 +51,8 @@ export interface SaveSeriesLink {
     seriesId: number;
     channelId: number;
     episodeId: number | null;
+    // 録画が指す放送回 (SeriesBroadcast.id)。放送回が無い割当では null (既存の値は残さない)
+    broadcastId: number | null;
     airType: RecordedSeriesLink['airType'];
     matchMethod: RecordedSeriesLink['matchMethod'];
     confidence: number;
@@ -67,16 +71,24 @@ export interface SeriesRecordedRow {
     seasonNumber: number | null;
     episodeNumber: number | null;
     episodeLabel: string | null;
+    // 話数共通のサブタイトル (作品辞書由来)。表示には broadcastSubTitle を優先する
     episodeTitle: string | null;
-    // 放送回コメント (しょぼいカレンダーの ProgComment 由来、または手動編集)
+    // 当該放送回のサブタイトル (放送予定由来)。放送回が無い録画は null
+    broadcastSubTitle: string | null;
+    // 話数共通コメント (旧データ。新規の録画は放送回コメントを使う)
     episodeComment: string | null;
-    // 放送回コメントの出所 ('dictionary' | 'manual')
+    // 話数共通コメントの出所 ('dictionary' | 'manual')
     episodeCommentSource: string | null;
+    // 録画が指す放送回 (SeriesBroadcast.id)。放送回が無い録画は null
+    broadcastId: number | null;
+    // その放送回のコメント (ProgComment。手動確定の値があればそれ)。放送回が無い録画は null
+    broadcastComment: string | null;
     airType: string;
     confidence: number;
 }
 /**
  * 録画 1 件に紐づくシリーズ・エピソードの表示用情報 (一覧のタイトル表示に使う)
+ * episodeTitle には放送回のサブタイトルを優先した表示値を入れる (SeriesEpisodeTitle.resolveEpisodeDisplayTitle)
  */
 export interface RecordedSeriesInfo {
     seriesId: number;
@@ -292,6 +304,8 @@ export default interface ISeriesDB {
     getSeries(id: number): Promise<Series | null>;
     listRecorded(seriesId: number, channelId?: number): Promise<SeriesRecordedRow[]>;
     listChannels(seriesId: number): Promise<SeriesChannelRow[]>;
+    /** 録画、動画、サムネイル、ドロップログと視聴履歴を一括取得する */
+    findEpisodeRecordingDetails(ids: number[]): Promise<{ recorded: Recorded[]; histories: WatchHistory[] }>;
     /**
      * 複数シリーズについて、代表となる録画サムネイルの相対パスを 1 クエリでまとめて引く
      * (一覧表示でシリーズごとに問い合わせると N+1 になるため)
@@ -418,4 +432,66 @@ export default interface ISeriesDB {
     saveReservationHint(value: NewReservationHint): Promise<SeriesReservationHint>;
     findReservationHintByReserveId(reserveId: number): Promise<SeriesReservationHint | null>;
     deleteReservationHint(id: number): Promise<void>;
+
+    // --- 放送回コメントの修復 (旧データの移し替え。SeriesCommentRepairModel から使う) ---
+    /**
+     * 録画が 1 件以上紐付いている作品 ID を昇順で返す (一括修復の対象)
+     * @return Promise<number[]>
+     */
+    listSeriesIdsWithLinks(): Promise<number[]>;
+    /**
+     * 作品に紐付く録画の放送局・放送開始時刻・現在の放送回を返す (判定の材料)
+     * @param seriesId: number
+     * @return Promise<CommentRepairLinkRow[]> recordedId の昇順
+     */
+    listLinksForCommentRepair(seriesId: number): Promise<CommentRepairLinkRow[]>;
+    /**
+     * 作品の話数を全件返す
+     * @param seriesId: number
+     * @return Promise<SeriesEpisode[]>
+     */
+    listEpisodesBySeriesId(seriesId: number): Promise<SeriesEpisode[]>;
+    /**
+     * 録画が指す放送回を設定する (null で解除)。放送回の内容は変えない
+     * @param recordedId: number
+     * @param broadcastId: number | null
+     * @return Promise<void>
+     */
+    updateLinkBroadcastId(recordedId: number, broadcastId: number | null): Promise<void>;
+    /**
+     * 話数コメントを空にする。期待するコメントのままで、手動編集 (commentSource: 'manual') されていない場合だけ更新する
+     * (判定から適用までの間にユーザーが書き換えた値を消さないため)
+     * @param episodeId: number
+     * @param expectedComment: string 判定時の話数コメント
+     * @param updatedAt: number
+     * @return Promise<boolean> 更新したら true
+     */
+    clearEpisodeCommentIfUnchanged(episodeId: number, expectedComment: string, updatedAt: number): Promise<boolean>;
+    /**
+     * 話数コメントを元へ戻す。空のままで、手動編集されていない場合だけ戻す (ロールバック用)
+     * @param episodeId: number
+     * @param value: { comment, commentSource } 戻す値
+     * @param updatedAt: number
+     * @return Promise<boolean> 戻したら true
+     */
+    restoreEpisodeComment(
+        episodeId: number,
+        value: { comment: string; commentSource: string | null },
+        updatedAt: number,
+    ): Promise<boolean>;
+    /**
+     * 放送回を指している録画の件数 (放送回を削除してよいかの判定に使う)
+     * @param broadcastId: number
+     * @return Promise<number>
+     */
+    countLinksByBroadcastId(broadcastId: number): Promise<number>;
+}
+
+// 放送回の紐付け修復で録画 1 件に必要な項目
+export interface CommentRepairLinkRow {
+    recordedId: number;
+    episodeId: number | null;
+    channelId: number;
+    startAt: number;
+    broadcastId: number | null;
 }

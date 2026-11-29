@@ -53,6 +53,11 @@ export const createPlaybackQualityOptions = (
     );
     if (selectedIndex >= 0) return { options, currentIndex: selectedIndex };
 
+    // 別の配信方式の項目を「現在」にしない。現在位置は作り直し (reloadCurrentQuality) の対象にもなるため、
+    // 方式が違う項目を指すと、同じ画質の作り直しのつもりで配信方式ごと切り替わってしまう
+    const sameContainerIndex = options.findIndex(option => option.container === currentContainer);
+    if (sameContainerIndex >= 0) return { options, currentIndex: sameContainerIndex };
+
     const anySelectedIndex = options.findIndex(option => option.profile.id === selectedId);
 
     return { options, currentIndex: anySelectedIndex >= 0 ? anySelectedIndex : 0 };
@@ -139,4 +144,40 @@ export const resolveQualityPanelMaxHeight = (
         : Math.max(Math.floor(limit), QUALITY_PANEL_MIN_PX);
 };
 
-export default { createPlaybackQualityOptions, disambiguatePlaybackLabels, resolveQualityPanelMaxHeight };
+/** 設定 (最上位) パネルの高さの下限 (px)。1 項目ぶんは残す */
+const SETTINGS_PANEL_MIN_PX = 30;
+
+/**
+ * 設定 (最上位) パネルの高さ上限を求める。画質メニューと同じく「開いた瞬間の実座標」で決める。
+ *
+ * `.dplayer` は `overflow: hidden` なので、プレイヤーの上端より上に広げた部分は描画もヒットテストもされない。
+ * そのため上限は「プレイヤー上端 (画面上端より下なら画面上端) + 余白」からパネル下端までとする。
+ * 全項目が収まるなら必要な高さ以上には広げず、収まらなければパネル内でスクロールさせる。
+ *
+ * @param playerTop プレイヤー (`.dplayer`) の上端のビューポート座標 (px)
+ * @param panelBottom 設定パネル下端のビューポート座標 (px)
+ * @param contentHeight 全項目を表示するのに必要な高さ (px)
+ * @return パネルへ与える高さ (px)
+ */
+export const resolveSettingsPanelMaxHeight = (
+    playerTop: number,
+    panelBottom: number,
+    contentHeight: number,
+): number => {
+    const visibleTop =
+        Math.max(Number.isFinite(playerTop) === true ? playerTop : 0, 0) + QUALITY_PANEL_VIEWPORT_MARGIN_PX;
+    const available = Number.isFinite(panelBottom) === true ? panelBottom - visibleTop : Number.POSITIVE_INFINITY;
+    const limit =
+        Number.isFinite(contentHeight) === true && contentHeight > 0 ? Math.min(available, contentHeight) : available;
+
+    return Number.isFinite(limit) === false
+        ? QUALITY_PANEL_FALLBACK_PX
+        : Math.max(Math.floor(limit), SETTINGS_PANEL_MIN_PX);
+};
+
+export default {
+    createPlaybackQualityOptions,
+    disambiguatePlaybackLabels,
+    resolveQualityPanelMaxHeight,
+    resolveSettingsPanelMaxHeight,
+};

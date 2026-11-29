@@ -4,6 +4,8 @@
 
 <script lang="ts">
 import BaseVideo from '@/components/video/BaseVideo';
+import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
+import { createAutoLiveBufferState, transitionAutoLiveBufferState, getMpegtsLiveBufferConfig } from '@/util/LiveBufferProfileUtil';
 import { SelectablePlaybackContainer } from '../../../../src/util/PlaybackQualityOptionUtil';
 import IChannelsApiModel from '@/model/api/channels/IChannelsApiModel';
 import ISocketIOModel from '@/model/socketio/ISocketIOModel';
@@ -14,6 +16,8 @@ import StreamQualityUtil from '@/util/StreamQualityUtil';
 import StreamSupportUtil from '@/util/StreamSupportUtil';
 import UaUtil from '@/util/UaUtil';
 import Util from '@/util/Util';
+import { appendPlaybackSessionId } from '@/util/PlaybackSessionIdUtil';
+import { currentPlaybackSessionId } from '@/util/PlaybackSessionRegistry';
 import { DPlayerType } from 'dplayer';
 import { Deinterlacer, supportsDeinterlace } from 'mpeg2toh264/yadif';
 import { Component, Prop, toNative } from 'vue-facing-decorator';
@@ -60,8 +64,32 @@ class LiveMpegTsVideo extends BaseVideo {
     private currentAudioTrack: apid.AudioTrackSpecifier = 'main'; // 再生中の音声トラック
     private deferredMpegtsCleanups = new Set<() => void>();
     private audioTrackUpdateGeneration = 0;
+    private autoBufferState = createAutoLiveBufferState(Date.now());
+    private autoBufferTimer: ReturnType<typeof setInterval> | undefined;
+
+    private getLiveBufferConfig() {
+        const profile = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile;
+        return getMpegtsLiveBufferConfig(profile, this.autoBufferState.level);
+    }
+
+    protected onWaiting(): void {
+        if (container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile === 'auto') {
+            this.autoBufferState = transitionAutoLiveBufferState(this.autoBufferState, 'waiting', Date.now());
+        }
+        super.onWaiting();
+    }
+
+    private startAutoBufferTimer(): void {
+        this.autoBufferTimer = setInterval(() => {
+            const video = this.dp?.video;
+            const event = video && !video.paused && video.readyState >= 3 ? 'tick' : 'inactive';
+            this.autoBufferState = transitionAutoLiveBufferState(this.autoBufferState, event, Date.now());
+        }, 10000);
+    }
+
 
     public mounted(): void {
+        this.startAutoBufferTimer();
         this.currentMode = this.mode;
         this.socketIoModel.onUpdateOnAirProgram(this.onUpdateOnAirProgram);
         super.mounted();
@@ -113,6 +141,7 @@ class LiveMpegTsVideo extends BaseVideo {
     }
 
     public async beforeUnmount(): Promise<void> {
+        clearInterval(this.autoBufferTimer);
         this.socketIoModel.offUpdateOnAirProgram(this.onUpdateOnAirProgram);
         this.cleanupDeferredMpegts();
         super.beforeUnmount();
@@ -228,22 +257,7 @@ class LiveMpegTsVideo extends BaseVideo {
             },
             pluginOptions: {
                 mpegts: {
-                    config: {
-                        enableWorker: true,
-                        // stash は無効にするとネットワークの chunk 境界で TS/PES を取りこぼしやすい。
-                        // 64KiB は mpegts.js の既定値 (約 0.13 秒分、4Mbps 換算)。
-                        // stash を無効化せず初期 300KiB 待ちにも戻さない挙動を明示固定する。
-                        enableStashBuffer: true,
-                        stashInitialSize: 64 * 1024,
-                        // 低遅延: 再生位置が遅延したら自動で追いかける
-                        liveBufferLatencyChasing: true,
-                        liveBufferLatencyMinRemain: 0.5,
-                        liveBufferLatencyMaxLatency: 2.0,
-                        // 長時間視聴でのメモリ増加対策: 再生済みバッファを自動解放する
-                        autoCleanupSourceBuffer: true,
-                        autoCleanupMaxBackwardDuration: 30,
-                        autoCleanupMinBackwardDuration: 15,
-                    },
+                    config: this.getLiveBufferConfig(),
                 },
                 aribb24: DPlayerUtil.createAribb24Options(),
             },
@@ -282,6 +296,7 @@ class LiveMpegTsVideo extends BaseVideo {
         if (originalInitMSE === null) return;
 
         dp.initMSE = (video: HTMLVideoElement, type: string): void => {
+            if (type === 'mpegts') dp.options.pluginOptions.mpegts.config = this.getLiveBufferConfig();
             // 3 回以上の連続切替では、現在の切替に不要になった旧側を先に回収する。
             // 旧保持を積み上げると streamProcessNum (既定4) を消費するため、保持は1本に制限する。
             this.cleanupDeferredMpegts();
@@ -453,11 +468,15 @@ class LiveMpegTsVideo extends BaseVideo {
     private createStreamUrl(mode: number, audioTrack: apid.AudioTrackSpecifier): string {
         const track = this.isEmbeddedAudioSwitchMode(mode) === true || LiveMpegTsVideo.isSecondaryAudioTrack(audioTrack) === false ? 'all' : audioTrack;
 
-        return `${window.location.origin}${Util.getSubDirectory()}/api/streams/live/${this.channelId}/m2tsll?mode=${mode}&audioTrack=${encodeURIComponent(track)}`;
+        const url = `${window.location.origin}${Util.getSubDirectory()}/api/streams/live/${this.channelId}/m2tsll?mode=${mode}&audioTrack=${encodeURIComponent(track)}`;
+
+        return appendPlaybackSessionId(url, currentPlaybackSessionId());
     }
 
     private createOriginalStreamUrl(): string {
-        return `${window.location.origin}${Util.getSubDirectory()}/api/streams/live/${this.channelId}/original`;
+        const url = `${window.location.origin}${Util.getSubDirectory()}/api/streams/live/${this.channelId}/original`;
+
+        return appendPlaybackSessionId(url, currentPlaybackSessionId());
     }
 
     /**

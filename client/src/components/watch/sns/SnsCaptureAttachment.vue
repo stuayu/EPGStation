@@ -70,6 +70,8 @@
 import container from '@/model/ModelContainer';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import DateUtil from '@/util/DateUtil';
+import { blobToDataUrl, fitCaptureDataUrl } from '@/util/capture/CaptureManager';
+import type { CaptureResult } from '@/util/capture/CaptureManager';
 import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
 
 /**
@@ -188,8 +190,9 @@ class SnsCaptureAttachment extends Vue {
 
     /**
      * 再生中の video からキャプチャを 1 枚撮影する。添付枠 (4 枚) に空きがあれば自動で添付する
+     * capture を渡した場合は、そこで作った KonomiTV 互換 EXIF 付き JPEG をそのまま使う (上限を超えるときだけ EXIF を保って縮小する)。
      */
-    public async capture(video: HTMLVideoElement, capture?: () => Promise<ImageBitmap>): Promise<void> {
+    public async capture(video: HTMLVideoElement, capture?: () => Promise<CaptureResult>): Promise<void> {
         if (this.isCapturing === true) return;
 
         if (video.videoWidth === 0 || video.videoHeight === 0) {
@@ -200,18 +203,14 @@ class SnsCaptureAttachment extends Vue {
 
         this.isCapturing = true;
         try {
-            const image = typeof capture === 'function' ? await capture() : null;
-            let dataUrl: string;
-            if (image === null) {
-                dataUrl = SnsCaptureAttachment.captureToDataUrl(video);
+            if (typeof capture === 'function') {
+                const result = await capture();
+                const dataUrl = await blobToDataUrl(result.blob);
+                this.appendCapture(await fitCaptureDataUrl(dataUrl, SnsCaptureAttachment.TARGET_MAX_BYTES));
             } else {
-                try {
-                    dataUrl = SnsCaptureAttachment.captureToDataUrl(image, image.width, image.height);
-                } finally {
-                    image.close();
-                }
+                // 撮影要求を持たない経路 (video 直接) は EXIF を入れられない
+                this.appendCapture(SnsCaptureAttachment.captureToDataUrl(video));
             }
-            this.appendCapture(dataUrl);
         } catch (err) {
             console.error(err);
             this.snackbarState.open({
@@ -222,18 +221,15 @@ class SnsCaptureAttachment extends Vue {
         this.isCapturing = false;
     }
 
-    /** 撮影済み画像を SNS の容量制限に合わせて添付する。 */
+    /**
+     * 撮影済みの画像 (data URL) を SNS の容量制限に合わせて添付する。
+     * 上限内ならそのまま使い、EXIF を落とす再エンコードはしない。上限を超えるときだけ EXIF を保って縮小する。
+     */
     public async captureDataUrl(dataUrl: string): Promise<void> {
         if (this.isCapturing === true) return;
         this.isCapturing = true;
         try {
-            const image = new Image();
-            await new Promise<void>((resolve, reject) => {
-                image.onload = () => resolve();
-                image.onerror = () => reject(new Error('ImageDecodeFailed'));
-                image.src = dataUrl;
-            });
-            this.appendCapture(SnsCaptureAttachment.captureToDataUrl(image, image.naturalWidth, image.naturalHeight));
+            this.appendCapture(await fitCaptureDataUrl(dataUrl, SnsCaptureAttachment.TARGET_MAX_BYTES));
         } catch (err) {
             console.error(err);
             this.snackbarState.open({ color: 'error', text: 'キャプチャの添付に失敗しました' });

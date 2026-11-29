@@ -9,6 +9,31 @@ export interface HttpsConfig {
     socketioPort?: number;
 }
 
+/**
+ * config.backends の 1 件 (追加の放送受信バックエンド)。既定の Mirakurun (mirakurunPath) は含まない
+ */
+export interface BackendConfigItem {
+    // 英数字とハイフンのみ。'default' は既定の Mirakurun 用に予約
+    id: string;
+    name?: string;
+    kind: 'mirakurun' | 'mirakc';
+    // mirakurunPath と同じ形式 (http(s) / http+unix / named pipe)
+    url: string;
+    apiPath?: string;
+    // 小さいほど優先 (既定の Mirakurun は 0)。省略時 10
+    priority?: number;
+    // ライブ配信の候補にするか。省略時 true
+    useForLive?: boolean;
+    // 録画の切り替えは未実装。省略時 false
+    useForRecording?: boolean;
+    // 使う channelId (networkId * 100000 + serviceId) の許可リスト。省略時は全部
+    channels?: number[];
+    // このバックエンドへ同時に張る上流の上限。省略時は無制限
+    maxConcurrent?: number;
+    // 省略時 true
+    enabled?: boolean;
+}
+
 export interface RecordedDirInfo {
     name: string;
     path: string;
@@ -276,6 +301,8 @@ export default interface IConfigFile {
 
     mirakurunPath: string;
     mirakurunAPIPath?: string; // mirakurun の API エンドポイントのベースパス (省略時 /api)
+    // 追加の放送受信バックエンド (省略時は mirakurunPath の 1 件だけ)
+    backends?: BackendConfigItem[];
     // チューナーサーバーの種別 (省略時 'auto': getServerConfig() の成否で自動判定する)。
     // 互換実装の検証時など、自動判定を迂回して固定したい場合に指定する
     tunerServerType?: 'mirakurun' | 'mirakc' | 'auto';
@@ -470,6 +497,9 @@ export default interface IConfigFile {
     // upload
     uploadTempDir: string;
 
+    // キャプチャライブラリの画像保存先 (省略時 data/captures)
+    captureStorageRoot?: string;
+
     ffmpeg: string;
     cmDetection?: { enabled?: boolean };
     ffprobe: string;
@@ -615,6 +645,42 @@ export default interface IConfigFile {
         maxTokensLimit?: number;
     };
 
+    // 既存録画の自動メタデータ修復 (SERIES-04)。話数・サブタイトル・放送回が欠落した録画だけを、
+    // 情報源 (放送予定・作品辞書) で後から補完する。LLM は使わない。featureFlags.seriesLibrary が有効な場合のみ動く
+    seriesRepair?: {
+        // false で定期実行と起動後の実行を止める (手動の開始 API は動く)。既定 true
+        enable?: boolean;
+        // サーバー起動から最初の補完までの待ち時間 (ms)。既定 600000 (10 分)
+        delayMs?: number;
+        // 定期補完の間隔 (ms)。直前の実行の終わりから数える。既定 21600000 (6 時間)
+        intervalMs?: number;
+        // 1 チャンクで取得する録画件数。既定 25 (1〜500)
+        chunkSize?: number;
+        // 1 回の実行で処理する録画件数の上限。残りは次回の定期実行で続きから処理する。既定 100
+        maxItemsPerRun?: number;
+        // チャンク間の待機時間 (ms)。既定 750
+        chunkIntervalMs?: number;
+        // 判定不能 (情報源に番組情報が無い) の録画を再確認する期限 (日)。7〜30 に丸める。既定 14
+        noDataRecheckDays?: number;
+    };
+
+    // 録画品質の自動検査 (SERIES-05)。ファイルの存在・形式・再生時間を ffprobe で軽量に確かめる (全編デコードはしない)。
+    // 修復 (SERIES-04) とは別ジョブで、同時には走らない。featureFlags.seriesLibrary が有効な場合のみ動く
+    seriesQualityInspection?: {
+        // false で定期実行と起動後の実行を止める (手動の開始 API は動く)。既定 true
+        enable?: boolean;
+        // サーバー起動から最初の検査までの待ち時間 (ms)。既定 900000 (15 分)
+        delayMs?: number;
+        // 定期検査の間隔 (ms)。直前の実行の終わりから数える。既定 21600000 (6 時間)
+        intervalMs?: number;
+        // 1 回の実行で検査を試みるファイル数の上限。既定 50 (1〜1000)
+        maxItemsPerRun?: number;
+        // ファイル 1 件ごとの待ち時間 (ms)。既定 1000。録画・エンコード・配信の最中は延びる
+        itemIntervalMs?: number;
+        // 解析失敗 (ffprobe 失敗・ファイル欠落) を再確認する期限 (日)。7〜90 に丸める。既定 30
+        recheckDays?: number;
+    };
+
     // サーバー起動時のシリーズ照合パイプライン (featureFlags.seriesLibrary 有効時は既定で動作する)。
     // 作品辞書の自動同期の完了を待ってから、未リンク録画のバックフィルを自動実行する
     seriesStartup?: {
@@ -690,5 +756,45 @@ export default interface IConfigFile {
         // WebSocket 経由のデータ放送ストリーム同時本数上限。既定 4。
         // 上限を超えると最も古いストリームを閉じて新しい要求を受け付ける
         maxStreams?: number;
+    };
+
+    // DLNA (録画機・ContentDirectory の取り込み用 sidecar)。既定 enabled: false (何もしない)
+    dlna?: {
+        // true で Operator が Python sidecar (python -m epgstation_dlna_sidecar) を起動する。既定 false
+        enabled?: boolean;
+        // sidecar を起動する Python 実行ファイル。既定は Windows 'python' / それ以外 'python3'
+        pythonPath?: string;
+        // sidecar のソースがあるディレクトリ (cwd)。既定はリポジトリ直下の dlna-sidecar
+        sidecarDir?: string;
+        // SSDP で機器を探す間隔 (秒)。既定 600。60〜86400 に丸める
+        discoverIntervalSec?: number;
+        // SSDP 検索に使う LAN 側 IPv4 アドレス (任意。省略時は OS 任せ)
+        interface?: string;
+    };
+
+    // レコーダーとの転送ジョブ (Move / ダビング受信)。dlna.enabled が必要
+    transfer?: {
+        // 同時に実行する転送の上限 (1〜4)。機器ごとの同時実行は常に 1
+        maxConcurrent?: number;
+        // 録画中の本数がこの値以上なら新規の転送を開始しない (0 で録画を待たない)。既定 1
+        waitWhileRecordingCount?: number;
+        // FINALIZE の前に待つ秒数 (0〜60)。機器によっては必要 (既定 0)
+        finalizeDelaySec?: number;
+        // ダビング受信の待受ポート (既定 57000)
+        receivePort?: number;
+    };
+
+    // EPGStation の録画を DLNA MediaServer として LAN へ公開する。既定 enabled: true (認証は無い。止めるときは false を明示する)
+    // dlna (録画機からの取り込み sidecar) とは独立した設定
+    dlnaMediaServer?: {
+        // true で Service が専用の HTTP サーバ (SSDP / ContentDirectory) を起動する。既定 true
+        enabled?: boolean;
+        // 専用 HTTP サーバの待受ポート (既定 8200)。Web UI のポートとは別
+        port?: number;
+        // 機器一覧に出す名前 (既定 EPGStation)
+        friendlyName?: string;
+        // 待受する LAN 側 IPv4 (任意)。省略 (null) で非ループバックのプライベート IPv4 すべて。
+        // 0.0.0.0 で全アドレス
+        interface?: string | null;
     };
 }

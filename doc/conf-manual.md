@@ -36,6 +36,7 @@ HDR HLG から SDR への色変換は素材に応じた判定が必要です。�
     - [QSVEncC / NVEncC / VCEEncC のパスを指定したい](#qsvencc)
 - [stuayu フォーク独自の設定](#stuayu-フォーク独自の設定)
     - [ログイン認証・SSO を有効にしたい](#auth)
+    - [DTCP-IP 認証情報を管理したい](#dtcp-ip-認証情報)
     - [番組延長で録画開始が遅れる場合の待ち時間を変えたい](#recording)
     - [機能ごとの有効・無効を切り替えたい](#featureflags)
     - [シリーズ名の抽出に LLM を使いたい](#seriesllm)
@@ -142,7 +143,7 @@ config.yml 自体は変更されない。また、画面で編集した値を co
 **単に GUI 側の実装が追いついていないだけの項目** (将来 GUI 化しうる):
 
 `https` / `uid` / `gid` / `notifications` (config.yml 側) / `metadataChannelMappingPath` /
-`metadataSharedDataUrl` / `metadataSharedDataUpdateIntervalMs` / `seriesStartup` /
+`metadataSharedDataUrl` / `metadataSharedDataUpdateIntervalMs` / `seriesStartup` / `seriesRepair` / `seriesQualityInspection` /
 `dataBroadcasting` / `metadataDefaults` / `seriesDefaults` / `importDirs` / `encodePresets` /
 `urlscheme` / `kodiHosts`。このうち `metadataDefaults` / `seriesDefaults` は画面 (システム設定)
 側に対応項目があり、そちらが未入力のときにのみ使われる既定値という位置づけである。
@@ -261,6 +262,23 @@ mirakurunPath: 'http://localhost:40772'
 
 ```yaml
 mirakurunPath: 'https://mirakurun.example.com'
+```
+
+### backends
+
+ライブ配信用に追加する受信バックエンドの配列。省略時は空配列で、従来どおり `mirakurunPath` のみを使います。`mirakurunPath` は常に ID `default`、優先度 0 のバックエンドです。録画とデータ放送は既定のバックエンドを使います。
+
+各要素の `id` は一意な英数字・ハイフンで指定し、`default` は予約されています。`kind` は `mirakurun` または `mirakc`、`url` は `mirakurunPath` と同じ形式です。`name` は省略時 ID、`apiPath` は省略時 `/api` です。`priority` は整数で小さい値ほど優先され、省略時 10 です。`useForLive` は省略時 true、`useForRecording` は省略時 false です。true にすると、録画の取得で既定の Mirakurun が接続失敗・初回データ未到達・配信中の上流切断になったとき、この候補を priority の順に試します (Cold Standby)。既定の Mirakurun は `useForRecording` の値に関係なく常に先頭に使われ、追加のバックエンドを登録しなければ録画の動作は変わりません。切替の前後は欠落になり、その理由は録画の接続履歴 (attempt の `backendId` / `failoverReason`) に残ります。録画の候補には `maxConcurrent` を適用しません。`channels` は利用を許可する channelId の配列で、省略時は全チャンネルです。`maxConcurrent` は同時上流接続数の上限 (正の整数、省略時は無制限)、`enabled` は省略時 true です。
+
+```yaml
+backends:
+    - id: backup
+      name: 予備
+      kind: mirakc
+      url: 'http://localhost:40773'
+      priority: 10
+      useForLive: true
+      enabled: true
 ```
 
 ### mirakurunAPIPath
@@ -485,6 +503,12 @@ vceencc: '/usr/local/bin/VCEEncC'
 > (config.yml のコメントや書式は失われません)。
 > ただし **DB 接続設定 (`dbtype` / `mysql` / `sqlite`) と認証設定 (`auth`) は画面から編集できません**。
 > 前者は差分自体を DB から読むため誤設定で復旧できなくなるから、後者は画面へ入る手段そのものだからです。
+
+### DTCP-IP 認証情報
+
+正規に取得し利用権限を持つ機器証明書と秘密鍵を、システム設定の「DLNA / DTCP-IP」で管理します。証明書は 88 バイト、秘密鍵は 20 バイトの 16 進文字列です。空白や改行は除去されます。登録時は形式、証明書の署名、証明書と秘密鍵の一致を検証します。
+
+値は `ISecretCrypto` で暗号化して DB に保存し、一覧には指紋と機器 ID を表示します。平文の表示には認証有効時の管理者パスワードが必要です。認証が無効な場合は表示できません。暗号化されたバックアップの復元には、作成元と同じ暗号化鍵が必要です。既定の鍵は `data/key/secret.key` にあります。有効な認証情報の変更は sidecar の次回起動から反映されます。
 
 ### auth
 
@@ -775,6 +799,82 @@ seriesLlm:
 ```
 
 - reasoning 系モデルは思考にトークンを使うため、`maxTokens` が小さいと本文が空のまま切れる。その場合は**自動で 4 倍ずつ引き上げて再試行**し、成功した値を以後の既定として使うため通常は指定不要
+
+---
+
+### seriesRepair
+
+#### 既存録画のシリーズ情報の自動補完
+
+話数・サブタイトル・放送回が欠けた録画だけを、しょぼいカレンダーの放送予定と作品辞書で後から補完する
+(SERIES-04)。全録画を定期的に再解析するのではなく、欠落がある録画だけを DB の条件で抽出する。
+**LLM は使わない**。手動確定・手動紐付けの録画には書かず、既存の話数・放送回・所属は変えない
+(欠けた項目だけを埋める)。有効・無効は機能フラグ `seriesLibrary` に従う。
+
+- 起動から `delayMs` 後に 1 回目を実行し、以後は直前の実行の終わりから `intervalMs` ごとに実行する
+- 1 回の実行は `maxItemsPerRun` 件まで。残りは次回の定期実行で続きから処理する
+- 録画が放送中・録画中の間は `chunkIntervalMs` より長く待つ (録画を止めはしない)
+- 外部 API の一時障害は指数バックオフで再試行 (1 時間ずつ倍増、上限 24 時間。429 は 6 時間から)。
+  連続 5 回失敗したら判定不能として `noDataRecheckDays` 日後に一度だけ再確認する
+- バックフィル・放送回コメント修復と同時には走らない (先に走っている方を優先し、定期実行は 10 分後に再試行)
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| object | -            | no   |
+
+| 子プロパティ名      | 種類    | 必須 | 説明                                                                                                  |
+| ------------------- | ------- | ---- | ----------------------------------------------------------------------------------------------------- |
+| enable              | boolean | no   | 定期実行と起動後の実行を行うか。省略時 true (手動の開始 API は動く)                                   |
+| delayMs             | number  | no   | 起動から最初の実行までの待ち (ms)。省略時 600000 (10 分)                                              |
+| intervalMs          | number  | no   | 定期実行の間隔 (ms)。省略時 21600000 (6 時間)。下限 60000                                             |
+| chunkSize           | number  | no   | 1 チャンクで取得する録画件数。省略時 25 (1〜500)                                                      |
+| maxItemsPerRun      | number  | no   | 1 回の実行で処理する件数の上限。省略時 100                                                            |
+| chunkIntervalMs     | number  | no   | チャンク間の待ち (ms)。省略時 750                                                                     |
+| noDataRecheckDays   | number  | no   | 判定不能の録画を再確認するまでの日数。省略時 14。7〜30 に丸める                                       |
+
+```yaml
+seriesRepair:
+    enable: true
+    maxItemsPerRun: 100
+    noDataRecheckDays: 14
+```
+
+---
+
+### seriesQualityInspection
+
+#### 録画品質の自動検査
+
+録画ファイルの存在・形式・再生時間を ffprobe で軽量に確かめる (SERIES-05)。**全編デコードはしない**。
+検査結果は録画品質の判定 (`evaluateRecordedQuality`) の材料として使うだけで、品質は断定しない。
+メタデータ修復 (`seriesRepair`) とは別ジョブで、同時には走らない (先に走っている方を優先し、定期実行は 10 分後に再試行)。
+有効・無効は機能フラグ `seriesLibrary` に従う。
+
+- 起動から `delayMs` 後に 1 回目を実行し、以後は直前の実行の終わりから `intervalMs` ごとに実行する
+- 1 回の実行は `maxItemsPerRun` 件 (ffprobe を呼んだ件数) まで。残りは次回の定期実行で続きから処理する
+- ファイルは 1 件ずつ逐次に検査し、件ごとに `itemIntervalMs` 待つ。録画・エンコード・ライブ配信の最中は待ちを延ばし、定期実行は開始しない
+- **検査済みで、サイズ・更新時刻・検査版のどれも変わっていないファイルは再検査しない** (ファイルの stat だけで飛ばす)
+- 録画中の録画は対象外
+- 保存先のディレクトリが見えない・アクセスできないときは「保存先オフライン」として再試行待ちにする (削除扱いにしない。約 30 分後に再確認)
+- ffprobe のタイムアウトは一時失敗として指数バックオフ (1 時間ずつ倍増、上限 24 時間。連続 5 回で解析失敗へ移す)
+- ffprobe の失敗・ファイル欠落は解析失敗。`recheckDays` 日後に一度だけ再確認する
+
+| 項目              | 型      | 必須 | 説明                                                                                 |
+| ----------------- | ------- | ---- | ------------------------------------------------------------------------------------ |
+| enable            | boolean | no   | false で定期実行と起動後の実行を止める。手動の開始 API は動く。省略時 true             |
+| delayMs           | number  | no   | 起動後の初回実行までの待ち (ms)。省略時 900000 (15 分)                               |
+| intervalMs        | number  | no   | 定期実行の間隔 (ms)。省略時 21600000 (6 時間)。1 分〜7 日に丸める                    |
+| maxItemsPerRun    | number  | no   | 1 回の実行で ffprobe を呼ぶ件数の上限。省略時 50 (1〜1000)                           |
+| itemIntervalMs    | number  | no   | ファイル 1 件ごとの待ち (ms)。省略時 1000。負荷の最中は 4 倍                          |
+| recheckDays       | number  | no   | 解析失敗を再確認するまでの日数。省略時 30。7〜90 に丸める                            |
+
+```yaml
+seriesQualityInspection:
+    enable: true
+    maxItemsPerRun: 50
+    itemIntervalMs: 1000
+    recheckDays: 30
+```
 
 ---
 
@@ -1138,6 +1238,57 @@ reservation:
 
 新スケジューラへ切り替えると、予約の競合判定と録画側のチューナー計画に同じ計画結果を使う。
 `planner` が既定の予約スケジューラ。`reservation:` がある場合も `scheduler` を省略すれば planner を使う。従来方式へ戻す場合は `reservation.scheduler: legacy` を指定する。`plannedEndAt` は planner のときだけ有効。`legacy` では予約の `endAt` を使う。
+
+### dlna
+
+DLNA 録画機の探索とコンテンツ一覧のキャッシュを有効にする設定。既定では無効で、sidecar は起動しない。有効にする前に `dlna-sidecar/README.md` に従い Python 3.13 以上と依存パッケージを準備する。設定変更には Operator の再起動が必要。
+
+```yaml
+dlna:
+    enabled: false
+    pythonPath: python3 # Windows の既定は python
+    sidecarDir: dlna-sidecar
+    discoverIntervalSec: 600
+    # interface: 192.168.0.10
+```
+
+`pythonPath` は Python の実行ファイル、`sidecarDir` は sidecar のディレクトリで、相対パスはリポジトリ直下を基準にする。探索間隔は秒単位で 60〜86400 に丸める。`interface` は探索に使う LAN 側 IPv4 アドレスで、省略すると OS に任せる。
+
+### transfer
+
+DLNA 録画機との転送ジョブ (Move と、録画機からのダビング受信) の設定。`dlna.enabled` が true のときだけ動く。値は実行時に読み直すため、Operator の再起動は要らない。転送は録画機のコピー回数を消費するため、実機で確認してから使う。
+
+```yaml
+transfer:
+    maxConcurrent: 1
+    waitWhileRecordingCount: 1
+    finalizeDelaySec: 0
+    receivePort: 57000
+```
+
+- `maxConcurrent`: 同時に実行する転送の上限 (1〜4、既定 1)。同じ機器への転送は常に 1 件ずつ。
+- `waitWhileRecordingCount`: 録画中の本数がこの値以上なら新規の転送を開始しない (既定 1、0 で録画を待たない)。実行中の転送は止めない。
+- `finalizeDelaySec`: FINALIZE の前に待つ秒数 (0〜60、既定 0)。機器によっては待ちが要る。
+- `receivePort`: ダビング受信の待受ポート (既定 57000)。
+
+### dlnaMediaServer
+
+EPGStation の録画を DLNA MediaServer として LAN の機器 (テレビ・DLNA プレイヤー等) へ公開する設定。**既定で有効**。止めるときは `enabled: false` を書く (socket を 1 つも開かなくなる)。**認証はない**ため LAN の全端末から録画が見える。待受ポートを外部へ公開しない。設定変更には EPGStation の再起動が必要。`dlna` (録画機からの取り込み) とは独立している。
+
+```yaml
+dlnaMediaServer:
+    enabled: true
+    port: 8200
+    friendlyName: EPGStation
+    # interface: 192.168.0.10
+```
+
+- `enabled`: 既定 true。Service が専用の HTTP サーバ (Web UI とは別ポート) と SSDP (UDP 1900 のマルチキャスト) を起動する。
+- `port`: 専用 HTTP サーバの待受ポート (既定 8200)。
+- `friendlyName`: 機器一覧に出す名前 (既定 EPGStation)。
+- `interface`: 待受する LAN 側 IPv4 (任意)。省略すると非ループバックのプライベート IPv4 すべてで待ち受ける。`0.0.0.0` を指定すると全アドレスで待ち受け (IPv4 を直書きした Host だけ受け付ける)、機器の探索への応答には LAN 側の実アドレスを使う。グローバル IP を直接持つ環境では外部からも見えるので使わない。Docker で探索に応答するには host ネットワークが要る。
+
+公開するのは録画完了済み (録画中・失敗を除く) の録画ファイルだけで、一覧は「すべて / シリーズ別 / 局別」の 3 階層。Host ヘッダーが待受の `IP:port` と一致しない要求は 403 にする (DNS rebinding 対策で、IP による許可制限ではない)。機器ごとの識別子 (UDN) は `data/dlnaMediaServer.json` に保存し、削除すると機器から別の機器として見える。
 
 ### epgRealtime
 
@@ -1606,6 +1757,20 @@ thumbnailSearchDuration: 1200
 
 ```yaml
 uploadTempDir: '/hoge/tmp/upload'
+```
+
+### captureStorageRoot
+
+#### キャプチャライブラリの画像保存先
+
+| 種類   | デフォルト値                                                                          | 必須 |
+| ------ | ------------------------------------------------------------------------------------- | ---- |
+| string | /hoge/EPGStation/data/captures (EPGStation 直下の data/captures ディレクトリのフルパス) | no   |
+
+キャプチャライブラリ (`/captures`) に保存する画像ファイルのディレクトリ。保存名は画像の sha256 から決まる。DB を失っても EXIF が残っていれば `POST /api/captures/rebuild` (管理者限定) で再構築できる。再構築はこのディレクトリを走査するので、`.` で始まるファイルとフォルダ (一時ファイルと `.thumbnails` のサムネイルキャッシュ) は対象外になる。設定画面から変更でき、再起動不要 (次回の保存・走査から反映)。
+
+```yaml
+captureStorageRoot: '/hoge/EPGStation/data/captures'
 ```
 
 ---

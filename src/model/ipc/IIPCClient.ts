@@ -1,3 +1,11 @@
+import {
+    DlnaStatus,
+    DlnaDiscoverResult,
+    DlnaSyncResult,
+    DlnaPlaybackResource,
+    DlnaPlaybackAvailability,
+} from '../dlna/sync/IDlnaSyncModel';
+import { DlnaDtcpPlaybackStartOption } from '../dlna/playback/IDlnaDtcpPlaybackModel';
 import * as apid from '../../../api';
 import { OperatorFinishEncodeInfo } from '../event/IOperatorEncodeEvent';
 import { ImportJobId, ImportJobStatus } from '../operator/recorded/IImportJobManageModel';
@@ -11,6 +19,11 @@ import {
     SeriesBackfillOption,
     SeriesBackfillResult,
 } from '../operator/series/ISeriesBackfillManageModel';
+import { SeriesRepairOption, SeriesRepairStatus } from '../operator/series/ISeriesRepairManageModel';
+import {
+    SeriesQualityInspectionOption,
+    SeriesQualityInspectionStatus,
+} from '../operator/series/ISeriesQualityInspectionManageModel';
 
 export interface IPCReservationManageModel {
     getBroadcastStatus(): Promise<apid.BroadcastStatus>;
@@ -84,6 +97,19 @@ export interface IPCSeriesManageModel {
     getBackfillStatus(): Promise<SeriesBackfillResult>;
     cancelBackfill(): Promise<void>;
     analyze(recordedId: apid.RecordedId): Promise<SeriesAnalyzeResult>;
+    // 放送回コメントの修復 (旧データの移し替え)
+    startCommentRepair(option: apid.SeriesCommentRepairOption): Promise<apid.SeriesCommentRepairStatus>;
+    getCommentRepairStatus(): Promise<apid.SeriesCommentRepairStatus>;
+    cancelCommentRepair(): Promise<void>;
+    rollbackCommentRepair(runId: string): Promise<apid.SeriesCommentRepairRun>;
+    // 自動メタデータ修復 (SERIES-04)
+    startRepair(option: SeriesRepairOption): Promise<SeriesRepairStatus>;
+    getRepairStatus(): Promise<SeriesRepairStatus>;
+    cancelRepair(): Promise<void>;
+    // 録画品質の自動検査 (SERIES-05)
+    startQualityInspection(option: SeriesQualityInspectionOption): Promise<SeriesQualityInspectionStatus>;
+    getQualityInspectionStatus(): Promise<SeriesQualityInspectionStatus>;
+    cancelQualityInspection(): Promise<void>;
 }
 
 export interface IPCAppSettingManageModel {
@@ -110,6 +136,27 @@ export interface IPowerManageModel {
     cancel(): Promise<void>;
 }
 
+export interface IPCTransferModel {
+    preview(option: unknown): Promise<unknown>;
+    create(option: unknown): Promise<number[]>;
+    cancel(jobId: number): Promise<void>;
+    retry(jobId: number): Promise<void>;
+    resolve(jobId: number, action: 'complete' | 'fail'): Promise<void>;
+    startReceive(interfaceAddress: string): Promise<unknown>;
+    stopReceive(): Promise<{ stopped: boolean }>;
+    getReceiveStatus(): Promise<unknown>;
+}
+
+export interface IPCDlnaModel {
+    getPlaybackResource(deviceId: number, itemId: number, resourceIndex: number): Promise<DlnaPlaybackResource>;
+    getPlaybackAvailability(deviceId: number, itemId: number): Promise<DlnaPlaybackAvailability | null>;
+    startDtcpPlayback(option: DlnaDtcpPlaybackStartOption): Promise<void>;
+    stopDtcpPlayback(playbackId: string): Promise<boolean>;
+    getStatus(): Promise<DlnaStatus>;
+    discoverNow(): Promise<DlnaDiscoverResult>;
+    syncDevice(deviceId: number): Promise<DlnaSyncResult>;
+}
+
 export default interface IIPCClient {
     reserveation: IPCReservationManageModel;
     recorded: IPCRecordedManageModel;
@@ -124,4 +171,6 @@ export default interface IIPCClient {
     update: IPCUpdateManageModel;
     reminder: IPCProgramReminderManageModel;
     power: IPowerManageModel;
+    dlna: IPCDlnaModel;
+    transfer: IPCTransferModel;
 }

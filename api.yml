@@ -9,11 +9,412 @@ info:
 servers: []
 
 paths:
+    /backends:
+        get:
+            summary: 受信バックエンドの登録と監視状態を取得
+            tags: [backends]
+            responses:
+                '200':
+                    description: バックエンド一覧 (管理者限定)
+                    content:
+                        application/json:
+                            schema:
+                                type: array
+                                items: { $ref: '#/components/schemas/BackendInfo' }
+    /dlna/status:
+        get:
+            summary: DLNA の状態を取得
+            tags: [dlna]
+            responses:
+                '200': { description: 状態, content: { application/json: { schema: { $ref: '#/components/schemas/DlnaStatus' } } } }
+    /dlna/devices:
+        get:
+            summary: キャッシュされた機器一覧
+            tags: [dlna]
+            responses:
+                '200': { description: 機器一覧, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DlnaDevice' } } } } }
+                '409': { description: DLNA 無効 }
+    /dlna/devices/{deviceId}/items:
+        get:
+            summary: 機器のコンテンツ一覧
+            tags: [dlna]
+            parameters:
+                - { name: deviceId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+                - { name: parentId, in: query, schema: { type: string, default: '0' } }
+                - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+                - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+            responses:
+                '200': { description: コンテンツ一覧, content: { application/json: { schema: { $ref: '#/components/schemas/DlnaItemPage' } } } }
+                '404': { description: 機器が存在しない }
+                '409': { description: DLNA 無効 }
+    /dlna/devices/{deviceId}/items/{itemId}/stream:
+        parameters:
+            - { name: deviceId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            - { name: itemId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            - { name: resource, in: query, required: true, schema: { type: integer, minimum: 1 } }
+        get:
+            summary: DLNA 録画を再生 (非保護は HTTP 中継、DTCP-IP は復号して中継。保護の有無では拒否しない)
+            description: "応答は Range を扱わず全体を返す (Accept-Ranges: none)。DTCP-IP の録画は時間シークを行わない。機器の URL は返さない。"
+            tags: [dlna]
+            responses:
+                '200': { description: 録画データ }
+                '404': { description: 録画が存在しない }
+                '409': { description: 録画または機器が利用できない (未対応の保護方式・認証情報なしの DTCP-IP を含む) }
+                '502': { description: 上流エラー }
+                '503': { description: 同時接続数超過 }
+        head:
+            summary: DLNA 録画のヘッダーを取得
+            tags: [dlna]
+            responses:
+                '200': { description: 録画のヘッダー }
+                '404': { description: 録画が存在しない }
+                '409': { description: 録画または機器が利用できない }
+                '502': { description: 上流エラー }
+                '503': { description: 同時接続数超過 }
+    /dlna/devices/{deviceId}/items/{itemId}/playback:
+        get:
+            summary: DLNA 録画の再生可否と再生候補の版を取得 (管理者限定)
+            description: |
+                status は available (動画の MIME が確認できる候補あり) / unconfirmed (候補はあるが再生できるか未確認。DTCP-IP は実機未検証のためこの状態) /
+                no-resource / device-offline / stale / no-credentials / sidecar-unavailable / not-authorized / unsupported-protection のいずれか。
+                move-only の版は候補に含めない。保護の有無で status を分岐しない (保護は再生を拒否する理由にならない)。
+            tags: [dlna]
+            parameters:
+                - { name: deviceId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+                - { name: itemId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            responses:
+                '200': { description: 再生可否, content: { application/json: { schema: { $ref: '#/components/schemas/DlnaPlaybackAvailability' } } } }
+                '404': { description: 機器または録画が存在しない }
+                '409': { description: DLNA 無効 }
+    /dlna/discover:
+        post:
+            summary: 機器を探索
+            tags: [dlna]
+            responses:
+                '200': { description: 探索結果, content: { application/json: { schema: { $ref: '#/components/schemas/DlnaDiscoverResult' } } } }
+                '409': { description: DLNA 無効 }
+    /dlna/devices/{deviceId}/sync:
+        post:
+            summary: 機器のコンテンツを同期
+            tags: [dlna]
+            parameters:
+                - { name: deviceId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            responses:
+                '200': { description: 同期結果, content: { application/json: { schema: { $ref: '#/components/schemas/DlnaSyncResult' } } } }
+                '404': { description: 機器が存在しない }
+                '409': { description: DLNA 無効 }
+    /transfers:
+        get:
+            summary: 転送ジョブの一覧 (新しい順、管理者のみ)
+            tags: [transfers]
+            parameters:
+                # 単一値 (state=QUEUED) も複数値 (state=QUEUED&state=FAILED) も受ける。配列だけだと単一値が 400 になる
+                - name: state
+                  in: query
+                  required: false
+                  schema:
+                      oneOf:
+                          - { type: string }
+                          - { type: array, items: { type: string } }
+                - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+                - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+            responses:
+                '200': { description: 一覧, content: { application/json: { schema: { $ref: '#/components/schemas/TransferJobPage' } } } }
+                '403': { description: 管理者のみ }
+        post:
+            summary: 転送ジョブを作成する (事前確認の警告には acknowledgeWarnings が必要、管理者のみ)
+            tags: [transfers]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/TransferCreateOption' }
+            responses:
+                '201': { description: 作成したジョブ, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/TransferJob' } } } } }
+                '404': { description: 機器が無い }
+                '409': { description: 拒否 (未完了の重複・容量不足・警告の未確認など) }
+                '503': { description: DLNA 無効または sidecar 未起動 }
+    /transfers/preview:
+        post:
+            summary: 転送の事前確認 (Move はしない。機器へ probe のみ、管理者のみ)
+            tags: [transfers]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/TransferPreviewOption' }
+            responses:
+                '200': { description: 事前確認の結果, content: { application/json: { schema: { $ref: '#/components/schemas/TransferPreviewResult' } } } }
+                '404': { description: 機器が無い }
+                '503': { description: DLNA 無効または sidecar 未起動 }
+    /transfers/receive/start:
+        post:
+            summary: ダビング受信を開始する (待受は指定の LAN IPv4 のみ、送信元は登録済み機器だけ、管理者のみ)
+            tags: [transfers]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/TransferReceiveStartOption' }
+            responses:
+                '200': { description: 受信の状態 }
+                '409': { description: 受信中・送信元が無い }
+                '503': { description: DLNA 無効または sidecar 未起動 }
+    /transfers/receive/stop:
+        post:
+            summary: ダビング受信を停止する (管理者のみ)
+            tags: [transfers]
+            responses:
+                '200': { description: 停止結果 }
+    /transfers/receive/status:
+        get:
+            summary: ダビング受信の状態 (受信中でなければ null、管理者のみ)
+            tags: [transfers]
+            responses:
+                '200': { description: 状態 }
+    /transfers/{id}:
+        get:
+            summary: 転送ジョブの詳細と履歴 (管理者のみ)
+            tags: [transfers]
+            parameters:
+                - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            responses:
+                '200': { description: 詳細, content: { application/json: { schema: { $ref: '#/components/schemas/TransferJobDetail' } } } }
+                '404': { description: 存在しない }
+    /transfers/{id}/cancel:
+        post:
+            summary: 転送ジョブを取り消す (FINALIZE 送信後は 409、管理者のみ)
+            tags: [transfers]
+            parameters:
+                - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            responses:
+                '200': { description: 更新後のジョブ, content: { application/json: { schema: { $ref: '#/components/schemas/TransferJob' } } } }
+                '404': { description: 存在しない }
+                '409': { description: 取り消せない状態 }
+    /transfers/{id}/retry:
+        post:
+            summary: 失敗・取消のジョブを再試行する (管理者のみ)
+            tags: [transfers]
+            parameters:
+                - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            responses:
+                '200': { description: 更新後のジョブ, content: { application/json: { schema: { $ref: '#/components/schemas/TransferJob' } } } }
+                '404': { description: 存在しない }
+                '409': { description: 再試行できない状態 (FINALIZE 後の失敗は手動解決) }
+    /transfers/{id}/resolve:
+        post:
+            summary: 確認待ちの転送を手動で解決する (管理者のみ)
+            tags: [transfers]
+            parameters:
+                - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/TransferResolveOption' }
+            responses:
+                '200': { description: 更新後のジョブ, content: { application/json: { schema: { $ref: '#/components/schemas/TransferJob' } } } }
+                '404': { description: 存在しない }
+                '409': { description: 確認待ちではない、またはファイルが無い }
+    /dtcp/credentials:
+        get:
+            summary: DTCP-IP 認証情報の一覧を取得
+            description: 管理者専用。証明書と秘密鍵の値は返さない。
+            tags: [dtcp]
+            responses:
+                '200':
+                    description: プロファイル一覧
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DtcpCredentialItems' }
+                '401': { description: 認証が必要 }
+                '403': { description: 管理者権限が必要 }
+        post:
+            summary: DTCP-IP 認証情報を登録
+            tags: [dtcp]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/CreateDtcpCredentialOption' }
+            responses:
+                '201':
+                    description: 登録したプロファイル
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DtcpCredentialItem' }
+                '400': { description: 入力または認証情報が不正 }
+                '401': { description: 認証が必要 }
+                '403': { description: 管理者権限が必要 }
+    /dtcp/credentials/backup:
+        get:
+            summary: 暗号化済み DTCP-IP 認証情報をバックアップ
+            tags: [dtcp]
+            responses:
+                '200':
+                    description: 暗号化済みバックアップ
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DtcpCredentialBackup' }
+                '401': { description: 認証が必要 }
+                '403': { description: 管理者権限が必要 }
+    /dtcp/credentials/restore:
+        post:
+            summary: 暗号化済み DTCP-IP 認証情報を復元
+            tags: [dtcp]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/DtcpCredentialBackup' }
+            responses:
+                '200':
+                    description: 復元結果
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DtcpCredentialRestoreResult' }
+                '400': { description: バックアップが不正または復号できない }
+                '401': { description: 認証が必要 }
+                '403': { description: 管理者権限が必要 }
+    /dtcp/credentials/{dtcpCredentialId}:
+        parameters:
+            - $ref: '#/components/parameters/PathDtcpCredentialId'
+        put:
+            summary: DTCP-IP 認証情報を変更
+            tags: [dtcp]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/UpdateDtcpCredentialOption' }
+            responses:
+                '200':
+                    description: 更新したプロファイル
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DtcpCredentialItem' }
+                '400': { description: 入力または認証情報が不正 }
+                '401': { description: 認証が必要 }
+                '403': { description: 管理者権限が必要 }
+                '404': { description: 存在しない }
+        delete:
+            summary: DTCP-IP 認証情報を削除
+            tags: [dtcp]
+            responses:
+                '204': { description: 削除成功 }
+                '401': { description: 認証が必要 }
+                '403': { description: 管理者権限が必要 }
+                '404': { description: 存在しない }
+    /dtcp/credentials/{dtcpCredentialId}/activate:
+        parameters:
+            - $ref: '#/components/parameters/PathDtcpCredentialId'
+        post:
+            summary: DTCP-IP 認証情報を有効化
+            tags: [dtcp]
+            responses:
+                '200':
+                    description: 有効化したプロファイル
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DtcpCredentialItem' }
+                '401': { description: 認証が必要 }
+                '403': { description: 管理者権限が必要 }
+                '404': { description: 存在しない }
+    /dtcp/credentials/{dtcpCredentialId}/reveal:
+        parameters:
+            - $ref: '#/components/parameters/PathDtcpCredentialId'
+        post:
+            summary: DTCP-IP 認証情報を再認証して表示
+            description: 認証が無効な場合は拒否する。応答は保存しない。
+            tags: [dtcp]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/DtcpRevealOption' }
+            responses:
+                '200':
+                    description: 認証情報
+                    headers:
+                        Cache-Control:
+                            description: no-store
+                            schema: { type: string }
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DtcpCredentialReveal' }
+                '401': { description: 認証またはパスワードが不正 }
+                '403': { description: 認証無効または管理者権限がない }
+                '404': { description: 存在しない }
+    /series/{seriesId}/episodes:
+        get:
+            summary: シリーズの話数別録画候補
+            tags: [series]
+            parameters:
+                - name: seriesId
+                  in: path
+                  required: true
+                  schema: { type: integer }
+                - name: offset
+                  in: query
+                  schema: { type: integer, minimum: 0, default: 0 }
+                - name: limit
+                  in: query
+                  schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+            responses:
+                '200':
+                    description: 話数単位のページ
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SeriesEpisodesResult'
+                '404': { description: シリーズが存在しない }
+    /series/{seriesId}/collection:
+        get:
+            summary: シリーズの話数ごとの収集状況 (ヒートマップ用)
+            description: 話数ごとに saved / alternative / quality-issue / missing / not-aired / unknown を返す。欠番は放送済みと判定できた話数だけで、未放送は欠番にしない。品質異常の話数には EPG の再放送候補を提案として付けるが、予約はしない。検索に失敗した場合は replacementSearchFailed を true にする。
+            tags: [series]
+            parameters:
+                - name: seriesId
+                  in: path
+                  required: true
+                  schema: { type: integer }
+            responses:
+                '200':
+                    description: 話数ごとの収集状況と集計
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SeriesCollection'
+                '404': { description: 機能無効 / シリーズが存在しない }
+    /playback/sessions/{playbackSessionId}:
+        get:
+            summary: 再生セッションの状態と最新診断を取得
+            parameters:
+                - $ref: '#/components/parameters/PathPlaybackSessionId'
+            responses:
+                '200': { description: 状態と最新診断 }
+                '404': { description: セッションが存在しない }
+    /playback/sessions/{playbackSessionId}/client-health:
+        post:
+            summary: 再生クライアントの統計を申告
+            parameters:
+                - $ref: '#/components/parameters/PathPlaybackSessionId'
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/PlaybackClientHealth' }
+            responses:
+                '200': { description: 申告を受け付けた }
+                '400': { description: 不正な申告 }
+                '404': { description: セッションが存在しない }
+                '413': { description: 申告が大きすぎる }
     /streams/live/{channelId}/aac:
         get:
             summary: ライブ AAC 音声ストリーム
             tags: [streams]
             parameters:
+                - $ref: '#/components/parameters/PlaybackSessionId'
                 - $ref: '#/components/parameters/PathChannelId'
                 - $ref: '#/components/parameters/AudioOnlyTrack'
                 - $ref: '#/components/parameters/AudioOnlyBitrate'
@@ -26,6 +427,7 @@ paths:
             summary: 録画 AAC 音声ストリーム
             tags: [streams]
             parameters:
+                - $ref: '#/components/parameters/PlaybackSessionId'
                 - $ref: '#/components/parameters/PathVideoFileId'
                 - $ref: '#/components/parameters/AudioOnlyPlayPosition'
                 - $ref: '#/components/parameters/AudioOnlyTrack'
@@ -323,6 +725,297 @@ paths:
 
 components:
     schemas:
+        BackendInfo:
+            type: object
+            required: [id, name, kind, isDefault, priority, enabled, useForLive, useForRecording, channels, maxConcurrent, displayUrl, runtime]
+            properties:
+                id: { type: string }
+                name: { type: string }
+                kind: { type: string, enum: [mirakurun, mirakc, edcb, http-ts, dlna-live] }
+                isDefault: { type: boolean }
+                priority: { type: number }
+                enabled: { type: boolean }
+                useForLive: { type: boolean }
+                useForRecording: { type: boolean }
+                channels: { type: array, nullable: true, items: { type: integer } }
+                maxConcurrent: { type: integer, nullable: true }
+                displayUrl: { type: string, description: 認証情報を伏せた接続先 }
+                runtime:
+                    type: object
+                    required: [backendId, health, breaker, lastStatus, lastStream, activeUpstreams, lastError]
+                    properties:
+                        backendId: { type: string }
+                        health: { type: string, enum: [healthy, degraded, down] }
+                        breaker:
+                            type: object
+                            required: [state, consecutiveFailures, openedAt]
+                            properties:
+                                state: { type: string, enum: [closed, open, half-open] }
+                                consecutiveFailures: { type: integer }
+                                openedAt: { type: number, nullable: true }
+                        lastStatus:
+                            type: object
+                            nullable: true
+                            required: [ok, checkedAt, error]
+                            properties:
+                                ok: { type: boolean }
+                                checkedAt: { type: number }
+                                error: { type: string, nullable: true }
+                        lastStream:
+                            type: object
+                            nullable: true
+                            required: [ok, at, error]
+                            properties:
+                                ok: { type: boolean }
+                                at: { type: number }
+                                error: { type: string, nullable: true }
+                        activeUpstreams: { type: integer }
+                        lastError: { type: string, nullable: true }
+        DlnaStatus:
+            type: object
+            properties:
+                enabled: { type: boolean }
+                state: { type: string, enum: [disabled, stopped, starting, running, error] }
+                sidecarRunning: { type: boolean }
+                protocolVersion: { type: integer, nullable: true }
+                pydtcpipVersion: { type: string, nullable: true }
+                restartCount: { type: integer }
+                discoverIntervalSec: { type: integer }
+                lastDiscoverAt: { type: integer, nullable: true }
+                lastError: { type: object, nullable: true }
+                dtcpCredentialsConfigured: { type: boolean }
+                capability:
+                    type: object
+                    description: 保護コンテンツの受信 (dtcpSink) / 送信 (dtcpSource) が使えるか。false の理由は dtcpSinkReason / dtcpSourceReason
+                    properties:
+                        dtcpSink: { type: boolean }
+                        dtcpSinkReason: { type: object, nullable: true, additionalProperties: true }
+                        dtcpSource: { type: boolean }
+                        dtcpSourceReason: { type: object, nullable: true, additionalProperties: true }
+        DlnaDevice:
+            type: object
+            additionalProperties: true
+            properties:
+                id: { type: integer }
+                udn: { type: string }
+                friendlyName: { type: string }
+                capabilities: { type: object }
+                online: { type: boolean }
+        DlnaItem:
+            type: object
+            additionalProperties: true
+            properties:
+                id: { type: integer }
+                deviceId: { type: integer }
+                objectId: { type: string }
+                parentId: { type: string }
+                metadata: { type: object }
+                protection: { type: object, nullable: true }
+                resources: { type: array, items: { type: object } }
+                stale: { type: boolean }
+        DlnaItemPage:
+            type: object
+            properties:
+                total: { type: integer }
+                items: { type: array, items: { $ref: '#/components/schemas/DlnaItem' } }
+        DlnaPlaybackAvailability:
+            type: object
+            required: [status, reason, resources]
+            properties:
+                status:
+                    type: string
+                    enum: [available, unconfirmed, no-resource, device-offline, stale, no-credentials, sidecar-unavailable, not-authorized, unsupported-protection]
+                reason: { type: string, nullable: true, description: 利用者向けの説明 (available は null) }
+                resources:
+                    type: array
+                    description: 再生候補の版 (移動専用の版は含まない)
+                    items: { $ref: '#/components/schemas/DlnaPlaybackResourceInfo' }
+        DlnaPlaybackResourceInfo:
+            type: object
+            required: [index, label, isOriginal, isConverted, isMoveOnly, isDtcp, durationMs, resolution, supportsTimeSeek]
+            properties:
+                index: { type: integer, minimum: 1, description: 録画内の番号 (1 始まり)。stream の resource に渡す }
+                label: { type: string }
+                isOriginal: { type: boolean, nullable: true, description: 原本か。null は不明 }
+                isConverted: { type: boolean, nullable: true, description: 変換版か。null は不明 }
+                isMoveOnly: { type: boolean, enum: [false], description: 候補には移動専用の版を含めないため常に false }
+                isDtcp: { type: boolean }
+                durationMs: { type: integer, nullable: true }
+                resolution: { type: string, nullable: true }
+                supportsTimeSeek: { type: boolean, description: 機器が時間シークを広告したときだけ true }
+        DlnaDiscoverResult:
+            type: object
+            additionalProperties: true
+            properties:
+                foundCount: { type: integer }
+                updatedCount: { type: integer }
+                offlineCount: { type: integer }
+                describeFailedCount: { type: integer }
+                discoveredAt: { type: integer }
+        DlnaSyncResult:
+            type: object
+            additionalProperties: true
+            properties:
+                deviceId: { type: integer }
+                status: { type: string, enum: [completed, partial, failed] }
+                reason: { type: string, nullable: true }
+                seenCount: { type: integer }
+                addedCount: { type: integer }
+                updatedCount: { type: integer }
+                unchangedCount: { type: integer }
+                staleCount: { type: integer }
+                truncated: { type: boolean }
+                durationMs: { type: integer }
+                syncedAt: { type: integer }
+        TransferJob:
+            type: object
+            additionalProperties: true
+            properties:
+                id: { type: integer }
+                deviceId: { type: integer, nullable: true }
+                objectId: { type: string, nullable: true }
+                title: { type: string }
+                mode: { type: string, enum: [move, copy, receive] }
+                state: { type: string, enum: [QUEUED, PREPARING, TRANSFERRING, VERIFYING, FINALIZING, COMPLETED, FAILED, CANCELLED, RECOVERY_REQUIRED] }
+                totalBytes: { type: integer, nullable: true }
+                transferredBytes: { type: integer }
+                outputPath: { type: string, nullable: true }
+                sha256: { type: string, nullable: true }
+                finalizeSent: { type: boolean }
+                error: { type: string, nullable: true }
+                recordedId: { type: integer, nullable: true }
+                attempts: { type: integer }
+                createdAt: { type: integer }
+                updatedAt: { type: integer }
+                startedAt: { type: integer, nullable: true }
+                finishedAt: { type: integer, nullable: true }
+        TransferJobPage:
+            type: object
+            required: [total, items]
+            properties:
+                total: { type: integer }
+                items: { type: array, items: { $ref: '#/components/schemas/TransferJob' } }
+        TransferJobDetail:
+            type: object
+            required: [job, events]
+            properties:
+                job: { $ref: '#/components/schemas/TransferJob' }
+                events: { type: array, items: { type: object, additionalProperties: true } }
+        TransferPreviewOption:
+            type: object
+            required: [deviceId, objectIds, mode]
+            properties:
+                deviceId: { type: integer, minimum: 1 }
+                objectIds: { type: array, items: { type: string }, minItems: 1, maxItems: 200 }
+                mode: { type: string, enum: [move, copy] }
+                resourceIndex: { type: integer, minimum: 1, nullable: true }
+        TransferCreateOption:
+            type: object
+            required: [deviceId, objectIds, mode, acknowledgeWarnings]
+            properties:
+                deviceId: { type: integer, minimum: 1 }
+                objectIds: { type: array, items: { type: string }, minItems: 1, maxItems: 200 }
+                mode: { type: string, enum: [move, copy] }
+                resourceIndex: { type: integer, minimum: 1, nullable: true }
+                acknowledgeWarnings: { type: boolean }
+        TransferPreviewResult:
+            type: object
+            additionalProperties: true
+            properties:
+                deviceId: { type: integer }
+                mode: { type: string }
+                canCreate: { type: boolean }
+                requiresAcknowledgement: { type: boolean }
+                items: { type: array, items: { type: object, additionalProperties: true } }
+        TransferResolveOption:
+            type: object
+            required: [action]
+            properties:
+                action: { type: string, enum: [complete, fail] }
+        TransferReceiveStartOption:
+            type: object
+            required: [interface]
+            properties:
+                interface: { type: string, description: 'LAN 側の IPv4 アドレス (私的アドレスのみ)' }
+        SeriesCollectionState:
+            type: string
+            enum: [saved, alternative, quality-issue, missing, not-aired, unknown]
+        SeriesCollectionReplacement:
+            type: object
+            required: [programId, channelId, name, startAt, endAt]
+            properties:
+                programId: { type: integer }
+                channelId: { type: integer }
+                name: { type: string }
+                startAt: { type: integer }
+                endAt: { type: integer }
+        SeriesCollectionEpisode:
+            type: object
+            required: [seasonNumber, episodeNumber, episodeId, state, recordedCount, playableCount, bestRecordedId, listIndex, reasons, replacements]
+            properties:
+                seasonNumber: { type: integer, nullable: true }
+                episodeNumber: { type: number, nullable: true }
+                episodeId: { type: integer, nullable: true }
+                state: { $ref: '#/components/schemas/SeriesCollectionState' }
+                recordedCount: { type: integer }
+                playableCount: { type: integer }
+                bestRecordedId: { type: integer, nullable: true }
+                listIndex: { type: integer, nullable: true }
+                reasons:
+                    type: array
+                    items: { type: string }
+                replacements:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SeriesCollectionReplacement'
+        SeriesCollectionSummary:
+            type: object
+            required: [normalEpisodes, missingEpisodes, qualityIssueEpisodes, notAiredEpisodes, unknownEpisodes, episodeCount, recordedCount, duplicateEpisodeCount, counts]
+            properties:
+                normalEpisodes: { type: integer }
+                missingEpisodes: { type: integer }
+                qualityIssueEpisodes: { type: integer }
+                notAiredEpisodes: { type: integer }
+                unknownEpisodes: { type: integer }
+                episodeCount: { type: integer }
+                recordedCount: { type: integer }
+                duplicateEpisodeCount: { type: integer }
+                counts:
+                    type: object
+                    additionalProperties: { type: integer }
+        SeriesCollection:
+            type: object
+            required: [seriesId, title, totalEpisodes, truncated, summary, episodes]
+            properties:
+                seriesId: { type: integer }
+                title: { type: string }
+                replacementSearchFailed: { type: boolean, description: 再放送候補の検索に失敗した場合のみ true }
+                totalEpisodes: { type: integer, nullable: true }
+                truncated: { type: boolean }
+                summary: { $ref: '#/components/schemas/SeriesCollectionSummary' }
+                episodes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SeriesCollectionEpisode'
+        SeriesEpisodesResult:
+            type: object
+            required: [total, offset, limit, episodes]
+            properties:
+                total: { type: integer }
+                offset: { type: integer }
+                limit: { type: integer }
+                episodes:
+                    type: array
+                    items: { type: object, additionalProperties: true }
+        PlaybackClientHealth:
+            type: object
+            required: [generation, detail]
+            additionalProperties: false
+            properties:
+                generation: { type: integer, minimum: 1 }
+                detail:
+                    type: object
+                    additionalProperties: true
         ClientSettingsResponse:
             type: object
             required: [settings, updatedAt]
@@ -2174,6 +2867,21 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/RecordingTransportGap'
+                recordingResult:
+                    $ref: '#/components/schemas/RecordedRecordingResult'
+
+        RecordedRecordingResult:
+            type: object
+            required: [status, gapSec]
+            properties:
+                status:
+                    description: 録画結果
+                    type: string
+                    enum: [completed, partial, failed, canceled]
+                gapSec:
+                    description: 受信断の合計秒数。区間の終わりが確定しない場合は null
+                    type: integer
+                    nullable: true
 
         RecordingTransportGap:
             type: object
@@ -2199,6 +2907,8 @@ components:
                 bytesReceived: { type: integer }
                 fileOffsetStart: { type: integer }
                 fileOffsetEnd: { type: integer }
+                backendId: { type: string }
+                failoverReason: { type: string }
 
         RecordingSessionItem:
             type: object
@@ -2629,6 +3339,70 @@ components:
                 upcomingReserves: { $ref: '#/components/schemas/Reserves' }
                 reserveCounts: { $ref: '#/components/schemas/ReserveCnts' }
 
+        SeriesEpisodeWatch:
+            description: 話数の視聴状態 (話数に紐付く全録画のファイル単位履歴と手動設定から求める)
+            type: object
+            required: [episodeId, seriesId, number, title, status, autoStatus, manual, progress, position, duration, bestRecordedId, bestVideoFileId, updatedAt]
+            properties:
+                episodeId: { type: integer }
+                seriesId: { type: integer }
+                number: { type: number, nullable: true }
+                title: { type: string, nullable: true }
+                status: { $ref: '#/components/schemas/WatchStatus' }
+                autoStatus: { $ref: '#/components/schemas/WatchStatus' }
+                manual: { type: boolean }
+                progress: { type: number, nullable: true, minimum: 0, maximum: 1 }
+                position: { type: integer, minimum: 0 }
+                duration: { type: integer, minimum: 0 }
+                bestRecordedId: { type: integer, nullable: true }
+                bestVideoFileId: { type: integer, nullable: true }
+                updatedAt: { type: integer, nullable: true }
+        SeriesEpisodeWatchResult:
+            type: object
+            required: [seriesId, episodes]
+            properties:
+                seriesId: { type: integer }
+                episodes:
+                    type: array
+                    items: { $ref: '#/components/schemas/SeriesEpisodeWatch' }
+        EpisodeWatchRecord:
+            description: 話数の視聴状態 1 件 (シリーズ名と最大進捗の録画情報付き)
+            type: object
+            required: [episodeId, seriesId, number, title, status, autoStatus, manual, progress, position, duration, bestRecordedId, bestVideoFileId, updatedAt, seriesTitle, recorded]
+            properties:
+                episodeId: { type: integer }
+                seriesId: { type: integer }
+                number: { type: number, nullable: true }
+                title: { type: string, nullable: true }
+                status: { $ref: '#/components/schemas/WatchStatus' }
+                autoStatus: { $ref: '#/components/schemas/WatchStatus' }
+                manual: { type: boolean }
+                progress: { type: number, nullable: true, minimum: 0, maximum: 1 }
+                position: { type: integer, minimum: 0 }
+                duration: { type: integer, minimum: 0 }
+                bestRecordedId: { type: integer, nullable: true }
+                bestVideoFileId: { type: integer, nullable: true }
+                updatedAt: { type: integer, nullable: true }
+                seriesTitle: { type: string, nullable: true }
+                recorded:
+                    type: object
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/RecordedItem'
+        EpisodeWatchRecords:
+            type: object
+            required: [records, total]
+            properties:
+                records:
+                    type: array
+                    items: { $ref: '#/components/schemas/EpisodeWatchRecord' }
+                total: { type: integer }
+        PutEpisodeWatchOption:
+            type: object
+            required: [status]
+            additionalProperties: false
+            properties:
+                status: { type: string, enum: [watched, unwatched] }
         WatchStatus:
             type: string
             enum: [unwatched, watching, watched]
@@ -3669,6 +4443,9 @@ components:
             properties:
                 streamId:
                     $ref: '#/components/schemas/StreamId'
+                playbackSessionId:
+                    type: string
+                    format: uuid
 
         SourceCapabilities:
             description: 入力映像の特性
@@ -3940,6 +4717,22 @@ components:
                 episodeTitle:
                     type: string
                     nullable: true
+                episodeComment:
+                    description: 話数共通コメント (旧データ。新規の録画は broadcastComment を使う)
+                    type: string
+                    nullable: true
+                episodeCommentSource:
+                    description: 話数共通コメントの出所 (dictionary / manual)
+                    type: string
+                    nullable: true
+                broadcastId:
+                    description: 録画が指す放送回 (放送回が無い録画は null)
+                    type: integer
+                    nullable: true
+                broadcastComment:
+                    description: 放送回コメント (しょぼいカレンダーの ProgComment。手動確定の値があればそれ)
+                    type: string
+                    nullable: true
                 airType:
                     type: string
                 confidence:
@@ -4050,6 +4843,25 @@ components:
                     nullable: true
                 episodeNumber:
                     type: integer
+                    nullable: true
+                episodeTitle:
+                    type: string
+                    nullable: true
+                episodeComment:
+                    description: 話数共通コメント (旧データ。新規の録画は broadcastComment を使う)
+                    type: string
+                    nullable: true
+                episodeCommentSource:
+                    description: 話数共通コメントの出所 (dictionary / manual)
+                    type: string
+                    nullable: true
+                broadcastId:
+                    description: 録画が指す放送回 (放送回が無い録画は null)
+                    type: integer
+                    nullable: true
+                broadcastComment:
+                    description: 放送回コメント (しょぼいカレンダーの ProgComment。手動確定の値があればそれ)
+                    type: string
                     nullable: true
                 airType:
                     type: string
@@ -4773,6 +5585,534 @@ components:
                     description: 配下の録画の再判定 (バックフィル) の開始時点の状態
                     allOf:
                         - $ref: '#/components/schemas/SeriesBackfillResult'
+
+        SeriesQualityInspectionScope:
+            description: 録画品質の自動検査の対象範囲 (all = 全録画 / series = 指定シリーズ / recorded = 指定録画)
+            type: string
+            enum:
+                - all
+                - series
+                - recorded
+
+        SeriesQualityInspectionOption:
+            description: 録画品質の自動検査の開始オプション
+            type: object
+            properties:
+                scope:
+                    $ref: '#/components/schemas/SeriesQualityInspectionScope'
+                seriesIds:
+                    description: scope が series のとき必須。これらのシリーズにリンク済みの録画だけを対象にする
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SeriesId'
+                recordedIds:
+                    description: scope が recorded のとき必須。これらの録画だけを対象にする
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/RecordedId'
+
+        SeriesQualityInspectionStatus:
+            description: 録画品質の自動検査の進捗・直近の実行結果・検査状態ごとの件数
+            type: object
+            required:
+                - state
+                - total
+                - processed
+                - inspected
+                - skipped
+                - transientFailed
+                - storageOffline
+                - analysisFailed
+                - excluded
+                - throttled
+                - limitReached
+                - lastVideoFileId
+                - stateCounts
+            properties:
+                state:
+                    description: 実行状態 (idle / running / completed / canceled / failed)
+                    type: string
+                    enum:
+                        - idle
+                        - running
+                        - completed
+                        - canceled
+                        - failed
+                scope:
+                    description: 直近の実行の対象範囲 (一度も実行していなければ null)
+                    type: string
+                    nullable: true
+                    enum:
+                        - all
+                        - series
+                        - recorded
+                startedAt:
+                    description: 直近の実行の開始時刻 (ms)
+                    type: integer
+                    nullable: true
+                finishedAt:
+                    description: 直近の実行の終了時刻 (ms)
+                    type: integer
+                    nullable: true
+                error:
+                    type: string
+                    nullable: true
+                total:
+                    description: 今回の実行の候補件数 (開始時に数えた動画ファイル数)
+                    type: integer
+                processed:
+                    description: 検査を試みた件数 (上限件数の対象)
+                    type: integer
+                inspected:
+                    description: 検査が完了した件数
+                    type: integer
+                skipped:
+                    description: 検査済みで変化がない、または再試行期限内のため触らなかった件数
+                    type: integer
+                transientFailed:
+                    description: ffprobe のタイムアウトなど一時失敗の件数
+                    type: integer
+                storageOffline:
+                    description: 保存先のディレクトリが見えず、再試行待ちにした件数 (削除扱いはしない)
+                    type: integer
+                analysisFailed:
+                    description: ffprobe の失敗・ファイル欠落で解析に失敗した件数
+                    type: integer
+                excluded:
+                    description: 検査中に録画や動画ファイルが無くなり対象外にした件数
+                    type: integer
+                throttled:
+                    description: 録画・エンコード・配信の負荷を避けるため待った回数
+                    type: integer
+                limitReached:
+                    description: 1 回の上限件数に達して止まったか (残りは次回の定期実行で処理する)
+                    type: boolean
+                lastVideoFileId:
+                    description: 直近に処理した動画ファイル ID
+                    type: integer
+                lastRunAt:
+                    description: 直近に完了した時刻 (ms)。未実行なら null
+                    type: integer
+                    nullable: true
+                nextRunAt:
+                    description: 次の定期実行予定時刻 (ms)。定期実行が無効なら null
+                    type: integer
+                    nullable: true
+                stateCounts:
+                    description: 検査状態ごとの動画ファイル件数 (DB 上の全件。件数 0 の状態も含む)
+                    type: object
+                    additionalProperties:
+                        type: integer
+
+        SeriesRepairScope:
+            description: 自動メタデータ修復の対象範囲 (all = 欠落のある録画すべて / series = 指定シリーズ / recorded = 指定録画)
+            type: string
+            enum:
+                - all
+                - series
+                - recorded
+
+        SeriesRepairOption:
+            description: 自動メタデータ修復の開始オプション
+            type: object
+            properties:
+                scope:
+                    $ref: '#/components/schemas/SeriesRepairScope'
+                seriesIds:
+                    description: scope が series のとき必須。これらのシリーズにリンク済みの録画だけを対象にする
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SeriesId'
+                recordedIds:
+                    description: scope が recorded のとき必須。これらの録画だけを対象にする
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/RecordedId'
+
+        SeriesRepairRunState:
+            description: 自動メタデータ修復の実行状態
+            type: string
+            enum:
+                - idle
+                - running
+                - completed
+                - canceled
+                - failed
+
+        SeriesRepairState:
+            description: 録画ごとの修復状態
+            type: string
+            enum:
+                - pending
+                - running
+                - succeeded
+                - transient-failed
+                - no-data
+                - manual-locked
+                - excluded
+
+        SeriesRepairStatus:
+            description: 自動メタデータ修復の進捗・直近の実行結果・録画ごとの状態件数
+            type: object
+            required:
+                - state
+                - total
+                - processed
+                - succeeded
+                - noData
+                - transientFailed
+                - manualLocked
+                - excluded
+                - throttled
+                - limitReached
+                - lastRecordedId
+                - stateCounts
+            properties:
+                state:
+                    $ref: '#/components/schemas/SeriesRepairRunState'
+                scope:
+                    description: 直近の実行の対象範囲 (一度も実行していなければ null)
+                    type: string
+                    nullable: true
+                    enum:
+                        - all
+                        - series
+                        - recorded
+                startedAt:
+                    description: 直近の実行の開始時刻 (ms)
+                    type: integer
+                    nullable: true
+                finishedAt:
+                    description: 直近の実行の終了時刻 (ms)
+                    type: integer
+                    nullable: true
+                error:
+                    type: string
+                    nullable: true
+                total:
+                    description: 今回の実行の対象件数 (開始時に数えた件数)
+                    type: integer
+                processed:
+                    description: 処理済み件数
+                    type: integer
+                succeeded:
+                    description: 補完が揃った件数
+                    type: integer
+                noData:
+                    description: 判定不能 (情報源に番組情報が無い・未確定のまま・再試行の上限到達) の件数
+                    type: integer
+                transientFailed:
+                    description: 外部 API の一時障害で次回以降に再試行する件数
+                    type: integer
+                manualLocked:
+                    description: 手動確定・手動紐付けのため触らなかった件数
+                    type: integer
+                excluded:
+                    description: 録画またはシリーズが無くなっていて対象外にした件数
+                    type: integer
+                throttled:
+                    description: 録画中のため負荷を抑えて待った回数
+                    type: integer
+                limitReached:
+                    description: 1 回の上限件数に達して止まったか (残りは次回の定期実行で処理する)
+                    type: boolean
+                lastRecordedId:
+                    $ref: '#/components/schemas/RecordedId'
+                lastRunAt:
+                    description: 直近に完了した時刻 (ms)。未実行なら null
+                    type: integer
+                    nullable: true
+                nextRunAt:
+                    description: 次の定期実行予定時刻 (ms)。定期実行が無効なら null
+                    type: integer
+                    nullable: true
+                stateCounts:
+                    description: 修復状態ごとの録画件数 (DB 上の全録画)
+                    type: object
+                    additionalProperties:
+                        type: integer
+
+        SeriesCommentRepairOption:
+            description: 放送回コメントの修復の開始オプション
+            type: object
+            properties:
+                dryRun:
+                    description: true の場合 DB を変更せず、判定結果だけを作る (ドライラン)
+                    type: boolean
+                seriesIds:
+                    description: 指定した場合、これらの作品だけを対象にする (未指定は全作品)
+                    type: array
+                    minItems: 1
+                    items:
+                        $ref: '#/components/schemas/SeriesId'
+                restart:
+                    description: true の場合、中断した実行の続きから再開せず先頭から新しく実行する
+                    type: boolean
+
+        SeriesCommentRepairState:
+            description: 放送回コメントの修復の実行状態
+            type: string
+            enum:
+                - running
+                - completed
+                - canceled
+                - failed
+
+        SeriesCommentRepairCounts:
+            description: 放送回コメントの修復の件数 (録画単位・話数単位・放送回単位)
+            type: object
+            required:
+                - recordings
+                - linked
+                - alreadyLinked
+                - broadcastsCreated
+                - broadcastsUpdated
+                - noBroadcast
+                - pending
+                - manualSkipped
+                - mismatched
+                - episodesMigrated
+                - episodesKept
+                - episodesDeferred
+                - episodesManualSkipped
+            properties:
+                recordings:
+                    description: 判定した録画の件数
+                    type: integer
+                linked:
+                    description: 放送回への紐付けが変わる録画の件数
+                    type: integer
+                alreadyLinked:
+                    description: 既に同じ放送回へ紐付いていた録画の件数
+                    type: integer
+                broadcastsCreated:
+                    description: 新しく作成する放送回の件数 (放送局 + 放送開始時刻で数える)
+                    type: integer
+                broadcastsUpdated:
+                    description: 既存の放送回を内容ごと更新する件数
+                    type: integer
+                noBroadcast:
+                    description: 自局の放送予定が無く、放送回を作らなかった録画の件数
+                    type: integer
+                pending:
+                    description: 照会に失敗して保留にした録画の件数
+                    type: integer
+                manualSkipped:
+                    description: 手動の話数コメントがあるため触らなかった録画の件数
+                    type: integer
+                mismatched:
+                    description: 作品・放送回が食い違うため触らなかった録画の件数
+                    type: integer
+                episodesMigrated:
+                    description: 話数コメントを放送回由来と確定して空にした話数の件数 (話数コメント移行)
+                    type: integer
+                episodesKept:
+                    description: 放送回コメントと一致せず、話数共通のまま残した話数の件数 (残置)
+                    type: integer
+                episodesDeferred:
+                    description: 照会失敗の録画があるため判定を先送りした話数の件数 (保留)
+                    type: integer
+                episodesManualSkipped:
+                    description: 手動の話数コメントのため触らなかった話数の件数 (手動スキップ)
+                    type: integer
+
+        SeriesCommentRepairRollbackResult:
+            description: 放送回コメントの修復のロールバック結果
+            type: object
+            required:
+                - restored
+                - alreadyRestored
+                - deletedBroadcasts
+                - conflicts
+            properties:
+                restored:
+                    description: 変更前の値へ戻した件数
+                    type: integer
+                alreadyRestored:
+                    description: 既に変更前の状態だった件数
+                    type: integer
+                deletedBroadcasts:
+                    description: 修復で作成した放送回を削除した件数
+                    type: integer
+                conflicts:
+                    description: 修復後に手で変更されているため戻さなかった項目の説明 (上限あり)
+                    type: array
+                    items:
+                        type: string
+
+        SeriesCommentRepairRun:
+            description: 放送回コメントの修復の 1 回分の実行情報
+            type: object
+            required:
+                - runId
+                - state
+                - resumable
+                - seriesIds
+                - startedAt
+                - finishedAt
+                - lastSeriesId
+                - seriesTotal
+                - seriesProcessed
+                - counts
+                - error
+                - rolledBackAt
+                - rollback
+            properties:
+                runId:
+                    type: string
+                state:
+                    $ref: '#/components/schemas/SeriesCommentRepairState'
+                resumable:
+                    description: 中断・失敗した実行のうち、続きから再開できるもの
+                    type: boolean
+                seriesIds:
+                    description: 対象の作品 (未指定は全作品)
+                    type: array
+                    nullable: true
+                    items:
+                        $ref: '#/components/schemas/SeriesId'
+                startedAt:
+                    $ref: '#/components/schemas/UnixtimeMS'
+                finishedAt:
+                    type: integer
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/UnixtimeMS'
+                lastSeriesId:
+                    description: 最後に完了した作品の ID (再開はこの次の作品から)
+                    allOf:
+                        - $ref: '#/components/schemas/SeriesId'
+                seriesTotal:
+                    type: integer
+                seriesProcessed:
+                    type: integer
+                counts:
+                    $ref: '#/components/schemas/SeriesCommentRepairCounts'
+                error:
+                    type: string
+                    nullable: true
+                rolledBackAt:
+                    type: integer
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/UnixtimeMS'
+                rollback:
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/SeriesCommentRepairRollbackResult'
+
+        SeriesCommentRepairPreviewItem:
+            description: ドライランの明細 1 件 (録画の判定 または 話数コメントの移行予定)
+            type: object
+            required:
+                - kind
+                - seriesId
+                - recordedId
+                - episodeId
+                - outcome
+                - detail
+                - programComment
+            properties:
+                kind:
+                    type: string
+                    enum:
+                        - recording
+                        - episode
+                seriesId:
+                    $ref: '#/components/schemas/SeriesId'
+                recordedId:
+                    type: integer
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/RecordedId'
+                episodeId:
+                    type: integer
+                    nullable: true
+                outcome:
+                    description: '録画: linked / noBroadcast / pending / manualSkipped / mismatched、話数: migrate / keep / deferred / manualSkipped'
+                    type: string
+                detail:
+                    type: string
+                programComment:
+                    description: 自局の放送予定のコメント (表示用、200 文字で切り詰め)
+                    type: string
+                    nullable: true
+
+        SeriesCommentRepairDryRun:
+            description: ドライランの結果 (メモリ上に保持し、再起動すると消える)
+            type: object
+            required:
+                - state
+                - seriesIds
+                - seriesTotal
+                - seriesProcessed
+                - startedAt
+                - finishedAt
+                - counts
+                - items
+                - itemsTruncated
+                - error
+            properties:
+                state:
+                    $ref: '#/components/schemas/SeriesCommentRepairState'
+                seriesIds:
+                    type: array
+                    nullable: true
+                    items:
+                        $ref: '#/components/schemas/SeriesId'
+                seriesTotal:
+                    type: integer
+                seriesProcessed:
+                    type: integer
+                startedAt:
+                    $ref: '#/components/schemas/UnixtimeMS'
+                finishedAt:
+                    type: integer
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/UnixtimeMS'
+                counts:
+                    $ref: '#/components/schemas/SeriesCommentRepairCounts'
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SeriesCommentRepairPreviewItem'
+                itemsTruncated:
+                    description: 明細が上限を超えて省略された場合 true (件数は全件を数えている)
+                    type: boolean
+                error:
+                    type: string
+                    nullable: true
+
+        SeriesCommentRepairStatus:
+            description: 放送回コメントの修復の状態 (進捗・最新の実行・履歴)
+            type: object
+            required:
+                - running
+                - run
+                - runs
+                - resumableRunId
+                - dryRun
+            properties:
+                running:
+                    description: 修復 (または ドライラン) が実行中か
+                    type: boolean
+                run:
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/SeriesCommentRepairRun'
+                runs:
+                    description: 実行履歴 (新しい順)
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SeriesCommentRepairRun'
+                resumableRunId:
+                    type: string
+                    nullable: true
+                dryRun:
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/SeriesCommentRepairDryRun'
 
         SeriesAnalyzeStep:
             description: シリーズ判定 1 ステップ分のトレース (どの照会に何を投げて何が返ったか)
@@ -5716,6 +7056,164 @@ components:
                 updatedAt:
                     $ref: '#/components/schemas/UnixtimeMS'
 
+        DtcpCredentialId:
+            description: DTCP-IP 認証情報プロファイル id
+            type: integer
+
+        DtcpCredentialItem:
+            type: object
+            required:
+                - id
+                - name
+                - certificateFingerprint
+                - deviceId
+                - isActive
+                - hasCertificate
+                - hasPrivateKey
+                - createdAt
+                - updatedAt
+            properties:
+                id: { $ref: '#/components/schemas/DtcpCredentialId' }
+                name:
+                    type: string
+                certificateFingerprint:
+                    description: 証明書の SHA-256 の先頭 16 文字
+                    type: string
+                deviceId:
+                    description: 証明書の機器 ID (16 進大文字 10 桁)
+                    type: string
+                isActive:
+                    description: 有効なプロファイル (同時に 1 件だけ)
+                    type: boolean
+                hasCertificate:
+                    type: boolean
+                hasPrivateKey:
+                    type: boolean
+                createdAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                updatedAt: { $ref: '#/components/schemas/UnixtimeMS' }
+
+        DtcpCredentialItems:
+            type: object
+            required: [items]
+            properties:
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/DtcpCredentialItem' }
+
+        CreateDtcpCredentialOption:
+            description: 証明書と秘密鍵は検証 (形式・DTLA 署名・鍵の一致) を通ったものだけ保存される
+            type: object
+            required: [name, certificate, privateKey]
+            additionalProperties: false
+            properties:
+                name:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                certificate:
+                    description: 16 進文字列 (176 文字)。空白・改行を含んでよい
+                    type: string
+                    maxLength: 4096
+                privateKey:
+                    description: 16 進文字列 (40 文字)。空白・改行を含んでよい
+                    type: string
+                    maxLength: 1024
+
+        UpdateDtcpCredentialOption:
+            description: 名前だけを変える場合は name のみ。値を差し替える場合は certificate と privateKey を両方指定する
+            type: object
+            additionalProperties: false
+            properties:
+                name:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                certificate:
+                    type: string
+                    maxLength: 4096
+                privateKey:
+                    type: string
+                    maxLength: 1024
+
+        DtcpRevealOption:
+            description: 認証有効時はログイン中のシステム管理者のパスワードを再入力する
+            type: object
+            required: [password]
+            additionalProperties: false
+            properties:
+                password:
+                    type: string
+                    minLength: 1
+                    maxLength: 200
+
+        DtcpCredentialReveal:
+            description: '証明書・秘密鍵の平文。応答は Cache-Control: no-store'
+            type: object
+            required: [id, name, certificateFingerprint, deviceId, certificate, privateKey]
+            properties:
+                id: { $ref: '#/components/schemas/DtcpCredentialId' }
+                name:
+                    type: string
+                certificateFingerprint:
+                    type: string
+                deviceId:
+                    type: string
+                certificate:
+                    description: 16 進文字列 (小文字)
+                    type: string
+                privateKey:
+                    description: 16 進文字列 (小文字)
+                    type: string
+
+        DtcpCredentialBackupProfile:
+            type: object
+            required: [name, certificateEnc, privateKeyEnc, certificateFingerprint, deviceId, isActive]
+            properties:
+                name:
+                    type: string
+                certificateEnc:
+                    description: ISecretCrypto で暗号化されたまま (別の鍵の環境では復元できない)
+                    type: string
+                privateKeyEnc:
+                    description: ISecretCrypto で暗号化されたまま (別の鍵の環境では復元できない)
+                    type: string
+                certificateFingerprint:
+                    type: string
+                deviceId:
+                    type: string
+                isActive:
+                    type: boolean
+
+        DtcpCredentialBackup:
+            description: 暗号化済みの認証情報バックアップ。平文の証明書・秘密鍵は含まない
+            type: object
+            required: [format, version, createdAt, profiles]
+            properties:
+                format:
+                    type: string
+                    enum: [epgstation-dtcp-credentials]
+                version:
+                    type: integer
+                    enum: [1]
+                createdAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                profiles:
+                    type: array
+                    items: { $ref: '#/components/schemas/DtcpCredentialBackupProfile' }
+
+        DtcpCredentialRestoreResult:
+            type: object
+            required: [restored, skipped, activated]
+            properties:
+                restored:
+                    description: 復元したプロファイル数
+                    type: integer
+                skipped:
+                    description: 指紋が既に登録済みのため取り込まなかったプロファイル数
+                    type: integer
+                activated:
+                    description: 現在有効なプロファイルが無く、バックアップ内に有効なものが 1 件だけあった場合のみ true
+                    type: boolean
+
         SnsAccountId:
             description: SNS 連携アカウント id
             type: integer
@@ -6128,7 +7626,164 @@ components:
                     description: 失敗時の理由
                     type: string
 
+        CaptureId:
+            description: キャプチャ id
+            type: integer
+
+        CaptureSource:
+            type: string
+            enum: [epgstation, konomitv, import]
+
+        CaptureItem:
+            type: object
+            required:
+                - id
+                - sha256
+                - mimeType
+                - width
+                - height
+                - size
+                - capturedAt
+                - broadcastAt
+                - networkId
+                - serviceId
+                - eventId
+                - channelName
+                - title
+                - episodeTitle
+                - seriesTitle
+                - episodeNumber
+                - recordedId
+                - videoFileId
+                - playbackPosition
+                - isCaptionComposited
+                - isCommentComposited
+                - isSuperimposeComposited
+                - captionText
+                - favorite
+                - tags
+                - source
+                - createdAt
+            properties:
+                id: { $ref: '#/components/schemas/CaptureId' }
+                sha256: { type: string }
+                mimeType: { type: string, enum: [image/jpeg, image/png] }
+                width: { type: integer, nullable: true }
+                height: { type: integer, nullable: true }
+                size: { type: integer, description: 'バイト数' }
+                capturedAt: { type: integer, description: '撮影日時 (UNIX ms)' }
+                broadcastAt: { type: integer, nullable: true, description: '放送日時 (番組の放送開始、UNIX ms)' }
+                networkId: { type: integer, nullable: true }
+                serviceId: { type: integer, nullable: true }
+                eventId: { type: integer, nullable: true }
+                channelName: { type: string, nullable: true }
+                title: { type: string, nullable: true }
+                episodeTitle: { type: string, nullable: true }
+                seriesTitle: { type: string, nullable: true }
+                episodeNumber: { type: integer, nullable: true }
+                recordedId: { type: integer, nullable: true }
+                videoFileId: { type: integer, nullable: true }
+                playbackPosition: { type: number, nullable: true, description: '録画の再生位置 (秒)。ライブ撮影なら null' }
+                isCaptionComposited: { type: boolean }
+                isCommentComposited: { type: boolean }
+                isSuperimposeComposited: { type: boolean }
+                captionText: { type: string, nullable: true }
+                favorite: { type: boolean }
+                tags:
+                    type: array
+                    items: { type: string }
+                source: { $ref: '#/components/schemas/CaptureSource' }
+                createdAt: { type: integer }
+
+        CaptureListResult:
+            type: object
+            required: [total, offset, limit, items]
+            properties:
+                total: { type: integer }
+                offset: { type: integer }
+                limit: { type: integer }
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CaptureItem' }
+
+        CaptureUpdateOption:
+            type: object
+            properties:
+                favorite: { type: boolean }
+                tags:
+                    type: array
+                    maxItems: 30
+                    items: { type: string, maxLength: 64 }
+
+        CaptureUploadOption:
+            type: object
+            required: [file]
+            properties:
+                file:
+                    type: string
+                    format: binary
+                captionText:
+                    type: string
+                    maxLength: 10000
+
+        CaptureUploadResult:
+            type: object
+            required: [capture, isNew]
+            properties:
+                capture: { $ref: '#/components/schemas/CaptureItem' }
+                isNew: { type: boolean }
+
+        CaptureAlbumItem:
+            type: object
+            required: [by, label, seriesTitle, title, episodeNumber, count, coverCaptureId, latestCapturedAt]
+            properties:
+                by: { type: string, enum: [series, program, episode] }
+                label: { type: string }
+                seriesTitle: { type: string, nullable: true }
+                title: { type: string, nullable: true }
+                episodeNumber: { type: integer, nullable: true }
+                count: { type: integer }
+                coverCaptureId: { $ref: '#/components/schemas/CaptureId' }
+                latestCapturedAt: { type: integer }
+
+        CaptureAlbumItems:
+            type: object
+            required: [items]
+            properties:
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CaptureAlbumItem' }
+
+        CaptureRebuildResult:
+            type: object
+            required: [scanned, added, skipped, failed]
+            properties:
+                scanned: { type: integer }
+                added: { type: integer }
+                skipped: { type: integer }
+                failed: { type: integer }
+
+        CaptureWatchTarget:
+            type: object
+            required: [recordedId, videoFileId, playbackPosition, matchedBy]
+            properties:
+                recordedId: { type: integer }
+                videoFileId: { type: integer, nullable: true }
+                playbackPosition: { type: number, nullable: true, description: '位置が確定できたときだけ秒。確定できなければ null' }
+                matchedBy: { type: string, enum: [capture, program] }
+
     parameters:
+        PlaybackSessionId:
+            description: 再生セッションの UUID v4
+            in: query
+            name: playbackSessionId
+            required: false
+            schema: { type: string, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$' }
+        PathPlaybackSessionId:
+            in: path
+            name: playbackSessionId
+            required: true
+            schema: { type: string }
         Offset:
             description: offset
             in: query
@@ -6790,6 +8445,14 @@ components:
             required: true
             schema:
                 $ref: '#/components/schemas/RecordingPresetId'
+
+        PathDtcpCredentialId:
+            description: DTCP-IP 認証情報プロファイル id
+            in: path
+            name: dtcpCredentialId
+            required: true
+            schema:
+                type: integer
 
         PathSnsAccountId:
             description: SNS 連携アカウント id

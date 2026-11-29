@@ -59,6 +59,8 @@ node tools/playback-harness/run.js --help
 - `offline-navigation`: `/offline-videos` の2件を順に「再生」し、各回で `/offline-videos/:key/watch` の再生が進み、戻った後に次の再生ボタンを押せることを測定する。
 - `offline-detail`: `/offline-videos` の行から `/offline-videos/:key` へ遷移し、スナップショット表示と回線断後の視聴画面遷移・再生を測定する。
 - `recorded-detail-offline-play`: 録画詳細の「保存データで再生」から `/offline-videos/:key/watch` へ遷移し、`/api/streams` と `/streamfiles/` の要求が0件で再生が進むことを測定する。
+- `live-failover`: 127.0.0.1 の2つの指定ポートで偽 Mirakurun を起動し、主系 `ok` / `fail` (503) / `silent` (無データ) / `cut` の各ケースで HTTP 状態、最初のデータまでの秒数、接続先、終了後の上流数を出力する。開始前に `GET /api/backends` が指定した偽サーバ2台を示すことを確認し、不一致なら配信 API を呼ばず終了する。ffmpeg が必要。
+- `recording-failover`: 時刻指定予約を作り、予約開始後に偽主系を切断し、録画結果の attempt (`backendId` / `failoverReason`)、TS の `mod188` / 同期バイト不正数、gapSec を出力する。`--start-at` / `--end-at` は未来の Unix ms、`--channel-id` は EPGStation のチャンネル ID。安全ガードを通過した後に予約を作成するため、専用の検証サーバでのみ実行する。ffmpeg が必要。
 
 `subtitle` は `--streaming-type original --profile original-mpeg2` (MPEG-2)、`--streaming-type original --profile original-hevc` (HEVC) を指定できる。字幕区間の開始は `--ss SEC` で指定する。保存済みオフライン動画は `--offline --profile-dir PATH --browser webkit --ss SEC` を使う。
 
@@ -92,6 +94,23 @@ node tools/playback-harness/run.js original-hevc --input-ts recorded/hevc_tsrepl
 EPGSTATION_BASE_URL='https://<server-host>' node tools/playback-harness/run.js hevc-dual-audio --video-file-id <videoFileId>
 EPGSTATION_BASE_URL='https://<server-host>' node tools/playback-harness/run.js hevc-dual-audio --video-file-id <videoFileId>
 EPGSTATION_BASE_URL=http://127.0.0.1:8888 node tools/playback-harness/run.js offline-app --profile-dir /path/to/profile
+
+# failover 検証サーバ専用。2ポートを空けて EPGStation の設定を先に合わせておく。
+# mirakurunPath: http://127.0.0.1:41772/
+# backends:
+#   - id: backup
+#     name: Playback harness backup
+#     kind: mirakurun
+#     url: http://127.0.0.1:41773/
+#     priority: 10
+#     useForLive: true
+#     useForRecording: true
+#     enabled: true
+node tools/playback-harness/run.js live-failover --base-url http://127.0.0.1:8888 \
+  --mirakurun-path http://127.0.0.1:41772/ --backend-url http://127.0.0.1:41773/ --channel-id <channelId>
+node tools/playback-harness/run.js recording-failover --base-url http://127.0.0.1:8888 \
+  --mirakurun-path http://127.0.0.1:41772/ --backend-url http://127.0.0.1:41773/ \
+  --channel-id <channelId> --start-at <future-unix-ms> --end-at <future-unix-ms> --duration 30
 
 E2E_NODE_PATH=/path/to/playwright/node_modules
 NODE_PATH="$E2E_NODE_PATH" EPGSTATION_BASE_URL="$BASE" node tools/playback-harness/run.js ui-original-flow \

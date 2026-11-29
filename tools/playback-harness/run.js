@@ -24,6 +24,8 @@ const scenarios = [
     ['watch-history-flow', '視聴履歴の配信選択・レジューム・profile一致を測定'],
     ['container-switch', '再生中の M2TS-LL ⇔ オリジナル切替と位置継承を測定'],
     ['live-original', 'ライブ Original を60秒再生し15秒切れを検出'],
+    ['live-failover', '偽 Mirakurun でライブ配信のバックエンド切替を測定'],
+    ['recording-failover', '偽 Mirakurun で時刻指定録画の切断復旧を測定'],
     ['offline-hevc', 'HEVC Original を保存後、WebKitオフライン再生を測定'],
     ['offline-original-mpeg2', 'MPEG-2 Original の保存・回線断再生・シークを測定'],
     ['offline-program-info', '回線断で保存済み番組情報を表示できることを測定'],
@@ -41,6 +43,11 @@ const usage = () => {
     console.log(`Usage: node tools/playback-harness/run.js <scenario> [options]\n`);
     console.log('共通オプション:');
     console.log('  --base-url URL              EPGStation URL (または EPGSTATION_BASE_URL)');
+    console.log('  --mirakurun-path URL        偽 Mirakurun 主系 URL (failover シナリオ専用)');
+    console.log('  --backend-url URL           偽 Mirakurun 予備系 URL (failover シナリオ専用)');
+    console.log('  --ffmpeg PATH               ffmpeg 実行ファイル (既定 PATH 上の ffmpeg)');
+    console.log('  live-failover / recording-failover は --channel-id が必要');
+    console.log('  failover 設定例: mirakurunPath: http://127.0.0.1:41772/; backends: [{id: backup, kind: mirakurun, url: http://127.0.0.1:41773/, priority: 10, useForLive: true, useForRecording: true, enabled: true}]');
     console.log('  --hash HASH                 既存の hash route');
     console.log('  --video-file-id ID          録画 videoFileId');
     console.log('  --recorded-id ID            録画 recordedId');
@@ -89,7 +96,7 @@ const parseArgs = argv => {
             'duration', 'interval', 'maxStops', 'maxStallSeconds', 'minProgressSeconds', 'maxSwitchSeconds', 'minReceivedBytes',
             'minSubtitlePixels', 'minEmsgRatio', 'minSegments', 'videoStartAt', 'maxDriftSeconds', 'minCommentSamples',
             'commentWindow', 'mode', 'seekSeconds', 'minQualityItems', 'minAudioItems', 'cleanupWait', 'parallel',
-            'maxBlackRatio', 'minFrameChanges', 'blackLumaMax', 'frameChangeThreshold', 'ss', 'audioProbeSeconds', 'timeoutMs', 'saveTimeoutMs',
+            'maxBlackRatio', 'minFrameChanges', 'blackLumaMax', 'frameChangeThreshold', 'ss', 'audioProbeSeconds', 'timeoutMs', 'saveTimeoutMs', 'channelId', 'startAt', 'endAt',
         ]);
         options[key] = numericKeys.has(key) ? Number(value) : value;
     }
@@ -122,6 +129,7 @@ const defaults = options => ({
     minAudioItems: options.minAudioItems ?? 1,
     stress: options.stress ?? 'long',
     parallel: options.parallel ?? 1,
+    timeoutMs: options.timeoutMs ?? 24 * 60 * 60 * 1000,
 });
 
 (async () => {

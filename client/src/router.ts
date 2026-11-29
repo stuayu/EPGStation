@@ -18,6 +18,7 @@ import Reserves from './views/Reserves.vue';
 import Rule from './views/Rule.vue';
 import Search from './views/Search.vue';
 import Settings from './views/Settings.vue';
+import Transfers from './views/Transfers.vue';
 import SnsAccounts from './views/SnsAccounts.vue';
 import SystemSetting from './views/SystemSetting.vue';
 import Series from './views/Series.vue';
@@ -30,7 +31,9 @@ import WatchHistory from './views/WatchHistory.vue';
 import Reminders from './views/Reminders.vue';
 import WatchOnAir from './views/WatchOnAir.vue';
 import WatchRecorded from './views/WatchRecorded.vue';
+import Captures from './views/Captures.vue';
 import WatchRecordedStreaming from './views/WatchRecordedStreaming.vue';
+import WatchExternalDlna from './views/WatchExternalDlna.vue';
 import OfflineVideos from './views/OfflineVideos.vue';
 import OfflineVideoDetail from './views/OfflineVideoDetail.vue';
 import OfflineVideoWatch from './views/OfflineVideoWatch.vue';
@@ -61,7 +64,9 @@ export default createRouter({
         { path: '/recorded/detail/:id', name: 'recorded-detail', component: RecordedDetail },
         { path: '/recorded/streaming/:id', name: 'recorded-streaming', component: WatchRecordedStreaming },
         { path: '/watch-history', name: 'watch-history', component: WatchHistory },
+        { path: '/dlna/watch', name: 'dlna-watch', component: WatchExternalDlna },
         { path: '/reminders', name: 'reminders', component: Reminders },
+        { path: '/captures', name: 'captures', component: Captures },
         { path: '/offline-videos', name: 'offline-videos', component: OfflineVideos },
         { path: '/offline-videos/:key', name: 'offline-video-detail', component: OfflineVideoDetail },
         { path: '/offline-videos/:key/watch', name: 'offline-video-watch', component: OfflineVideoWatch },
@@ -73,6 +78,7 @@ export default createRouter({
         { path: '/settings/system', name: 'system-settings', component: SystemSetting },
         { path: '/storages', name: 'storages', component: Storages },
         { path: '/logs', name: 'logs', component: Logs },
+        { path: '/transfers', name: 'transfers', component: Transfers },
     ],
     scrollBehavior,
 });

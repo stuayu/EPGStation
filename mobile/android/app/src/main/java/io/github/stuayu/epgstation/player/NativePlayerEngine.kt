@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.SurfaceView
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -15,6 +16,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.ExoPlayer
@@ -32,6 +34,7 @@ import org.json.JSONObject
  * @param surfaceView 映像の描画先
  * @param emit JS へ送るイベント名とデータ (`state` / `clock` / `error`)
  */
+@OptIn(markerClass = [UnstableApi::class])
 class NativePlayerEngine(
     context: Context,
     private val surfaceView: SurfaceView,

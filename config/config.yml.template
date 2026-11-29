@@ -12,6 +12,19 @@ port: 8888
 # Linux/macOS: Unix socket。HTTP の場合は mirakurunPath: 'http://localhost:40772' のように書く。
 # Windows では named pipe または HTTP を指定する。別 PC なら、その PC のアドレスへ変更する。
 mirakurunPath: http+unix://%2Fvar%2Frun%2Fmirakurun.sock/
+# 追加バックエンド (省略時は mirakurunPath のみ)。ライブの切替先として使う。
+# backends:
+#   - id: backup
+#     name: 予備
+#     kind: mirakc
+#     url: 'http://localhost:40773'
+#     apiPath: /api
+#     priority: 10
+#     useForLive: true
+#     useForRecording: false
+#     channels: [3273601024]
+#     maxConcurrent: 1
+#     enabled: true
 # mirakurun の API エンドポイントのベースパス (省略時 /api)
 # mirakurunAPIPath: /api
 # チューナーサーバーの種別 (省略時 auto: getServerConfig() の成否で自動判定する)
@@ -905,6 +918,9 @@ stream:
 # ファイルアップロード時に使用する一時領域 (省略時 EPGStation 直下の data/upload ディレクトリ)
 # uploadTempDir: '%ROOT%/data/upload'
 
+# キャプチャライブラリの画像保存先 (省略時 EPGStation 直下の data/captures ディレクトリ)
+# captureStorageRoot: '%ROOT%/data/captures'
+
 # HLS 配信時に使用される一時領域 (省略時 EPGStation 直下の data/streamfiles ディレクトリ)
 # streamFilePath: '%ROOT%/data/streamfiles'
 
@@ -935,6 +951,44 @@ stream:
 #     # WebSocket 経由のデータ放送ストリーム同時本数上限。既定 4。
 #     # 上限を超えると最も古いストリームを閉じて新しい要求を受け付けます
 #     maxStreams: 4
+
+# DLNA 録画機連携 (sidecar)。既定は無効 (enabled: true で Operator が Python sidecar を起動します)。
+# sidecar の準備: dlna-sidecar/README.md の手順で Python 3.13 以上の venv を作り、pydtcpip を入れる
+# dlna:
+#     # sidecar を起動するか。既定 false
+#     enabled: false
+#     # 既定は python3 (pydtcpip を入れた Python 3.13 以上を指定)。推奨は venv の絶対パス (例: /opt/epgstation/dlna-sidecar/.venv/bin/python)
+#     pythonPath: python3
+#     # sidecar のソースがあるディレクトリ (既定はリポジトリ直下の dlna-sidecar。相対パスはリポジトリ直下基準)
+#     sidecarDir: dlna-sidecar
+#     # SSDP で機器を探す間隔 (秒)。既定 600。60〜86400
+#     discoverIntervalSec: 600
+#     # SSDP 検索に使う LAN 側 IPv4 (任意。省略時は OS 任せ)
+#     # interface: 192.168.0.10
+
+# レコーダーとの転送ジョブ (DLNA の Move と、レコーダーからのダビング受信)。dlna.enabled が必要です。
+# 転送は録画機のコピー回数を消費する操作です。実機で確認してから使ってください。
+# transfer:
+#     # 同時に実行する転送の上限 (1〜4)。機器ごとの同時実行は常に 1
+#     maxConcurrent: 1
+#     # 録画中の本数がこの値以上なら新規の転送を開始しない (0 で録画を待たない)
+#     waitWhileRecordingCount: 1
+#     # FINALIZE の前に待つ秒数 (0〜60)。機器によっては必要
+#     finalizeDelaySec: 0
+#     # ダビング受信の待受ポート
+#     receivePort: 57000
+
+# DLNA MediaServer (録画を LAN の DLNA 機器へ公開する)。**既定で有効**です。止めるときは enabled: false を書いてください。
+# 認証はありません。LAN 内だけで使い、外部へ公開しないでください。Service の再起動で反映します。
+# dlnaMediaServer:
+#     # 公開するか。既定 true (専用 HTTP サーバと SSDP を起動します)
+#     enabled: true
+#     # 専用 HTTP サーバの待受ポート。既定 8200 (Web UI のポートとは別)
+#     port: 8200
+#     # 機器一覧に出す名前
+#     friendlyName: EPGStation
+#     # 待受する LAN 側 IPv4 (省略時は非ループバックのプライベート IPv4 すべて。0.0.0.0 で全アドレス)
+#     # interface: 192.168.0.10
 
 # 機能フラグ。**未指定の項目は有効**として扱われます。
 # 止めたい機能だけ false を書いてください (featureFlags 自体を省略すると全機能が有効)。
@@ -1137,6 +1191,38 @@ stream:
 # 抽出精度・応答速度 (2〜6 秒) ともに良好。openai/gpt-oss-20b:free も可。
 # nvidia/nemotron-3-ultra-550b-a55b:free は書式指示に従わないことがあり非推奨。
 # なお OpenRouter のフリーモデルはほぼ reasoning 系なので maxTokens は既定 (2000) のままにすること
+
+# 既存録画の自動メタデータ修復 (話数・サブタイトル・放送回が欠けた録画を放送予定と作品辞書で補完。LLM は使わない)
+# seriesRepair:
+#     # false で定期実行と起動後の実行を止める (既定 true)
+#     enable: true
+#     # 起動から最初の補完までの待ち (ms)。既定 600000 (10 分)
+#     delayMs: 600000
+#     # 定期補完の間隔 (ms)。直前の実行の終わりから数える。既定 21600000 (6 時間)
+#     intervalMs: 21600000
+#     # 1 チャンクの件数 (1〜500)。既定 25
+#     chunkSize: 25
+#     # 1 回の実行で処理する件数の上限。既定 100 (残りは次回の定期実行で続きから)
+#     maxItemsPerRun: 100
+#     # チャンク間の待ち (ms)。既定 750 (録画中は自動的に長くなる)
+#     chunkIntervalMs: 750
+#     # 判定不能 (情報源に番組情報が無い) の録画を再確認する期限 (日)。7〜30 に丸める。既定 14
+#     noDataRecheckDays: 14
+
+# 録画品質の自動検査 (ファイルの存在・形式・再生時間を ffprobe で軽量に確かめる。全編デコードはしない。修復とは別ジョブ)
+# seriesQualityInspection:
+#     # false で定期実行と起動後の実行を止める (既定 true)
+#     enable: true
+#     # 起動から最初の検査までの待ち (ms)。既定 900000 (15 分)
+#     delayMs: 900000
+#     # 定期検査の間隔 (ms)。直前の実行の終わりから数える。既定 21600000 (6 時間)
+#     intervalMs: 21600000
+#     # 1 回の実行で検査を試みる件数の上限 (1〜1000)。既定 50
+#     maxItemsPerRun: 50
+#     # ファイル間の待ち (ms)。既定 1000 (録画・エンコード・配信の最中は自動的に長くなる)
+#     itemIntervalMs: 1000
+#     # 解析失敗の再確認期限 (日)。7〜90 に丸める。既定 30
+#     recheckDays: 30
 
 # サーバー起動時のシリーズ照合パイプライン (featureFlags.seriesLibrary: true の場合は既定で自動実行される)。
 # 起動 7 分後に作品辞書 (しょぼいカレンダー + Annict) の自動同期の完了を待ち、

@@ -1,7 +1,6 @@
 import * as http from 'http';
 import { inject, injectable } from 'inversify';
-import Mirakurun from 'mirakurun';
-import { finished } from 'stream';
+import { finished, Readable } from 'stream';
 import * as apid from '../../../../api';
 import * as mapid from '../../../../node_modules/mirakurun/api';
 import Reserve from '../../../db/entities/Reserve';
@@ -10,11 +9,16 @@ import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
 import IMirakurunClientModel from '../../IMirakurunClientModel';
 import LongTimer from '../../../util/LongTimer';
-import IRecordingStreamCreator from './IRecordingStreamCreator';
+import IRecordingStreamCreator, { RecordingStreamBackend } from './IRecordingStreamCreator';
 import { resolveRecordingTimingConfig } from './RecordingTimingConfig';
+import { resolveRecordingRetryConfig } from './RecordingRetryPolicy';
+import BackendUrlRedactor from '../../backend/BackendUrlRedactor';
+import { DEFAULT_BACKEND_ID } from '../../backend/IBackendProvider';
 import { toMirakurunPriority } from '../reservation/ReservationPriorityUtil';
 import RecordingSourceLeaseManager from './RecordingSourceLeaseManager';
 import TunerCompatibilityUtil from '../../../util/TunerCompatibilityUtil';
+import IBackendProvider from '../../backend/IBackendProvider';
+import IBackendRouter from '../../backend/IBackendRouter';
 
 interface TunerProgram {
     reserve: Reserve;
@@ -38,6 +42,7 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
     private log: ILogger;
     private configuration: IConfiguration;
     private mirakurunClientModel: IMirakurunClientModel;
+    private backendRouter: IBackendRouter;
     private tuners: TunerStatus[] = [];
     private cleanupTimer: NodeJS.Timeout | null = null;
     // tuner 割当が無い競合予約も含め、service stream の寿命を stream 実体単位で管理する
@@ -49,17 +54,21 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
     private closeReasonIndex = new WeakMap<http.IncomingMessage, Exclude<IRecordingStreamCreator.CloseReason, null>>();
     private sourceLeaseManager: RecordingSourceLeaseManager;
     private streamLeaseReleases = new WeakMap<http.IncomingMessage, () => void>();
+    // 録画 stream を実際に出したバックエンドと、そこへ切り替えた理由
+    private streamBackends = new WeakMap<http.IncomingMessage, RecordingStreamBackend>();
 
     constructor(
         @inject('ILoggerModel') logger: ILoggerModel,
         @inject('IConfiguration') configuration: IConfiguration,
         @inject('IMirakurunClientModel')
         mirakurunClientModel: IMirakurunClientModel,
+        @inject('IBackendRouter') backendRouter: IBackendRouter,
     ) {
         this.log = logger.getLogger();
         this.sourceLeaseManager = new RecordingSourceLeaseManager(message => this.log.system.info(message));
         this.configuration = configuration;
         this.mirakurunClientModel = mirakurunClientModel;
+        this.backendRouter = backendRouter;
     }
 
     /**
@@ -357,7 +366,6 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
      * @return Promise<http.IncomingMessage>
      */
     private getStream(reserve: Reserve, abortSignal?: AbortSignal): Promise<http.IncomingMessage> {
-        const mirakurun = this.mirakurunClientModel.getClient();
         const config = this.configuration.getConfig();
         const priority = toMirakurunPriority(
             reserve.isConflict ? config.conflictPriority : config.recPriority,
@@ -375,70 +383,328 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
         if (reserve.programId === null) {
             // 時刻指定予約
             if (config.recording?.shareUpstreamStream !== false) {
-                return this.getSharedServiceStream(reserve, mirakurun, priority, abortSignal);
+                return this.getSharedServiceStream(reserve, priority, abortSignal);
             }
-            return this.getTimeSpecifiedStream(reserve, mirakurun, priority, abortSignal);
+            return this.getTimeSpecifiedStream(reserve, priority, abortSignal);
         } else {
             // programId 予約も既定ではサービスストリームを使い、EIT 境界を Recorder 側で管理する。
             if (config.recording?.programStreamMode === 'program') {
-                return mirakurun.getProgramStream({
-                    id: reserve.programId,
+                // 番組単位の取得は既定の Mirakurun だけで行う (追加バックエンドは番組取得を持たない前提)
+                const provider = this.backendRouter.selectPrimaryForStream(reserve.channelId, 'record');
+                const stream = provider.getProgramStream({
+                    programId: reserve.programId,
                     decode: true,
                     priority: priority,
                     signal: abortSignal,
+                    purpose: 'record',
+                }) as Promise<http.IncomingMessage>;
+                if (this.backendRouter.hasAdditionalBackends?.() !== true) return stream;
+                return stream.then(result => {
+                    this.retainUpstream(result, provider.id, abortSignal);
+                    return result;
                 });
             }
             if (config.recording?.shareUpstreamStream !== false) {
-                return this.getSharedServiceStream(reserve, mirakurun, priority, abortSignal);
+                return this.getSharedServiceStream(reserve, priority, abortSignal);
             }
-            return mirakurun.getServiceStream({
-                id: reserve.channelId,
-                decode: true,
-                priority: priority,
-                signal: abortSignal,
-            });
+            return this.openWithFailover(
+                reserve,
+                (provider, firstDataTimeoutMs) =>
+                    this.openServiceCandidate(reserve, provider, priority, abortSignal, firstDataTimeoutMs),
+                abortSignal,
+            );
         }
     }
 
-    /** 同じ channel / priority / decode 条件の service stream lease を取得する */
+    /**
+     * 録画の取得候補を返す。追加バックエンドが無い構成は従来どおり既定の 1 件 (failover は false)
+     * @param channelId: apid.ChannelId
+     * @return { candidates: IBackendProvider[]; failover: boolean }
+     */
+    private getRecordingCandidates(channelId: apid.ChannelId): { candidates: IBackendProvider[]; failover: boolean } {
+        if (this.backendRouter.hasAdditionalBackends?.() !== true) {
+            return { candidates: [this.backendRouter.selectPrimaryForStream(channelId, 'record')], failover: false };
+        }
+
+        return { candidates: this.backendRouter.selectForStream(channelId, 'record'), failover: true };
+    }
+
+    /**
+     * 録画の取得候補を優先順に試す (Cold Standby)。
+     * 接続失敗・HTTP エラー・firstDataTimeoutMs 内に TS が来ない候補は次へ進む。最後の候補の失敗は呼び出し側へ返す。
+     * 追加バックエンドが無い場合は従来どおり既定の 1 件だけを、初回データを確かめず使う。
+     * @param reserve: Reserve
+     * @param open: (provider, firstDataTimeoutMs) => Promise<http.IncomingMessage> 1 候補から stream を開く。timeout が null なら初回データを確かめない
+     * @return Promise<http.IncomingMessage>
+     */
+    private async openWithFailover(
+        reserve: Reserve,
+        open: (provider: IBackendProvider, firstDataTimeoutMs: number | null) => Promise<http.IncomingMessage>,
+        abortSignal?: AbortSignal,
+    ): Promise<http.IncomingMessage> {
+        const { candidates, failover } = this.getRecordingCandidates(reserve.channelId);
+        if (candidates.length === 0) {
+            throw new Error(`BackendIsNotAvailable: channelId: ${reserve.channelId}, purpose: record`);
+        }
+        const firstDataTimeoutMs = resolveRecordingRetryConfig(
+            this.configuration.getConfig().recording,
+        ).firstDataTimeoutMs;
+        const failures: string[] = [];
+        const isAborted = (): boolean => abortSignal?.aborted === true;
+        for (let index = 0; index < candidates.length; index++) {
+            const provider = candidates[index];
+            const isLast = index === candidates.length - 1;
+            // 録画の中止後は別の候補を開かない (単独の既定は従来どおり呼び出し先に任せる)
+            if (failover === true && isAborted()) break;
+            // 既定の Mirakurun は useForRecording に関係なく先頭に置くため、遮断器の試行権は取らない
+            if (
+                failover === true &&
+                provider.id !== DEFAULT_BACKEND_ID &&
+                this.backendRouter.beginStreamAttempt(provider.id) === false
+            ) {
+                continue;
+            }
+            // 最後の候補は初回データを確かめない (従来どおり RecorderModel の開始待ちに任せる)
+            const timeoutMs = failover === true && isLast === false ? firstDataTimeoutMs : null;
+            try {
+                const stream = await open(provider, timeoutMs);
+                if (failover === true && this.streamLeaseReleases.has(stream) === false) {
+                    this.retainUpstream(stream, provider.id, abortSignal);
+                }
+                // 試行権 (半開きの試験) を必ず結果で閉じる。最後の候補は初回データを確かめないため接続の成立を成功とみなす
+                if (failover === true) this.backendRouter.reportStreamSuccess(provider.id);
+                this.streamBackends.set(stream, {
+                    backendId: provider.id,
+                    failoverReason: failures.length === 0 ? null : failures.join('; '),
+                });
+                if (failures.length > 0) {
+                    this.log.system.warn(
+                        `recording backend failover: reserveId: ${reserve.id}, channelId: ${reserve.channelId}, to: ${provider.id}`,
+                    );
+                }
+                return stream;
+            } catch (err: unknown) {
+                const message = BackendUrlRedactor.redactText(err instanceof Error ? err.message : String(err));
+                // 録画の中止による失敗はバックエンドの障害ではないため、遮断器へ報告しない
+                if (failover === true && isAborted() === false)
+                    this.backendRouter.reportStreamFailure(provider.id, message);
+                if (isLast === true || isAborted()) throw err;
+                failures.push(`${provider.id}: ${message}`);
+                this.log.system.warn(
+                    `recording backend failover: reserveId: ${reserve.id}, ${provider.id} -> next candidate (${message})`,
+                );
+            }
+        }
+
+        throw new Error(`BackendIsNotAvailable: channelId: ${reserve.channelId}, purpose: record`);
+    }
+
+    /**
+     * 1 候補から非共有のサービスストリームを開く。timeout 指定時は初回データまで確かめる
+     * @param reserve: Reserve
+     * @param provider: IBackendProvider
+     * @param priority: number
+     * @param abortSignal: AbortSignal | undefined
+     * @param firstDataTimeoutMs: number | null
+     * @return Promise<http.IncomingMessage>
+     */
+    private async openServiceCandidate(
+        reserve: Reserve,
+        provider: IBackendProvider,
+        priority: number,
+        abortSignal: AbortSignal | undefined,
+        firstDataTimeoutMs: number | null,
+    ): Promise<http.IncomingMessage> {
+        if (firstDataTimeoutMs === null) {
+            return provider.getServiceStream({
+                channelId: reserve.channelId,
+                decode: true,
+                priority: priority,
+                signal: abortSignal,
+                purpose: 'record',
+            }) as Promise<http.IncomingMessage>;
+        }
+
+        const controller = new AbortController();
+        const onAbort = (): void => controller.abort();
+        if (abortSignal?.aborted === true) controller.abort();
+        else abortSignal?.addEventListener('abort', onAbort, { once: true });
+        const startedAt = Date.now();
+        let timedOut = false;
+        let timer: NodeJS.Timeout | undefined;
+        const request = provider.getServiceStream({
+            channelId: reserve.channelId,
+            decode: true,
+            priority: priority,
+            signal: controller.signal,
+            purpose: 'record',
+        }) as Promise<http.IncomingMessage>;
+        void request.then(
+            stream => {
+                if (timedOut === true && stream.destroyed === false) stream.destroy();
+            },
+            () => {},
+        );
+        let stream: http.IncomingMessage;
+        try {
+            stream = await Promise.race([
+                request,
+                new Promise<never>((_, reject) => {
+                    timer = setTimeout(() => {
+                        timedOut = true;
+                        controller.abort();
+                        reject(new Error(`NoDataWithin${firstDataTimeoutMs}ms`));
+                    }, firstDataTimeoutMs);
+                }),
+            ]);
+        } catch (err: unknown) {
+            if (timer !== undefined) clearTimeout(timer);
+            abortSignal?.removeEventListener('abort', onAbort);
+            controller.abort();
+            throw err;
+        }
+        if (timer !== undefined) clearTimeout(timer);
+        // 成功した stream は録画側の中止 (abortSignal) で閉じられるように、リスナーを残す
+        try {
+            await this.waitForFirstChunk(stream, Math.max(0, firstDataTimeoutMs - (Date.now() - startedAt)));
+        } catch (err: unknown) {
+            abortSignal?.removeEventListener('abort', onAbort);
+            controller.abort();
+            if (stream.destroyed === false) stream.destroy();
+            throw err;
+        }
+
+        return stream;
+    }
+
+    /**
+     * stream の最初の chunk が届くまで待つ。届いた chunk は stream に戻し、読み手が従来どおり受け取れる状態にする
+     * (データを消費せず、flowing を null に戻す)
+     * @param stream: http.IncomingMessage
+     * @param timeoutMs: number
+     * @return Promise<void>
+     */
+    private waitForFirstChunk(stream: http.IncomingMessage, timeoutMs: number): Promise<void> {
+        return new Promise<void>((resolve, reject) => {
+            let timer: NodeJS.Timeout | null = null;
+            const cleanup = (): void => {
+                if (timer !== null) clearTimeout(timer);
+                stream.removeListener('readable', onReadable);
+                stream.removeListener('error', onFailed);
+                stream.removeListener('close', onFailed);
+                stream.removeListener('end', onFailed);
+            };
+            const onReadable = (): void => {
+                const chunk = stream.read() as Buffer | null;
+                if (chunk === null) return;
+                // 読み取りで消費した分を戻す。readable リスナーを外すと flowing は null に戻る
+                stream.unshift(chunk);
+                cleanup();
+                resolve();
+            };
+            const onFailed = (): void => {
+                cleanup();
+                reject(new Error(`UpstreamClosedBeforeData`));
+            };
+            stream.on('readable', onReadable);
+            stream.once('error', onFailed);
+            stream.once('close', onFailed);
+            stream.once('end', onFailed);
+            timer = setTimeout(() => {
+                cleanup();
+                reject(new Error(`NoDataWithin${timeoutMs}ms`));
+            }, timeoutMs);
+        });
+    }
+
+    /** 同じ channel / priority / decode / backend 条件の service stream lease を取得する */
     private async getSharedServiceStream(
         reserve: Reserve,
-        mirakurun: Mirakurun,
         priority: number,
         abortSignal?: AbortSignal,
     ): Promise<http.IncomingMessage> {
         if (reserve.endAt < Date.now()) throw new Error('TimeSpecifiedStreamTimeoutError');
-        const lease = await this.sourceLeaseManager.acquire(
-            reserve.channelId,
-            () =>
-                mirakurun.getServiceStream({
-                    id: reserve.channelId,
-                    decode: true,
-                    priority,
-                }),
-            `priority:${priority}:decode:true`,
-            { reserveId: reserve.id, priority },
+        const branch = await this.openWithFailover(
+            reserve,
+            (provider, firstDataTimeoutMs) => this.acquireSharedBranch(reserve, provider, priority, firstDataTimeoutMs),
+            abortSignal,
         );
-        const branch = lease.stream as unknown as http.IncomingMessage;
         const release = (): void => {
             abortSignal?.removeEventListener('abort', release);
-            lease.release();
+            this.streamLeaseReleases.get(branch)?.();
         };
-        this.streamLeaseReleases.set(branch, release);
+        // lease の解放は枝ごとに 1 回だけ行う (枝の登録時に決めた解放関数を使う)
         if (abortSignal?.aborted === true) release();
         else abortSignal?.addEventListener('abort', release, { once: true });
         return branch;
     }
 
     /**
+     * 1 候補のバックエンドから共有上流の枝を取得する
+     * @param reserve: Reserve
+     * @param provider: IBackendProvider
+     * @param priority: number
+     * @param firstDataTimeoutMs: number | null
+     * @return Promise<http.IncomingMessage>
+     */
+    private async acquireSharedBranch(
+        reserve: Reserve,
+        provider: IBackendProvider,
+        priority: number,
+        firstDataTimeoutMs: number | null,
+    ): Promise<http.IncomingMessage> {
+        // バックエンドごとに上流を分ける。別バックエンドの上流を同じ lease に混ぜない
+        const lease = await this.sourceLeaseManager.acquire(
+            reserve.channelId,
+            () =>
+                provider.getServiceStream({
+                    channelId: reserve.channelId,
+                    decode: true,
+                    priority,
+                    purpose: 'record',
+                }) as Promise<Readable>,
+            `priority:${priority}:decode:true:backend:${provider.id}`,
+            { reserveId: reserve.id, priority },
+            firstDataTimeoutMs,
+            this.backendRouter.hasAdditionalBackends?.() === true
+                ? stream => this.retainUpstream(stream, provider.id)
+                : undefined,
+        );
+        const branch = lease.stream as unknown as http.IncomingMessage;
+        this.streamLeaseReleases.set(branch, () => lease.release());
+        this.streamBackends.set(branch, { backendId: provider.id, failoverReason: null });
+        return branch;
+    }
+
+    /** 実上流の寿命を 1 本単位で追跡する。 */
+    private retainUpstream(stream: Readable, backendId: string, abortSignal?: AbortSignal): void {
+        if (stream.destroyed === true || stream.readableEnded === true || abortSignal?.aborted === true) return;
+        this.backendRouter.retainUpstream(backendId);
+        let released = false;
+        const release = (): void => {
+            if (released === true) return;
+            released = true;
+            abortSignal?.removeEventListener('abort', release);
+            stream.removeListener('end', release);
+            stream.removeListener('close', release);
+            stream.removeListener('error', release);
+            this.backendRouter.releaseUpstream(backendId);
+        };
+        stream.once('end', release);
+        stream.once('close', release);
+        stream.once('error', release);
+        abortSignal?.addEventListener('abort', release, { once: true });
+    }
+
+    /**
      * 時刻指定予約の stream を返す
      * @param reserve: Reserve
-     * @param mirakurun: Mirakurun
+     * @param priority: number
+     * @param abortSignal: AbortSignal | undefined
      * @return Promise<http.IncomingMessage>
      */
     private async getTimeSpecifiedStream(
         reserve: Reserve,
-        mirakurun: Mirakurun,
         priority: number,
         abortSignal?: AbortSignal,
     ): Promise<http.IncomingMessage> {
@@ -448,18 +714,30 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
         }
 
         // mirakurun から channel stream を受け取る
-        const channelStream = await mirakurun
-            .getServiceStream({ id: reserve.channelId, decode: true, priority: priority, signal: abortSignal })
-            .catch(err => {
-                this.log.system.error(`stream get error ${reserve.channelId}`);
-                this.log.system.error(err);
-                throw err;
-            });
+        const channelStream = await this.openWithFailover(
+            reserve,
+            (provider, firstDataTimeoutMs) =>
+                this.openServiceCandidate(reserve, provider, priority, abortSignal, firstDataTimeoutMs).catch(err => {
+                    this.log.system.error(`stream get error ${reserve.channelId}`);
+                    this.log.system.error(err);
+                    throw err;
+                }),
+            abortSignal,
+        );
 
         // EDCB と同様、録画開始前にチャンネルを開いた状態で EIT[p/f] を取得する。
         // ここで予約時刻まで待つと、RecordingStartGate が前番組の延長や早始まりを
         // 判定できる時間がなくなる。呼び出し側がデータを消費しながら開始を判定する。
         return channelStream;
+    }
+
+    /**
+     * 録画 stream を実際に出したバックエンドと切替理由を返す (不明なら null)
+     * @param stream: http.IncomingMessage
+     * @return RecordingStreamBackend | null
+     */
+    public getStreamBackend(stream: http.IncomingMessage): RecordingStreamBackend | null {
+        return this.streamBackends.get(stream) ?? null;
     }
 
     /**

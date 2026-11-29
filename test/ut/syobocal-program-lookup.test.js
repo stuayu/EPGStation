@@ -276,3 +276,23 @@ test('treats a missing or zero Flag as a normal (not rerun) broadcast', async ()
     assert.equal(match.isFirstEpisode, true);
     assert.equal(match.isFinalEpisode, false);
 });
+
+// 放送回として保存するための識別子 (PID / 改訂番号 / 最終更新) と、問い合わせ先の ChID を返す
+test('returns the PID, the ChID used for the query, the revision and the last update of the programme', async () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?><ProgLookupResponse><ProgItems><ProgItem><PID>4321</PID><TID>200</TID><StTime>2026-08-01 23:00:00</StTime><EdTime>2026-08-01 23:30:00</EdTime><Count>16</Count><SubTitle>猫猫の推理</SubTitle><Flag>0</Flag><Revision>3</Revision><LastUpdate>2026-07-20 12:34:56</LastUpdate></ProgItem></ProgItems></ProgLookupResponse>`;
+    const match = (await lookup(stubHttp(xml)).lookup(1, START_AT)).match;
+    assert.equal(match.pid, 4321);
+    assert.equal(match.chId, 19);
+    assert.equal(match.revision, 3);
+    assert.equal(match.externalUpdatedAt, Date.parse('2026-07-20T12:34:56+09:00'));
+});
+
+test('leaves the optional identifiers null when the response does not carry them', async () => {
+    const http = stubHttp(
+        progXml([{ pid: '', tid: 200, stTime: '2026-08-01 23:00:00', edTime: '2026-08-01 23:30:00', count: 16 }]),
+    );
+    const match = (await lookup(http).lookup(1, START_AT)).match;
+    assert.equal(match.pid, null);
+    assert.equal(match.revision, null);
+    assert.equal(match.externalUpdatedAt, null);
+});

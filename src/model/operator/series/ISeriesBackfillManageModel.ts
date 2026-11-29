@@ -122,6 +122,7 @@ export default interface ISeriesBackfillManageModel {
     /**
      * 既存録画のシリーズ化バックフィルを開始する (既に実行中の場合は現在の状態を返すのみ)
      * 中断後の再実行は前回の続き (lastRecordedId) から再開する
+     * 自動メタデータ修復・放送回コメント修復が走っている間は SeriesMaintenanceIsBusy で拒否する
      * @param option: SeriesBackfillOption
      * @return Promise<SeriesBackfillResult> 即座に返る現在の状態 (処理はバックグラウンドで継続する)
      */

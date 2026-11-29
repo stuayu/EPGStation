@@ -1,7 +1,7 @@
 <template>
     <div class="next-up-panel">
         <div v-if="showCountdown === true && countdownItem !== null" class="countdown pa-3">
-            <div class="text-caption">次: {{ countdownItem.name }}</div>
+            <div class="text-caption countdown-label">次: {{ countdownItem.label }}</div>
             <div class="text-subtitle-2">{{ countdownSeconds }} 秒後に自動再生します</div>
             <v-btn size="small" variant="outlined" class="mt-1" @click="cancelCountdown">キャンセル</v-btn>
         </div>
@@ -26,7 +26,7 @@
         </div>
         <div class="body" ref="body">
             <div v-show="tab === 'latest'">
-                <div v-for="item in data?.latest ?? []" :key="`latest-${item.id}`" class="item" v-on:click="play(item)">
+                <div v-for="item in data?.latest ?? []" :key="`latest-${item.id}`" class="item" v-on:click="playRecordedItem(item)">
                     <v-img :src="thumbnailPath(item)" width="96" height="54" cover class="thumbnail"></v-img>
                     <div class="detail">
                         <div class="text-body-2 name">{{ item.name }}</div>
@@ -36,7 +36,7 @@
                             <v-progress-linear v-if="watchProgress(item) !== null" :model-value="watchProgress(item) ?? 0" height="3" class="progress"></v-progress-linear>
                         </div>
                     </div>
-                    <v-btn size="small" variant="text" icon aria-label="再生" v-on:click.stop="play(item)">
+                    <v-btn size="small" variant="text" icon aria-label="再生" v-on:click.stop="playRecordedItem(item)">
                         <v-icon>mdi-play</v-icon>
                     </v-btn>
                 </div>
@@ -44,34 +44,20 @@
                     <v-progress-circular v-if="isLoadingMore === true && tab === 'latest'" indeterminate size="20"></v-progress-circular>
                 </div>
             </div>
-            <div v-show="tab === 'series'">
-                <div
-                    v-for="item in data?.series ?? []"
-                    :key="`series-${item.id}`"
-                    class="item"
-                    v-bind:class="{ 'is-current': isCurrentItem(item) }"
-                    v-on:click="isCurrentItem(item) === false ? play(item) : undefined"
-                >
-                    <v-img :src="thumbnailPath(item)" width="96" height="54" cover class="thumbnail"></v-img>
-                    <div class="detail">
-                        <div class="badges" v-if="isCurrentItem(item) === true || isNextItem(item) === true">
-                            <span v-if="isCurrentItem(item) === true" class="text-caption badge badge-current">再生中</span>
-                            <span v-else-if="isNextItem(item) === true" class="text-caption badge badge-next">次</span>
-                        </div>
-                        <div class="text-body-2 name">{{ episodeLabel(item) }}{{ item.name }}</div>
-                        <div class="text-caption sub">{{ channelName(item) }} · {{ formatDate(item.startAt) }}</div>
-                        <div class="status">
-                            <span v-if="watchStatusLabel(item) !== null" class="text-caption" v-bind:class="`text-${watchStatusColor(item)}`">{{ watchStatusLabel(item) }}</span>
-                            <v-progress-linear v-if="watchProgress(item) !== null" :model-value="watchProgress(item) ?? 0" height="3" class="progress"></v-progress-linear>
-                        </div>
-                    </div>
-                    <v-btn v-if="isCurrentItem(item) === false" size="small" variant="text" icon aria-label="再生" v-on:click.stop="play(item)">
-                        <v-icon>mdi-play</v-icon>
-                    </v-btn>
-                </div>
-                <div ref="seriesSentinel" class="load-sentinel">
-                    <v-progress-circular v-if="isLoadingMore === true && tab === 'series'" indeterminate size="20"></v-progress-circular>
-                </div>
+            <div v-show="tab === 'series'" class="series-episodes">
+                <div v-if="episodeLoadFailed === true" class="text-body-2 empty pa-3">話数の一覧を取得できませんでした</div>
+                <SeriesEpisodeGroup
+                    v-for="episode in sortedEpisodes"
+                    :key="episodeKey(episode)"
+                    :episode="episode"
+                    :expanded="isEpisodeExpanded(episode)"
+                    compact
+                    emitPlay
+                    :currentRecordedId="recordedId"
+                    :nextRecordedId="seriesNextTarget?.recordedId ?? null"
+                    @toggle="toggleEpisode(episode)"
+                    @play="playRecording"
+                ></SeriesEpisodeGroup>
             </div>
             <div v-if="loading === false && empty === true" class="text-body-2 empty pa-3">候補がありません</div>
         </div>
@@ -81,9 +67,25 @@
 import container from '@/model/ModelContainer';
 import IRecordedApiModel from '@/model/api/recorded/IRecordedApiModel';
 import ISeriesApiModel from '@/model/api/series/ISeriesApiModel';
+import SeriesEpisodeGroup from '@/components/series/SeriesEpisodeGroup.vue';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
+import { resolveNextEpisode, sortEpisodeGroups } from '@/util/NextEpisodeResolver';
+import { seriesEpisodeGroupKey, toggleEpisodeGroupKey } from '@/util/SeriesEpisodeGroupKey';
+import type { NextEpisodeResolution } from '@/util/NextEpisodeResolver';
 import WatchStatusUtil from '@/util/WatchStatusUtil';
 import { parseRecordedStreamingType } from '@/util/StreamingTypeUtil';
+import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
+import {
+    buildEpisodeCarryRoute,
+    describeEpisodeCarryFailure,
+    resolveEpisodeCarryVideoId,
+    EpisodeCarryRouteLike,
+    findBroadcastIdOfRecording,
+    findVideoFileTiming,
+    readCurrentPlayback,
+    resolveEpisodeCarry,
+    CurrentPlaybackSnapshot,
+} from '@/util/media/EpisodePlaybackCarry';
 import type { RecordedStreamingType } from '@/util/StreamingTypeUtil';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../../api';
@@ -91,39 +93,58 @@ import * as apid from '../../../../../api';
 interface NextUpData {
     currentSeriesId: number | null;
     latest: apid.RecordedItem[];
-    series: apid.RecordedItem[];
     hasMoreLatest: boolean;
-    hasMoreSeries: boolean;
 }
 
-@Component({})
+// 再生できる録画 1 件 (最新タブの RecordedItem と話数の録画の両方をこの形で扱う)
+interface PlayableRecording {
+    recordedId: apid.RecordedId;
+    videoFiles: ReadonlyArray<{ id: number; type: string }>;
+}
+
+// 連続再生の候補。label はカウントダウン表示用
+interface NextUpTarget extends PlayableRecording {
+    label: string;
+}
+
+@Component({ components: { SeriesEpisodeGroup } })
 class NextUpPanel extends Vue {
     @Prop({ required: true }) public recordedId!: apid.RecordedId;
     @Prop({ default: false }) public isHalfWidth!: boolean;
     @Prop({ default: null }) public streamingType!: RecordedStreamingType | null;
     @Prop({ default: null }) public mode!: number | null;
+    @Prop({ default: false }) public mediaOnly!: boolean;
 
     public data: NextUpData | null = null;
     public loading = false;
     public isLoadingMore = false;
     public tab: 'latest' | 'series' = 'latest';
 
+    // シリーズタブ: 話数単位の一覧 (シリーズ全件を取得する)
+    public episodes: apid.SeriesEpisodeGroup[] = [];
+    public episodeLoadFailed = false;
+    // 話数が判明しない録画のときだけ使う従来の放送開始時刻による判定用の一覧
+    public legacySeries: apid.RecordedItem[] = [];
+    public expandedEpisodeKeys: string[] = [];
+
     // 無限スクロール用の監視。スクロールイベントを毎フレーム処理しないよう IntersectionObserver を使う
     // (低スペックのスマートフォンでも描画を妨げないため)
     private observer: IntersectionObserver | null = null;
 
+    // 録画が切り替わったときに、古い読み込みの結果で上書きしないための世代番号
+    private loadToken = 0;
+
     // 連続再生 (§4.9) 用の状態
     public showCountdown = false;
     public countdownSeconds = 0;
-    public countdownItem: apid.RecordedItem | null = null;
+    public countdownItem: NextUpTarget | null = null;
     private countdownCanceled = false;
     private countdownTimerId: number | null = null;
-    private episodeNumberMap: Map<apid.RecordedId, number | null> = new Map();
-    private currentEpisodeNumber: number | null = null;
 
     private api = container.get<IRecordedApiModel>('IRecordedApiModel');
     private seriesApi = container.get<ISeriesApiModel>('ISeriesApiModel');
     private settingModel = container.get<ISettingStorageModel>('ISettingStorageModel');
+    private snackbarState = container.get<ISnackbarState>('ISnackbarState');
 
     private onKeydown(e: KeyboardEvent): void {
         if (e.key !== 'n' && e.key !== 'N') return;
@@ -140,7 +161,7 @@ class NextUpPanel extends Vue {
     }
 
     get empty(): boolean {
-        return (this.data?.latest.length ?? 0) === 0 && (this.data?.series.length ?? 0) === 0;
+        return (this.data?.latest.length ?? 0) === 0 && this.episodes.length === 0;
     }
 
     // シリーズタブの並び順 (見た目だけの設定)
@@ -149,26 +170,53 @@ class NextUpPanel extends Vue {
     }
 
     /**
-     * シリーズタブの一覧中で「次に再生する 1 件」(話数の判定は並び順・視聴履歴に関係なく決める)
-     * 連続再生 (自動遷移) の判定 (resolveNextItem) とここで表示するバッジが食い違わないよう、
-     * どちらも resolveNextSeriesItem() の 1 か所を通す
+     * シリーズタブの表示順 (話数不明は末尾)。次話の判定はこの並びに依存しない
      */
-    get nextSeriesItem(): apid.RecordedItem | null {
-        return this.resolveNextSeriesItem();
+    get sortedEpisodes(): apid.SeriesEpisodeGroup[] {
+        return sortEpisodeGroups(this.episodes, this.seriesSortOrder);
+    }
+
+    /**
+     * 現在の録画の話数を基に次の話数を解決する結果
+     */
+    get episodeResolution(): NextEpisodeResolution {
+        return resolveNextEpisode(this.episodes, this.recordedId);
+    }
+
+    /**
+     * シリーズタブで「次に再生する録画」 (話数単位の最良候補)。話数が判明しないときは従来の判定へ戻す。
+     * 連続再生の遷移先と一覧の「次」表示は必ずこの結果を使う (表示と挙動を一致させるため)
+     */
+    get seriesNextTarget(): NextUpTarget | null {
+        return this.resolveSeriesNextTarget();
+    }
+
+    @Watch('seriesNextTarget', { immediate: true })
+    public onSeriesNextTargetChanged(target: NextUpTarget | null): void {
+        this.$emit('nextEpisodeAvailable', target !== null);
+    }
+
+    /** OS の次トラック操作から次話へ進む */
+    public playNextEpisode(): void {
+        const target = this.seriesNextTarget;
+        if (target === null) return;
+        this.cancelCountdown();
+        this.play(target);
     }
 
     public created(): void {
         // §11: タブ選択をクライアント設定から復元する
         this.tab = this.settingModel.tmp.nextUpPanelTab;
         // §12: 将来のリモコン操作を見据えたキーボードショートカット (N キーで次を再生)
-        document.addEventListener('keydown', this.onKeydown);
+        if (!this.mediaOnly) document.addEventListener('keydown', this.onKeydown);
     }
 
     public mounted(): void {
-        this.setupObserver();
+        if (!this.mediaOnly) this.setupObserver();
     }
 
     public beforeUnmount(): void {
+        this.$emit('nextEpisodeAvailable', false);
         document.removeEventListener('keydown', this.onKeydown);
         this.clearCountdownTimer();
         this.teardownObserver();
@@ -187,21 +235,32 @@ class NextUpPanel extends Vue {
 
     @Watch('recordedId', { immediate: true })
     async load(): Promise<void> {
+        const token = ++this.loadToken;
         this.loading = true;
         this.resetCountdown();
-        this.episodeNumberMap = new Map();
-        this.currentEpisodeNumber = null;
+        this.episodes = [];
+        this.episodeLoadFailed = false;
+        this.legacySeries = [];
+        this.expandedEpisodeKeys = [];
         try {
-            this.data = await this.api.getNextUp(this.recordedId, this.isHalfWidth, {
+            const latest = await this.api.getNextUp(this.recordedId, this.isHalfWidth, {
                 limit: NextUpPanel.PAGE_SIZE,
                 offset: 0,
-                sortOrder: this.seriesSortOrder,
+                target: 'latest',
             });
+            if (token !== this.loadToken) return;
+            this.data = latest === null ? null : { currentSeriesId: latest.currentSeriesId, latest: latest.latest, hasMoreLatest: latest.hasMoreLatest };
+
             if (this.data !== null && this.data.currentSeriesId !== null) {
-                await this.loadEpisodeNumbers(this.data.currentSeriesId);
+                await this.loadEpisodes(this.data.currentSeriesId, token);
+                if (token !== this.loadToken) return;
+                // 話数が判明しないときだけ従来の放送開始時刻の判定に使う一覧を取る
+                if (this.episodeResolution.kind === 'unknown') {
+                    await this.loadLegacySeries(token);
+                }
             }
         } finally {
-            this.loading = false;
+            if (token === this.loadToken) this.loading = false;
         }
 
         this.$nextTick(() => {
@@ -210,10 +269,11 @@ class NextUpPanel extends Vue {
     }
 
     /**
-     * 表示中のタブの番兵要素だけを IntersectionObserver で監視する
+     * 表示中のタブの番兵要素だけを IntersectionObserver で監視する (無限スクロールは最新タブのみ)
      * 監視対象は 1 つだけに保ち、続きが無い場合は監視自体を止める
      */
     private setupObserver(): void {
+        if (this.mediaOnly) return;
         this.teardownObserver();
 
         if (typeof IntersectionObserver === 'undefined') {
@@ -223,7 +283,7 @@ class NextUpPanel extends Vue {
             return;
         }
 
-        const sentinel = (this.tab === 'series' ? this.$refs.seriesSentinel : this.$refs.latestSentinel) as HTMLElement | undefined;
+        const sentinel = this.$refs.latestSentinel as HTMLElement | undefined;
         const root = this.$refs.body as HTMLElement | undefined;
         if (typeof sentinel === 'undefined' || sentinel === null) {
             return;
@@ -252,18 +312,18 @@ class NextUpPanel extends Vue {
     }
 
     /**
-     * 指定タブに続きがあるか
+     * 指定タブに続きがあるか (続きの読み込みは最新タブだけ。シリーズは話数の全件を読み切る)
      */
     private hasMore(tab: 'latest' | 'series'): boolean {
-        if (this.data === null) {
+        if (this.data === null || tab !== 'latest') {
             return false;
         }
 
-        return tab === 'series' ? this.data.hasMoreSeries === true : this.data.hasMoreLatest === true;
+        return this.data.hasMoreLatest === true;
     }
 
     /**
-     * 表示中のタブの続きを 1 ページ分だけ読み込む
+     * 最新タブの続きを 1 ページ分だけ読み込む
      * 追加読み込み中は再入しないので、番兵が何度交差しても多重リクエストにはならない
      */
     private async loadMore(): Promise<void> {
@@ -274,38 +334,30 @@ class NextUpPanel extends Vue {
             return;
         }
 
-        const tab = this.tab;
-        const offset = tab === 'series' ? this.data.series.length : this.data.latest.length;
+        const token = this.loadToken;
+        const offset = this.data.latest.length;
 
         this.isLoadingMore = true;
         try {
             const result = await this.api.getNextUp(this.recordedId, this.isHalfWidth, {
                 limit: NextUpPanel.PAGE_SIZE,
                 offset: offset,
-                target: tab,
-                sortOrder: this.seriesSortOrder,
+                target: 'latest',
             });
-            if (result === null || this.data === null || tab !== this.tab) {
+            if (result === null || this.data === null || token !== this.loadToken) {
                 return;
             }
 
             // 既に持っている録画は取り除いてから追記する (境界での重複対策)
-            const current = tab === 'series' ? this.data.series : this.data.latest;
-            const known = new Set(current.map(item => item.id));
-            const added = (tab === 'series' ? result.series : result.latest).filter(item => known.has(item.id) === false);
-            current.push(...added);
-
-            if (tab === 'series') {
-                this.data.hasMoreSeries = result.hasMoreSeries === true && added.length > 0;
-            } else {
-                this.data.hasMoreLatest = result.hasMoreLatest === true && added.length > 0;
-            }
+            const known = new Set(this.data.latest.map(item => item.id));
+            const added = result.latest.filter(item => known.has(item.id) === false);
+            this.data.latest.push(...added);
+            this.data.hasMoreLatest = result.hasMoreLatest === true && added.length > 0;
         } catch (err) {
             console.error(err);
             // 失敗したら監視を止めて無限リトライを避ける
             if (this.data !== null) {
-                if (tab === 'series') this.data.hasMoreSeries = false;
-                else this.data.hasMoreLatest = false;
+                this.data.hasMoreLatest = false;
             }
         } finally {
             this.isLoadingMore = false;
@@ -316,114 +368,80 @@ class NextUpPanel extends Vue {
     }
 
     /**
-     * シリーズ詳細から話数マップを解決する (録画詳細レスポンス自体に seriesId/episodeNo が無いため)
+     * シリーズ全話数を取得する。話数単位のページングを末尾まで辿る (次話の判定に全体が要るため)
+     * 読み込み中に録画が切り替わったら結果を捨てる (token 不一致)
+     * @param seriesId: number
+     * @param token: number 読み込み世代
      */
-    private async loadEpisodeNumbers(seriesId: number): Promise<void> {
+    private async loadEpisodes(seriesId: number, token: number): Promise<void> {
+        const all: apid.SeriesEpisodeGroup[] = [];
         try {
-            const detail = await this.seriesApi.get(seriesId);
-            const map = new Map<apid.RecordedId, number | null>();
-            for (const row of detail.recorded) {
-                map.set(row.recordedId, row.episodeNumber);
-            }
-            this.episodeNumberMap = map;
-            this.currentEpisodeNumber = map.get(this.recordedId) ?? null;
+            let offset = 0;
+            let total = 0;
+            do {
+                const page = await this.seriesApi.getEpisodes(seriesId, offset, NextUpPanel.EPISODE_PAGE_SIZE);
+                if (token !== this.loadToken) return;
+                total = page.total;
+                if (page.episodes.length === 0) break;
+                all.push(...page.episodes);
+                offset += page.episodes.length;
+            } while (offset < total);
+            this.episodes = all;
         } catch (err) {
             console.error(err);
-            this.episodeNumberMap = new Map();
-            this.currentEpisodeNumber = null;
+            this.episodes = [];
+            this.episodeLoadFailed = true;
         }
     }
 
     /**
-     * シリーズタブの並び順 (1話順 / 最新話順) を切り替えて設定へ保存し、シリーズ一覧を読み直す
-     * 並び順はあくまで見た目の設定であり、次に再生する話数の判定 (resolveNextSeriesItem) には使わない
+     * 話数が判明しないときの従来判定用に、シリーズの録画一覧の先頭ページを取る
+     * @param token: number 読み込み世代
      */
-    toggleSeriesSortOrder(): void {
-        this.settingModel.tmp.nextUpSeriesSortOrder = this.seriesSortOrder === 'episodeAsc' ? 'episodeDesc' : 'episodeAsc';
-        this.settingModel.save();
-        void this.reloadSeries();
-    }
-
-    /**
-     * シリーズ一覧だけを先頭ページから読み直す (並び順切り替え用)
-     */
-    private async reloadSeries(): Promise<void> {
-        if (this.data === null) return;
-
-        this.loading = true;
+    private async loadLegacySeries(token: number): Promise<void> {
+        if (this.data === null || this.data.currentSeriesId === null) return;
         try {
             const result = await this.api.getNextUp(this.recordedId, this.isHalfWidth, {
                 limit: NextUpPanel.PAGE_SIZE,
                 offset: 0,
                 target: 'series',
-                sortOrder: this.seriesSortOrder,
+                sortOrder: 'episodeAsc',
             });
-            if (result !== null && this.data !== null) {
-                this.data.series = result.series;
-                this.data.hasMoreSeries = result.hasMoreSeries;
-            }
-        } finally {
-            this.loading = false;
-            this.$nextTick(() => {
-                this.setupObserver();
-            });
+            if (token !== this.loadToken) return;
+            this.legacySeries = result?.series ?? [];
+        } catch (err) {
+            console.error(err);
+            this.legacySeries = [];
         }
     }
 
     /**
-     * 指定録画が現在視聴中の録画かどうか (シリーズタブは現在の録画も一覧に含まれる)
+     * シリーズタブの並び順 (1話順 / 最新話順) を切り替えて設定へ保存する (表示だけ変わり、再取得はしない)
      */
-    isCurrentItem(item: apid.RecordedItem): boolean {
-        return item.id === this.recordedId;
+    toggleSeriesSortOrder(): void {
+        this.settingModel.tmp.nextUpSeriesSortOrder = this.seriesSortOrder === 'episodeAsc' ? 'episodeDesc' : 'episodeAsc';
+        this.settingModel.save();
     }
 
     /**
-     * 指定録画が「次に再生される 1 件」かどうか
+     * 話数グループの一意キー (API の episodeGroupKey。話数不明は b:/r: で区別し、話数として扱わない)
+     * @param episode 話数グループ
+     * @return キー
      */
-    isNextItem(item: apid.RecordedItem): boolean {
-        return this.nextSeriesItem?.id === item.id;
+    episodeKey(episode: apid.SeriesEpisodeGroup): string {
+        return seriesEpisodeGroupKey(episode);
+    }
+
+    isEpisodeExpanded(episode: apid.SeriesEpisodeGroup): boolean {
+        return this.expandedEpisodeKeys.includes(this.episodeKey(episode));
     }
 
     /**
-     * シリーズタブで「次に再生する録画」を 1 件決める
-     * 話数のみで判定し、並び順設定 (1話順/最新話順) にも視聴履歴にも左右されない (指示による)。
-     * - 現在の話数が判明していれば、現在より大きい最小話数の録画を次とする
-     * - 現在自体に話数が無い、または話数だけでは次が決められない (話数不明の録画しか残っていない等) 場合は
-     *   放送開始時刻で代用し、「現在の録画より後に始まった最も早い録画」を次とみなす
-     * - 連続再生 (resolveNextItem 経由) と一覧のバッジ表示は必ずこの結果を使う (表示と挙動を一致させるため)
+     * 話数グループの展開を切り替える (他のグループには影響しない)
+     * @param episode 話数グループ
      */
-    private resolveNextSeriesItem(): apid.RecordedItem | null {
-        const list = this.data?.series ?? [];
-        if (list.length === 0) return null;
-
-        const candidates = list.filter(item => item.id !== this.recordedId);
-        if (candidates.length === 0) return null;
-
-        if (this.currentEpisodeNumber !== null) {
-            let best: apid.RecordedItem | null = null;
-            let bestEpisodeNumber = Number.MAX_SAFE_INTEGER;
-            for (const item of candidates) {
-                const episodeNumber = this.episodeNumberMap.get(item.id) ?? null;
-                if (episodeNumber === null || episodeNumber <= (this.currentEpisodeNumber as number)) continue;
-                if (episodeNumber < bestEpisodeNumber) {
-                    best = item;
-                    bestEpisodeNumber = episodeNumber;
-                }
-            }
-            if (best !== null) return best;
-        }
-
-        // 話数だけでは決められない場合は放送開始時刻で代用する
-        const current = list.find(item => item.id === this.recordedId);
-        const currentStartAt = current?.startAt ?? null;
-        if (currentStartAt === null) return null;
-
-        let best: apid.RecordedItem | null = null;
-        for (const item of candidates) {
-            if (item.startAt <= currentStartAt) continue;
-            if (best === null || item.startAt < best.startAt) best = item;
-        }
-        return best;
+    toggleEpisode(episode: apid.SeriesEpisodeGroup): void {
+        this.expandedEpisodeKeys = toggleEpisodeGroupKey(this.expandedEpisodeKeys, this.episodeKey(episode));
     }
 
     moveSeries(): void {
@@ -431,31 +449,113 @@ class NextUpPanel extends Vue {
         if (seriesId !== null && typeof seriesId !== 'undefined') void this.$router.push(`/series/${seriesId}`);
     }
 
-    private pickVideo(item: apid.RecordedItem): apid.VideoFile | null {
-        return item.videoFiles?.find(x => x.type === 'encoded') ?? item.videoFiles?.[0] ?? null;
+    private pickVideo(videoFiles: ReadonlyArray<{ id: number; type: string }>): { id: number; type: string } | null {
+        return videoFiles.find(x => x.type === 'encoded') ?? videoFiles[0] ?? null;
     }
 
-    play(item: apid.RecordedItem): void {
-        const video = this.pickVideo(item);
-        if (video === null) {
-            void this.$router.push(`/recorded/detail/${item.id}`);
-            return;
-        }
+    /**
+     * 最新タブの録画を再生する
+     * @param item: apid.RecordedItem
+     */
+    playRecordedItem(item: apid.RecordedItem): void {
+        this.play({ recordedId: item.id, videoFiles: item.videoFiles ?? [] });
+    }
+
+    /**
+     * シリーズタブの話数の録画を再生する (配信方式は親画面の設定に従う)
+     * @param recording: apid.SeriesEpisodeRecording
+     */
+    playRecording(recording: apid.SeriesEpisodeRecording): void {
+        void this.playSeriesRecording({ recordedId: recording.recordedId, videoFiles: recording.videoFiles });
+    }
+
+    play(target: PlayableRecording): void {
+        const location = this.resolvePlayLocation(target);
+        if (location !== null) void this.$router.push(location);
+    }
+
+    /**
+     * 再生する録画の遷移先を決める (配信方式・録画の種類から)。不正な配信方式なら null
+     * @param target 再生する録画
+     * @return EpisodeCarryRouteLike | null
+     */
+    private resolvePlayLocation(target: PlayableRecording): EpisodeCarryRouteLike | null {
+        const video = this.pickVideo(target.videoFiles);
+        if (video === null) return `/recorded/detail/${target.recordedId}`;
         if (video.type === 'encoded' && (this.streamingType === null || this.mode === null)) {
-            void this.$router.push({ path: '/recorded/watch', query: { videoId: String(video.id), recordedId: String(item.id) } });
-            return;
+            return { path: '/recorded/watch', query: { videoId: String(video.id), recordedId: String(target.recordedId) } };
         }
         if (this.streamingType !== null && this.mode !== null) {
             const streamingType = parseRecordedStreamingType(this.streamingType);
             if (streamingType === null) {
                 console.error(`未知の録画配信方式です: ${String(this.streamingType)}`);
-
-                return;
+                return null;
             }
-            void this.$router.push({ path: `/recorded/streaming/${video.id}`, query: { recordedId: String(item.id), streamingType: streamingType, mode: String(this.mode) } });
+            return { path: `/recorded/streaming/${video.id}`, query: { recordedId: String(target.recordedId), streamingType: streamingType, mode: String(this.mode) } };
+        }
+        return `/recorded/detail/${target.recordedId}`;
+    }
+
+    /**
+     * 話数の別録画を再生する。再生中ならその再生位置を、同じ放送回の別録画へ引き継ぐ (引き継げないときは通知して先頭から)
+     * @param target 再生する録画
+     */
+    private async playSeriesRecording(target: PlayableRecording): Promise<void> {
+        const location = this.resolvePlayLocation(target);
+        if (location === null) return;
+        const snapshot = readCurrentPlayback();
+        // 再生中でなければ (話数一覧だけを開いている) 引き継ぐものが無い
+        if (snapshot === null || snapshot.position <= 0) {
+            void this.$router.push(location);
             return;
         }
-        void this.$router.push(`/recorded/detail/${item.id}`);
+        void this.$router.push(await this.resolveCarryLocation(target, location, snapshot));
+    }
+
+    /**
+     * 引き継ぎを反映した遷移先を求める。引き継げないときは理由を snackbar で出し、元の遷移先 (先頭から) を返す
+     * @param target 再生する録画
+     * @param location 元の遷移先
+     * @param snapshot 再生中の状態
+     * @return Promise<EpisodeCarryRouteLike>
+     */
+    private async resolveCarryLocation(target: PlayableRecording, location: EpisodeCarryRouteLike, snapshot: CurrentPlaybackSnapshot): Promise<EpisodeCarryRouteLike> {
+        // 引き継ぎ先の経路が position を読めるか (読めない経路は先頭から再生する)
+        if (buildEpisodeCarryRoute(location, 0) === null) {
+            this.snackbarState.open({ text: 'この配信方式では再生位置を引き継げないため先頭から再生します' });
+            return location;
+        }
+        const targetVideoId = resolveEpisodeCarryVideoId(location);
+
+        // 録画の開始時刻と長さは録画 API から引く (話数一覧には無い)。取れなくても秒数のまま判定する
+        let fromItem: apid.RecordedItem | null = null;
+        let toItem: apid.RecordedItem | null = null;
+        try {
+            fromItem = await this.api.get(this.recordedId, false);
+            toItem = await this.api.get(target.recordedId, false);
+        } catch {
+            // 取得に失敗したら材料不足として扱う (startAt が null なら補正せず秒数のまま)
+        }
+        const fromTiming = snapshot.videoFileId === null || fromItem === null ? null : findVideoFileTiming(fromItem.videoFiles ?? [], snapshot.videoFileId);
+        const toTiming = targetVideoId === null || toItem === null ? null : findVideoFileTiming(toItem.videoFiles ?? [], targetVideoId);
+
+        const result = resolveEpisodeCarry({
+            from: {
+                broadcastId: findBroadcastIdOfRecording(this.episodes, this.recordedId),
+                startAt: fromTiming?.startAt ?? null,
+                position: snapshot.position,
+            },
+            to: {
+                broadcastId: findBroadcastIdOfRecording(this.episodes, target.recordedId),
+                startAt: toTiming?.startAt ?? null,
+                duration: toTiming?.duration ?? 0,
+            },
+        });
+        if (result.carried === false) {
+            this.snackbarState.open({ text: describeEpisodeCarryFailure(result.reason) });
+            return location;
+        }
+        return buildEpisodeCarryRoute(location, result.position) ?? location;
     }
 
     private getWatchStatus(item: apid.RecordedItem): apid.WatchStatus | undefined {
@@ -491,42 +591,74 @@ class NextUpPanel extends Vue {
         return item.tsChannelName ?? item.channelName ?? String(item.channelId);
     }
 
-    episodeLabel(item: apid.RecordedItem): string {
-        const episodeNumber = this.episodeNumberMap.get(item.id);
-
-        return typeof episodeNumber === 'number' ? `第${episodeNumber}話 ` : '';
-    }
-
     formatDate(value: number): string {
         return new Date(value).toLocaleString();
     }
 
     /**
      * 現在のタブ選択で連続再生 (自動遷移) を行うか
-     * シリーズタブは常時有効、新着タブは設定でオプトイン (既定 OFF)
+     * シリーズタブは話数または従来の候補があれば有効、新着タブは設定でオプトイン (既定 OFF)
      */
     private isAutoPlayEnabled(): boolean {
-        if (this.tab === 'series') return (this.data?.series.length ?? 0) > 0;
+        if (this.tab === 'series') return this.episodes.length > 0 || this.legacySeries.length > 0;
 
         return this.settingModel.tmp.isEnableNextUpAutoPlayForLatestTab === true;
     }
 
     /**
      * 選択中タブから「次に再生する録画」を解決する
-     * シリーズタブは resolveNextSeriesItem() (話数優先、視聴履歴は見ない) と同じ結果を用いる
-     * (一覧のバッジ表示と連続再生の遷移先を一致させるため)。新着タブは未視聴優先、無ければ先頭
+     * シリーズタブは話数単位の判定 (seriesNextTarget)、新着タブは未視聴優先、無ければ先頭
      */
-    private resolveNextItem(): apid.RecordedItem | null {
+    private resolveNextItem(): NextUpTarget | null {
         if (this.tab === 'series') {
-            return this.resolveNextSeriesItem();
+            return this.seriesNextTarget;
         }
 
         const list = this.data?.latest ?? [];
         if (list.length === 0) return null;
 
         const unwatched = list.find(item => this.getWatchStatus(item) !== 'watched');
+        const item = unwatched ?? list[0];
 
-        return unwatched ?? list[0];
+        return { recordedId: item.id, videoFiles: item.videoFiles ?? [], label: item.name };
+    }
+
+    /**
+     * シリーズタブの次録画を決める
+     * - 話数が判明している: 次の話数の最良候補 (NextEpisodeResolver)。次話が無ければ null (同じ話数の別録画は選ばない)
+     * - 話数が判明しない: 放送開始時刻で代用し、「現在の録画より後に始まった最も早い録画」を次とみなす (従来の挙動)
+     */
+    private resolveSeriesNextTarget(): NextUpTarget | null {
+        const resolution = this.episodeResolution;
+        if (resolution.kind === 'found') {
+            const target = resolution.target;
+            const title = target.episodeTitle === null || target.episodeTitle === '' ? '' : ` ${target.episodeTitle}`;
+
+            return { recordedId: target.recordedId, videoFiles: target.videoFiles, label: `第${target.episodeNumber}話${title}` };
+        }
+        if (resolution.kind === 'none') return null;
+
+        return this.resolveLegacySeriesTarget();
+    }
+
+    /**
+     * 話数が判明しないときの従来の判定 (放送開始時刻)
+     */
+    private resolveLegacySeriesTarget(): NextUpTarget | null {
+        const list = this.legacySeries;
+        const current = list.find(item => item.id === this.recordedId);
+        const currentStartAt = current?.startAt ?? null;
+        if (currentStartAt === null) return null;
+
+        let best: apid.RecordedItem | null = null;
+        for (const item of list) {
+            if (item.id === this.recordedId) continue;
+            if (item.startAt <= currentStartAt) continue;
+            if (best === null || item.startAt < best.startAt) best = item;
+        }
+        if (best === null) return null;
+
+        return { recordedId: best.id, videoFiles: best.videoFiles ?? [], label: best.name };
     }
 
     /**
@@ -534,6 +666,7 @@ class NextUpPanel extends Vue {
      * @param remainingSeconds: number
      */
     public onVideoRemainingTime(remainingSeconds: number): void {
+        if (this.mediaOnly) return;
         if (this.countdownCanceled === true || this.showCountdown === true) return;
         if (this.isAutoPlayEnabled() === false) return;
         if (remainingSeconds > NextUpPanel.COUNTDOWN_TRIGGER_SECONDS) return;
@@ -548,6 +681,7 @@ class NextUpPanel extends Vue {
      * 動画が短くカウントダウンが発火しなかった場合のみ即座に次へ遷移する
      */
     public onVideoEnded(): void {
+        if (this.mediaOnly) return;
         if (this.showCountdown === true || this.countdownCanceled === true) return;
         if (this.isAutoPlayEnabled() === false) return;
 
@@ -555,7 +689,7 @@ class NextUpPanel extends Vue {
         if (next !== null) this.play(next);
     }
 
-    private startCountdown(next: apid.RecordedItem): void {
+    private startCountdown(next: NextUpTarget): void {
         this.countdownItem = next;
         this.countdownSeconds = NextUpPanel.COUNTDOWN_DURATION_SECONDS;
         this.showCountdown = true;
@@ -595,8 +729,10 @@ class NextUpPanel extends Vue {
 namespace NextUpPanel {
     export const COUNTDOWN_TRIGGER_SECONDS = 8;
     export const COUNTDOWN_DURATION_SECONDS = 8;
-    // 1 回の読み込み件数。DOM を一度に増やしすぎないよう小さめに取る
+    // 最新タブの 1 回の読み込み件数。DOM を一度に増やしすぎないよう小さめに取る
     export const PAGE_SIZE = 20;
+    // シリーズの話数を取得する 1 ページの件数 (サーバの上限は 100)
+    export const EPISODE_PAGE_SIZE = 100;
 }
 
 export default toNative(NextUpPanel);
@@ -617,6 +753,9 @@ export default toNative(NextUpPanel);
 
     .countdown
         background: rgba(var(--v-theme-primary), 0.16)
+
+    .countdown-label
+        overflow-wrap: anywhere
 
     .switch
         display: flex
@@ -647,7 +786,13 @@ export default toNative(NextUpPanel);
         flex: 1 1 auto
         min-height: 0
         overflow-y: auto
+        overflow-x: hidden
         padding: 4px 0
+
+    // シリーズの話数一覧。狭い端末でも横にはみ出さないよう幅を親に合わせる
+    .series-episodes
+        min-width: 0
+        padding: 0 12px
 
     .item
         display: flex
@@ -659,12 +804,6 @@ export default toNative(NextUpPanel);
         &:hover
             background: var(--watch-surface-hover)
 
-        // 再生中の項目はクリックしても何も起きないので手のカーソルに戻す
-        &.is-current
-            cursor: default
-            background: rgba(var(--v-theme-primary), 0.1)
-            box-shadow: inset 3px 0 0 0 rgb(var(--v-theme-primary))
-
     .thumbnail
         flex: 0 0 auto
         border-radius: 4px
@@ -673,31 +812,12 @@ export default toNative(NextUpPanel);
         flex: 1 1 auto
         min-width: 0
 
-    .badges
-        display: flex
-        gap: 4px
-        margin-bottom: 2px
-
-    .badge
-        display: inline-block
-        padding: 1px 6px
-        border-radius: 8px
-        line-height: 1.4
-        white-space: nowrap
-
-    .badge-current
-        color: rgb(var(--v-theme-primary))
-        background: rgba(var(--v-theme-primary), 0.16)
-
-    .badge-next
-        color: var(--watch-fg)
-        background: var(--watch-surface-chip)
-
     .name
         display: -webkit-box
         -webkit-line-clamp: 2
         -webkit-box-orient: vertical
         overflow: hidden
+        overflow-wrap: anywhere
 
     .sub
         color: var(--watch-fg-dim)

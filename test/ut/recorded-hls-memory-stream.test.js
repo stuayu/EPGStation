@@ -201,7 +201,13 @@ test('TS入力のm2tsllは入力側ID3 mapを使わず出力側Transformへ字�
 
         assert.equal(model.id3MetadataTransoform, null);
         assert.notEqual(model.id3OutputTransform, null);
-        assert.equal(model.getStream(), model.id3OutputTransform);
+        // 初回出力の診断 (STREAM_FIRST_OUTPUT) を取るため出力は薄い Transform で包む。
+        // 字幕変換器の出力がそのまま配信へ流れることを確認する
+        const output = model.getStream();
+        assert.notEqual(output, model.id3OutputTransform);
+        const received = new Promise(resolve => output.once('data', resolve));
+        model.id3OutputTransform.push(Buffer.from('id3-output'));
+        assert.deepEqual(await received, Buffer.from('id3-output'));
 
         await model.stop();
         assert.equal(model.id3OutputTransform, null);

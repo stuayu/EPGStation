@@ -5,7 +5,7 @@
             v-model="page"
             :circle="false"
             :length="totalPages"
-            :total-visible="12"
+            :total-visible="totalVisible"
             :show-first-last-page="showFirstLastPage"
             @update:model-value="onMovePage"
             class="normal px-1"
@@ -58,6 +58,16 @@ class Pagination extends Vue {
      * pagination page
      */
     set page(value: number) {}
+
+    /**
+     * 表示するページ番号の数。狭い幅では先頭・最終・前後のボタンを含めても横幅に収まる数へ減らす
+     * (768px で 12 件のまま出すと前後のボタンが画面の外へ出る)
+     */
+    get totalVisible(): number {
+        if (this.$vuetify.display.smAndDown) return 5;
+        if (this.$vuetify.display.mdAndDown) return 7;
+        return 12;
+    }
 
     get totalPages(): number {
         if (this.total === 0) {

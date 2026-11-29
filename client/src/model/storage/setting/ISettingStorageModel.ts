@@ -11,6 +11,7 @@ export type ChannelGroupingType = 'region' | 'affiliation';
 // 視聴画面の右パネルのタブ
 export type WatchSidePanelTab = 'program' | 'channel' | 'nextup' | 'comment' | 'sns';
 export type CaptureCaptionMode = 'video' | 'caption' | 'caption-comment';
+export type LiveBufferProfile = 'low-latency' | 'balanced' | 'stable' | 'auto';
 
 export interface ISettingValue {
     isEnableOfflineApiCache: boolean;
@@ -22,6 +23,7 @@ export interface ISettingValue {
     isHalfWidthDisplayed: boolean;
     isOnAirTabListView: boolean;
     isPreferredPlayingLiveM2TSOnWeb: boolean;
+    liveBufferProfile: LiveBufferProfile;
     onAirM2TSViewURLScheme: string | null;
     guideMode: GuideViewMode;
     guideLength: number;
@@ -76,6 +78,10 @@ export interface ISettingValue {
     watchSidePanelTab: WatchSidePanelTab;
     // 狭い端末 (映像とパネルが縦に並ぶ幅) で映像を小さくしてパネルを広げるか (既定 OFF)
     isWatchVideoCompact: boolean;
+    // 視聴画面の PiP ボタンで Document Picture-in-Picture (映像 + 字幕・実況の専用窓) を使うか (既定 OFF。対応ブラウザでのみ有効)
+    isUseDocumentPictureInPicture: boolean;
+    // 視聴画面のキーボードショートカット (Space / 矢印 / M / F / P / C / D / S / N など) を使うか (端末ごと・既定 ON)
+    isEnableKeyboardShortcut: boolean;
     // 視聴画面のチャンネル一覧でピン留めしている放送局 (ChannelId の配列)
     pinnedChannelIds: number[];
     // 視聴画面の SNS 投稿パネルを有効にするか (既定 有効。連携アカウントが 0 件の場合はタブ自体を出さない)
@@ -105,6 +111,10 @@ export interface ISettingValue {
     snsEnableComposePreview: boolean;
     captureCaptionMode: CaptureCaptionMode;
     captureCopyToClipboard: boolean;
+    // 撮影したキャプチャをサーバのキャプチャライブラリ (/captures) へも保存するか (端末ごと・既定 OFF。クライアント同期の対象外)
+    captureSaveToServer: boolean;
+    captureEmbedMetadata: boolean;
+    captureFormat: 'jpeg' | 'png';
 }
 
 export type ISettingStorageModel = IStorageBaseModel<ISettingValue>;

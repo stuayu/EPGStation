@@ -10,8 +10,16 @@ import {
     STABLE_MS,
 } from './RecordingStreamEndPolicy';
 import TsPacketFramer from './TsPacketFramer';
+import TsPatPmtGate from './TsPatPmtGate';
 import Reserve from '../../../db/entities/Reserve';
 import telemetry from '../../observability/Telemetry';
+
+/** 初回データ時点で分かる上流の情報 (バックエンドと切替理由) */
+export interface RecordingFirstDataInfo {
+    backendId: string | null;
+    /** 切替理由 (前の上流の終了理由と、同じ取得での候補失敗を `; ` で連結)。切替が無ければ null */
+    failoverReason: string | null;
+}
 
 export interface RecordingUpstreamSessionOptions {
     creator: IRecordingStreamCreator;
@@ -25,7 +33,7 @@ export interface RecordingUpstreamSessionOptions {
     onAttemptStart: (offset: number) => Promise<void>;
     onAttemptEnd: (reason: string | null, error?: Error) => Promise<void>;
     onChunk: (chunk: Buffer) => void;
-    onFirstData: (stream: http.IncomingMessage) => Promise<void>;
+    onFirstData: (stream: http.IncomingMessage, info: RecordingFirstDataInfo) => Promise<void>;
     onStartError: (error: Error) => void;
     onReconnectState: (reconnecting: boolean) => void;
     onGapStart: (reason: string) => void;
@@ -48,6 +56,12 @@ export default class RecordingUpstreamSession {
     private reconnectAttempt = 0;
     private gapCount = 0;
     private stableTimer: NodeJS.Timeout | null = null;
+    /** 直近に書き込みを行った上流のバックエンド */
+    private lastBackendId: string | null = null;
+    /** 直近の上流が切れた理由 (切替の理由に使う) */
+    private lastEndReason: string | null = null;
+    /** 次に開く上流がバックエンドを切り替えたもので、PAT/PMT がそろうまで書かない門 */
+    private pendingSwitch: { gate: TsPatPmtGate; reason: string } | null = null;
 
     constructor(options: RecordingUpstreamSessionOptions) {
         this.options = options;
@@ -60,6 +74,7 @@ export default class RecordingUpstreamSession {
     ): Promise<RecordingStreamEndDecision> {
         let source: http.IncomingMessage | null = initialStream;
         let chunks = initialChunks;
+        this.lastBackendId = this.options.creator.getStreamBackend?.(initialStream)?.backendId ?? null;
         while (!this.stopped && this.options.isCurrent()) {
             if (source === null) {
                 this.options.onReconnectState(true);
@@ -88,6 +103,7 @@ export default class RecordingUpstreamSession {
                     }
                     this.currentStream = source;
                     this.reconnectAbort = null;
+                    this.noteBackend(source);
                 } catch (error) {
                     const err = error instanceof Error ? error : new Error(String(error));
                     await this.options.onAttemptEnd(null, err);
@@ -124,6 +140,7 @@ export default class RecordingUpstreamSession {
             if (decision !== 'reconnect' || this.gapCount >= MAX_GAPS) return decision;
             const reason =
                 (result.error as NodeJS.ErrnoException | undefined)?.code ?? (result.error ? 'error' : 'upstream-eof');
+            this.lastEndReason = String(reason);
             this.options.onGapStart(String(reason));
             this.options.onReconnectState(true);
             this.reconnectAttempt++;
@@ -140,12 +157,37 @@ export default class RecordingUpstreamSession {
         if (this.currentStream !== null) this.options.creator.closeStream(this.currentStream, reason);
     }
 
+    /**
+     * 再接続で開いた上流のバックエンドを記録する。前回と違うバックエンドなら、PAT/PMT がそろうまで書かない門を用意する
+     * @param source: http.IncomingMessage
+     */
+    private noteBackend(source: http.IncomingMessage): void {
+        const backend = this.options.creator.getStreamBackend?.(source) ?? null;
+        if (backend === null) return;
+        if (this.lastBackendId !== null && backend.backendId !== this.lastBackendId) {
+            this.pendingSwitch = {
+                gate: new TsPatPmtGate(),
+                reason: `${this.lastBackendId}: ${this.lastEndReason ?? 'upstream-eof'}`,
+            };
+        }
+        this.lastBackendId = backend.backendId;
+    }
+
     private consume(
         source: http.IncomingMessage,
         initialChunks: Buffer[],
     ): Promise<{ stream: http.IncomingMessage; error?: Error }> {
         this.currentStream = source;
         const framer = new TsPacketFramer();
+        // 切替直後の上流だけ門を通す (初回接続・通常の再接続は従来どおり)。再接続は initialChunks を持たない
+        let gate: TsPatPmtGate | null = this.pendingSwitch?.gate ?? null;
+        const switchReason = this.pendingSwitch?.reason ?? null;
+        this.pendingSwitch = null;
+        const backend = this.options.creator.getStreamBackend?.(source) ?? null;
+        const firstDataInfo = (): RecordingFirstDataInfo => ({
+            backendId: backend?.backendId ?? null,
+            failoverReason: joinFailoverReasons([switchReason, backend?.failoverReason ?? null]),
+        });
         let firstData = initialChunks.length > 0;
         let settled = false;
         let dataTimeout: NodeJS.Timeout | null = null;
@@ -169,35 +211,55 @@ export default class RecordingUpstreamSession {
             const onDrain = (): void => {
                 source.resume();
             };
-            const onData = (chunk: Buffer): void => {
-                if (!firstData) {
-                    firstData = true;
-                    if (dataTimeout !== null) clearTimeout(dataTimeout);
-                    this.options.onGapEnd();
-                    if (this.gapCount > 0) this.options.onReconnectState(false);
-                    this.startStableTimer();
+            // 初回データの後処理。切替の門つきでは門が開いた時点 (PAT/PMT がそろった後) に行う
+            const startFirstData = (): void => {
+                firstData = true;
+                if (dataTimeout !== null) clearTimeout(dataTimeout);
+                this.options.onGapEnd();
+                if (this.gapCount > 0) this.options.onReconnectState(false);
+                this.startStableTimer();
+                source.pause();
+                void Promise.resolve(this.options.onFirstData(source, firstDataInfo()))
+                    .then(() => source.resume())
+                    .catch(error => {
+                        const err = error instanceof Error ? error : new Error(String(error));
+                        this.options.onStartError(err);
+                        this.options.creator.markClose(source, 'teardown');
+                        finish({ error: err });
+                    });
+            };
+            const writePackets = (packets: Buffer | null): void => {
+                if (packets !== null && !this.options.sink.write(packets)) {
                     source.pause();
-                    void Promise.resolve(this.options.onFirstData(source))
-                        .then(() => source.resume())
-                        .catch(error => {
-                            const err = error instanceof Error ? error : new Error(String(error));
-                            this.options.onStartError(err);
-                            this.options.creator.markClose(source, 'teardown');
-                            finish({ error: err });
-                        });
+                    this.options.sink.passThrough.once('drain', onDrain);
                 }
+            };
+            const failWrite = (error: unknown): void => {
+                const err = error instanceof Error ? error : new Error(String(error));
+                this.options.creator.markClose(source, 'write-error');
+                this.options.onWriteError(err);
+                finish({ error: err });
+            };
+            const onData = (chunk: Buffer): void => {
+                if (gate !== null) {
+                    this.options.onChunk(chunk);
+                    try {
+                        const packets = gate.push(framer.push(chunk));
+                        if (packets === null) return;
+                        gate = null;
+                        startFirstData();
+                        writePackets(packets);
+                    } catch (error) {
+                        failWrite(error);
+                    }
+                    return;
+                }
+                if (!firstData) startFirstData();
                 this.options.onChunk(chunk);
                 try {
-                    const packets = this.options.preserveRawBytes === true ? chunk : framer.push(chunk);
-                    if (packets !== null && !this.options.sink.write(packets)) {
-                        source.pause();
-                        this.options.sink.passThrough.once('drain', onDrain);
-                    }
+                    writePackets(this.options.preserveRawBytes === true ? chunk : framer.push(chunk));
                 } catch (error) {
-                    const err = error instanceof Error ? error : new Error(String(error));
-                    this.options.creator.markClose(source, 'write-error');
-                    this.options.onWriteError(err);
-                    finish({ error: err });
+                    failWrite(error);
                 }
             };
             const onEnd = (): void => finish();
@@ -228,7 +290,7 @@ export default class RecordingUpstreamSession {
                 if (this.gapCount > 0) this.options.onReconnectState(false);
                 this.startStableTimer();
                 source.pause();
-                void Promise.resolve(this.options.onFirstData(source))
+                void Promise.resolve(this.options.onFirstData(source, firstDataInfo()))
                     .then(() => {
                         for (const chunk of initialChunks) onData(chunk);
                         source.resume();
@@ -276,4 +338,14 @@ export default class RecordingUpstreamSession {
             this.stableTimer = null;
         }, STABLE_MS);
     }
+}
+
+/**
+ * 空でない理由を `; ` で連結する
+ * @param reasons: Array<string | null>
+ * @return string | null 理由が無ければ null
+ */
+function joinFailoverReasons(reasons: Array<string | null>): string | null {
+    const parts = reasons.filter((reason): reason is string => reason !== null && reason !== '');
+    return parts.length === 0 ? null : parts.join('; ');
 }

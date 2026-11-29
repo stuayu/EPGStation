@@ -1,0 +1,38 @@
+## build-validation.yml 39064966518
+test-itb | Install server dependencies | 62s
+test-itb | Run ITB | 27s
+test-ut | Install server dependencies | 59s
+test-ut | Install client dependencies | 33s
+test-ut | Run ut | 43s
+test-ita | Install server dependencies | 56s
+test-ita | Run ita | 25s
+build-ubuntu-latest-24.x | Mirakurun build and install | 45s
+build-ubuntu-latest-24.x | Install all | 88s
+build-ubuntu-latest-24.x | Build EPGStation | 52s
+build-ubuntu-latest-24.x | Compress Project | 165s
+build-windows-latest-24.x | Mirakurun build and install | 97s
+build-windows-latest-24.x | Install all | 1427s
+build-windows-latest-24.x | Build EPGStation | 63s
+build-windows-latest-24.x | Compress Project | 188s
+build-macOS-latest-24.x | Mirakurun build and install | 36s
+build-macOS-latest-24.x | Install all | 105s
+build-macOS-latest-24.x | Build EPGStation | 38s
+build-macOS-latest-24.x | Compress Project | 337s
+## release.yml 38316297613
+build-windows-latest | Mirakurun build and install | 99s
+build-windows-latest | Install all | 1526s
+build-windows-latest | Build EPGStation | 68s
+build-windows-latest | Compress Project | 195s
+build-macOS-latest | Mirakurun build and install | 59s
+build-macOS-latest | Install all | 193s
+build-macOS-latest | Build EPGStation | 65s
+build-macOS-latest | Compress Project | 510s
+build-ubuntu-latest | Mirakurun build and install | 40s
+build-ubuntu-latest | Install all | 63s
+build-ubuntu-latest | Build EPGStation | 37s
+build-ubuntu-latest | Compress Project | 155s
+## docker.yml 39077519383
+build (alpine) | Run docker/build-push-action@v6 | 1331s
+build (alpine) | Post Run docker/setup-buildx-action@v3 | 19s
+build (debian) | Run docker/build-push-action@v6 | 1205s
+build (debian) | Post Run docker/setup-buildx-action@v3 | 25s

@@ -234,6 +234,15 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         ],
     },
     {
+        key: 'backends',
+        label: '放送受信バックエンド (追加の Mirakurun / mirakc)',
+        hint: '既定の mirakurunPath とは別に、ライブ配信の候補となる受信元を URL ごとに登録する。省略時は mirakurunPath の 1 件だけ。録画は既定の Mirakurun だけを使う',
+        requiresRestart: false,
+        editable: 'ymlOnly',
+        reason: 'notYetWired',
+        fields: [{ path: 'backends.url', label: '接続先 URL', type: 'string', secret: true }],
+    },
+    {
         key: 'epgUpdateIntervalTime',
         label: 'EPG 更新間隔 (分)',
         requiresRestart: false,
@@ -856,6 +865,14 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         fields: [{ path: 'vceencc', label: 'VCEEncC のパス (省略時は PATH 上)', type: 'string' }],
     },
     {
+        key: 'captureStorageRoot',
+        label: 'キャプチャ画像の保存先',
+        hint: 'キャプチャライブラリの画像を置くディレクトリ。省略時は data/captures。変更は次回の保存から反映される',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [{ path: 'captureStorageRoot', label: 'キャプチャ画像の保存先', type: 'string' }],
+    },
+    {
         key: 'uploadTempDir',
         label: 'アップロード一時ディレクトリ',
         requiresRestart: true,
@@ -1168,6 +1185,92 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         reason: 'shadowedByAppSetting',
     },
     {
+        key: 'seriesRepair',
+        label: '既存録画のシリーズ情報の自動補完',
+        hint: '話数・サブタイトル・放送回が欠けた録画だけを放送予定と作品辞書で後から補完する (LLM は使わない。有効・無効は機能フラグ seriesLibrary に従う)',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [
+            { path: 'seriesRepair.enable', label: '定期補完を行う', type: 'boolean', hint: '既定 有効' },
+            {
+                path: 'seriesRepair.delayMs',
+                label: '起動後の初回実行までの待ち (ms)',
+                type: 'number',
+                hint: '既定 600000 (10 分)',
+            },
+            {
+                path: 'seriesRepair.intervalMs',
+                label: '定期実行の間隔 (ms)',
+                type: 'number',
+                hint: '既定 21600000 (6 時間)。直前の実行の終わりから数える',
+            },
+            {
+                path: 'seriesRepair.chunkSize',
+                label: '1 チャンクの件数',
+                type: 'number',
+                hint: '既定 25 (1〜500)',
+            },
+            {
+                path: 'seriesRepair.maxItemsPerRun',
+                label: '1 回の実行の上限件数',
+                type: 'number',
+                hint: '既定 100。残りは次回の定期実行で続きから処理する',
+            },
+            {
+                path: 'seriesRepair.chunkIntervalMs',
+                label: 'チャンク間の待ち (ms)',
+                type: 'number',
+                hint: '既定 750。録画中は自動的に長くなる',
+            },
+            {
+                path: 'seriesRepair.noDataRecheckDays',
+                label: '判定不能の再確認期限 (日)',
+                type: 'number',
+                hint: '既定 14。7〜30 に丸める',
+            },
+        ],
+    },
+    {
+        key: 'seriesQualityInspection',
+        label: '録画品質の自動検査',
+        hint: '録画ファイルの存在・形式・再生時間を軽量に確かめる (全編デコードはしない)。検査済みで変化のないファイルは再検査しない。有効・無効は機能フラグ seriesLibrary に従う',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [
+            { path: 'seriesQualityInspection.enable', label: '定期検査を行う', type: 'boolean', hint: '既定 有効' },
+            {
+                path: 'seriesQualityInspection.delayMs',
+                label: '起動後の初回実行までの待ち (ms)',
+                type: 'number',
+                hint: '既定 900000 (15 分)',
+            },
+            {
+                path: 'seriesQualityInspection.intervalMs',
+                label: '定期実行の間隔 (ms)',
+                type: 'number',
+                hint: '既定 21600000 (6 時間)。直前の実行の終わりから数える',
+            },
+            {
+                path: 'seriesQualityInspection.maxItemsPerRun',
+                label: '1 回の実行の上限件数',
+                type: 'number',
+                hint: '既定 50 (1〜1000)。残りは次回の定期実行で続きから処理する',
+            },
+            {
+                path: 'seriesQualityInspection.itemIntervalMs',
+                label: 'ファイル間の待ち (ms)',
+                type: 'number',
+                hint: '既定 1000。録画・エンコード・配信の最中は自動的に長くなる',
+            },
+            {
+                path: 'seriesQualityInspection.recheckDays',
+                label: '解析失敗の再確認期限 (日)',
+                type: 'number',
+                hint: '既定 30。7〜90 に丸める',
+            },
+        ],
+    },
+    {
         key: 'seriesStartup',
         label: 'サーバー起動時のシリーズ照合パイプライン',
         requiresRestart: false,
@@ -1178,6 +1281,52 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         key: 'dataBroadcasting',
         label: 'データ放送 (BML) 配信設定',
         requiresRestart: false,
+        editable: 'ymlOnly',
+        reason: 'notYetWired',
+    },
+    // DLNA sidecar (Operator が起動する Python プロセス)。enabled が false の間は何もしない。
+    // 変更は Operator の再起動で反映する (sidecar の起動は Operator 起動時に 1 回だけ行う)
+    {
+        key: 'dlna',
+        label: 'DLNA 録画機連携 (sidecar)',
+        hint: '既定は無効。有効にすると Operator が Python sidecar を起動し、LAN 上の録画機を探して一覧へ取り込む',
+        requiresRestart: true,
+        editable: 'ymlOnly',
+        reason: 'notYetWired',
+        fields: [
+            { path: 'dlna.enabled', label: 'DLNA sidecar を起動する', type: 'boolean' },
+            { path: 'dlna.pythonPath', label: 'Python 実行ファイル', type: 'string' },
+            { path: 'dlna.sidecarDir', label: 'sidecar のディレクトリ', type: 'string' },
+            { path: 'dlna.discoverIntervalSec', label: '機器の探索間隔 (秒)', type: 'number' },
+            { path: 'dlna.interface', label: 'SSDP 検索に使う LAN の IPv4', type: 'string' },
+        ],
+    },
+    // レコーダーとの転送ジョブ (Move / ダビング受信)。dlna が有効なときだけ動く。値は実行時に読み直す
+    {
+        key: 'transfer',
+        label: 'レコーダーとの転送',
+        hint: 'DLNA 録画機からの Move とダビング受信の同時実行数・録画との兼ね合い',
+        requiresRestart: false,
+        editable: 'ymlOnly',
+        reason: 'notYetWired',
+        fields: [
+            { path: 'transfer.maxConcurrent', label: '同時に実行する転送の上限 (1〜4)', type: 'number' },
+            {
+                path: 'transfer.waitWhileRecordingCount',
+                label: '録画中の本数がこの値以上なら転送を待つ',
+                type: 'number',
+            },
+            { path: 'transfer.finalizeDelaySec', label: 'FINALIZE 前の待ち秒数 (0〜60)', type: 'number' },
+            { path: 'transfer.receivePort', label: 'ダビング受信の待受ポート', type: 'number' },
+        ],
+    },
+    // DLNA MediaServer (録画を LAN の DLNA 機器へ公開する)。既定は有効で、enabled: false なら socket を開かない。
+    // 変更は EPGStation の再起動で反映する (Service 起動時に 1 回だけ読む)
+    {
+        key: 'dlnaMediaServer',
+        label: 'DLNA MediaServer (録画の公開)',
+        hint: '既定は有効。LAN 上のテレビ等から録画を一覧・再生できる (認証は無い。止めるときは enabled: false)',
+        requiresRestart: true,
         editable: 'ymlOnly',
         reason: 'notYetWired',
     },

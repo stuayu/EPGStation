@@ -3,6 +3,7 @@ import * as socketIo from 'socket.io-client';
 import ApiMutationNotifier from '../../util/ApiMutationNotifier';
 import Util from '../../util/Util';
 import IServerConfigModel from '../serverConfig/IServerConfigModel';
+import type * as apid from '../../../../api';
 import ISocketIOModel, { ProgramStartingPayload, ProgramUpdatePayload, PowerSuspendingPayload } from './ISocketIOModel';
 
 type SocketCallback = (...args: any[]) => void;
@@ -325,6 +326,23 @@ class SocketIOModel implements ISocketIOModel {
     }
 
     /**
+     * 再生診断イベントへのコールバック追加。
+     * 接続先を切り替えても購読は引き継がれる (addListener が保持する)
+     * @param callback: (event: apid.PlaybackDiagnosticEvent) => void
+     */
+    public onPlaybackDiagnostic(callback: (event: apid.PlaybackDiagnosticEvent) => void): void {
+        this.addListener(SocketIOModel.PLAYBACK_DIAGNOSTIC_EVENT, callback);
+    }
+
+    /**
+     * 再生診断イベントへのコールバック削除
+     * @param callback: (event: apid.PlaybackDiagnosticEvent) => void
+     */
+    public offPlaybackDiagnostic(callback: (event: apid.PlaybackDiagnosticEvent) => void): void {
+        this.removeListener(SocketIOModel.PLAYBACK_DIAGNOSTIC_EVENT, callback);
+    }
+
+    /**
      * update encode status イベントへのコールバック追加
      * @param callback: () => void
      */
@@ -339,6 +357,22 @@ class SocketIOModel implements ISocketIOModel {
     public offUpdateEncodeState(callback: () => void): void {
         this.removeListener(SocketIOModel.UPDATE_ENCODE_STATUS_EVENT, callback);
     }
+
+    /**
+     * 転送ジョブの進捗通知へのコールバック追加
+     * @param callback: (payload: apid.TransferProgressEvent) => void
+     */
+    public onTransferProgress(callback: (payload: apid.TransferProgressEvent) => void): void {
+        this.addListener(SocketIOModel.TRANSFER_PROGRESS_EVENT, callback);
+    }
+
+    /**
+     * 転送ジョブの進捗通知へのコールバック削除
+     * @param callback: (payload: apid.TransferProgressEvent) => void
+     */
+    public offTransferProgress(callback: (payload: apid.TransferProgressEvent) => void): void {
+        this.removeListener(SocketIOModel.TRANSFER_PROGRESS_EVENT, callback);
+    }
 }
 
 namespace SocketIOModel {
@@ -350,6 +384,8 @@ namespace SocketIOModel {
     export const UPDATE_ON_AIR_PROGRAM_EVENT = 'updateOnAirProgram';
     export const UPDATE_PROGRAM_EVENT = 'updateProgram';
     export const PROGRAM_STARTING_EVENT = 'programStarting';
+    export const PLAYBACK_DIAGNOSTIC_EVENT = 'playbackDiagnostic';
+    export const TRANSFER_PROGRESS_EVENT = 'transferProgress';
     // 連続した操作をまとめるための待ち時間 (ms)
     export const LOCAL_NOTIFY_DELAY = 300;
     // 接続先を切り替えるまでに許容する連続失敗回数

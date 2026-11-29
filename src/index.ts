@@ -21,6 +21,8 @@ import IWikidataProgramDictionary from './model/metadata/wikidata/IWikidataProgr
 import ISyobocalTitleDictionary from './model/metadata/syobocal/ISyobocalTitleDictionary';
 import IImportWatchManageModel from './model/operator/recorded/IImportWatchManageModel';
 import ISeriesStartupPipeline from './model/operator/series/ISeriesStartupPipeline';
+import ISeriesRepairManageModel from './model/operator/series/ISeriesRepairManageModel';
+import ISeriesQualityInspectionManageModel from './model/operator/series/ISeriesQualityInspectionManageModel';
 import ISeriesMetadataFiller from './model/series/ISeriesMetadataFiller';
 import IRecordingManageModel from './model/operator/recording/IRecordingManageModel';
 import IReservationManageModel from './model/operator/reservation/IReservationManageModel';
@@ -170,6 +172,9 @@ const setTunersWithRetry = async (): Promise<void> => {
  */
 const runOperator = async () => {
     container.get<import('./model/operator/power/IPowerManageModel').default>('IPowerManageModel').start();
+    await container.get<import('./model/dlna/sync/IDlnaSyncModel').default>('IDlnaSyncModel').start();
+    // 転送ジョブ: sidecar の通知購読と、再起動後の未完了ジョブの復旧 (非同期)
+    container.get<import('./model/transfer/ITransferJobManageModel').default>('ITransferJobManageModel').start();
     const eventSetter = container.get<IEventSetter>('IEventSetter');
     eventSetter.set();
 
@@ -206,6 +211,17 @@ const runOperator = async () => {
     // (featureFlags.seriesLibrary 有効時のみ。seriesStartup.enable: false で無効化できる)
     const seriesStartupPipeline = container.get<ISeriesStartupPipeline>('ISeriesStartupPipeline');
     seriesStartupPipeline.schedule();
+
+    // 欠落した話数・放送回を放送予定と作品辞書で後から補完する自動修復 (SERIES-04)。起動後の初回と定期実行を予約する
+    // (seriesRepair.enable: false で無効化。保守ジョブとは排他する)
+    const seriesRepairManage = container.get<ISeriesRepairManageModel>('ISeriesRepairManageModel');
+    seriesRepairManage.schedule();
+
+    // 録画品質の自動検査 (SERIES-05)。修復とは別ジョブで、同時には走らせない (seriesQualityInspection.enable: false で無効化)
+    const seriesQualityInspectionManage = container.get<ISeriesQualityInspectionManageModel>(
+        'ISeriesQualityInspectionManageModel',
+    );
+    seriesQualityInspectionManage.schedule();
 
     // 設定変更を受け取って再適用できるようにする
     const configOverlayLoader = container.get<IConfigOverlayLoader>('IConfigOverlayLoader');
@@ -289,6 +305,10 @@ const installShutdownHandlers = (): void => {
         async signal => {
             log.system.info(`Operator shutdown requested: ${signal}`);
             await container.get<IRecordingManageModel>('IRecordingManageModel').shutdown();
+            await container
+                .get<import('./model/transfer/ITransferJobManageModel').default>('ITransferJobManageModel')
+                .stop();
+            await container.get<import('./model/dlna/sync/IDlnaSyncModel').default>('IDlnaSyncModel').stop();
             try {
                 await telemetry.shutdown();
             } catch (err) {

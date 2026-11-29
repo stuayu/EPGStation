@@ -1,0 +1,82 @@
+name: Node dependencies
+description: Set up Node 24 and install locked npm dependencies
+inputs:
+  directory:
+    description: Directory containing package-lock.json
+    default: .
+outputs:
+  cache-hit:
+    description: Installed dependencies were restored and verified
+    value: ${{ steps.verify.outputs.usable == 'true' }}
+  seconds:
+    description: Install duration in seconds
+    value: ${{ steps.install.outputs.seconds || steps.verify.outputs.seconds }}
+# インストール済みの node_modules を、CI・Release・nightly で共有する (git 依存の組み立てを毎回やり直さない)。
+# キーは OS image・arch・node と npm の完全な版・lock・package.json・.npmrc の完全一致だけ (restore-keys は使わない)。
+# 復元後に lock との一致と native addon の読み込みを検査し、使えなければ npm ci へ戻る。
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: 24.x
+    - id: key
+      shell: bash
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+        MODULES_HASH: ${{ hashFiles(format('{0}/package-lock.json', inputs.directory), format('{0}/package.json', inputs.directory), format('{0}/.npmrc', inputs.directory)) }}
+        SAME_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        LOCK_HASH: ${{ hashFiles(format('{0}/package-lock.json', inputs.directory)) }}
+      run: |
+        [[ -n "$LOCK_HASH" ]] || { echo "package-lock.json not found: $DIRECTORY" >&2; exit 1; }
+        {
+          echo "npm=$(npm config get cache)"
+          echo "npm-key=npm-$RUNNER_OS-$RUNNER_ARCH-$LOCK_HASH"
+          echo "modules-key=modules-v1-${ImageOS:-$RUNNER_OS}-$RUNNER_ARCH-node$(node -v)-npm$(npm -v)-$(basename "$DIRECTORY")-$MODULES_HASH"
+          # main のキャッシュは全 run から読める。同じリポジトリの PR は自分の PR だけが読めるキャッシュへ保存する
+          if [[ "$GITHUB_REF" == refs/heads/main || ( "$GITHUB_EVENT_NAME" == pull_request && "$SAME_REPOSITORY" == true && "$GITHUB_ACTOR" != 'dependabot[bot]' ) ]]; then
+            echo 'save=true'
+          else
+            echo 'save=false'
+          fi
+        } >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: modules
+      with:
+        path: ${{ inputs.directory }}/node_modules
+        key: ${{ steps.key.outputs.modules-key }}
+    - id: verify
+      if: steps.modules.outputs.cache-hit == 'true'
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      env:
+        VERIFY: ${{ github.action_path }}/verify-modules.js
+      run: |
+        start=$SECONDS
+        if node "$VERIFY"; then echo 'usable=true' >> "$GITHUB_OUTPUT"; else echo '::warning::Restored node_modules is not usable; running npm ci'; fi
+        echo "seconds=$((SECONDS-start))" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: restore
+      if: steps.verify.outputs.usable != 'true'
+      with:
+        path: ${{ steps.key.outputs.npm }}
+        key: ${{ steps.key.outputs.npm-key }}
+    - id: install
+      if: steps.verify.outputs.usable != 'true'
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: |
+        start=$SECONDS
+        npm ci --timing
+        echo "seconds=$((SECONDS-start))" >> "$GITHUB_OUTPUT"
+    # ビルドなどが node_modules を書き換える前に保存する
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: steps.key.outputs.save == 'true' && steps.modules.outputs.cache-hit != 'true'
+      with:
+        path: ${{ inputs.directory }}/node_modules
+        key: ${{ steps.key.outputs.modules-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: github.ref == 'refs/heads/main' && steps.verify.outputs.usable != 'true' && steps.restore.outputs.cache-hit != 'true'
+      with:
+        path: ${{ steps.key.outputs.npm }}
+        key: ${{ steps.key.outputs.npm-key }}

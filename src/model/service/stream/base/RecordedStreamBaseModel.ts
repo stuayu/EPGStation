@@ -254,6 +254,7 @@ export default abstract class RecordedStreamBaseModel
         try {
             this.streamProcess = await this.processManager.create(poption);
         } catch (err: any) {
+            this.recordEncoderCreateFailure(err);
             this.log.stream.error('create encode process failed');
             await this.stop();
         }
@@ -264,14 +265,22 @@ export default abstract class RecordedStreamBaseModel
         // process 終了時にイベントを発行する
         // in-memory モードはディスク上のファイルが増えないため startCheckStreamEnable が使えず、
         // プロセスの exit/error を直接監視する必要がある (ライブ HLS の in-memory モードと同様)
-        if (this.getStreamType() !== 'RecordedHLS' || this.isMemoryHLS() === true) {
-            this.streamProcess.on('exit', code => {
+        const child = this.streamProcess;
+        child.on('exit', (code, signal) => {
+            this.recordEncoderFailure(code, signal);
+            if (this.getStreamType() !== 'RecordedHLS' || this.isMemoryHLS() === true) {
+                this.setStopReason('encoder-exit');
                 this.onStreamProcessExit(code);
-            });
-            this.streamProcess.on('error', () => {
+            }
+        });
+        child.on('error', () => {
+            // spawn 失敗 (ENOENT 等) は pid が無い。送信・kill の失敗は起動失敗ではない
+            if (child.pid === undefined) this.recordEncoderStartFailure();
+            if (this.getStreamType() !== 'RecordedHLS' || this.isMemoryHLS() === true) {
+                this.setStopReason('encoder-exit');
                 this.emitExitStream();
-            });
-        }
+            }
+        });
         if (this.getStreamType() === 'RecordedHLS') {
             if (this.isMemoryHLS() === true) {
                 if (this.isOfflineHLS() === true) {
@@ -295,6 +304,7 @@ export default abstract class RecordedStreamBaseModel
         // ffmpeg debug 用ログ出力
         if (this.streamProcess.stderr !== null) {
             this.streamProcess.stderr.on('data', data => {
+                this.recordStderr(Buffer.isBuffer(data) ? data : Buffer.from(data));
                 this.log.stream.debug(String(data));
             });
         }
@@ -1140,9 +1150,9 @@ export default abstract class RecordedStreamBaseModel
     public getStream(): internal.Readable {
         if (this.offlineOutput !== null) return this.offlineOutput;
         if (this.id3OutputTransform !== null) {
-            return this.id3OutputTransform;
+            return this.observeOutput(this.id3OutputTransform);
         } else if (this.streamProcess !== null && this.streamProcess.stdout !== null) {
-            return this.streamProcess.stdout;
+            return this.observeOutput(this.streamProcess.stdout);
         } else {
             throw new Error('StreamIsNull');
         }

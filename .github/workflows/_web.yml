@@ -1,0 +1,44 @@
+name: Web build
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/node-install
+        id: install
+        with:
+          directory: client
+      - name: Build web
+        id: build
+        shell: bash
+        run: |
+          start=$SECONDS
+          npm run build-client
+          echo "seconds=$((SECONDS-start))" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-dist
+          path: client/dist
+          if-no-files-found: error
+          retention-days: 3
+      - name: Summary
+        env:
+          CACHE_HIT: ${{ steps.install.outputs.cache-hit }}
+          INSTALL_SECONDS: ${{ steps.install.outputs.seconds }}
+          BUILD_SECONDS: ${{ steps.build.outputs.seconds }}
+        run: |
+          CI_SUMMARY_JSON="$(node -e 'console.log(JSON.stringify({cache:process.env.CACHE_HIT,install:process.env.INSTALL_SECONDS,build:process.env.BUILD_SECONDS}))')"
+          export CI_SUMMARY_JSON
+          node scripts/ci/summary.js

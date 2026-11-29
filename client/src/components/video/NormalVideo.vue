@@ -99,6 +99,14 @@ class NormalVideo extends BaseVideo {
     }
 
     /**
+     * 画質一覧が無い直接再生なので、再読み込みは同じ video 要素の作り直し (reloadDirectPlayback) で行う
+     * @return boolean
+     */
+    protected canReloadDirectPlayback(): boolean {
+        return this.containerElement !== null;
+    }
+
+    /**
      * video 再生初期設定
      */
     protected initVideoSetting(): void {

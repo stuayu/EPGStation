@@ -32,3 +32,5 @@ data/seriesImage/*
 .local/
 .playwright-mcp/
 .review-tmp/
+# 放送回コメント修復の変更履歴 (ロールバック用)
+data/series-comment-repair/

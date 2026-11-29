@@ -146,7 +146,7 @@ export default class SyobocalProgramLookup implements ISyobocalProgramLookup {
         );
 
         return {
-            match: { ...picked, viaKeyStation: target.viaKeyStation },
+            match: { ...picked, viaKeyStation: target.viaKeyStation, chId: target.chId },
             detail: `${via}、その日の放送予定 ${programs.length} 件から特定`,
         };
     }
@@ -204,7 +204,7 @@ export default class SyobocalProgramLookup implements ISyobocalProgramLookup {
                 ` (キー局 ChID ${target.chId} の ${new Date(picked.startAt).toLocaleString()} 放送、${delayDays} 日遅れ)`,
         );
 
-        return { ...picked, exactStart: false, viaKeyStation: true };
+        return { ...picked, exactStart: false, viaKeyStation: true, chId: target.chId };
     }
 
     /**
@@ -361,7 +361,21 @@ export default class SyobocalProgramLookup implements ISyobocalProgramLookup {
             // 開始時刻の一致は pick()、問い合わせ先の ChID は lookup() が知っているのでそちらで上書きする
             exactStart: false,
             viaKeyStation: false,
+            chId: null,
+            pid: SyobocalProgramLookup.positiveInt(row.PID),
+            revision: SyobocalProgramLookup.positiveInt(row.Revision),
+            externalUpdatedAt: parseSyobocalDate(row.LastUpdate ?? '') ?? null,
         };
+    }
+
+    /**
+     * 数値として正の整数に読める文字列だけを数値にする (空・0・非数は null)
+     * @param value: string | undefined
+     * @return number | null
+     */
+    private static positiveInt(value: string | undefined): number | null {
+        const parsed = Number(value);
+        return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
     }
 
     /**

@@ -139,6 +139,15 @@
                         <v-list-item three-line>
                             <div class="v-list-item-content">
                                 <div class="title">再生</div>
+                                <div class="my-2">
+                                    <v-select
+                                        v-model="storageModel.tmp.liveBufferProfile"
+                                        :items="liveBufferProfileItems"
+                                        label="ライブのバッファ"
+                                        hint="低遅延は放送に近く、安定性は追従するまでの余裕を広げます。自動は次回の接続から調整します。ネイティブ HLS と MPEG-2 直接再生には適用されません。"
+                                        persistent-hint
+                                    ></v-select>
+                                </div>
                                 <div class="my-2 d-flex flex-row align-center">
                                     <div>
                                         <v-list-item-title class="text-subtitle-1">既定の画質</v-list-item-title>
@@ -219,6 +228,19 @@
                                             <v-list-item-subtitle>ライブ視聴を端末の映像プレイヤーで再生します。実況・字幕は未対応です</v-list-item-subtitle>
                                         </div>
                                         <v-switch v-model="nativePlayerEnabled" hide-details></v-switch>
+                                    </div>
+                                    <div class="my-2 d-flex flex-row align-center flex-wrap" style="gap: 8px">
+                                        <div style="flex: 1 1 auto; min-width: 0">
+                                            <v-list-item-title class="text-subtitle-1 setting-wrap-title">録画の再生先</v-list-item-title>
+                                            <v-list-item-subtitle>録画を開いたときの行き先です。外部アプリは録画 URL を外部へ渡します</v-list-item-subtitle>
+                                        </div>
+                                        <v-select
+                                            v-model="nativePlayerDirectTarget"
+                                            :items="nativePlayerDirectTargetItems"
+                                            hide-details
+                                            class="playback-small-setting"
+                                            style="flex: 0 0 auto"
+                                        ></v-select>
                                     </div>
                                     <v-btn size="small" variant="outlined" class="mt-2" @click="openConnectionSettingsScreen">接続先の設定を開く</v-btn>
                                     <v-btn size="small" variant="outlined" class="mt-2 ml-2" @click="showAppDiagnosticsDialog = true">アプリ診断</v-btn>
@@ -585,6 +607,23 @@
                                     <v-switch v-model="storageModel.tmp.captureCopyToClipboard"></v-switch>
                                 </div>
                                 <div class="my-2 d-flex flex-row align-center">
+                                    <div class="flex-grow-1" style="flex: 1 1 auto; min-width: 0">
+                                        <v-list-item-title class="text-subtitle-1">キャプチャをサーバのライブラリにも保存</v-list-item-title>
+                                        <v-list-item-subtitle>この端末の設定です。保存されると「キャプチャ」画面から見られます</v-list-item-subtitle>
+                                    </div>
+                                    <v-spacer></v-spacer>
+                                    <v-switch v-model="storageModel.tmp.captureSaveToServer" hide-details></v-switch>
+                                </div>
+                                <div class="my-2 d-flex flex-row align-center">
+                                    <div><v-list-item-title class="text-subtitle-1">キャプチャに番組情報を埋め込む</v-list-item-title></div>
+                                    <v-spacer></v-spacer>
+                                    <v-switch v-model="storageModel.tmp.captureEmbedMetadata"></v-switch>
+                                </div>
+                                <div class="my-2">
+                                    <v-list-item-title class="text-subtitle-1">保存形式</v-list-item-title>
+                                    <v-select v-model="storageModel.tmp.captureFormat" :items="[{ title: 'JPEG', value: 'jpeg' }, { title: 'PNG', value: 'png' }]" hint="PNG には番組情報 (EXIF) を埋め込みません" persistent-hint></v-select>
+                                </div>
+                                <div class="my-2 d-flex flex-row align-center">
                                     <div>
                                         <v-list-item-title class="text-subtitle-1">字幕の縁取りを強制する</v-list-item-title>
                                         <v-list-item-subtitle>aribb24.js 使用時に有効になります</v-list-item-subtitle>
@@ -600,6 +639,31 @@
                                     <v-spacer></v-spacer>
                                     <v-switch v-model="storageModel.tmp.isEnableCmAutoSkip"></v-switch>
                                 </div>
+                                <div class="my-2 d-flex flex-row align-center">
+                                    <div style="flex: 1 1 auto; min-width: 0">
+                                        <v-list-item-title class="text-subtitle-1" style="white-space: normal">PiP で映像と字幕・実況を出す</v-list-item-title>
+                                        <v-list-item-subtitle style="white-space: normal">対応ブラウザでは PiP ボタンが専用の小窓を開きます。データ放送の表示中と非対応のブラウザは従来の PiP になります</v-list-item-subtitle>
+                                    </div>
+                                    <v-spacer></v-spacer>
+                                    <v-switch v-model="storageModel.tmp.isUseDocumentPictureInPicture"></v-switch>
+                                </div>
+                                <div class="my-2 d-flex flex-row align-center">
+                                    <div style="flex: 1 1 auto; min-width: 0">
+                                        <v-list-item-title class="text-subtitle-1" style="white-space: normal">キーボードショートカットを使う</v-list-item-title>
+                                        <v-list-item-subtitle style="white-space: normal">視聴画面で K・M・P キー、録画視聴では N キーも使えます。入力欄にフォーカスがあるときは無効です</v-list-item-subtitle>
+                                    </div>
+                                    <v-spacer></v-spacer>
+                                    <v-switch v-model="storageModel.tmp.isEnableKeyboardShortcut"></v-switch>
+                                </div>
+                                <v-btn variant="text" @click="showKeyboardShortcutList = !showKeyboardShortcutList">ショートカット一覧を{{ showKeyboardShortcutList ? '閉じる' : '表示' }}</v-btn>
+                                <v-table v-if="showKeyboardShortcutList" density="compact" class="mb-2">
+                                    <tbody>
+                                        <tr v-for="row in keyboardShortcutRows" :key="row.keys">
+                                            <th class="text-no-wrap" style="width: 40%">{{ row.keys }}</th>
+                                            <td>{{ row.description }}</td>
+                                        </tr>
+                                    </tbody>
+                                </v-table>
                                 <div class="my-2 d-flex flex-row align-center">
                                     <div>
                                         <v-list-item-title class="text-subtitle-1">ニコニコ実況コメントを表示する</v-list-item-title>
@@ -754,6 +818,7 @@ import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
 import IScrollPositionState from '@/model/state/IScrollPositionState';
 import INavigationState from '@/model/state/navigation/INavigationState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
+import { getVideoShortcutHelpItems, VideoShortcut } from '../../../src/util/VideoShortcutUtil';
 import { ISettingStorageModel, GuideViewMode } from '@/model/storage/setting/ISettingStorageModel';
 import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
@@ -772,7 +837,7 @@ import { isNativeApp } from '@/platform/nativeApp';
 import { openConnectionSettings } from '@/platform/EpgsApp';
 import { BACKGROUND_AUDIO_BITRATES, BackgroundAudioSettings, readBackgroundAudioSettings } from '@/platform/backgroundAudioSettingsUtils';
 import { updateBackgroundAudioSettings } from '@/platform/BackgroundAudioSettings';
-import { NativePlayerSettings, readNativePlayerSettings, saveNativePlayerSettings } from '@/platform/nativePlayerSettingsUtils';
+import { DirectPlaybackTarget, NativePlayerSettings, readNativePlayerSettings, saveNativePlayerSettings } from '@/platform/nativePlayerSettingsUtils';
 import AppDiagnosticsDialog from '@/components/settings/AppDiagnosticsDialog.vue';
 
 interface GuideModeItem {
@@ -803,6 +868,12 @@ class Settings extends Vue {
     public clientSettingsSyncEnabled = container.get<ClientSettingsSyncModel>('ClientSettingsSyncModel').isEnabled();
     public showClientSettingsSyncChoice = false;
     public showJikkyoMuteDialog = false;
+    // 視聴画面 (録画) で使えるキーボードショートカットの一覧。設定画面から確認できるようにする
+    // 録画視聴で使える一覧 (「?」ヘルプと同じ定義。キーボードショートカットの別名はスイッチの状態に合わせて出す)
+    public get keyboardShortcutRows(): VideoShortcut[] {
+        return getVideoShortcutHelpItems({ kind: 'recorded', keyboardShortcutEnabled: this.storageModel.tmp.isEnableKeyboardShortcut !== false });
+    }
+    public showKeyboardShortcutList = false;
     public storageModel: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
     public playbackState: IPlaybackOptionsState = container.get<IPlaybackOptionsState>('IPlaybackOptionsState');
     public customPresetItems: CustomPresetForm[] = [];
@@ -1020,6 +1091,12 @@ class Settings extends Vue {
         { title: '720p', value: '720p' },
         { title: 'データ節約', value: 'data-saver' },
     ];
+    public readonly liveBufferProfileItems = [
+        { title: '低遅延', value: 'low-latency' },
+        { title: 'バランス', value: 'balanced' },
+        { title: '安定性', value: 'stable' },
+        { title: '自動', value: 'auto' },
+    ];
     public readonly videoCorrectionItems = [
         { title: '自動', value: 'auto' },
         { title: 'オフ', value: 'off' },
@@ -1079,9 +1156,20 @@ class Settings extends Vue {
         return this.nativePlayerSettings.enabled;
     }
     set nativePlayerEnabled(value: boolean) {
-        this.nativePlayerSettings = { enabled: value };
+        this.nativePlayerSettings = { ...this.nativePlayerSettings, enabled: value };
         saveNativePlayerSettings(this.nativePlayerSettings);
     }
+    get nativePlayerDirectTarget(): DirectPlaybackTarget {
+        return this.nativePlayerSettings.directPlaybackTarget;
+    }
+    set nativePlayerDirectTarget(value: DirectPlaybackTarget) {
+        this.nativePlayerSettings = { ...this.nativePlayerSettings, directPlaybackTarget: value };
+        saveNativePlayerSettings(this.nativePlayerSettings);
+    }
+    public readonly nativePlayerDirectTargetItems: { title: string; value: DirectPlaybackTarget }[] = [
+        { title: 'アプリ内で再生', value: 'internal' },
+        { title: '外部アプリで開く', value: 'external' },
+    ];
     get backgroundAudioBitrate(): number {
         return this.backgroundAudioSettings.bitrate;
     }

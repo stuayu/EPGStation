@@ -1,6 +1,8 @@
 import { BackgroundAudio } from './BackgroundAudio';
 import type { PlaybackContext } from './BackgroundAudio';
 import { normalizePosition, shouldSendPosition } from './backgroundAudioUtils';
+import { appendPlaybackSessionId } from '../util/PlaybackSessionIdUtil';
+import { currentPlaybackSessionId } from '../util/PlaybackSessionRegistry';
 
 /**
  * 視聴画面が使う、バックグラウンド音声への登録口。
@@ -12,7 +14,9 @@ class BackgroundAudioSession {
     /** 再生中の内容をネイティブへ登録する。 */
     public setContext(context: PlaybackContext): void {
         this.lastPositionSentAt = null;
-        BackgroundAudio.setPlaybackContext({ ...context, positionSec: normalizePosition(context.positionSec ?? 0) }).catch(err => console.error(err));
+        // 背景音声も同じ論理視聴の再生セッションに含める (音声専用ストリームの診断を視聴画面へ届かせるため)
+        const audioPath = appendPlaybackSessionId(context.audioPath, currentPlaybackSessionId());
+        BackgroundAudio.setPlaybackContext({ ...context, audioPath, positionSec: normalizePosition(context.positionSec ?? 0) }).catch(err => console.error(err));
     }
 
     /** 録画の再生位置を (5 秒間隔で間引いて) 送る。 */

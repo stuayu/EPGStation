@@ -11,6 +11,11 @@
         <VideoContainer
             v-if="videoParam !== null"
             v-bind:key="videoKey"
+            v-bind:programName="displayInfo === null ? '' : displayInfo.name"
+            v-bind:channelName="displayInfo === null ? '' : displayInfo.channelName"
+            v-bind:mediaRecordedId="recordedId"
+            v-bind:hasNextEpisode="hasNextEpisode"
+            v-on:nextEpisode="($refs.nextUpPanel as any)?.playNextEpisode()"
             ref="videoContainer"
             v-bind:videoParam="videoParam"
             v-bind:dataBroadcastingAvailable="isFeatureEnabledDataBroadcasting"
@@ -23,6 +28,7 @@
             v-on:jikkyoComment="onJikkyoComment"
             v-on:screenshotRequest="onScreenshotRequest"
         ></VideoContainer>
+        <NextUpPanel v-if="!isEnabledNextUpPanel && recordedId !== null" v-show="false" ref="nextUpPanel" :recordedId="recordedId" :isHalfWidth="false" :mediaOnly="true" @nextEpisodeAvailable="hasNextEpisode = $event"></NextUpPanel>
         <DataBroadcastingRemote
             v-if="isEnabledDataBroadcasting === true"
             v-bind:isUsingNumericKey="isDataBroadcastingUsingNumericKey"
@@ -41,7 +47,7 @@
                     </WatchPanelProgram>
                 </template>
                 <template v-slot:nextup>
-                    <NextUpPanel v-if="recordedId !== null" ref="nextUpPanel" :recordedId="recordedId" :isHalfWidth="false"></NextUpPanel>
+                    <NextUpPanel v-if="recordedId !== null" ref="nextUpPanel" :recordedId="recordedId" :isHalfWidth="false" @nextEpisodeAvailable="hasNextEpisode = $event"></NextUpPanel>
                 </template>
                 <template v-slot:comment>
                     <WatchPanelComments v-bind:comments="jikkyoComments"></WatchPanelComments>
@@ -66,6 +72,7 @@ import SnsPostPanel from '@/components/watch/sns/SnsPostPanel.vue';
 import VideoContainer from '@/components/video/VideoContainer.vue';
 import type { ScreenshotRequest } from '@/components/video/BaseVideo';
 import { BaseVideoParam, NormalVideoParam } from '@/components/video/ViedoParam';
+import { parseRequestedPlayPosition } from '@/components/video/ResumePositionUtil';
 import IRecordedApiModel from '@/model/api/recorded/IRecordedApiModel';
 import IVideoApiModel from '@/model/api/video/IVideoApiModel';
 import IChannelModel from '@/model/channels/IChannelModel';
@@ -81,6 +88,7 @@ import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { JikkyoComment } from '@/util/JikkyoCommentClient';
 import { JikkyoKakologParam, resolveJikkyoKakologParam } from '@/util/JikkyoKakologParam';
 import { AribKeyCode } from 'web-bml';
+import { parsePositiveIdParam } from '@/util/RecordedWatchIdUtil';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 import { markRaw } from 'vue';
 import type { RouteLocationNormalized as Route, NavigationGuardNext } from 'vue-router';
@@ -100,6 +108,7 @@ import * as apid from '../../../api';
     },
 })
 class WatchRecorded extends Vue {
+    public hasNextEpisode = false;
     public videoParam: BaseVideoParam | null = null;
     public recordedId: apid.RecordedId | null = null;
 
@@ -385,8 +394,11 @@ class WatchRecorded extends Vue {
         this.videoParam = null;
 
         // 視聴パラメータセット
-        const videoId = typeof this.$route.query.videoId !== 'string' ? null : parseInt(this.$route.query.videoId, 10);
-        this.recordedId = typeof this.$route.query.recordedId !== 'string' ? null : parseInt(this.$route.query.recordedId, 10);
+        // 不正な ID (数字以外・0 以下) は null にして、存在しない動画の URL (./api/videos/NaN) を組み立てない
+        const videoId = parsePositiveIdParam(this.$route.query.videoId);
+        this.recordedId = parsePositiveIdParam(this.$route.query.recordedId);
+        // 視聴 URL の position (秒) は初回の再生位置。範囲の判定は映像側で行う
+        const requestedPlayPosition = parseRequestedPlayPosition(this.$route.query.position);
 
         this.$nextTick(async () => {
             const jikkyoKakologParam = this.recordedId === null ? null : await this.getJikkyoKakologParam(this.recordedId, videoId);
@@ -396,6 +408,7 @@ class WatchRecorded extends Vue {
                     videoFileId: videoId,
                     src: `./api/videos/${videoId}`,
                     ...(jikkyoKakologParam ?? {}),
+                    ...(requestedPlayPosition === null ? {} : { playPosition: requestedPlayPosition }),
                 };
             }
 

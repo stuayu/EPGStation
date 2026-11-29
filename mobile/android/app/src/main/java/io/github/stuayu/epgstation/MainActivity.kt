@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -187,7 +188,9 @@ class MainActivity : BridgeActivity() {
                     ): Boolean {
                         // Capacitor の既定処理 (リスナーへの通知) は残す。true を返すとアプリは落ちない。
                         super.onRenderProcessGone(view, detail)
-                        onWebViewRendererGone(detail.didCrash())
+                        val crashed =
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && detail.didCrash()
+                        onWebViewRendererGone(crashed)
                         return true
                     }
 

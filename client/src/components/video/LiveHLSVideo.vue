@@ -4,6 +4,8 @@
 
 <script lang="ts">
 import BaseVideo from '@/components/video/BaseVideo';
+import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
+import { createAutoLiveBufferState, transitionAutoLiveBufferState, getHlsLiveBufferConfig } from '@/util/LiveBufferProfileUtil';
 import { SelectablePlaybackContainer } from '../../../../src/util/PlaybackQualityOptionUtil';
 import container from '@/model/ModelContainer';
 import IChannelsApiModel from '@/model/api/channels/IChannelsApiModel';
@@ -78,8 +80,33 @@ class LiveHLSVideo extends BaseVideo {
     private audioTracks: apid.VideoAudioTrack[] = []; // 放送中番組から取得した音声トラック一覧
     private audioTracksKnown = false;
     private audioTrackUpdateGeneration = 0;
+    private autoBufferState = createAutoLiveBufferState(Date.now());
+    private autoBufferTimer: ReturnType<typeof setInterval> | undefined;
+    private liveStartGeneration = 0;
+
+    private getLiveBufferConfig() {
+        const profile = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile;
+        return getHlsLiveBufferConfig(profile, this.autoBufferState.level);
+    }
+
+    protected onWaiting(): void {
+        if (container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile === 'auto') {
+            this.autoBufferState = transitionAutoLiveBufferState(this.autoBufferState, 'waiting', Date.now());
+        }
+        super.onWaiting();
+    }
+
+    private startAutoBufferTimer(): void {
+        this.autoBufferTimer = setInterval(() => {
+            const video = this.dp?.video;
+            const event = video && !video.paused && video.readyState >= 3 ? 'tick' : 'inactive';
+            this.autoBufferState = transitionAutoLiveBufferState(this.autoBufferState, event, Date.now());
+        }, 10000);
+    }
+
 
     public async mounted(): Promise<void> {
+        this.startAutoBufferTimer();
         this.containerElement = this.$refs.container as HTMLElement;
         this.socketIoModel.onUpdateOnAirProgram(this.onUpdateOnAirProgram);
 
@@ -99,27 +126,39 @@ class LiveHLSVideo extends BaseVideo {
             this.audioTracksKnown = false;
         }
 
-        // HLS stream 開始
-        await this.videoState.start(this.channelId, this.currentMode, this.resolveStreamAudioTrack(this.currentAudioTrack)).catch(err => {
-            console.error(err);
-            this.snackbarState.open({
-                color: 'error',
-                text: 'ストリーム開始に失敗',
-            });
-        });
+        await this.retryLiveStart();
+    }
 
-        // ストリームが有効になるまで待つ
-        this.checkEnabledTimerId = setInterval(async () => {
-            if ((await this.videoState.isEnabled()) === false) {
-                return;
-            }
-
-            clearInterval(this.checkEnabledTimerId);
+    /** プレイヤー生成前の開始失敗も親の再試行ループへ通知する。 */
+    public async retryLiveStart(): Promise<void> {
+        const generation = ++this.liveStartGeneration;
+        try {
+            const streamId = await this.videoState.start(this.channelId, this.currentMode, this.resolveStreamAudioTrack(this.currentAudioTrack));
+            await this.waitForEnabled(streamId);
+            if (generation !== this.liveStartGeneration) return;
+            if (this.videoState.getStreamId() === null) throw new Error('StreamIdIsNull');
             this.initVideoSetting();
-        }, 1000);
+            void this.videoState.stopPreviousStream().catch(err => console.error(err));
+        } catch (err) {
+            if (generation !== this.liveStartGeneration) return;
+            console.error(err);
+            this.$emit('error', err);
+        }
+    }
+
+    public invalidateLiveStart(): void {
+        this.liveStartGeneration++;
+        this.videoState.invalidatePendingStart();
+    }
+
+    public cancelQualitySwitch(id: number, preserveSettings = false): boolean {
+        if (this.getActiveQualitySwitchId() === id) this.invalidateLiveStart();
+        return super.cancelQualitySwitch(id, preserveSettings);
     }
 
     public async beforeUnmount(): Promise<void> {
+        this.invalidateLiveStart();
+        clearInterval(this.autoBufferTimer);
         this.socketIoModel.offUpdateOnAirProgram(this.onUpdateOnAirProgram);
         clearInterval(this.checkEnabledTimerId);
 
@@ -224,21 +263,7 @@ class LiveHLSVideo extends BaseVideo {
                 // (timeupdate は数百ms〜毎フレーム相当で発火) なため、配信ジッタだけで常時発火して
                 // 再生速度の微振動 = 「ずっとかくつく」症状になることがある。
                 // maxLiveSyncPlaybackRate: 1 で速度書き換えだけを止め、パート取得の利点は残す
-                hls: {
-                    lowLatencyMode: true,
-                    // ライブエッジからの同期距離。1 秒セグメント × 3 ≒ 3 秒
-                    liveSyncDurationCount: 3,
-                    liveMaxLatencyDurationCount: 10,
-                    // 追いつき再生 (playbackRate の書き換え) は無効にする
-                    maxLiveSyncPlaybackRate: 1,
-                    // セグメントが短いぶんリクエスト間隔が詰まるため、失敗時の再試行を短くする
-                    fragLoadingMaxRetry: 2,
-                    fragLoadingRetryDelay: 200,
-                    manifestLoadingMaxRetry: 2,
-                    manifestLoadingRetryDelay: 200,
-                    // 長時間視聴でのメモリ増加対策
-                    backBufferLength: 30,
-                } as any,
+                hls: this.getLiveBufferConfig() as any,
                 aribb24: DPlayerUtil.createAribb24Options(),
             },
         };
@@ -252,6 +277,7 @@ class LiveHLSVideo extends BaseVideo {
             container: 'hls',
             resolveUrl: mode => this.restartStream(mode),
             onSwitched: mode => {
+                if (this.dp !== null) (this.dp as any).options.pluginOptions.hls = this.getLiveBufferConfig();
                 this.currentMode = mode;
             },
             onPlaybackReady: () => {
@@ -295,12 +321,15 @@ class LiveHLSVideo extends BaseVideo {
      * @return Promise<string> m3u8 の url
      */
     private async restartStream(mode: number): Promise<string> {
+        const generation = this.liveStartGeneration;
+        let started: apid.StreamId | null = null;
         try {
-            await this.videoState.start(this.channelId, mode, this.resolveStreamAudioTrack(this.currentAudioTrack));
-            await this.waitForEnabled();
+            started = await this.videoState.start(this.channelId, mode, this.resolveStreamAudioTrack(this.currentAudioTrack));
+            await this.waitForEnabled(started);
+            if (generation !== this.liveStartGeneration) throw new Error('LiveHLSStartSuperseded');
         } catch (err) {
             // 切替前のストリームは再生継続用に残し、新しく作ったストリームだけ回収する。
-            await this.videoState.stopCurrentStream().catch(cleanupErr => console.error(cleanupErr));
+            if (generation === this.liveStartGeneration && started !== null && this.videoState.getStreamId() === started) await this.videoState.stopCurrentStream().catch(cleanupErr => console.error(cleanupErr));
             throw err;
         }
 
@@ -421,14 +450,16 @@ class LiveHLSVideo extends BaseVideo {
      * ストリームが有効になるまで待つ
      * @return Promise<void>
      */
-    private waitForEnabled(): Promise<void> {
+    private waitForEnabled(expectedStreamId: apid.StreamId | null = this.videoState.getStreamId()): Promise<void> {
         return new Promise<void>((resolve, reject) => {
             const startedAt = Date.now();
             let timerId: ReturnType<typeof setTimeout> | undefined;
             let settled = false;
             const check = async (): Promise<void> => {
                 try {
+                    if (expectedStreamId === null || this.videoState.getStreamId() !== expectedStreamId) throw new Error('LiveHLSStartSuperseded');
                     if ((await this.videoState.isEnabled()) === true) {
+                        if (this.videoState.getStreamId() !== expectedStreamId) throw new Error('LiveHLSStartSuperseded');
                         settled = true;
                         if (typeof timerId !== 'undefined') clearTimeout(timerId);
                         resolve();

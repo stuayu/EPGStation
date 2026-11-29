@@ -17,6 +17,10 @@ import ISeriesApiModel from './api/series/ISeriesApiModel';
 import IAuthApiModel from './api/auth/IAuthApiModel';
 import AuthApiModel from './api/auth/AuthApiModel';
 import ISnsApiModel from './api/sns/ISnsApiModel';
+import ICaptureApiModel from './api/captures/ICaptureApiModel';
+import CaptureApiModel from './api/captures/CaptureApiModel';
+import ICapturesState from './state/captures/ICapturesState';
+import CapturesState from './state/captures/CapturesState';
 import SnsApiModel from './api/sns/SnsApiModel';
 import IUpdateApiModel from './api/update/IUpdateApiModel';
 import UpdateApiModel from './api/update/UpdateApiModel';
@@ -25,6 +29,16 @@ import IRecordedTagApiModel from './api/recordedTag/IRecordedTagApiModel';
 import RecordedTagApiModel from './api/recordedTag/RecordedTagApiModel';
 import ISavedSearchApiModel from './api/savedSearch/ISavedSearchApiModel';
 import SavedSearchApiModel from './api/savedSearch/SavedSearchApiModel';
+import IDtcpCredentialApiModel from './api/dtcp/IDtcpCredentialApiModel';
+import DtcpCredentialApiModel from './api/dtcp/DtcpCredentialApiModel';
+import IDlnaApiModel from './api/dlna/IDlnaApiModel';
+import DlnaApiModel from './api/dlna/DlnaApiModel';
+import ITransferApiModel from './api/transfer/ITransferApiModel';
+import TransferApiModel from './api/transfer/TransferApiModel';
+import IDlnaBrowseState from './state/dlna/IDlnaBrowseState';
+import DlnaBrowseState from './state/dlna/DlnaBrowseState';
+import ITransferJobState from './state/transfer/ITransferJobState';
+import TransferJobState from './state/transfer/TransferJobState';
 import IRecordingPresetApiModel from './api/recordingPreset/IRecordingPresetApiModel';
 import RecordingPresetApiModel from './api/recordingPreset/RecordingPresetApiModel';
 import IRecordingApiModel from './api/recording/IRecordingApiModel';
@@ -58,6 +72,8 @@ import ISocketIOModel from './socketio/ISocketIOModel';
 import SocketIOModel from './socketio/SocketIOModel';
 import DashboardState from './state/dashboard/DashboardState';
 import IDashboardState from './state/dashboard/IDashboardState';
+import DashboardContinueWatchingState from './state/dashboard/DashboardContinueWatchingState';
+import IDashboardContinueWatchingState from './state/dashboard/IDashboardContinueWatchingState';
 import DropLogDialogState from './state/dropLog/DropLogDialogState';
 import IDropLogDialogState from './state/dropLog/IDropLogDialogState';
 import AddEncodeState from './state/encode/AddEncodeState';
@@ -191,8 +207,16 @@ export default (container: Container): void => {
     container.bind<IUpdateApiModel>('IUpdateApiModel').to(UpdateApiModel).inSingletonScope();
     container.bind<IAuthApiModel>('IAuthApiModel').to(AuthApiModel).inSingletonScope();
     container.bind<ISnsApiModel>('ISnsApiModel').to(SnsApiModel).inSingletonScope();
+
+    container.bind<ICaptureApiModel>('ICaptureApiModel').to(CaptureApiModel).inSingletonScope();
+    container.bind<ICapturesState>('ICapturesState').to(CapturesState).inSingletonScope();
     container.bind<IRecordedTagApiModel>('IRecordedTagApiModel').to(RecordedTagApiModel).inSingletonScope();
     container.bind<ISavedSearchApiModel>('ISavedSearchApiModel').to(SavedSearchApiModel).inSingletonScope();
+    container.bind<IDtcpCredentialApiModel>('IDtcpCredentialApiModel').to(DtcpCredentialApiModel).inSingletonScope();
+    container.bind<IDlnaApiModel>('IDlnaApiModel').to(DlnaApiModel).inSingletonScope();
+    container.bind<ITransferApiModel>('ITransferApiModel').to(TransferApiModel).inSingletonScope();
+    container.bind<IDlnaBrowseState>('IDlnaBrowseState').to(DlnaBrowseState).inSingletonScope();
+    container.bind<ITransferJobState>('ITransferJobState').to(TransferJobState).inSingletonScope();
     container.bind<IRecordingPresetApiModel>('IRecordingPresetApiModel').to(RecordingPresetApiModel).inSingletonScope();
 
     container.bind<IRecordingApiModel>('IRecordingApiModel').to(RecordingApiModel).inSingletonScope();
@@ -249,6 +273,7 @@ export default (container: Container): void => {
     container.bind<ISnackbarState>('ISnackbarState').to(SnackbarState).inSingletonScope();
 
     container.bind<IDashboardState>('IDashboardState').to(DashboardState).inSingletonScope();
+    container.bind<IDashboardContinueWatchingState>('IDashboardContinueWatchingState').to(DashboardContinueWatchingState).inSingletonScope();
 
     container.bind<IOnAirState>('IOnAirState').to(OnAirState).inSingletonScope();
 

@@ -115,10 +115,13 @@ export default class AnnictSyncQueueModel implements IAnnictSyncQueueModel {
         if (!link || link.episodeId === null) return;
         const series = await this.seriesDB.getSeries(link.seriesId);
         if (!series) return;
-        const annictId = series.annictId ?? (await this.resolveAnnictId(series));
-        if (!annictId) return;
         const episode = await this.seriesDB.findEpisodeById(link.episodeId);
         if (!episode || episode.episodeNumber === null) return;
+        // 話数単位の重複防止: 同じ話数が既に送信済みなら (別局・別ファイルの録画で視聴完了していた場合など)
+        // annictId の外部解決もキュー投入もしない。キュー側の一意制約は保険として残す
+        if (await this.isEpisodeSent(series.id, episode.id)) return;
+        const annictId = series.annictId ?? (await this.resolveAnnictId(series));
+        if (!annictId) return;
         await this.queueDB.enqueue({
             recordedId,
             seriesId: series.id,
@@ -127,6 +130,18 @@ export default class AnnictSyncQueueModel implements IAnnictSyncQueueModel {
             episodeNumber: episode.episodeNumber,
             now: Date.now(),
         });
+    }
+
+    /**
+     * 同じ話数の行が送信済み (status: 'sent') かどうか。録画単位ではなく話数単位で判定する
+     * @param seriesId: number
+     * @param seriesEpisodeId: number
+     * @return Promise<boolean>
+     */
+    private async isEpisodeSent(seriesId: number, seriesEpisodeId: number): Promise<boolean> {
+        const rows = await this.queueDB.findBySeriesId(seriesId);
+
+        return rows.some(row => row.seriesEpisodeId === seriesEpisodeId && row.status === 'sent');
     }
 
     /**

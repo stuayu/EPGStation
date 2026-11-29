@@ -98,11 +98,31 @@ export default class RecordingSessionTracker {
                 bytesReceived: 0,
                 fileOffsetStart: null,
                 fileOffsetEnd: null,
+                backendId: null,
+                failoverReason: null,
             });
             telemetry.startRecordingAttempt(this.session.id, this.attemptCount);
             await this.persist({ retryCount: this.attemptCount - 1 });
         } catch (err) {
             this.log.system.warn(`recording attempt create failed: ${this.session.id}`);
+            this.log.system.warn(err);
+        }
+    }
+
+    /**
+     * 現 attempt がどのバックエンドの上流で録画しているかを記録する (切替の理由も)
+     * @param backendId: string
+     * @param failoverReason: string | null 切替の理由。切替が無ければ null
+     */
+    public async recordAttemptBackend(backendId: string, failoverReason: string | null): Promise<void> {
+        const attempt = this.currentAttempt;
+        if (attempt === null) return;
+        const values: Partial<RecordingAttempt> = { backendId, failoverReason };
+        Object.assign(attempt, values);
+        try {
+            await this.db.updateAttempt(attempt.id, values);
+        } catch (err) {
+            this.log.system.warn(`recording attempt backend update failed: ${attempt.id}`);
             this.log.system.warn(err);
         }
     }

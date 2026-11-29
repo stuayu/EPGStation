@@ -15,6 +15,12 @@ function createInstance() {
 
 const PLACEHOLDER = AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER;
 
+test('maskConfig: 追加バックエンドの URL は配列内の各要素で伏せる', () => {
+    const m = createInstance();
+    const masked = m.maskConfig({ backends: [{ id: 'a', url: 'http://user:pass@example.test' }, { id: 'b', url: 'http://other.test' }] });
+    assert.deepEqual(masked.backends, [{ id: 'a', url: PLACEHOLDER }, { id: 'b', url: PLACEHOLDER }]);
+});
+
 test('設定画面には検出済みハードウェアだけを選択肢として返す', () => {
     const m = createInstance();
     m.hardwareEncoderDetector = { getAvailableIds: () => ['qsv', 'software'] };

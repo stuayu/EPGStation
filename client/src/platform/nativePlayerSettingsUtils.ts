@@ -1,25 +1,36 @@
+/** 録画をネイティブアプリから開くときの再生先。internal はアプリ内、external は外部アプリへ渡す */
+export type DirectPlaybackTarget = 'internal' | 'external';
+
 /** ネイティブプレイヤーの端末設定 (実験的) */
 export interface NativePlayerSettings {
     enabled: boolean;
+    directPlaybackTarget: DirectPlaybackTarget;
 }
 
-/** 既定値は無効。Web UI の挙動を変えないため、利用者が明示的に有効にするまで使わない */
-export const DEFAULT_NATIVE_PLAYER_SETTINGS: NativePlayerSettings = { enabled: false };
+/**
+ * 既定値は無効。Web UI の挙動を変えないため、利用者が明示的に有効にするまで使わない。
+ * 録画の再生先は既定でアプリ内 (外部アプリへの自動起動はしない)。
+ */
+export const DEFAULT_NATIVE_PLAYER_SETTINGS: NativePlayerSettings = { enabled: false, directPlaybackTarget: 'internal' };
 
 /** 端末ごとの localStorage キー。サーバー同期の対象にはしない */
 export const NATIVE_PLAYER_SETTINGS_KEY = 'epgstation.platform.nativePlayer';
 
 /**
- * 保存値を設定として読める形へ補正する。不正な値は既定値 (無効) に戻す。
+ * 保存値を設定として読める形へ補正する。
+ * enabled は boolean のときだけ採用する (保存済みの true / false は変えない)。
+ * directPlaybackTarget はキー無し・不正値を internal に補正する (旧設定の互換)。
  * @param value: unknown 保存値 (JSON.parse 直後の値)
  * @return NativePlayerSettings 補正後の設定
  */
 export function normalizeNativePlayerSettings(value: unknown): NativePlayerSettings {
     if (typeof value !== 'object' || value === null) return { ...DEFAULT_NATIVE_PLAYER_SETTINGS };
 
-    const enabled = (value as Record<string, unknown>).enabled;
+    const record = value as Record<string, unknown>;
+    const enabled = typeof record.enabled === 'boolean' ? record.enabled : DEFAULT_NATIVE_PLAYER_SETTINGS.enabled;
+    const directPlaybackTarget: DirectPlaybackTarget = record.directPlaybackTarget === 'external' ? 'external' : 'internal';
 
-    return { enabled: typeof enabled === 'boolean' ? enabled : DEFAULT_NATIVE_PLAYER_SETTINGS.enabled };
+    return { enabled, directPlaybackTarget };
 }
 
 /**
@@ -56,3 +67,30 @@ export function saveNativePlayerSettings(settings: NativePlayerSettings): void {
 export function shouldUseNativePlayer(input: { isNativeApp: boolean; enabled: boolean; isLive: boolean }): boolean {
     return input.isNativeApp === true && input.enabled === true;
 }
+
+/**
+ * 録画を開いたときの行き先。
+ * - 'native': ネイティブアプリで、ネイティブプレイヤーを使う設定 (視聴画面でネイティブ再生を試みる)
+ * - 'dplayer-internal': ネイティブアプリで、ネイティブプレイヤーは使わない (視聴画面で DPlayer)
+ * - 'external': ネイティブアプリで再生先を外部にする設定かつ外部 URL がある (外部アプリへ渡す)
+ * - 'web-legacy': 通常の Web ブラウザ。従来どおり呼び出し側の既存経路を使う
+ * 外部 URL が空・未定義なら外部へ渡さず内部へ戻す (未定義の URL を開かない)。
+ * @param input.isNativeApp: boolean ネイティブアプリの中か
+ * @param input.settings: NativePlayerSettings 端末設定
+ * @param input.externalUrl: string | null | undefined 外部アプリへ渡す URL
+ * @return DirectPlaybackRoute 行き先
+ */
+export function resolveDirectPlaybackRoute(input: {
+    isNativeApp: boolean;
+    settings: NativePlayerSettings;
+    externalUrl: string | null | undefined;
+}): DirectPlaybackRoute {
+    if (input.isNativeApp !== true) return 'web-legacy';
+    const hasExternalUrl = typeof input.externalUrl === 'string' && input.externalUrl.length > 0;
+    if (input.settings.directPlaybackTarget === 'external' && hasExternalUrl) return 'external';
+
+    return input.settings.enabled === true ? 'native' : 'dplayer-internal';
+}
+
+/** 録画を開く行き先 (resolveDirectPlaybackRoute の結果) */
+export type DirectPlaybackRoute = 'native' | 'dplayer-internal' | 'external' | 'web-legacy';

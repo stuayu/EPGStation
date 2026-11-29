@@ -10,6 +10,7 @@ import Reserve from './db/entities/Reserve';
 import RecordedSeriesLink from './db/entities/RecordedSeriesLink';
 import Series from './db/entities/Series';
 import SeriesAlias from './db/entities/SeriesAlias';
+import SeriesBroadcast from './db/entities/SeriesBroadcast';
 import SeriesChangeHistory from './db/entities/SeriesChangeHistory';
 import SeriesEpisode from './db/entities/SeriesEpisode';
 import SeriesPendingMatch from './db/entities/SeriesPendingMatch';
@@ -22,6 +23,7 @@ import IRecordedHistoryDB from './model/db/IRecordedHistoryDB';
 import IRecordedTagDB from './model/db/IRecordedTagDB';
 import IReserveDB from './model/db/IReserveDB';
 import IRuleDB, { RuleWithCnt } from './model/db/IRuleDB';
+import ISeriesBroadcastDB from './model/db/ISeriesBroadcastDB';
 import ISeriesDB from './model/db/ISeriesDB';
 import IThumbnailDB from './model/db/IThumbnailDB';
 import IVideoFileDB from './model/db/IVideoFileDB';
@@ -45,6 +47,7 @@ interface BackupData {
     recordedTagItems: RecordedTag[];
     seriesItems: Series[];
     seriesEpisodeItems: SeriesEpisode[];
+    seriesBroadcastItems?: SeriesBroadcast[];
     recordedSeriesLinkItems: RecordedSeriesLink[];
     seriesAliasItems: SeriesAlias[];
     seriesPendingMatchItems: SeriesPendingMatch[];
@@ -67,6 +70,7 @@ class DBTools {
     private thumbnailDB: IThumbnailDB;
     private videoFileDB: IVideoFileDB;
     private seriesDB: ISeriesDB;
+    private seriesBroadcastDB: ISeriesBroadcastDB;
 
     constructor() {
         // 引数チェック
@@ -110,6 +114,7 @@ class DBTools {
         this.thumbnailDB = container.get<IThumbnailDB>('IThumbnailDB');
         this.videoFileDB = container.get<IVideoFileDB>('IVideoFileDB');
         this.seriesDB = container.get<ISeriesDB>('ISeriesDB');
+        this.seriesBroadcastDB = container.get<ISeriesBroadcastDB>('ISeriesBroadcastDB');
     }
 
     /**
@@ -184,6 +189,7 @@ class DBTools {
         this.log.system.info('series');
         const seriesItems = await this.seriesDB.findAllSeries();
         const seriesEpisodeItems = await this.seriesDB.findAllEpisodes();
+        const seriesBroadcastItems = await this.seriesBroadcastDB.findAll();
         const recordedSeriesLinkItems = await this.seriesDB.findAllLinks();
         const seriesAliasItems = await this.seriesDB.findAllAliases();
         const seriesPendingMatchItems = await this.seriesDB.findAllPendingMatches();
@@ -200,6 +206,7 @@ class DBTools {
             recordedTagItems: recordedTagItems,
             seriesItems: seriesItems,
             seriesEpisodeItems: seriesEpisodeItems,
+            seriesBroadcastItems: seriesBroadcastItems,
             recordedSeriesLinkItems: recordedSeriesLinkItems,
             seriesAliasItems: seriesAliasItems,
             seriesPendingMatchItems: seriesPendingMatchItems,
@@ -270,6 +277,8 @@ class DBTools {
         this.log.system.info('series');
         await this.seriesDB.restoreSeries(backup.seriesItems ?? []);
         await this.seriesDB.restoreEpisodes(backup.seriesEpisodeItems ?? []);
+        // 放送回は録画の紐付け (recordedSeriesLinkItems) より先に戻す。旧バックアップには無いので空配列扱い
+        await this.seriesBroadcastDB.restore(backup.seriesBroadcastItems ?? []);
         await this.seriesDB.restoreLinks(backup.recordedSeriesLinkItems ?? []);
         await this.seriesDB.restoreAliases(backup.seriesAliasItems ?? []);
         await this.seriesDB.restorePendingMatches(backup.seriesPendingMatchItems ?? []);

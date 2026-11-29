@@ -632,9 +632,17 @@ export interface RecordedItem {
     recordingStatus?: 'completed' | 'partial' | 'failed' | 'canceled';
     endReason?: string;
     transportGaps?: RecordingTransportGap[];
+    // 録画セッションの結果 (status と欠落秒数)。セッションが無い録画・結果が確定していない録画では入らない
+    recordingResult?: RecordedRecordingResult;
     // シリーズに紐づいている場合の作品・話数情報 (一覧のタイトル表示に使う)。
     // featureFlags.seriesLibrary が無効な場合と、シリーズ未確定の録画では入らない
     series?: RecordedSeriesInfo;
+}
+
+/** 一覧・詳細で返す録画結果。gapSec は受信断の合計秒数 (区間の終わりが不明なら null) */
+export interface RecordedRecordingResult {
+    status: 'completed' | 'partial' | 'failed' | 'canceled';
+    gapSec: number | null;
 }
 
 export interface RecordingTransportGap {
@@ -656,6 +664,10 @@ export interface RecordingAttemptItem {
     bytesReceived: number;
     fileOffsetStart?: number;
     fileOffsetEnd?: number;
+    /** 録画 stream を出した放送受信バックエンドの id (追加バックエンド導入前の記録は無い) */
+    backendId?: string;
+    /** 直前の候補・上流から切り替えた理由。切替が無ければ無い */
+    failoverReason?: string;
 }
 
 export interface RecordingSessionItem {
@@ -909,6 +921,57 @@ export interface GetWatchHistoryOption {
     limit?: number;
     status?: WatchStatus;
     isHalfWidth: boolean;
+}
+
+/**
+ * 話数の視聴状態 (話数に紐付く全録画のファイル単位履歴と手動設定から求める)
+ */
+export interface SeriesEpisodeWatch {
+    episodeId: number;
+    seriesId: number;
+    // 話数番号 (不明なら null)
+    number: number | null;
+    title: string | null;
+    // 表示用の視聴状態。手動設定とファイル履歴のうち新しい方で決まる
+    status: WatchStatus;
+    // ファイル単位の履歴だけから決めた状態 (手動設定を含まない)
+    autoStatus: WatchStatus;
+    // status が手動設定で決まっているか
+    manual: boolean;
+    // 最大進捗 (0〜1)。録画の履歴が無ければ null
+    progress: number | null;
+    // 最大進捗のファイルの再生位置・長さ (秒)
+    position: number;
+    duration: number;
+    bestRecordedId: RecordedId | null;
+    bestVideoFileId: VideoFileId | null;
+    // 話数に関わる最新の更新時刻 (無ければ null)
+    updatedAt: UnixtimeMS | null;
+}
+export interface SeriesEpisodeWatchResult {
+    seriesId: number;
+    episodes: SeriesEpisodeWatch[];
+}
+/**
+ * 話数の視聴状態 1 件 (シリーズ名と対象の録画情報付き)
+ */
+export interface EpisodeWatchRecord extends SeriesEpisodeWatch {
+    seriesTitle: string | null;
+    // 最大進捗の録画情報 (録画が削除済みなら null)
+    recorded: RecordedItem | null;
+}
+export interface EpisodeWatchRecords {
+    records: EpisodeWatchRecord[];
+    total: number;
+}
+export interface GetEpisodeWatchOption {
+    offset?: number;
+    limit?: number;
+    status?: WatchStatus;
+    isHalfWidth: boolean;
+}
+export interface PutEpisodeWatchOption {
+    status: 'watched' | 'unwatched';
 }
 
 export interface UpdatePlaybackPositionOption {
@@ -1484,7 +1547,91 @@ export type AudioTrackSpecifier = string;
 /**
  * ライブストリームオプション
  */
+export type PlaybackDiagnosticOrigin = 'tuner' | 'upstream' | 'source' | 'encoder' | 'packager' | 'server' | 'network' | 'client' | 'jikkyo' | 'dlna';
+export type PlaybackDiagnosticSeverity = 'info' | 'warning' | 'error';
+export type PlaybackDiagnosticCertainty = 'confirmed' | 'likely' | 'unknown';
+/** 再生診断のエラーコード (次世代基盤指示書 §32 + 配信の経過を表す情報コード) */
+export type PlaybackErrorCode =
+    // チューナー・上流
+    | 'TUNER_BUSY'
+    | 'TUNER_OPEN_FAILED'
+    | 'BONDRIVER_NO_RESPONSE'
+    | 'CHANNEL_TUNE_FAILED'
+    | 'UPSTREAM_UNREACHABLE'
+    | 'SOURCE_NO_DATA'
+    | 'SOURCE_STALLED'
+    | 'SOURCE_SCRAMBLED'
+    | 'SOURCE_TS_ERROR'
+    | 'SOURCE_DROP_DETECTED'
+    | 'SOURCE_NO_VIDEO'
+    | 'SOURCE_NO_AUDIO'
+    // エンコード・配信
+    | 'ENCODER_START_FAILED'
+    | 'ENCODER_EXIT'
+    | 'ENCODER_STALLED'
+    | 'ENCODER_TOO_SLOW'
+    | 'GPU_ENCODER_UNAVAILABLE'
+    | 'STREAM_LIMIT_REACHED'
+    | 'HLS_PACKAGING_FAILED'
+    | 'HLS_SEGMENT_TIMEOUT'
+    | 'SERVER_STORAGE_ERROR'
+    | 'SERVER_RESOURCE_EXHAUSTED'
+    // 端末・通信経路
+    | 'CLIENT_CODEC_UNSUPPORTED'
+    | 'CLIENT_MSE_ERROR'
+    | 'CLIENT_DECODE_ERROR'
+    | 'CLIENT_VIDEO_STALLED'
+    | 'CLIENT_BUFFER_UNDERRUN'
+    | 'CLIENT_AUTOPLAY_BLOCKED'
+    | 'NETWORK_OFFLINE'
+    | 'NETWORK_TIMEOUT'
+    | 'NETWORK_BANDWIDTH_LOW'
+    | 'PROXY_CONNECTION_LOST'
+    | 'AUTH_SESSION_EXPIRED'
+    // DLNA・実況
+    | 'DLNA_DEVICE_OFFLINE'
+    | 'DTCP_AUTH_FAILED'
+    | 'DTCP_CREDENTIALS_INVALID'
+    | 'DTCP_CREDENTIALS_REQUIRED'
+    | 'JIKKYO_CONNECTION_FAILED'
+    | 'JIKKYO_RENDER_STALLED'
+    // 配信の経過 (情報)
+    | 'STREAM_STARTED'
+    | 'STREAM_FIRST_OUTPUT'
+    | 'STREAM_STOPPED'
+    | 'CLIENT_HEALTH';
+export interface PlaybackDiagnosticEvent {
+    playbackSessionId: string;
+    generation: number;
+    streamId: number | null;
+    backendId: string | null;
+    sequence: number;
+    timestamp: number;
+    origin: PlaybackDiagnosticOrigin;
+    severity: PlaybackDiagnosticSeverity;
+    certainty: PlaybackDiagnosticCertainty;
+    errorCode: PlaybackErrorCode;
+    message: string;
+    detail?: Record<string, string | number | boolean | null>;
+    recoverable: boolean;
+    retryable: boolean;
+    resolved: boolean;
+}
+export interface PlaybackSessionSnapshot {
+    playbackSessionId: string;
+    generation: number;
+    streamId: number | null;
+    active: boolean;
+    diagnostics: PlaybackDiagnosticEvent[];
+}
+export interface PlaybackSessionGeneration { playbackSessionId: string; generation: number }
+export interface PlaybackClientHealth {
+    generation: number;
+    detail: Record<string, number | boolean | null>;
+}
+
 export interface LiveStreamOption {
+    playbackSession?: PlaybackSessionGeneration;
     channelId: ChannelId;
     mode?: number; // config 設定 (旧形式 index)。profile 未指定時は必須
     profile?: string; // config 設定 (新形式 StreamProfile.id)。指定時は mode より優先される
@@ -1492,6 +1639,7 @@ export interface LiveStreamOption {
 }
 
 export interface RecordedStreamOption {
+    playbackSession?: PlaybackSessionGeneration;
     videoFileId: VideoFileId;
     playPosition: number; // 再生位置 (秒。小数可。ストリーム開始時に0以上の整数秒へ切り捨て)
     mode?: number; // config 設定 (旧形式 index)。profile 未指定時は必須
@@ -1502,11 +1650,13 @@ export interface RecordedStreamOption {
 /** 音声専用配信の設定 (画質プロファイルには依存しない) */
 export type AudioOnlyBitrate = 64 | 96 | 128 | 192;
 export interface LiveAudioStreamOption {
+    playbackSession?: PlaybackSessionGeneration;
     channelId: ChannelId;
     audioTrack?: AudioTrackSpecifier;
     bitrate?: AudioOnlyBitrate;
 }
 export interface RecordedAudioStreamOption {
+    playbackSession?: PlaybackSessionGeneration;
     videoFileId: VideoFileId;
     playPosition: number;
     audioTrack?: AudioTrackSpecifier;
@@ -1979,8 +2129,12 @@ export interface SeriesRecordedRow {
     episodeTitle: string | null;
     // 放送回コメント (しょぼいカレンダーの ProgComment 由来、または画面から編集したもの)
     episodeComment?: string | null;
-    // 放送回コメントの出所 (dictionary: 放送予定から取得 / manual: 画面から編集)
+    // 話数共通コメントの出所 (dictionary: 放送予定から取得 / manual: 画面から編集)
     episodeCommentSource?: 'dictionary' | 'manual' | null;
+    // 録画が指す放送回 (放送回が無い録画は null)
+    broadcastId?: number | null;
+    // 放送回コメント (しょぼいカレンダーの ProgComment。手動確定の値があればそれ)
+    broadcastComment?: string | null;
     airType: string;
     confidence: number;
 }
@@ -2026,10 +2180,14 @@ export interface SeriesMappingValue {
     episodeNumber: number | null;
     // 作品辞書から引けたサブタイトル
     episodeTitle?: string | null;
-    // 放送回コメント (しょぼいカレンダーの ProgComment 由来、または画面から編集したもの)
+    // 話数共通コメント (旧データ。新規の録画は broadcastComment を使う)
     episodeComment?: string | null;
-    // 放送回コメントの出所 (dictionary: 放送予定から取得 / manual: 画面から編集)
+    // 話数共通コメントの出所 (dictionary: 放送予定から取得 / manual: 画面から編集)
     episodeCommentSource?: 'dictionary' | 'manual' | null;
+    // 録画が指す放送回 (放送回が無い録画は null)
+    broadcastId?: number | null;
+    // 放送回コメント (しょぼいカレンダーの ProgComment。手動確定の値があればそれ)
+    broadcastComment?: string | null;
     airType: string;
     matchMethod: string;
     confidence: number;
@@ -2377,6 +2535,263 @@ export interface ReanalyzeSeriesResult {
 }
 
 /**
+ * 放送回コメントの修復 (旧データの移し替え) の実行状態
+ */
+export type SeriesCommentRepairState = 'running' | 'completed' | 'canceled' | 'failed';
+
+/**
+ * 自動メタデータ修復の対象範囲 (all = 欠落のある録画すべて / series = 指定シリーズ / recorded = 指定録画)
+ */
+export type SeriesRepairScope = 'all' | 'series' | 'recorded';
+
+/**
+ * 自動メタデータ修復の開始オプション
+ */
+export interface SeriesRepairOption {
+    scope?: SeriesRepairScope;
+    // scope が series のとき必須
+    seriesIds?: SeriesId[];
+    // scope が recorded のとき必須
+    recordedIds?: RecordedId[];
+}
+
+/**
+ * 自動メタデータ修復の実行状態
+ */
+export type SeriesRepairRunState = 'idle' | 'running' | 'completed' | 'canceled' | 'failed';
+
+/**
+ * 録画ごとの修復状態
+ */
+export type SeriesRepairState =
+    | 'pending'
+    | 'running'
+    | 'succeeded'
+    | 'transient-failed'
+    | 'no-data'
+    | 'manual-locked'
+    | 'excluded';
+
+/**
+ * 自動メタデータ修復の進捗・直近の実行結果・録画ごとの状態件数
+ */
+export interface SeriesRepairStatus {
+    state: SeriesRepairRunState;
+    // 直近の実行の対象範囲 (一度も実行していなければ null)
+    scope: SeriesRepairScope | null;
+    // 直近の実行の開始・終了時刻 (ms)
+    startedAt: UnixtimeMS | null;
+    finishedAt: UnixtimeMS | null;
+    error: string | null;
+    // 今回の実行の対象件数 (開始時に数えた件数)
+    total: number;
+    // 処理済み件数
+    processed: number;
+    // 補完が揃った件数
+    succeeded: number;
+    // 判定不能 (情報源に番組情報が無い・未確定のまま・再試行の上限到達) の件数
+    noData: number;
+    // 外部 API の一時障害で次回以降に再試行する件数
+    transientFailed: number;
+    // 手動確定・手動紐付けのため触らなかった件数
+    manualLocked: number;
+    // 録画またはシリーズが無くなっていて対象外にした件数
+    excluded: number;
+    // 録画中のため負荷を抑えて待った回数
+    throttled: number;
+    // 1 回の上限件数に達して止まったか
+    limitReached: boolean;
+    lastRecordedId: RecordedId;
+    // 直近に完了した時刻 (ms)。未実行なら null
+    lastRunAt: UnixtimeMS | null;
+    // 次の定期実行予定時刻 (ms)。定期実行が無効なら null
+    nextRunAt: UnixtimeMS | null;
+    // 修復状態ごとの録画件数 (DB 上の全録画)
+    stateCounts: { [state: string]: number };
+}
+
+/**
+ * 録画品質の自動検査の対象範囲
+ */
+export type SeriesQualityInspectionScope = 'all' | 'series' | 'recorded';
+
+/**
+ * 録画品質の自動検査の開始オプション
+ */
+export interface SeriesQualityInspectionOption {
+    scope?: SeriesQualityInspectionScope;
+    // scope が series のとき必須
+    seriesIds?: SeriesId[];
+    // scope が recorded のとき必須
+    recordedIds?: RecordedId[];
+}
+
+/**
+ * 録画品質の自動検査の進捗・直近の実行結果・検査状態ごとの件数
+ */
+export interface SeriesQualityInspectionStatus {
+    state: 'idle' | 'running' | 'completed' | 'canceled' | 'failed';
+    // 直近の実行の対象範囲 (一度も実行していなければ null)
+    scope: SeriesQualityInspectionScope | null;
+    startedAt: UnixtimeMS | null;
+    finishedAt: UnixtimeMS | null;
+    error: string | null;
+    // 今回の実行の候補件数 (開始時に数えた動画ファイル数)
+    total: number;
+    // 検査を試みた件数 (上限件数の対象)
+    processed: number;
+    // 検査が完了した件数
+    inspected: number;
+    // 検査済みで変化がない、または再試行期限内のため触らなかった件数
+    skipped: number;
+    // ffprobe のタイムアウトなど一時失敗の件数
+    transientFailed: number;
+    // 保存先のディレクトリが見えず再試行待ちにした件数 (削除扱いはしない)
+    storageOffline: number;
+    // ffprobe の失敗・ファイル欠落で解析に失敗した件数
+    analysisFailed: number;
+    // 検査中に録画や動画ファイルが無くなり対象外にした件数
+    excluded: number;
+    // 録画・エンコード・配信の負荷を避けるため待った回数
+    throttled: number;
+    // 1 回の上限件数に達して止まったか
+    limitReached: boolean;
+    lastVideoFileId: VideoFileId;
+    lastRunAt: UnixtimeMS | null;
+    nextRunAt: UnixtimeMS | null;
+    // 検査状態ごとの動画ファイル件数 (DB 上の全件)
+    stateCounts: { [state: string]: number };
+}
+
+/**
+ * 放送回コメントの修復の開始オプション
+ */
+export interface SeriesCommentRepairOption {
+    // true の場合 DB を変更せず、判定結果だけを作る (ドライラン)
+    dryRun?: boolean;
+    // 指定した場合、これらの作品だけを対象にする (未指定は全作品)
+    seriesIds?: SeriesId[];
+    // true の場合、中断した実行の続きから再開せず、先頭から新しく実行する
+    restart?: boolean;
+}
+
+/**
+ * 放送回コメントの修復の件数 (録画単位・話数単位・放送回単位)
+ */
+export interface SeriesCommentRepairCounts {
+    // 判定した録画の件数
+    recordings: number;
+    // 放送回への紐付けが変わる録画の件数 (紐付け)
+    linked: number;
+    // 既に同じ放送回へ紐付いていた録画の件数
+    alreadyLinked: number;
+    // 新しく作成する放送回の件数 (放送局 + 放送開始時刻で数える)
+    broadcastsCreated: number;
+    // 既存の放送回を内容ごと更新する件数
+    broadcastsUpdated: number;
+    // 自局の放送予定が無く、放送回を作らなかった録画の件数
+    noBroadcast: number;
+    // 照会に失敗して保留にした録画の件数
+    pending: number;
+    // 手動の話数コメントがあるため触らなかった録画の件数
+    manualSkipped: number;
+    // 作品・放送回が食い違うため触らなかった録画の件数
+    mismatched: number;
+    // 話数コメントを放送回由来と確定して空にした話数の件数 (話数コメント移行)
+    episodesMigrated: number;
+    // 放送回コメントと一致せず、話数共通のまま残した話数の件数 (残置)
+    episodesKept: number;
+    // 照会失敗の録画があるため判定を先送りした話数の件数 (保留)
+    episodesDeferred: number;
+    // 手動の話数コメントのため触らなかった話数の件数 (手動スキップ)
+    episodesManualSkipped: number;
+}
+
+/**
+ * ロールバックの結果
+ */
+export interface SeriesCommentRepairRollbackResult {
+    // 変更前の値へ戻した件数
+    restored: number;
+    // 既に変更前の状態だった件数
+    alreadyRestored: number;
+    // 修復で作成した放送回を削除した件数
+    deletedBroadcasts: number;
+    // 修復後に手で変更されているため戻さなかった項目の説明 (上限あり)
+    conflicts: string[];
+}
+
+/**
+ * 放送回コメントの修復の 1 回分の実行情報
+ */
+export interface SeriesCommentRepairRun {
+    runId: string;
+    state: SeriesCommentRepairState;
+    // 中断・失敗した実行のうち、続きから再開できるもの
+    resumable: boolean;
+    // 対象の作品 (未指定は全作品)
+    seriesIds: SeriesId[] | null;
+    startedAt: UnixtimeMS;
+    finishedAt: UnixtimeMS | null;
+    // 最後に完了した作品の ID (再開はこの次の作品から)
+    lastSeriesId: SeriesId;
+    seriesTotal: number;
+    seriesProcessed: number;
+    counts: SeriesCommentRepairCounts;
+    error: string | null;
+    rolledBackAt: UnixtimeMS | null;
+    rollback: SeriesCommentRepairRollbackResult | null;
+}
+
+/**
+ * ドライランの明細 1 件 (録画の判定 または 話数コメントの移行予定)
+ */
+export interface SeriesCommentRepairPreviewItem {
+    kind: 'recording' | 'episode';
+    seriesId: SeriesId;
+    recordedId: RecordedId | null;
+    episodeId: number | null;
+    // 録画: linked / noBroadcast / pending / manualSkipped / mismatched、話数: migrate / keep / deferred / manualSkipped
+    outcome: string;
+    detail: string;
+    // 自局の放送予定のコメント (表示用、200 文字で切り詰め)
+    programComment: string | null;
+}
+
+/**
+ * ドライランの結果 (メモリ上に保持し、再起動すると消える)
+ */
+export interface SeriesCommentRepairDryRun {
+    state: SeriesCommentRepairState;
+    seriesIds: SeriesId[] | null;
+    seriesTotal: number;
+    seriesProcessed: number;
+    startedAt: UnixtimeMS;
+    finishedAt: UnixtimeMS | null;
+    counts: SeriesCommentRepairCounts;
+    items: SeriesCommentRepairPreviewItem[];
+    // 明細が上限を超えて省略された場合 true (件数は全件を数えている)
+    itemsTruncated: boolean;
+    error: string | null;
+}
+
+/**
+ * 放送回コメントの修復の状態 (進捗・最新の実行・履歴)
+ */
+export interface SeriesCommentRepairStatus {
+    // 修復 (または ドライラン) が実行中か
+    running: boolean;
+    // 最新の実行 (無ければ null)
+    run: SeriesCommentRepairRun | null;
+    // 実行履歴 (新しい順)
+    runs: SeriesCommentRepairRun[];
+    // 続きから再開できる実行の ID (無ければ null)
+    resumableRunId: string | null;
+    // 最新のドライラン結果 (無ければ null)
+    dryRun: SeriesCommentRepairDryRun | null;
+}
+
+/**
  * シリーズ判定 1 ステップ分のトレース (どの照会に何を投げて何が返ったか)
  */
 export interface SeriesAnalyzeStep {
@@ -2465,6 +2880,76 @@ export interface MissingEpisodeProposal {
 }
 export interface MissingEpisodeProposals {
     proposals: MissingEpisodeProposal[];
+}
+
+/**
+ * 話数の収集状態 (シリーズ詳細のヒートマップ)
+ * - saved: 正常な録画がある
+ * - alternative: 品質異常の録画と、正常な別放送回の録画の両方がある (正常側が最良候補)
+ * - quality-issue: 録画はあるが最良候補でも drop / scramble / 欠落がある
+ * - missing: 放送済みと判定できるが録画が無い
+ * - not-aired: まだ放送されていないと判定できる (放送予定の未来分のみ)
+ * - unknown: 放送済みかどうか判定できない、または話数が不明
+ */
+export type SeriesCollectionState = 'saved' | 'alternative' | 'quality-issue' | 'missing' | 'not-aired' | 'unknown';
+/** 品質異常の話数に対する将来の再放送予定 (提案のみ。予約・取り込み・元録画の削除は行わない) */
+export interface SeriesCollectionReplacement {
+    programId: ProgramId;
+    channelId: ChannelId;
+    name: string;
+    startAt: UnixtimeMS;
+    endAt: UnixtimeMS;
+}
+export interface SeriesCollectionEpisode {
+    /** 話数の所属シーズン。話数が不明な枠は null */
+    seasonNumber: number | null;
+    /** 話数番号。話数が不明な枠は null */
+    episodeNumber: number | null;
+    /** 話数 ID (シリーズ詳細の話数一覧と結び付ける)。録画もエピソードも無い枠は null */
+    episodeId: number | null;
+    state: SeriesCollectionState;
+    /** この話数に紐づく録画の件数 (録画ファイル数ではない) */
+    recordedCount: number;
+    /** そのうち保存先が実在し再生候補にできる録画の件数 */
+    playableCount: number;
+    /** 最良候補の録画 ID。再生候補が無い枠は null */
+    bestRecordedId: number | null;
+    /** シリーズ詳細の話数一覧 (GET /api/series/{seriesId}/episodes) での位置。その一覧に出ない枠は null */
+    listIndex: number | null;
+    /** 状態の理由 (画面の説明文に使う) */
+    reasons: string[];
+    /** 品質異常の話数に対する再放送候補。他の状態では空 */
+    replacements: SeriesCollectionReplacement[];
+}
+export interface SeriesCollectionSummary {
+    /** 正常な録画がある話数 (saved + alternative) */
+    normalEpisodes: number;
+    /** 欠番 (放送済みで録画が無い話数) */
+    missingEpisodes: number;
+    /** 録画はあるが品質異常の話数 */
+    qualityIssueEpisodes: number;
+    notAiredEpisodes: number;
+    /** 判定できない話数と、話数が不明な録画の枠 */
+    unknownEpisodes: number;
+    /** 話数として判定した枠の数 (話数が不明な枠を除く) */
+    episodeCount: number;
+    /** シリーズに紐づく録画の件数 */
+    recordedCount: number;
+    /** 同じ話数に録画が 2 件以上ある話数の数 (SeriesContinuity の重複と同じ数え方) */
+    duplicateEpisodeCount: number;
+    counts: Record<SeriesCollectionState, number>;
+}
+export interface SeriesCollection {
+    seriesId: number;
+    title: string;
+    /** 再放送候補の検索に失敗した場合のみ true */
+    replacementSearchFailed?: boolean;
+    /** 放送予定総話数。不明なら null (不明な場合は欠番を判定せず、既知の録画の範囲内だけを扱う) */
+    totalEpisodes: number | null;
+    /** 話数の枠が多すぎるため episodes を切り詰めたとき true (summary は切り詰め前の全体) */
+    truncated: boolean;
+    summary: SeriesCollectionSummary;
+    episodes: SeriesCollectionEpisode[];
 }
 
 // システム設定 (トップレベルキーごとの値。詳細な形は src/model/api/config/AppSettingSchema.ts が正)
@@ -3042,3 +3527,358 @@ export interface ProgramReminder {
 export interface ProgramReminderItems { reminders: ProgramReminder[]; }
 export interface ProgramReminderResponse { reminder: ProgramReminder | null; }
 export interface AddProgramReminderOption { programId: ProgramId; minutesBefore: number; }
+
+/** 録画品質の判定結果。数値を取得できない場合は counts を null とする。 */
+export type RecordedQualityLevel = 'verified-normal' | 'assumed-normal' | 'drop-detected' | 'scramble-detected' | 'incomplete' | 'unknown';
+export type RecordedQualitySeverity = 'none' | 'warning' | 'error';
+/**
+ * 判定理由の code。判定結果と同じ値 (level) のほかに、unknown の不足理由を表す値を持つ。
+ * 不足理由: no-drop-log (ドロップログなし) / no-session (録画セッション情報なし) / inspection-pending (品質検査待ち) /
+ * storage-offline (保存先オフライン) / analysis-failed (ファイル解析失敗) / insufficient-evidence (判定材料不足)
+ */
+export type RecordedQualityReasonCode =
+    | RecordedQualityLevel
+    | 'no-drop-log'
+    | 'no-session'
+    | 'inspection-pending'
+    | 'storage-offline'
+    | 'analysis-failed'
+    | 'insufficient-evidence';
+export interface RecordedQualityReason {
+    code: RecordedQualityReasonCode;
+    message: string;
+}
+export interface RecordedQuality {
+    level: RecordedQualityLevel;
+    severity: RecordedQualitySeverity;
+    reasons: RecordedQualityReason[];
+    counts: { error: number; drop: number; scrambling: number } | null;
+}
+/** 実ファイルの検査結果。inspectedRangeClean は検査範囲を見ていないなら null (false は検査範囲に異常あり) */
+export interface RecordedQualityInspection {
+    fileExists: boolean;
+    containerParsed: boolean;
+    hasVideoOrAudio: boolean;
+    durationPlausible: boolean;
+    inspectedRangeClean: boolean | null;
+}
+export interface RecordedQualityInput {
+    dropLog: Pick<DropLogFile, 'errorCnt' | 'dropCnt' | 'scramblingCnt'> | null;
+    /** 録画結果。録画セッションが無い録画は null (status/gapSec が null なのは「結果はあるが内容が不明」) */
+    recordingResult: { status: RecordedItem['recordingStatus'] | null; gapSec: number | null } | null;
+    source: 'local' | 'external' | null;
+    /** ファイル検査結果。未指定・null は未検査 (ドロップログの無い録画を正常相当にする根拠の 1 つ) */
+    inspection?: RecordedQualityInspection | null;
+    /** 保存先が切断・削除されている。未指定は false。判定は unknown (削除扱いにはしない) */
+    storageOffline?: boolean;
+    /** ファイル解析 (ffprobe など) が失敗した。未指定は false */
+    analysisFailed?: boolean;
+}
+
+/** 話数ごとにページングした録画候補 */
+export interface SeriesEpisodesResult {
+    total: number;
+    offset: number;
+    limit: number;
+    episodes: SeriesEpisodeGroup[];
+}
+export interface SeriesEpisodeGroup {
+    /** 話数が確定している場合の話数 ID。話数不明は null (一時キーは入れない) */
+    episodeId: number | null;
+    /**
+     * 一覧内で一意な話数グループのキー。`e:<episodeId>` (話数確定)、`b:<broadcastId>` (話数不明で同じ放送回の録画を束ねたもの)、
+     * `r:<recordedId>` (話数不明で放送回も無い録画)。画面の :key や一覧の識別に使う
+     */
+    episodeGroupKey: string;
+    number: number | null;
+    title: string | null;
+    comment: string | null;
+    thumbnail: string | null;
+    watchStatus: 'unwatched' | 'watching' | 'watched' | null;
+    broadcasts: SeriesEpisodeBroadcast[];
+}
+export interface SeriesEpisodeBroadcast {
+    /** 放送回 ID。放送回が無い録画のグループは null */
+    broadcastId: number | null;
+    /**
+     * 話数グループ内で一意な放送回グループのキー。`b:<broadcastId>` (放送回あり) または `r:<recordedId>` (放送回なし、録画ごと)
+     */
+    broadcastGroupKey: string;
+    /**
+     * 局名・開始時刻の出所。`confirmed` は放送回 (放送予定) 由来、`recording-only` は放送回が無く録画由来の値だけを出している。
+     * recording-only の値を放送予定で確認済みとして扱わないこと
+     */
+    metadataStatus: 'confirmed' | 'recording-only';
+    channelId: number | null;
+    channelName: string | null;
+    startAt: number | null;
+    airType: 'first' | 'rerun' | 'delayed' | 'unknown';
+    /** この放送回のサブタイトル。放送回が無い場合は話数共通のサブタイトル (作品辞書由来) */
+    subTitle: string | null;
+    broadcastComment: string | null;
+    recordings: SeriesEpisodeRecording[];
+}
+export interface SeriesEpisodeRecording {
+    recordedId: number;
+    videoFiles: Array<{ id: number; type: string; name: string; size: number; width: number | null; height: number | null; bitRate: number | null }>;
+    qualityLevel: RecordedQualityLevel;
+    /** qualityLevel が unknown のときの不足理由 (RecordedQualityReason.code)。サーバが付けたときだけ入る */
+    qualityReasonCodes?: RecordedQualityReasonCode[];
+    source: 'local';
+    reasons: string[];
+}
+
+/** 受信バックエンドの登録内容と Service のライブ用監視状態 */
+export interface BackendInfo {
+    id: string;
+    name: string;
+    kind: 'mirakurun' | 'mirakc' | 'edcb' | 'http-ts' | 'dlna-live';
+    isDefault: boolean;
+    priority: number;
+    enabled: boolean;
+    useForLive: boolean;
+    useForRecording: boolean;
+    channels: number[] | null;
+    maxConcurrent: number | null;
+    displayUrl: string;
+    runtime: {
+        backendId: string;
+        health: 'healthy' | 'degraded' | 'down';
+        breaker: { state: 'closed' | 'open' | 'half-open'; consecutiveFailures: number; openedAt: number | null };
+        lastStatus: { ok: boolean; checkedAt: number; error: string | null } | null;
+        lastStream: { ok: boolean; at: number; error: string | null } | null;
+        activeUpstreams: number;
+        lastError: string | null;
+    };
+}
+/** DLNA sidecar とキャッシュの API */
+export type DlnaStatus = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaStatus;
+export type DlnaDiscoverResult = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaDiscoverResult;
+export type DlnaSyncResult = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaSyncResult;
+export type DlnaPlaybackAvailability = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaPlaybackAvailability;
+export type DlnaPlaybackStatus = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaPlaybackStatus;
+export type DlnaPlaybackResourceInfo = import('./src/model/dlna/sync/IDlnaSyncModel').DlnaPlaybackResourceInfo;
+export interface DlnaDevice {
+    id: number; udn: string; friendlyName: string; manufacturer: string | null; modelName: string | null;
+    modelNumber: string | null; firmware: string | null; location: string; profile: string;
+    capabilities: Record<string, unknown>; online: boolean; lastSeenAt: number | null; lastSyncedAt: number | null;
+    createdAt: number; updatedAt: number;
+}
+export interface DlnaItem {
+    id: number; deviceId: number; objectId: string; parentId: string; kind: 'container' | 'item'; title: string;
+    upnpClass: string | null; metadata: Record<string, unknown>; protection: Record<string, unknown> | null;
+    resources: unknown[]; durationSec: number | null; startAt: number | null; channelName: string | null;
+    updatedAt: number; lastSeenSyncId: number; stale: boolean;
+}
+export interface DlnaItemPage { total: number; items: DlnaItem[]; }
+
+// ------------------------------------------------------------------
+// 転送ジョブ (レコーダーとの Move / ダビング受信。管理者限定)
+// ------------------------------------------------------------------
+export type TransferMode = import('./src/model/transfer/TransferTypes').TransferMode;
+export type TransferState = import('./src/model/transfer/TransferTypes').TransferState;
+export type TransferJob = import('./src/model/transfer/TransferTypes').TransferJobView;
+export type TransferPreviewResult = import('./src/model/transfer/TransferTypes').TransferPreviewResult;
+export type TransferProgressEvent = import('./src/model/transfer/TransferTypes').TransferProgressEvent;
+export interface TransferEvent { id: number; jobId: number; at: number; state: TransferState; message: string | null; }
+export interface TransferJobPage { total: number; items: TransferJob[]; }
+export interface TransferJobDetail { job: TransferJob; events: TransferEvent[]; }
+export interface TransferPreviewOption { deviceId: number; objectIds: string[]; mode: TransferMode; resourceIndex?: number | null; }
+export interface TransferCreateOption extends TransferPreviewOption { acknowledgeWarnings: boolean; }
+export interface TransferResolveOption { action: 'complete' | 'fail'; }
+export interface TransferReceiveStartOption { interface: string; }
+/** ダビング受信の状態 (受信中でなければ null)。port はサーバの transfer 設定値 */
+export type TransferReceiveStatus = import('./src/model/transfer/ITransferJobManageModel').TransferReceiveStatus;
+// ------------------------------------------------------------------
+// DLNA / DTCP-IP 認証情報 (機器証明書・秘密鍵の登録・管理。管理者限定)
+// ------------------------------------------------------------------
+
+export type DtcpCredentialId = number;
+
+// 一覧・作成・更新の応答。証明書・秘密鍵の値は含めない (値は reveal でだけ返す)
+export interface DtcpCredentialItem {
+    id: DtcpCredentialId;
+    name: string;
+    // 証明書の SHA-256 の先頭 16 文字
+    certificateFingerprint: string;
+    // 証明書の機器 ID (16 進大文字 10 桁)
+    deviceId: string;
+    // 有効なプロファイル (同時に 1 件だけ)
+    isActive: boolean;
+    // 証明書・秘密鍵が保存されているか (検証を通過したものだけが保存されるため、通常は両方 true)
+    hasCertificate: boolean;
+    hasPrivateKey: boolean;
+    createdAt: UnixtimeMS;
+    updatedAt: UnixtimeMS;
+}
+
+export interface DtcpCredentialItems {
+    items: DtcpCredentialItem[];
+}
+
+export interface CreateDtcpCredentialOption {
+    name: string;
+    // 16 進文字列 (176 文字、空白・改行を含んでよい)
+    certificate: string;
+    // 16 進文字列 (40 文字、空白・改行を含んでよい)
+    privateKey: string;
+}
+
+export interface UpdateDtcpCredentialOption {
+    // 名前だけを変える場合は name のみ指定する
+    name?: string;
+    // 値を差し替える場合は certificate と privateKey を必ず両方指定する
+    certificate?: string;
+    privateKey?: string;
+}
+
+// reveal は認証有効時のシステム管理者のパスワード再入力が必要
+export interface DtcpRevealOption {
+    password: string;
+}
+
+export interface DtcpCredentialReveal {
+    id: DtcpCredentialId;
+    name: string;
+    certificateFingerprint: string;
+    deviceId: string;
+    // 16 進文字列 (小文字)
+    certificate: string;
+    privateKey: string;
+}
+
+export interface DtcpCredentialBackupProfile {
+    name: string;
+    // ISecretCrypto で暗号化されたまま (別の鍵の環境では復元できない)
+    certificateEnc: string;
+    privateKeyEnc: string;
+    certificateFingerprint: string;
+    deviceId: string;
+    isActive: boolean;
+}
+
+export interface DtcpCredentialBackup {
+    format: 'epgstation-dtcp-credentials';
+    version: 1;
+    createdAt: UnixtimeMS;
+    profiles: DtcpCredentialBackupProfile[];
+}
+
+export interface DtcpCredentialRestoreResult {
+    // 復元したプロファイル数
+    restored: number;
+    // 指紋が既に登録済みのため取り込まなかったプロファイル数
+    skipped: number;
+    // 復元時に有効化したか (現在有効なプロファイルが無く、バックアップ内に有効なものが 1 件だけあった場合のみ true)
+    activated: boolean;
+}
+
+// ------------------------------------------------------------------
+// キャプチャライブラリ (キャプチャ画像の保存・検索・アルバム)
+// ------------------------------------------------------------------
+
+export type CaptureId = number;
+export type CaptureSource = 'epgstation' | 'konomitv' | 'import';
+export type CaptureSortKey = 'capturedAt' | 'broadcastAt' | 'playbackPosition';
+export type CaptureAlbumBy = 'series' | 'program' | 'episode';
+
+export interface CaptureItem {
+    id: CaptureId;
+    sha256: string;
+    mimeType: 'image/jpeg' | 'image/png';
+    width: number | null;
+    height: number | null;
+    size: number;
+    /** 撮影日時 (UNIX ms) */
+    capturedAt: number;
+    /** 放送日時 (番組の放送開始、UNIX ms)。不明なら null */
+    broadcastAt: number | null;
+    networkId: number | null;
+    serviceId: number | null;
+    eventId: number | null;
+    channelName: string | null;
+    title: string | null;
+    episodeTitle: string | null;
+    seriesTitle: string | null;
+    episodeNumber: number | null;
+    recordedId: RecordedId | null;
+    videoFileId: VideoFileId | null;
+    /** 録画の再生位置 (秒)。ライブ撮影なら null */
+    playbackPosition: number | null;
+    isCaptionComposited: boolean;
+    isCommentComposited: boolean;
+    isSuperimposeComposited: boolean;
+    captionText: string | null;
+    favorite: boolean;
+    tags: string[];
+    source: CaptureSource;
+    createdAt: number;
+}
+
+export interface CaptureListOption {
+    title?: string;
+    titleExact?: string;
+    seriesTitle?: string;
+    seriesTitleExact?: string;
+    episodeNumber?: number;
+    channelName?: string;
+    captionText?: string;
+    tag?: string;
+    favorite?: boolean;
+    capturedFrom?: number;
+    capturedTo?: number;
+    broadcastFrom?: number;
+    broadcastTo?: number;
+    sort?: CaptureSortKey;
+    order?: 'asc' | 'desc';
+    offset?: number;
+    limit?: number;
+}
+
+export interface CaptureListResult {
+    total: number;
+    offset: number;
+    limit: number;
+    items: CaptureItem[];
+}
+
+export interface CaptureUpdateOption {
+    favorite?: boolean;
+    tags?: string[];
+}
+
+export interface CaptureAlbumItem {
+    by: CaptureAlbumBy;
+    label: string;
+    seriesTitle: string | null;
+    title: string | null;
+    episodeNumber: number | null;
+    count: number;
+    coverCaptureId: CaptureId;
+    latestCapturedAt: number;
+}
+
+export interface CaptureAlbumItems {
+    items: CaptureAlbumItem[];
+}
+
+export interface CaptureRebuildResult {
+    scanned: number;
+    added: number;
+    skipped: number;
+    failed: number;
+}
+
+export interface CaptureWatchTarget {
+    recordedId: RecordedId;
+    videoFileId: VideoFileId | null;
+    /** 位置が確定できたときだけ秒。確定できないときは null (位置を付けずに開く) */
+    playbackPosition: number | null;
+    matchedBy: 'capture' | 'program';
+}
+
+export interface CaptureUploadResult {
+    capture: CaptureItem;
+    /** false なら同じ画像が既に登録されていて、既存のものを返している */
+    isNew: boolean;
+}

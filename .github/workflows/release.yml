@@ -1,112 +1,224 @@
 name: Release
 
-# タグを push すると 3 OS 分のビルド成果物を作り、GitHub Release を自動作成する
 on:
   push:
     tags: ['*']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to release
+        type: string
+        required: true
+      dry_run:
+        description: Validate without publishing
+        type: boolean
+        default: true
+        required: true
 
 permissions:
-  contents: write
+  contents: read
 
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+# 流れ: validate (タグ・祖先・候補 run・期待値の照合) → 再利用できなければ web/test/build → Docker → verify → publish。
+# dry_run では packages: write / contents: write の job を起動しない (validate の判定と verify までを行う)。
 jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      sha: ${{ steps.tag.outputs.sha }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+      dry_run: ${{ steps.tag.outputs.dry_run }}
+      reusable: ${{ steps.decide.outputs.reusable == 'true' && 'true' || 'false' }}
+      artifact_run_id: ${{ steps.decide.outputs.reusable == 'true' && steps.resolve.outputs.run_id || github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate tag and main ancestry
+        id: tag
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          echo "dry_run=$DRY_RUN" >> "$GITHUB_OUTPUT"
+          node scripts/ci/release-tag.js "$TAG"
+          git show-ref --verify --quiet "refs/tags/$TAG" || { echo 'Tag not found' >&2; exit 1; }
+          sha=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          git merge-base --is-ancestor "$sha" refs/remotes/origin/main || { echo 'Tag is not in main history' >&2; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Find eligible main CI run
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.tag.outputs.sha }}
+        run: |
+          set -euo pipefail
+          node scripts/ci/artifact-resolve.js "$GITHUB_REPOSITORY" "$SHA" > "$RUNNER_TEMP/resolved.json"
+          node -e 'const r = require(process.argv[1]); require("fs").appendFileSync(process.env.GITHUB_OUTPUT, "candidate=" + r.reusable + "\nrun_id=" + (r.runId || "") + "\n")' "$RUNNER_TEMP/resolved.json"
+      - name: Record that no candidate exists
+        if: steps.resolve.outputs.candidate != 'true'
+        env:
+          REASON: no eligible main CI run for this commit
+        run: |
+          printf '### Release reuse decision\n\n- Reusable: false\n- Reason: %s\n' "$REASON" >> "$GITHUB_STEP_SUMMARY"
+      - name: Download candidate release artifacts
+        if: steps.resolve.outputs.candidate == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: candidate
+          run-id: ${{ steps.resolve.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Download candidate Docker digests
+        if: steps.resolve.outputs.candidate == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: docker-digest-*
+          path: candidate
+          run-id: ${{ steps.resolve.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Decide reuse against the expected manifest
+        id: decide
+        if: steps.resolve.outputs.candidate == 'true'
+        env:
+          SHA: ${{ steps.tag.outputs.sha }}
+        run: node scripts/ci/release-reuse.js decide candidate "$SHA" "$GITHUB_WORKSPACE"
+      - name: Plan Docker tags (read only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100" | jq '[.[][] | .name]' > "$RUNNER_TEMP/existing-tags.json"
+          plan=$(node scripts/ci/docker-tags.js "$TAG" "$RUNNER_TEMP/existing-tags.json")
+          printf '### Planned Docker tags\n\n%s\n' "$plan" >> "$GITHUB_STEP_SUMMARY"
+
+  web:
+    needs: validate
+    if: needs.validate.outputs.reusable != 'true'
+    uses: ./.github/workflows/_web.yml
+    with:
+      ref: ${{ needs.validate.outputs.sha }}
+
+  test:
+    needs: validate
+    if: needs.validate.outputs.reusable != 'true'
+    uses: ./.github/workflows/_test.yml
+    with:
+      ref: ${{ needs.validate.outputs.sha }}
+
   build:
-    name: build-${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    # test と並行に進める。test の成功は verify が要求する
+    needs: [validate, web]
+    if: needs.validate.outputs.reusable != 'true' && needs.web.result == 'success'
+    uses: ./.github/workflows/_build.yml
+    with:
+      ref: ${{ needs.validate.outputs.sha }}
+      web-artifact: web-dist
+
+  # 再利用できない場合だけ、push 付きで再ビルドする。dry_run では起動しない (packages: write のため)。
+  docker-build:
+    needs: validate
+    if: needs.validate.outputs.reusable != 'true' && needs.validate.outputs.dry_run != 'true'
+    uses: ./.github/workflows/_docker.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      ref: ${{ needs.validate.outputs.sha }}
+      push: true
+
+  # 同じ run の digest (再利用なら候補 run、再ビルドなら本 run) を正式タグへ付ける。tag 指定の経路のみ。
+  docker-publish:
+    # 再利用のときは docker-build が skipped になる。状態関数が無いと、skipped の先にあるこの job も自動で skipped になる
+    needs: [validate, docker-build, verify]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.validate.outputs.dry_run != 'true' && needs.validate.result == 'success' && (needs.validate.outputs.reusable == 'true' || needs.docker-build.result == 'success') }}
+    uses: ./.github/workflows/docker.yml
+    permissions:
+      contents: read
+      packages: write
+      actions: read
+    with:
+      ref: ${{ needs.validate.outputs.sha }}
+      tag: ${{ needs.validate.outputs.tag }}
+      digest-run-id: ${{ needs.validate.outputs.artifact_run_id }}
+
+  verify:
+    needs: [validate, build, test]
+    if: always() && needs.validate.result == 'success' && (needs.validate.outputs.reusable == 'true' || (needs.build.result == 'success' && needs.test.result == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macOS-latest]
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: EPGStation
-
-      - name: Read Mirakurun revision
-        id: mirakurunRevision
-        shell: bash
-        run: echo "revision=$(tr -d '\r\n' < EPGStation/.github/mirakurun-revision)" >> "$GITHUB_OUTPUT"
-
-      - name: Use Node.js 24.x
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24.x
-
-      - name: install winser on windows
-        if: runner.os == 'Windows'
-        run: npm install winser -g
-
-      - name: Mirakurun Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.mirakurunRevision.outputs.revision }}
-          repository: stuayu/Mirakurun
-          path: Mirakurun
-
-      - name: Mirakurun build and install
-        working-directory: Mirakurun
-        run: npm install
-
-      - name: Install all
-        working-directory: EPGStation
-        run: |
-          npm ci
-          cd client && npm ci
-
-      - name: Build EPGStation
-        working-directory: EPGStation
-        if: runner.os == 'Windows'
-        run: npm run build-win
-
-      - name: Build EPGStation
-        working-directory: EPGStation
-        if: runner.os != 'Windows'
-        run: npm run build
-
-      - name: Create build manifest
-        working-directory: EPGStation
-        run: node scripts/create-build-manifest.js --mirakurun-dir ../Mirakurun
-
-      - name: Compress Project
-        shell: bash
-        run: |
-          # 配布物にリポジトリの .git を含めない
-          rm -rf EPGStation/.git Mirakurun/.git
-          7z a -t7z -mx=9 -m0=lzma2 -md=256m -mfb=273 -ms=on "EPGStation-${{ matrix.os }}.7z" ./EPGStation
-          7z a -t7z -mx=9 -m0=lzma2 -md=256m -mfb=273 -ms=on "Mirakurun-${{ matrix.os }}.7z" ./Mirakurun
-
-      - name: Upload build assets
-        uses: actions/upload-artifact@v4
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download reused release artifact
+        if: needs.validate.outputs.reusable == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-${{ matrix.os }}
-          path: |
-            EPGStation-${{ matrix.os }}.7z
-            Mirakurun-${{ matrix.os }}.7z
-          retention-days: 7
+          path: artifact
+          run-id: ${{ needs.validate.outputs.artifact_run_id }}
+          github-token: ${{ github.token }}
+      - name: Download rebuilt release artifact
+        if: needs.validate.outputs.reusable != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ matrix.os }}
+          path: artifact
+      - name: Verify checksums and archive contents
+        run: node scripts/ci/artifact-verify.js artifact
+      - name: Verify expected manifest values
+        env:
+          OS_LABEL: ${{ matrix.os }}
+          SHA: ${{ needs.validate.outputs.sha }}
+        run: node scripts/ci/release-reuse.js verify artifact "$OS_LABEL" "$SHA" "$GITHUB_WORKSPACE"
 
-  release:
-    name: create release
-    needs: build
+  # contents: write はここだけ。dry_run では起動しない。
+  publish:
+    needs: [validate, verify, docker-publish]
+    if: ${{ !cancelled() && needs.validate.outputs.dry_run != 'true' && needs.validate.result == 'success' && needs.verify.result == 'success' && needs.docker-publish.result == 'success' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
     steps:
-      - name: Download build assets
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
-          merge-multiple: true
-          path: assets
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          # workflow_dispatch でタグ以外から実行された場合に備えて明示指定する
-          tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
-          draft: false
-          # rc / beta / alpha を含むタグはプレリリース扱いにする
-          prerelease: ${{ contains(github.ref_name, 'rc') || contains(github.ref_name, 'beta') || contains(github.ref_name, 'alpha') }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: assets/*.7z
+          path: downloads
+          run-id: ${{ needs.validate.outputs.artifact_run_id }}
+          github-token: ${{ github.token }}
+      - name: Prepare release assets
+        run: node scripts/ci/release-publish.js prepare downloads release-assets
+      - name: Create verified draft and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: node scripts/ci/release-publish.js publish "$GITHUB_REPOSITORY" "$TAG" release-assets

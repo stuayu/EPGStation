@@ -33,6 +33,11 @@ html.native-video-active *:has(.native-video-placeholder) {
     background: transparent;
 }
 
+/*
+ * 操作バー。DPlayer のコントローラに合わせる (背景グラデーションは高さ 98px の mask 相当、
+ * 上段のシークバーは 24px の当たり判定、下段のボタンは 44px = タップ領域の目安)。
+ * 映像の上に重なるため、バーの余白部分はポインタを通し、ボタン・シークバーだけが受ける。
+ */
 .native-video-bar {
     position: absolute;
     right: 0;
@@ -41,44 +46,80 @@ html.native-video-active *:has(.native-video-placeholder) {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 10px;
-    padding: 16px 8px 4px;
-    background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.75));
+    gap: 0;
+    /* 上の余白は背景グラデーションの透明部分 (DPlayer の mask の 15%) */
+    padding: 28px max(8px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    background: linear-gradient(rgba(0, 0, 0, 0) 15%, rgba(0, 0, 0, 0.7));
     color: #fff;
     font-size: 12px;
     line-height: 1.4;
+    pointer-events: none;
+    opacity: 1;
+    visibility: visible;
+    transition:
+        opacity 0.3s ease,
+        visibility 0.3s ease;
 }
 
-.native-video-status {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow-wrap: anywhere;
+.native-video-bar > * {
+    pointer-events: auto;
 }
 
-.native-video-stats,
-.native-video-note {
+/* 自動非表示。ポインタ操作中・フォーカス中は親が is-hidden を付けないが、CSS でも隠さない */
+.native-video-bar.is-hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.native-video-bar.is-hidden:focus-within {
+    opacity: 1;
+    visibility: visible;
+}
+
+/* 上段: 録画のシークバー (ライブでは描かない) */
+.native-video-seek {
     flex: 1 1 100%;
     min-width: 0;
-    overflow-wrap: anywhere;
-    opacity: 0.85;
-}
-
-.native-video-timeline {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex: 1 1 100%;
 }
 
 .native-video-range {
     position: relative;
-    flex: 1 1 auto;
-    min-width: 0;
+    width: 100%;
+    height: 24px;
 }
 
-.native-video-range input {
-    display: block;
-    width: 100%;
+/* 見た目の帯。上下中央に 4px。つまみより下に描く */
+.native-video-track {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    left: 0;
+    height: 4px;
+    margin-top: -2px;
+    background: rgba(255, 255, 255, 0.2);
+    pointer-events: none;
+}
+
+.native-video-track > span {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+}
+
+.native-video-buffered {
+    background: #fff;
+}
+
+.native-video-played {
+    background: #00b5ff;
+}
+
+/* CM 区間は赤い帯で重ねる (BaseVideo の CM 表示と同じ色) */
+.native-video-cm {
+    z-index: 1;
+    background: rgba(244, 67, 54, 0.58);
 }
 
 .native-video-chapter {
@@ -86,16 +127,149 @@ html.native-video-active *:has(.native-video-placeholder) {
     top: 50%;
     width: 2px;
     height: 8px;
-    background: white;
+    margin-top: -4px;
+    margin-left: -1px;
+    background: #fff;
+    z-index: 2;
     pointer-events: none;
-    transform: translateY(-50%);
 }
 
-.native-video-timeline span {
+.native-video-thumb {
+    position: absolute;
+    top: 50%;
+    width: 12px;
+    height: 12px;
+    margin-top: -6px;
+    margin-left: -6px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 3px rgba(0, 0, 0, 0.4);
+    z-index: 3;
+    pointer-events: none;
+    transition: transform 0.15s ease;
+}
+
+/* 透明な input が操作を受ける。キーボードのフォーカスはつまみで示す */
+.native-video-input {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 4;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+.native-video-input:disabled {
+    cursor: default;
+}
+
+.native-video-range:focus-within .native-video-thumb {
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.6);
+}
+
+/* 下段: ボタン・時刻・状態 (左) と再読み込み・キャプチャ (右) */
+.native-video-controls-row {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    min-width: 0;
+}
+
+.native-video-group {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+}
+
+.native-video-group-right {
+    margin-left: auto;
+}
+
+.native-video-bar .native-video-btn.v-btn {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    padding: 0;
+}
+
+.native-video-bar .native-video-btn.is-spinning .v-icon {
+    animation: native-video-spin 1s linear infinite;
+}
+
+@keyframes native-video-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.native-video-time {
+    padding: 0 6px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    text-shadow: 0 0 2px rgba(0, 0, 0, 0.5);
 }
 
-/* 録画シークバーは操作バーの flex に直接並べる (ルートの箱を作らず、子を従来どおり 1 段の flex として扱う) */
-.native-video-seek {
-    display: contents;
+.native-video-live {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 10px;
+    font-size: 13px;
+    white-space: nowrap;
+    text-shadow: 0 0 2px rgba(0, 0, 0, 0.5);
+}
+
+.native-video-live::before {
+    content: '';
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-right: 5px;
+    border-radius: 50%;
+    background: #f44336;
+}
+
+/* 読み込み中・停止・エラーの文言。操作バーを埋めないよう 1 行で省略する */
+.native-video-status {
+    max-width: 60%;
+    min-width: 0;
+    margin-left: 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.85;
+    font-size: 12px;
+}
+
+/* 動きを抑える設定では、自動非表示の fade と回転を止める */
+@media (prefers-reduced-motion: reduce) {
+    .native-video-bar,
+    .native-video-thumb {
+        transition: none;
+    }
+
+    .native-video-bar .native-video-btn.is-spinning .v-icon {
+        animation: none;
+    }
+}
+
+/*
+ * 画質メニュー。v-menu の中身は body 直下へ出るため、幅はこのファイルのトップレベルに置く。
+ * 希望幅は width で持たせ、狭い端末では共通の .menu-card (max-width: calc(100vw - 32px)) で縮む。
+ */
+.native-video-quality-card {
+    width: 260px;
+}
+
+.native-video-quality-card .v-list-item-title {
+    white-space: normal;
 }

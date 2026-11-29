@@ -1,0 +1,105 @@
+name: Android
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ''
+      web-artifact:
+        type: string
+        default: web-dist
+    secrets:
+      EPGS_ANDROID_KEYSTORE_BASE64:
+        required: false
+      EPGS_ANDROID_KEYSTORE_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/node-install
+        with:
+          directory: mobile
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.web-artifact }}
+          path: client/dist
+      - name: Sync Android
+        working-directory: mobile
+        run: npx cap sync android
+      # fork・dependabot の PR と、鍵が未登録のときは使い捨ての debug 鍵になる。固定鍵の APK と混ざらないよう別名にする
+      - name: Build debug APK
+        id: apk
+        working-directory: mobile/android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.EPGS_ANDROID_KEYSTORE_BASE64 }}
+          EPGS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.EPGS_ANDROID_KEYSTORE_PASSWORD }}
+          CERT_SHA256: ${{ vars.EPGS_ANDROID_CERT_SHA256 }}
+          UNTRUSTED: ${{ github.event.pull_request.head.repo.fork == true || github.actor == 'dependabot[bot]' }}
+        run: |
+          if [[ -n "$KEYSTORE_BASE64" ]]; then
+            umask 077
+            keystore="$RUNNER_TEMP/android-signing.p12"
+            trap 'rm -f "$keystore"' EXIT
+            base64 --decode <<< "$KEYSTORE_BASE64" > "$keystore"
+            unset KEYSTORE_BASE64
+            # daemon と build cache に鍵・パスワードを残さない
+            EPGS_ANDROID_KEYSTORE="$keystore" ./gradlew --no-daemon --no-build-cache assembleDebug
+            echo "artifact=android-debug-apk" >> "$GITHUB_OUTPUT"
+          elif [[ "$UNTRUSTED" != true && -n "$CERT_SHA256" ]]; then
+            echo "The signing certificate is registered but its secret is missing" >&2
+            exit 1
+          else
+            echo "::warning::No signing secret; the APK uses a throwaway debug key (scripts/android-signing-setup.sh)"
+            ./gradlew assembleDebug
+            echo "artifact=android-debug-apk-throwaway-key" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify APK signature
+        if: steps.apk.outputs.artifact == 'android-debug-apk'
+        env:
+          CERT_SHA256: ${{ vars.EPGS_ANDROID_CERT_SHA256 }}
+        run: scripts/ci/android-verify-signature.sh mobile/android/app/build/outputs/apk/debug/app-debug.apk "$CERT_SHA256"
+      - name: Upload debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.apk.outputs.artifact }}
+          path: mobile/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ github.ref == 'refs/heads/main' && 30 || 14 }}
+      - name: Check formatting
+        working-directory: mobile/android
+        run: ./gradlew spotlessCheck
+      - name: Android lint
+        working-directory: mobile/android
+        run: ./gradlew lintDebug
+      - name: Unit tests
+        working-directory: mobile/android
+        run: ./gradlew testDebugUnitTest
+      - name: Upload failure reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-failure-reports
+          path: |
+            mobile/android/**/build/reports/**
+            mobile/android/**/build/test-results/**
+          if-no-files-found: warn
+          retention-days: 3

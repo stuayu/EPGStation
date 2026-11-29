@@ -32,6 +32,7 @@ function fixture() {
             { findId: async () => recorded },
             db,
             resolver,
+            { findById: async id => ({ id, subTitle: null, comment: null, manualComment: null, manualLock: false }) },
         ),
         db,
     };
@@ -83,6 +84,18 @@ test('undo restores the link to its pre-change state', async () => {
 test('undo throws when there is no history to restore', async () => {
     const { model } = fixture();
     await assert.rejects(() => model.undo(1), /SeriesChangeHistoryIsNotFound/);
+});
+
+test('undo は放送回 ID を含む新履歴と旧履歴を復元する', async () => {
+    const { model, db } = fixture();
+    for (const [method, expectedId] of [['syobocal:42', 42], ['syobocal', null]]) {
+        db.getLatestHistoryForRecorded = async () => ({ id: 9, previousSeriesId: 2, previousEpisodeId: 3,
+            previousAirType: 'first', previousMatchMethod: method, previousConfidence: 0.9, previousManualLock: false });
+        await model.undo(1);
+        const restored = await db.findLink(1);
+        assert.equal(restored.broadcastId, expectedId);
+        assert.equal(restored.matchMethod, 'syobocal');
+    }
 });
 
 /**

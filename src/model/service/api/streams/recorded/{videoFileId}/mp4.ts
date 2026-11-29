@@ -1,4 +1,5 @@
 import { Operation } from 'express-openapi';
+import { beginPlaybackSession, failPlaybackSession } from '../../../../../api/stream/PlaybackSessionRequest';
 import IStreamApiModel, { StreamResponse } from '../../../../../api/stream/IStreamApiModel';
 import container from '../../../../../ModelContainer';
 import * as api from '../../../../api';
@@ -20,7 +21,7 @@ export const get: Operation = async (req, res) => {
         }
 
         isStopped = true;
-        await streamApiModel.stop(result.streamId, true);
+        await streamApiModel.stop(result.streamId, true, 'client-close');
     };
 
     // GET リクエスト本文の受信完了でも req.close が発火し得るため、出力レスポンス側で切断を監視する。
@@ -38,8 +39,12 @@ export const get: Operation = async (req, res) => {
         return;
     }
 
+    const playbackSession = await beginPlaybackSession(req, res);
+    if (playbackSession === null) return;
+
     try {
         result = await streamApiModel.startRecordedMp4Stream({
+            playbackSession,
             videoFileId: api.parseRequestParamInt(req.params.videoFileId, 'videoFileId'),
             playPosition: normalizeStreamPlayPosition(req.query.ss),
             mode: streamOption.mode,
@@ -54,6 +59,7 @@ export const get: Operation = async (req, res) => {
             }
         }, 10 * 1000);
     } catch (err: unknown) {
+        failPlaybackSession(playbackSession);
         api.responseStreamStartError(res, err);
 
         return;
@@ -86,6 +92,7 @@ get.apiDoc = {
     tags: ['streams'],
     description: '録画 mp4 ストリームを取得する',
     parameters: [
+        { $ref: '#/components/parameters/PlaybackSessionId' },
         {
             $ref: '#/components/parameters/PathVideoFileId',
         },

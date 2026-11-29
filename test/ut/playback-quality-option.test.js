@@ -145,3 +145,54 @@ test('必要な高さが使える高さを超えるときは使える高さま�
 test('パネル下端が取れても最低限の高さは残す', () => {
     assert.equal(resolveQualityPanelMaxHeight(100, 660, 60), 120);
 });
+
+test('現在の方式に一致する profile が無くても、別方式の項目を現在位置にしない', () => {
+    const { createPlaybackQualityOptions: create } = require('../../dist/util/PlaybackQualityOptionUtil');
+    const profiles = [
+        { id: 'auto', modes: { hls: 0 } },
+        { id: '1080p', modes: { hls: 0, m2tsll: 0 } },
+        { id: '720p', modes: { hls: 1, m2tsll: 1 } },
+    ];
+    // 選択中は「おまかせ」(HLS にしか無い) だが、再生しているのは m2tsll
+    for (const mode of [-1, 0, 1]) {
+        const r = create(profiles, ['hls', 'm2tsll'], 'm2tsll', mode, 'auto');
+        assert.equal(r.options[r.currentIndex].container, 'm2tsll');
+        if (mode >= 0) assert.equal(r.options[r.currentIndex].mode, mode);
+    }
+});
+
+const { resolveSettingsPanelMaxHeight } = require('../../dist/util/PlaybackQualityOptionUtil');
+
+test('設定パネルは全項目が収まるなら必要な高さ以上に広げない', () => {
+    // 1280x420: パネル下端 350px、プレイヤー上端 48px。必要高さ 224px で足りるので広げない
+    assert.equal(resolveSettingsPanelMaxHeight(48, 350, 224), 224);
+});
+
+test('設定パネルはプレイヤーの上端までしか広げない (.dplayer は overflow:hidden)', () => {
+    // 393x800: プレイヤー上端 48px、パネル下端 213px。必要 224px は入らないので 213 - (48 + 8) = 157px
+    assert.equal(resolveSettingsPanelMaxHeight(48, 213, 224), 157);
+});
+
+test('設定パネルは画面上端より上へは広げない', () => {
+    // プレイヤーが画面外へ出ていても、ビューポート上端 + 余白までに収める
+    assert.equal(resolveSettingsPanelMaxHeight(-100, 200, 500), 192);
+});
+
+test('設定パネルは極端に狭くても 1 項目ぶんは残す', () => {
+    assert.equal(resolveSettingsPanelMaxHeight(40, 45, 224), 30);
+});
+
+test('設定パネルは座標が取れないときに既定値を使う', () => {
+    assert.equal(resolveSettingsPanelMaxHeight(0, Number.NaN, 0), 420);
+});
+
+test('設定パネルは playerTop が NaN なら 0 として扱い、contentHeight が 0 / NaN なら上限だけで決める', () => {
+    assert.equal(resolveSettingsPanelMaxHeight(Number.NaN, 200, 500), 192);
+    assert.equal(resolveSettingsPanelMaxHeight(48, 300, 0), 244);
+    assert.equal(resolveSettingsPanelMaxHeight(48, 300, Number.NaN), 244);
+    assert.equal(resolveSettingsPanelMaxHeight(48, 300, -5), 244);
+});
+
+test('設定パネルは available が負でも最小高を下回らない', () => {
+    assert.equal(resolveSettingsPanelMaxHeight(100, 20, 224), 30);
+});

@@ -1,0 +1,175 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+require('reflect-metadata');
+const DlnaApiModel = require('../../dist/model/api/dlna/DlnaApiModel').default;
+const { isAdminApiPath, isAnonymousApiRequestAllowed, isMediaApiPath } = require('../../dist/model/auth/AuthGuard');
+
+test('DLNA 配信は匿名と media token を許可しない', () => {
+    const path = '/dlna/devices/1/items/2/stream';
+    assert.equal(isAnonymousApiRequestAllowed('GET', true, isAdminApiPath(path)), false);
+    assert.equal(isAnonymousApiRequestAllowed('HEAD', true, isAdminApiPath(path)), false);
+    assert.equal(isMediaApiPath('GET', path), false);
+    assert.equal(isMediaApiPath('HEAD', path), false);
+});
+
+test('DLNA 配信リソースは Operator に照会する', async () => {
+    const expected = { status: 'ok', url: 'http://10.0.0.1/a', isDtcp: false, mimeType: null, sizeBytes: null, location: 'http://10.0.0.1/device' };
+    const model = new DlnaApiModel(
+        { getConfig: () => ({ dlna: { enabled: true } }) },
+        {},
+        {
+            dlna: {
+                getPlaybackResource: async (...args) => {
+                    assert.deepEqual(args, [1, 2, 3]);
+                    return expected;
+                },
+            },
+        },
+    );
+    assert.equal(await model.getPlaybackResource(1, 2, 3), expected);
+});
+
+test('DLNA 配信エラーは URL を漏らさず状態に対応する', async () => {
+    const container = require('../../dist/model/ModelContainer').default;
+    const { get, head } = require('../../dist/model/service/api/dlna/devices/{deviceId}/items/{itemId}/stream');
+    let status = 'notFound';
+    let feedCalls = [];
+    container.bind('IDlnaApiModel').toConstantValue({
+        getPlaybackResource: async () => {
+            if (status === 'throw') throw new Error('http://10.0.0.1/secret');
+            if (status === 'dtcp') return { status, isDtcp: true, resourceIndex: 3, mimeType: 'video/mpeg', sizeBytes: 9 };
+            return { status };
+        },
+    });
+    container.bind('IDlnaDtcpFeed').toConstantValue({
+        serve: async (req, res, target) => {
+            feedCalls.push(target);
+            res.statusCode = 200;
+            res.end();
+        },
+    });
+    try {
+        for (const [value, expected] of [
+            ['notFound', 404],
+            ['conflict', 409],
+            ['unavailable', 502],
+            ['throw', 502],
+            ['dtcp', 200],
+        ]) {
+            status = value;
+            const res = {
+                headers: {},
+                setHeader(name, val) {
+                    this.headers[name] = val;
+                },
+                status(code) {
+                    this.statusCode = code;
+                    return this;
+                },
+                json(body) {
+                    this.body = body;
+                    return this;
+                },
+                end() {
+                    this.ended = true;
+                },
+            };
+            await get({ params: { deviceId: '1', itemId: '2' }, query: { resource: 3 } }, res);
+            assert.equal(res.statusCode, expected, value);
+            assert.equal(res.headers['Cache-Control'], 'no-store');
+            assert.doesNotMatch(JSON.stringify(res.body ?? {}), /10\.0\.0\.1|secret/);
+            assert.notEqual(res.statusCode, 403, '保護の有無で 403 にしない');
+        }
+        assert.deepEqual(feedCalls, [{ deviceId: 1, itemId: 2, resourceIndex: 3, mimeType: 'video/mpeg' }]);
+        // HEAD も同じ判定を通る
+        status = 'conflict';
+        const headRes = { headers: {}, setHeader() {}, status(code) { this.statusCode = code; return this; }, json() { return this; }, end() {} };
+        await head({ params: { deviceId: '1', itemId: '2' }, query: { resource: 1 } }, headRes);
+        assert.equal(headRes.statusCode, 409);
+    } finally {
+        container.unbind('IDlnaApiModel');
+        container.unbind('IDlnaDtcpFeed');
+    }
+});
+
+test('再生可否 API は機器・録画の不在を 404、DLNA 無効を 409 にする', async () => {
+    const container = require('../../dist/model/ModelContainer').default;
+    const { get } = require('../../dist/model/service/api/dlna/devices/{deviceId}/items/{itemId}/playback');
+    let next = null;
+    container.bind('IDlnaApiModel').toConstantValue({
+        getPlaybackAvailability: async () => {
+            if (next instanceof Error) throw next;
+            return { status: 'available', reason: null, resources: [] };
+        },
+    });
+    try {
+        const make = () => ({
+            headers: {},
+            header(name, val) {
+                this.headers[name] = val;
+                return this;
+            },
+            setHeader(name, val) {
+                this.headers[name] = val;
+            },
+            status(code) {
+                this.statusCode = code;
+                return this;
+            },
+            json(body) {
+                this.body = body;
+                return this;
+            },
+        });
+        for (const [error, expected] of [
+            [null, 200],
+            [new Error('DlnaDeviceNotFound'), 404],
+            [new Error('DlnaItemNotFound'), 404],
+            [new Error('DlnaDisabled'), 409],
+            [new Error('boom'), 500],
+        ]) {
+            next = error;
+            const res = make();
+            await get({ params: { deviceId: '1', itemId: '2' } }, res);
+            assert.equal(res.statusCode, expected, error ? error.message : 'ok');
+        }
+    } finally {
+        container.unbind('IDlnaApiModel');
+    }
+});
+
+test('再生可否 API と配信は管理者限定 (AuthGuard の /dlna) で、保護の有無で扱いを変えない', () => {
+    for (const path of [
+        '/dlna/devices/1/items/2/playback',
+        '/dlna/devices/1/items/2/stream',
+    ]) {
+        assert.equal(isAdminApiPath(path), true, path);
+        assert.equal(isAnonymousApiRequestAllowed('GET', true, isAdminApiPath(path)), false, path);
+        assert.equal(isMediaApiPath('GET', path), false, path);
+    }
+});
+
+test('再生可否 API は機器・録画が無ければ DlnaItemNotFound、null は同じ扱いにする', async () => {
+    const dbWith = (device, item) => ({
+        async findDeviceById() {
+            return device;
+        },
+        async findItemById() {
+            return item;
+        },
+    });
+    const ipc = result => ({ dlna: { getPlaybackAvailability: async () => result } });
+    const enabled = { getConfig: () => ({ dlna: { enabled: true } }) };
+    const device = { id: 1 };
+    const item = { id: 2, deviceId: 1, kind: 'item' };
+    const ok = new DlnaApiModel(enabled, dbWith(device, item), ipc({ status: 'available', reason: null, resources: [] }));
+    assert.deepEqual(await ok.getPlaybackAvailability(1, 2), { status: 'available', reason: null, resources: [] });
+    const noDevice = new DlnaApiModel(enabled, dbWith(null, item), ipc(null));
+    await assert.rejects(noDevice.getPlaybackAvailability(1, 2), { message: 'DlnaDeviceNotFound' });
+    const noItem = new DlnaApiModel(enabled, dbWith(device, item), ipc(null));
+    await assert.rejects(noItem.getPlaybackAvailability(1, 2), { message: 'DlnaItemNotFound' });
+    const disabled = new DlnaApiModel({ getConfig: () => ({ dlna: { enabled: false } }) }, dbWith(device, item), ipc(null));
+    await assert.rejects(disabled.getPlaybackAvailability(1, 2), { message: 'DlnaDisabled' });
+});
+

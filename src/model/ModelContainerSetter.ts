@@ -57,6 +57,12 @@ import ReserveApiModel from './api/reserve/ReserveApiModel';
 import IRuleApiModel from './api/rule/IRuleApiModel';
 import RuleApiModel from './api/rule/RuleApiModel';
 import ISeriesApiModel from './api/series/ISeriesApiModel';
+import ISeriesEpisodesApiModel from './api/series/ISeriesEpisodesApiModel';
+import IEpisodeWatchApiModel from './api/series/IEpisodeWatchApiModel';
+import EpisodeWatchApiModel from './api/series/EpisodeWatchApiModel';
+import SeriesEpisodesApiModel from './api/series/SeriesEpisodesApiModel';
+import ISeriesCollectionApiModel from './api/series/ISeriesCollectionApiModel';
+import SeriesCollectionApiModel from './api/series/SeriesCollectionApiModel';
 import SeriesApiModel from './api/series/SeriesApiModel';
 import IAnnictSyncApiModel from './api/series/IAnnictSyncApiModel';
 import AnnictSyncApiModel from './api/series/AnnictSyncApiModel';
@@ -78,6 +84,12 @@ import ISeriesImageModel from './api/series/ISeriesImageModel';
 import SeriesImageModel from './api/series/SeriesImageModel';
 import ISeriesBackfillApiModel from './api/series/ISeriesBackfillApiModel';
 import SeriesBackfillApiModel from './api/series/SeriesBackfillApiModel';
+import ISeriesCommentRepairApiModel from './api/series/ISeriesCommentRepairApiModel';
+import ISeriesRepairApiModel from './api/series/ISeriesRepairApiModel';
+import SeriesRepairApiModel from './api/series/SeriesRepairApiModel';
+import ISeriesQualityInspectionApiModel from './api/series/ISeriesQualityInspectionApiModel';
+import SeriesQualityInspectionApiModel from './api/series/SeriesQualityInspectionApiModel';
+import SeriesCommentRepairApiModel from './api/series/SeriesCommentRepairApiModel';
 import IScheduleApiModel from './api/schedule/IScheduleApiModel';
 import ScheduleApiModel from './api/schedule/ScheduleApiModel';
 import IProgramSeriesApiModel from './api/schedule/IProgramSeriesApiModel';
@@ -130,6 +142,12 @@ import IReserveDB from './db/IReserveDB';
 import IRuleDB from './db/IRuleDB';
 import ISeriesDB from './db/ISeriesDB';
 import SeriesDB from './db/SeriesDB';
+import ISeriesBroadcastDB from './db/ISeriesBroadcastDB';
+import SeriesBroadcastDB from './db/SeriesBroadcastDB';
+import ISeriesRepairStateDB from './db/ISeriesRepairStateDB';
+import SeriesRepairStateDB from './db/SeriesRepairStateDB';
+import IVideoQualityInspectionDB from './db/IVideoQualityInspectionDB';
+import VideoQualityInspectionDB from './db/VideoQualityInspectionDB';
 import ISyobocalTitleDB from './db/ISyobocalTitleDB';
 import SyobocalTitleDB from './db/SyobocalTitleDB';
 import IAnnictWorkDB from './db/IAnnictWorkDB';
@@ -140,6 +158,8 @@ import IThumbnailDB from './db/IThumbnailDB';
 import IVideoFileDB from './db/IVideoFileDB';
 import IVideoFileTsInfoDB from './db/IVideoFileTsInfoDB';
 import IWatchHistoryDB from './db/IWatchHistoryDB';
+import IEpisodeWatchStateDB from './db/IEpisodeWatchStateDB';
+import EpisodeWatchStateDB from './db/EpisodeWatchStateDB';
 import ISnsAccountDB from './db/ISnsAccountDB';
 import IAnnictWatchSyncDB from './db/IAnnictWatchSyncDB';
 import AnnictWatchSyncDB from './db/AnnictWatchSyncDB';
@@ -172,6 +192,14 @@ import IMisskeyStreamConnector from './sns/IMisskeyStreamConnector';
 import MisskeyStreamConnector from './sns/MisskeyStreamConnector';
 import ISnsApiModel from './api/sns/ISnsApiModel';
 import SnsApiModel from './api/sns/SnsApiModel';
+import ICaptureDB from './db/ICaptureDB';
+import CaptureDB from './db/CaptureDB';
+import ICaptureStorage from './capture/ICaptureStorage';
+import CaptureStorage from './capture/CaptureStorage';
+import ICaptureThumbnailModel from './capture/ICaptureThumbnailModel';
+import CaptureThumbnailModel from './capture/CaptureThumbnailModel';
+import ICaptureApiModel from './api/capture/ICaptureApiModel';
+import CaptureApiModel from './api/capture/CaptureApiModel';
 import IClientSettingsApiModel from './api/clientSettings/IClientSettingsApiModel';
 import ClientSettingsApiModel from './api/clientSettings/ClientSettingsApiModel';
 import EPGUpdateExecutorManageModel from './epgUpdater/EPGUpdateExecutorManageModel';
@@ -208,6 +236,16 @@ import IConnectionCheckModel from './IConnectionCheckModel';
 import IExecutionManagementModel from './IExecutionManagementModel';
 import ILoggerModel from './ILoggerModel';
 import IMirakurunClientModel from './IMirakurunClientModel';
+import IBackendProvider from './backend/IBackendProvider';
+import IBackendRegistry from './backend/IBackendRegistry';
+import IBackendRouter from './backend/IBackendRouter';
+import MirakurunBackendProvider from './backend/MirakurunBackendProvider';
+import BackendRegistry from './backend/BackendRegistry';
+import BackendRouter from './backend/BackendRouter';
+import IBackendHealthMonitor from './backend/IBackendHealthMonitor';
+import BackendHealthMonitor from './backend/BackendHealthMonitor';
+import IBackendApiModel from './api/backend/IBackendApiModel';
+import BackendApiModel from './api/backend/BackendApiModel';
 import IIPCClient from './ipc/IIPCClient';
 import IIPCServer from './ipc/IIPCServer';
 import IPCClient from './ipc/IPCClient';
@@ -257,6 +295,22 @@ import IImportJobManageModel from './operator/recorded/IImportJobManageModel';
 import ImportJobManageModel from './operator/recorded/ImportJobManageModel';
 import ISeriesBackfillManageModel from './operator/series/ISeriesBackfillManageModel';
 import SeriesBackfillManageModel from './operator/series/SeriesBackfillManageModel';
+import ISeriesMaintenanceLock from './operator/series/ISeriesMaintenanceLock';
+import SeriesMaintenanceLock from './operator/series/SeriesMaintenanceLock';
+import ISeriesRepairManageModel from './operator/series/ISeriesRepairManageModel';
+import SeriesRepairManageModel from './operator/series/SeriesRepairManageModel';
+import ISeriesQualityInspectionManageModel, {
+    IIPCServerProvider,
+} from './operator/series/ISeriesQualityInspectionManageModel';
+import SeriesQualityInspectionManageModel from './operator/series/SeriesQualityInspectionManageModel';
+import IVideoQualityInspectModel from './video/IVideoQualityInspectModel';
+import VideoQualityInspectModel from './video/VideoQualityInspectModel';
+import ISeriesRecordingRepairer from './series/ISeriesRecordingRepairer';
+import SeriesRecordingRepairer from './series/SeriesRecordingRepairer';
+import ISeriesCommentRepairModel from './series/ISeriesCommentRepairModel';
+import SeriesCommentRepairModel from './series/SeriesCommentRepairModel';
+import ISeriesCommentRepairJournal from './series/ISeriesCommentRepairJournal';
+import SeriesCommentRepairJournal from './series/SeriesCommentRepairJournal';
 import ISeriesStartupPipeline from './operator/series/ISeriesStartupPipeline';
 import SeriesStartupPipeline from './operator/series/SeriesStartupPipeline';
 import IImportWatchManageModel from './operator/recorded/IImportWatchManageModel';
@@ -328,6 +382,12 @@ import IServiceServer from './service/IServiceServer';
 import ServiceServer from './service/ServiceServer';
 import ISocketIOManageModel from './service/socketio/ISocketIOManageModel';
 import SocketIOManageModel from './service/socketio/SocketIOManageModel';
+import IPlaybackSessionManageModel from './service/playback/IPlaybackSessionManageModel';
+import IDlnaLibrary from './dlna/server/IDlnaLibrary';
+import DlnaLibrary from './dlna/server/DlnaLibrary';
+import IDlnaMediaServerManageModel from './dlna/server/IDlnaMediaServerManageModel';
+import DlnaMediaServerManageModel from './dlna/server/DlnaMediaServerManageModel';
+import PlaybackSessionManageModel from './service/playback/PlaybackSessionManageModel';
 import ILiveStreamBaseModel, {
     LiveHLSStreamModelProvider,
     LiveStreamModelProvider,
@@ -372,11 +432,57 @@ import IPowerCommandExecutor from './power/IPowerCommandExecutor';
 import PowerCommandExecutor from './power/PowerCommandExecutor';
 import IPowerApiModel from './api/power/IPowerApiModel';
 import PowerApiModel from './api/power/PowerApiModel';
+import IDlnaDB from './db/IDlnaDB';
+import DlnaDB from './db/DlnaDB';
+import IDlnaSidecarClient from './dlna/sidecar/IDlnaSidecarClient';
+import DlnaSidecarClient from './dlna/sidecar/DlnaSidecarClient';
+import IDtcpCredentialProvider from './dlna/credentials/IDtcpCredentialProvider';
+import DtcpCredentialProvider from './dlna/credentials/DtcpCredentialProvider';
+import IDtcpCredentialProfileDB from './db/IDtcpCredentialProfileDB';
+import DtcpCredentialProfileDB from './db/DtcpCredentialProfileDB';
+import IDlnaSyncModel from './dlna/sync/IDlnaSyncModel';
+import DlnaSyncModel from './dlna/sync/DlnaSyncModel';
+import IExternalSeriesLinkModel from './dlna/series/IExternalSeriesLinkModel';
+import ExternalSeriesLinkModel from './dlna/series/ExternalSeriesLinkModel';
+import IExternalSeriesLinkDB from './db/IExternalSeriesLinkDB';
+import ExternalSeriesLinkDB from './db/ExternalSeriesLinkDB';
+import IDlnaApiModel from './api/dlna/IDlnaApiModel';
+import ITransferJobDB from './db/ITransferJobDB';
+import TransferJobDB from './db/TransferJobDB';
+import ITransferRegistrar from './transfer/ITransferRegistrar';
+import TransferRegistrar from './transfer/TransferRegistrar';
+import ITransferJobManageModel from './transfer/ITransferJobManageModel';
+import TransferJobManageModel from './transfer/TransferJobManageModel';
+import ITransferApiModel from './api/transfer/ITransferApiModel';
+import TransferApiModel from './api/transfer/TransferApiModel';
+import DlnaApiModel from './api/dlna/DlnaApiModel';
+import IDlnaPlaybackProxy from './dlna/playback/IDlnaPlaybackProxy';
+import DlnaPlaybackProxy from './dlna/playback/DlnaPlaybackProxy';
+import IDlnaDtcpPlaybackModel from './dlna/playback/IDlnaDtcpPlaybackModel';
+import DlnaDtcpPlaybackModel from './dlna/playback/DlnaDtcpPlaybackModel';
+import IDlnaDtcpFeed from './dlna/playback/IDlnaDtcpFeed';
+import DlnaDtcpFeed from './dlna/playback/DlnaDtcpFeed';
 
 /**
  * container に 各 Model を登録する
  */
 export const set = (container: Container): void => {
+    container.bind<IDlnaDB>('IDlnaDB').to(DlnaDB).inSingletonScope();
+    container.bind<IDlnaSidecarClient>('IDlnaSidecarClient').to(DlnaSidecarClient).inSingletonScope();
+    container.bind<IDtcpCredentialProfileDB>('IDtcpCredentialProfileDB').to(DtcpCredentialProfileDB).inSingletonScope();
+    container.bind<IDtcpCredentialProvider>('IDtcpCredentialProvider').to(DtcpCredentialProvider).inSingletonScope();
+    container.bind<IDlnaSyncModel>('IDlnaSyncModel').to(DlnaSyncModel).inSingletonScope();
+    container.bind<IExternalSeriesLinkModel>('IExternalSeriesLinkModel').to(ExternalSeriesLinkModel).inSingletonScope();
+    container.bind<IExternalSeriesLinkDB>('IExternalSeriesLinkDB').to(ExternalSeriesLinkDB).inSingletonScope();
+    container.bind<IDlnaApiModel>('IDlnaApiModel').to(DlnaApiModel).inSingletonScope();
+    container.bind<IDlnaPlaybackProxy>('IDlnaPlaybackProxy').to(DlnaPlaybackProxy).inSingletonScope();
+    container.bind<IDlnaDtcpPlaybackModel>('IDlnaDtcpPlaybackModel').to(DlnaDtcpPlaybackModel).inSingletonScope();
+    container.bind<IDlnaDtcpFeed>('IDlnaDtcpFeed').to(DlnaDtcpFeed).inSingletonScope();
+    // 転送ジョブ (Move / ダビング受信)。管理・登録は Operator、API の読み取りは Service が DB から行う
+    container.bind<ITransferJobDB>('ITransferJobDB').to(TransferJobDB).inSingletonScope();
+    container.bind<ITransferRegistrar>('ITransferRegistrar').to(TransferRegistrar).inSingletonScope();
+    container.bind<ITransferJobManageModel>('ITransferJobManageModel').to(TransferJobManageModel).inSingletonScope();
+    container.bind<ITransferApiModel>('ITransferApiModel').to(TransferApiModel).inSingletonScope();
     container.bind<ILoggerModel>('ILoggerModel').to(LoggerModel).inSingletonScope();
 
     container.bind<IConfiguration>('IConfiguration').to(Configuration).inSingletonScope();
@@ -464,9 +570,17 @@ export const set = (container: Container): void => {
     container.bind<IVideoFileTsInfoDB>('IVideoFileTsInfoDB').to(VideoFileTsInfoDB).inSingletonScope();
     container.bind<IChannelAffiliationDB>('IChannelAffiliationDB').to(ChannelAffiliationDB).inSingletonScope();
     container.bind<IWatchHistoryDB>('IWatchHistoryDB').to(WatchHistoryDB).inSingletonScope();
+    container.bind<IEpisodeWatchStateDB>('IEpisodeWatchStateDB').to(EpisodeWatchStateDB).inSingletonScope();
     container.bind<ISnsAccountDB>('ISnsAccountDB').to(SnsAccountDB).inSingletonScope();
+    container.bind<ICaptureDB>('ICaptureDB').to(CaptureDB).inSingletonScope();
     container.bind<IAnnictWatchSyncDB>('IAnnictWatchSyncDB').to(AnnictWatchSyncDB).inSingletonScope();
     container.bind<ISeriesDB>('ISeriesDB').to(SeriesDB).inSingletonScope();
+    container.bind<ISeriesBroadcastDB>('ISeriesBroadcastDB').to(SeriesBroadcastDB).inSingletonScope();
+    container.bind<ISeriesRepairStateDB>('ISeriesRepairStateDB').to(SeriesRepairStateDB).inSingletonScope();
+    container
+        .bind<IVideoQualityInspectionDB>('IVideoQualityInspectionDB')
+        .to(VideoQualityInspectionDB)
+        .inSingletonScope();
     container.bind<ISyobocalTitleDB>('ISyobocalTitleDB').to(SyobocalTitleDB).inSingletonScope();
     container.bind<IAnnictWorkDB>('IAnnictWorkDB').to(AnnictWorkDB).inSingletonScope();
     container.bind<IWikidataProgramDB>('IWikidataProgramDB').to(WikidataProgramDB).inSingletonScope();
@@ -500,6 +614,11 @@ export const set = (container: Container): void => {
     container.bind<IReserveOptionChecker>('IReserveOptionChecker').to(ReserveOptionChecker).inSingletonScope();
 
     container.bind<IMirakurunClientModel>('IMirakurunClientModel').to(MirakurunClientModel).inSingletonScope();
+    container.bind<IBackendProvider>('IBackendProvider').to(MirakurunBackendProvider).inSingletonScope();
+    container.bind<IBackendRegistry>('IBackendRegistry').to(BackendRegistry).inSingletonScope();
+    container.bind<IBackendHealthMonitor>('IBackendHealthMonitor').to(BackendHealthMonitor).inSingletonScope();
+    container.bind<IBackendApiModel>('IBackendApiModel').to(BackendApiModel).inSingletonScope();
+    container.bind<IBackendRouter>('IBackendRouter').to(BackendRouter).inSingletonScope();
 
     container.bind<IEPGUpdateManageModel>('IEPGUpdateManageModel').to(EPGUpdateManageModel).inSingletonScope();
 
@@ -547,6 +666,38 @@ export const set = (container: Container): void => {
         .bind<ISeriesBackfillManageModel>('ISeriesBackfillManageModel')
         .to(SeriesBackfillManageModel)
         .inSingletonScope();
+    container
+        .bind<ISeriesCommentRepairJournal>('ISeriesCommentRepairJournal')
+        .to(SeriesCommentRepairJournal)
+        .inSingletonScope();
+    container
+        .bind<ISeriesCommentRepairModel>('ISeriesCommentRepairModel')
+        .to(SeriesCommentRepairModel)
+        .inSingletonScope();
+    // 保守ジョブ (バックフィル・自動修復・放送回コメント修復) の同時実行を防ぐ排他
+    container.bind<ISeriesMaintenanceLock>('ISeriesMaintenanceLock').to(SeriesMaintenanceLock).inSingletonScope();
+    container.bind<ISeriesRecordingRepairer>('ISeriesRecordingRepairer').to(SeriesRecordingRepairer).inSingletonScope();
+    container.bind<ISeriesRepairManageModel>('ISeriesRepairManageModel').to(SeriesRepairManageModel).inSingletonScope();
+    container
+        .bind<ISeriesQualityInspectionManageModel>('ISeriesQualityInspectionManageModel')
+        .to(SeriesQualityInspectionManageModel)
+        .inSingletonScope();
+    container
+        .bind<IVideoQualityInspectModel>('IVideoQualityInspectModel')
+        .to(VideoQualityInspectModel)
+        .inSingletonScope();
+    // 品質検査は IPCServer から注入されるため、IIPCServer は遅延取得の provider で渡す (循環を避ける)
+    container.bind<IIPCServerProvider>('IIPCServerProvider').toProvider(context => {
+        return () => {
+            return new Promise<IIPCServer>((resolve, reject) => {
+                try {
+                    resolve(context.container.get<IIPCServer>('IIPCServer'));
+                } catch (err) {
+                    reject(err);
+                }
+            });
+        };
+    });
 
     container.bind<IUpdateManageModel>('IUpdateManageModel').to(UpdateManageModel).inSingletonScope();
 
@@ -567,6 +718,16 @@ export const set = (container: Container): void => {
     container.bind<IEventSetter>('IEventSetter').to(EventSetter).inSingletonScope();
 
     container.bind<ISocketIOManageModel>('ISocketIOManageModel').to(SocketIOManageModel).inSingletonScope();
+    container
+        .bind<IPlaybackSessionManageModel>('IPlaybackSessionManageModel')
+        .to(PlaybackSessionManageModel)
+        .inSingletonScope();
+
+    container.bind<IDlnaLibrary>('IDlnaLibrary').to(DlnaLibrary).inSingletonScope();
+    container
+        .bind<IDlnaMediaServerManageModel>('IDlnaMediaServerManageModel')
+        .to(DlnaMediaServerManageModel)
+        .inSingletonScope();
 
     container
         .bind<IDataBroadcastingManageModel>('IDataBroadcastingManageModel')
@@ -593,7 +754,15 @@ export const set = (container: Container): void => {
         .to(ExternalCommandManageModel)
         .inSingletonScope();
 
-    container.bind<IServiceServer>('IServiceServer').to(ServiceServer).inSingletonScope();
+    container
+        .bind<IServiceServer>('IServiceServer')
+        .to(ServiceServer)
+        .inSingletonScope()
+        .onActivation((context, server) => {
+            // Service の設定オーバーレイ読込後、HTTP サーバの構築に合わせてライブ監視を開始する。
+            context.container.get<IBackendHealthMonitor>('IBackendHealthMonitor').ensureStarted();
+            return server;
+        });
 
     container.bind<IApiUtil>('IApiUtil').to(ApiUtil).inSingletonScope();
 
@@ -639,6 +808,12 @@ export const set = (container: Container): void => {
         .to(RecordingSessionApiModel)
         .inSingletonScope();
     container.bind<ISeriesApiModel>('ISeriesApiModel').to(SeriesApiModel).inSingletonScope();
+    container.bind<ISeriesEpisodesApiModel>('ISeriesEpisodesApiModel').to(SeriesEpisodesApiModel).inSingletonScope();
+    container
+        .bind<ISeriesCollectionApiModel>('ISeriesCollectionApiModel')
+        .to(SeriesCollectionApiModel)
+        .inSingletonScope();
+    container.bind<IEpisodeWatchApiModel>('IEpisodeWatchApiModel').to(EpisodeWatchApiModel).inSingletonScope();
     container.bind<IAnnictSyncApiModel>('IAnnictSyncApiModel').to(AnnictSyncApiModel).inSingletonScope();
     container.bind<ISeriesMappingApiModel>('ISeriesMappingApiModel').to(SeriesMappingApiModel).inSingletonScope();
     container.bind<ISeriesPendingApiModel>('ISeriesPendingApiModel').to(SeriesPendingApiModel).inSingletonScope();
@@ -652,6 +827,15 @@ export const set = (container: Container): void => {
     container.bind<IAnnictWorkApiModel>('IAnnictWorkApiModel').to(AnnictWorkApiModel).inSingletonScope();
     container.bind<ISeriesImageModel>('ISeriesImageModel').to(SeriesImageModel).inSingletonScope();
     container.bind<ISeriesBackfillApiModel>('ISeriesBackfillApiModel').to(SeriesBackfillApiModel).inSingletonScope();
+    container
+        .bind<ISeriesCommentRepairApiModel>('ISeriesCommentRepairApiModel')
+        .to(SeriesCommentRepairApiModel)
+        .inSingletonScope();
+    container.bind<ISeriesRepairApiModel>('ISeriesRepairApiModel').to(SeriesRepairApiModel).inSingletonScope();
+    container
+        .bind<ISeriesQualityInspectionApiModel>('ISeriesQualityInspectionApiModel')
+        .to(SeriesQualityInspectionApiModel)
+        .inSingletonScope();
 
     container.bind<IRecordingApiModel>('IRecordingApiModel').to(RecordingApiModel).inSingletonScope();
 
@@ -673,6 +857,10 @@ export const set = (container: Container): void => {
     container.bind<IOfflineVideoApiModel>('IOfflineVideoApiModel').to(OfflineVideoApiModel).inSingletonScope();
     container.bind<IWatchHistoryApiModel>('IWatchHistoryApiModel').to(WatchHistoryApiModel).inSingletonScope();
     container.bind<ISnsApiModel>('ISnsApiModel').to(SnsApiModel).inSingletonScope();
+
+    container.bind<ICaptureStorage>('ICaptureStorage').to(CaptureStorage).inSingletonScope();
+    container.bind<ICaptureThumbnailModel>('ICaptureThumbnailModel').to(CaptureThumbnailModel).inSingletonScope();
+    container.bind<ICaptureApiModel>('ICaptureApiModel').to(CaptureApiModel).inSingletonScope();
     container.bind<IClientSettingsApiModel>('IClientSettingsApiModel').to(ClientSettingsApiModel).inSingletonScope();
 
     container.bind<IEncodeApiModel>('IEncodeApiModel').to(EncodeApiModel).inSingletonScope();

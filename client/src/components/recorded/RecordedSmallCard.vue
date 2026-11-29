@@ -1,18 +1,20 @@
 <template>
     <v-card :ripple="false" variant="flat" rounded="0" class="d-flex my-1 recorded-small-card" v-bind:class="{ 'selected-color': item.isSelected === true }">
+        <div v-if="!!noThumbnail === false" class="thumbnail">
         <v-img
-            v-if="!!noThumbnail === false"
             aspect-ratio="1.7778"
             cover
             :src="item.display.topThumbnailPath"
             v-on:error="onThumbnailError"
             v-on:click="gotoDetail"
             eager
-            class="thumbnail"
         ></v-img>
+        <RecordedQualityOverlay class="quality-overlay" :recordedItem="item.recordedItem"></RecordedQualityOverlay>
+        </div>
         <div v-on:click="gotoDetail" class="content pa-2 my-auto">
             <div class="d-flex align-center">
                 <div class="text mt-1 text-subtitle-2 font-weight-bold">{{ item.display.name }}</div>
+                <RecordedQualityOverlay v-if="noThumbnail" :recordedItem="item.recordedItem"></RecordedQualityOverlay>
                 <v-chip
                     v-if="item.recordedItem.recordingStatus === 'partial' || item.recordedItem.recordingStatus === 'failed'"
                     size="x-small"
@@ -71,6 +73,7 @@
 </template>
 
 <script lang="ts">
+import RecordedQualityOverlay from '@/components/recorded/RecordedQualityOverlay.vue';
 import RecordedItemMenu from '@/components/recorded/RecordedItemMenu.vue';
 import OfflineDownloadBadge from '@/components/recorded/OfflineDownloadBadge.vue';
 import { RecordedDisplayData } from '@/model/state/recorded/IRecordedUtil';
@@ -80,6 +83,7 @@ import * as apid from '../../../../api';
 
 @Component({
     components: {
+        RecordedQualityOverlay,
         RecordedItemMenu,
         OfflineDownloadBadge,
     },
@@ -144,6 +148,12 @@ export default toNative(RecordedSmallCard);
     cursor: pointer
 
     .thumbnail
+        position: relative
+        flex-shrink: 0
+        .quality-overlay
+            position: absolute
+            top: 0
+            right: 0
         flex-basis: 30%
         max-width: 200px
         border-bottom-left-radius: inherit

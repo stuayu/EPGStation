@@ -1,32 +1,36 @@
-# 詳細については、Dockerfile.debianのコメントを参照。
+# syntax=docker/dockerfile:1
 FROM --platform=$BUILDPLATFORM node:24-alpine3.24 AS client-builder
-COPY client/package*.json /app/client/
+RUN apk add --no-cache git
 WORKDIR /app/client
-RUN npm config set fetch-retries 10 \
-    && npm config set fetch-retry-mintimeout 100000 \
-    && npm config set fetch-retry-maxtimeout 600000
-RUN npm install --no-save --loglevel=info
+COPY .npmrc /app/.npmrc
+COPY client/package*.json client/.npmrc ./
+RUN --mount=type=cache,target=/root/.npm npm ci --loglevel=info
 COPY . /app/
 RUN npm run build --loglevel=info
 
 FROM node:24-alpine3.24 AS server-builder
-RUN apk add --no-cache g++ make pkgconf python3 py3-pip
+ENV DOCKER=YES
+RUN apk add --no-cache g++ make pkgconf python3 git
 WORKDIR /app
-COPY package*.json /app/
-ENV DOCKER="YES"
-RUN npm config set fetch-retries 10 \
-    && npm config set fetch-retry-mintimeout 100000 \
-    && npm config set fetch-retry-maxtimeout 600000
-RUN npm install --no-save --loglevel=info
+COPY package*.json .npmrc ./
+RUN --mount=type=cache,target=/root/.npm npm ci --loglevel=info
 COPY . .
-RUN rm -rf client
 RUN npm run build-server --loglevel=info
 
 FROM node:24-alpine3.24
 LABEL maintainer="l3tnun"
-COPY --from=server-builder /app /app/
-COPY --from=client-builder /app/client /app/client/
-EXPOSE 8888
 WORKDIR /app
+COPY --from=server-builder /app/node_modules ./node_modules
+COPY --from=server-builder /app/dist ./dist
+COPY --from=server-builder /app/package.json /app/api.yml /app/ormconfig.js ./
+COPY --from=server-builder /app/config ./config
+COPY --from=server-builder /app/img ./img
+COPY --from=server-builder /app/doc ./doc
+COPY --from=server-builder /app/dlna-sidecar/epgstation_dlna_sidecar ./dlna-sidecar/epgstation_dlna_sidecar
+COPY --from=server-builder /app/dlna-sidecar/pyproject.toml ./dlna-sidecar/pyproject.toml
+COPY --from=client-builder /app/client/dist ./client/dist
+# .dockerignore で除いた実行時ディレクトリ。ボリューム無しでも起動できるように作る。
+RUN mkdir -p data/key data/streamfiles drop logs/EPGUpdater logs/Operator logs/Service recorded thumbnail
+EXPOSE 8888
 ENTRYPOINT ["npm"]
 CMD ["start"]

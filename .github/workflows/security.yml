@@ -1,0 +1,135 @@
+name: Security
+
+# セキュリティ検査。通常の CI (ci.yml) とは独立して並列に走るため、通常 CI の時間を延ばさない。
+# 検査はすべて秘密情報を使わない:
+# - 起動は pull_request (pull_request_target は使わない)。fork PR では秘密情報が渡らず、GITHUB_TOKEN は読み取り専用になる
+# - CodeQL の結果アップロード (security-events: write) は push(main) / 週次 / 手動の実行でだけ行う (fork PR では書き込み権限が無いため)
+# 外部 Action は doc/ci/pins.md の SHA で固定する。
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # 日曜 18:20 UTC = 月曜 03:20 JST
+    - cron: '20 18 * * 0'
+  workflow_dispatch:
+
+# 既定は読み取りのみ。CodeQL だけ job 単位で security-events: write を与える
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  dependency-review:
+    name: dependency-review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # high 以上の脆弱性を含む依存の追加・更新で失敗する (依存グラフは API から取得するため checkout は不要)
+      - name: Dependency review
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
+  codeql:
+    name: codeql (${{ matrix.language }})
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write # 結果を Code scanning へ送る
+      actions: read # private リポジトリでの CodeQL 実行に必要
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, python]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          category: /language:${{ matrix.language }}
+
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # 公式配布の固定版。バージョンを上げるときは下のチェックサムの取得元も同時に確認する
+      ACTIONLINT_VERSION: 1.7.12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # GitHub Releases の checksums ファイルで SHA-256 を検証してから展開する (不一致なら失敗)
+      - name: Install actionlint
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="${RUNNER_TEMP}/actionlint"
+          mkdir -p "${tmp}"
+          base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o "${tmp}/checksums.txt" "${base}/actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+          curl -fsSL --retry 3 -o "${tmp}/${archive}" "${base}/${archive}"
+          (cd "${tmp}" && awk -v f="${archive}" '$2 == f' checksums.txt | sha256sum -c -)
+          tar -xzf "${tmp}/${archive}" -C "${tmp}" actionlint
+          echo "${tmp}" >> "${GITHUB_PATH}"
+
+      - name: Run actionlint
+        shell: bash
+        run: actionlint -color
+
+  npm-audit:
+    name: npm audit (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: server
+            dir: .
+          - name: client
+            dir: client
+          - name: mobile
+            dir: mobile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # lockfile だけを検査するため npm ci (node_modules の展開と git 依存の取得) は行わない
+      - name: Use Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.x
+
+      - name: npm audit (critical)
+        working-directory: ${{ matrix.dir }}
+        run: npm audit --package-lock-only --audit-level=critical

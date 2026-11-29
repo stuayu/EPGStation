@@ -1,4 +1,5 @@
 import * as socketIo from 'socket.io-client';
+import type * as apid from '../../../../api';
 
 export const UPDATE_EVENT = 'updateStatus';
 
@@ -52,7 +53,18 @@ export default interface ISocketIOModel {
     offProgramStarting(callback: (payload: ProgramStartingPayload) => void): void;
     onPowerSuspending(callback: (payload: PowerSuspendingPayload) => void): void;
     offPowerSuspending(callback: (payload: PowerSuspendingPayload) => void): void;
+    /**
+     * 再生診断 (playbackDiagnostic)。サーバはセッションの所有者の socket にだけ送るが、
+     * 認証無効時は全員に届くため、受け取った側が playbackSessionId で絞り込む
+     */
+    onPlaybackDiagnostic(callback: (event: apid.PlaybackDiagnosticEvent) => void): void;
+    offPlaybackDiagnostic(callback: (event: apid.PlaybackDiagnosticEvent) => void): void;
     onUpdateEncodeState(callback: () => void): void;
+    /**
+     * 転送ジョブの進捗 (transferProgress)。サーバはジョブの変化を随時送る
+     */
+    onTransferProgress(callback: (payload: apid.TransferProgressEvent) => void): void;
+    offTransferProgress(callback: (payload: apid.TransferProgressEvent) => void): void;
     offUpdateEncodeState(callback: () => void): void;
     /**
      * socket.io の接続失敗通知。

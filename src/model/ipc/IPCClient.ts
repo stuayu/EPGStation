@@ -11,6 +11,8 @@ import {
     UploadedVideoFileOption,
 } from '../operator/recorded/IRecordedManageModel';
 import { SeriesBackfillOption } from '../operator/series/ISeriesBackfillManageModel';
+import { SeriesRepairOption } from '../operator/series/ISeriesRepairManageModel';
+import { SeriesQualityInspectionOption } from '../operator/series/ISeriesQualityInspectionManageModel';
 import IEncodeManageModel from '../service/encode/IEncodeManageModel';
 import ISocketIOManageModel from '../service/socketio/ISocketIOManageModel';
 import IEitPresentStore from '../service/stream/util/IEitPresentStore';
@@ -64,6 +66,8 @@ export default class IPCClient implements IIPCClient {
     public appSetting!: IPCAppSettingManageModel;
     public update!: IPCUpdateManageModel;
     public reminder!: import('./IIPCClient').IPCProgramReminderManageModel;
+    public dlna!: import('./IIPCClient').IPCDlnaModel;
+    public transfer!: import('./IIPCClient').IPCTransferModel;
     public power!: import('./IIPCClient').IPowerManageModel;
 
     private log: ILogger;
@@ -96,7 +100,37 @@ export default class IPCClient implements IIPCClient {
         this.setAppSetting();
         this.setUpdate();
         this.setReminder();
+        this.dlna = {
+            getPlaybackResource: (deviceId, itemId, resourceIndex) =>
+                this.send({
+                    model: ModelName.dlna,
+                    func: 'getPlaybackResource',
+                    args: { deviceId, itemId, resourceIndex },
+                }),
+            getPlaybackAvailability: (deviceId, itemId) =>
+                this.send({ model: ModelName.dlna, func: 'getPlaybackAvailability', args: { deviceId, itemId } }),
+            startDtcpPlayback: option =>
+                this.send({ model: ModelName.dlna, func: 'startDtcpPlayback', args: { option } }, 30000),
+            stopDtcpPlayback: playbackId =>
+                this.send({ model: ModelName.dlna, func: 'stopDtcpPlayback', args: { playbackId } }),
+            getStatus: () => this.send({ model: ModelName.dlna, func: 'getStatus' }),
+            discoverNow: () => this.send({ model: ModelName.dlna, func: 'discoverNow' }, 0),
+            syncDevice: deviceId => this.send({ model: ModelName.dlna, func: 'syncDevice', args: { deviceId } }, 0),
+        };
         this.power = { cancel: () => this.send({ model: ModelName.power, func: 'cancel' }) };
+        // 転送は sidecar の応答を待つ操作があるため、既定より長い応答時間を与える
+        const transferSend = <T>(func: string, args?: unknown, timeout: number = 30000): Promise<T> =>
+            this.send<T>({ model: ModelName.transfer, func, args }, timeout);
+        this.transfer = {
+            preview: option => transferSend('preview', { option }),
+            create: option => transferSend('create', { option }),
+            cancel: jobId => transferSend('cancel', { jobId }, 10000),
+            retry: jobId => transferSend('retry', { jobId }, 10000),
+            resolve: (jobId, action) => transferSend('resolve', { jobId, action }, 10000),
+            startReceive: interfaceAddress => transferSend('startReceive', { interfaceAddress }),
+            stopReceive: () => transferSend('stopReceive'),
+            getReceiveStatus: () => transferSend('getReceiveStatus', undefined, 5000),
+        };
     }
 
     /**
@@ -107,6 +141,8 @@ export default class IPCClient implements IIPCClient {
             this.listener.emit('ipcDisconnect');
         });
         process.on('message', async (msg: ReplayMessage | ParentMessage) => {
+            // 健全性通知は ServiceExecutor が処理する。応答 ID を含んでも IPC 応答にしない。
+            if ((<ParentMessage>msg).type === 'notifyBackendHealth') return;
             if (typeof (<ReplayMessage>msg).id !== 'undefined') {
                 // 送信したメッセージの応答
                 this.listener.emit((<ReplayMessage>msg).id.toString(10), msg);
@@ -135,6 +171,12 @@ export default class IPCClient implements IIPCClient {
                         typeof value.userId === 'number' ? value.userId : null,
                         typeof value.notificationTargetCount === 'number' ? value.notificationTargetCount : 0,
                     );
+                }
+            } else if ((<ParentMessage>msg).type === 'notifyTransferProgress') {
+                // 転送の進捗 (Socket.IO transferProgress)
+                const value = (<any>msg).value;
+                if (typeof value?.id === 'number' && typeof value?.state === 'string') {
+                    this.socketIO.notifyTransferProgress(value);
                 }
             } else if ((<ParentMessage>msg).type === 'notifyPowerSuspending') {
                 const value = (<any>msg).value;
@@ -692,6 +734,90 @@ export default class IPCClient implements IIPCClient {
                         recordedId: recordedId,
                     },
                 });
+            },
+            startCommentRepair: (option: apid.SeriesCommentRepairOption) => {
+                return this.send(
+                    {
+                        model: ModelName.series,
+                        func: SeriesFunctions.startCommentRepair,
+                        args: {
+                            option: option,
+                        },
+                    },
+                    0, // タイムアウトなし (バックグラウンドで開始するだけなので即座に返る)
+                );
+            },
+            getCommentRepairStatus: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.getCommentRepairStatus,
+                });
+            },
+            cancelCommentRepair: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.cancelCommentRepair,
+                });
+            },
+            startRepair: (option: SeriesRepairOption) => {
+                return this.send(
+                    {
+                        model: ModelName.series,
+                        func: SeriesFunctions.startRepair,
+                        args: {
+                            option: option,
+                        },
+                    },
+                    0, // タイムアウトなし (バックグラウンドで開始するだけなので即座に返る)
+                );
+            },
+            getRepairStatus: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.getRepairStatus,
+                });
+            },
+            cancelRepair: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.cancelRepair,
+                });
+            },
+            startQualityInspection: (option: SeriesQualityInspectionOption) => {
+                return this.send(
+                    {
+                        model: ModelName.series,
+                        func: SeriesFunctions.startQualityInspection,
+                        args: {
+                            option: option,
+                        },
+                    },
+                    0, // タイムアウトなし (バックグラウンドで開始するだけなので即座に返る)
+                );
+            },
+            getQualityInspectionStatus: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.getQualityInspectionStatus,
+                });
+            },
+            cancelQualityInspection: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.cancelQualityInspection,
+                });
+            },
+            rollbackCommentRepair: (runId: string) => {
+                return this.send(
+                    {
+                        model: ModelName.series,
+                        func: SeriesFunctions.rollbackCommentRepair,
+                        args: {
+                            runId: runId,
+                        },
+                    },
+                    0, // タイムアウトなし (変更件数が多いと数十秒かかるため)
+                );
             },
         };
     }
