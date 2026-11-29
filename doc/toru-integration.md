@@ -10,10 +10,11 @@ SQLite / MySQL / PostgreSQL の migration は同じ nullable 列を追加する�
 
 ## 有効化と認証情報
 
-Torne 連携は Operator と Service の両方へ次の環境変数を設定した場合だけ有効になる。設定ファイル・API・クライアントから認証情報は読み込まない。環境変数は管理者が正規に取得・設定する。
+管理者でログインし、サーバー設定の **設定ファイル → トル数 (Torne)** から、正規に取得したユーザー名・パスワード・モバイル認証情報・ユーザーID・デバイスID・バージョンを入力して保存する。入力した値はサーバーの DB に暗号化して保存し、再表示や API 応答では伏せ字にする。保存後に EPGStation を再起動すると Operator と Service の両方へ反映される。
+
+設定ファイルの `torne` でも指定できる。既存の環境変数設定は項目ごとに優先する。認証情報が6項目揃うと既定で有効になる。
 
 ```sh
-EPGSTATION_TORU_ENABLED=true
 EPGSTATION_TORNE_USERNAME=...
 EPGSTATION_TORNE_PASSWORD=...
 EPGSTATION_TORNE_MOBILE_ID_AUTH=...
@@ -22,7 +23,7 @@ EPGSTATION_TORNE_DEVICE_ID=...
 EPGSTATION_TORNE_VERSION=...
 ```
 
-フラグが `true` でない、または6項目のいずれかが未設定・空の場合は通信しない。資格情報はログへ出さない。キャッシュは `data/toru-cache.json` に一時ファイルから rename する方式で保存し、Operator が生成、Service が読み取る。キャッシュ破損・読み書き失敗・Torne 障害は録画や起動を止めない。
+停止するには画面の「トル数連携を有効にする」をオフにするか、`EPGSTATION_TORU_ENABLED=false` を設定する。既存の `true` は引き続き使える。6項目のいずれかが未設定・空の場合や、フラグに未対応の値を指定した場合は通信しない。資格情報はログへ出さない。キャッシュは `data/toru-cache.json` に一時ファイルから rename する方式で保存し、Operator が生成、Service が読み取る。キャッシュ破損・読み書き失敗・Torne 障害は録画や起動を止めない。
 
 初回取得は Operator 起動後の EPG 更新完了を待って開始する。以降は成功時3時間、失敗時15/30/60/180分で再試行し、手動更新は15分間隔。EPG 更新完了時はキャッシュの再照合だけを行う。手動更新 API は `POST /api/schedules/toru-refresh`、データは `/api/schedules/toru-counts` と `/api/schedules/toru-ranking`、状態は `/api/schedules/toru-status` で取得する。
 
@@ -38,7 +39,7 @@ EPGSTATION_TORNE_VERSION=...
 
 ## 検証
 
-`test/ita/recorded-toru-snapshot-migration.test.js` が SQLite の up/down/up、既存行の NULL 維持、0 の保存、および MySQL/PostgreSQL の SQL 形状を確認する。`test/ita/toru-ranking-batch-query.test.js` は実 SQLite で録画状態の番組 ID 一括検索を確認する。PostgreSQL migration SQL は形状検査であり、PostgreSQL サーバ実行は未検証。`test/ut/torne-environment.test.js` は環境変数の明示有効化と6項目必須を fixture で確認する。`test/ut/toru-count-manage-model.test.js` は同時手動更新の共有と15分制限を fixture で確認する。`test/ut/toru-api-model.test.js` は地域・放送波・番組 ID のフィルター、ランキングの予約一括照会とページ条件を確認する。`test/ut/recorded-toru-snapshot.test.js` は API の 0 / 未取得の区別、`test/ut/toru-schedule-search.test.js` は limit 前ソートを確認する。
+`test/ita/recorded-toru-snapshot-migration.test.js` が SQLite の up/down/up、既存行の NULL 維持、0 の保存、および MySQL/PostgreSQL の SQL 形状を確認する。`test/ita/toru-ranking-batch-query.test.js` は実 SQLite で録画状態の番組 ID 一括検索を確認する。PostgreSQL migration SQL は形状検査であり、PostgreSQL サーバ実行は未検証。`test/ut/torne-environment.test.js` は環境変数による既定有効化・明示停止と6項目必須を fixture で確認する。`test/ut/toru-count-manage-model.test.js` は同時手動更新の共有と15分制限を fixture で確認する。`test/ut/toru-api-model.test.js` は地域・放送波・番組 ID のフィルター、ランキングの予約一括照会とページ条件を確認する。`test/ut/recorded-toru-snapshot.test.js` は API の 0 / 未取得の区別、`test/ut/toru-schedule-search.test.js` は limit 前ソートを確認する。
 
 ## クライアント UI
 

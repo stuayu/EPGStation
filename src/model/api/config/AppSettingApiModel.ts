@@ -292,6 +292,17 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
                 ? []
                 : diffConfigOverlayKeys(this.configuration.getFileConfig(), value.config);
 
+        if (typeof value.config !== 'undefined') {
+            const before = (current.config as Record<string, unknown> | undefined)?.torne;
+            const after = (protectedValues.config as Record<string, unknown>).torne;
+            const index = changedConfigKeys.indexOf('torne');
+            if (JSON.stringify(before ?? {}) !== JSON.stringify(after ?? {})) {
+                if (index === -1) changedConfigKeys.push('torne');
+            } else if (index !== -1) {
+                changedConfigKeys.splice(index, 1);
+            }
+        }
+
         // 再起動が不要な項目はこのプロセスへ即時反映する
         // (Operator / EPGUpdater 側は notifyChanged を受けて各自で読み直す)
         if (typeof value.config !== 'undefined') {
@@ -418,10 +429,12 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
             parentPath === 'notifications.targets'
                 ? AppSettingApiModel.TARGET_SECRET_KEYS
                 : AppSettingApiModel.SECRET_KEYS;
-        if (!secretKeys.has(key)) return value;
+        const isTorneSecret = path.startsWith('config.torne.') && CONFIG_SCHEMA_SECRET_PATHS.has(path.slice(7));
+        if (!isTorneSecret && !secretKeys.has(key)) return value;
 
         if (mode === 'mask') {
             if (value === '') return '';
+            if (isTorneSecret) return AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER;
             try {
                 return this.crypto.isEncrypted(value) ? this.crypto.mask(value) : `********${value.slice(-4)}`;
             } catch {
@@ -482,15 +495,17 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
      * 伏せ字のまま提出されるため、それをそのまま保存すると本物のシークレットが伏せ字で
      * 上書きされてしまう事故を防ぐ (§指摘6)
      */
-    private static stripMaskedPlaceholders(value: unknown): unknown {
+    private static stripMaskedPlaceholders(value: unknown, path = ''): unknown {
         if (Array.isArray(value)) {
-            return value.map(item => AppSettingApiModel.stripMaskedPlaceholders(item));
+            return value.map(item => AppSettingApiModel.stripMaskedPlaceholders(item, path));
         }
         if (typeof value === 'object' && value !== null) {
             const result: Record<string, unknown> = {};
             for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
-                if (child === AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER) continue;
-                result[childKey] = AppSettingApiModel.stripMaskedPlaceholders(child);
+                const childPath = path === '' ? childKey : `${path}.${childKey}`;
+                const keepTorneSecret = path === 'torne' && CONFIG_SCHEMA_SECRET_PATHS.has(childPath);
+                if (child === AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER && !keepTorneSecret) continue;
+                result[childKey] = AppSettingApiModel.stripMaskedPlaceholders(child, childPath);
             }
             return result;
         }

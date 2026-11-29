@@ -3880,3 +3880,12 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
 - ダッシュボード編集のモバイル操作ボタンは可用幅内で縮む。シリーズ表示中は録画トル数順を無効化し、ハンドラも URL を変更しない。
 - 検証: `npm run compile`、`npm run lint`、`npm run test:ci`、`cd client && npm run build`、`git diff --check` は成功。ITA 249 件、ITB 83 件が成功し、UT カバレッジは 82.86%。build には Vite の既存 deprecation / chunk size warning が出る。実 WebKit 320px の修正後 bounding box とタップ操作は未検証。ブラウザ起動は Playwright cache 作成時の `EPERM` で止まったため再試行せず、レビュー時に計測された修正前 scrollWidth 336px / 編集ボタン右端 335.7px を記録する。
 - WebKit 録画一覧の console error は実アプリ再現を確認できていない。実 API は `/api/rules/keyword` から `{ items: [...] }` を返すが、fixture は未実装時に `{}` を返し得る。PWA の Service Worker が有効な状態では `page.route()` interception が迂回される可能性があるため、実ブラウザでの確認時は Service Worker を block し、fixture に正しい API 応答を用意する。
+
+## 2026-11-30 トル数連携を既定で有効にする
+
+- 認証情報6項目が揃っていれば、`EPGSTATION_TORU_ENABLED` を省略してもトル数を取得する。明示的な `false` は停止指定として扱い、認証情報が不足する場合は外部通信しない。
+
+## 2026-11-30 トル数連携の認証情報を管理画面から設定する
+
+- 「設定ファイル → トル数 (Torne)」で有効／無効と認証情報6項目を設定できる。認証情報は暗号化して保存し、取得・更新応答では伏せ字にする。同じ伏せ字を含む別項目の保存でも認証情報は保持する。
+- Operator・Service の起動時に設定を読み、認証情報を利用する直前に復号する。既存の環境変数を優先し、管理画面の変更は再起動後に反映する。

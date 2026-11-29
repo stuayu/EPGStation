@@ -1067,6 +1067,22 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         ],
     },
     {
+        key: 'torne',
+        label: 'トル数 (Torne)',
+        hint: '管理者が取得した認証情報を入力します。環境変数を指定している場合はそちらが優先されます。',
+        requiresRestart: true,
+        editable: 'gui',
+        fields: [
+            { path: 'torne.enabled', label: 'トル数連携を有効にする', type: 'boolean' },
+            { path: 'torne.username', label: 'ユーザー名', type: 'string', secret: true },
+            { path: 'torne.password', label: 'パスワード', type: 'string', secret: true },
+            { path: 'torne.mobileIdAuth', label: 'モバイル認証情報', type: 'string', secret: true },
+            { path: 'torne.userId', label: 'ユーザーID', type: 'string', secret: true },
+            { path: 'torne.deviceId', label: 'デバイスID', type: 'string', secret: true },
+            { path: 'torne.version', label: 'バージョン', type: 'string', secret: true },
+        ],
+    },
+    {
         key: 'seriesLlm',
         label: 'シリーズ名の LLM 抽出',
         requiresRestart: false,

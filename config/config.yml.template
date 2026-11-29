@@ -1251,3 +1251,14 @@ stream:
 #           type: webhook
 #           url: https://example.invalid/epgstation
 #           secret: change-me
+
+# トル数連携。認証情報が揃うと有効 (既定 true)。設定画面からも保存できます。
+# 環境変数 EPGSTATION_TORU_ENABLED / EPGSTATION_TORNE_* が指定されていれば優先。
+# torne:
+#     enabled: true
+#     username: ''
+#     password: ''
+#     mobileIdAuth: ''
+#     userId: ''
+#     deviceId: ''
+#     version: ''

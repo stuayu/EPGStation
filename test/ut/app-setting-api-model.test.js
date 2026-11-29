@@ -366,3 +366,44 @@ test('buildProvenance: overlay が優先される (overlay と file の両方に
     const provenance = m.buildProvenance({ port: 9999 }, { port: 8888 });
     assert.equal(provenance.port, 'overlay');
 });
+
+test('Torne の6項目を保存時に暗号化し、取得時は値の一部も返さない', () => {
+    const m = createInstance();
+    m.crypto = { encrypt: value => `encrypted:${value}` };
+    const torne = Object.fromEntries(['username', 'password', 'mobileIdAuth', 'userId', 'deviceId', 'version'].map(key => [key, 'fixture']));
+    const stored = m.transformSecrets({ config: { torne } }, {}, 'encrypt');
+    assert.deepEqual(Object.values(stored.config.torne), Array(6).fill('encrypted:fixture'));
+    const masked = m.transformSecrets(stored, null, 'mask');
+    assert.deepEqual(Object.values(masked.config.torne), Array(6).fill(PLACEHOLDER));
+    assert.deepEqual(m.transformSecrets(masked, stored, 'encrypt'), stored);
+});
+
+test('管理設定で Torne を保存し、伏せ字の再送・認証情報の削除を扱う', async () => {
+    const m = createInstance();
+    let stored = {};
+    const history = [];
+    m.configuration = { getConfig: () => ({}), getFileConfig: () => ({ torne: { enabled: true } }) };
+    m.db = {
+        getAll: async () => structuredClone(stored),
+        upsert: async patch => { stored = { ...stored, ...structuredClone(patch) }; },
+    };
+    m.history = { add: async (_key, value) => history.push(value) };
+    m.crypto = { encrypt: value => `encrypted:${value}` };
+    m.ipc = { appSetting: { notifyChanged() {} } };
+    m.configOverlayLoader = { load: async () => {} };
+
+    const update = await m.update({ config: { torne: { userId: 'fake-id', password: 'fake-secret' } } });
+    assert.deepEqual(update.requiresRestartKeys, ['config.torne']);
+    assert.deepEqual(stored.config.torne, { userId: 'encrypted:fake-id', password: 'encrypted:fake-secret' });
+    assert.deepEqual(update.settings.config.torne, { userId: PLACEHOLDER, password: PLACEHOLDER });
+
+    const unchanged = await m.update({ config: { torne: { userId: PLACEHOLDER, password: PLACEHOLDER } } });
+    assert.equal(unchanged.requiresRestart, false);
+    assert.deepEqual(stored.config.torne, { userId: 'encrypted:fake-id', password: 'encrypted:fake-secret' });
+    assert.deepEqual(history[1].torne, stored.config.torne);
+    assert.deepEqual((await m.get()).config.torne, update.settings.config.torne);
+
+    const cleared = await m.update({ config: {} });
+    assert.deepEqual(cleared.requiresRestartKeys, ['config.torne']);
+    assert.equal(stored.config.torne, undefined);
+});

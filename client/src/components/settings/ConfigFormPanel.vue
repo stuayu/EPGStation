@@ -491,7 +491,6 @@ class ConfigFormPanel extends Vue {
             this.snackbarState.open({ color: 'success', text: '設定を保存しました' });
             await this.load();
         } catch (err: any) {
-            console.error(err);
             const message: string = err?.response?.data?.message ?? '';
             this.snackbarState.open({
                 color: 'error',

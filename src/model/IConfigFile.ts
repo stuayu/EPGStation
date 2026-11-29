@@ -617,6 +617,16 @@ export default interface IConfigFile {
         };
     };
 
+    torne?: {
+        enabled?: boolean;
+        username?: string;
+        password?: string;
+        mobileIdAuth?: string;
+        userId?: string;
+        deviceId?: string;
+        version?: string;
+    };
+
     // シリーズ自動マッピングの既定値 (§6.3)。設定画面 (DB) の値が優先される
     seriesDefaults?: {
         matchThreshold?: number;

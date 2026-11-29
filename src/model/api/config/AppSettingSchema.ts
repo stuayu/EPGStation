@@ -226,7 +226,22 @@ export const APP_SETTING_SCHEMA: Record<string, JsonSchema> = {
         // 再起動要否はキーごとに変わるため、ここでは false 固定にして
         // AppSettingApiModel が configOverlayRequiresRestart() で判定する
         requiresRestart: false,
-        properties: {},
+        properties: {
+            torne: {
+                type: 'object',
+                nullable: true,
+                additionalProperties: false,
+                properties: {
+                    enabled: { type: 'boolean' },
+                    username: { type: 'string', maxLength: 4096 },
+                    password: { type: 'string', maxLength: 4096 },
+                    mobileIdAuth: { type: 'string', maxLength: 4096 },
+                    userId: { type: 'string', maxLength: 4096 },
+                    deviceId: { type: 'string', maxLength: 4096 },
+                    version: { type: 'string', maxLength: 4096 },
+                },
+            },
+        },
     },
     // ログレベル (config/*LogConfig.yml がベースで、ここで指定したカテゴリだけを上書きする)。
     // log4js のロガーへ即時反映できるため再起動は不要

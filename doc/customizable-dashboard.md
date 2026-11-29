@@ -27,7 +27,7 @@
 | 人気番組ランキング (`/ranking`) | 実装済み。外部 torne 実通信は別途確認が必要 | `client/src/views/Ranking.vue` |
 | ホーム画面の16ウィジェット・ダッシュボードビルダー | 16 種別のコンポーネントと設定を登録。表示・編集・保存・端末別継承に対応 | `client/src/views/Dashboard.vue`、`client/src/components/dashboard/` |
 | 管理者向け標準レイアウト編集 | 下書き・公開・履歴・復元を設定画面へ接続済み | `client/src/components/dashboard/system/`、`client/src/model/api/dashboardSystemLayout/` |
-| Torne の有効化 | 管理者指定の環境変数で制御。`config.yml` に認証情報を置かない | `doc/toru-integration.md` |
+| Torne の有効化 | 管理者向け設定画面で設定できる。環境変数も利用可能 | `doc/toru-integration.md` |
 
 ホームの組み込みレイアウトは PC・タブレット・スマートフォン別に保存する。編集画面は通常表示と分かれ、標準レイアウトは管理者が下書き・公開・履歴復元できる。個人設定がある端末は共通標準の更新後も維持される。
 
@@ -376,7 +376,7 @@ interface SystemDashboardDefaults { schemaVersion: number; revision: number; lay
 
 ### 17. 設定・DB・API
 
-- **設定**: Torne 連携は `EPGSTATION_TORU_ENABLED=true` と6個の管理者設定環境変数が揃った場合だけ有効。認証情報は GUI/API から読み書きしない。
+- **設定**: Torne 連携は管理者が設定する認証情報6項目が揃うと既定で有効。停止する場合は `EPGSTATION_TORU_ENABLED=false` を設定する。管理者は「設定ファイル → トル数 (Torne)」から暗号化保存できる。設定の反映には再起動が必要。
 - **DB**: 録画のトル数列は NULL 許容。SQLite / MySQL / PostgreSQL の migration を用意する。
 - **API**: レイアウト API とトル数 API は実装済み。API 契約は `api.yml`、共有型は `api.d.ts` を参照する。
   - `GET /api/schedules/toru-counts`、`GET /api/schedules/toru-ranking`、`GET /api/schedules/toru-status`、`POST /api/schedules/toru-refresh` (管理者のみ)。

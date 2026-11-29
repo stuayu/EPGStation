@@ -811,8 +811,12 @@ export const set = (container: Container): void => {
     container.bind<IScheduleApiModel>('IScheduleApiModel').to(ScheduleApiModel).inSingletonScope();
     container
         .bind<ITorneClient>('ITorneClient')
-        .toDynamicValue(() => {
-            const options = resolveTorneClientOptions();
+        .toDynamicValue(({ container }) => {
+            const options = resolveTorneClientOptions(
+                process.env,
+                container.get<IConfiguration>('IConfiguration').getConfig().torne,
+                container.get<ISecretCrypto>('ISecretCrypto'),
+            );
             if (options === null) {
                 return {
                     fetchRegion: async () => {

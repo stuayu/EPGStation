@@ -1,8 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { inject, injectable } from 'inversify';
+import { inject, injectable, optional } from 'inversify';
 import Channel from '../../db/entities/Channel';
 import Program from '../../db/entities/Program';
+import IConfiguration from '../IConfiguration';
+import ISecretCrypto from '../security/ISecretCrypto';
 import IChannelDB from '../db/IChannelDB';
 import IProgramDB from '../db/IProgramDB';
 import IEPGUpdateEvent from '../event/IEPGUpdateEvent';
@@ -21,14 +23,17 @@ export default class ToruCountManageModel implements IToruCountManageModel {
     private lastError: string | null = null;
     private cachePath = path.resolve('data', 'toru-cache.json');
     private cacheMtime = 0;
-    private readonly enabled = isTorneEnabled();
+    private readonly enabled: boolean;
 
     public constructor(
         @inject('IToruCountModel') private readonly model: IToruCountModel,
         @inject('IChannelDB') private readonly channelDB: IChannelDB,
         @inject('IProgramDB') private readonly programDB: IProgramDB,
         @inject('IEPGUpdateEvent') private readonly epgEvent: IEPGUpdateEvent,
+        @inject('IConfiguration') @optional() configuration?: IConfiguration,
+        @inject('ISecretCrypto') @optional() crypto?: ISecretCrypto,
     ) {
+        this.enabled = isTorneEnabled(process.env, configuration?.getConfig().torne, crypto);
         this.epgEvent.setUpdated(() => this.rematch());
     }
 

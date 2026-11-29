@@ -396,6 +396,7 @@ namespace Configuration {
             commands: {},
         },
         featureFlags: {},
+        torne: { enabled: true },
         cmDetection: { enabled: false },
         reservation: {
             scheduler: 'planner',
