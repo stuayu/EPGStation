@@ -21,6 +21,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - DLNA: Move 対応の三値化・再生可否 API・DTCP-IP 録画の再生・外部録画の再生 UI (DLNA-01〜05) → 2026-11-29
 - ページ送りが狭い・中程度の幅で画面外へはみ出す不具合を直した → 2026-11-29
 - 実機テストサーバへ読み取りだけを通すプロキシを追加 → 2026-11-29
+- 視聴画面の設定パネル・録画の再読み込み・番組表の読み込み表示・録画詳細の横はみ出しを修正 → 2026-11-29
 - バージョンを 2.18.0-stuayu へ上げた (次期改修 v3) → 2026-11-29
 - ネイティブアプリのアイコンを Web UI のアイコンへ揃えた → 2026-11-29
 - DLNA MediaServer (録画の LAN 公開) → 2026-11-29
@@ -187,6 +188,12 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 ### 実機テストサーバへ読み取りだけを通すプロキシを追加
 
 `tools/test-server-guard/proxy.mjs`。ブラウザ自動操作が書き込みを送る事故 (V1 検証で保留中のシリーズ割り当てが実サーバへ書かれた) を、ボタン名の除外リストではなくリクエストの遮断で防ぐ。GET / HEAD / OPTIONS とストリームの keep / 停止、socket.io の送信だけを通し、他は 405 にして記録する。
+### 視聴画面の設定パネル・録画の再読み込み・番組表の読み込み表示・録画詳細の横はみ出しを修正
+
+- **録画 M2TS-LL の再読み込みで再生が止まる**: DPlayer の `qualityCanplayHandler` は canplay 時に `!options.live && video.currentTime !== prevVideoCurrentTime` なら `seek(prev)` する。`resetCurrentTime` の画質切替 (再読み込みボタン・画質メニュー・自動復旧) は `options.live` を切替中だけ true にしていたが、canplay の時点では戻っており、mpegts.js の先頭 PTS ぶん `currentTime` が 0.06 秒などだと `seek(0)` が VirtualTimeline に「ストリーム範囲外」と判定され、同じ `ss` でストリームが二重に作り直されて `t=0` / paused のまま止まった (実測: 再読み込み 5 回中 1〜2 回、ss 要求 2 本)。`BaseVideo` で canplay ハンドラを `live=true` で実行するよう包み、再生位置は新しい `ss` から始まるものとして扱う。修正後は 10 回 (再生中 5 + 一時停止中 5) すべて ss 要求 1 本、再生/一時停止の意図を保持。
+- **設定 (最上位) パネルの下側の項目が押せない**: `.dplayer-setting-box` の既定の高さ `calc(100% - 72px)` が狭いプレイヤーで項目より低かった。`BaseVideo.applySettingsPanelSize()` が開いた瞬間に `resolveSettingsPanelMaxHeight()` (`src/util/PlaybackQualityOptionUtil.ts`) で高さを決め、収まらない分はパネル内でスクロールさせる。画質の副パネルは箱の高さも上限へ揃える (393x660 で箱 145px / パネル 204px だった)。
+- `Guide.vue`: 初回取得中 (番組 0 件) の白画面に読み込みスピナー (`.guide-initial-loading`) を出す。
+- `RecordedDetail.vue`: 番組詳細の長い文字列で 320px 幅が 4px 横はみ出していたため `overflow-wrap: anywhere` を追加。
 
 ### バージョンを 2.18.0-stuayu へ上げた (次期改修 v3)
 

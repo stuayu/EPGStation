@@ -34,6 +34,10 @@
                         次の8日
                     </v-btn>
                 </div>
+                <!-- 初回取得中は番組が 1 件もなく上のブロックが描画されないため、読み込み中表示だけを出す (白画面を防ぐ) -->
+                <div v-else-if="isLoading === true" class="guide-initial-loading d-flex justify-center align-center">
+                    <v-progress-circular :size="60" :width="4" color="primary" indeterminate></v-progress-circular>
+                </div>
                 <v-alert v-else-if="showOfflineNoData" type="info" variant="tonal" class="ma-4">オフラインのため表示できません (保存データなし)</v-alert>
             </transition>
         </div>
@@ -709,6 +713,12 @@ export default Object.assign(toNative(Guide), {
         background-color: #1E1E1E
 
     .channel-wrap
+        width: 100%
+
+    // 初回取得中のスピナー。番組表の領域いっぱいに取って中央へ置く
+    .guide-initial-loading
+        height: 100%
+        min-height: 240px
         width: 100%
 
     .now-button
