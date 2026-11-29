@@ -143,6 +143,7 @@
                     v-bind:qualityOptions="nativeQualityOptions"
                     v-bind:currentQualityMode="nativeCurrentQualityMode"
                     v-on:qualityChange="onNativeQualityChange"
+                    v-on:showStatistics="toggleStatsPanel"
                     v-on:controlsVisibleChange="onNativeControlsVisibleChange"
                     v-on:screenshotRequest="onScreenshotRequest"
                 ></NativeVideo>

@@ -68,6 +68,12 @@ export interface NativePlayerPlugin {
     play(): Promise<void>;
     pause(): Promise<void>;
     seek(options: { positionSec: number }): Promise<void>;
+    setRate(options: { rate: number }): Promise<void>;
+    setVolume(options: { volume: number }): Promise<void>;
+    selectAudioTrack(options: { index: number }): Promise<void>;
+    getControls(): Promise<{ audioTracks: number; pip: boolean }>;
+    enterPip(): Promise<void>;
+    syncLive(): Promise<void>;
     getClock(): Promise<NativePlayerClock>;
     getStats(): Promise<NativePlayerStats>;
     captureFrame(options: NativeCaptureOptions): Promise<NativeCaptureResult>;
@@ -81,6 +87,14 @@ const noop: NativePlayerPlugin = {
     async play() {},
     async pause() {},
     async seek() {},
+    async setRate() {},
+    async setVolume() {},
+    async selectAudioTrack() {},
+    async getControls() {
+        return { audioTracks: 0, pip: false };
+    },
+    async enterPip() {},
+    async syncLive() {},
     async getClock() {
         return { positionSec: 0, playing: false, buffering: false, durationSec: null };
     },
@@ -150,6 +164,36 @@ export function pauseNativePlayer(): Promise<void> {
 /** 再生位置を秒単位で変更する。 */
 export function seekNativePlayer(positionSec: number): Promise<void> {
     return EpgsNativePlayer.seek({ positionSec });
+}
+
+/** 選択可能なネイティブ操作を取得する。 */
+export function getNativeControls(): Promise<{ audioTracks: number; pip: boolean }> {
+    return EpgsNativePlayer.getControls();
+}
+
+/** ネイティブメディアの音声トラックを選ぶ。 */
+export function selectNativeAudioTrack(index: number): Promise<void> {
+    return EpgsNativePlayer.selectAudioTrack({ index });
+}
+
+/** ネイティブの PiP を開始する。 */
+export function enterNativePip(): Promise<void> {
+    return EpgsNativePlayer.enterPip();
+}
+
+/** ネイティブライブの最新位置へ移動する。 */
+export function syncNativeLive(): Promise<void> {
+    return EpgsNativePlayer.syncLive();
+}
+
+/** ネイティブ再生の速度を変更する。 */
+export function setNativeRate(rate: number): Promise<void> {
+    return EpgsNativePlayer.setRate({ rate });
+}
+
+/** ネイティブプレイヤーの音量を 0〜1 で変更する。 */
+export function setNativeVolume(volume: number): Promise<void> {
+    return EpgsNativePlayer.setVolume({ volume });
 }
 
 /**

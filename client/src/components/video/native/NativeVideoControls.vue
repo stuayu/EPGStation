@@ -14,7 +14,7 @@
         <div class="native-video-controls-row">
             <div class="native-video-group">
                 <v-btn
-                    class="native-video-btn"
+                    class="native-video-btn native-video-play"
                     :icon="isPlaying === true ? 'mdi-pause' : 'mdi-play'"
                     :aria-label="isPlaying === true ? '一時停止' : '再生'"
                     :title="isPlaying === true ? '一時停止' : '再生'"
@@ -23,93 +23,77 @@
                     :disabled="ready === false || ended === true"
                     @click="$emit('togglePlay')"
                 ></v-btn>
-                <template v-if="isLive === false">
-                    <v-btn
-                        class="native-video-btn"
-                        icon="mdi-rewind-10"
-                        aria-label="10秒戻る"
-                        title="10秒戻る"
-                        variant="text"
-                        color="white"
-                        :disabled="ready === false"
-                        @click="$emit('seekBy', -10)"
-                    ></v-btn>
-                    <v-btn
-                        class="native-video-btn"
-                        icon="mdi-fast-forward-10"
-                        aria-label="10秒進む"
-                        title="10秒進む"
-                        variant="text"
-                        color="white"
-                        :disabled="ready === false"
-                        @click="$emit('seekBy', 10)"
-                    ></v-btn>
-                    <span class="native-video-time">{{ timeText }}</span>
-                </template>
-                <span v-else class="native-video-live">LIVE</span>
-                <span v-if="showStatus" class="native-video-status" role="status" :title="statusText">{{ statusText }}</span>
+                <div class="native-video-volume">
+                    <v-btn class="native-video-btn" :icon="volume === 0 ? 'mdi-volume-off' : 'mdi-volume-high'"
+                        :aria-label="volume === 0 ? 'ミュート解除' : 'ミュート'" variant="text" color="white"
+                        @click="$emit('toggleMute')"></v-btn>
+                    <input class="native-video-volume-slider" type="range" min="0" max="1" step="0.01" :value="volume"
+                        aria-label="音量" @input="onVolumeInput" />
+                </div>
+                <span v-if="isLive === false" class="native-video-time">{{ timeText }}</span>
+                <button v-else type="button" class="native-video-live" aria-label="ライブの最新位置へ移動" :disabled="!ready" @click="$emit('syncLive')">LIVE</button>
             </div>
             <div class="native-video-group native-video-group-right">
-                <v-menu
-                    v-if="showQualityButton"
-                    :model-value="menuActive"
-                    location="top end"
-                    @update:model-value="onMenuUpdate"
-                >
+                <v-btn class="native-video-btn" :class="{ 'is-spinning': reloading }" icon="mdi-reload"
+                    aria-label="再読み込み" title="再読み込み" variant="text" color="white"
+                    :disabled="reloading" @click="$emit('reload')"></v-btn>
+                <v-btn class="native-video-btn" icon="mdi-camera" aria-label="キャプチャ" title="キャプチャ"
+                    variant="text" color="white" :disabled="capturing || !ready" @click="$emit('capture')"></v-btn>
+                <v-menu :model-value="menuActive" location="top end" :close-on-content-click="false" @update:model-value="onMenuUpdate">
                     <template #activator="{ props: activatorProps }">
-                        <v-btn
-                            v-bind="activatorProps"
-                            class="native-video-btn"
-                            icon="mdi-cog"
-                            aria-label="画質"
-                            title="画質"
-                            variant="text"
-                            color="white"
-                        ></v-btn>
+                        <v-btn v-bind="activatorProps" class="native-video-btn" icon="mdi-cog"
+                            aria-label="設定" title="設定" variant="text" color="white"></v-btn>
                     </template>
-                    <v-card class="menu-card native-video-quality-card">
+                    <v-card class="menu-card native-video-quality-card" theme="dark">
                         <div class="menu-card-body">
-                            <v-list density="compact" aria-label="画質">
-                                <v-list-item
-                                    v-for="option in qualityOptions"
-                                    :key="option.mode"
-                                    :title="option.label"
-                                    :subtitle="option.description"
-                                    :active="option.mode === currentQualityMode"
-                                    @click="onSelectQuality(option.mode)"
-                                ></v-list-item>
+                            <v-list density="compact" aria-label="プレイヤー設定">
+                                <template v-if="settingsPage === 'main'">
+                                    <v-list-item v-if="showQualityButton" title="画質" :subtitle="qualityLabel"
+                                        append-icon="mdi-chevron-right" @click="settingsPage = 'quality'"></v-list-item>
+                                    <v-list-item v-if="audioTracks > 1" title="音声" :subtitle="audioTrack === null ? '' : audioLabel(audioTrack)"
+                                        append-icon="mdi-chevron-right" @click="settingsPage = 'audio'"></v-list-item>
+                                    <v-list-item v-if="!isLive" title="再生速度" :subtitle="formatRate(playbackRate)"
+                                        append-icon="mdi-chevron-right" @click="settingsPage = 'speed'"></v-list-item>
+                                    <v-list-item v-if="!isLive" :title="loop ? 'ループ再生：オン' : 'ループ再生：オフ'"
+                                        @click="$emit('toggleLoop')"></v-list-item>
+                                    <v-list-item v-if="hasComments" :title="commentsVisible ? '実況表示：オン' : '実況表示：オフ'"
+                                        @click="$emit('toggleComments')"></v-list-item>
+                                    <v-list-item title="詳細統計" @click="onOpenStatistics"></v-list-item>
+                                </template>
+                                <template v-else>
+                                    <v-list-item title="設定へ戻る" prepend-icon="mdi-chevron-left" @click="settingsPage = 'main'"></v-list-item>
+                                    <template v-if="settingsPage === 'quality'">
+                                        <v-list-item v-for="option in qualityOptions" :key="option.mode"
+                                            :title="option.label" :subtitle="option.description" :active="option.mode === currentQualityMode"
+                                            @click="onSelectQuality(option.mode)"></v-list-item>
+                                    </template>
+                                    <template v-else-if="settingsPage === 'audio'">
+                                        <v-list-item v-for="index in audioTracks" :key="index" :title="audioLabel(index - 1)"
+                                            :active="index - 1 === audioTrack" @click="onSelectAudio(index - 1)"></v-list-item>
+                                    </template>
+                                    <template v-else>
+                                        <v-list-item v-for="rate in speeds" :key="rate" :title="formatRate(rate)"
+                                            :active="rate === playbackRate" @click="onSelectRate(rate)"></v-list-item>
+                                    </template>
+                                </template>
                             </v-list>
                         </div>
                     </v-card>
                 </v-menu>
-                <v-btn
-                    class="native-video-btn"
-                    :class="{ 'is-spinning': reloading === true }"
-                    icon="mdi-reload"
-                    aria-label="プレイヤーを再読み込み"
-                    title="プレイヤーを再読み込み"
-                    variant="text"
-                    color="white"
-                    :disabled="reloading === true"
-                    @click="$emit('reload')"
-                ></v-btn>
-                <v-btn
-                    class="native-video-btn"
-                    icon="mdi-camera"
-                    aria-label="キャプチャ"
-                    title="キャプチャ"
-                    variant="text"
-                    color="white"
-                    :disabled="capturing"
-                    @click="$emit('capture')"
-                ></v-btn>
+                <v-btn v-if="pipAvailable" class="native-video-btn" icon="mdi-picture-in-picture-bottom-right"
+                    aria-label="ピクチャーインピクチャー" variant="text" color="white" @click="$emit('enterPip')"></v-btn>
+                <v-btn class="native-video-btn" :icon="fullscreen ? 'mdi-fullscreen-exit' : 'mdi-fullscreen'"
+                    :aria-label="fullscreen ? '全画面解除' : '全画面'" variant="text" color="white"
+                    @click="$emit('toggleFullscreen')"></v-btn>
             </div>
         </div>
+        <span v-if="showStatus" class="native-video-status" role="status">{{ statusText }}</span>
     </div>
 </template>
 
 <script lang="ts">
 import type { VideoChapter } from '../../../../../api';
+import { PLAYER_PLAYBACK_SPEEDS } from '@/util/PlayerPlaybackSpeeds';
 import NativeSeekBar from './NativeSeekBar.vue';
 import { formatNativeTime } from '@/util/NativeTimeFormat';
 import type { NativeSeekRange } from '@/util/NativeSeekBarUtil';
@@ -119,8 +103,7 @@ import { shouldEmitQualityChange } from '@/util/NativePlaybackOperationUtil';
 import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
 
 /**
- * ネイティブプレイヤーの操作バー。上段に録画のシークバー、下段に再生・±10 秒・時刻 (またはライブ表示) と
- * 画質・再読み込み・キャプチャを並べる。状態は親から props で受け取り、操作は emit で親へ返す (再生そのものは持たない)。
+ * ネイティブプレイヤーの操作バー。DPlayer と同様に録画シークバーの下へ再生・音量・時刻と右側の操作群を並べる。状態は親から props で受け取り、操作は emit で親へ返す (再生そのものは持たない)。
  *
  * 表示制御: `visible` が false のときは隠すが、ポインタ操作中・フォーカス中・画質メニュー表示中は隠さない。
  * 自動非表示のタイマーはこのコンポーネントに持たず、親 (NativeVideo) が `visible` と `interaction-start` / `interaction-end` で管理する。
@@ -181,6 +164,67 @@ class NativeVideoControls extends Vue {
     /** 画質メニューの項目。空なら設定ボタンを出さない */
     @Prop({ default: () => [] })
     public qualityOptions!: NativeQualityOption[];
+
+    @Prop({ default: 1 })
+    public volume!: number;
+
+    @Prop({ default: 1 })
+    public playbackRate!: number;
+
+    @Prop({ default: false })
+    public fullscreen!: boolean;
+
+    @Prop({ default: false })
+    public loop!: boolean;
+
+    @Prop({ default: true })
+    public commentsVisible!: boolean;
+
+    @Prop({ default: false })
+    public hasComments!: boolean;
+
+    @Prop({ default: 0 })
+    public audioTracks!: number;
+
+    @Prop({ default: null })
+    public audioTrack!: number | null;
+
+    @Prop({ default: false })
+    public pipAvailable!: boolean;
+
+    public readonly speeds = PLAYER_PLAYBACK_SPEEDS;
+    public settingsPage: 'main' | 'quality' | 'audio' | 'speed' = 'main';
+
+    public get qualityLabel(): string {
+        return this.qualityOptions.find(option => option.mode === this.currentQualityMode)?.label ?? '';
+    }
+
+    public formatRate(rate: number): string {
+        return rate === 1 ? '標準' : `${rate}倍`;
+    }
+
+    public onVolumeInput(event: Event): void {
+        this.$emit('volume-change', (event.target as HTMLInputElement).valueAsNumber);
+    }
+
+    public audioLabel(index: number): string {
+        return index === 0 ? '主音声' : index === 1 ? '副音声' : `音声 ${index + 1}`;
+    }
+
+    public onSelectAudio(index: number): void {
+        this.$emit('audio-change', index);
+        this.onMenuUpdate(false);
+    }
+
+    public onSelectRate(rate: number): void {
+        this.$emit('rate-change', rate);
+        this.onMenuUpdate(false);
+    }
+
+    public onOpenStatistics(): void {
+        this.onMenuUpdate(false);
+        this.$emit('statistics');
+    }
 
     /** 選択中の画質 (mode)。無ければ null */
     @Prop({ default: null })
@@ -266,6 +310,7 @@ class NativeVideoControls extends Vue {
      * @param open 開いたか
      */
     public onMenuUpdate(open: boolean): void {
+        this.settingsPage = 'main';
         this.setInteraction('menu', open === true);
     }
 
@@ -274,6 +319,7 @@ class NativeVideoControls extends Vue {
      */
     public openQualityMenu(): void {
         if (this.showQualityButton === false) return;
+        this.settingsPage = 'quality';
         this.setInteraction('menu', true);
     }
 
@@ -282,7 +328,7 @@ class NativeVideoControls extends Vue {
      * @param mode 選んだ画質の mode
      */
     public onSelectQuality(mode: number): void {
-        this.setInteraction('menu', false);
+        this.onMenuUpdate(false);
         if (shouldEmitQualityChange(mode, this.currentQualityMode) === false) return;
         this.$emit('qualityChange', mode);
     }

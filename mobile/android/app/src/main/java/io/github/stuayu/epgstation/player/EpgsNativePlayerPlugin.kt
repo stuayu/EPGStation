@@ -1,10 +1,12 @@
 package io.github.stuayu.epgstation.player
 
 import android.webkit.WebView
+import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import io.github.stuayu.epgstation.PipController
 
 /**
  * ネイティブの映像プレイヤー (Media3 ExoPlayer) を WebView から操作する Capacitor プラグイン。 映像は WebView の背面の SurfaceView
@@ -151,6 +153,20 @@ class EpgsNativePlayerPlugin : Plugin() {
         }
     }
 
+    /** プレイヤーの音量を変更する。端末全体の音量は変えない。 */
+    @PluginMethod
+    fun setVolume(call: PluginCall) {
+        val volume = call.getDouble("volume")
+        if (volume == null || volume !in 0.0..1.0) {
+            call.reject("Invalid volume")
+            return
+        }
+        runOnMain(call) {
+            engine?.setVolume(volume.toFloat())
+            call.resolve()
+        }
+    }
+
     /**
      * 音声トラックを選ぶ。
      *
@@ -170,6 +186,35 @@ class EpgsNativePlayerPlugin : Plugin() {
             } else {
                 call.resolve()
             }
+        }
+    }
+
+    /** 現在のメディアと端末が提供する操作を返す。 */
+    @PluginMethod
+    fun getControls(call: PluginCall) {
+        runOnMain(call) {
+            call.resolve(
+                JSObject()
+                    .put("audioTracks", engine?.audioTrackCount() ?: 0)
+                    .put("pip", PipController.isSupported(activity))
+            )
+        }
+    }
+
+    /** ライブの既定位置へ移る。 */
+    @PluginMethod
+    fun syncLive(call: PluginCall) {
+        runOnMain(call) {
+            engine?.syncLive()
+            call.resolve()
+        }
+    }
+
+    /** 操作バーから PiP へ移る。 */
+    @PluginMethod
+    fun enterPip(call: PluginCall) {
+        runOnMain(call) {
+            if (PipController.enterManually(activity)) call.resolve() else call.reject("PiP is not available")
         }
     }
 

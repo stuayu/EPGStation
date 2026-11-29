@@ -142,8 +142,8 @@ test('操作バーの子へ新しい props と emit が届く', () => {
     assert.match(controls, /\$emit\(after === true \? 'interaction-start' : 'interaction-end'\)/);
 });
 
-test('画質メニューは .menu-card を使い、設定ボタンは選択肢が無いと出さない', () => {
-    assert.match(controls, /<v-card class="menu-card native-video-quality-card">/);
+test('設定メニューは .menu-card を使い、画質項目は選択肢が無いと出さない', () => {
+    assert.match(controls, /<v-card class="menu-card native-video-quality-card" theme="dark">/);
     assert.match(controls, /<div class="menu-card-body">/);
     assert.match(controls, /v-if="showQualityButton"/);
     assert.match(controls, /get showQualityButton\(\): boolean \{\s*return this\.qualityOptions\.length > 0;/);
@@ -160,4 +160,11 @@ test('再生ボタンの動作は純粋関数 (resolveNativeToggleAction) を通
 
 test('バッファ済みの終端は bufferedSec を絶対位置へ直して渡す', () => {
     assert.match(nativeVideo, /resolveNativeBufferedEnd\(\{ isLive: this\.isLive, anchor: this\.bufferedAnchor, bufferedSec: this\.bufferedSec \}\)/);
+});
+
+test('NativeVideo の再生バーは DPlayer と同じ位置から音量・設定・全画面を操作できる', () => {
+    assert.match(controls, /@click="\$emit\('togglePlay'\)"[\s\S]*@click="\$emit\('toggleMute'\)"[\s\S]*class="native-video-time"/);
+    assert.match(controls, /@click="\$emit\('reload'\)"[\s\S]*@click="\$emit\('capture'\)"[\s\S]*aria-label="設定"[\s\S]*@click="\$emit\('toggleFullscreen'\)"/);
+    assert.match(nativeVideo, /@rate-change="changePlaybackRate"/);
+    assert.match(nativeVideo, /@volume-change="changeVolume"/);
 });

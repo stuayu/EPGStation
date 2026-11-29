@@ -1,3 +1,4 @@
+import { PLAYER_PLAYBACK_SPEEDS } from '@/util/PlayerPlaybackSpeeds';
 import DPlayer, { DPlayerType } from 'dplayer';
 import { markRaw } from 'vue';
 import { Component, Vue } from 'vue-facing-decorator';
@@ -227,7 +228,7 @@ export default abstract class BaseVideo extends Vue {
     // コマ送りの 1 回あたりの移動量 (秒)。29.97fps の 1 フレーム相当
     private static readonly FRAME_STEP_SECONDS = 1 / 30;
     // 再生速度の選択肢。標準の 8 段階に微調整と高速送りを足す
-    private static readonly PLAYBACK_SPEEDS = [0.25, 0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 3, 4];
+    private static readonly PLAYBACK_SPEEDS = PLAYER_PLAYBACK_SPEEDS;
 
     public mounted(): void {
         this.containerElement = this.$refs.container as HTMLElement;

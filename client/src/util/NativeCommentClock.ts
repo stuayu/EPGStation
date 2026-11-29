@@ -1,6 +1,6 @@
 /** ネイティブの clock 通知の間を補間する。 */
-export function playbackClock(position: number, sampledAt: number, running: boolean, now: number): number {
-    return position + (running ? Math.max(0, now - sampledAt) / 1000 : 0);
+export function playbackClock(position: number, sampledAt: number, running: boolean, now: number, rate: number = 1): number {
+    return position + (running ? (Math.max(0, now - sampledAt) / 1000) * rate : 0);
 }
 
 /** 再生中に期限に達したコメントだけを取り出す。 */

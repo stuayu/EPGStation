@@ -128,6 +128,22 @@ final class NativePlayerSession {
     }
   }
 
+  /// AVPlayer が公開するライブウィンドウの末尾へ移る。
+  func syncLive() {
+    guard let range = item.seekableTimeRanges.last?.timeRangeValue else { return }
+    player.seek(to: CMTimeRangeGetEnd(range))
+  }
+
+  /// プレイヤーの音量を設定する。
+  func setVolume(_ volume: Float) {
+    player.volume = volume
+  }
+
+  /// 選択可能な音声トラック数。
+  var audioTrackCount: Int {
+    item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible)?.options.count ?? 0
+  }
+
   /// 音声トラックを選ぶ。`AVMediaSelectionGroup` の選択肢の位置で指定する。
   /// 選択肢グループが無い (単一音声) ときは index 0 だけを成功とする
   /// - Parameter index: 音声トラックの位置 (0 始まり)

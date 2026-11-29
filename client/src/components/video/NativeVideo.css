@@ -24,6 +24,51 @@ html.native-video-active *:has(.native-video-placeholder) {
     background: transparent;
 }
 
+.native-video.native-video-fullscreen {
+    position: fixed;
+    inset: 0;
+    z-index: 2400;
+    visibility: visible;
+}
+
+/* 映像レイヤーより手前へ通常の画面が透けないようにする。設定メニューは Vuetify の overlay に描く。 */
+html:has(.native-video-fullscreen) body {
+    overflow: hidden;
+    visibility: hidden;
+}
+
+html:has(.native-video-fullscreen) .v-overlay-container {
+    visibility: visible;
+}
+
+.native-video-mobile-controls {
+    display: none;
+}
+
+@media (pointer: coarse) {
+    .native-video-mobile-controls {
+        position: absolute;
+        inset: 50% 0 auto;
+        display: flex;
+        justify-content: space-evenly;
+        align-items: center;
+        transform: translateY(-50%);
+        pointer-events: none;
+    }
+
+    .native-video-mobile-controls > button {
+        width: 50px;
+        height: 50px;
+        pointer-events: auto;
+        filter: drop-shadow(0 0 7px #00000080);
+    }
+
+    .native-video-bar .native-video-play,
+    .native-video-bar .native-video-volume {
+        display: none;
+    }
+}
+
 .native-video-placeholder {
     position: absolute;
     top: 0;
@@ -48,7 +93,7 @@ html.native-video-active *:has(.native-video-placeholder) {
     align-items: center;
     gap: 0;
     /* 上の余白は背景グラデーションの透明部分 (DPlayer の mask の 15%) */
-    padding: 28px max(8px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    padding: 28px max(20px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(20px, env(safe-area-inset-left));
     background: linear-gradient(rgba(0, 0, 0, 0) 15%, rgba(0, 0, 0, 0.7));
     color: #fff;
     font-size: 12px;
@@ -86,7 +131,7 @@ html.native-video-active *:has(.native-video-placeholder) {
 .native-video-range {
     position: relative;
     width: 100%;
-    height: 24px;
+    height: 16px;
 }
 
 /* 見た目の帯。上下中央に 4px。つまみより下に描く */
@@ -142,7 +187,7 @@ html.native-video-active *:has(.native-video-placeholder) {
     margin-top: -6px;
     margin-left: -6px;
     border-radius: 50%;
-    background: #fff;
+    background: #00b5ff;
     box-shadow: 0 0 3px rgba(0, 0, 0, 0.4);
     z-index: 3;
     pointer-events: none;
@@ -152,11 +197,11 @@ html.native-video-active *:has(.native-video-placeholder) {
 /* 透明な input が操作を受ける。キーボードのフォーカスはつまみで示す */
 .native-video-input {
     position: absolute;
-    top: 0;
+    top: -4px;
     left: 0;
     z-index: 4;
     width: 100%;
-    height: 100%;
+    height: 24px;
     margin: 0;
     opacity: 0;
     cursor: pointer;
@@ -176,7 +221,6 @@ html.native-video-active *:has(.native-video-placeholder) {
 .native-video-controls-row {
     display: flex;
     flex: 1 1 100%;
-    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     min-width: 0;
@@ -185,12 +229,12 @@ html.native-video-active *:has(.native-video-placeholder) {
 .native-video-group {
     display: flex;
     flex: 0 1 auto;
-    flex-wrap: wrap;
     align-items: center;
     min-width: 0;
 }
 
 .native-video-group-right {
+    flex-shrink: 0;
     margin-left: auto;
 }
 
@@ -199,6 +243,54 @@ html.native-video-active *:has(.native-video-placeholder) {
     min-width: 44px;
     height: 44px;
     padding: 0;
+}
+
+.native-video-bar .native-video-btn .v-icon {
+    font-size: 22px;
+}
+
+.native-video-volume {
+    display: flex;
+    align-items: center;
+    position: relative;
+}
+
+.native-video-volume-slider {
+    width: 0;
+    visibility: hidden;
+    accent-color: #00b5ff;
+}
+
+.native-video-volume:hover .native-video-volume-slider,
+.native-video-volume:focus-within .native-video-volume-slider {
+    width: 64px;
+    visibility: visible;
+}
+
+@media (max-width: 500px) {
+    .native-video-bar {
+        padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
+    }
+
+    .native-video-bar .native-video-btn.v-btn {
+        width: 38px;
+        min-width: 38px;
+    }
+
+    .native-video-volume:hover .native-video-volume-slider,
+    .native-video-volume:focus-within .native-video-volume-slider {
+        position: absolute;
+        bottom: 100%;
+        left: 0;
+        padding: 4px;
+    }
+}
+
+@media (max-width: 350px) {
+    .native-video-bar .native-video-btn.v-btn {
+        width: 31px;
+        min-width: 31px;
+    }
 }
 
 .native-video-bar .native-video-btn.is-spinning .v-icon {
@@ -212,6 +304,9 @@ html.native-video-active *:has(.native-video-placeholder) {
 }
 
 .native-video-time {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     padding: 0 6px;
     font-size: 13px;
     font-variant-numeric: tabular-nums;
@@ -240,6 +335,9 @@ html.native-video-active *:has(.native-video-placeholder) {
 
 /* 読み込み中・停止・エラーの文言。操作バーを埋めないよう 1 行で省略する */
 .native-video-status {
+    position: absolute;
+    right: 12px;
+    bottom: calc(100% - 16px);
     max-width: 60%;
     min-width: 0;
     margin-left: 6px;

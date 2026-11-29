@@ -113,6 +113,12 @@ object PipController {
         return activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
     }
 
+    /** 操作バーから PiP へ切り替える。自動開始設定はそのまま使う。 */
+    fun enterManually(activity: Activity): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !isSupported(activity)) return false
+        return activity.enterPictureInPictureMode(buildParams(autoEnter = isPipPreferred(activity)))
+    }
+
     /**
      * 視聴中かつ設定が ON なら PiP へ入る。ホームへ戻る操作 (onUserLeaveHint) から呼ぶ。
      *

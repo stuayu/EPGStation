@@ -1,12 +1,21 @@
 <template>
     <div
         class="native-video"
+        :class="{ 'native-video-fullscreen': fullscreen }"
+        @keydown.esc="exitFullscreen"
         @pointerdown="onPointerActivity"
         @pointermove="onPointerActivity"
         @touchstart.passive="onPointerActivity"
     >
         <div ref="placeholder" class="native-video-placeholder"></div>
         <canvas ref="danmakuCanvas" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"></canvas>
+        <div v-show="controlsVisible" class="native-video-mobile-controls" role="group" aria-label="タッチ再生操作"
+            @focusin="onInteractionStart" @focusout="onInteractionEnd">
+            <v-btn v-if="!isLive" icon="mdi-rewind-10" aria-label="10秒戻る" variant="text" color="white" :disabled="!ready" @click="seekBy(-10)"></v-btn>
+            <v-btn :icon="showPauseIcon ? 'mdi-pause' : 'mdi-play'" :aria-label="showPauseIcon ? '一時停止' : '再生'"
+                variant="text" color="white" :disabled="!ready || ended" @click="togglePlay"></v-btn>
+            <v-btn v-if="!isLive" icon="mdi-fast-forward-10" aria-label="10秒進む" variant="text" color="white" :disabled="!ready" @click="seekBy(10)"></v-btn>
+        </div>
         <NativeVideoControls
             ref="controls"
             :is-live="isLive"
@@ -25,8 +34,26 @@
             :cm-ranges="cmRanges"
             :quality-options="qualityOptions"
             :current-quality-mode="effectiveQualityMode"
+            :volume="volume"
+            :playback-rate="playbackRate"
+            :fullscreen="fullscreen"
+            :loop="loop"
+            :comments-visible="commentsVisible"
+            :has-comments="jikkyoChannelId !== null"
+            :audio-tracks="audioTracks"
+            :audio-track="audioTrack"
+            :pip-available="pipAvailable"
+            @audio-change="changeAudioTrack"
+            @enter-pip="enterPip"
+            @toggle-loop="loop = !loop"
+            @toggle-comments="toggleComments"
+            @volume-change="changeVolume"
+            @toggle-mute="toggleMute"
+            @sync-live="syncLive"
+            @rate-change="changePlaybackRate"
+            @toggle-fullscreen="toggleFullscreen"
+            @statistics="onShowStatistics"
             @seek="onSeek"
-            @seek-by="seekBy"
             @toggle-play="togglePlay"
             @capture="captureFrame"
             @reload="retryPlayback"
@@ -64,6 +91,9 @@ import { playbackClock, takeDueComments } from '@/util/NativeCommentClock';
 import { loadVideoDecoders } from '@/platform/EpgsCodecs';
 import {
     getNativeOs,
+    getNativeControls,
+    enterNativePip,
+    selectNativeAudioTrack,
     captureNativeFrame,
     getNativeStats,
     loadNativePlayer,
@@ -79,6 +109,9 @@ import {
     releaseNativePlayer,
     seekNativePlayer,
     setNativeRect,
+    setNativeRate,
+    setNativeVolume,
+    syncNativeLive,
 } from '@/platform/NativePlayer';
 import {
     decideNativeSource,
@@ -169,6 +202,84 @@ class NativeVideo extends Vue {
     public isPlaying = false;
     public isBuffering = false;
     public ended = false;
+    public fullscreen = false;
+    public loop = false;
+    public commentsVisible = true;
+    public audioTracks = 0;
+    public audioTrack: number | null = null;
+    public pipAvailable = false;
+    public volume = 1;
+    public playbackRate = 1;
+    private volumeBeforeMute = 1;
+
+    public changeVolume(volume: number): void {
+        if (!Number.isFinite(volume) || volume < 0 || volume > 1) return;
+        if (volume > 0) this.volumeBeforeMute = volume;
+        this.volume = volume;
+        void setNativeVolume(volume).catch(error => console.error(error));
+    }
+
+    public toggleMute(): void {
+        this.changeVolume(this.volume === 0 ? this.volumeBeforeMute : 0);
+    }
+
+    public changePlaybackRate(rate: number): void {
+        if (this.isLive) return;
+        const generation = this.generation;
+        void setNativeRate(rate).then(() => {
+            if (this.isStale(generation)) return;
+            this.clockPosition = this.getPlaybackClock();
+            this.clockAt = performance.now();
+            this.playbackRate = rate;
+        }).catch(error => console.error(error));
+    }
+
+    public toggleComments(): void {
+        this.commentsVisible = !this.commentsVisible;
+        if (!this.commentsVisible) this.danmakuRenderer?.clear();
+    }
+
+    public changeAudioTrack(index: number): void {
+        if (this.audioTrack === index) return;
+        const generation = this.generation;
+        void selectNativeAudioTrack(index).then(() => {
+            if (!this.isStale(generation)) this.audioTrack = index;
+        }).catch(error => console.error(error));
+    }
+
+    public syncLive(): void {
+        if (this.isLive) void syncNativeLive().catch(error => console.error(error));
+    }
+
+    public enterPip(): void {
+        void enterNativePip().catch(error => console.error(error));
+    }
+
+    private async refreshNativeControls(): Promise<void> {
+        const generation = this.generation;
+        try {
+            const controls = await getNativeControls();
+            if (this.isStale(generation)) return;
+            this.audioTracks = controls.audioTracks;
+            this.pipAvailable = controls.pip;
+        } catch {
+            // 古いアプリでは任意の操作を出さない。
+        }
+    }
+
+    public toggleFullscreen(): void {
+        this.fullscreen = !this.fullscreen;
+        void this.$nextTick(() => this.rectTracker?.schedule());
+    }
+
+    public exitFullscreen(): void {
+        if (this.fullscreen) this.toggleFullscreen();
+    }
+
+    public onShowStatistics(): void {
+        this.exitFullscreen();
+        this.$emit('showStatistics');
+    }
     public errorMessage = '';
     public statsText = '';
     public noDecoderSeen = false;
@@ -665,6 +776,9 @@ class NativeVideo extends Vue {
             this.setClockRunning(false);
             this.ready = false;
             this.ended = false;
+            this.audioTracks = 0;
+            this.audioTrack = null;
+            this.pipAvailable = false;
             this.isPlaying = false;
             this.isBuffering = false;
             this.errorMessage = '';
@@ -716,6 +830,9 @@ class NativeVideo extends Vue {
         if (state === 'ready') {
             this.isBuffering = false;
             this.ready = true;
+            void this.refreshNativeControls();
+            if (this.volume !== 1) void setNativeVolume(this.volume).catch(error => console.error(error));
+            if (!this.isLive && this.playbackRate !== 1) void setNativeRate(this.playbackRate).catch(error => console.error(error));
             this.setClockRunning(this.isPlaying && !this.audioOnly && !this.awaitingResumeClock);
             this.$emit('loadeddata');
             this.refreshStats().catch(err => console.error(err));
@@ -724,6 +841,13 @@ class NativeVideo extends Vue {
             return;
         }
         if (state === 'ended') {
+            if (!this.isLive && this.loop && !this.seekingRecorded) {
+                this.wantsPlayback = true;
+                void this.seekRecorded(0).then(() => {
+                    if (!this.destroyed && this.wantsPlayback) return playNativePlayer();
+                }).catch(error => console.error(error));
+                return;
+            }
             this.ended = true;
             this.setClockRunning(false);
             this.$emit('loadeddata');
@@ -824,7 +948,7 @@ class NativeVideo extends Vue {
 
     /** clock イベントの間は単調時計で再生位置を補間する。 */
     private getPlaybackClock(): number {
-        return playbackClock(this.clockPosition, this.clockAt, this.clockRunning, performance.now());
+        return playbackClock(this.clockPosition, this.clockAt, this.clockRunning, performance.now(), this.isLive ? 1 : this.playbackRate);
     }
 
     private setClockRunning(running: boolean): void {
@@ -947,7 +1071,7 @@ class NativeVideo extends Vue {
     private showComment(comment: JikkyoComment): void {
         if (isJikkyoCommentMuted(comment, this.compiledMuteSettings)) return;
         this.$emit('jikkyoComment', comment);
-        this.danmakuRenderer?.enqueue(comment);
+        if (this.commentsVisible) this.danmakuRenderer?.enqueue(comment);
     }
 
     /** 停止の監視を始める。二重に呼んでも監視は 1 組だけ */

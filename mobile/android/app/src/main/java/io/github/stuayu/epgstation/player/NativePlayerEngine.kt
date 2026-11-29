@@ -190,6 +190,11 @@ class NativePlayerEngine(
         player?.setPlaybackParameters(PlaybackParameters(rate))
     }
 
+    /** プレイヤーの音量を設定する。 */
+    fun setVolume(volume: Float) {
+        player?.volume = volume
+    }
+
     /**
      * 音声トラックを選ぶ。index は映像入力内のすべての音声トラックを先頭から数えた位置。
      *
@@ -206,6 +211,15 @@ class NativePlayerEngine(
                 .build()
         return true
     }
+
+    /** Media3 が決めたライブの既定位置へ移る。 */
+    fun syncLive() {
+        player?.takeIf { it.isCurrentMediaItemLive }?.seekToDefaultPosition()
+    }
+
+    /** selectAudioTrack と同じ順序で数えた音声トラック数。 */
+    fun audioTrackCount(): Int =
+        player?.currentTracks?.groups?.filter { it.type == C.TRACK_TYPE_AUDIO }?.sumOf { it.length } ?: 0
 
     /** 現在の再生時計を返す。 */
     fun clock(): JSObject {

@@ -38,7 +38,11 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     CAPPluginMethod(name: "pause", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "seek", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setRate", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "setVolume", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "selectAudioTrack", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "getControls", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "enterPip", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "syncLive", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "getClock", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "getStats", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "release", returnType: CAPPluginReturnPromise),
@@ -201,6 +205,18 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     }
   }
 
+  /// プレイヤーの音量を変更する。端末全体の音量は変えない。
+  @objc func setVolume(_ call: CAPPluginCall) {
+    guard let volume = call.getDouble("volume"), (0...1).contains(volume) else {
+      call.reject("Invalid volume")
+      return
+    }
+    DispatchQueue.main.async {
+      self.session?.setVolume(Float(volume))
+      call.resolve()
+    }
+  }
+
   /// 音声トラックを選ぶ
   /// - Parameter call: `index` (音声トラックの位置、0 始まり)
   @objc func selectAudioTrack(_ call: CAPPluginCall) {
@@ -213,6 +229,36 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
         call.reject("Audio track not found")
         return
       }
+      call.resolve()
+    }
+  }
+
+  /// 現在のメディアと端末が提供する操作を返す。
+  @objc func getControls(_ call: CAPPluginCall) {
+    DispatchQueue.main.async {
+      call.resolve([
+        "audioTracks": self.session?.audioTrackCount ?? 0,
+        "pip": self.pip != nil,
+      ])
+    }
+  }
+
+  /// ライブのシーク可能な最新位置へ移る。
+  @objc func syncLive(_ call: CAPPluginCall) {
+    DispatchQueue.main.async {
+      self.session?.syncLive()
+      call.resolve()
+    }
+  }
+
+  /// 操作バーから PiP へ移る。
+  @objc func enterPip(_ call: CAPPluginCall) {
+    DispatchQueue.main.async {
+      guard let pip = self.pip, pip.isPictureInPicturePossible else {
+        call.reject("PiP is not available")
+        return
+      }
+      pip.startPictureInPicture()
       call.resolve()
     }
   }
