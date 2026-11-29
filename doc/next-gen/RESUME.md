@@ -12,7 +12,8 @@
 17 画面 x 2 幅の描画、ライブ m2tsll / HLS・録画 HLS の再生、既存キーとキャプチャ (変更前と比較)、EXIF (Pillow で読取)、ライブの候補切替 (503: 0.05s、無データ: 10.1s)、録画の切替 (復帰 0.57s、188 境界・デコードとも異常 0)
 
 ## 実行中
-- live-recover: **視聴中の上流切断で再生が戻らない** (55 秒停止のまま)。`cut.js` で測る
+- live-recover2: 自動復帰の残り (両系停止の m2tsll、無言停止、ミュート維持、画面表示)。`hard.js` で測る
+- 実 Mirakurun (recisdb-proxy) での確認は real.js / start-real.sh。**利用者の共有チューナーなので、ストリームは空きを確認して短時間だけ**
 
 ## 統合後に着手
 - DLNA: 外部録画のシリーズ判定 (DIDL メタデータ)、外部録画の視聴 (Direct Play / Remux)、外部ライブの BackendProvider 化、EPGStation の DLNA MediaServer 公開
