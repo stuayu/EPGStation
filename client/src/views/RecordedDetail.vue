@@ -472,6 +472,8 @@ $sidebar-width: 320px
 
 .description, .extended
     white-space: pre-wrap
+    // 長い URL などの途中でも折り返す (320px で 4px はみ出していた)
+    overflow-wrap: anywhere
 
 // 広いビューポートでは 2 カラムにし、シリーズ情報を右サイドバー (追従表示) にする
 @media screen and (min-width: $sidebar-switch-width)

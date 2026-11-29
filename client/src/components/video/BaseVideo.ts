@@ -27,6 +27,7 @@ import {
     createPlaybackQualityOptions,
     disambiguatePlaybackLabels,
     resolveQualityPanelMaxHeight,
+    resolveSettingsPanelMaxHeight,
     SelectablePlaybackContainer,
 } from '../../../../src/util/PlaybackQualityOptionUtil';
 import { PLAYBACK_BUFFER_RECOVERY_MIN_GAP_SEC, PlaybackBufferedRange, resolvePlaybackBufferRecoveryTarget } from '../../../../src/util/PlaybackBufferRecovery';
@@ -1252,6 +1253,26 @@ export default abstract class BaseVideo extends Vue {
                     originalSwitchQuality(mode);
                     dp.options.live = isLive;
                     dp.prevVideoCurrentTime = 0;
+                    // **canplay 時にも live=true で実行させる**。DPlayer の qualityCanplayHandler は canplay の時点で
+                    // `!options.live && video.currentTime !== prevVideoCurrentTime` なら seek(prev) して戻る。
+                    // 上で live を戻した後に評価されるため、新しい video の currentTime が 0 でない (mpegts.js の
+                    // 先頭 PTS ぶん 0.06 秒など) と seek(0) が VirtualTimeline に「ストリーム範囲外」と判定され、
+                    // 同じ ss でストリームが二重に作り直されて再生が止まる (実測: 録画 M2TS-LL の再読み込みで ss 要求が 2 本、t=0 / paused)
+                    const handler = dp.qualityCanplayHandler;
+                    if (dp.prevVideo !== null && typeof handler === 'function' && typeof dp.off === 'function') {
+                        dp.off('canplay', handler);
+                        const wrapped = (): void => {
+                            const wasLive = dp.options.live;
+                            dp.options.live = true;
+                            try {
+                                handler();
+                            } finally {
+                                dp.options.live = wasLive;
+                            }
+                        };
+                        dp.qualityCanplayHandler = wrapped;
+                        dp.on('canplay', wrapped);
+                    }
                 } else {
                     originalSwitchQuality(mode);
                 }
@@ -1779,6 +1800,7 @@ export default abstract class BaseVideo extends Vue {
         const observer = new ResizeObserver(() => {
             const panel = container.querySelector('.dplayer-setting-quality-panel') as HTMLElement | null;
             if (panel !== null) this.applyQualityPanelSize(panel, container);
+            this.applySettingsPanelSize(container);
         });
         observer.observe(container);
         this.qualityPanelResizeObserver = observer;
@@ -1804,6 +1826,10 @@ export default abstract class BaseVideo extends Vue {
 
         this.qualityPanelOpenObserver?.disconnect();
         const observer = new MutationObserver(() => {
+            // 設定 (最上位) パネルは副パネルの開閉と関係なく、開いた瞬間の位置で高さを決め直す
+            this.applySettingsPanelSize(container);
+            window.requestAnimationFrame(() => this.applySettingsPanelSize(container));
+
             if (box.classList.contains('dplayer-setting-box-quality') === false) return;
 
             const panel = container.querySelector('.dplayer-setting-quality-panel') as HTMLElement | null;
@@ -1819,6 +1845,41 @@ export default abstract class BaseVideo extends Vue {
         });
         observer.observe(box, { attributes: true, attributeFilter: ['class'] });
         this.qualityPanelOpenObserver = observer;
+    }
+
+    /**
+     * 設定 (最上位) パネルの高さを、開いた瞬間の実座標から決める。
+     *
+     * `.dplayer-setting-box` の既定の高さは `calc(100% - 72px)` で、狭いプレイヤーでは
+     * 下の項目 (動画の統計情報・CM 自動スキップ) が箱の外へ出てヒットテストできなかった
+     * (実測 393x800: 箱 145px / 項目 224px、初期表示で 9 項目中 5 項目しか押せない)。
+     * 上限はプレイヤー上端 (`.dplayer` は overflow:hidden) からパネル下端までとし、
+     * 収まるなら広げ過ぎず、収まらなければ `.dplayer-setting-origin-panel` 内でスクロールさせる。
+     * 画質・再生速度・音声の副パネルは専用の計算 (`applyQualityPanelSize`) に任せ、高さを既定へ戻す
+     * @param container DPlayer のルート要素
+     */
+    private applySettingsPanelSize(container: HTMLElement): void {
+        const box = container.querySelector('.dplayer-setting-box') as HTMLElement | null;
+        const origin = box?.querySelector('.dplayer-setting-origin-panel') as HTMLElement | null | undefined;
+        if (box === null || box === undefined || origin === null || origin === undefined) return;
+
+        // 画質の副パネルは `applyQualityPanelSize` が箱の高さまで決める
+        if (box.classList.contains('dplayer-setting-box-quality') === true) return;
+        if (box.classList.contains('dplayer-setting-box-speed') === true || box.classList.contains('dplayer-setting-box-audio') === true) {
+            box.style.height = '';
+            box.style.maxHeight = '';
+            return;
+        }
+
+        // 箱は下端が固定されているため、高さを変えても下端 (パネル下端) の位置は動かない
+        const boxRect = box.getBoundingClientRect();
+        const playerTop = container.getBoundingClientRect().top;
+        const limitPx = resolveSettingsPanelMaxHeight(playerTop, boxRect.bottom, origin.scrollHeight);
+        box.style.height = `${limitPx}px`;
+        box.style.maxHeight = `${limitPx}px`;
+        // 収まらない項目はパネル内でスクロールさせる。指で触る端末でも辿れるように縦のパンを渡す
+        origin.style.overflowY = 'auto';
+        origin.style.touchAction = 'pan-y';
     }
 
     private applyQualityPanelSize(panel: HTMLElement, container: HTMLElement): void {
@@ -1855,6 +1916,9 @@ export default abstract class BaseVideo extends Vue {
         // 収まらなかったぶんはパネル内でスクロールさせる
         if (box !== null) {
             box.style.maxHeight = `${limitPx}px`;
+            // 箱の既定の高さ (`calc(100% - 72px)`) が上限より低いと、パネルの下側が箱で切れて押せない
+            // (実測 393x660: 箱 145px / パネル 204px で 8 項目中 3 項目)。必要な高さがあるときだけ上限まで広げる
+            box.style.height = `${limitPx}px`;
         }
         panel.style.overflowY = 'auto';
         // 指で触る端末でも一覧を辿れるようにする (縦方向のパンをブラウザへ渡す)
