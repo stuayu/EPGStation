@@ -4,7 +4,9 @@ import ExternalDevice from '../../../db/entities/ExternalDevice';
 import ExternalItem from '../../../db/entities/ExternalItem';
 import IConfiguration from '../../IConfiguration';
 import IDlnaDB from '../../db/IDlnaDB';
+import ILoggerModel from '../../ILoggerModel';
 import IDtcpCredentialProvider from '../credentials/IDtcpCredentialProvider';
+import IExternalSeriesLinkModel from '../series/IExternalSeriesLinkModel';
 import { DlnaConfig, resolveDlnaConfig } from '../DlnaConfig';
 import IDlnaSidecarClient from '../sidecar/IDlnaSidecarClient';
 import { DLNA_SIDECAR_PROTOCOL_VERSION, DlnaSidecarError } from '../sidecar/DlnaSidecarProtocol';
@@ -36,6 +38,8 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
         @inject('IDlnaSidecarClient') private readonly sidecar: IDlnaSidecarClient,
         @inject('IDlnaDB') private readonly db: IDlnaDB,
         @inject('IDtcpCredentialProvider') private readonly credentials: IDtcpCredentialProvider,
+        @inject('IExternalSeriesLinkModel') private readonly seriesLink: IExternalSeriesLinkModel,
+        @inject('ILoggerModel') private readonly logger: ILoggerModel,
     ) {}
 
     private get config() {
@@ -335,6 +339,13 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
             status = 'failed';
             reason = error instanceof DlnaSidecarError ? error.code : 'SYNC_FAILED';
             this.recordError(error);
+        }
+        if (status === 'completed' && this.seriesLink) {
+            try {
+                await this.seriesLink.linkDevice(deviceId);
+            } catch {
+                this.logger?.getLogger().system.warn(`DLNA シリーズ紐付けに失敗しました (deviceId=${deviceId})`);
+            }
         }
         return {
             deviceId,

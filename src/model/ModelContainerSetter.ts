@@ -418,6 +418,10 @@ import IDtcpCredentialProfileDB from './db/IDtcpCredentialProfileDB';
 import DtcpCredentialProfileDB from './db/DtcpCredentialProfileDB';
 import IDlnaSyncModel from './dlna/sync/IDlnaSyncModel';
 import DlnaSyncModel from './dlna/sync/DlnaSyncModel';
+import IExternalSeriesLinkModel from './dlna/series/IExternalSeriesLinkModel';
+import ExternalSeriesLinkModel from './dlna/series/ExternalSeriesLinkModel';
+import IExternalSeriesLinkDB from './db/IExternalSeriesLinkDB';
+import ExternalSeriesLinkDB from './db/ExternalSeriesLinkDB';
 import IDlnaApiModel from './api/dlna/IDlnaApiModel';
 import ITransferJobDB from './db/ITransferJobDB';
 import TransferJobDB from './db/TransferJobDB';
@@ -438,6 +442,8 @@ export const set = (container: Container): void => {
     container.bind<IDtcpCredentialProfileDB>('IDtcpCredentialProfileDB').to(DtcpCredentialProfileDB).inSingletonScope();
     container.bind<IDtcpCredentialProvider>('IDtcpCredentialProvider').to(DtcpCredentialProvider).inSingletonScope();
     container.bind<IDlnaSyncModel>('IDlnaSyncModel').to(DlnaSyncModel).inSingletonScope();
+    container.bind<IExternalSeriesLinkModel>('IExternalSeriesLinkModel').to(ExternalSeriesLinkModel).inSingletonScope();
+    container.bind<IExternalSeriesLinkDB>('IExternalSeriesLinkDB').to(ExternalSeriesLinkDB).inSingletonScope();
     container.bind<IDlnaApiModel>('IDlnaApiModel').to(DlnaApiModel).inSingletonScope();
     // 転送ジョブ (Move / ダビング受信)。管理・登録は Operator、API の読み取りは Service が DB から行う
     container.bind<ITransferJobDB>('ITransferJobDB').to(TransferJobDB).inSingletonScope();
