@@ -234,6 +234,15 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         ],
     },
     {
+        key: 'backends',
+        label: '放送受信バックエンド (追加の Mirakurun / mirakc)',
+        hint: '既定の mirakurunPath とは別に、ライブ配信の候補となる受信元を URL ごとに登録する。省略時は mirakurunPath の 1 件だけ。録画は既定の Mirakurun だけを使う',
+        requiresRestart: false,
+        editable: 'ymlOnly',
+        reason: 'notYetWired',
+        fields: [{ path: 'backends.url', label: '接続先 URL', type: 'string', secret: true }],
+    },
+    {
         key: 'epgUpdateIntervalTime',
         label: 'EPG 更新間隔 (分)',
         requiresRestart: false,
@@ -856,6 +865,14 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         fields: [{ path: 'vceencc', label: 'VCEEncC のパス (省略時は PATH 上)', type: 'string' }],
     },
     {
+        key: 'captureStorageRoot',
+        label: 'キャプチャ画像の保存先',
+        hint: 'キャプチャライブラリの画像を置くディレクトリ。省略時は data/captures。変更は次回の保存から反映される',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [{ path: 'captureStorageRoot', label: 'キャプチャ画像の保存先', type: 'string' }],
+    },
+    {
         key: 'uploadTempDir',
         label: 'アップロード一時ディレクトリ',
         requiresRestart: true,
@@ -1180,6 +1197,42 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         requiresRestart: false,
         editable: 'ymlOnly',
         reason: 'notYetWired',
+    },
+    // DLNA sidecar (Operator が起動する Python プロセス)。enabled が false の間は何もしない。
+    // 変更は Operator の再起動で反映する (sidecar の起動は Operator 起動時に 1 回だけ行う)
+    {
+        key: 'dlna',
+        label: 'DLNA 録画機連携 (sidecar)',
+        hint: '既定は無効。有効にすると Operator が Python sidecar を起動し、LAN 上の録画機を探して一覧へ取り込む',
+        requiresRestart: true,
+        editable: 'ymlOnly',
+        reason: 'notYetWired',
+        fields: [
+            { path: 'dlna.enabled', label: 'DLNA sidecar を起動する', type: 'boolean' },
+            { path: 'dlna.pythonPath', label: 'Python 実行ファイル', type: 'string' },
+            { path: 'dlna.sidecarDir', label: 'sidecar のディレクトリ', type: 'string' },
+            { path: 'dlna.discoverIntervalSec', label: '機器の探索間隔 (秒)', type: 'number' },
+            { path: 'dlna.interface', label: 'SSDP 検索に使う LAN の IPv4', type: 'string' },
+        ],
+    },
+    // レコーダーとの転送ジョブ (Move / ダビング受信)。dlna が有効なときだけ動く。値は実行時に読み直す
+    {
+        key: 'transfer',
+        label: 'レコーダーとの転送',
+        hint: 'DLNA 録画機からの Move とダビング受信の同時実行数・録画との兼ね合い',
+        requiresRestart: false,
+        editable: 'ymlOnly',
+        reason: 'notYetWired',
+        fields: [
+            { path: 'transfer.maxConcurrent', label: '同時に実行する転送の上限 (1〜4)', type: 'number' },
+            {
+                path: 'transfer.waitWhileRecordingCount',
+                label: '録画中の本数がこの値以上なら転送を待つ',
+                type: 'number',
+            },
+            { path: 'transfer.finalizeDelaySec', label: 'FINALIZE 前の待ち秒数 (0〜60)', type: 'number' },
+            { path: 'transfer.receivePort', label: 'ダビング受信の待受ポート', type: 'number' },
+        ],
     },
 ] as const;
 

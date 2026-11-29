@@ -4,6 +4,8 @@
 
 最終更新: 2026-11-28 (ブランチ `feature/native-mobile-app`)
 
+2026-11-28: Android / iOS Gateway の通信分類で `/api/videos/{id}`・`original`・`offline` を映像として扱い、メタデータを除外する。
+
 ## サーバ
 
 | 項目 | 実装 | 検証 |
@@ -107,7 +109,7 @@
 - Wi-Fi / モバイル回線別の設定、オフライン保存のネイティブダウンロード
 - 実機での性能測定
 
-モバイル CI (`.github/workflows/mobile.yml`) は Android と iOS のビルド・自動テストを実行する。GitHub Actions 上での実行結果は未確認。
+モバイル CI (`.github/workflows/ci.yml` → `_android.yml` / `_ios.yml`) は Android と iOS のビルド・自動テストを実行する。GitHub Actions 上での実行結果は未確認。
 
 ## 開発メモ
 

@@ -22,6 +22,7 @@ const offlineApp = require('./offline-app');
 const offlineUx = require('./offline-ux');
 const uiFlows = require('./ui-flows');
 const iosHevcAudio = require('./ios-hevc-audio');
+const failover = require('./failover');
 const {
     evaluatePlaybackStability,
     evaluatePlaybackFrames,
@@ -529,6 +530,8 @@ module.exports = {
     'watch-history-flow': uiFlows.watchHistoryFlow,
     'container-switch': uiFlows.containerSwitch,
     'live-original': uiFlows.liveOriginal,
+    'live-failover': failover.liveFailover,
+    'recording-failover': failover.recordingFailover,
     'offline-hevc': uiFlows.offlineHevc,
     'offline-audio-switch': iosHevcAudio.offlineAudioSwitch,
     'capability-report': iosHevcAudio.capabilityReport,

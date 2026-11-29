@@ -77,3 +77,26 @@ test('session が無い状態では永続化を行わない', async () => {
     assert.equal(tracker.session, null);
     assert.equal(tracker.currentAttempt, null);
 });
+
+test('attempt に録画元のバックエンドと切替理由を保存する (切替が無ければ null のまま)', async () => {
+    const { tracker, attempts } = makeTracker();
+    await tracker.beginSession({ id: 6, programId: null, channelId: 600, startAt: 1000, endAt: 2000, name: 'x' });
+    await tracker.beginAttempt(3);
+    assert.equal(attempts[0].backendId, null);
+    assert.equal(attempts[0].failoverReason, null);
+
+    await tracker.recordAttemptBackend('standby', 'default: ECONNRESET');
+    assert.equal(tracker.currentAttempt.backendId, 'standby');
+    assert.equal(attempts[0].backendId, 'standby');
+    assert.equal(attempts[0].failoverReason, 'default: ECONNRESET');
+
+    await tracker.finishAttempt('upstream-eof');
+    await tracker.beginAttempt(3);
+    await tracker.recordAttemptBackend('default', null);
+    assert.equal(attempts[1].backendId, 'default');
+    assert.equal(attempts[1].failoverReason, null);
+    // attempt が無いときは何もしない
+    await tracker.finishAttempt('upstream-eof');
+    await tracker.recordAttemptBackend('standby', null);
+    assert.equal(attempts[1].backendId, 'default');
+});

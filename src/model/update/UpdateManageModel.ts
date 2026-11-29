@@ -226,8 +226,7 @@ export default class UpdateManageModel implements IUpdateManageModel {
             this.job.step = '依存パッケージのインストール';
             await this.runNpm(['run', 'all-install'], root);
 
-            // build スクリプトは lint --fix / prettier --write を含み作業ツリーを書き換えてしまうため、
-            // 更新では型チェック + ビルドだけを実行する (次回の「ローカル変更の確認」を壊さない)
+            // 更新では既存の dist を消去せずサーバをコンパイルし、続けて Web UI をビルドする。
             this.job.step = 'サーバのビルド';
             await this.runNpm(['run', 'compile'], root);
 

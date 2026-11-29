@@ -14,6 +14,7 @@
                     <tr v-for="item in items" v-bind:key="item.recordedItem.id" v-on:click="gotoDetail(item)" v-bind:class="{ 'selected-color': item.isSelected === true }">
                         <td>
                             {{ item.display.name }}
+                            <RecordedQualityOverlay :recordedItem="item.recordedItem"></RecordedQualityOverlay>
                             <v-chip
                                 v-if="item.recordedItem.recordingStatus === 'partial' || item.recordedItem.recordingStatus === 'failed'"
                                 size="x-small"
@@ -66,6 +67,7 @@
 </template>
 
 <script lang="ts">
+import RecordedQualityOverlay from '@/components/recorded/RecordedQualityOverlay.vue';
 import RecordedItemMenu from '@/components/recorded/RecordedItemMenu.vue';
 import OfflineDownloadBadge from '@/components/recorded/OfflineDownloadBadge.vue';
 import { RecordedDisplayData } from '@/model/state/recorded/IRecordedUtil';
@@ -74,6 +76,7 @@ import * as apid from '../../../../api';
 
 @Component({
     components: {
+        RecordedQualityOverlay,
         RecordedItemMenu,
         OfflineDownloadBadge,
     },

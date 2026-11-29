@@ -148,6 +148,14 @@
                 複数録画・再放送: {{ duplicateEpisodeText }}
             </v-alert>
 
+            <!-- 話数の収集状況 (欠番・品質異常・未放送)。マスを押すと話数一覧の該当話へ移動して展開する -->
+            <SeriesCollectionHeatmap
+                v-if="collection && collection.episodes.length > 0"
+                :collection="collection"
+                @open-episode="openEpisodeFromCollection"
+            ></SeriesCollectionHeatmap>
+            <v-alert v-else-if="collectionError" type="warning" density="compact" variant="tonal" class="mb-3">収集状況を取得できませんでした</v-alert>
+
             <v-card v-if="futureProposals.length > 0" class="mb-3" variant="outlined">
                 <v-card-title class="text-subtitle-1">今後の放送予定・欠番補完</v-card-title>
                 <v-list>
@@ -295,7 +303,7 @@
                 </div>
             </template>
 
-            <v-list v-else lines="three">
+            <v-list v-else-if="isSplitMode === true" lines="three">
                 <v-list-item v-for="item in displayedRecorded" :key="item.recordedId" :to="isSplitMode === true ? undefined : `/recorded/detail/${item.recordedId}`">
                     <template #prepend>
                         <v-checkbox v-if="isSplitMode === true" v-model="selectedRecordedIds" :value="item.recordedId" hide-details density="compact"></v-checkbox>
@@ -303,6 +311,12 @@
                     </template>
                     <v-list-item-title>{{ episodeTitle(item) }}</v-list-item-title>
                     <v-list-item-subtitle>{{ item.channelName || item.channelId }} · {{ formatDate(item.startAt) }}</v-list-item-subtitle>
+                    <!-- 放送回コメントは録画が指す放送回ごとに付く (同じ放送回の録画が並んでも 1 回だけ出す) -->
+                    <v-list-item-subtitle v-if="broadcastCommentOf(item) !== null" class="broadcast-comment">
+                        <v-icon size="x-small">mdi-comment-text-outline</v-icon>
+                        <SyobocalComment :comment="broadcastCommentOf(item) ?? ''" class="d-inline-block"></SyobocalComment>
+                    </v-list-item-subtitle>
+                    <!-- 話数共通コメント (旧データ。新規の録画は放送回コメントに入る) -->
                     <v-list-item-subtitle v-if="item.episodeComment" class="episode-comment">
                         <v-icon size="x-small">mdi-comment-text-outline</v-icon>
                         <SyobocalComment :comment="item.episodeComment" class="d-inline-block"></SyobocalComment>
@@ -312,21 +326,14 @@
                         <v-chip v-if="item.airType === 'rerun'" color="orange" size="small">再放送</v-chip>
                         <v-chip v-else-if="item.airType === 'delayed'" color="purple" size="small">遅れ放送</v-chip>
                         <v-chip v-else-if="isDuplicate(item.recordedId)" color="blue" size="small">複数録画</v-chip>
-                        <!-- 話数が未確定の録画はエピソード行が無いのでコメントを付けられない -->
-                        <v-btn
-                            v-if="isSplitMode === false && item.episodeId !== null"
-                            icon
-                            variant="text"
-                            size="small"
-                            title="放送回コメントを編集"
-                            @click.prevent.stop="openEpisodeCommentDialog(item)"
-                        >
-                            <v-icon size="small">mdi-comment-edit-outline</v-icon>
-                        </v-btn>
                     </template>
                 </v-list-item>
             </v-list>
-            <v-alert v-if="detail.recorded.length === 0" type="info">この放送局の録画はありません</v-alert>
+            <template v-else>
+                <v-progress-linear v-if="episodesLoading" indeterminate></v-progress-linear>
+                <v-alert v-else-if="episodesError" type="error">話数一覧を取得できませんでした。<v-btn variant="text" @click="loadEpisodes">再試行</v-btn></v-alert>
+                <SeriesEpisodeList v-else :episodes="displayedEpisodes" :expanded="expandedEpisodes" @toggle="toggleEpisode" @expand-all="expandAllEpisodes" @collapse-all="expandedEpisodes = []" @edit-comment="editEpisodeComment"></SeriesEpisodeList>
+            </template>
 
             <v-card v-if="isSplitMode === true" class="mt-3" variant="outlined">
                 <v-card-text>
@@ -369,7 +376,7 @@
         <!-- 放送回コメントの編集 -->
         <v-dialog v-model="isOpenEpisodeCommentDialog" max-width="600">
             <v-card>
-                <v-card-title>放送回コメントの編集</v-card-title>
+                <v-card-title>話数共通コメントの編集</v-card-title>
                 <v-card-text>
                     <div class="text-subtitle-2 mb-2">{{ episodeCommentTargetTitle }}</div>
                     <v-textarea v-model="episodeCommentInput" rows="4" auto-grow hide-details label="コメント (空にすると削除)"></v-textarea>
@@ -428,6 +435,8 @@
 </template>
 <script lang="ts">
 import SeriesExternalLinks from '@/components/series/SeriesExternalLinks.vue';
+import SeriesEpisodeList from '@/components/series/SeriesEpisodeList.vue';
+import SeriesCollectionHeatmap from '@/components/series/SeriesCollectionHeatmap.vue';
 import SeriesTitleDisplayMenu from '@/components/series/SeriesTitleDisplayMenu.vue';
 import SyobocalComment from '@/components/series/SyobocalComment.vue';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
@@ -439,6 +448,7 @@ import ISeriesApiModel, {
     SeriesBackfillResult,
 } from '@/model/api/series/ISeriesApiModel';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
+import IScrollPositionState from '@/model/state/IScrollPositionState';
 import SeriesDisplay from '@/util/SeriesDisplay';
 import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISettingStorageModel';
 import * as apid from '../../../api';
@@ -452,11 +462,12 @@ interface BulkEdit {
     airType: apid.SeriesAirType;
 }
 
-@Component({ components: { TitleBar, SeriesTitleDisplayMenu, SeriesExternalLinks, SyobocalComment } })
+@Component({ components: { TitleBar, SeriesTitleDisplayMenu, SeriesExternalLinks, SyobocalComment, SeriesEpisodeList, SeriesCollectionHeatmap } })
 class SeriesDetailView extends Vue {
     // 録画の再問い合わせ後に進捗を見に行く間隔と回数 (最大 2 分待って終わらなければ画面更新だけ行う)
     private static readonly BACKFILL_POLL_INTERVAL_MS = 2000;
     private static readonly BACKFILL_POLL_MAX = 60;
+    private scrollState: IScrollPositionState = container.get<IScrollPositionState>('IScrollPositionState');
 
     // スマホ・タブレットでは一括編集テーブルの列幅を縮め、放送局・放送日時列をタイトル下にまとめる
     get isMobile(): boolean {
@@ -464,6 +475,10 @@ class SeriesDetailView extends Vue {
     }
 
     detail: Detail | null = null;
+    episodes: apid.SeriesEpisodeGroup[] = [];
+    expandedEpisodes: string[] = [];
+    episodesLoading = false;
+    episodesError = false;
     channelId: number | null = null;
     annictSyncing = false;
     metadataSyncing = false;
@@ -473,6 +488,9 @@ class SeriesDetailView extends Vue {
     reanalyzeRefreshMetadata = true;
     annictMessage = '';
     futureProposals: MissingEpisodeProposal[] = [];
+    // 話数の収集状況 (ヒートマップ)。取得に失敗しても詳細画面の他の部分は表示する
+    collection: apid.SeriesCollection | null = null;
+    collectionError = false;
     reservingKey: string | null = null;
 
     isOpenCommentDialog = false;
@@ -554,6 +572,20 @@ class SeriesDetailView extends Vue {
     isDuplicate(recordedId: number): boolean {
         return this.detail?.continuity.duplicateEpisodes.some(x => x.recordedIds.includes(recordedId)) ?? false;
     }
+    /**
+     * 録画に付ける放送回コメントを返す。同じ放送回を指す録画が複数あるときは、表示順で最初の 1 件にだけ付ける
+     * (放送回コメントは放送回の情報なので、録画ごとに同じ文を繰り返さない)
+     * @param item: SeriesRecording 一覧の 1 行
+     * @return string | null 表示しない場合は null
+     */
+    broadcastCommentOf(item: SeriesRecording): string | null {
+        if (typeof item.broadcastId !== 'number' || typeof item.broadcastComment !== 'string' || item.broadcastComment === '') {
+            return null;
+        }
+        const first = this.displayedRecorded.find(x => x.broadcastId === item.broadcastId);
+
+        return first?.recordedId === item.recordedId ? item.broadcastComment : null;
+    }
     get channelItems() {
         return [
             { title: 'すべての放送局', value: null },
@@ -594,9 +626,72 @@ class SeriesDetailView extends Vue {
         this.settingStorageModel.save();
     }
 
-    mounted() {
-        void this.load();
+    async mounted(): Promise<void> {
+        let scrollY: number | null = null;
+        try {
+            const saved = JSON.parse(sessionStorage.getItem(`series-detail-${this.id}`) || 'null');
+            if (Array.isArray(saved?.expanded)) this.expandedEpisodes = saved.expanded.filter((value: unknown) => typeof value === 'string');
+            if (typeof saved?.scrollY === 'number') scrollY = saved.scrollY;
+        } catch (err) { console.error(err); }
         void this.loadFutureProposals();
+        try {
+            await this.load();
+            await this.$nextTick();
+        } catch (err) {
+            console.error(err);
+        } finally {
+            await this.scrollState.emitDoneGetData();
+            if (scrollY !== null) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, scrollY!)));
+        }
+    }
+    beforeUnmount(): void {
+        try { sessionStorage.setItem(`series-detail-${this.id}`, JSON.stringify({ expanded: this.expandedEpisodes, scrollY: window.scrollY })); }
+        catch (err) { console.error(err); }
+    }
+    get displayedEpisodes(): apid.SeriesEpisodeGroup[] {
+        const channelRecordedIds = new Set(this.detail?.recorded.filter(row => row.channelId === this.channelId).map(row => row.recordedId));
+        const episodes = this.episodes.map(episode => ({
+            ...episode,
+            broadcasts: episode.broadcasts.map(broadcast => ({
+                ...broadcast,
+                recordings: this.channelId !== null && broadcast.broadcastId === null
+                    ? broadcast.recordings.filter(recording => channelRecordedIds.has(recording.recordedId)) : broadcast.recordings,
+            })).filter(broadcast => this.channelId === null || broadcast.channelId === this.channelId ||
+                (broadcast.broadcastId === null && broadcast.recordings.length > 0)),
+        })).filter(episode => episode.broadcasts.length > 0);
+        if (this.recordedSortOrder === 'episodeDesc') {
+            const known = episodes.filter(episode => episode.number !== null).reverse();
+            return [...known, ...episodes.filter(episode => episode.number === null)];
+        }
+        return episodes;
+    }
+    toggleEpisode(key: string): void {
+        this.expandedEpisodes = this.expandedEpisodes.includes(key) ? this.expandedEpisodes.filter(value => value !== key) : [...this.expandedEpisodes, key];
+    }
+    expandAllEpisodes(): void {
+        this.expandedEpisodes = this.displayedEpisodes.map(episode => episode.episodeId === null ? 'unknown' : String(episode.episodeId));
+    }
+    editEpisodeComment(id: number): void {
+        const item = this.detail?.recorded.find(row => row.episodeId === id);
+        if (item) this.openEpisodeCommentDialog(item);
+    }
+    async loadEpisodes(): Promise<void> {
+        this.episodesLoading = true;
+        this.episodesError = false;
+        try {
+            const episodes: apid.SeriesEpisodeGroup[] = [];
+            let total = 0;
+            do {
+                const result = await this.api.getEpisodes(this.id, episodes.length, 100);
+                episodes.push(...result.episodes);
+                total = result.total;
+                if (result.episodes.length === 0) break;
+            } while (episodes.length < total);
+            this.episodes = episodes;
+        } catch (err) {
+            console.error(err);
+            this.episodesError = true;
+        } finally { this.episodesLoading = false; }
     }
     async syncAnnict(): Promise<void> {
         this.annictSyncing = true;
@@ -684,6 +779,43 @@ class SeriesDetailView extends Vue {
 
     async load() {
         this.detail = await this.api.get(this.id, this.channelId ?? undefined);
+        await this.loadEpisodes();
+        // 収集状況は話数一覧と独立に取る (失敗しても一覧は表示する)
+        void this.loadCollection();
+    }
+    /**
+     * 話数の収集状況 (ヒートマップ) を取り直す
+     */
+    async loadCollection(): Promise<void> {
+        try {
+            this.collection = await this.api.getCollection(this.id);
+            this.collectionError = false;
+        } catch (err) {
+            console.error(err);
+            this.collection = null;
+            this.collectionError = true;
+        }
+    }
+    /**
+     * ヒートマップのマスから該当話を話数一覧で展開し、その位置へスクロールする。
+     * 一覧は放送局の絞り込み・一括編集で表示されないことがあるので、その場合は理由を知らせる
+     * @param slot 押された話数の枠 (episodeId が無い枠はここへ来ない)
+     */
+    async openEpisodeFromCollection(slot: apid.SeriesCollectionEpisode): Promise<void> {
+        if (slot.episodeId === null) return;
+        if (this.isBulkMode || this.isSplitMode) {
+            this.snackbarState.open({ color: 'info', text: '一括編集・分割中は話数一覧を表示していません' });
+            return;
+        }
+        const episodeId = slot.episodeId;
+        if (!this.displayedEpisodes.some(episode => episode.episodeId === episodeId)) {
+            this.snackbarState.open({ color: 'info', text: '放送局の絞り込みで、この話数は表示されていません' });
+            return;
+        }
+        const key = String(episodeId);
+        if (!this.expandedEpisodes.includes(key)) this.expandedEpisodes = [...this.expandedEpisodes, key];
+        await this.$nextTick();
+        document.querySelector(`[data-episode-key="${key}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     /**
      * 作品コメントの編集ダイアログを開く
@@ -749,10 +881,10 @@ class SeriesDetailView extends Vue {
             await this.api.updateEpisodeComment(this.episodeCommentTargetId, comment === '' ? null : comment);
             this.isOpenEpisodeCommentDialog = false;
             await this.load();
-            this.snackbarState.open({ color: 'success', text: '放送回コメントを保存しました' });
+            this.snackbarState.open({ color: 'success', text: '話数共通コメントを保存しました' });
         } catch (err) {
             console.error(err);
-            this.snackbarState.open({ color: 'error', text: '放送回コメントの保存に失敗しました' });
+            this.snackbarState.open({ color: 'error', text: '話数共通コメントの保存に失敗しました' });
         } finally {
             this.episodeCommentSaving = false;
         }

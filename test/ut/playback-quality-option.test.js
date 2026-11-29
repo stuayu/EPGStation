@@ -145,3 +145,18 @@ test('必要な高さが使える高さを超えるときは使える高さま�
 test('パネル下端が取れても最低限の高さは残す', () => {
     assert.equal(resolveQualityPanelMaxHeight(100, 660, 60), 120);
 });
+
+test('現在の方式に一致する profile が無くても、別方式の項目を現在位置にしない', () => {
+    const { createPlaybackQualityOptions: create } = require('../../dist/util/PlaybackQualityOptionUtil');
+    const profiles = [
+        { id: 'auto', modes: { hls: 0 } },
+        { id: '1080p', modes: { hls: 0, m2tsll: 0 } },
+        { id: '720p', modes: { hls: 1, m2tsll: 1 } },
+    ];
+    // 選択中は「おまかせ」(HLS にしか無い) だが、再生しているのは m2tsll
+    for (const mode of [-1, 0, 1]) {
+        const r = create(profiles, ['hls', 'm2tsll'], 'm2tsll', mode, 'auto');
+        assert.equal(r.options[r.currentIndex].container, 'm2tsll');
+        if (mode >= 0) assert.equal(r.options[r.currentIndex].mode, mode);
+    }
+});

@@ -1,0 +1,83 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/_test.yml
+    with:
+      ref: ${{ github.sha }}
+      run-itb: true
+
+  web:
+    uses: ./.github/workflows/_web.yml
+    with:
+      ref: ${{ github.sha }}
+
+  build:
+    needs: web
+    uses: ./.github/workflows/_build.yml
+    with:
+      ref: ${{ github.sha }}
+      web-artifact: web-dist
+
+  android:
+    needs: web
+    uses: ./.github/workflows/_android.yml
+    secrets:
+      EPGS_ANDROID_KEYSTORE_BASE64: ${{ secrets.EPGS_ANDROID_KEYSTORE_BASE64 }}
+      EPGS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.EPGS_ANDROID_KEYSTORE_PASSWORD }}
+    with:
+      ref: ${{ github.sha }}
+      web-artifact: web-dist
+
+  ios:
+    needs: web
+    uses: ./.github/workflows/_ios.yml
+    with:
+      ref: ${{ github.sha }}
+      web-artifact: web-dist
+
+  sidecar:
+    uses: ./.github/workflows/_sidecar.yml
+    with:
+      ref: ${{ github.sha }}
+
+  docker:
+    uses: ./.github/workflows/_docker.yml
+    # _docker.yml が宣言する権限。push: false なので push はしない
+    permissions:
+      contents: read
+      packages: write
+    with:
+      ref: ${{ github.sha }}
+      push: false
+
+  playback-harness:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.x
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-dist
+          path: dist
+      - name: Test playback harness pure functions
+        run: node --test test/ut/playback-harness-util.test.js test/ut/playback-harness-failover.test.js

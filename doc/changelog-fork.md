@@ -15,6 +15,44 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- ライブ配信の上流切断から同一画質で再接続 → 2026-11-29
+- 再生診断のバックエンド識別と再放送検索失敗の表示を修正 → 2026-11-29
+- 偽 Mirakurun によるライブ / 録画バックエンド切替の計測シナリオ → 2026-11-29
+- CI/CD を検査・3 OS ビルド・Release 再利用の workflow に分離 → 2026-11-29
+
+- 視聴画面のキーボードショートカットと、話数の別録画への再生位置引き継ぎ → 2026-11-29
+- シリーズ詳細の収集状況ヒートマップ (話数ごとの欠番・品質異常・未放送と再放送候補の提案) → 2026-11-29
+- 外部機器 (DLNA) の WebGUI と転送管理画面 → 2026-11-28
+- レコーダーとの転送ジョブ (Move / ダビング受信) → 2026-11-28
+- 録画のバックエンド切替 (Cold Standby) と切替の診断記録 → 2026-11-28
+- キャプチャライブラリ (サーバ保存・検索・アルバム・録画への遷移) を追加 → 2026-11-29
+- 話数単位の視聴履歴 (話数の視聴状態・手動の視聴済み・別録画への再生位置引き継ぎ判定・Annict 重複防止) → 2026-11-28
+- DTCP-IP 認証情報の管理 → 2026-11-28
+- DLNA 機器とコンテンツのキャッシュ・読み取り API → 2026-11-28
+- 複数バックエンドのライブ切替と死活監視 → 2026-11-28
+- 視聴画面の残り (実況の状態接続・キャプチャ EXIF と設定・Media Session の次話・視聴 URL の position) → 2026-11-28
+- 再生診断のクライアント表示 → 2026-11-28
+- キャプチャ生成を CaptureManager に集約し KonomiTV 互換 EXIF を付与 → 2026-11-28
+- 放送回の所属競合と録画品質の判定を修正 → 2026-11-28
+- DLNA sidecar (Python) の RPC 実装と受信境界 → 2026-11-28
+- 放送回コメントの旧データを放送回へ移す修復 (ドライラン・再開・ロールバック) を追加 → 2026-11-28
+- Media Session / 画面スリープ抑止 / Document PiP を Web 視聴画面へ追加 → 2026-11-28
+- 再生セッションとサーバ側診断を追加 → 2026-11-28
+- 視聴画面の NextUp シリーズタブを話数単位にし、次話を話数で判定する → 2026-11-28
+- DLNA sidecar との JSON Lines RPC クライアントと機器 capability を追加 → 2026-11-28
+- シリーズ詳細を話数・放送回・録画候補で表示 → 2026-11-28
+- Web 実況コメントの描画を有界スケジューラに集約 → 2026-11-28
+- マルチバックエンド抽象の差し込み口を追加 → 2026-11-28
+- KonomiTV 互換のキャプチャ EXIF を依存なしで生成・読み取り → 2026-11-28
+- 録画品質の評価と一覧の警告表示 → 2026-11-28
+- 録画品質の詳細表示と結果の一括取得 → 2026-11-28
+- ライブのバッファプロファイルを追加 → 2026-11-28
+- ライブ TS の品質監視器を追加 → 2026-11-28
+- しょぼいカレンダーの放送回コメントを話数から放送回単位へ分離 → 2026-11-28
+- ライブ共有受信の枝ごとに有界キューを設ける → 2026-11-28
+- 実況ライブコメントの接続復旧を状態管理 → 2026-11-28
+- モバイル Gateway が録画直接再生を映像として分類するよう修正 → 2026-11-28
+- 映像の固まりを検出して同一画質で復旧 → 2026-11-28
 - モバイルのネイティブ録画再生を追加 → 2026-11-28
 - ネイティブプレイヤーのキャプチャを SNS 添付・保存・共有へ接続 → 2026-11-28
 - ネイティブライブ再生に実況弾幕を追加 → 2026-11-28
@@ -94,6 +132,33 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - オフライン original-hevc の offset 再生成シーク・位置復元 → 2026-09-17
 - iOS / iPadOS のオフライン original-hevc fMP4 保存 → 2026-09-17
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
+
+## 2026-11-29
+
+### ライブ配信の上流切断から同一画質で再接続
+
+視聴中の上流 EOF は HTTP が正常終了するため、手動画質ではバッファが尽きても配信が再生成されなかった。ライブ配信の停止診断、プレイヤーの配信終了・致命的エラー、継続するバッファ枯渇を検知し、同一画質・方式で再接続する。HLS は新しい streamId を取得し、映像フレームの進行で復帰を判定する。上流 EOF の停止診断を補い、候補順変更だけの障害通知を抑止する。録画再生は対象外。
+
+共有上流が EOF を出さずに停止した場合、新規取得時に最後の受信から 5 秒以上経過していれば既存の枝と上流を閉じ、新しい上流を開く。初回受信前は上流の生成時刻を基準とする。
+
+再接続の準備中に古い hls.js の 404 で試行を取り消し続けていた点、破棄済み mpegts.js の `off()` の例外で新しいプレイヤーを監視できなかった点、`PlaybackDiagnosticOverlay` / `PlaybackStatsPanel` が `components` に未登録で診断が一度も表示されなかった点、復帰後に待機表示が残る点を修正した。実 Chrome と偽 Mirakurun (予備あり) で映像が止まる時間は、HLS の切断が約 16 秒 → 約 5 秒、HLS の無言停止が約 24 秒 → 約 8 秒 (途中で 2 秒ほど映る)、M2TS-LL の無言停止が約 5 秒、両系停止中のページ例外が 112 件 → 5 件。両系が落ちた場合は、主系の復旧から映像が出るまで遮断器 (30 秒) と再試行間隔のため約 24〜32 秒かかる (未改善)。
+
+ライブ Web プレイヤーの開始失敗や再生成中の内部 pause でも再試行を続け、8 秒の切替ガードで再生成する際は音量・ミュート・字幕などを引き継ぐ。HLS の開始要求は世代管理し、無効化後に届いた streamId を停止する。再接続中の表示は閉じた後の新しい障害でも再表示する。
+
+### 再生診断のバックエンド識別と再放送検索失敗の表示を修正
+
+ライブ配信の診断は世代ごとに実際の受信バックエンドを保持する。今回の上流 open で優先候補から別候補へ移った場合は、前回の選択にかかわらず切替を通知し、共有上流への相乗りでは重複通知しない。切替抑制の制御は変更しない。シリーズ収集状況では再放送検索の失敗を API の任意項目で示し、候補なしと区別して画面に表示する。
+### 偽 Mirakurun によるバックエンド切替の計測
+
+`tools/playback-harness` に `live-failover` と `recording-failover` を追加。ローカルの指定ポートで ffmpeg を使う偽 Mirakurun を2台起動し、ライブの正常 / 503 / 無データ / 配信中切断と、時刻指定録画中の主系切断を計測する。開始前に `GET /api/backends` の登録先が指定 URL 2台と一致するか確認し、不一致なら対象 API を呼ばず安全停止する。ライブは HTTP 状態・初回データ時間・接続先・残留上流数、録画は TS の 188 byte 整合・同期バイト・録画 attempt・gapSec を出力する。実サーバを使う前に隔離された検証環境と専用ポートを用意する。
+
+### CI/CD を検査・3 OS ビルド・Release 再利用の workflow に分離
+
+`build-validation.yml` と `mobile.yml` を `ci.yml` へ統合して削除した。`ci.yml` は `_web.yml` (client を 1 回だけビルドして `web-dist` を保存)、`_test.yml` (lint / format:check / ut / ita / itb / mysql migration)、`_build.yml` (ubuntu / windows / macOS の server ビルドと配布 7z)、`_android.yml` / `_ios.yml` / `_sidecar.yml` / `_docker.yml` を呼び、最後の `CI Gate` が必要 job の成否をまとめる。3 OS の build job は client の `npm ci` をせず `web-dist` を展開する。Windows の依存取得が全体時間の大半を占めていたため、server の `npm ci --timing` の所要時間を Job Summary に出す。
+
+Release は同じ SHA の main CI 成功 run が `CI Gate` を通り、成果物の manifest と `SHA256SUMS` が一致するときだけ成果物を再利用する。条件を満たさない・期限切れの場合は再ビルドし、チェックサム不一致は公開せず失敗させる。Mirakurun は `.github/mirakurun-revision` の固定 revision だけを取得し、`npm ci` と `git status` の追跡ファイル検査を通す。permissions は既定 `contents: read`、checkout は `persist-credentials: false`、全 job に timeout を置く。配布 7z は `-mx=3` にし、`config/config.yml` と `.git` は含めない。
+
+実装場所は `.github/workflows/`、`.github/actions/node-install/`、`scripts/ci/`、`scripts/create-build-manifest.js`。設計契約は `doc/ci/DESIGN.md`、運用は `doc/ci/OPERATIONS.md`。GitHub Actions 上での全 job の成功は本作業時点では未確認。
 
 ## 2026-11-28
 
@@ -3210,3 +3275,462 @@ EPG の番組更新と EIT[p/f] 更新で保存済み番組情報を再取得し
 - 休止 60 秒前に `power.suspending` 通知と Socket.IO イベントを送る。`POST /api/power/cancel` と Web UI バナーで取消可能。認証有効時は管理者限定。
 - Service からエンコード・配信件数を IPC で報告する。
 - テスト: `test/ut/power-manage.test.js` (休止、取消、ウェイク再登録、登録失敗) と既存 `power-policy.test.js`。
+
+## ライブ共有受信の枝ごとに有界キューを設ける (2026-11-28)
+
+同一局を共有するライブ配信では、遅い配信枝の backpressure が上流と他の視聴者へ波及しないようにした。
+枝の上限は上流の移動平均バイトレートの 20 秒分と 32 MiB の大きい方 (最大 256 MiB) とする。全 source の枝の滞留合計が 1 GiB を超えた場合は、最も滞留の多い枝から別の理由を付けて切断する。lease から送出バイト数、
+キュー長とその最大値、切断理由を取得できる。最後の枝の解放時には従来どおり上流を閉じる。
+実装: `src/model/service/stream/manager/LiveStreamSourceManageModel.ts`、テスト: `test/ut/live-stream-source-manage.test.js`。
+
+## 実況ライブコメントの接続復旧を状態管理 (2026-11-28)
+
+視聴 WebSocket 接続時ではなく、コメントの初期同期完了時に再試行回数をリセットする。指数バックオフとジッターで再試行を継続し、online イベントでも再接続する。無通信監視は視聴 WebSocket のみに適用し、コメントのない時間帯にコメント接続を切断しない。room 応答と初期同期の待機にはそれぞれ 10 秒の制限を設け、不正な room 応答も再試行する。連続失敗時は通知しながら再試行を続け、再接続時は投稿用情報を破棄する。スレッドとコメント番号または ID の組を最大 1000 件保持し、スレッド変更時には重複履歴を消す。`rf:0` を初期同期終了とみなす扱いは従来コードに基づく推定であり、実サーバー応答の検証は別途必要。実装: `client/src/util/JikkyoCommentClient.ts`, `client/src/util/JikkyoConnectionState.ts`。
+
+## モバイル Gateway が録画直接再生を映像として分類するよう修正 (2026-11-28)
+
+Android / iOS の通信分類で `/api/videos/{videoFileId}` 本体と `/original`・`/offline` を映像として扱う。これによりバックグラウンド音声へ切り替える際、録画直接再生の映像要求も切断対象になる。`chapters`・`audio-tracks`・`thumbnail` などのメタデータは OTHER のままにし、サブディレクトリ付きパスにも対応した。`/api/streams/` 配下は AAC 以外を映像として分類し、一覧取得の `GET /api/streams` (配下のパスなし) は OTHER のまま。
+
+## 映像の固まりを検出して同一画質で復旧 (2026-11-28)
+
+**背景**: ライブ視聴中に映像が固まり、リロードするまで戻らない症状があった。従来の停滞判定は前方バッファ枯渇 (`waiting` / バッファ 1 秒以下) しか見ておらず、バッファが十分あるのに `currentTime` が進まない状態や、音声は進むのに映像フレームだけ止まる状態を見逃していた。また復旧は「おまかせ」画質のときだけ動いていた。
+
+**何をしたか**:
+- `classifyPlaybackFreeze()` を `src/util/PlaybackStallDetector.ts` に追加。`buffer-underrun` (従来判定) / `buffered-freeze` (前方バッファ 1.5 秒以上で 5 秒間 `currentTime` 無進行) / `video-frozen` (`currentTime` が半分以上進むのに表示フレーム数 `requestVideoFrameCallback` と復号フレーム数 `getVideoPlaybackQuality` が増えない、映像トラックあり) / `none` を返す。一時停止・シーク中・非表示・readyState 2 未満・音声のみは判定しない。
+- `client/src/util/PlaybackFreezeRecoveryUtil.ts` で復旧手順を決める。`buffered-freeze` は 1 回目だけ現在位置を 0.1 秒進める微小シーク、以降と `video-frozen` は同一画質の作り直し。正常再生が 60 秒連続する前に 3 回試しても復旧しなければ打ち切り、自動復旧を止めて error snackbar を出す。
+- `BaseVideo.reloadCurrentQuality()` を追加。現在の `qualityIndex` のまま画質切替の経路を通す。DPlayer の `switchQuality` は同じ index を無視するため、作り直し要求の間だけ `qualityIndex` を -1 にして通す。画質は変わらず、利用者の選択としても扱わない。
+- `VideoContainer.vue` は手動画質でも停滞監視を動かす。固まりの復旧は録画・ライブの配信だけが対象。画質の自動降格 (`buffer-underrun`) は従来どおり「おまかせ」時だけ。requestVideoFrameCallback の購読は監視停止・破棄・video 要素の付け替え時に必ず解除する。
+- 復旧は 10 秒のクールダウン、作り直した映像が canplay するまでの多重実行防止、画質を選び直したときのリセットを持つ。
+
+**独立レビューへの対応 (2026-11-28)**: 現在位置を含む連続バッファだけを前方量として扱い、範囲外は 0 秒とする。`timeupdate` は 250ms に間引き、waiting / poll を残して 30 秒の履歴を維持する。映像停止は停止前の 5 秒に同じフレーム計数器が平均 5 fps 超で増えた場合だけ判定する。復旧打ち切りは、可視・再生中に時刻が進み、分類 `none` の観測が 60 秒連続した場合に解除する。作り直し開始の拒否を検出し、30 秒待っても完了しない切替は世代を確認して DPlayer を再生成し、再試行・上限通知へ進む。
+
+**残る検証**: 切替タイムアウト時の DPlayer 再生成では、Recorded HLS の未完了の非同期ストリーム操作や録画位置、Live M2TS の画質引き継ぎを実ブラウザで確認できていない。単体テストとビルドは実機再生の成功を意味しない。
+
+**実装場所**: `src/util/PlaybackStallDetector.ts` (`classifyPlaybackFreeze`)、`client/src/util/PlaybackFreezeRecoveryUtil.ts`、`client/src/components/video/VideoContainer.vue` (`observePlaybackStall` / `recoverPlaybackFreeze`)、`client/src/components/video/BaseVideo.ts` (`reloadCurrentQuality`)。
+
+**注意点**:
+- `video-frozen` は表示フレームと復号フレームの両方が止まったときだけ判定する。表示だけ止まって復号が進む場合は、画面外描画の停止と区別できないため判定しない。
+- NativeVideo は DPlayer を持たないため、監視と復旧の入口で `getPlaybackDPlayer()` を通して存在を確かめる (直接 `getDPlayer()` を呼ぶと毎秒の監視が例外になる)。
+- 検証は単体テストのみ。実ブラウザで固まりを再現した確認は未実施 (未検証)。
+
+**テスト**: `test/ut/playback-freeze-detector.test.js` (分類の各種類と誤判定しないケース)、`test/ut/playback-freeze-recovery.test.js` (復旧手順・上限・エピソードの区切り)。既存の `test/ut/playback-stall-detector.test.js` は変更なし。
+
+## シリーズの放送回コメントを放送回単位へ分離 (2026-11-28)
+
+- **背景**: しょぼいカレンダーの ProgComment (放送回コメント) を `series_episode.comment` (話数) へ保存していたため、同じ話数の全録画に、どの放送局のコメントかを問わず同じ文が出ていた。キー局の「定刻放送」が地方局の録画にも出る、といった表示になっていた。
+- **変更**: 放送回 (放送局 + 放送開始時刻) を表す新テーブル `series_broadcast` を追加した。一意キーは `(channelId, startAt)`。録画は `recorded_series_link.broadcastId` で放送回を指す。放送回には PID / ChID / サブタイトル / コメント / 放送種別 / 改訂番号 / 最終更新時刻を保存する。同じ話数でも局が違えば別の放送回になるので、コメントは局ごとに分かれる。
+- **系列キー局の代用 (`viaKeyStation`) と遅れ放送 (`lookupDelayed`)** は話数の推定にだけ使う。放送回・サブタイトル・コメント・再放送フラグは地方局の録画へ持ち込まない。代用局の再放送フラグで地方局の放送種別を「再放送」にすることも止めた。代用だけで引けた録画の放送種別は、タイトルの表記と局内の件数で決まる (従来は代用の放送予定を見て「初回」にしていた)。
+- **`SeriesEpisode.comment` への書き込みを止めた**。既存の値は消さず書き換えない。既存データの移行 (局固有のコメントを放送回へ移す) は別タスク。既存の話数共通コメントは API の `episodeComment` として残り、画面では「話数共通のコメント (旧データ)」として出す。
+- **API**: `SeriesRecordedRow` と `SeriesMappingValue` に `broadcastId` / `broadcastComment` を追加した。`api.yml` に無かった `episodeComment` / `episodeCommentSource` も同期した。`broadcastComment` は手動確定 (`manualLock`) の手動コメントがあればそれを返す。
+- **手動割当**: 同じシリーズ・同じ話数のままなら放送回を引き継ぎ (放送種別だけの修正でコメントを消さない)、話数を付け替えたら放送回の紐付けを外す。取り消し (undo) は変更履歴に放送回を持たないため、放送回なしに戻す。
+- **マージ・分割・削除**: マージは放送回を移行先へ付け替え、話数の参照を移行先の話数へ張り替える。分割は録画の放送回の紐付けを外す (放送回の行は他の録画が使うかもしれないので残す)。シリーズ削除で、そのシリーズの放送回も削除する。
+- **バックアップ**: `DBTools` が `seriesBroadcastItems` を出力・復元する。旧バックアップには無いので空として扱う。
+- **表示**: シリーズ詳細は録画ごとに放送回コメントを出し、同じ放送回を指す録画が複数あっても最初の 1 件にだけ付ける。録画詳細は「この放送回のコメント」を出す。シリーズ詳細の鉛筆アイコンは従来どおり話数共通コメント (`PUT /api/series/episodes/{episodeId}/comment`) を編集するので、ラベルを「話数共通コメント」へ改めた。
+- **未対応**: 手動確定 (`manualLock` / `manualComment`) の列は保持するが、放送回を編集する UI / API は作っていない。`SeriesBackfillManageModel.decide()` は話数・放送回を書かないため変更していない。
+- **実装**: `src/db/entities/SeriesBroadcast.ts`、`src/db/entities/RecordedSeriesLink.ts` (broadcastId)、`src/db/migrations/sqlite/1793000000000-AddSeriesBroadcast.ts`、`src/db/migrations/mysql/1793000020000-AddSeriesBroadcast.ts`、`src/model/db/SeriesBroadcastDB.ts` / `ISeriesBroadcastDB.ts`、`src/model/series/SeriesResolver.ts` (`linkToWork` / `linkTo` / `decideAirType`)、`src/model/series/SeriesBroadcastComment.ts`、`src/model/metadata/syobocal/SyobocalProgramLookup.ts` (PID / ChID / Revision / LastUpdate を読む)、`src/model/db/SeriesDB.ts` (`listRecorded` / `mergeSeries` / `splitSeries` / `deleteSeriesByIds`)、`src/model/api/series/SeriesMappingApiModel.ts`、`src/DBTools.ts`、`client/src/views/SeriesDetail.vue`、`client/src/components/recorded/detail/RecordedDetailSeries.vue`。
+- **テスト**: `test/ut/series-resolver.test.js` (放送回への保存、局ごとの分離、代用・遅れ放送からの伝播の禁止)、`test/ut/series-broadcast-comment.test.js`、`test/ut/series-mapping-broadcast.test.js`、`test/ut/syobocal-program-lookup.test.js` (PID / ChID の読み取り)、`test/ita/series-broadcast-sqlite.test.js` (全マイグレーションを実 sqlite へ適用し、戻して再適用、一意制約、録画一覧、マージ・分割・削除、バックアップ復元)。
+
+## ライブ TS の品質監視器を追加 (2026-11-28)
+
+ライブ上流の TS を変更せず通しながら、対象サービスの PAT / PMT、映像・音声 PID、CC、TEI、スクランブル、PCR とデータ到着を監視する `LiveTsHealthMonitor` を追加した。状態のスナップショットと異常・解消イベントを取得できる。選局直後の CC は猶予し、継続的なスクランブルや無データには時間閾値を設ける。
+
+実装: `src/model/service/stream/health/LiveTsHealthMonitor.ts`、テスト: `test/ut/live-ts-health-monitor.test.js`。監視器単体の追加であり、ライブ配信経路や再生セッションにはまだ接続していない。
+
+## ライブのバッファプロファイルを追加 (2026-11-28)
+
+- 端末の再生設定に低遅延・バランス・安定性・自動を追加。既定のバランスは従来の mpegts.js / hls.js 設定を維持し、設定は端末間同期しない。
+- 自動はバランスから始め、停滞で安定性側へ段階を進め、停滞のない時間に戻す。変更は次のプレイヤー生成時に反映する。
+- M2TS-LL の stash は 64 KiB のまま。Safari のネイティブ HLS とオリジナル MPEG-2 再生はライブラリ設定の対象外。各プロファイルの実環境での遅延・安定性は未計測。
+
+## 録画品質の評価と一覧の警告表示 (2026-11-28)
+
+- ドロップログと録画結果から品質を評価し、録画一覧の異常に警告アイコンと判定根拠を表示する。ログがない場合の数値は不明として扱う。
+- スクランブルは 100 件以上、ドロップ・エラーは 10 件超を重大な異常として扱う。録画時間の差から欠落を推測しない。
+- 一覧 API は受信断の区間を返さず録画元も識別できないため、一覧で利用できるのは録画結果の状態とドロップログのみ。（この制約は「録画品質の詳細表示と結果の一括取得」で解消。録画詳細のアイコン組み込みは同節で対応。実ブラウザでの表示確認は未検証）
+
+## KonomiTV 互換のキャプチャ EXIF を依存なしで生成・読み取り (2026-11-28)
+
+`src/util/CaptureExifUtil.ts` に KonomiTV のキャプチャメタデータと EPGStation 拡張の EXIF 読み書きを追加した。ブラウザー標準の `Uint8Array` / `DataView` のみを使い、JPEG APP1 / TIFF の生成と II・MM 両形式の安全な読み取りを行う。XPComment は UTF-16LE、UserComment は `UNICODE\0` + UTF-16LE の `EPGS1:` JSON とする。URL・内部 IPv4・既知形式のローカルパス・資格情報らしき値は KonomiTV メタデータ生成時と EPGStation 拡張の出力時に除去する。番組未取得時は仕様の「放送休止」sentinel を使う。既存 EXIF APP1 は置換する。検証: `test/ut/capture-exif-util.test.js`。
+
+## マルチバックエンド抽象の差し込み口を追加 (2026-11-28)
+
+既存の Mirakurun 互換接続を default Provider とし、ストリーム取得を Router / Provider 経由にした。優先度は要求ごとに渡し、共有クライアントの priority を変更しない。EPG・チャンネル・チューナー・状態の既存経路と channelId の意味は変更していない。旧ライブの直接組み立て経路では、既存の依存から局所的に Router と Provider を構成する。複数バックエンドの選択や実機での受信は未検証。
+
+## Web 実況コメントの描画を有界スケジューラに集約 (2026-11-28)
+
+Web のライブ実況と録画過去ログの描画待ちを `client/src/util/CommentScheduler.ts` に集約し、映像の再生状態を確認する 100 ms 周期のタイマーから DPlayer へ描画する。停止・待機・映像時刻の停滞中は描画を保留し、再開時の滞留分の一斉描画を抑える。既定 300 件の上限、表示予定から 4 秒を超えたコメントの破棄、ID による重複排除、描画結果の統計を設けた。シーク・手動遅延変更時は保留を破棄し、ライブの遅延補正と共通ミュート判定を維持する。ネイティブ側は変更していない。実ブラウザでの表示・同期は未検証。
+
+## シリーズ詳細を話数・放送回・録画候補で表示 (2026-11-28)
+
+シリーズ詳細に話数単位の一覧と、放送回ごとの録画候補を追加した。`GET /api/series/{seriesId}/episodes` は話数を分割せずページングし、放送回不明と話数不明も表示する。保存先に存在して読み取り可能な動画ファイルを候補とし、代表候補は品質・保存元・ファイル特性の順に選んで選択理由を返す。ファイル内容や端末のデコード可否は検査しない。品質判定はドロップログだけを使う暫定実装で、録画セッションの欠落は評価しない。共通の `RecordedQualityUtil` 統合時に置き換える。
+
+一覧では複数話の展開と一括展開・折りたたみができ、画面を離れる際の展開状態とスクロール位置を保持する。従来のシリーズ編集・分割などの入口も残す。
+
+## DLNA sidecar との JSON Lines RPC クライアントと機器 capability を追加 (2026-11-28)
+
+- **背景**: DLNA 録画の移動 (pydtcpip) は Python 3.13 の sidecar として Operator が起動する方針 (`doc/next-gen/CONTRACTS.md` §3)。Node 側から sidecar を安全に呼ぶ口が無かった。pydtcpip は DTCP-IP の受信 (Sink) 専用で、保護コンテンツの送信 (Source) の実装が無い。
+- **変更**: `src/model/dlna/sidecar/` に、RPC の型と行解析 (`DlnaSidecarProtocol.ts`)、子プロセス管理と RPC クライアント (`DlnaSidecarClient.ts`、DI 対象・ModelContainerSetter への登録はまだ無い) を追加した。`src/model/dlna/capability/` に機器 capability の純粋関数 (`resolveDlnaCapability`) と送信用実装の差し込み口 (`IDtcpSourceProvider`、実装なし) を追加した。
+- **RPC の約束**: 1 行 1 JSON。要求は stdin、応答と通知は stdout。shell を通さず引数配列で spawn する。1 行の上限は 1 MiB で、超えた行は中身を捨てて警告する。改行で終わらない行と JSON として不正な行も捨てる。通知 (`event: 'transfer'`) は `on('event')` で渡す。
+- **呼び出しの取消**: `timeoutMs` 超過と Abort は、その呼び出しを `SIDECAR_TIMEOUT` / `SIDECAR_CANCELLED` で reject し、対象の id を指す `cancel` RPC を送る。移動など長時間の処理には `timeoutMs` を付けない (タイムアウトが移動そのものの取消になるため)。FINALIZE 後の取消可否は sidecar が `accepted` / `reason` で返す。
+- **異常終了**: 実行中の呼び出しは全て `SIDECAR_EXITED` で reject する。再起動は 1 秒から 2 倍ずつ、上限 60 秒。起動から 60 秒以上動いた後の終了は連続失敗の回数を 0 に戻す。`stop()` は実行中の呼び出しを `SIDECAR_STOPPED` で reject し、stdin を閉じてから終了を待つ (既定 5 秒で強制終了)。再起動はしない。
+- **秘密情報**: 認証情報は `env` で子プロセスへ渡す (未設定 `undefined` の項目は子プロセスから外す)。注入した値は stderr・例外文言から伏せ、`PYDTCPIP_` を含む stderr 行は中身を出さない。
+- **capability**: `resolveDlnaCapability()` は sidecar 稼働・認証情報の有無から受信 (`dtcpSink`) を、認可済み送信実装の有無から送信 (`dtcpSource`) を判定し、false のときは理由 (`SOURCE_NOT_IMPLEMENTED` など) を返す。現時点の送信は常に不可。
+- **型の注意**: 結果の型は TypeScript の型だけで、実行時の検証はしない。`ProtectionValue` は `copyCount` (null = 不明、0 = コピー不可) / `known` / `source` で表し、取得できなかった値を 0 に変換しない。
+- **テスト**: `test/ut/dlna-sidecar-client.test.js` (偽 sidecar `test/fixtures/dlna-fake-sidecar.js` を実プロセスとして起動し、往復・タイムアウト・Abort による cancel・異常終了と再起動・stop・上限超過行・不正 JSON・通知・環境変数の伏字・空白を含むパス)、`test/ut/dlna-sidecar-protocol.test.js`、`test/ut/dlna-capability.test.js`。
+- **未検証**: 実機の pydtcpip sidecar との通信、Windows での spawn と終了 (taskkill 相当) の挙動、Operator / Service からの利用 (まだ呼ばれていない)。
+
+## 録画品質の詳細表示と結果の一括取得 (2026-11-28)
+
+- 録画詳細のサムネイル右上にも品質の警告アイコンを出す (一覧と同じ `RecordedQualityOverlay`)。
+- 一覧・詳細の `RecordedItem` に任意項目 `recordingResult` (`{ status, gapSec }`) を追加した。`status` は録画セッションの結果 (`completed` / `partial` / `failed` / `canceled`)、`gapSec` は受信断の合計秒数。区間の終わりが確定しない受信断が含まれる場合は `gapSec` が null になる。既存クライアントは未知のキーを無視するため互換を壊さない。
+- 録画セッションは `IRecordingSessionDB.findByRecordedIds()` (1 クエリ) と `findAttemptsBySessionIds()` (1 クエリ) でまとめて取得し、N+1 にしない。`RecordedApiModel` の一覧・詳細・次に見る候補の全経路で同じ付与処理を通る。
+- 録画に複数セッションがある場合は、結果が確定した最新 (ID が最大) のセッションを採る。セッションが無い録画・結果が未確定の録画には `recordingResult` を付けない (クライアントは従来どおり `recordingStatus` と詳細の `transportGaps` へフォールバックする)。
+- 欠落秒数は `RecordingGapUtil.deriveRecordingGaps()` と同じ区間定義 (受信済み attempt の終了から次の初データまで) を使う。1 秒未満の欠落は切り上げて 1 秒として残す。
+- 録画結果の取得に失敗しても録画一覧は返し、付与だけ諦める (ログに残す)。
+- 未検証: 実ブラウザでの詳細画面のアイコン位置、本番 DB 上の大量録画での一覧応答時間。
+
+## 視聴画面の NextUp シリーズタブを話数単位にし、次話を話数で判定する (2026-11-28)
+
+**背景**: 視聴画面の「シリーズ」タブは録画を 1 本 1 行で並べ、同じ話数の別録画 (再放送・別局) がそのまま並んでいた。連続再生も放送開始時刻で次を決めていたため、同じ話数の別録画が「次」として再生されることがあった。シリーズ詳細 (`SeriesDetail`) は前コミットで話数単位になっており、視聴画面もそろえた。
+
+**何をしたか**:
+- シリーズタブは `GET /api/series/{seriesId}/episodes` を話数単位のページングで末尾まで取得し、`SeriesEpisodeGroup` で 1 話 1 行 (押下で放送回 = 放送局・日時別の録画候補を展開) を表示する。現在再生中の話数は左端の線で、視聴中の録画行は「再生中」、次に再生する録画行は「次」の印で示す。
+- 話数の並び順 (1 話順 / 最新話順) は表示だけに効き、次話の判定には使わない。
+- 次話は `NextEpisodeResolver.resolveNextEpisode()` が決める。現在の話数より大きい話数だけを対象にし、小さい話数から順に、再生できる候補を持つ最初の話数の最良候補 (`SeriesRecordingSelector` の 1 位) を選ぶ。同じ話数の別録画は次話にならない。
+- 現在の録画の話数が不明なときは従来どおり放送開始時刻で「現在より後に始まった最も早い録画」を次とみなす (録画の先頭ページを別途取得する)。次話が無い (話数は判明しているが後の話数に候補が無い) ときは自動再生しない。
+- 「最新」タブは従来どおり。
+- 共通部品 `SeriesEpisodeGroup` / `SeriesEpisodeRecording` に任意の prop (`compact` / `emitPlay` / `currentRecordedId` / `nextRecordedId` / `current` / `next`) を足した。省略時の描画はシリーズ詳細と同じで、詳細画面側は変更していない。
+
+**実装場所**: `client/src/util/NextEpisodeResolver.ts` (純粋関数。話数の録画 → 選別器の入力への逆写像 `toSelectorCandidate()` を含む)、`client/src/components/recorded/watch/NextUpPanel.vue`、`client/src/components/series/SeriesEpisodeGroup.vue` / `SeriesEpisodeRecording.vue`。テストは `test/ut/client-next-episode-resolver.test.js`。
+
+**注意点**:
+- 選別器の入力は API の応答から組み直す。API は `dropLog` を返さないため、表示用の `qualityLevel` から逆算している (`verified-normal` → 無事故、`drop-detected` → drop あり、`scramble-detected` → エラーあり)。`incomplete` と `unknown` は `dropLog: null` に写るため、実際より並びの順位が低く見えることがある。サーバ側の評価 (`evaluateQuality`) は `incomplete` を返さないので、現状の既定経路では起きない。
+- 話数一覧はシリーズ全件を読み切ってから判定に使う (次話の判定に全話数が要るため)。表示も同じ配列を使う。
+- 「次」の判定は話数番号 (`number`) の大小で行う。話数番号が無い録画は候補にしない。
+- 話数一覧の取得に失敗したときは「話数の一覧を取得できませんでした」を出し、次話は従来の判定へ戻す。
+- `NativeVideo` (ネイティブ再生) も `VideoContainer` 経由で同じ `NextUpPanel` を使う (`WatchRecorded.vue` の `ended` / `remainingTime` の中継)。
+
+**未検証**: 実ブラウザでの表示確認 (狭い幅の折り返し、パネル内スクロール、`WebKit` の iPhone サイズでの押下可否)、連続再生の実動作 (カウントダウン・自動遷移)。単体テストは判定の純粋関数だけを確かめている。
+
+## 再生セッションとサーバ側診断を追加 (2026-11-28)
+
+配信開始ごとに再利用される streamId を、視聴単位の UUID と generation に紐付ける。Service 内のセッションと診断リングは各 200 件を上限とし、最後の配信停止から 10 分後に破棄する。配信開始・初回出力・停止、エンコーダ、HLS の待機、共有受信の枝切断およびライブ TS 監視の状態変化を診断として保持し、所有者の Socket.IO と取得 API に公開する。stderr は末尾 2 KiB を保持し、診断への出力時に認証情報とパスを伏せる。
+
+発生源の対応は次のとおり。エンコーダの枠不足は `STREAM_LIMIT_REACHED`、spawn 失敗 (pid なし) は `ENCODER_START_FAILED`、0 以外の終了・signal 終了は `ENCODER_EXIT` (終了コード・signal・伏せた stderr 末尾)。開始に失敗した配信は停止扱いにしないため `STREAM_STOPPED` を出さず、世代だけを閉じる。停止理由 (`client-close` / `keep-timeout` / `encoder-exit` / `upstream-end` / `manual`) は停止処理が始まった後に上書きしない。共有受信の枝が保持上限で切られたときは `NETWORK_BANDWIDTH_LOW` (likely)、ライブ TS 監視の issue / resolved は `SOURCE_*`、in-memory HLS の初回セグメント 15 秒未着は `HLS_SEGMENT_TIMEOUT`。
+
+認証有効時の匿名接続には所有者識別子がないため、既存の配信は維持する一方で診断の公開とセッション ID の指定再利用を許可しない。枠不足は録画配信では従来どおりエンコーダ生成の例外として返るため HTTP ステータスは変えていない (録画の枠不足が 500 になる既存の挙動は未変更)。利用者の実機での再生・障害通知は未検証。
+
+## Media Session / 画面スリープ抑止 / Document PiP を Web 視聴画面へ追加 (2026-11-28)
+
+**背景**: Web 視聴中に OS のメディア操作 (ロック画面・イヤホン・キーボードの再生キー) が効かず、画面が自動で消えて再生が止まりやすかった。PiP ボタンは映像要素だけを小窓にするため字幕・実況が出なかった。KonomiTV 仕様書 (`doc/next-gen/KONOMITV_SPEC.md` の E) の方針に沿い、ブラウザ標準 API だけで独自実装した (コードの転載はしていない)。
+
+**何をしたか**:
+- `navigator.mediaSession` に再生・一時停止・早送り・早戻し・シーク・次話 (呼び出し側が渡したときだけ) を登録し、番組名・局名を出す。ライブは seek 系を登録しない。録画の位置は VirtualTimeline の動画全体の長さで通知する (`video.duration` は使わない)。
+- 再生中だけ `navigator.wakeLock` (画面) を保持する。一時停止・終了・非表示で解放し、前面に戻ったとき再取得する。
+- `documentPictureInPicture` 対応ブラウザでは、DPlayer の PiP ボタンを端末設定「PiP で映像と字幕・実況を出す」が ON のときだけ横取りし、映像 (`.dplayer-video-wrap`) と弾幕 (`.dplayer-danmaku`) を専用窓へ移す。閉じると元の DOM 位置へ戻す。操作バーは元の窓に残る。
+- データ放送の表示中・非対応ブラウザ・ネイティブ実行では従来の Video PiP のまま。
+
+**実装場所**:
+- `client/src/util/media/MediaSessionController.ts`、`WakeLockController.ts`、`DocumentPipController.ts` (ブラウザ API は引数で注入する。import は持たない)
+- `client/src/components/video/VideoContainer.vue` (生成・破棄の呼び出し、映像コンポーネントの `play` イベントの受け取り、PiP ボタンのキャプチャ段階のクリック捕捉)
+- `client/src/views/WatchOnAir.vue` / `WatchRecorded.vue` / `WatchRecordedStreaming.vue` (番組名・局名を `VideoContainer` へ渡す)
+- 設定: `client/src/model/storage/setting/` (`isUseDocumentPictureInPicture`、既定 OFF)、`client/src/views/Settings.vue` (再生の項目)。端末のブラウザ能力に依存するため同期対象外
+- テスト: `test/ut/client-media-session.test.js` (25 件。登録・解除、ライブで seek を登録しない、ネイティブ・非対応で何もしない、wakeLock の取得・解放・前面復帰、PiP の移動・復元・ユーザーが閉じた場合)
+
+**注意点**:
+- ネイティブ実行 (`isNativeApp()`) では 3 つとも何もしない。Capacitor 側の BackgroundAudio / PiP が既にあり、Web 用の登録を二重にしないため。
+- Document PiP は元 DOM から映像を外すため、外している間は `BaseVideo` の DPlayer 機能 (字幕・実況の描画先) が画面外に出る可能性がある。プレイヤーが作り直された (`getDPlayer()` の参照が変わった) ときは PiP を閉じ、古いプレイヤーの映像を残さない。
+- 映像要素を移すとブラウザが一時停止することがあるため、移動前に再生中だったら移動後に `play()` を呼ぶ。
+- `nexttrack` のコールバックは `VideoContainer` では渡していない (次話の状態は親の視聴画面が持つため)。登録の仕組みだけ用意してある。
+- メディアセッションのアートワーク (サムネイル・局ロゴ) は未接続。局名は `channelName` prop で渡す。
+
+**未検証**: 実ブラウザでの動作 (Chrome の Document PiP 窓での描画・字幕と弾幕の位置、Media Session のロック画面表示と再生キー、wakeLock の実取得)。単体テストは API のモックでの確認のみ。
+
+## 放送回コメントの旧データを放送回へ移す修復を追加 (2026-11-28)
+
+- **背景**: 668b76db 以前は、話数 (`series_episode.comment`) へ最初に解決された局の放送回コメントを書いていた。同じ話数の全録画に同じ文が出るため、キー局の「定刻放送」が地方局の録画にも出ていた。668b76db は新規の解決だけを放送回 (`series_broadcast`) へ保存するよう直したが、既存の話数コメントは残ったままだった。
+- **変更**: 設定 > シリーズ管理の「放送回コメントの修復」から、旧データを放送回へ移し替える。録画ごとに放送局と放送開始時刻でしょぼいカレンダーの放送予定を引き直し、自局の放送予定が引けた録画だけ放送回へ紐付ける。話数コメントが再取得した放送回コメントのどれかと一致したときだけ、その話数コメントを放送回由来と確定して空にする。一致しない話数コメントは「話数共通のまま残す」。
+- **判定の規則** (`src/model/series/SeriesCommentRepairPlanner.ts`、純粋関数):
+    - 手動 (`commentSource: 'manual'`) の話数は、その録画の紐付けも含めて一切変更しない
+    - 系列キー局の代用 (`viaKeyStation`) の放送は放送回にしない (話数の推定にだけ使う別の放送)。遅れ放送 (`lookupDelayed`) は修復では引かない
+    - 照会に失敗した録画は保留。同じ話数に保留があれば、判定できるまで話数コメントを消さない
+    - シリーズの TID が未確定の作品、TID が一致しない放送、別作品の放送回と同じ放送は触らない
+- **実行** (`src/model/series/SeriesCommentRepairModel.ts`、Operator): 作品ごとに「判定 → 適用」を直列で行う。照会は `ISyobocalProgramLookup` を 1 件ずつ呼ぶので、既存のキャッシュ (1 局 1 日分) とプロバイダーのレート制御をそのまま通る。ドライランは DB を変えず、件数と明細 (上限 1000 件) だけを作る。
+- **中断と再開**: 完了した作品の最後の ID を `app_setting` (`seriesCommentRepair`) へ作品ごとに保存する。中断・失敗・異常終了 (running のまま残った実行) は続きから再開できる。`restart: true` で破棄して先頭から始められる。修復とバックフィルは同時に走らせない。
+- **ロールバック**: 適用の前に変更履歴を追記する。履歴には変更前の話数コメント・変更前の放送回の内容・紐付けの前後の値を残す。ロールバックは最新の実行だけ可能で、履歴を逆順にたどって変更前へ戻す。修復後に手で変更された項目は戻さず、結果の `conflicts` に残す。修復で新規作成した放送回は、内容が変わらず、どの録画からも参照されていなければ削除する。
+- **履歴の保存先**: 実行の状態と件数は `app_setting`。変更履歴は `data/series-comment-repair/<runId>.jsonl` (1 行 1 件の追記) に置く。録画件数に比例して大きくなるため、全件読みの `app_setting` には入れない (`IAppSettingDB.getAll()` は照会ごとに呼ばれる)。環境変数 `EPGSTATION_COMMENT_REPAIR_JOURNAL_DIR` で保存先を変えられる。ロールバック後と履歴の上限 (20 件) から外れたときに削除する。
+- **DB の変更なし**: 既存の `series_episode` / `series_broadcast` / `recorded_series_link` だけを使う。マイグレーションは追加しない。
+- **API**: `POST /api/series/comment-repair` (開始・ドライラン)、`GET /api/series/comment-repair` (進捗・最新の実行・履歴・最新のドライラン)、`POST /api/series/comment-repair/cancel` (中断)、`POST /api/series/comment-repair/{runId}/rollback` (取り消し)。Operator との通信は IPC (`SeriesFunctions.startCommentRepair` など)。ロールバック IPC はタイムアウトなし。
+- **権限**: 認証が有効なら、4 API ともシステム管理者だけが呼べる。判定は `SeriesCommentRepairApiModel.assertAdmin()` が Cookie のセッションを検証して行う (`AuthGuard` の管理者接頭辞には載せていない)。
+- **実装**: `src/model/series/` (Planner / Model / Journal とそのインターフェース)、`src/model/db/SeriesDB.ts`・`SeriesBroadcastDB.ts` (修復用の読み書き)、`src/model/ipc/` (IPC)、`src/model/api/series/SeriesCommentRepair*.ts`、`src/model/service/api/series/comment-repair*`、`client/src/views/SystemSetting.vue` (シリーズ管理タブのカード)。
+- **テスト**: `test/ut/series-comment-repair-planner.test.js` (判定の各分岐と件数)、`test/ut/series-comment-repair-model.test.js` (インメモリの DB で、ドライラン・適用・中断と再開・restart・保留・履歴の上限・ロールバックの競合)、`test/ut/series-comment-repair-journal.test.js`、`test/ut/series-comment-repair-api-model.test.js` (管理者判定・IPC の受け渡し・エラーの HTTP 対応)、`test/ita/series-comment-repair-sqlite.test.js` (実 sqlite で旧データ → ドライラン → 本実行 → 中断と再開 → ロールバックで元へ戻る)。
+- **未検証**: 実機の旧データ (本番の録画数・しょぼいカレンダーの実応答) での件数と所要時間は未測定。画面の表示はビルドの型チェックのみで、ブラウザでは確認していない。
+
+## DLNA sidecar (Python) の RPC 実装と受信境界 (2026-11-28)
+
+- **背景**: DLNA / DTCP-IP の録画移動に pydtcpip (MIT、Python >= 3.13、受信 Sink 専用) を使う。Node から子プロセスとして呼ぶため、JSON Lines RPC を Python 側で実装した。プロトコルの正は TypeScript 側の `src/model/dlna/sidecar/DlnaSidecarProtocol.ts`。Python 側の仕様記録は `dlna-sidecar/PROTOCOL.md`。
+- **何をしたか**: `dlna-sidecar/` に `epgstation_dlna_sidecar` を新設した。`ping` / `discover` / `describe` / `browse` / `getMetadata` / `probe` / `startMove` / `resumeMove` / `cancel` / `startReceive` / `stopReceive` を実装し、pydtcpip の `DLNAClient` / `MediaServer` / `DTCPClient` / `DubbingReceiver` / `FileSink` を呼ぶ。転送の進捗は `{"event":"transfer","transferId",...}` の通知で返し、完了時は保存先のパス・サイズ・SHA-256 を返す。録画は sidecar が保存先ファイルへ直接書き、RPC には載せない。
+- **FINALIZE 境界**: GET Move は録画機のコピー回数を 1 消費し、最後の Move では録画が消える。pydtcpip は FINALIZE 送信後の取り消しを禁じている。sidecar は `finalizeSent` を通知と `cancel` の判定の両方に使い、送信後の `cancel` は `{"accepted": false, "reason": "FINALIZE_SENT"}` を返す (エラーにはしない)。
+- **接続先と応答の制限**: 機器への接続は、解決した全アドレスが私的 IP / リンクローカルの HTTP(S) だけを許す (`URL_NOT_ALLOWED`)。リダイレクトは追従しない。機器記述・SOAP 応答は 4 MiB で打ち切る (pydtcpip には上限が無い)。保存先は絶対パスで親ディレクトリが存在するものだけ受理し、`..` を含むものは拒否する。
+- **受信 (`startReceive`) の境界**: RPC 経路はネットワークへ口を開かないが、ダビング受信だけは利用者が明示的に開始したときに HTTP 待受と SSDP 広告を行う。待受は指定された私的 IPv4 アドレスにだけ bind し (`0.0.0.0` と `null` は拒否)、送信元は `allowedSources` で制限する (空は拒否)。`stopReceive` と sidecar 終了で閉じる。
+- **停止の注意**: pydtcpip の `DubbingReceiver.stop()` は転送が終わるまで待つため、`stopReceive` は 5 秒で待ちきれないと aiohttp の runner を直接閉じる (`stop_receiver()`。private 属性に触れるため、pydtcpip の版を上げるときに確認する)。
+- **認証情報**: `PYDTCPIP_CERTIFICATE` / `PYDTCPIP_PRIVATE_KEY` の環境変数からだけ読む。例外・応答・ログへ値を出さず、ログ整形の段階でも値を伏せる (`logs.py`)。
+- **標準出力の保護**: 標準出力は RPC 専用。ログは標準エラーへ UTF-8 で出す (Windows の cp932 で日本語のログや番組名の応答が落ちないよう、バイト列へ直接書く)。
+- **未検証**: 実機の AKE・録画移動・ダビング受信・SSDP 検索は未検証 (テストは偽機器で行う)。Windows 上での sidecar 起動と、Docker のホストネットワーク下での SSDP も未確認。
+- **テスト**: `dlna-sidecar/tests/` (pytest)。RPC の往復、不正 JSON、未知メソッド、cancel と FINALIZE 後の拒否、認証情報がログ・標準出力に出ないこと、保存先と接続先の検証、受信の bind 先と停止、偽 DTCP での移動・再開を確かめる。
+- **実装場所**: `dlna-sidecar/epgstation_dlna_sidecar/server.py` (RPC と転送・受信)、`dto.py` (pydtcpip モデル → TypeScript の形)、`security.py` (接続先・保存先・応答サイズ)、`clients.py` (認証情報と検証つきクライアント)、`logs.py`、`protocol.py` / `params.py`。
+
+## キャプチャ生成を CaptureManager に集約し KonomiTV 互換 EXIF を付与 (2026-11-28)
+
+Web の DPlayer キャプチャとネイティブのキャプチャが別々に JPEG を作っていたため、`client/src/util/capture/CaptureManager.ts` へ生成処理を集約した。Vue に依存しないプレーンなモジュールで、映像フレーム (Blob / ImageBitmap / canvas / video) と合成レイヤー (字幕・文字スーパー・実況) と番組情報スナップショットから、`CaptureResult` (JPEG または PNG の Blob、合成フラグ、要求したが合成できなかったレイヤー、メタデータ、クリップボード用 PNG 生成) を返す。
+
+- **要求時点で固定**: `BaseVideo.freezeCaptureTarget()` がクリックの瞬間に視聴先のチャンネル・放送時刻・録画の再生位置を凍結し、映像・字幕・弾幕も同期部分で複製する。番組情報は凍結した時刻で後から解決するため、非同期の合成中にチャンネルや番組が変わっても書き込む値は変わらない。
+- **番組情報の取得**: ライブは `IScheduleApiModel.getScheduleOnAir({ time })` の放映中一覧から撮影時刻に放映中の番組を選ぶ (`programId % 100000` が event_id、`channelId = networkId * 100000 + serviceId`)。録画は `IRecordedApiModel.get()` と `IVideoApiModel.getMetadata()` (録画開始 + 再生位置)。録画の `recordedId` / `videoFileId` は視聴コンポーネントの props を `$props` から読む (BaseVideo に `@Prop` を足さない)。取得できない値は `KonomiTV 仕様 A` の sentinel (`-1`、放送休止、2000-01-01) で書く。
+- **合成フラグ**: 実際に描けたレイヤーだけを `is_caption_composited` / `is_comment_composited` / `EPGS1.is_superimpose_composited` に立てる。書き出しが tainted canvas などで失敗したら、映像のみで撮り直して全フラグを false にする。
+- **EXIF**: `src/util/CaptureExifUtil.ts` の `insertCaptureExif` で JPEG に入れる。Software は `formatCaptureSoftware()` が `VersionState` の版から作る (版が無ければ `EPGStation`)。PNG には入れない。メタデータなし出力は `embedMetadata: false` で選べる。
+- **二重圧縮の回避**: JPEG 入力で重ねるレイヤーが無いときは Canvas を通さず EXIF だけを挿入する (`planCaptureEncoding()`)。ネイティブは `composeNativeCapture()` の弾幕が無い経路で元の data URL をそのまま返す。弾幕があるときだけ Canvas で描き直す。
+- **SNS 添付**: `SnsCaptureAttachment` は EXIF 付きの画像を再エンコードせず、上限 (1.9MB) に収まればそのまま使う。超えたときだけ `fitCaptureDataUrl()` が品質・解像度を落として再エンコードし、元の EXIF を入れ直す (以前の canvas 再エンコードは EXIF を落としていた)。
+- **クリップボード**: Clipboard API の画像は PNG で扱うため、クリップボードには合成結果の PNG (EXIF なし) を渡す。保存・共有・SNS 添付は EXIF 付き JPEG を使う。
+- **字幕と文字スーパー**: 以前は字幕 canvas が無いときだけ文字スーパーを使っていたが、両方が表示中なら両方を重ねる (`planCaptureLayers()`)。
+- **テスト**: `test/ut/client-capture-manager.test.js` (番組 ID の分解、要求後の書き換えに影響されないこと、sentinel、録画の撮影時刻、合成フラグの実測、書き出し失敗時の撮り直し、メタデータなし・PNG で EXIF を入れないこと、JPEG の再圧縮回避、縮小時の EXIF 保持、ネイティブの分岐)。
+- **未検証**: 実ブラウザでの保存・クリップボード・共有シートの動作、実機 (Android / iOS) でのネイティブキャプチャと EXIF の読み取り、KonomiTV 側での読み取り互換。
+- **残課題 (解消済み)**: ネイティブの EXIF・設定画面の項目は「視聴画面の残り」節で対応した。オフライン保存動画の視聴は番組情報を持たないため sentinel で書く。ライブの番組解決は放映中一覧 (全局) を 1 回取得する。
+
+## 再生診断のクライアント表示 (2026-11-28)
+
+視聴単位の UUID を配信開始に付け、Socket.IO の診断と再接続後のセッション取得を表示へつなぐ。世代の古いイベントを無視し、同じ警告をまとめ、解消通知で消す。待機が 8 秒続くかエラーが届いたときに状態と操作を表示する。詳細統計は表示中だけ更新し、固まりと復旧の観測は 10 秒以上の間隔で client-health へ送る。コピーする詳細値は数値項目の許可リストに限定する。
+
+**未完了・未検証**: Web 映像の実況クライアントとコメントスケジューラは `BaseVideo.ts` 内に閉じており、今回の変更制約では実況エラーと統計を接続できない。複数の視聴コンテナが同時に存在する場合のセッション分離、実ブラウザ・ネイティブ実機での再生と診断表示も未検証。
+
+## 放送回の所属競合と録画品質の判定を修正 (2026-11-28)
+
+放送予定のサブタイトルは放送回に保存し、話数共通のタイトルには作品辞書の値を使う。表示は当該放送回を優先する。既存の話数タイトルは変更しない。放送回のシリーズ・話数が競合した場合は手動確定を保護し、それ以外の所属変更と録画リンク保存を同じトランザクションで行う。手動変更の履歴には放送回 ID も保存し、旧形式の履歴は従来どおり読み込む。MySQL の放送種別のエンティティ型を既存スキーマに揃えた。
+
+話数の録画候補は録画結果を一括取得し、共通の録画品質評価を使って順位付けする。旧コメントの移行は別途用意した修復ツールを使う。
+
+**マイグレーションの down では放送回と手動コメントが失われる。戻す前に `npm run backup` を実行する。**
+
+## 複数バックエンドのライブ切替と死活監視 (2026-11-28)
+
+`mirakurunPath` を default として維持し、追加の Mirakurun / mirakc を `backends` に登録できる。ライブは優先度・対象チャンネル・利用可否・遮断器に従って候補を選び、接続失敗または初回データ待ちの失敗時に別候補を試す。Service 内で状態 API とストリーム成否を監視し、管理者向け `GET /api/backends` で接続先の認証情報を伏せた登録情報と状態を返す。録画とデータ放送は default のみを使う。
+
+配信中の上流切断時は TS の連続性を保てないため既存の配信枝を終了し、次の視聴開始時に再選択する。正常なセッションは自動的に切り戻さない。同一チャンネルの連続切替には 30 秒の制限を設ける。実バックエンドと視聴端末での切替は未検証。
+
+## DLNA 機器とコンテンツのキャッシュ・読み取り API (2026-11-28)
+
+既定無効の DLNA 設定を追加し、有効時に Operator が Python sidecar を管理する。機器の定期探索と手動の再帰同期で機器・コンテンツを DB に保存し、Service は読み取り API と操作用 IPC を提供する。同期失敗や機器のオフライン時にはキャッシュを削除せず、全件同期成功時に未検出の項目を stale とする。
+
+## DTCP-IP 認証情報の管理 (2026-11-28)
+
+- **背景**: DTCP-IP の機器証明書と秘密鍵を通常の設定値やログへ含めずに管理する。
+- **変更**: 管理者向け API とシステム設定画面で、証明書・秘密鍵の登録、変更、削除、有効化と暗号化バックアップを扱う。一覧には値を含めず、平文の表示には認証有効時のパスワード再照合が必要。認証無効時は平文を表示できない。
+- **検証と保存**: 16 進の 88 バイト証明書と 20 バイト秘密鍵を検証し、DTLA 署名と公開鍵・秘密鍵の一致も確認する。保存には `ISecretCrypto` を使う。バックアップの復元には同じ暗号化鍵が必要。
+- **適用**: 有効な情報を `DtcpCredentialProvider` が sidecar 用環境変数へ変換する。変更は sidecar の次回起動から適用される。サーバの DI 登録と sidecar との接続は統合作業で行う。
+- **テスト**: `test/ita/dtcp-credential-migration.test.js` は SQLite のマイグレーション up / down、暗号化した値の保存と復号、有効なプロファイルの切替と一意制約を確認する。実在の認証情報は使わない。
+- **未検証**: 実際の認証情報と機器による DTCP-IP 認証・再生は未検証。
+- **統合時の課題**: 共通の JSON パースエラー処理は不正な要求本文をログや応答に含め得るため、秘密情報を送る前に共通処理の秘匿化が必要。認証ガードや入力検証でルート到達前に拒否された reveal 応答の `Cache-Control: no-store` も未確認。
+
+## 話数単位の視聴履歴を追加 (2026-11-28)
+
+**背景**: 視聴履歴は録画ファイル単位 (`watch_history`) しかなく、シリーズ詳細の話数行の「視聴済み」は最新に更新された 1 ファイルの状態を映していた。同じ話数を別局で録った録画や、エンコード済みのファイルを見た場合でも、話数としては見たことになっていなかった。また録画の無い話数を手で既読にする手段が無かった。
+
+**何をしたか**
+
+- **話数の視聴状態の算出** (`summarizeEpisodeWatch()`): 話数に紐付く全録画のファイル単位履歴から `unwatched` / `watching` / `watched` を決める。どれか 1 本で `watched` (既存の 90% 完了判定の結果) があれば話数は視聴済み。進捗は duration を持つファイルの最大値で、最大のファイルを `bestRecordedId` / `bestVideoFileId` に持つ。
+- **手動の視聴済み・未視聴** (`episode_watch_state` テーブル、`PUT /api/series/episodes/{episodeId}/watch`): 録画の無い話数も設定できる。
+- **API**: `GET /api/series/{seriesId}/episode-watch` (シリーズの全話数)、`GET /api/series/episode-watch` (視聴状態を持つ話数の一覧、話数単位の視聴履歴画面用)、`PUT /api/series/episodes/{episodeId}/watch`。既存の `GET /api/series/{seriesId}/episodes` の `watchStatus` も同じ関数で求めるように変えた。
+- **再生位置の引き継ぎ判定** (`resolveEpisodePlaybackCarry()`): 同じ話数の別録画へ移るとき、同じ放送回 (`recorded_series_link.broadcastId`) の別ファイルだけ秒数を引き継ぐ。別放送回・放送回不明は引き継がず `再生位置を引き継げません` を返す。両方の `videoFile.startAt` があれば番組時刻の差で補正する。
+- **Annict**: 同じ話数が送信済みなら、別録画の視聴完了で外部の作品 ID 解決もキュー投入もしない。キューの一意制約 (seriesId, seriesEpisodeId) は従来どおり保険として残す。
+- **クライアント**: 視聴履歴画面に「ファイル / 話数」の切替を追加した (既定はファイル)。話数の行から最大進捗の録画を再生でき、「視聴済みにする」で手動設定を切り替える。
+
+**実装場所**
+
+- 集約・判定: `src/model/series/EpisodeWatchStatus.ts`、`src/util/EpisodePlaybackPositionUtil.ts`
+- 保存: `src/db/entities/EpisodeWatchState.ts`、マイグレーション `src/db/migrations/{sqlite/1794200000000,mysql/1794200020000}-AddEpisodeWatchState.ts`、`src/model/db/EpisodeWatchStateDB.ts`
+- API 本体: `src/model/api/series/EpisodeWatchApiModel.ts`、ルート `src/model/service/api/series/{seriesId}/episode-watch.ts` / `episode-watch.ts` / `episodes/{episodeId}/watch.ts`
+- 既存の話数一覧: `src/model/api/series/SeriesEpisodesApiModel.ts` (`IEpisodeWatchStateDB` を末尾の引数で追加)
+- Annict: `src/model/metadata/annict/AnnictSyncQueueModel.ts` (`isEpisodeSent()`)
+- 型・スキーマ: `api.yml` (components)、`api.d.ts`。経路の定義は各ハンドラの inline `apiDoc` に置いた (`annict-watch.ts` と同じ)
+- クライアント: `client/src/views/WatchHistory.vue`、`client/src/model/api/series/{ISeriesApiModel,SeriesApiModel}.ts`
+
+**注意点**
+
+- **手動設定とファイル履歴は新しい方が勝つ**。手動で「未視聴」にした後に録画を見切れば、その視聴完了が見える (手動が常に勝つと、未視聴に戻した直後の再生が表示されない)。手動で「視聴済み」にした後に同じ録画を再生すると、再生位置の保存で履歴の方が新しくなり、視聴中などに戻る。
+- **既存の表示が変わる**: 話数の `watchStatus` は従来「最後に更新されたファイル 1 本の状態」だったが、話数単位の集約になった。別のファイルを視聴完了していれば、同じ話数の別ファイルを途中まで見ても話数は「視聴済み」のまま (視聴中には戻らない)。
+- 手動設定は Annict へ送らない (録画の視聴完了だけを送る)。手動で既読にした過去の話数を一括で Annict へ送られないようにするため。
+- `episode_watch_state` の (episodeId, userId) の一意制約は SQL の仕様上 userId が NULL (認証無効・匿名の共有枠) の行を重複扱いしない。書き込みは読んでから行う方式にしたため、共有枠で同時に設定すると同じ話数に 2 行できうる。読み出しは `updatedAt` が新しい行を採る。
+- 再生位置の引き継ぎは判定関数だけ。配信画面 (`WatchRecorded.vue` / 再生位置 API) からはまだ呼んでいない。
+- 話数の視聴履歴 API は利用者の手動設定を `getRequestUserId()` で引く。ファイル単位の `watch_history.userId` は従来どおり null (共有) のまま。
+
+**テスト**
+
+- UT: `test/ut/episode-watch-status.test.js` (集約・最大進捗・手動との新旧・進捗の丸め)、`test/ut/episode-playback-position.test.js` (同一放送の補正・別放送・放送回不明・位置 0・範囲外)、`test/ut/episode-watch-api-model.test.js` (API 本体・利用者分離・機能無効)、`test/ut/annict-episode-dedupe.test.js` (別録画の視聴完了で再登録・再送しない、送信済みなら検索しない)、`test/ut/series-episodes-api.test.js` (既存の話数一覧の集約)
+- ITA: `test/ita/episode-watch-sqlite.test.js` (全マイグレーションチェーンでの作成・取り消し・再適用、実 SQLite で集約・手動設定の上書き・利用者分離・話数一覧の watchStatus、IN 句の 500 件分割)
+- 既存の期待値を更新: `test/ita/series-broadcast-sqlite.test.js` (後続マイグレーションを先に戻す、`SeriesEpisodesApiModel` の新引数)
+
+**未検証**
+
+- MySQL: マイグレーション SQL は既存の mysql 版を手本に手書きした。MySQL 実機での適用は未確認。
+- クライアント: `npm run build` は通るが、スマホ幅 (320 / 393px) での表示と操作は未確認。
+- 再生位置の引き継ぎは実際の画面遷移では動かしていない。
+
+**残課題**
+
+- 話数の手動設定を取り消す API (手動設定を消して自動判定へ戻す操作) は無い。今は「未視聴」「視聴済み」の切替だけ。
+- 話数単位の一覧は全件を読んでから並べ替えてページングしている。視聴履歴が数万件規模になったら SQL 側のページングに変える。
+
+## キャプチャライブラリ (サーバ保存・検索・アルバム・録画への遷移) を追加 (2026-11-29)
+
+- **背景**: Web / ネイティブで撮ったキャプチャは端末の保存先に散るだけで、後から番組・話数で探せなかった。KonomiTV の Captures 機能に相当するものを、EXIF (KonomiTV 互換 XPComment と EPGS1 拡張) を正として DB へ索引化して持つ。
+- **何をしたか**:
+    - 保存: `captureStorageRoot` (既定 `data/captures`) に画像を置く。保存名は画像の sha256 から決まり、同じ画像は 1 件だけ登録される。DB (`capture` / `capture_tag`) は EXIF と同じ内容を持つので、SNS 投稿などで EXIF が消えても検索できる。
+    - API: `POST /api/captures` (multipart、JPEG / PNG、20MiB まで)、`GET /api/captures` (番組名・シリーズ・話数・局・字幕・タグ・お気に入り・撮影日時と放送日時の範囲・並び替え・ページング)、`GET /api/captures/{id}`、`PUT` と `PATCH` (お気に入り・タグ)、`DELETE`、`GET .../file` (画像本体)、`GET .../thumbnail` (幅 480px の縮小版。生成できなければ原寸)、`GET .../watch-target` (録画を開く情報)、`GET /api/captures/albums?by=series|program|episode`、`POST /api/captures/rebuild` (管理者限定。保存先を走査して DB を再構築)。
+    - Web キャプチャの保存先: `CaptureManager` に任意の `sink` を渡せるようにした。保存に失敗しても撮影結果は返し、`serverSave` に理由を残す。設定 > ビデオプレーヤの「キャプチャをサーバのライブラリにも保存」は端末ごとの設定 (既定 OFF、同期しない)。
+    - クライアント: `/captures` (グリッド、絞り込み、シリーズ別・番組別・話数別のアルバム、お気に入り、タグ、複数選択のダウンロードと削除、取り込み、詳細)。ナビゲーションに「キャプチャ」を追加した。
+- **実装場所**:
+    - サーバ: `src/model/capture/` (画像の検証 `CaptureImageInspector`、保存先パスの解決 `CaptureStorePath`、EXIF → 列の写像 `CaptureMetadataMapper`、入力の正規化と応答の変換 `CaptureOptionUtil`、業務エラーの HTTP 振り分け `CaptureErrorUtil`、保存 `CaptureStorage`、縮小版 `CaptureThumbnailModel`)、`src/model/api/capture/CaptureApiModel.ts` (業務ロジック)、`src/model/db/CaptureDB.ts`、`src/model/service/api/captures.ts` と `captures/`
+    - クライアント: `client/src/views/Captures.vue`、`client/src/components/captures/`、`client/src/model/state/captures/` (条件 → API の変換は `CaptureLibraryQuery.ts` の純粋関数)、`client/src/model/api/captures/`、`client/src/util/capture/CaptureManager.ts` (sink)
+    - DB: `src/db/entities/Capture.ts` / `CaptureTag.ts`、マイグレーション `1794300000000-AddCapture` (sqlite) / `1794300020000-AddCapture` (mysql)
+- **注意点**:
+    - 所有者の分離: 認証有効時は登録したユーザーの画像だけが見える。他人の画像と同じ内容を登録しようとすると `409` で、内容は明かさない (sha256 が全体で一意なため)。認証無効・匿名時は `userId = null` の共有枠。
+    - 撮影位置の確定: `watch-target` は録画 id が分かっていればそれを、無ければ放送の program id (局・サービス・イベント) で同じ放送の録画を探す。位置は「撮影時の録画開始時刻 (撮影時刻 − 再生位置) が録画の開始時刻と 10 秒以内に一致する」ときだけ付け、一致しなければ位置を付けずに開く。
+    - 撮影日時の精度: KonomiTV / EPGStation の EXIF の時刻は秒精度なので、同じ秒の撮影は並び順が安定しない (ID で二次並べ替え)。
+    - KonomiTV 旧形式で再生位置が欠けるものは、撮影時刻と番組開始時刻の差で補う (`source = konomitv` のときだけ)。
+    - 放送日時 (`broadcastAt`) は番組の放送開始時刻。撮影日時とは別の値。
+    - `rebuild` は走査した画像を実行者の所有として登録する (認証有効時、管理者が見られるように)。ドットで始まるもの (一時ファイル・`.thumbnails`) は対象外。
+    - アップロードの 20MiB 上限は、ServiceServer の multer が一時ディレクトリへ書き終えた後に判定する。上限超過の巨大な本文は一時的にディスクへ書かれる (multer の `limits` を設定するには ServiceServer の変更が要る)。
+    - sqlite のマイグレーションは実 sqlite で up / down / 再適用を検証した。mysql は実機で未確認 (手書き SQL)。
+    - 視聴画面からの撮影はまだサーバへ保存されない: `BaseVideo.captureCompositeFrame()` の `new CaptureManager(env)` に `{ sink }` を渡す配線が要る (BaseVideo は今回の編集対象外)。
+    - 録画視聴画面は `position` のクエリをまだ読まない (`WatchRecorded.vue` は対象外)。遷移先の URL には `position` を付けるが、位置は適用されない。
+- **テスト**: `test/ut/capture-library-pure.test.js` (画像判定・寸法・保存名・パス解決・EXIF の写像・sentinel・正規化・業務エラー・アルバム・管理者 API の判定)、`test/ita/capture-library-sqlite.test.js` (実 sqlite でのマイグレーション、アップロード、KonomiTV 形式、PNG、拒否、重複、所有者の分離、検索、LIKE の特殊文字、タグ、削除、パストラバーサル、アルバム、撮影位置、再構築)、`test/ut/client-capture-library.test.js` と `client-capture-sink.test.js` (クライアントの純粋関数と sink)。
+- **未検証**: HTTP 経由の multipart アップロードと配信 (`test:itb` は実行していない)、実ブラウザでの一覧・詳細・アルバム・タグ・複数選択の表示 (狭い端末での操作を含む)、mysql での動作、保存したキャプチャを KonomiTV で読めること。
+
+**未完了・未検証**: 実況の接続状態と統計は「視聴画面の残り」節で接続済み。複数の視聴コンテナが同時に存在する場合のセッション分離、実ブラウザ・ネイティブ実機での再生と診断表示も未検証。
+
+## 視聴画面の残り (実況の状態接続・キャプチャ EXIF と設定・Media Session の次話・視聴 URL の position) (2026-11-28)
+
+再生診断・キャプチャ・Media Session の追加で残っていた接続を揃えた。
+
+- **実況の状態**: `BaseVideo` に `getJikkyoConnectionState()` / `getCommentStats()` を公開ゲッターとして足し、`VideoContainer` の詳細統計パネルへ接続した (未生成のときは null)。実況クライアントの `onError` は `BaseVideo` から `jikkyoError` を $emit し、`jikkyo-connection-error` の window イベントで `WatchPanelComments` の「再接続を試行中」表示へ届ける。再接続の通知はクライアントあたり1回に抑え、コメント受信・接続復帰で消す。初期化は `createPlayer()` に置く (`mounted()` の上書きを避けるため)。
+- **ネイティブのキャプチャ EXIF**: `NativeVideo.vue` は `composeNativeCapture` の第 3 引数に撮影時の番組情報を渡す。ライブは放映中一覧から撮影時刻の番組を選び、録画は `recordedId` / `videoFileId` と再生位置から録画番組を解決する (`BaseVideo` の `resolveCaptureSnapshot` と同じ解決手順)。`recordedId` は録画視聴の `VideoContainer` から prop で渡す。
+- **キャプチャ設定**: 端末設定に `captureEmbedMetadata` (既定 true = 番組情報を埋め込む) と `captureFormat` (既定 `jpeg`) を追加し、`resolveCaptureOutputSettings()` (純粋関数) で解決して `BaseVideo` / `NativeVideo` の出力に使う。**PNG は EXIF を付けない** (設定画面の hint にも書いた)。SNS 添付も同じ撮影経路のため、PNG 設定では添付が PNG になり EXIF が入らない (上限超過時は従来どおり `fitCaptureDataUrl()` が JPEG へ変換する)。
+- **オフライン保存動画のキャプチャ**: `OfflineVideoWatch.vue` が保存スナップショットから `createOfflineCaptureInfo()` で番組・局名・ファイル開始時刻・録画 ID を作り、`VideoContainer` → オフラインの各映像コンポーネントへ `captureOfflineInfo` prop で渡す。`BaseVideo` は要求時点の値をそのまま凍結して使う。
+- **Media Session**: `MediaSessionController.setNextTrack()` で `nexttrack` を次話の有無に合わせて登録・解除する。録画の次話は `NextUpPanel` が `nextEpisodeAvailable` を出し、サイドパネルを使わない設定 (`isEnabledNextUpPanel` = false) でも media-only の非表示 `NextUpPanel` を置いて候補を得る (自動カウントダウン・キーボードは無効)。アートワークは録画がサムネイル (`./api/thumbnails/{id}`、JPEG)、ライブは局ロゴ (`./api/channels/{id}/logo`、PNG)。
+- **視聴 URL の position**: `WatchRecorded.vue` が `?position=<秒>` を読み、通常の録画 (`type: 'Normal'`) の初回再生位置 `playPosition` にする。`VideoContainer.applyResumePosition()` は長さの範囲内 (`0 <= position < duration`) の値だけを視聴位置の履歴より優先し、範囲外・長さ不明は無視して従来どおり履歴から復元する。ストリーミング録画は対象外 (従来どおり)。解析は `ResumePositionUtil.ts` の純粋関数。
+- **テスト**: `test/ut/client-capture-manager.test.js` (設定解決・オフライン情報・PNG の EXIF なし・EPGS1 の録画 ID)、`test/ut/client-media-session.test.js` (nexttrack の登録・解除、アートワークの type)、`test/ut/base-video-jikkyo-stats.test.js` (ゲッターの null 安全と現在値)、`test/ut/client-resume-position.test.js` (position の解析と範囲判定)。
+- **未検証**: 実ブラウザでの EXIF 付き保存・クリップボード・共有シート、Media Session の次トラックボタン (OS 側のハードウェアキー) と再生中のアートワーク表示、詳細統計パネルの実況表示、オフライン保存動画のキャプチャ EXIF の実機確認、`?position=` の実ブラウザ確認。
+- **未対応 (指示役統合待ち)**: 指示役の追加依頼「キャプチャを設定 `captureSaveToServer` が true のとき `CaptureServerSink` へ送る」は、この worktree に `CaptureServerSink.ts` / `ICaptureApiModel` / `captureSaveToServer` が無いため未配線。統合時の差分案は報告に書いた。
+- **同期**: 新しいキャプチャ設定 2 項目は `ClientSettingsSyncKeys.ts` (編集許可外) に未登録のため端末間では同期しない。`captureCaptionMode` と同じく同期させるかは指示役の判断。
+
+## 録画のバックエンド切替 (Cold Standby) と切替の診断記録 (2026-11-28)
+
+段階 2 までライブだけだった複数バックエンドの候補選択を、録画の取得にも広げた。`backends` の追加バックエンドで `useForRecording: true` のものを、既定の Mirakurun が失敗したときの予備 (Cold Standby) として使う。既定の Mirakurun は `useForRecording` の値に関係なく常に先頭で、追加が無い従来の構成では録画の経路は変わらない。
+
+- 候補の選択: `BackendRouter.selectForStream(channelId, 'record')`。既定を先頭に、`enabled`・`channels`・遮断器で絞った `useForRecording` の追加バックエンドを priority 順に続ける。録画の候補には `maxConcurrent` を適用していない (仕様どおり enabled・channels・遮断器のみ)。`data-broadcasting` は従来どおり既定の 1 件。録画の候補を初めて選んだ時点で Operator 側の健全性監視を開始する (Service とは別インスタンスで状態は共有しない)。
+- 切替の試行: `RecordingStreamCreator` の `openWithFailover()` が候補を順に試す。接続失敗・HTTP エラー・`recording.firstDataTimeoutMs` 内に TS が来ないものは次へ進み、最後の候補の失敗は従来どおり呼び出し側へ返す。候補が 2 件以上のときだけ初回データを確かめる (`openServiceCandidate()` / `waitForFirstChunk()`)。確かめた chunk は `readable` で読んで `unshift()` で戻すため、読み手は失わない。録画の中止後は別の上流を開かない。プログラム単位の取得 (`programStreamMode: program`) は既定の 1 件のまま。
+- 再接続: `RecordingUpstreamSession` の再接続 (`creator.reconnect()`) も同じ候補順で試す。直前と違うバックエンドの上流に切り替わった場合は `TsPatPmtGate` を通し、PAT → PMT がそろうまで TS を書かない (PAT から溜めた分をまとめて書く)。同じバックエンドへの再接続は従来どおり門を通さない (初回データの確認も従来どおり)。切替で捨てた byte は gap として数える (初回データ時刻は門が開いた時点に置く)。
+- 記録: `recording_attempt` に nullable の `backendId` / `failoverReason` を追加 (sqlite `1794400000000`、mysql `1794400020000`)。`failoverReason` は直前の上流の終了理由と、同じ取得で失敗した候補の `id: 理由` を `; ` で連結したもの。理由は `BackendUrlRedactor` で資格情報を伏せる。録画単位の API (`GET /api/recorded/{recordedId}/recording-sessions`) と録画結果詳細 (`GET /api/recording-results/{sessionId}`) の attempt に任意項目として返す。既存の gap 計算 (`deriveRecordingGaps`) はそのまま切替を欠落として数える。
+- 共有上流: `shareUpstreamStream` の lease の鍵は `priority:<値>:decode:true:backend:<id>` とし、別バックエンドの上流を同じ lease に混ぜない。初回データ確認付きで開いた上流は、最初の枝へ届いた chunk を渡す。
+- ライブの切替の診断: `LiveStreamSourceManageModel` の切替イベントを `PlaybackSessionManageModel` が購読し、`attachChannel()` で channel を紐付けた視聴世代へ `UPSTREAM_UNREACHABLE` (`likely`、切替そのものは `info`、`backendId` は切替先) を出す。**`attachChannel()` を呼ぶ配線は未完了** (`StreamManageModel` / `LiveStreamBaseModel` の変更が必要で、この変更の範囲外。そのため現状はライブの切替診断は実際には出ない)。
+
+実装場所: `src/model/backend/BackendRouter.ts`、`src/model/operator/recording/{RecordingStreamCreator,RecordingUpstreamSession,RecordingSourceLeaseManager,RecordingSessionTracker,TsPatPmtGate}.ts`、`src/model/service/playback/PlaybackSessionManageModel.ts`。
+
+注意点: 切替は欠落を伴う。録画 TS は別の上流の途中から書き継がれるため、PAT/PMT 前の PES 断片を書かないことで復号の破綻を防ぐが、切替の前後の番組内容は連続しない。既定の Mirakurun の遮断器は録画の失敗も受け取るため、録画の失敗が続くとライブの遮断器にも効く。単体テストで候補の選択・切替・門・lease の分離を確かめた。**実際の複数 Mirakurun での録画切替は未検証**。mysql の migration は実 DB で動かしていない (sqlite の実行のみ)。
+
+## レコーダーとの転送ジョブ (Move / ダビング受信) (2026-11-28)
+
+**背景**: DLNA 録画機の録画を EPGStation へ移す (Move) と、録画機からのダビング受信を、画面を閉じても続けられるようにする。Move は録画機のコピー回数を消費し、FINALIZE の後は取り消せず、途中で切れると二重に送ると録画を失うため、安全側の判断を機械的に行う必要がある。契約は `doc/next-gen/CONTRACTS.md` §6。
+
+**何をしたか**:
+- 転送ジョブは Operator の `TransferJobManageModel` が持つ。状態は `QUEUED → PREPARING → TRANSFERRING → (FINALIZING) → VERIFYING → COMPLETED` で、`FAILED` / `CANCELLED` / `RECOVERY_REQUIRED` を取る。遷移表は `TransferStateMachine.ts` に 1 か所だけある。
+- 実行は機器ごとに同時 1 件、全体は `transfer.maxConcurrent` まで。録画中の本数が `transfer.waitWhileRecordingCount` 以上なら新規の開始を待つ (`RecordingManageModel.getPowerCounts()` を読む)。
+- 作成前に `preview` で probe だけを送る。コピー回数 0 の Move は「最後の Move」の警告、残数が不明は警告、残数 0 のコピーは拒否。保護録画は警告。容量が足りなければ拒否する。警告があるときは `acknowledgeWarnings: true` が無いと作らない。
+- 保存先は `config.recorded` を優先順に空きで選ぶ (`selectRecordedDir`)。ファイル名は番組名を安全にした文字列にジョブ id と試行番号を付ける。
+- 完了後は SHA-256 とサイズを検証し、`TransferRegistrar` で録画へ登録する。放送局は TS の network id / service id を優先し、外部情報の放送局名で補う。強一致の既存録画があればそこへ保存先だけを追加する。
+- 再起動の復旧は `TransferPolicy.planRecovery()` が決める。何も送っていない `QUEUED` / `PREPARING` は実行待ちへ戻す。`TRANSFERRING` で FINALIZE 前のものは `resumeMove` で再開を試み、再開情報が無ければ失敗にして**再転送しない**。FINALIZE 後・完了不明のものは `RECOVERY_REQUIRED` にし、手動解決 (`resolve`) まで機器へ送らない。
+- 取消は FINALIZE 前だけ。取消しと同時に機器が完了していた場合 (取消が効かなかった) は、ファイルを残して `RECOVERY_REQUIRED` にする。
+- ダビング受信は `startReceive` を 1 つだけ動かす。待受は指定の私的 IPv4 だけ、送信元は登録済み機器のアドレスだけにする。受信 1 件ごとにジョブを作る (`mode: 'receive'`)。
+- API は `/api/transfers` 系 (管理者限定。`AuthGuard` の `ADMIN_API_PREFIXES` に `/transfers`)。進捗は Operator → Service の IPC `notifyTransferProgress` で Socket.IO の `transferProgress` へ流す。
+
+**実装場所**:
+- 型・規則: `src/model/transfer/` (`TransferTypes.ts` / `TransferStateMachine.ts` / `TransferPolicy.ts` / `TransferConfig.ts` / `TransferJobView.ts`)
+- 管理・実行: `src/model/transfer/TransferJobManageModel.ts`、登録: `src/model/transfer/TransferRegistrar.ts`
+- DB: `src/db/entities/MediaTransfer{Job,Event}.ts`、マイグレーション `1794500000000` (sqlite) / `1794500020000` (mysql)、`src/model/db/TransferJobDB.ts`
+- API: `src/model/api/transfer/` (Service 側)、`src/model/service/api/transfers/`
+- 配線: `src/index.ts` (Operator 起動時の `start()` / 停止時の `stop()`)、`ModelContainerSetter.ts`、IPC (`IPCMessageDefine.ts` の `transfer`)
+
+**注意点**:
+- 登録は既存の `ImportJobManageModel` / `importExternalRecordedFiles` をそのまま使わない。後者は `importDirs` 配下のファイルだけを受け付け、録画保存先へ直接書いたファイルは通らないため、登録の手順 (放送局特定・強一致判定・録画作成・ビデオファイル追加) だけを `TransferRegistrar` に同じ部品で行う。
+- `external_item` の `channelName` は現在の同期では常に null のため、放送局は TS 解析 (network id / service id) で特定する。TS でなく放送局が特定できない録画は `CHANNEL_UNRESOLVED` で失敗し、ファイルは残る (再試行で登録し直せる)。
+- 失敗後の再試行は、FINALIZE 前なら新しい試行で Move し直す。FINALIZE 後で検証値とファイルが残っている取り込み失敗だけ、Move せずに登録し直す。
+- `copy` は sidecar に未実装のため、事前確認で `COPY_NOT_IMPLEMENTED` として拒否する。
+- 取消後の遅れた通知を受けるため、取消したジョブは sidecar の転送 id との対応を残す。
+
+**テスト**:
+- UT: `transfer-state-machine.test.js` (遷移・HTTP ステータス)、`transfer-policy.test.js` (事前確認の警告と拒否、復旧の分岐、ファイル名、設定)、`transfer-job-manage-model.test.js` (sidecar と DB の偽物で、同時 1 件・録画待ち・二重作成の拒否・取消と FINALIZE 後の拒否・取消後の完了・再試行・取り込みの再試行・手動解決・再起動の復旧・ダビング受信)、`transfer-registrar.test.js` (検証と登録)、`transfer-api.test.js` (API の表現とエラーの応答)、`transfer-ipc.test.js` (IPC の送信と進捗 push の中継)。
+- ITA: `transfer-job-db.test.js` (SQLite の up / down / up、未完了の二重挿入の拒否、履歴)。MySQL は SQL 文を照合するのみ。
+
+**未検証**:
+- 実機レコーダーでの Move (コピー回数を消費する操作) は未検証。実機の probe / Move / 再開 / ダビング受信は指示役が実機で確認すること。
+- sidecar の実プロセスとの結合 (RPC の往復・通知の順序) は偽物での検証のみ。
+- `test:itb` は実行していない。
+
+## 外部機器 (DLNA) の WebGUI と転送管理画面 (2026-11-28)
+
+- **背景**: pydtcpip の TUI でできた機器の閲覧・録画の取り込みを Web UI から行えず、転送の進捗も見られなかった。
+- **変更**: 録画済み画面に「ローカル / 外部機器」の切替を追加した。外部機器は DLNA が有効なときだけ出し、既定はローカルのまま。外部機器では機器一覧 (全機器) と 1 機器のフォルダ階層 (特定機器) を切り替え、タイトル絞り込み・並べ替え・複数選択・詳細・転送の確認を行う。ナビに管理者専用の「転送管理」を追加し、転送ジョブの一覧 (Socket.IO の進捗を反映)、詳細とイベント、取り消し・再試行・手動解決、ダビング受信の開始・停止を置いた。
+- **表示の判断**: 残りコピー回数は数値 (残 N 回) / 0 (コピー不可、移動で録画が消える) / 不明 / 未取得を区別して表示する。取れていない値を 0 や無制限にしない。移動できない録画 (放送・保護・フォルダ・原本なし) は選択させず理由を出す (pydtcpip TUI と同じ判定)。
+- **実装場所**: 表示判定と計算は純粋関数 (`client/src/util/DlnaItemUtil.ts` / `DlnaListUtil.ts` / `DlnaStatusView.ts` / `TransferUtil.ts` / `TransferWarningUtil.ts`)。画面は `client/src/components/dlna/` と `client/src/components/transfer/`、ページは `client/src/views/Transfers.vue`。呼び出しは `client/src/model/api/{dlna,transfer}/`、型は `api.d.ts` の `apid.*` を使う (画面だけの型は `TransferTypes.ts` の 3 つの別名と `TransferJobView` のみ)。Socket.IO は `ISocketIOModel` に `onTransferProgress` / `offTransferProgress` を追加した。
+- **スマホ対応**: 一覧の列は狭い端末で落とし、日時は見出し下へ移す。転送の確認は警告を全文で出し、同意しないと開始できない。
+- **capability の表示**: `GET /api/dlna/status` は `capability` (`resolveDlnaCapability` の結果、受信 `dtcpSink` / 送信 `dtcpSource` と理由) を返し、`DlnaStatusView.ts` はこれを優先する。capability の無い古い応答だけ状態から同じ判定を再現する。EPGStation から機器への保護コンテンツ送信は、送信用の認可済み実装が無いため常に利用不可 (理由は `SOURCE_NOT_IMPLEMENTED`)。
+- **API との整合 (2026-11-29)**: 画面の転送 API を、サーバのルートと `api.d.ts` の型 (`apid.*`) に合わせた。事前確認は `items[].warnings` / `rejects` を使い、拒否が 1 件でもあれば作成しない (`canCreate`)。手動解決は `action` (`complete` = 取り込む / `fail` = 失敗として閉じる) を body で送る。ダビング受信は `POST /api/transfers/receive/start` (`interface` だけ。ポートと宛先名はサーバの設定、受け入れ先は登録済み機器) / `POST /api/transfers/receive/stop` / `GET /api/transfers/receive/status` を呼び、受信中の状態を画面に出す。`GET /api/transfers` の `state` は単一値と繰り返し (`state=A&state=B`) を受ける (単一値は 400 になっていた)。カンマ区切りは解釈しない。画面は繰り返し形式で送る (axios 既定の `state[]=` は受け側で別名になるため `indexes: null` で送る)。
+- **放送局名 (DLNA)**: 外部録画の `channelName` は、sidecar が DIDL の `upnp:channelName` を返したときだけ保存する。現行の sidecar (`dlna-sidecar/epgstation_dlna_sidecar/dto.py`) は送っていないため、保存値は null のまま。sidecar 側の対応は未実施。
+- **未対応**: 機器の手動 URL 登録、生 XML、章・サムネイル、移動の再開 (resumeMove)、ストリーム保存、保存先の指定。理由は対応表の I 節に書いた。
+- **未検証**: 実機の録画機・実転送・受信は未検証。描画と操作の流れは、モックの応答を返すローカルサーバに対する headless Chromium で 375px / 1280px の表示を確認した範囲に限る。
+
+## 視聴画面のキーボードショートカットと話数の別録画への再生位置引き継ぎ (2026-11-29)
+
+**背景**: 視聴画面には既存のキー操作があり、同じ話数の別録画 (TS とエンコード済みなど) への切り替えでは再生位置を引き継いでいなかった。`src/util/EpisodePlaybackPositionUtil.ts` の判定 (同一放送回だけ引き継ぎ、録画開始時刻の差で補正) は実装済みだったが画面に接続されていなかった。
+
+**キーボードショートカット**: 既存の視聴画面のキー (BaseVideo.handleExtraHotkey / DPlayer の hotkey / `src/util/VideoShortcutUtil.ts` の一覧) は正として残し、既存に無いキーの別名だけを足した。
+
+- K = 再生 / 一時停止 (Space と同じ)、M = ミュート (Q と同じ)、P = PiP (E と同じ)、N = 次の話へ (録画のみ。Media Session の nexttrack と同じ処理)
+- 処理は `client/src/util/media/KeyboardShortcutController.ts`。定義は `KeyboardEvent.code` で持ち、document の capture 段階で横取りして stopPropagation する (DPlayer の document hotkey・BaseVideo の container 側・NextUpPanel の N と二重に動かないため)
+- 入力欄・選択欄・contenteditable・Vuetify の入力フィールドにフォーカスがあるとき、IME 変換中、Ctrl / Alt / Meta / Shift 付きは無視する
+- キー・操作・対象と表記は `VIDEO_SHORTCUTS` の項目が正。コントローラーと「?」ヘルプ・設定画面の一覧はここから生成する。設定 OFF のときは別名を一覧から外し、ライブでは録画のみの N を外す
+- Document PiP 窓の document にも listener を付け替える (`DocumentPipController` の `onDocumentChanged` を追加。任意の口で既存の挙動は変えない)
+- 端末設定 `isEnableKeyboardShortcut` (既定 ON、端末ごと、サーバー同期しない)。古い保存値に無いときは `SettingStorageModel.getSavedValue()` が ON で補う
+
+**再生位置の引き継ぎ**: `client/src/util/media/EpisodePlaybackCarry.ts`
+- 再生中の位置は VideoContainer が登録する provider から読む (NextUpPanel は VideoContainer の子ではないため)。録画の再生中だけ登録する
+- NextUpPanel のシリーズタブで話数の別録画を選ぶと、放送回 (話数一覧の broadcasts)・録画開始時刻と長さ (録画 API の videoFiles) を集めて `resolveEpisodePlaybackCarry` で判定する。引き継げるときは `?position=` を付けて遷移し、引き継げないときは理由を snackbar で出して先頭から再生する (`describeEpisodeCarryFailure()`)
+- `WatchRecordedStreaming.vue` も `position` を読む。配信方式は開始位置 (ss) を先に決めるため、録画の長さ (`videoApiModel.getDuration`) が分かったうえで範囲内のときだけ `playPosition` に渡す。範囲外・長さ不明は無視する (WatchRecorded と同じ規則)。これで既定の配信方式でも引き継げる
+- 引き継ぎは `/recorded/watch` と `/recorded/streaming/...` の両方に付く。詳細ページ・話数一覧だけの再生は対象外
+
+**注意点**:
+- 既存の BaseVideo の `c` (字幕) と `Shift+C` (キャプチャ) はそのまま。`C` は既存に無いキーとして定義しない
+- 放送回が特定できない録画と別の放送回 (再放送・別局) は引き継がない
+- 視聴画面の ↑↓ は今回の別名に含めない (既存の Ctrl+↑↓ のまま)
+
+**実装場所**: `client/src/util/media/KeyboardShortcutController.ts` / `EpisodePlaybackCarry.ts` / `DocumentPipController.ts` (callback 追加のみ) / `src/util/VideoShortcutUtil.ts` (別名の項目と一覧の絞り込み) / `client/src/components/video/VideoContainer.vue` (生成・破棄・別名の処理・再生状態の登録) / `client/src/components/recorded/watch/NextUpPanel.vue` (シリーズタブの再生経路) / `client/src/views/WatchRecordedStreaming.vue` (position の読み取り) / `client/src/views/Settings.vue` と `client/src/model/storage/setting/**`。
+
+**未検証**: 実ブラウザでのキー操作 (既存のキーとの二重動作がないこと)、Document PiP 窓でのキー操作、NextUp からの引き継ぎ遷移、配信方式での開始位置 (ss) の実測。単体テストはキー判定・listener の付け外し・一覧の絞り込み・URL 組み立てだけを確かめている。
+## シリーズ詳細の収集状況ヒートマップと品質補完の提案 (2026-11-29)
+
+- 品質不明は `unknown` とし、未来の放送予定を後続話からの推定より優先する。総話数だけ既知でも枠を作り、再放送候補はシーズンを照合して 4K を含めて検索する。
+
+- **背景**: シリーズ詳細は録画の一覧と「欠番 N」「重複 N」のチップしか無く、どの話が保存済みで、どの話が品質異常 (ドロップ・スクランブル・欠落) か、未放送の話をどう扱うかが一目で分からなかった。欠番チップは SeriesContinuity の算出 (放送予定の総話数まで欠番の枠を広げる) のため、まだ放送されていない話も欠番に出ていた。
+- **変更**: `GET /api/series/{seriesId}/collection` を追加した。話数ごとに `saved` (正常な録画あり) / `alternative` (品質異常の録画と正常な別放送回の録画があり、正常側が最良) / `quality-issue` (最良候補でも異常) / `missing` (放送済みと判定でき録画なし) / `not-aired` (放送予定の未来分しか根拠が無い) / `unknown` (判定できない・話数不明) を返す。集計は正常話数・欠番・品質異常・録画件数・話数の件数・重複を持つ。シリーズ詳細の上部に 1 マス 1 話のヒートマップを置き、マスを押すと話数一覧の該当話を展開してその位置へスクロールする。
+- **判定の根拠**: 録画の品質は `RecordedQualityUtil` と `SeriesRecordingSelector` (最良候補の選び方) をそのまま使う。放送済みの根拠は (1) 放送回 (`series_broadcast`) の開始時刻が過去 (2) 話数の `airedAt` が過去 (3) 後続の話に録画がある、のいずれか。未来の放送回・`airedAt` があれば未放送。**総話数だけでは欠番にしない**。どの根拠も無い話は `unknown`。総話数が不明なら枠は既知の録画・話数の範囲だけ。
+- **録画の件数と話数**: 枠は話数番号で作る。`recordedCount` は紐づく録画の件数、`playableCount` はそのうち保存先ファイルが実在する件数 (ファイル数ではない)。保存先が無い録画は再生候補に数えず、理由に「保存先が見つからない」を出す。
+- **再放送候補 (提案のみ)**: `quality-issue` の話数だけ、EPG の番組 (作品名で 1 回だけ検索) から同じ作品・同じ話数 (話数番号の完全一致) の未来の番組を最大 5 件返す。予約・取り込み・元録画の削除は行わない。画面には日時付きで並べるだけ。
+- **実装場所**: 判定は純粋関数 `src/model/series/SeriesCollection.ts` (`buildSeriesCollection` / `pickReplacementCandidates`)。材料の集めは `src/model/api/series/SeriesCollectionApiModel.ts` (録画・録画結果・保存先の確認は件数によらず定数回・200 件ずつのまとめ取り)。放送回の一覧は `ISeriesBroadcastDB.listBySeriesId()` を追加。ルートは `src/model/service/api/series/{seriesId}/collection.ts`。画面は `client/src/components/series/SeriesCollectionHeatmap.vue`、表示の純粋関数は `client/src/util/SeriesCollectionView.ts`。色だけに頼らず、アイコン・文字・`aria-label` で状態を示す。スマホ幅では折り返す。
+- **注意点 (既存の SeriesContinuity を直接使わない理由)**: `analyzeSeriesContinuity()` は総話数で欠番の枠を広げ、録画間隔からのペース推定で「放送済みのはず」の話まで列挙する。録画の開始時刻が近い (間隔が数秒〜数分) と推定ペースが極小になり、欠番の列挙が数十億件になってメモリを使い切る (単体テストで OOM を再現)。そのため新しい判定では使わず、重複の数え方だけを同じ定義 (同じ話数に録画が 2 件以上) で再実装した。既存の「欠番 N」チップ・アラートは従来どおり SeriesContinuity の値を出すので、この画面の欠番数とは一致しない場合がある (新しい集計は未放送と不明を欠番に含めない)。
+- **注意点 (同じ放送の判定)**: 両方の録画に放送回 ID があればそれで決める。放送回が無い録画どうしは、同じ放送局で開始時刻の差が 15 分未満なら同じ放送とみなす (録画の開始余白の違いを吸収するための近似)。
+- **注意点 (切り詰め)**: 話数の枠は 1 回の応答で最大 2000 件 (`SERIES_COLLECTION_MAX_SLOTS`)。超えたら先頭から切り詰め `truncated` を立てる。集計は切り詰め前の全体で数える。話数不明の枠は切り詰めても残す。
+- **テスト**:
+  - UT `series-collection.test.js` (状態ごとの判定、未放送を欠番にしない、放送済みの欠番、録画件数と話数の区別、総話数不明、話数不明の枠、保存先なし、一覧の位置、切り詰め、重複、シーズン、再放送候補の絞り込み)
+  - UT `series-collection-api-model.test.js` (材料の取得が定数回・200 件ごとのまとめ取り、EPG 検索は作品ごとに 1 回、機能無効とシリーズ不在)
+  - UT `client-series-collection-view.test.js` (表示の純粋関数)
+  - ITA `series-broadcast-sqlite.test.js` の追加ケース (実 SQLite で放送回・話数・保存先の有無を読んで判定する)
+- **未検証**: 実ブラウザでの画面 (375px / 1280px のマスの折り返し、クリックでの展開とスクロール) は未検証。指示役が実機で、`curl -s 'http://localhost:8888/api/series/<seriesId>/collection' | head -c 800` で応答を、シリーズ詳細画面でマスの押下を確認すること。EPG の再放送候補は作品名の検索に依存するため、同名の別作品や表記ゆれは拾えない場合がある。

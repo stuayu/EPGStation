@@ -10,9 +10,14 @@ export type SeriesPendingMatchItem = apid.SeriesPendingMatchItem;
 export type SeriesPendingListResult = apid.SeriesPendingListResult;
 export type SeriesAliasItem = apid.SeriesAliasItem;
 export type MissingEpisodeProposal = apid.MissingEpisodeProposal;
+export type SeriesCollection = apid.SeriesCollection;
+export type SeriesCollectionEpisode = apid.SeriesCollectionEpisode;
 export type SeriesBackfillOption = apid.SeriesBackfillOption;
 export type SeriesBackfillResult = apid.SeriesBackfillResult;
 export type SeriesAnalyzeResult = apid.SeriesAnalyzeResult;
+export type SeriesCommentRepairOption = apid.SeriesCommentRepairOption;
+export type SeriesCommentRepairStatus = apid.SeriesCommentRepairStatus;
+export type SeriesCommentRepairRun = apid.SeriesCommentRepairRun;
 export type ReanalyzeSeriesOption = apid.ReanalyzeSeriesOption;
 export type ReanalyzeSeriesResult = apid.ReanalyzeSeriesResult;
 export type SeriesAnalyzeStep = apid.SeriesAnalyzeStep;
@@ -117,6 +122,26 @@ export default interface ISeriesApiModel {
     updateEpisodeComment(episodeId: number, comment: string | null): Promise<void>;
     getMissingEpisodeProposals(seriesId: number): Promise<MissingEpisodeProposal[]>;
     get(id: number, channelId?: number): Promise<SeriesDetail>;
+    getEpisodes(seriesId: number, offset?: number, limit?: number): Promise<apid.SeriesEpisodesResult>;
+    /**
+     * シリーズの話数ごとの収集状況 (ヒートマップ用)。再放送候補は提案のみで、予約はこの取得では行わない
+     * @param seriesId: number
+     * @return Promise<apid.SeriesCollection>
+     */
+    getCollection(seriesId: number): Promise<apid.SeriesCollection>;
+    /**
+     * 話数単位の視聴履歴一覧 (視聴状態を持つ話数を最後に更新された順に返す)
+     * @param option: 取得条件
+     * @return Promise<apid.EpisodeWatchRecords>
+     */
+    getEpisodeWatchRecords(option: apid.GetEpisodeWatchOption): Promise<apid.EpisodeWatchRecords>;
+    /**
+     * 話数の視聴状態を手動で設定する (視聴済みにする / 未視聴に戻す)
+     * @param episodeId: number
+     * @param status: 'watched' | 'unwatched'
+     * @return Promise<apid.SeriesEpisodeWatch>
+     */
+    setEpisodeWatch(episodeId: number, status: apid.PutEpisodeWatchOption['status']): Promise<apid.SeriesEpisodeWatch>;
     getMapping(recordedId: number): Promise<SeriesMapping | null>;
     updateMapping(recordedId: number, value: UpdateSeriesMapping): Promise<SeriesMapping>;
     removeMapping(recordedId: number): Promise<void>;
@@ -176,6 +201,19 @@ export default interface ISeriesApiModel {
     getBackfillStatus(): Promise<SeriesBackfillResult>;
     cancelBackfill(): Promise<void>;
     analyze(recordedId: apid.RecordedId): Promise<SeriesAnalyzeResult>;
+    /**
+     * 放送回コメントの修復 (旧データの移し替え) の状態 (進捗・最新の実行・履歴・最新のドライラン) を取得する
+     */
+    getCommentRepairStatus(): Promise<SeriesCommentRepairStatus>;
+    /**
+     * 放送回コメントの修復を開始する (dryRun: true でドライラン)。処理はバックグラウンドで進む
+     */
+    startCommentRepair(option: SeriesCommentRepairOption): Promise<SeriesCommentRepairStatus>;
+    cancelCommentRepair(): Promise<void>;
+    /**
+     * 指定した実行の変更を取り消す (最新の実行だけ可能)
+     */
+    rollbackCommentRepair(runId: string): Promise<SeriesCommentRepairRun>;
     reserveMissingEpisode(seriesId: number, seasonNumber: number, episodeNumber: number, programId: number): Promise<{ reserveId: number }>;
     /**
      * 番組⇄シリーズ事前マッピングの精度メトリクスを取得する (§4.10)

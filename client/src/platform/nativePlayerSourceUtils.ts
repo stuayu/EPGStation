@@ -20,6 +20,8 @@ export interface NativeSourceInput {
     mode: number;
     /** original で NO_DECODER を受けた後か。true なら m2tsll へ切り替える */
     noDecoderSeen: boolean;
+    /** 論理視聴の再生セッション ID。付くのは配信 URL だけ (null / 省略なら付けない) */
+    playbackSessionId?: string | null;
 }
 
 export interface RecordedNativeSourceInput {
@@ -62,13 +64,28 @@ export function decideNativeSource(input: NativeSourceInput | RecordedNativeSour
     }
     if (input.os === 'android') {
         if (input.hasMpeg2Hw === true && input.noDecoderSeen === false) {
-            return { kind: 'ts', container: 'original', path: `/api/streams/live/${input.channelId}/original` };
+            return { kind: 'ts', container: 'original', path: withSessionQuery(`/api/streams/live/${input.channelId}/original`, input.playbackSessionId) };
         }
 
-        return { kind: 'ts', container: 'm2tsll', path: `/api/streams/live/${input.channelId}/m2tsll?mode=${input.mode}` };
+        return { kind: 'ts', container: 'm2tsll', path: withSessionQuery(`/api/streams/live/${input.channelId}/m2tsll?mode=${input.mode}`, input.playbackSessionId) };
     }
 
     return { kind: 'unsupported', reason: 'ネイティブプレイヤーは Android / iOS のアプリでだけ使えます' };
+}
+
+/**
+ * 配信 URL へ playbackSessionId を付ける。Node API を使わない純粋関数だけの場所なので
+ * util の共通関数を import せず、ここで完結させる (UT がこのファイル単体を読むため)。
+ * @param path: string 配信パス
+ * @param playbackSessionId: string | null | undefined 付与する ID (UUID v4 以外は付けない)
+ * @return string
+ */
+function withSessionQuery(path: string, playbackSessionId: string | null | undefined): string {
+    if (typeof playbackSessionId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(playbackSessionId)) {
+        return path;
+    }
+
+    return `${path}${path.includes('?') ? '&' : '?'}playbackSessionId=${encodeURIComponent(playbackSessionId)}`;
 }
 
 /** 録画の映像コーデックに一致する HW デコーダが明示されているか判定する。 */

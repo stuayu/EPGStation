@@ -36,6 +36,7 @@ HDR HLG から SDR への色変換は素材に応じた判定が必要です。�
     - [QSVEncC / NVEncC / VCEEncC のパスを指定したい](#qsvencc)
 - [stuayu フォーク独自の設定](#stuayu-フォーク独自の設定)
     - [ログイン認証・SSO を有効にしたい](#auth)
+    - [DTCP-IP 認証情報を管理したい](#dtcp-ip-認証情報)
     - [番組延長で録画開始が遅れる場合の待ち時間を変えたい](#recording)
     - [機能ごとの有効・無効を切り替えたい](#featureflags)
     - [シリーズ名の抽出に LLM を使いたい](#seriesllm)
@@ -263,6 +264,23 @@ mirakurunPath: 'http://localhost:40772'
 mirakurunPath: 'https://mirakurun.example.com'
 ```
 
+### backends
+
+ライブ配信用に追加する受信バックエンドの配列。省略時は空配列で、従来どおり `mirakurunPath` のみを使います。`mirakurunPath` は常に ID `default`、優先度 0 のバックエンドです。録画とデータ放送は既定のバックエンドを使います。
+
+各要素の `id` は一意な英数字・ハイフンで指定し、`default` は予約されています。`kind` は `mirakurun` または `mirakc`、`url` は `mirakurunPath` と同じ形式です。`name` は省略時 ID、`apiPath` は省略時 `/api` です。`priority` は整数で小さい値ほど優先され、省略時 10 です。`useForLive` は省略時 true、`useForRecording` は省略時 false です。true にすると、録画の取得で既定の Mirakurun が接続失敗・初回データ未到達・配信中の上流切断になったとき、この候補を priority の順に試します (Cold Standby)。既定の Mirakurun は `useForRecording` の値に関係なく常に先頭に使われ、追加のバックエンドを登録しなければ録画の動作は変わりません。切替の前後は欠落になり、その理由は録画の接続履歴 (attempt の `backendId` / `failoverReason`) に残ります。録画の候補には `maxConcurrent` を適用しません。`channels` は利用を許可する channelId の配列で、省略時は全チャンネルです。`maxConcurrent` は同時上流接続数の上限 (正の整数、省略時は無制限)、`enabled` は省略時 true です。
+
+```yaml
+backends:
+    - id: backup
+      name: 予備
+      kind: mirakc
+      url: 'http://localhost:40773'
+      priority: 10
+      useForLive: true
+      enabled: true
+```
+
 ### mirakurunAPIPath
 
 #### Mirakurun の API エンドポイントのベースパス
@@ -485,6 +503,12 @@ vceencc: '/usr/local/bin/VCEEncC'
 > (config.yml のコメントや書式は失われません)。
 > ただし **DB 接続設定 (`dbtype` / `mysql` / `sqlite`) と認証設定 (`auth`) は画面から編集できません**。
 > 前者は差分自体を DB から読むため誤設定で復旧できなくなるから、後者は画面へ入る手段そのものだからです。
+
+### DTCP-IP 認証情報
+
+正規に取得し利用権限を持つ機器証明書と秘密鍵を、システム設定の「DLNA / DTCP-IP」で管理します。証明書は 88 バイト、秘密鍵は 20 バイトの 16 進文字列です。空白や改行は除去されます。登録時は形式、証明書の署名、証明書と秘密鍵の一致を検証します。
+
+値は `ISecretCrypto` で暗号化して DB に保存し、一覧には指紋と機器 ID を表示します。平文の表示には認証有効時の管理者パスワードが必要です。認証が無効な場合は表示できません。暗号化されたバックアップの復元には、作成元と同じ暗号化鍵が必要です。既定の鍵は `data/key/secret.key` にあります。有効な認証情報の変更は sidecar の次回起動から反映されます。
 
 ### auth
 
@@ -1139,6 +1163,38 @@ reservation:
 新スケジューラへ切り替えると、予約の競合判定と録画側のチューナー計画に同じ計画結果を使う。
 `planner` が既定の予約スケジューラ。`reservation:` がある場合も `scheduler` を省略すれば planner を使う。従来方式へ戻す場合は `reservation.scheduler: legacy` を指定する。`plannedEndAt` は planner のときだけ有効。`legacy` では予約の `endAt` を使う。
 
+### dlna
+
+DLNA 録画機の探索とコンテンツ一覧のキャッシュを有効にする設定。既定では無効で、sidecar は起動しない。有効にする前に `dlna-sidecar/README.md` に従い Python 3.13 以上と依存パッケージを準備する。設定変更には Operator の再起動が必要。
+
+```yaml
+dlna:
+    enabled: false
+    pythonPath: python3 # Windows の既定は python
+    sidecarDir: dlna-sidecar
+    discoverIntervalSec: 600
+    # interface: 192.168.0.10
+```
+
+`pythonPath` は Python の実行ファイル、`sidecarDir` は sidecar のディレクトリで、相対パスはリポジトリ直下を基準にする。探索間隔は秒単位で 60〜86400 に丸める。`interface` は探索に使う LAN 側 IPv4 アドレスで、省略すると OS に任せる。
+
+### transfer
+
+DLNA 録画機との転送ジョブ (Move と、録画機からのダビング受信) の設定。`dlna.enabled` が true のときだけ動く。値は実行時に読み直すため、Operator の再起動は要らない。転送は録画機のコピー回数を消費するため、実機で確認してから使う。
+
+```yaml
+transfer:
+    maxConcurrent: 1
+    waitWhileRecordingCount: 1
+    finalizeDelaySec: 0
+    receivePort: 57000
+```
+
+- `maxConcurrent`: 同時に実行する転送の上限 (1〜4、既定 1)。同じ機器への転送は常に 1 件ずつ。
+- `waitWhileRecordingCount`: 録画中の本数がこの値以上なら新規の転送を開始しない (既定 1、0 で録画を待たない)。実行中の転送は止めない。
+- `finalizeDelaySec`: FINALIZE の前に待つ秒数 (0〜60、既定 0)。機器によっては待ちが要る。
+- `receivePort`: ダビング受信の待受ポート (既定 57000)。
+
 ### epgRealtime
 
 ### power
@@ -1606,6 +1662,20 @@ thumbnailSearchDuration: 1200
 
 ```yaml
 uploadTempDir: '/hoge/tmp/upload'
+```
+
+### captureStorageRoot
+
+#### キャプチャライブラリの画像保存先
+
+| 種類   | デフォルト値                                                                          | 必須 |
+| ------ | ------------------------------------------------------------------------------------- | ---- |
+| string | /hoge/EPGStation/data/captures (EPGStation 直下の data/captures ディレクトリのフルパス) | no   |
+
+キャプチャライブラリ (`/captures`) に保存する画像ファイルのディレクトリ。保存名は画像の sha256 から決まる。DB を失っても EXIF が残っていれば `POST /api/captures/rebuild` (管理者限定) で再構築できる。再構築はこのディレクトリを走査するので、`.` で始まるファイルとフォルダ (一時ファイルと `.thumbnails` のサムネイルキャッシュ) は対象外になる。設定画面から変更でき、再起動不要 (次回の保存・走査から反映)。
+
+```yaml
+captureStorageRoot: '/hoge/EPGStation/data/captures'
 ```
 
 ---

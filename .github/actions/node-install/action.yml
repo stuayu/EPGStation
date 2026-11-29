@@ -1,0 +1,42 @@
+name: Node dependencies
+description: Set up Node 24 and install locked npm dependencies
+inputs:
+  directory:
+    description: Directory containing package-lock.json
+    default: .
+  cache:
+    description: Allow saving npm cache (main only)
+    default: 'false'
+outputs:
+  cache-hit:
+    description: npm cache hit
+    value: ${{ steps.restore.outputs.cache-hit }}
+  seconds:
+    description: Install duration in seconds
+    value: ${{ steps.install.outputs.seconds }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: 24.x
+    - id: npm-cache
+      shell: bash
+      run: echo "path=$(npm config get cache)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: restore
+      with:
+        path: ${{ steps.npm-cache.outputs.path }}
+        key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/package-lock.json', inputs.directory)) }}
+    - id: install
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: |
+        start=$SECONDS
+        npm ci --timing
+        echo "seconds=$((SECONDS-start))" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.cache == 'true' && steps.restore.outputs.cache-hit != 'true'
+      with:
+        path: ${{ steps.npm-cache.outputs.path }}
+        key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/package-lock.json', inputs.directory)) }}

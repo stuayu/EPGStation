@@ -1,0 +1,132 @@
+# 依存の更新 PR。方針:
+# - GitHub Actions は週次 (SHA 固定の更新を早く取り込む)
+# - npm / gradle / pip は月次。セキュリティ更新は別グループで随時、通常の更新は minor / patch をまとめる
+# - open PR は少なく保ち、レビュー負荷を抑える
+# - git 参照で固定している依存 (mirakurun, mpegts.js, dplayer, web-bml, mpeg2toh264, aribts, css, webworkify-webpack) は
+#   fork 独自のコミット SHA で固定しているため、Dependabot の自動更新から除外する (更新は手動で行う)
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '03:00'
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 5
+    labels: [dependencies, github-actions]
+    commit-message:
+      prefix: Update
+    groups:
+      github-actions:
+        patterns: ['*']
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+      time: '03:00'
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 3
+    labels: [dependencies, npm]
+    commit-message:
+      prefix: Update
+    ignore:
+      - dependency-name: mirakurun
+      - dependency-name: web-bml
+      - dependency-name: aribts
+      - dependency-name: css
+      - dependency-name: webworkify-webpack
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ['*']
+      npm-minor-patch:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /client
+    schedule:
+      interval: monthly
+      time: '03:00'
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 3
+    labels: [dependencies, npm, client]
+    commit-message:
+      prefix: Update
+    ignore:
+      - dependency-name: dplayer
+      - dependency-name: mpeg2toh264
+      - dependency-name: mpegts.js
+      - dependency-name: web-bml
+      - dependency-name: aribts
+      - dependency-name: css
+      - dependency-name: webworkify-webpack
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ['*']
+      npm-minor-patch:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /mobile
+    schedule:
+      interval: monthly
+      time: '03:00'
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 2
+    labels: [dependencies, npm, mobile]
+    commit-message:
+      prefix: Update
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ['*']
+      npm-minor-patch:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  - package-ecosystem: gradle
+    directory: /mobile/android
+    schedule:
+      interval: monthly
+      time: '03:00'
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 2
+    labels: [dependencies, gradle, mobile]
+    commit-message:
+      prefix: Update
+    groups:
+      gradle-security:
+        applies-to: security-updates
+        patterns: ['*']
+      gradle-minor-patch:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  - package-ecosystem: pip
+    directory: /dlna-sidecar
+    schedule:
+      interval: monthly
+      time: '03:00'
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 2
+    labels: [dependencies, pip, dlna]
+    commit-message:
+      prefix: Update
+    groups:
+      pip-security:
+        applies-to: security-updates
+        patterns: ['*']
+      pip-minor-patch:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]

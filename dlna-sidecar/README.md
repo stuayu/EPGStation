@@ -1,0 +1,31 @@
+# EPGStation DLNA sidecar
+
+Python 3.13 以上が必要です。仮想環境を作成し、インストールして起動します。
+
+```sh
+python3.13 -m venv dlna-sidecar/.venv
+dlna-sidecar/.venv/bin/pip install -e 'dlna-sidecar[test]'
+dlna-sidecar/.venv/bin/python -m epgstation_dlna_sidecar
+```
+
+Windows では `py -3.13 -m venv dlna-sidecar\.venv` の後、`dlna-sidecar\.venv\Scripts\python.exe -m pip install -e "dlna-sidecar[test]"` と `dlna-sidecar\.venv\Scripts\python.exe -m epgstation_dlna_sidecar` を使います。Operator はこの Python の絶対パスを指定して子プロセスとして起動します。`py -3.13` が無い環境では Python 3.13 の `python.exe` を直接指定してください (3.12 以前では依存の pydtcpip が入りません)。
+
+標準入出力は JSON Lines RPC 専用です。仕様は [PROTOCOL.md](PROTOCOL.md) を参照してください (型の正は `src/model/dlna/sidecar/DlnaSidecarProtocol.ts`)。ログは標準エラーへ出力します。DTCP 認証情報は環境変数 `PYDTCPIP_CERTIFICATE` と `PYDTCPIP_PRIVATE_KEY` から渡します (16 進文字列)。機器の検索・閲覧には不要です。
+
+## Docker とネットワーク
+
+Docker 内で SSDP 検索や広告を使うには、マルチキャストを LAN に通すホストネットワークが必要です。ブリッジネットワークでは機器が見つかりません。ダビング受信 (`startReceive`) は利用者が明示的に開始したときだけ、指定された LAN アドレスで待ち受けます。Docker Desktop や Windows のネットワーク構成では、ホストネットワークの可否と LAN からの到達性を別途確認してください。
+
+## 終了時の挙動
+
+- stdin が閉じると、受信を止め、FINALIZE 送信前の転送を取り消して終了します。FINALIZE 送信後の転送は完了を待ちます。
+- `taskkill /F` や SIGKILL では後始末が走りません。待受ソケットは OS が閉じ、SSDP の広告は機器側のキャッシュ期限で消えます。受信途中のデータは `.<名前>.part`、再開情報は `<名前>.pydtcpip-resume.json` として残るため、`resumeMove` で最終化できます。
+- 強制終了で残った `.part` は手で確認・削除してください。`startMove` は同じ出力先に `.part` があると `OUTPUT_IN_USE` で開始を拒否します。`startReceive` はそのような事前確認をせず、保存先が既にあると受信が失敗します。
+
+## 開発
+
+```sh
+dlna-sidecar/.venv/bin/pytest dlna-sidecar/tests -q
+```
+
+テストは実機の録画機・DTCP 認証情報を使いません。移動 (コピー消費) は偽の DTCP クライアントで代替しています。実機の AKE・移動・受信は未検証で、指示役が実機で確認します。

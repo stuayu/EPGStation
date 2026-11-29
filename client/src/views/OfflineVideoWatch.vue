@@ -10,6 +10,7 @@
         </template>
         <VideoContainer
             :programName="displayInfo.name"
+            :captureOfflineInfo="captureOfflineInfo"
             v-if="videoParam !== null"
             ref="videoContainer"
             :key="videoKey"
@@ -55,6 +56,7 @@ import DataBroadcastingRemote from '@/components/dataBroadcasting/DataBroadcasti
 import SnsPostPanel, { SnsPostProgramInfo } from '@/components/watch/sns/SnsPostPanel.vue';
 import VideoContainer from '@/components/video/VideoContainer.vue';
 import type { ScreenshotRequest } from '@/components/video/BaseVideo';
+import { createOfflineCaptureInfo, CaptureOfflineInfo } from '@/util/capture/CaptureManager';
 import * as VideoParam from '@/components/video/ViedoParam';
 import OfflineVideos from '@/services/OfflineVideos';
 import { OfflineVideoRecord } from '@/services/OfflineVideoStorage';
@@ -119,6 +121,9 @@ class OfflineVideoWatch extends Vue {
 
     get videoKey(): string {
         return this.video === null ? 'none' : getOfflineVideoKey(this.video);
+    }
+    get captureOfflineInfo(): CaptureOfflineInfo | null {
+        return this.video === null ? null : createOfflineCaptureInfo(this.video, this.displayInfo.channelName ?? null);
     }
     get returnPath(): string {
         const origin = typeof this.$route.query.from === 'string' ? this.$route.query.from : undefined;

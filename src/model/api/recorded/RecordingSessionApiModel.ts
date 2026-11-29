@@ -56,6 +56,8 @@ export default class RecordingSessionApiModel implements IRecordingSessionApiMod
                     bytesReceived: attempt.bytesReceived,
                     fileOffsetStart: attempt.fileOffsetStart ?? undefined,
                     fileOffsetEnd: attempt.fileOffsetEnd ?? undefined,
+                    backendId: attempt.backendId ?? undefined,
+                    failoverReason: attempt.failoverReason ?? undefined,
                 })),
             });
         }
@@ -102,6 +104,8 @@ export default class RecordingSessionApiModel implements IRecordingSessionApiMod
                 bytesReceived: attempt.bytesReceived,
                 fileOffsetStart: attempt.fileOffsetStart ?? undefined,
                 fileOffsetEnd: attempt.fileOffsetEnd ?? undefined,
+                backendId: attempt.backendId ?? undefined,
+                failoverReason: attempt.failoverReason ?? undefined,
             })),
         };
     }

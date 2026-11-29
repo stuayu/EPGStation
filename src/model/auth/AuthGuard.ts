@@ -91,15 +91,26 @@ export const isMediaApiPath = (method: string, pathname: string): boolean => {
  * 設定変更・ユーザー管理・バージョン更新など、システム全体に影響する操作を対象にする
  */
 const ADMIN_API_PREFIXES: readonly string[] = [
+    '/dlna',
     // システム設定 (連携トークン・通知先・ログレベルなど)
     '/settings',
+    '/dtcp',
     // ログインユーザーの管理
     '/auth/users',
     // バージョン更新の実行
     '/update',
     // ログ閲覧 (設定値や環境情報が出るため管理者限定にする)
     '/logs',
+    // 放送回コメントの修復 (シリーズ全体の書き換えとロールバック)
+    '/series/comment-repair',
     '/power/cancel',
+    '/backends',
+    // キャプチャ DB の再構築 (保存先の全走査と一括登録。他人の画像を含む DB 全体に影響する)
+    '/captures/rebuild',
+    // レコーダーとの転送ジョブ (Move / ダビング受信) の操作
+    '/transfers',
+    // DLNA 機器の情報 (LAN 内の機器・録画一覧) と同期操作
+    '/dlna',
 ];
 
 /**

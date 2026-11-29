@@ -6,9 +6,15 @@ export interface StreamInfoWithStreamId {
     info: LiveStreamInfo | RecordedStreamInfo;
 }
 
+export interface PlaybackStreamContext {
+    playbackSessionId: string;
+    generation: number;
+}
+export type StreamStopReason = 'client-close' | 'keep-timeout' | 'encoder-exit' | 'upstream-end' | 'manual';
+
 export default interface IStreamManageModel {
-    start(stream: IStreamBaseModel<any>): Promise<apid.StreamId>;
-    stop(streamId: apid.StreamId, isForce?: boolean): Promise<void>;
+    start(stream: IStreamBaseModel<any>, session?: PlaybackStreamContext): Promise<apid.StreamId>;
+    stop(streamId: apid.StreamId, isForce?: boolean, reason?: StreamStopReason): Promise<void>;
     stopAll(): Promise<void>;
     keep(streamId: apid.StreamId): void;
     getStreamInfo(streamId: apid.StreamId): LiveStreamInfo | RecordedStreamInfo;

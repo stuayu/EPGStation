@@ -102,3 +102,8 @@ app/src/main/res/xml/config.xml
 
 # Kotlin build cache
 .kotlin/
+
+# 署名鍵
+*.jks
+*.keystore
+*.p12

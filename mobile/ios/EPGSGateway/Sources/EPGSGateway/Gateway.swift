@@ -11,10 +11,21 @@ enum TrafficCategory {
   case video, audio, other
 
   init(target: String) {
-    let path = String(target.prefix { $0 != "?" })
-    if path.hasPrefix("/api/streams/") && path.hasSuffix("/aac") {
+    let segments = String(target.prefix { $0 != "?" }).split(separator: "/").map(String.init)
+    let apiIndex = segments.firstIndex(of: "api")
+    let apiResource = apiIndex.flatMap {
+      segments.indices.contains($0 + 1) ? segments[$0 + 1] : nil
+    }
+    if apiResource == "streams" && segments.last == "aac" {
       self = .audio
-    } else if path.hasPrefix("/api/streams/") || path.hasPrefix("/streamfiles/") {
+    } else if let apiIndex, apiResource == "streams", segments.count > apiIndex + 2 {
+      self = .video
+    } else if let apiIndex, apiResource == "videos",
+      segments.count == apiIndex + 3
+        || (segments.count == apiIndex + 4 && ["original", "offline"].contains(segments.last!))
+    {
+      self = .video
+    } else if segments.contains("streamfiles") {
       self = .video
     } else {
       self = .other

@@ -1,6 +1,9 @@
 <template>
     <v-card :max-width="width" variant="flat" class="ma-1 recorded-large-card" v-bind:class="{ 'selected-color': item.isSelected === true }">
-        <v-img aspect-ratio="1.7778" cover :min-width="width" :src="item.display.topThumbnailPath" v-on:error="onThumbnailError" v-on:click="gotoDetail" :eager="true"></v-img>
+        <div class="quality-thumbnail">
+            <v-img aspect-ratio="1.7778" cover :min-width="width" :src="item.display.topThumbnailPath" v-on:error="onThumbnailError" v-on:click="gotoDetail" :eager="true"></v-img>
+            <RecordedQualityOverlay class="quality-overlay" :recordedItem="item.recordedItem"></RecordedQualityOverlay>
+        </div>
         <div class="pa-2" v-on:click="gotoDetail">
             <div class="d-flex align-center">
                 <div class="text text-subtitle-2 font-weight-bold">{{ item.display.name }}</div>
@@ -59,6 +62,7 @@
 </template>
 
 <script lang="ts">
+import RecordedQualityOverlay from '@/components/recorded/RecordedQualityOverlay.vue';
 import RecordedItemMenu from '@/components/recorded/RecordedItemMenu.vue';
 import OfflineDownloadBadge from '@/components/recorded/OfflineDownloadBadge.vue';
 import { RecordedDisplayData } from '@/model/state/recorded/IRecordedUtil';
@@ -68,6 +72,7 @@ import * as apid from '../../../../api';
 
 @Component({
     components: {
+        RecordedQualityOverlay,
         RecordedItemMenu,
         OfflineDownloadBadge,
     },
@@ -126,6 +131,12 @@ export default toNative(RecordedLargeCard);
 <style lang="sass" scoped>
 .recorded-large-card
     cursor: pointer
+    .quality-thumbnail
+        position: relative
+    .quality-overlay
+        position: absolute
+        top: 0
+        right: 0
     .text
         overflow: hidden
         text-overflow: ellipsis

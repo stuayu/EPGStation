@@ -10,10 +10,21 @@ internal enum class StreamKind {
 }
 
 internal fun classifyStream(target: String): StreamKind {
-    val path = target.substringBefore('?')
+    val segments = target.substringBefore('?').split('/').filter { it.isNotEmpty() }
+    val apiIndex = segments.indexOf("api")
+    val apiResource = segments.getOrNull(apiIndex + 1)
     return when {
-        path.startsWith("/api/streams/") && path.endsWith("/aac") -> StreamKind.AUDIO
-        path.startsWith("/api/streams/") || path.startsWith("/streamfiles/") -> StreamKind.VIDEO
+        apiIndex >= 0 && apiResource == "streams" && segments.lastOrNull() == "aac" ->
+            StreamKind.AUDIO
+        apiIndex >= 0 && apiResource == "streams" && segments.size > apiIndex + 2 ->
+            StreamKind.VIDEO
+        apiIndex >= 0 && apiResource == "videos" && segments.size == apiIndex + 3 ->
+            StreamKind.VIDEO
+        apiIndex >= 0 &&
+            apiResource == "videos" &&
+            segments.size == apiIndex + 4 &&
+            segments.last() in setOf("original", "offline") -> StreamKind.VIDEO
+        "streamfiles" in segments -> StreamKind.VIDEO
         else -> StreamKind.OTHER
     }
 }

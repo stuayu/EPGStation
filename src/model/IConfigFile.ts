@@ -9,6 +9,31 @@ export interface HttpsConfig {
     socketioPort?: number;
 }
 
+/**
+ * config.backends の 1 件 (追加の放送受信バックエンド)。既定の Mirakurun (mirakurunPath) は含まない
+ */
+export interface BackendConfigItem {
+    // 英数字とハイフンのみ。'default' は既定の Mirakurun 用に予約
+    id: string;
+    name?: string;
+    kind: 'mirakurun' | 'mirakc';
+    // mirakurunPath と同じ形式 (http(s) / http+unix / named pipe)
+    url: string;
+    apiPath?: string;
+    // 小さいほど優先 (既定の Mirakurun は 0)。省略時 10
+    priority?: number;
+    // ライブ配信の候補にするか。省略時 true
+    useForLive?: boolean;
+    // 録画の切り替えは未実装。省略時 false
+    useForRecording?: boolean;
+    // 使う channelId (networkId * 100000 + serviceId) の許可リスト。省略時は全部
+    channels?: number[];
+    // このバックエンドへ同時に張る上流の上限。省略時は無制限
+    maxConcurrent?: number;
+    // 省略時 true
+    enabled?: boolean;
+}
+
 export interface RecordedDirInfo {
     name: string;
     path: string;
@@ -276,6 +301,8 @@ export default interface IConfigFile {
 
     mirakurunPath: string;
     mirakurunAPIPath?: string; // mirakurun の API エンドポイントのベースパス (省略時 /api)
+    // 追加の放送受信バックエンド (省略時は mirakurunPath の 1 件だけ)
+    backends?: BackendConfigItem[];
     // チューナーサーバーの種別 (省略時 'auto': getServerConfig() の成否で自動判定する)。
     // 互換実装の検証時など、自動判定を迂回して固定したい場合に指定する
     tunerServerType?: 'mirakurun' | 'mirakc' | 'auto';
@@ -469,6 +496,9 @@ export default interface IConfigFile {
 
     // upload
     uploadTempDir: string;
+
+    // キャプチャライブラリの画像保存先 (省略時 data/captures)
+    captureStorageRoot?: string;
 
     ffmpeg: string;
     cmDetection?: { enabled?: boolean };
@@ -690,5 +720,31 @@ export default interface IConfigFile {
         // WebSocket 経由のデータ放送ストリーム同時本数上限。既定 4。
         // 上限を超えると最も古いストリームを閉じて新しい要求を受け付ける
         maxStreams?: number;
+    };
+
+    // DLNA (録画機・ContentDirectory の取り込み用 sidecar)。既定 enabled: false (何もしない)
+    dlna?: {
+        // true で Operator が Python sidecar (python -m epgstation_dlna_sidecar) を起動する。既定 false
+        enabled?: boolean;
+        // sidecar を起動する Python 実行ファイル。既定は Windows 'python' / それ以外 'python3'
+        pythonPath?: string;
+        // sidecar のソースがあるディレクトリ (cwd)。既定はリポジトリ直下の dlna-sidecar
+        sidecarDir?: string;
+        // SSDP で機器を探す間隔 (秒)。既定 600。60〜86400 に丸める
+        discoverIntervalSec?: number;
+        // SSDP 検索に使う LAN 側 IPv4 アドレス (任意。省略時は OS 任せ)
+        interface?: string;
+    };
+
+    // レコーダーとの転送ジョブ (Move / ダビング受信)。dlna.enabled が必要
+    transfer?: {
+        // 同時に実行する転送の上限 (1〜4)。機器ごとの同時実行は常に 1
+        maxConcurrent?: number;
+        // 録画中の本数がこの値以上なら新規の転送を開始しない (0 で録画を待たない)。既定 1
+        waitWhileRecordingCount?: number;
+        // FINALIZE の前に待つ秒数 (0〜60)。機器によっては必要 (既定 0)
+        finalizeDelaySec?: number;
+        // ダビング受信の待受ポート (既定 57000)
+        receivePort?: number;
     };
 }

@@ -14,6 +14,8 @@ import * as path from 'path';
 import type { ServeStaticOptions } from 'serve-static';
 import urljoin from 'url-join';
 import FileUtil from '../../util/FileUtil';
+import { toSafeOpenApiErrorLog, toSafeRequestError } from '../../util/RequestErrorUtil';
+import { CAPTURE_MAX_BYTES } from '../capture/CaptureImageInspector';
 import IAuthModel from '../auth/IAuthModel';
 import {
     isAdminApiPath,
@@ -263,18 +265,28 @@ class ServiceServer implements IServiceServer {
                 },
             },
             errorMiddleware: (err, _req, res, _next) => {
-                this.log.system.error(err);
-                res.status(400);
-                res.json(err);
+                // 受信本文 (err.body) や入力値をログ・応答へ出さない (認証情報などの秘密値を含みうるため)
+                const safe = toSafeRequestError(err);
+                this.log.system.error(
+                    `request error: ${safe.status} ${safe.type ?? 'unknown'} ${JSON.stringify(safe.errors ?? [])}`,
+                );
+                res.status(safe.status);
+                res.json(
+                    typeof safe.errors === 'undefined'
+                        ? { message: safe.message }
+                        : { message: safe.message, errors: safe.errors },
+                );
             },
             errorTransformer: openApi => {
-                this.log.system.error(openApi);
+                this.log.system.error(toSafeOpenApiErrorLog(openApi));
                 const message =
                     typeof openApi === 'object' && openApi !== null && 'message' in openApi
                         ? String(openApi.message)
                         : 'OpenAPI validation error';
 
-                return { message };
+                const log = toSafeOpenApiErrorLog(openApi);
+
+                return { path: log.path, location: log.location, message };
             },
             exposeApiDocs: true,
             paths: ServiceServer.API_DIR,
@@ -614,6 +626,15 @@ class ServiceServer implements IServiceServer {
      * @param res
      * @param next
      */
+    /**
+     * キャプチャ画像の登録要求か (アップロード上限を小さくする対象)
+     * @param requestPath: string
+     * @return boolean
+     */
+    private static isCaptureUploadPath(requestPath: string): boolean {
+        return /\/api\/captures\/?$/.test(requestPath);
+    }
+
     private uploadFile(req: Request, res: Response, next: NextFunction): void {
         // uploade 生成
         let fileName = '';
@@ -629,7 +650,10 @@ class ServiceServer implements IServiceServer {
             },
         });
 
-        multer({ storage: storage, defParamCharset: 'utf8' }).single('file')(req, res, async (err: unknown) => {
+        // キャプチャ画像だけは小さな上限を付け、超過分をディスクへ書き切る前に打ち切る。
+        // 録画ファイルのアップロード (数 GB の TS) も同じ経路を通るため全体には上限を付けない
+        const limits = ServiceServer.isCaptureUploadPath(req.path) ? { fileSize: CAPTURE_MAX_BYTES } : undefined;
+        multer({ storage: storage, defParamCharset: 'utf8', limits }).single('file')(req, res, async (err: unknown) => {
             if (err) {
                 // エラー時はファイルを削除
                 const filePath = path.join(this.config.uploadTempDir, fileName);

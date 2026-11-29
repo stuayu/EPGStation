@@ -26,6 +26,7 @@ export interface NormalVideoParam extends VideoParamBase {
     type: 'Normal';
     videoFileId?: apid.VideoFileId;
     src: string;
+    playPosition?: number; // 視聴 URL の position (秒)。視聴位置の履歴より優先し、範囲外は無視する
 }
 
 export interface OfflineHLSVideoParam extends OfflineVideoParamBase {

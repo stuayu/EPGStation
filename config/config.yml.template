@@ -12,6 +12,19 @@ port: 8888
 # Linux/macOS: Unix socket。HTTP の場合は mirakurunPath: 'http://localhost:40772' のように書く。
 # Windows では named pipe または HTTP を指定する。別 PC なら、その PC のアドレスへ変更する。
 mirakurunPath: http+unix://%2Fvar%2Frun%2Fmirakurun.sock/
+# 追加バックエンド (省略時は mirakurunPath のみ)。ライブの切替先として使う。
+# backends:
+#   - id: backup
+#     name: 予備
+#     kind: mirakc
+#     url: 'http://localhost:40773'
+#     apiPath: /api
+#     priority: 10
+#     useForLive: true
+#     useForRecording: false
+#     channels: [3273601024]
+#     maxConcurrent: 1
+#     enabled: true
 # mirakurun の API エンドポイントのベースパス (省略時 /api)
 # mirakurunAPIPath: /api
 # チューナーサーバーの種別 (省略時 auto: getServerConfig() の成否で自動判定する)
@@ -905,6 +918,9 @@ stream:
 # ファイルアップロード時に使用する一時領域 (省略時 EPGStation 直下の data/upload ディレクトリ)
 # uploadTempDir: '%ROOT%/data/upload'
 
+# キャプチャライブラリの画像保存先 (省略時 EPGStation 直下の data/captures ディレクトリ)
+# captureStorageRoot: '%ROOT%/data/captures'
+
 # HLS 配信時に使用される一時領域 (省略時 EPGStation 直下の data/streamfiles ディレクトリ)
 # streamFilePath: '%ROOT%/data/streamfiles'
 
@@ -935,6 +951,32 @@ stream:
 #     # WebSocket 経由のデータ放送ストリーム同時本数上限。既定 4。
 #     # 上限を超えると最も古いストリームを閉じて新しい要求を受け付けます
 #     maxStreams: 4
+
+# DLNA 録画機連携 (sidecar)。既定は無効 (enabled: true で Operator が Python sidecar を起動します)。
+# sidecar の準備: dlna-sidecar/README.md の手順で Python 3.13 以上の venv を作り、pydtcpip を入れる
+# dlna:
+#     # sidecar を起動するか。既定 false
+#     enabled: false
+#     # 既定は python3 (pydtcpip を入れた Python 3.13 以上を指定)。推奨は venv の絶対パス (例: /opt/epgstation/dlna-sidecar/.venv/bin/python)
+#     pythonPath: python3
+#     # sidecar のソースがあるディレクトリ (既定はリポジトリ直下の dlna-sidecar。相対パスはリポジトリ直下基準)
+#     sidecarDir: dlna-sidecar
+#     # SSDP で機器を探す間隔 (秒)。既定 600。60〜86400
+#     discoverIntervalSec: 600
+#     # SSDP 検索に使う LAN 側 IPv4 (任意。省略時は OS 任せ)
+#     # interface: 192.168.0.10
+
+# レコーダーとの転送ジョブ (DLNA の Move と、レコーダーからのダビング受信)。dlna.enabled が必要です。
+# 転送は録画機のコピー回数を消費する操作です。実機で確認してから使ってください。
+# transfer:
+#     # 同時に実行する転送の上限 (1〜4)。機器ごとの同時実行は常に 1
+#     maxConcurrent: 1
+#     # 録画中の本数がこの値以上なら新規の転送を開始しない (0 で録画を待たない)
+#     waitWhileRecordingCount: 1
+#     # FINALIZE の前に待つ秒数 (0〜60)。機器によっては必要
+#     finalizeDelaySec: 0
+#     # ダビング受信の待受ポート
+#     receivePort: 57000
 
 # 機能フラグ。**未指定の項目は有効**として扱われます。
 # 止めたい機能だけ false を書いてください (featureFlags 自体を省略すると全機能が有効)。

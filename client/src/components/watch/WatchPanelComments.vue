@@ -1,6 +1,7 @@
 <template>
     <div class="watch-panel-comments">
         <div class="d-flex justify-end px-2"><v-btn size="x-small" variant="text" @click="muteDialog = true">ミュート設定</v-btn></div>
+        <div v-if="reconnecting" class="connection-status px-2 text-caption" role="status">実況サーバーへの再接続を試行中</div>
         <JikkyoCommentMuteDialog v-model="muteDialog"></JikkyoCommentMuteDialog>
         <v-snackbar v-model="snackbar" timeout="2500">{{ snackbarText }}</v-snackbar>
         <div ref="list" class="list" v-on:scroll="onScroll">
@@ -50,6 +51,7 @@ class WatchPanelComments extends Vue {
     public snackbarText = '';
     public selectedComment: JikkyoComment | null = null;
     public muteRevision = 0;
+    public reconnecting = false;
     private settingStorage = container.get<ISettingStorageModel>('ISettingStorageModel');
     @Prop({ required: true })
     public comments!: JikkyoComment[];
@@ -63,7 +65,17 @@ class WatchPanelComments extends Vue {
     public isFollowing: boolean = true;
 
     public mounted(): void {
+        window.addEventListener('jikkyo-connection-error', this.onJikkyoConnectionError);
         this.scrollToBottom();
+    }
+
+    public beforeUnmount(): void {
+        window.removeEventListener('jikkyo-connection-error', this.onJikkyoConnectionError);
+    }
+
+    /** 実況の接続状態をコメント欄に表示する。映像の再生状態には影響させない。 */
+    public onJikkyoConnectionError(event: Event): void {
+        this.reconnecting = (event as CustomEvent<string | null>).detail !== null;
     }
 
     public muteUser(userId: string): void {
@@ -169,6 +181,9 @@ export default toNative(WatchPanelComments);
             color: var(--watch-fg)
 
     .empty
+        color: var(--watch-fg-dim)
+
+    .connection-status
         color: var(--watch-fg-dim)
 
     .follow

@@ -61,6 +61,20 @@ export default class RecordingSessionDB implements IRecordingSessionDB {
         );
     }
 
+    /** 複数の録画 ID に紐づくセッションをまとめて取得する (一覧の N+1 を避けるため 1 クエリ) */
+    public async findByRecordedIds(recordedIds: number[]): Promise<RecordingSession[]> {
+        if (recordedIds.length === 0) return [];
+        const connection = await this.op.getConnection();
+        return await this.promieRetry.run(() =>
+            connection
+                .getRepository(RecordingSession)
+                .createQueryBuilder('session')
+                .where('session.recordedId IN (:...recordedIds)', { recordedIds })
+                .orderBy('session.id', 'ASC')
+                .getMany(),
+        );
+    }
+
     /** 録画結果を条件で絞り込み、予定時刻の降順で取得する */
     public async findRecordingResults(
         query: RecordingResultQuery,

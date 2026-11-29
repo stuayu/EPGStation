@@ -5,6 +5,12 @@ const test = require('node:test');
 require('reflect-metadata');
 const RecordingStreamCreator = require('../../dist/model/operator/recording/RecordingStreamCreator').default;
 const IRecordingStreamCreator = require('../../dist/model/operator/recording/IRecordingStreamCreator').default;
+const MirakurunBackendProvider = require('../../dist/model/backend/MirakurunBackendProvider').default;
+
+const makeCreator = (logger, config, client) => {
+    const provider = new MirakurunBackendProvider(client, config);
+    return new RecordingStreamCreator(logger, config, client, { selectPrimaryForStream: () => provider });
+};
 
 const logger = {
     system: { info() {}, debug() {}, warn() {}, error() {}, fatal() {} },
@@ -36,7 +42,7 @@ test('programId 予約は共有 priority を変更せず service stream option �
             throw new Error('program stream must not be called');
         },
     };
-    const creator = new RecordingStreamCreator(
+    const creator = makeCreator(
         { getLogger: () => logger },
         {
             getConfig: () => ({
@@ -62,7 +68,7 @@ test('recording セクションで共有キーを省略すると上流を共有�
     ]) {
         const upstream = new PassThrough();
         let requests = 0;
-        const creator = new RecordingStreamCreator(
+        const creator = makeCreator(
             { getLogger: () => logger },
             { getConfig: () => ({ recPriority: 9, conflictPriority: 4, recording }) },
             {
@@ -89,7 +95,7 @@ test('recording セクションで共有キーを省略すると上流を共有�
 test('再接続は元の tuner 枠へ戻り、release で予約枠を解放する', async () => {
     const streams = [new PassThrough(), new PassThrough()];
     let requestCount = 0;
-    const creator = new RecordingStreamCreator(
+    const creator = makeCreator(
         { getLogger: () => logger },
         { getConfig: () => ({ recPriority: 9, conflictPriority: 4, recording: { shareUpstreamStream: false } }) },
         { getClient: () => ({ getServiceStream: async () => streams[requestCount++] }) },
@@ -111,7 +117,7 @@ test('再接続は元の tuner 枠へ戻り、release で予約枠を解放す�
 });
 
 test('markClose は最初に付いた close reason を保持する', () => {
-    const creator = new RecordingStreamCreator(
+    const creator = makeCreator(
         { getLogger: () => logger },
         { getConfig: () => ({ recording: { shareUpstreamStream: false } }) },
         { getClient: () => ({}) },
@@ -136,7 +142,7 @@ test('終了理由ごとに ignore / finish / 外部終了の判定を固定す�
 });
 
 test('getTunerId は最初に使える互換チューナーを選ぶ', async () => {
-    const creator = new RecordingStreamCreator(
+    const creator = makeCreator(
         { getLogger: () => logger },
         { getConfig: () => ({ recording: {} }) },
         { getClient: () => ({}) },
@@ -152,7 +158,7 @@ test('getTunerId は最初に使える互換チューナーを選ぶ', async () 
 test('planner の plannedTunerIndex 欠落時は first-fit にフォールバックし台帳へ登録する', async () => {
     const logs = [];
     const stream = new PassThrough();
-    const creator = new RecordingStreamCreator(
+    const creator = makeCreator(
         { getLogger: () => ({ ...logger, system: { ...logger.system, info: message => logs.push(message) } }) },
         {
             getConfig: () => ({
@@ -174,7 +180,7 @@ test('planner の plannedTunerIndex 欠落時は first-fit にフォールバッ
 });
 
 test('現状の挙動 (Phase 6 で変更予定): allowEndLack は終了まで15秒以下の録画から枠を明け渡す', async () => {
-    const creator = new RecordingStreamCreator(
+    const creator = makeCreator(
         { getLogger: () => logger },
         { getConfig: () => ({ recording: {} }) },
         { getClient: () => ({}) },
@@ -209,7 +215,7 @@ test('program mode を指定した場合だけ切り戻し用 program stream を
             throw new Error('service stream must not be called');
         },
     };
-    const creator = new RecordingStreamCreator(
+    const creator = makeCreator(
         { getLogger: () => logger },
         {
             getConfig: () => ({
@@ -228,7 +234,7 @@ test('program mode を指定した場合だけ切り戻し用 program stream を
 
 test('tuner 割当なし経路でも予定終了で取得済み service stream を閉じる', async () => {
     const stream = new PassThrough();
-    const creator = new RecordingStreamCreator(
+    const creator = makeCreator(
         { getLogger: () => logger },
         {
             getConfig: () => ({
@@ -248,7 +254,7 @@ test('tuner 割当なし経路でも予定終了で取得済み service stream �
 
 test('古い同一予約 stream の終了は新しい stream の終了タイマーを消さない', async () => {
     const streams = [new PassThrough(), new PassThrough()];
-    const creator = new RecordingStreamCreator(
+    const creator = makeCreator(
         { getLogger: () => logger },
         {
             getConfig: () => ({
@@ -269,7 +275,7 @@ test('古い同一予約 stream の終了は新しい stream の終了タイマ�
 
 test('legacy program stream は Mirakurun の終了境界を維持しハードタイマーを追加しない', async () => {
     const stream = new PassThrough();
-    const creator = new RecordingStreamCreator(
+    const creator = makeCreator(
         { getLogger: () => logger },
         {
             getConfig: () => ({
@@ -292,7 +298,7 @@ test('legacy program stream は Mirakurun の終了境界を維持しハード�
 });
 
 test('stream 取得前の endAt 変更 (準備中の延長) は投げずに覚えておく', () => {
-    const creator = new RecordingStreamCreator(
+    const creator = makeCreator(
         { getLogger: () => logger },
         {
             getConfig: () => ({
@@ -313,7 +319,7 @@ test('stream 取得前の endAt 変更 (準備中の延長) は投げずに覚�
 test('準備中に延長された endAt が stream 取得時のハードタイマーへ反映される', async () => {
     const stream = new PassThrough();
     const client = { priority: 0, getServiceStream: async () => stream };
-    const creator = new RecordingStreamCreator(
+    const creator = makeCreator(
         { getLogger: () => logger },
         {
             getConfig: () => ({
@@ -345,7 +351,7 @@ test('準備中に延長された endAt が stream 取得時のハードタイ�
 test('stream 取得後の endAt 変更はそのままハードタイマーを張り直す', async () => {
     const stream = new PassThrough();
     const client = { priority: 0, getServiceStream: async () => stream };
-    const creator = new RecordingStreamCreator(
+    const creator = makeCreator(
         { getLogger: () => logger },
         {
             getConfig: () => ({

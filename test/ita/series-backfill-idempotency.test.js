@@ -28,12 +28,19 @@ function makeInMemorySeriesDB() {
     const links = new Map();
     const pendingMatches = new Map();
     const aliases = new Map();
+    const broadcastDB = { saveLinkWithBroadcast: async link => {
+        const current = links.get(link.recordedId);
+        const saved = { ...current, ...link, broadcastId: null, id: current?.id ?? link.recordedId };
+        links.set(link.recordedId, saved);
+        return saved;
+    } };
 
     return {
         series,
         episodes,
         links,
         pendingMatches,
+        broadcastDB,
 
         // 実装 (SeriesDB.findCandidates) と同様に、完全一致優先 → 先頭数文字の部分一致 で絞り込む
         findCandidates: async normalizedTitle => {
@@ -145,7 +152,7 @@ test('running the backfill twice over the same recordings does not change the re
     const seriesDB = makeInMemorySeriesDB();
     const settingsDB = makeSettingsDB();
     const recordedDB = makeRecordedDB(rows);
-    const resolver = new SeriesResolver(config, settingsDB, seriesDB, { dispatch: async () => {} }, workDictionary, llmTitleExtractor, programLookup);
+    const resolver = new SeriesResolver(config, settingsDB, seriesDB, { dispatch: async () => {} }, workDictionary, llmTitleExtractor, programLookup, seriesDB.broadcastDB);
 
     // 1 回目の実行
     const modelA = new SeriesBackfillManageModel(logger, recordedDB, seriesDB, settingsDB, resolver, workDictionary, programLookup);
@@ -192,7 +199,7 @@ test('running the backfill independently over two identical empty datasets produ
         const seriesDB = makeInMemorySeriesDB();
         const settingsDB = makeSettingsDB();
         const recordedDB = makeRecordedDB(makeRows());
-        const resolver = new SeriesResolver(config, settingsDB, seriesDB, { dispatch: async () => {} }, workDictionary, llmTitleExtractor, programLookup);
+        const resolver = new SeriesResolver(config, settingsDB, seriesDB, { dispatch: async () => {} }, workDictionary, llmTitleExtractor, programLookup, seriesDB.broadcastDB);
         const model = new SeriesBackfillManageModel(logger, recordedDB, seriesDB, settingsDB, resolver, workDictionary, programLookup);
         await model.start({ chunkSize: 1, intervalMs: 0 });
         await waitUntil(async () => (await model.getStatus()).state === 'completed');

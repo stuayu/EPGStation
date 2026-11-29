@@ -1,6 +1,7 @@
 import { ChildProcess } from 'child_process';
 import * as apid from '../../../api';
 import { EitOnAirRecord } from '../api/schedule/EitOnAirResolver';
+import { TransferProgressEvent } from '../transfer/TransferTypes';
 
 export default interface IIPCServer {
     register(child: ChildProcess): void;
@@ -15,6 +16,11 @@ export default interface IIPCServer {
      * @param option: 変更のあった放送局と時間帯
      */
     notifyProgramUpdatedClient(option: { channelIds: number[]; startAt: number | null; endAt: number | null }): void;
+    /**
+     * 転送ジョブの進捗をクライアントへ通知する (Socket.IO transferProgress)
+     * @param event: TransferProgressEvent
+     */
+    notifyTransferProgressClient(event: TransferProgressEvent): void;
     notifyProgramStartingClient(
         payload: { programId: number; channelId: number; name: string; startAt: number; minutesBefore: number },
         userId: number | null,

@@ -53,10 +53,11 @@ export const CLIENT_SETTINGS_SYNC_KEYS: Record<string, readonly string[]> = {
         'captureCaptionMode',
         // isEnableOfflineApiCache は端末の保存容量に依存するため同期しない。
         // 同期しない: isEnablePWA は端末ごとのアプリ利用設定。captureCopyToClipboard は Clipboard API の有無が端末で違う。
-        // isPreferredPlayingLiveM2TSOnWeb / isPreferredPlayingOnWeb は端末・回線依存。
+        // isPreferredPlayingLiveM2TSOnWeb / isPreferredPlayingOnWeb / liveBufferProfile は端末・回線依存。
         // onAirM2TSViewURLScheme / shouldUseRecordedViewURLScheme / recordedViewURLScheme / shouldUseRecordedDownloadURLScheme / recordedDownloadURLScheme は端末固有 URL・再生環境。
         // jikkyoServerUrl は接続先、jikkyoLiveOffsetSec は端末ごとの時刻ずれ。
         // isOpenWatchSidePanel / isWatchVideoCompact / snsUseSplitPanelView / snsSplitPanelRatio は画面サイズ依存。
+        // isUseDocumentPictureInPicture はブラウザの Document PiP 対応に依存するため端末ごと。
     ],
     GuideGenreSetting: Array.from({ length: 16 }, (_, index) => String(index)),
     // 同期しない: AddEncodeSeting.encodeMode / parentDirectory / isSaveSameDirectory / removeOriginal はサーバー設定・保存先・元ファイル削除に関わる。

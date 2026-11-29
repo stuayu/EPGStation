@@ -27,6 +27,14 @@ export interface SyobocalProgramMatch {
     // 遅れ放送では別番組を拾いうるため、呼び出し側は作品の確定には使わず
     // 「作品が既に確定していて TID が一致する場合の話数・サブタイトル」にのみ使うこと
     viaKeyStation: boolean;
+    // 問い合わせに使った しょぼいカレンダーの放送局 ID (ChID)。取得できない場合は null
+    chId: number | null;
+    // しょぼいカレンダーの ProgItem 識別子 (PID)。無ければ null
+    pid: number | null;
+    // しょぼいカレンダーの改訂番号 (Revision)。無ければ null
+    revision: number | null;
+    // しょぼいカレンダー側の最終更新時刻 (LastUpdate, ms)。無ければ null
+    externalUpdatedAt: number | null;
 }
 
 /**

@@ -9,6 +9,9 @@ import ISeriesApiModel, {
     SeriesAliasItem,
     UpdateSeriesMapping,
     MissingEpisodeProposal,
+    SeriesCommentRepairOption,
+    SeriesCommentRepairRun,
+    SeriesCommentRepairStatus,
     SeriesBackfillOption,
     SeriesBackfillResult,
     SeriesAnalyzeResult,
@@ -63,6 +66,18 @@ export default class SeriesApiModel implements ISeriesApiModel {
     }
     async get(id: number, channelId?: number): Promise<SeriesDetail> {
         return (await this.repository.get(`/series/${id}`, { params: { channelId } })).data;
+    }
+    public async getCollection(seriesId: number): Promise<apid.SeriesCollection> {
+        return (await this.repository.get(`/series/${seriesId}/collection`)).data;
+    }
+    public async getEpisodes(seriesId: number, offset = 0, limit = 100): Promise<apid.SeriesEpisodesResult> {
+        return (await this.repository.get(`/series/${seriesId}/episodes`, { params: { offset, limit } })).data;
+    }
+    public async getEpisodeWatchRecords(option: apid.GetEpisodeWatchOption): Promise<apid.EpisodeWatchRecords> {
+        return (await this.repository.get('/series/episode-watch', { params: option })).data;
+    }
+    public async setEpisodeWatch(episodeId: number, status: apid.PutEpisodeWatchOption['status']): Promise<apid.SeriesEpisodeWatch> {
+        return (await this.repository.put(`/series/episodes/${episodeId}/watch`, { status })).data;
     }
     public async getMapping(recordedId: number): Promise<SeriesMapping | null> {
         try {
@@ -168,6 +183,18 @@ export default class SeriesApiModel implements ISeriesApiModel {
     }
     public async analyze(recordedId: apid.RecordedId): Promise<SeriesAnalyzeResult> {
         return (await this.repository.post(`/series/analyze/${recordedId}`, {})).data;
+    }
+    public async getCommentRepairStatus(): Promise<SeriesCommentRepairStatus> {
+        return (await this.repository.get('/series/comment-repair')).data;
+    }
+    public async startCommentRepair(option: SeriesCommentRepairOption): Promise<SeriesCommentRepairStatus> {
+        return (await this.repository.post('/series/comment-repair', option)).data;
+    }
+    public async cancelCommentRepair(): Promise<void> {
+        await this.repository.post('/series/comment-repair/cancel', {});
+    }
+    public async rollbackCommentRepair(runId: string): Promise<SeriesCommentRepairRun> {
+        return (await this.repository.post(`/series/comment-repair/${encodeURIComponent(runId)}/rollback`, {})).data;
     }
     public async reserveMissingEpisode(seriesId: number, seasonNumber: number, episodeNumber: number, programId: number): Promise<{ reserveId: number }> {
         return (await this.repository.post(`/series/${seriesId}/missing-episodes/reserve`, { seasonNumber, episodeNumber, programId })).data;

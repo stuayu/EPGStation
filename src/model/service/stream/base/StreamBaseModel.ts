@@ -6,6 +6,9 @@ import internal from 'stream';
 import * as apid from '../../../../../api';
 import FileUtil from '../../../../util/FileUtil';
 import IConfigFile from '../../../IConfigFile';
+import IPlaybackSessionManageModel, { PlaybackDiagnosticInput } from '../../playback/IPlaybackSessionManageModel';
+import { PlaybackStreamContext, StreamStopReason } from '../manager/IStreamManageModel';
+import { appendStderrTail, redactStderrTail } from '../../playback/PlaybackDiagnosticRedaction';
 import IConfiguration from '../../../IConfiguration';
 import ILogger from '../../../ILogger';
 import ILoggerModel from '../../../ILoggerModel';
@@ -27,6 +30,14 @@ abstract class StreamBaseModel<T> implements IStreamBaseModel<T> {
     protected processOption: T | null = null;
     protected configMode: number | null = null;
 
+    private playbackManager?: IPlaybackSessionManageModel;
+    private playbackContext?: PlaybackStreamContext;
+    private playbackStreamId: number | null = null;
+    private stopReason: StreamStopReason = 'upstream-end';
+    private firstOutput = false;
+    private stopping = false;
+    private stderrTail: Buffer = Buffer.alloc(0);
+    private outputObserver: internal.Transform | null = null;
     private socketIO: ISocketIOManageModel;
     private emitter: events.EventEmitter = new events.EventEmitter();
     private isEnableStream: boolean = false;
@@ -56,6 +67,126 @@ abstract class StreamBaseModel<T> implements IStreamBaseModel<T> {
     public setOption(option: T, mode: number): void {
         this.processOption = option;
         this.configMode = mode;
+    }
+
+    public setPlaybackSession(
+        manager: IPlaybackSessionManageModel,
+        context: PlaybackStreamContext,
+        streamId: number,
+    ): void {
+        this.playbackManager = manager;
+        this.playbackContext = context;
+        this.playbackStreamId = streamId;
+    }
+
+    public getStopReason(): StreamStopReason {
+        return this.stopReason;
+    }
+
+    /** 停止処理が始まった後は理由を上書きしない (クライアント切断などの理由を後追いの exit で潰さない) */
+    protected setStopReason(reason: StreamStopReason): void {
+        if (this.stopping === false) this.stopReason = reason;
+    }
+
+    protected diagnostic(input: PlaybackDiagnosticInput): void {
+        if (this.playbackManager && this.playbackContext) {
+            this.playbackManager.emit(this.playbackContext.playbackSessionId, this.playbackContext.generation, {
+                ...input,
+                streamId: this.playbackStreamId,
+            });
+        }
+    }
+
+    /** 実際に選ばれたライブ上流を世代の診断既定値にする。 */
+    protected setPlaybackBackend(backendId: string): void {
+        if (this.playbackManager && this.playbackContext) {
+            this.playbackManager.attachBackend(
+                this.playbackContext.playbackSessionId,
+                this.playbackContext.generation,
+                backendId,
+            );
+        }
+    }
+
+    protected recordStderr(chunk: Buffer): void {
+        this.stderrTail = appendStderrTail(this.stderrTail, chunk);
+    }
+
+    protected recordEncoderFailure(code: number | null, signal: NodeJS.Signals | null): void {
+        if (this.stopping || code === 0 || (code === null && signal === null)) return;
+        this.diagnostic({
+            origin: 'encoder',
+            severity: 'error',
+            certainty: 'confirmed',
+            errorCode: 'ENCODER_EXIT',
+            message: 'エンコーダが異常終了しました',
+            detail: { exitCode: code, signal, stderrTail: redactStderrTail(this.stderrTail) },
+            recoverable: true,
+            retryable: true,
+            resolved: false,
+        });
+    }
+
+    protected recordEncoderStartFailure(): void {
+        this.diagnostic({
+            origin: 'encoder',
+            severity: 'error',
+            certainty: 'confirmed',
+            errorCode: 'ENCODER_START_FAILED',
+            message: 'エンコーダを起動できませんでした',
+            recoverable: true,
+            retryable: true,
+            resolved: false,
+        });
+    }
+
+    /**
+     * エンコードプロセスの生成失敗を分類する。枠不足 (同時配信数の上限) は STREAM_LIMIT_REACHED、それ以外は起動失敗
+     * @param err: unknown 生成時の例外
+     */
+    protected recordEncoderCreateFailure(err: unknown): void {
+        if (err instanceof Error && err.message === 'EncodeProcessManageModelCreateError') {
+            this.diagnostic({
+                origin: 'server',
+                severity: 'error',
+                certainty: 'confirmed',
+                errorCode: 'STREAM_LIMIT_REACHED',
+                message: '同時配信数の上限に達しています',
+                recoverable: true,
+                retryable: true,
+                resolved: false,
+            });
+        } else {
+            this.recordEncoderStartFailure();
+        }
+    }
+
+    protected recordFirstOutput(): void {
+        if (this.firstOutput) return;
+        this.firstOutput = true;
+        this.diagnostic({
+            origin: 'server',
+            severity: 'info',
+            certainty: 'confirmed',
+            errorCode: 'STREAM_FIRST_OUTPUT',
+            message: '配信データの出力を開始しました',
+            recoverable: true,
+            retryable: false,
+            resolved: false,
+        });
+    }
+
+    protected observeOutput(source: internal.Readable): internal.Readable {
+        if (this.outputObserver === null) {
+            this.outputObserver = new internal.Transform({
+                transform: (chunk, _encoding, callback) => {
+                    this.recordFirstOutput();
+                    callback(null, chunk);
+                },
+            });
+            source.pipe(this.outputObserver);
+        }
+        return this.outputObserver;
     }
 
     public abstract start(streamId: apid.StreamId): Promise<void>;
@@ -103,12 +234,17 @@ abstract class StreamBaseModel<T> implements IStreamBaseModel<T> {
      * @return Promise<void>
      */
     public async stop(): Promise<void> {
+        this.stopping = true;
         if (this.streamCheckTimer !== null) {
             clearInterval(this.streamCheckTimer);
             this.streamCheckTimer = null;
         }
 
         this.clearInitialHlsOutputWarningTimer();
+        if (this.outputObserver !== null) {
+            this.outputObserver.destroy();
+            this.outputObserver = null;
+        }
 
         if (this.streamStopTimer !== null) {
             clearTimeout(this.streamStopTimer);
@@ -206,6 +342,7 @@ abstract class StreamBaseModel<T> implements IStreamBaseModel<T> {
                     this.streamCheckTimer = null;
                 }
                 this.isEnableStream = true;
+                this.recordFirstOutput();
                 this.log.stream.info(`enable stream: ${streamId}`);
                 this.socketIO.notifyClient();
             }
@@ -284,6 +421,17 @@ abstract class StreamBaseModel<T> implements IStreamBaseModel<T> {
                     INITIAL_HLS_OUTPUT_WARNING_DELAY_MS,
                 ) === true
             ) {
+                this.diagnostic({
+                    origin: 'packager',
+                    severity: 'warning',
+                    certainty: 'confirmed',
+                    errorCode: 'HLS_SEGMENT_TIMEOUT',
+                    message: '15 秒経っても最初の HLS セグメントが届きません',
+                    detail: { waitSeconds: 15 },
+                    recoverable: true,
+                    retryable: true,
+                    resolved: false,
+                });
                 this.log.stream.warn(
                     `in-memory HLS 初回出力待ち警告: ${streamKind} stream ${streamId} は ` +
                         `${INITIAL_HLS_OUTPUT_WARNING_DELAY_MS / 1000} 秒待っても最初のセグメントが届きません。` +
@@ -301,6 +449,7 @@ abstract class StreamBaseModel<T> implements IStreamBaseModel<T> {
      * in-memory HLS の初回セグメント到着を記録する
      */
     protected markInitialHlsOutput(): void {
+        this.recordFirstOutput();
         this.hasInitialHlsOutput = true;
         this.clearInitialHlsOutputWarningTimer();
     }
@@ -324,6 +473,7 @@ abstract class StreamBaseModel<T> implements IStreamBaseModel<T> {
         }
 
         this.streamStopTimer = setTimeout(async () => {
+            this.setStopReason('keep-timeout');
             await this.stop().catch(err => {
                 this.log.stream.error('stop stream error');
                 this.log.stream.error(err);

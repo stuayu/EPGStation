@@ -7,6 +7,7 @@ require('reflect-metadata');
 const Mirakurun = require('mirakurun').default;
 const RecorderModel = require('../../dist/model/operator/recording/RecorderModel').default;
 const RecordingStreamCreator = require('../../dist/model/operator/recording/RecordingStreamCreator').default;
+const MirakurunBackendProvider = require('../../dist/model/backend/MirakurunBackendProvider').default;
 
 const logger = { system: { info() {}, debug() {}, warn() {}, error() {}, fatal() {} }, stream: { fatal() {} } };
 
@@ -48,6 +49,7 @@ class RecorderHarness {
             { getLogger: () => logger },
             this.configuration,
             this.mirakurunClient,
+            { selectPrimaryForStream: () => new MirakurunBackendProvider(this.mirakurunClient, this.configuration) },
         );
         const originalSetInterval = global.setInterval;
         global.setInterval = (...args) => {

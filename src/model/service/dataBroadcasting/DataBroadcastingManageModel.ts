@@ -9,6 +9,7 @@ import IConfiguration from '../../IConfiguration';
 import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
 import IMirakurunClientModel from '../../IMirakurunClientModel';
+import IBackendRouter from '../../backend/IBackendRouter';
 import IVideoUtil from '../../api/video/IVideoUtil';
 import IDataBroadcastingManageModel, { DataBroadcastingParam } from './IDataBroadcastingManageModel';
 import { loadDecodeTS, ResponseMessage } from './webBml';
@@ -38,7 +39,7 @@ export default class DataBroadcastingManageModel implements IDataBroadcastingMan
     private log: ILogger;
     private config: IConfigFile;
     private channelDB: IChannelDB;
-    private mirakurunClientModel: IMirakurunClientModel;
+    private backendRouter: IBackendRouter;
     private videoUtil: IVideoUtil;
     private streams: Map<string, DataBroadcastingStream> = new Map();
 
@@ -46,13 +47,14 @@ export default class DataBroadcastingManageModel implements IDataBroadcastingMan
         @inject('ILoggerModel') logger: ILoggerModel,
         @inject('IConfiguration') configuration: IConfiguration,
         @inject('IChannelDB') channelDB: IChannelDB,
-        @inject('IMirakurunClientModel') mirakurunClientModel: IMirakurunClientModel,
+        @inject('IMirakurunClientModel') _mirakurunClientModel: IMirakurunClientModel,
         @inject('IVideoUtil') videoUtil: IVideoUtil,
+        @inject('IBackendRouter') backendRouter: IBackendRouter,
     ) {
         this.log = logger.getLogger();
         this.config = configuration.getConfig();
         this.channelDB = channelDB;
-        this.mirakurunClientModel = mirakurunClientModel;
+        this.backendRouter = backendRouter;
         this.videoUtil = videoUtil;
     }
 
@@ -141,10 +143,12 @@ export default class DataBroadcastingManageModel implements IDataBroadcastingMan
                 throw new Error(`ChannelIsNotFound: ${param.channelId}`);
             }
 
-            const mirakurun = this.mirakurunClientModel.getClient();
-            mirakurun.priority = this.config.streamingPriority;
-
-            return await mirakurun.getServiceStream(channel.id, true, this.config.streamingPriority);
+            return await this.backendRouter.selectForStream(channel.id, 'data-broadcasting')[0].getServiceStream({
+                channelId: channel.id,
+                priority: this.config.streamingPriority,
+                decode: true,
+                purpose: 'data-broadcasting',
+            });
         }
 
         const filePath = await this.videoUtil.getFullFilePathFromId(param.videoFileId);

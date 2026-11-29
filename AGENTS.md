@@ -106,9 +106,14 @@ EPGStation (stuayu フォーク) — 日本の DTV 録画管理ソフトウェ�
 ```bash
 npm run all-install    # 依存インストール (サーバ + client)
 npm run build          # フルビルド (Windows は build-win)
-npm run compile        # サーバの tsc のみ (高速な型チェック)
-npm run lint           # eslint --fix (src/)
-npm run format         # prettier (src/)
+npm run typecheck      # 出力せずサーバの型チェック
+npm run compile        # サーバをコンパイル
+npm run build-server   # dist を消去してコンパイル
+npm run build-client   # クライアントの型チェック + ビルド
+npm run lint           # ESLint 検査のみ
+npm run lint:fix       # ESLint の自動修正
+npm run format:check   # Prettier 検査のみ
+npm run format         # Prettier で整形
 cd client && npm run build   # クライアントの型チェック + ビルド (vue-tsc)
 
 npm test               # ut + ita (コミット前に必ず通す)
@@ -121,7 +126,7 @@ npm run test:ci        # ut + ita + itb
 - 新規モジュールを追加したらテストも追加する (`test:ut` にカバレッジゲートがある)
 - テストは `dist/` を `require()` する。**DI クラスをコンストラクタ引数の位置指定で組み立てているテストがある**ため、依存を足すときは引数を末尾に追加し、該当テストのスタブも直す
 - クライアントに lint は無い。型チェックは `cd client && npm run build`
-- `npm run build-server` は lint + format を含みファイルを書き換える。型チェックだけなら `npm run compile`
+- `npm run build-server` は dist を消去してコンパイルする。lint / format は含まない。型チェックだけなら `npm run typecheck`
 
 ## コーディング規約
 

@@ -35,3 +35,43 @@ test('2 秒分の BS4K 相当データが詰まっても共有枝は失敗しな
     active.release();
     stalled.release();
 });
+
+test('初回データ期限付きで開いた上流は、期限までに chunk が来ないと失敗し stream を閉じる', async () => {
+    const manager = new RecordingSourceLeaseManager();
+    const { PassThrough } = require('node:stream');
+    const silent = new PassThrough();
+    await assert.rejects(manager.acquire(9, async () => silent, 'priority:1:decode:true:backend:a', undefined, 50), error => {
+        // 期限は接続と初回データの合計。数字は接続後の残り時間なので、接続にかかった分だけ 50 より小さくなる
+        const remaining = Number(/NoDataWithin(\d+)ms/.exec(error.message)?.[1]);
+        assert.ok(remaining >= 1 && remaining <= 50, error.message);
+        return true;
+    });
+    assert.equal(silent.destroyed, true);
+});
+
+test('初回データ期限付きで開いた上流は、最初に届いた chunk を最初の枝へ失わずに渡す', async () => {
+    const manager = new RecordingSourceLeaseManager();
+    const { PassThrough } = require('node:stream');
+    const source = new PassThrough();
+    setImmediate(() => { source.write(Buffer.from([0x47, 1])); source.write(Buffer.from([0x47, 2])); });
+    const lease = await manager.acquire(10, async () => source, 'priority:1:decode:true:backend:a', undefined, 1000);
+    const received = [];
+    lease.stream.on('data', chunk => received.push(...chunk));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(received, [0x47, 1, 0x47, 2]);
+    lease.release();
+    source.destroy();
+});
+
+test('compatibilityKey が違う (別バックエンドの) 上流は共有しない', async () => {
+    const manager = new RecordingSourceLeaseManager();
+    const { PassThrough } = require('node:stream');
+    const opened = [];
+    const open = name => async () => { const s = new PassThrough(); opened.push(name); return s; };
+    const a = await manager.acquire(11, open('default'), 'priority:1:decode:true:backend:default');
+    const b = await manager.acquire(11, open('standby'), 'priority:1:decode:true:backend:standby');
+    const again = await manager.acquire(11, open('again'), 'priority:1:decode:true:backend:default');
+    assert.deepEqual(opened, ['default', 'standby']);
+    assert.notEqual(a.stream, b.stream);
+    a.release(); b.release(); again.release();
+});

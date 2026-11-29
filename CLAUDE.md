@@ -106,9 +106,14 @@ EPGStation (stuayu フォーク) — 日本の DTV 録画管理ソフトウェ�
 ```bash
 npm run all-install    # 依存インストール (サーバ + client)
 npm run build          # フルビルド (Windows は build-win)
-npm run compile        # サーバの tsc のみ (高速な型チェック)
-npm run lint           # eslint --fix (src/)
-npm run format         # prettier (src/)
+npm run typecheck      # 出力せずサーバの型チェック
+npm run compile        # サーバをコンパイル
+npm run build-server   # dist を消去してコンパイル
+npm run build-client   # クライアントの型チェック + ビルド
+npm run lint           # ESLint 検査のみ
+npm run lint:fix       # ESLint の自動修正
+npm run format:check   # Prettier 検査のみ
+npm run format         # Prettier で整形
 cd client && npm run build   # クライアントの型チェック + ビルド (vue-tsc)
 
 npm test               # ut + ita (コミット前に必ず通す)
@@ -121,7 +126,7 @@ npm run test:ci        # ut + ita + itb
 - 新規モジュールを追加したらテストも追加する (`test:ut` にカバレッジゲートがある)
 - テストは `dist/` を `require()` する。**DI クラスをコンストラクタ引数の位置指定で組み立てているテストがある**ため、依存を足すときは引数を末尾に追加し、該当テストのスタブも直す
 - クライアントに lint は無い。型チェックは `cd client && npm run build`
-- `npm run build-server` は lint + format を含みファイルを書き換える。型チェックだけなら `npm run compile`
+- `npm run build-server` は dist を消去してコンパイルする。lint / format は含まない。型チェックだけなら `npm run typecheck`
 
 ## コーディング規約
 
@@ -230,7 +235,7 @@ npm run test:ci        # ut + ita + itb
 - **HLS は 2 モード**。cmd に `%streamFileDir%` が無ければ in-memory 配信 (ディスク書き込みなし)、あれば従来の TS セグメント方式。ライブ・録画済みとも同じ判定で、`encodePresets` が生成する HLS プリセットはどちらも in-memory。どちらのモードも ARIB 字幕対応。in-memory HLS は最初の init / セグメントが15秒来ない場合に、既存の破棄動作を変えず warn ログを出す
 - **tsreplace の HEVC TS は `video_file.type=encoded` で登録される**。字幕を `videoFileType === 'ts'` の枝へ追加してはいけない。`SourceAnalyzer` の `transport === 'mpegts'` で判定し、encoded TS の in-memory HLS / iOS・iPadOS の Offline `original-hevc` fMP4 は別 ffmpeg reader (`-ss -i -map 0:s:0?`) で ARIB 字幕を読み、主映像の実シーク開始PTSへ合わせて `emsg` 化する。VBR の `bitRate * playPosition / 8` は字幕readerの位置計算へ使わない。
 - **ライブ HLS の手書き probe 設定**: rigaya 系エンコーダの `--input-analyze` / `--input-probesize` と ffmpeg の `-analyzeduration` / `-probesize` は小さくする。probe が終わるまでエンコーダは出力を始めないため、長いと最初のセグメントが間に合わずストリームが破棄されることがある。**ただしセグメント 0 のまま破棄される事象は probe 設定以外でも起きる** (実測: probe を 1 秒 / 2MB へ縮めても解消しない環境があった)。そのときは `in-memory HLS 初回出力待ち警告` を手掛かりに、cmd を手で実行して各段が出力しているかを確かめる
-- **再生停滞時の自動画質 fallback は `VideoContainer` で共通監視する**。「おまかせ」時だけ `waiting`、`currentTime`、`buffered` の実測から回線不足を判定し、fallbackChain を 1 段下げる。明示画質・シーク/切替直後・非表示タブ中は変更しない。判定本体は `src/util/PlaybackStallDetector.ts` の純粋関数で、fallback 後は 60 秒冷却する
+- **再生停滞時の自動画質 fallback は `VideoContainer` で共通監視する**。「おまかせ」時だけ `waiting`、`currentTime`、`buffered` の実測から回線不足を判定し、fallbackChain を 1 段下げる。明示画質・シーク/切替直後・非表示タブ中は変更しない。判定本体は `src/util/PlaybackStallDetector.ts` の純粋関数で、fallback 後は 60 秒冷却する。**映像の固まり** (バッファはあるのに `currentTime` が進まない `buffered-freeze` / 音声は進むのに表示・復号フレームが増えない `video-frozen`) は `classifyPlaybackFreeze()` で別に分類し、手動画質でも**現在の画質のまま**作り直して復旧する (`BaseVideo.reloadCurrentQuality()`、画質は変えない)。判定と手順は `doc/streaming-refresh.md` を参照
 - **録画 HLS の ready 判定は 1 セグメント、ライブは 2 セグメント**。録画クライアントの有効化確認は初回即時 + 200ms 間隔、タイムアウト総時間は変更しない
 - **録画済み HLS はエンコードを再生位置の近くに留める**。エンコードは実時間の数倍速なので、放置すると再生位置との差が際限なく開く。`RecordedStreamBaseModel` が先行量 (`HLSMemoryStoreModel.getAheadSegmentNum()`) を見て、150 セグメント (`MAX_AHEAD_SEGMENT_NUM`) を超えたらエンコーダの stdout の読み出しを止める。保持側 (`HLSMemoryStoreModel`) は「最新から一定件数」ではなく**再生位置 (`lastServedSeq`) から遡って約 120 秒分** (`RECORDED_KEEP_BEHIND_SEGMENT_NUM`) を基準に古いセグメントを破棄する — Safari のネイティブ HLS は再生位置から約 50〜60 秒先まで取得・バッファするため、「最新から件数」で保持窓を決めると先行しすぎたぶん窓の先頭が再生位置を追い越し、hls.js / ネイティブ HLS がライブエッジへ強制シークして再生位置が飛ぶ (実測: 数分再生すると発生)。**エンコードの抑制は完全には止めない** — 止めるとプレイリストの更新も止まり、ブロッキング要求の応答が変わるまで次を取りに来ないプレイヤー (iOS Safari 等) が飢えて先行量も減らず、再生が止まったまま戻らなくなる。抑制は超過量に比例した停止 ((先行量 - 150) × 100ms、上限 5 秒 = `pauseTime`) で行い必ず再開する。**再開判定のループ上限は固定の 5 秒ではなく `pauseTime` を使う** — 固定 5 秒にすると、超過がわずかで `pauseTime` が短く計算された場合でも常に 5 秒まで停止が引き延ばされる (先行量は視聴の実時間経過でしか減らないため)。**粗い ON/OFF にもしない** (再開時にバーストして再生がとびとびになる)。**エンコーダの正常終了 (exit code 0) はストリームを止めない** — 録画のエンコードは再生が終わるより先に必ず終わるため、終了をそのまま停止に結び付けるとまだ再生していない末尾セグメントを失う。`HLSMemoryStoreModel.markEnded()` でプレイリストへ `#EXT-X-ENDLIST` を付けるだけに留め、実際の停止はクライアント切断や keep タイマー切れに任せる (異常終了は従来どおり即座に停止する)
 - **in-memory HLS は LL-HLS (`#EXT-X-PART`)**。パート = fMP4 フラグメント = GOP。`emsg` (字幕) は**セグメントではなくパート先頭**に置く (パートが単独配信されるため)。`HLSMemoryStoreModel.delete()` は待機中の要求を必ず解決する (しないとレスポンスが返らない)

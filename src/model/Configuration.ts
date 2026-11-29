@@ -401,6 +401,7 @@ namespace Configuration {
             scheduler: 'planner',
         },
         mirakurunPath: 'http+unix://%2Fvar%2Frun%2Fmirakurun.sock/',
+        backends: [],
         apiServers: [],
         isAllowAllCORS: false,
         dbtype: 'sqlite',
@@ -459,6 +460,7 @@ namespace Configuration {
         thumbnailPosterWidth: 1280,
         dropLog: path.join(__dirname, '..', '..', 'drop'),
         uploadTempDir: path.join(__dirname, '..', '..', 'data', 'upload'),
+        captureStorageRoot: path.join(__dirname, '..', '..', 'data', 'captures'),
         isEnabledDropCheck: false,
         ffmpeg: '/usr/local/bin/ffmpeg',
         ffprobe: '/usr/local/bin/ffprobe',
@@ -484,6 +486,20 @@ namespace Configuration {
             },
         },
         streamFilePath: path.join(__dirname, '..', '..', 'data', 'streamfiles'),
+        // DLNA sidecar は既定で起動しない (既存環境の挙動を変えない)
+        dlna: {
+            enabled: false,
+            pythonPath: process.platform === 'win32' ? 'python' : 'python3',
+            sidecarDir: path.join(__dirname, '..', '..', 'dlna-sidecar'),
+            discoverIntervalSec: 600,
+        },
+        // レコーダーとの転送ジョブ。dlna.enabled が false の間は使われない
+        transfer: {
+            maxConcurrent: 1,
+            waitWhileRecordingCount: 1,
+            finalizeDelaySec: 0,
+            receivePort: 57000,
+        },
     };
 }
 

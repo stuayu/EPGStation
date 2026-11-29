@@ -57,10 +57,16 @@
             </div>
         </div>
 
-        <!-- 放送回コメント (しょぼいカレンダーの ProgComment 由来 / 手動編集) -->
+        <!-- 放送回コメント (この録画が指す放送回の ProgComment。放送局ごとに異なる) -->
+        <div v-if="mapping.broadcastComment" class="mt-3">
+            <div class="text-caption text-grey mb-1">この放送回のコメント</div>
+            <SyobocalComment :comment="mapping.broadcastComment"></SyobocalComment>
+        </div>
+
+        <!-- 話数共通コメント (旧データのみ。新規の録画は放送回コメントに入る) -->
         <div v-if="mapping.episodeComment" class="mt-3">
             <div class="text-caption text-grey mb-1">
-                この回のコメント
+                話数共通のコメント
                 <v-chip v-if="mapping.episodeCommentSource === 'manual'" size="x-small" color="primary">手動</v-chip>
             </div>
             <SyobocalComment :comment="mapping.episodeComment"></SyobocalComment>

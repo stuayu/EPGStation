@@ -1,4 +1,5 @@
 import * as http from 'http';
+import * as apid from '../../../../api';
 import { inject, injectable } from 'inversify';
 import * as SocketIO from 'socket.io';
 import urljoin from 'url-join';
@@ -12,6 +13,7 @@ import { readCookie } from '../../auth/SessionToken';
 import container from '../../ModelContainer';
 import { formatLogTimeRange } from '../../../util/ProgramTimeLog';
 import ISocketIOManageModel from './ISocketIOManageModel';
+import { TransferProgressEvent } from '../../transfer/TransferTypes';
 
 @injectable()
 export default class SocketIOManageModel implements ISocketIOManageModel {
@@ -19,6 +21,8 @@ export default class SocketIOManageModel implements ISocketIOManageModel {
     private static readonly ON_AIR_PROGRAM_EVENT = 'updateOnAirProgram';
     // 番組情報の更新通知に使う socket.io イベント名 (クライアントと合わせること)
     private static readonly PROGRAM_UPDATED_EVENT = 'updateProgram';
+    // 転送ジョブの進捗 (状態・バイト数・速度)。クライアントは transferProgress を購読する
+    private static readonly TRANSFER_PROGRESS_EVENT = 'transferProgress';
 
     private log: ILogger;
     private config: IConfigFile;
@@ -112,6 +116,20 @@ export default class SocketIOManageModel implements ISocketIOManageModel {
         }
     }
 
+    /** 再生診断をセッション所有者へ通知する。 */
+    public notifyPlaybackDiagnostic(event: apid.PlaybackDiagnosticEvent, userId: number | null): void {
+        const authEnabled = container.get<IAuthModel>('IAuthModel').isEnabled();
+        for (const io of this.ios) {
+            if (authEnabled === false) {
+                io.sockets.emit('playbackDiagnostic', event);
+            } else if (userId !== null) {
+                for (const socket of io.sockets.sockets.values()) {
+                    if (socket.data.userId === userId) socket.emit('playbackDiagnostic', event);
+                }
+            }
+        }
+    }
+
     /**
      * EIT[p/f] 相当の更新を通知する。
      * 10 秒周期で来る可能性があるため、全体更新 (updateStatus) とは別イベントにして
@@ -196,6 +214,16 @@ export default class SocketIOManageModel implements ISocketIOManageModel {
     /**
      * エンコードの進捗情報更新を通知
      */
+    /**
+     * 転送ジョブの進捗を接続中のクライアントへ送る。状態・進捗だけを載せ、保存先などの内部情報は含めない
+     * @param event: TransferProgressEvent
+     */
+    public notifyTransferProgress(event: TransferProgressEvent): void {
+        for (const io of this.ios) {
+            io.sockets.emit(SocketIOManageModel.TRANSFER_PROGRESS_EVENT, event);
+        }
+    }
+
     public notifyUpdateEncodeProgress(): void {
         if (this.encodeProgressCallTimer === null) {
             this.encodeProgressCallTimer = setTimeout(() => {

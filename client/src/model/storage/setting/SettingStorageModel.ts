@@ -22,6 +22,7 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
             isOnAirTabListView: true,
             channelGroupingType: 'region',
             isPreferredPlayingLiveM2TSOnWeb: true,
+            liveBufferProfile: 'balanced',
             onAirM2TSViewURLScheme: null,
             guideMode: UaUtil.isiOS() === true ? 'all' : 'sequential',
             guideLength: 24,
@@ -75,6 +76,8 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
             isEnableDataBroadcasting: false,
             isOpenWatchSidePanel: true,
             isWatchVideoCompact: false,
+            isUseDocumentPictureInPicture: false,
+            isEnableKeyboardShortcut: true,
             watchSidePanelTab: 'program',
             pinnedChannelIds: [],
             isEnableSnsPanel: true,
@@ -90,8 +93,22 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
             snsSplitPanelRatio: 0.4,
             snsEnableComposePreview: true,
             captureCaptionMode: 'caption',
+            captureSaveToServer: false,
             captureCopyToClipboard: false,
+            captureEmbedMetadata: true,
+            captureFormat: 'jpeg',
         };
+    }
+
+    /**
+     * 保存値を返す。キーボードショートカットは後から追加した項目のため、古い保存値に無いときは既定 (ON) で補う
+     * (設定画面のスイッチと視聴画面の判定を揃えるため)
+     * @return ISettingValue
+     */
+    public getSavedValue(): ISettingValue {
+        const saved = super.getSavedValue();
+        if (saved.isEnableKeyboardShortcut === undefined) return { ...saved, isEnableKeyboardShortcut: true };
+        return saved;
     }
 
     public getStorageKey(): string {

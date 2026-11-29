@@ -1,5 +1,6 @@
 import * as apid from '../../../api';
 import { EitOnAirRecord } from '../api/schedule/EitOnAirResolver';
+import { TransferProgressEvent } from '../transfer/TransferTypes';
 
 export type MessageId = number;
 
@@ -16,7 +17,8 @@ export interface ParentMessage {
         | 'notifyEitPresent'
         | 'notifyEitPresentToOperator'
         | 'powerActivity'
-        | 'notifyPowerSuspending';
+        | 'notifyPowerSuspending'
+        | 'notifyTransferProgress';
     value?: any;
 }
 
@@ -38,6 +40,14 @@ export interface PowerActivityMessage extends ParentMessage {
 export interface NotifyPowerSuspendingMessage extends ParentMessage {
     type: 'notifyPowerSuspending';
     value: { action: string; executeAt: number };
+}
+
+/**
+ * 転送ジョブの進捗通知 (Operator → Service → Socket.IO transferProgress)
+ */
+export interface NotifyTransferProgressMessage extends ParentMessage {
+    type: 'notifyTransferProgress';
+    value: TransferProgressEvent;
 }
 
 export interface NotifyEitPresentToOperatorMessage extends ParentMessage {
@@ -117,6 +127,8 @@ export enum ModelName {
     update = 'update',
     reminder = 'reminder',
     power = 'power',
+    dlna = 'dlna',
+    transfer = 'transfer',
 }
 
 export enum PowerFunctions {
@@ -216,13 +228,17 @@ export enum OperatorEncodeEventFunctions {
 }
 
 /**
- * series (バックフィル) の関数定義
+ * series (バックフィル・放送回コメントの修復) の関数定義
  */
 export enum SeriesFunctions {
     startBackfill = 'startBackfill',
     getBackfillStatus = 'getBackfillStatus',
     cancelBackfill = 'cancelBackfill',
     analyze = 'analyze',
+    startCommentRepair = 'startCommentRepair',
+    getCommentRepairStatus = 'getCommentRepairStatus',
+    cancelCommentRepair = 'cancelCommentRepair',
+    rollbackCommentRepair = 'rollbackCommentRepair',
 }
 
 /**

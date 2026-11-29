@@ -64,6 +64,8 @@ export default class IPCClient implements IIPCClient {
     public appSetting!: IPCAppSettingManageModel;
     public update!: IPCUpdateManageModel;
     public reminder!: import('./IIPCClient').IPCProgramReminderManageModel;
+    public dlna!: import('./IIPCClient').IPCDlnaModel;
+    public transfer!: import('./IIPCClient').IPCTransferModel;
     public power!: import('./IIPCClient').IPowerManageModel;
 
     private log: ILogger;
@@ -96,7 +98,25 @@ export default class IPCClient implements IIPCClient {
         this.setAppSetting();
         this.setUpdate();
         this.setReminder();
+        this.dlna = {
+            getStatus: () => this.send({ model: ModelName.dlna, func: 'getStatus' }),
+            discoverNow: () => this.send({ model: ModelName.dlna, func: 'discoverNow' }, 0),
+            syncDevice: deviceId => this.send({ model: ModelName.dlna, func: 'syncDevice', args: { deviceId } }, 0),
+        };
         this.power = { cancel: () => this.send({ model: ModelName.power, func: 'cancel' }) };
+        // 転送は sidecar の応答を待つ操作があるため、既定より長い応答時間を与える
+        const transferSend = <T>(func: string, args?: unknown, timeout: number = 30000): Promise<T> =>
+            this.send<T>({ model: ModelName.transfer, func, args }, timeout);
+        this.transfer = {
+            preview: option => transferSend('preview', { option }),
+            create: option => transferSend('create', { option }),
+            cancel: jobId => transferSend('cancel', { jobId }, 10000),
+            retry: jobId => transferSend('retry', { jobId }, 10000),
+            resolve: (jobId, action) => transferSend('resolve', { jobId, action }, 10000),
+            startReceive: interfaceAddress => transferSend('startReceive', { interfaceAddress }),
+            stopReceive: () => transferSend('stopReceive'),
+            getReceiveStatus: () => transferSend('getReceiveStatus', undefined, 5000),
+        };
     }
 
     /**
@@ -135,6 +155,12 @@ export default class IPCClient implements IIPCClient {
                         typeof value.userId === 'number' ? value.userId : null,
                         typeof value.notificationTargetCount === 'number' ? value.notificationTargetCount : 0,
                     );
+                }
+            } else if ((<ParentMessage>msg).type === 'notifyTransferProgress') {
+                // 転送の進捗 (Socket.IO transferProgress)
+                const value = (<any>msg).value;
+                if (typeof value?.id === 'number' && typeof value?.state === 'string') {
+                    this.socketIO.notifyTransferProgress(value);
                 }
             } else if ((<ParentMessage>msg).type === 'notifyPowerSuspending') {
                 const value = (<any>msg).value;
@@ -692,6 +718,42 @@ export default class IPCClient implements IIPCClient {
                         recordedId: recordedId,
                     },
                 });
+            },
+            startCommentRepair: (option: apid.SeriesCommentRepairOption) => {
+                return this.send(
+                    {
+                        model: ModelName.series,
+                        func: SeriesFunctions.startCommentRepair,
+                        args: {
+                            option: option,
+                        },
+                    },
+                    0, // タイムアウトなし (バックグラウンドで開始するだけなので即座に返る)
+                );
+            },
+            getCommentRepairStatus: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.getCommentRepairStatus,
+                });
+            },
+            cancelCommentRepair: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.cancelCommentRepair,
+                });
+            },
+            rollbackCommentRepair: (runId: string) => {
+                return this.send(
+                    {
+                        model: ModelName.series,
+                        func: SeriesFunctions.rollbackCommentRepair,
+                        args: {
+                            runId: runId,
+                        },
+                    },
+                    0, // タイムアウトなし (変更件数が多いと数十秒かかるため)
+                );
             },
         };
     }
