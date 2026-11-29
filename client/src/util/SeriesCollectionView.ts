@@ -1,4 +1,5 @@
 import * as apid from '../../../api';
+import { seriesEpisodeGroupKey } from './SeriesEpisodeGroupKey';
 
 /**
  * シリーズ詳細の収集状況 (ヒートマップ) の表示用の純粋関数。
@@ -114,12 +115,16 @@ export function seriesCollectionAriaLabel(episode: SeriesCollectionEpisode, mult
 }
 
 /**
- * 話数の枠から話数一覧 (SeriesEpisodeList) の展開キーを作る。話数 ID が無い枠 (録画のない話数・話数不明) は null
+ * 話数の枠から話数一覧 (SeriesEpisodeList) の展開キーを作る。枠の話数 ID で表示中の一覧を引き、そのグループの episodeGroupKey を返す。
+ * 話数 ID が無い枠 (録画のない話数・話数不明)、または絞り込みなどで一覧に無い話数は null
  * @param episode 話数の枠
- * @return 展開キー (話数 ID の文字列) または null
+ * @param episodes 表示中の話数一覧 (放送局の絞り込み後)
+ * @return 展開キー (API の episodeGroupKey) または null
  */
-export function seriesCollectionEpisodeKey(episode: SeriesCollectionEpisode): string | null {
-    return episode.episodeId === null ? null : String(episode.episodeId);
+export function seriesCollectionEpisodeKey(episode: SeriesCollectionEpisode, episodes: readonly apid.SeriesEpisodeGroup[]): string | null {
+    if (episode.episodeId === null) return null;
+    const group = episodes.find(row => row.episodeId === episode.episodeId);
+    return typeof group === 'undefined' ? null : seriesEpisodeGroupKey(group);
 }
 
 /**

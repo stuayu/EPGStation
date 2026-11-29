@@ -70,6 +70,7 @@ import ISeriesApiModel from '@/model/api/series/ISeriesApiModel';
 import SeriesEpisodeGroup from '@/components/series/SeriesEpisodeGroup.vue';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import { resolveNextEpisode, sortEpisodeGroups } from '@/util/NextEpisodeResolver';
+import { seriesEpisodeGroupKey, toggleEpisodeGroupKey } from '@/util/SeriesEpisodeGroupKey';
 import type { NextEpisodeResolution } from '@/util/NextEpisodeResolver';
 import WatchStatusUtil from '@/util/WatchStatusUtil';
 import { parseRecordedStreamingType } from '@/util/StreamingTypeUtil';
@@ -423,21 +424,24 @@ class NextUpPanel extends Vue {
     }
 
     /**
-     * 話数グループの一意キー (話数不明は 'unknown')
+     * 話数グループの一意キー (API の episodeGroupKey。話数不明は b:/r: で区別し、話数として扱わない)
+     * @param episode 話数グループ
+     * @return キー
      */
     episodeKey(episode: apid.SeriesEpisodeGroup): string {
-        return episode.episodeId === null ? 'unknown' : String(episode.episodeId);
+        return seriesEpisodeGroupKey(episode);
     }
 
     isEpisodeExpanded(episode: apid.SeriesEpisodeGroup): boolean {
         return this.expandedEpisodeKeys.includes(this.episodeKey(episode));
     }
 
+    /**
+     * 話数グループの展開を切り替える (他のグループには影響しない)
+     * @param episode 話数グループ
+     */
     toggleEpisode(episode: apid.SeriesEpisodeGroup): void {
-        const key = this.episodeKey(episode);
-        this.expandedEpisodeKeys = this.expandedEpisodeKeys.includes(key)
-            ? this.expandedEpisodeKeys.filter(value => value !== key)
-            : [...this.expandedEpisodeKeys, key];
+        this.expandedEpisodeKeys = toggleEpisodeGroupKey(this.expandedEpisodeKeys, this.episodeKey(episode));
     }
 
     moveSeries(): void {
