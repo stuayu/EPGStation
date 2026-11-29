@@ -1,17 +1,33 @@
 import { Operation } from 'express-openapi';
+import { createHash } from 'crypto';
 import IChannelApiModel, { IChannelApiModelError } from '../../../../api/channel/IChannelApiModel';
 import container from '../../../../ModelContainer';
 import * as api from '../../../api';
 
 export const get: Operation = async (req, res) => {
-    const channelApiModel = container.get<IChannelApiModel>('IChannelApiModel');
-
     try {
+        const channelApiModel = container.get<IChannelApiModel>('IChannelApiModel');
         const result = await channelApiModel.getLogo(api.parseRequestParamInt(req.params.channelId, 'channelId'));
+        const etag = `"${createHash('sha256').update(result).digest('hex')}"`;
+        res.setHeader('ETag', etag);
+        res.setHeader('Cache-Control', 'private, max-age=3600, stale-while-revalidate=86400');
+        const ifNoneMatch = req.headers['if-none-match'];
+        if (
+            typeof ifNoneMatch === 'string' &&
+            ifNoneMatch.split(',').some(value => {
+                const tag = value.trim();
+                return tag === '*' || (tag.startsWith('W/') ? tag.slice(2) : tag) === etag;
+            })
+        ) {
+            res.status(304);
+            res.end();
+            return;
+        }
         res.setHeader('Content-Type', 'image/png');
         res.status(200);
         res.end(result);
     } catch (err: unknown) {
+        res.setHeader('Cache-Control', 'no-store');
         if (api.getErrorMessage(err) === IChannelApiModelError.NOT_FOUND) {
             api.responseError(res, {
                 code: 404,
