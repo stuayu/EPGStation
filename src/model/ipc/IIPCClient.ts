@@ -1,4 +1,11 @@
-import { DlnaStatus, DlnaDiscoverResult, DlnaSyncResult, DlnaPlaybackResource } from '../dlna/sync/IDlnaSyncModel';
+import {
+    DlnaStatus,
+    DlnaDiscoverResult,
+    DlnaSyncResult,
+    DlnaPlaybackResource,
+    DlnaPlaybackAvailability,
+} from '../dlna/sync/IDlnaSyncModel';
+import { DlnaDtcpPlaybackStartOption } from '../dlna/playback/IDlnaDtcpPlaybackModel';
 import * as apid from '../../../api';
 import { OperatorFinishEncodeInfo } from '../event/IOperatorEncodeEvent';
 import { ImportJobId, ImportJobStatus } from '../operator/recorded/IImportJobManageModel';
@@ -129,6 +136,9 @@ export interface IPCTransferModel {
 
 export interface IPCDlnaModel {
     getPlaybackResource(deviceId: number, itemId: number, resourceIndex: number): Promise<DlnaPlaybackResource>;
+    getPlaybackAvailability(deviceId: number, itemId: number): Promise<DlnaPlaybackAvailability | null>;
+    startDtcpPlayback(option: DlnaDtcpPlaybackStartOption): Promise<void>;
+    stopDtcpPlayback(playbackId: string): Promise<boolean>;
     getStatus(): Promise<DlnaStatus>;
     discoverNow(): Promise<DlnaDiscoverResult>;
     syncDevice(deviceId: number): Promise<DlnaSyncResult>;

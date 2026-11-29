@@ -53,29 +53,39 @@ paths:
             - { name: itemId, in: path, required: true, schema: { type: integer, minimum: 1 } }
             - { name: resource, in: query, required: true, schema: { type: integer, minimum: 1 } }
         get:
-            summary: 非保護の DLNA 録画を再生
+            summary: DLNA 録画を再生 (非保護は HTTP 中継、DTCP-IP は復号して中継。保護の有無では拒否しない)
+            description: "応答は Range を扱わず全体を返す (Accept-Ranges: none)。DTCP-IP の録画は時間シークを行わない。機器の URL は返さない。"
             tags: [dlna]
             responses:
                 '200': { description: 録画データ }
-                '206': { description: 範囲指定の録画データ }
-                '403': { description: 保護された録画 (PROTECTED) }
                 '404': { description: 録画が存在しない }
-                '409': { description: 録画または機器が利用できない }
-                '416': { description: 範囲指定が不正 }
+                '409': { description: 録画または機器が利用できない (未対応の保護方式・認証情報なしの DTCP-IP を含む) }
                 '502': { description: 上流エラー }
                 '503': { description: 同時接続数超過 }
         head:
-            summary: 非保護の DLNA 録画のヘッダーを取得
+            summary: DLNA 録画のヘッダーを取得
             tags: [dlna]
             responses:
                 '200': { description: 録画のヘッダー }
-                '206': { description: 範囲指定のヘッダー }
-                '403': { description: 保護された録画 (PROTECTED) }
                 '404': { description: 録画が存在しない }
                 '409': { description: 録画または機器が利用できない }
-                '416': { description: 範囲指定が不正 }
                 '502': { description: 上流エラー }
                 '503': { description: 同時接続数超過 }
+    /dlna/devices/{deviceId}/items/{itemId}/playback:
+        get:
+            summary: DLNA 録画の再生可否と再生候補の版を取得 (管理者限定)
+            description: |
+                status は available (動画の MIME が確認できる候補あり) / unconfirmed (候補はあるが再生できるか未確認。DTCP-IP は実機未検証のためこの状態) /
+                no-resource / device-offline / stale / no-credentials / sidecar-unavailable / not-authorized / unsupported-protection のいずれか。
+                move-only の版は候補に含めない。保護の有無で status を分岐しない (保護は再生を拒否する理由にならない)。
+            tags: [dlna]
+            parameters:
+                - { name: deviceId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+                - { name: itemId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            responses:
+                '200': { description: 再生可否, content: { application/json: { schema: { $ref: '#/components/schemas/DlnaPlaybackAvailability' } } } }
+                '404': { description: 機器または録画が存在しない }
+                '409': { description: DLNA 無効 }
     /dlna/discover:
         post:
             summary: 機器を探索
@@ -808,6 +818,31 @@ components:
             properties:
                 total: { type: integer }
                 items: { type: array, items: { $ref: '#/components/schemas/DlnaItem' } }
+        DlnaPlaybackAvailability:
+            type: object
+            required: [status, reason, resources]
+            properties:
+                status:
+                    type: string
+                    enum: [available, unconfirmed, no-resource, device-offline, stale, no-credentials, sidecar-unavailable, not-authorized, unsupported-protection]
+                reason: { type: string, nullable: true, description: 利用者向けの説明 (available は null) }
+                resources:
+                    type: array
+                    description: 再生候補の版 (移動専用の版は含まない)
+                    items: { $ref: '#/components/schemas/DlnaPlaybackResourceInfo' }
+        DlnaPlaybackResourceInfo:
+            type: object
+            required: [index, label, isOriginal, isConverted, isMoveOnly, isDtcp, durationMs, resolution, supportsTimeSeek]
+            properties:
+                index: { type: integer, minimum: 1, description: 録画内の番号 (1 始まり)。stream の resource に渡す }
+                label: { type: string }
+                isOriginal: { type: boolean, nullable: true, description: 原本か。null は不明 }
+                isConverted: { type: boolean, nullable: true, description: 変換版か。null は不明 }
+                isMoveOnly: { type: boolean, enum: [false], description: 候補には移動専用の版を含めないため常に false }
+                isDtcp: { type: boolean }
+                durationMs: { type: integer, nullable: true }
+                resolution: { type: string, nullable: true }
+                supportsTimeSeek: { type: boolean, description: 機器が時間シークを広告したときだけ true }
         DlnaDiscoverResult:
             type: object
             additionalProperties: true

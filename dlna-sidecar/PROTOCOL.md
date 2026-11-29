@@ -9,7 +9,7 @@ sidecar (`python -m epgstation_dlna_sidecar`) と EPGStation (Node) の JSON Lin
 - 1 行 1 JSON、UTF-8、LF 区切り。標準出力は RPC 専用 (応答と通知だけ)。ログは標準エラーへ出す。
 - 要求: `{"id": number, "method": string, "params": object}` (`params` 省略時は `{}`)
 - 応答: `{"id", "result"}` または `{"id", "error": {"code", "message", "data"?}}`
-- 通知 (id を持たない): `{"event": "transfer", ...}` (転送の進捗・状態。詳細は後述)
+- 通知 (id を持たない): `{"event": "transfer", ...}` (転送の進捗・状態。詳細は後述)、`{"event": "playback", ...}` (再生の終了。後述)
 - 不正な JSON は `{"id": null, "error": {"code": "PARSE_ERROR"}}`、要求の形が不正なら `INVALID_REQUEST`。プロセスは落ちない。
 - 要求の処理は要求ごとに並行。長い `startMove` / `resumeMove` / `startReceive` の応答は完了まで保留される。
 - stdin が閉じたら終了する。終了時は受信を止め、FINALIZE 前の転送を取り消す。
@@ -29,6 +29,8 @@ sidecar (`python -m epgstation_dlna_sidecar`) と EPGStation (Node) の JSON Lin
 | `cancel` | `{targetId}` | `{accepted, reason}` |
 | `startReceive` | `{receiveId, interface, port, name, allowedSources, outputDir}` | `{receiveId, baseUrl}` |
 | `stopReceive` | `{receiveId}` | `{stopped}` |
+| `startPlayback` | `{playbackId, location, objectId, resourceIndex, feedPort, feedToken}` | `{playbackId}` |
+| `stopPlayback` | `{playbackId}` | `{stopped}` |
 
 ### 引数の詳細
 
@@ -51,6 +53,8 @@ sidecar (`python -m epgstation_dlna_sidecar`) と EPGStation (Node) の JSON Lin
 
 - `protocolVersion` は 1 のまま。今回の変更 (`moveSupport` / `transactionMoveSupport` / resource の `isMoveOnly` / `variantKind`、`isConverted` の null 保持) は**追加のみ**で、既存フィールドの削除・意味変更はしていない。
 - 旧 sidecar の応答には新フィールドが無い。TypeScript 側はこれらを optional として扱い、無いときは `unknown` とする。
+- `resource.supportsTimeSeek` (追加): DLNA.ORG_OP の先頭桁が 1 のときだけ true (機器の広告に基づく。HTTP の Byte Range とは別)。旧 sidecar は省略。`startPlayback` に時間範囲は無い (時間シークは未実装)。
+- `startPlayback` / `stopPlayback` / `playback` 通知 (追加)。既存メソッドの意味は変えていない。
 - `isConverted` は `false` への読み替えをやめ、不明なら `null` を返す (旧 sidecar は常に bool)。
 
 ## 結果の型
@@ -71,6 +75,27 @@ sidecar (`python -m epgstation_dlna_sidecar`) と EPGStation (Node) の JSON Lin
 - `DlnaProbeResult`: `{host, port, contentLength (null = 不明), isDtcp}`。
 - `DlnaMoveResult`: `{transferId, outputPath, bytes, sha256}`。`sha256` は保存済みファイルの 16 進 SHA-256。
 - `cancel` の結果: `{accepted: true, reason: null}` で取り消しを要求した。`{accepted: false, reason: "FINALIZE_SENT"}` は FINALIZE 送信後で取り消せない。`{accepted: false, reason: "NOT_FOUND"}` は対象が無い (既に終了)。FINALIZE 後の取り消しは**エラーではなく結果**で返す。
+
+### DTCP-IP 再生 (`startPlayback` / `stopPlayback`)
+
+- 保護された録画 (DTCP-IP) を **GET のストリームとして復号**し、EPGStation (Service) の受け口へ送る。**Move / FINALIZE / COMPLETE は呼ばない** (録画機のコピー回数を消費しない)。
+- `feedPort` は EPGStation が `127.0.0.1` で開いた受け口のポート。sidecar はそこへ 1 回だけ接続し、**先頭に `feedToken` (64 文字の 16 進) を送り、続けて復号データを流す**。接続先のホストは `127.0.0.1` に固定し、params からは変えられない。
+- `startPlayback` の応答は、受け口への接続とトークンの送信が済んだ時点で返す。以後の終了は通知で知らせる。
+- `resourceIndex` は 1 始まりで、`DTCP-IP` の resource だけを受理する (`select_resource(for_move=False)` で、move-only は除外)。
+- `playbackId` の重複は `DUPLICATE_TRANSFER`。受け口への接続に失敗すると `IO_ERROR`。
+- 復号データはディスクへ書かない。受け口が読まないあいだは `drain` で止める (メモリに溜めない)。
+- `stopPlayback` は取り消しを依頼する (結果は通知で届く)。`{stopped: false}` は対象が無いこと。sidecar 終了時は全件取り消す。
+
+### 再生の通知 (`event: "playback"`)
+
+```json
+{"event":"playback","playbackId":"...","state":"COMPLETED","bytes":1048576}
+{"event":"playback","playbackId":"...","state":"FAILED","bytes":0,"error":{"code":"DLNA_ERROR","message":"Device request failed"}}
+```
+
+- `state`: `COMPLETED` (最後まで流した) / `FAILED` (機器・DTCP・受け口の失敗。`error.code` は上のエラー表の値) / `CANCELLED` (`stopPlayback` または終了で止めた)。
+- 各再生につき終了時に 1 回だけ送る。`error` は失敗時のみ。URL・トークン・鍵は含めない。
+- TypeScript 側では転送通知 (`'event'`) と分けて `'playback'` で受ける (転送の購読者へ混ぜない)。
 
 ## 転送通知 (`event: "transfer"`)
 

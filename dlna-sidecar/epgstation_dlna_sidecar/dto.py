@@ -152,6 +152,20 @@ def device(server: MediaServer) -> dict[str, Any]:
     }
 
 
+def supports_time_seek(res: Resource) -> bool:
+    """
+    resource の DLNA.ORG_OP から時間シーク対応を読む。機器が広告しなければ False。
+
+    Args:
+        res (Resource): リソース
+
+    Returns:
+        bool: 時間シーク (先頭桁) を広告しているか
+    """
+    value = res.protocol_info.parameters.get('DLNA.ORG_OP', '')
+    return len(value) >= 1 and value[0] == '1'
+
+
 def resource(index: int, res: Resource) -> dict[str, Any]:
     """
     DlnaResource の形にする。index は 1 始まり (pydtcpip の resource 番号と同じ)。
@@ -174,6 +188,8 @@ def resource(index: int, res: Resource) -> dict[str, Any]:
         # 移動専用 (Move のみ可) の版か。variant が無い (機器が版を示さない) ときは None
         'isMoveOnly': res.variant.is_move_only if res.variant is not None else None,
         'variantKind': res.variant.kind if res.variant is not None else None,
+        # DLNA.ORG_OP の先頭桁 (時間シーク) が 1 のときだけ対応とみなす。HTTP の Byte Range とは別物
+        'supportsTimeSeek': supports_time_seek(res),
         'qualityLabel': res.quality_label or None,
         'durationMs': duration_ms(res.duration),
         'resolution': res.resolution,

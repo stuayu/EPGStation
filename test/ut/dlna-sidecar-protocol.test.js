@@ -101,3 +101,19 @@ test('DlnaSidecarError は code と data を持ち、name は DlnaSidecarError �
     assert.equal(error.message, 'timeout');
     assert.deepEqual(error.data, { n: 1 });
 });
+
+test('再生の終了通知は playback として解析し、転送通知とは混ぜない', () => {
+    const { parseDlnaSidecarLine } = require('../../dist/model/dlna/sidecar/DlnaSidecarProtocol');
+    const playback = parseDlnaSidecarLine(
+        JSON.stringify({ event: 'playback', playbackId: 'p1', state: 'FAILED', bytes: 5, error: { code: 'DLNA_ERROR', message: 'x' } }),
+    );
+    assert.equal(playback.kind, 'playback');
+    assert.equal(playback.notification.state, 'FAILED');
+    // 状態が不正な再生通知は無視する
+    assert.equal(
+        parseDlnaSidecarLine(JSON.stringify({ event: 'playback', playbackId: 'p1', state: 'RUNNING', bytes: 0 })).kind,
+        'ignored',
+    );
+    // 結果の応答は従来どおり
+    assert.equal(parseDlnaSidecarLine(JSON.stringify({ id: 3, result: { playbackId: 'p1' } })).kind, 'result');
+});

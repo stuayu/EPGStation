@@ -1,9 +1,65 @@
 import type { DlnaCapability } from '../capability/DlnaCapability';
 
-/** Service 内部だけで使用し、URL を利用者へ返さない。 */
+/**
+ * 再生の経路。Service 内部だけで使い、URL を利用者へ返さない。
+ * - ok (isDtcp false): 機器の URL を HTTP で中継する (非保護)
+ * - dtcp: DTCP-IP の録画を sidecar で復号して中継する (保護)。URL は Operator の内側に留める
+ * 保護の有無で拒否はしない。DTCP2 など未対応の方式・認証情報の無い DTCP-IP は conflict 扱い
+ */
 export type DlnaPlaybackResource =
     | { status: 'ok'; url: string; isDtcp: false; mimeType: string | null; sizeBytes: number | null; location: string }
-    | { status: 'notFound' | 'conflict' | 'protected' | 'unavailable' };
+    | { status: 'dtcp'; isDtcp: true; resourceIndex: number; mimeType: string | null; sizeBytes: number | null }
+    | { status: 'notFound' | 'conflict' | 'unavailable' };
+
+/**
+ * 再生可否の状態 (GET /api/dlna/devices/{deviceId}/items/{itemId}/playback)
+ * - available: 動画の MIME が確認できる再生候補がある
+ * - unconfirmed: 候補はあるが再生できるか未確認 (DTCP-IP は実機未検証のためここになる)
+ */
+export type DlnaPlaybackStatus =
+    | 'available'
+    | 'unconfirmed'
+    | 'no-resource'
+    | 'device-offline'
+    | 'stale'
+    | 'no-credentials'
+    | 'sidecar-unavailable'
+    | 'not-authorized'
+    | 'unsupported-protection';
+
+/** 再生候補の版 (移動専用の版は含まない) */
+export interface DlnaPlaybackResourceInfo {
+    /** 録画内の番号 (1 始まり)。再生 API の resource に渡す */
+    index: number;
+    label: string;
+    /** 原本か。null = 原本かどうか不明 */
+    isOriginal: boolean | null;
+    /** 変換版か。null = 不明 */
+    isConverted: boolean | null;
+    /** 候補には移動専用の版は含めないため常に false (項目の形を揃えるため残す) */
+    isMoveOnly: false;
+    isDtcp: boolean;
+    durationMs: number | null;
+    resolution: string | null;
+    /** DLNA.ORG_OP の時間シーク対応を機器が広告しているか。確認できなければ false */
+    supportsTimeSeek: boolean;
+}
+
+/**
+ * DTCP-IP の録画の復号に必要な接続情報 (Operator 内部用。API・Service へ返さない)。
+ * notDtcp は HTTP 中継でよい版を指定したとき。
+ */
+export type DlnaPlaybackTarget =
+    | { status: 'dtcp'; location: string; objectId: string; resourceIndex: number }
+    | { status: 'notFound' | 'conflict' | 'unavailable' | 'notDtcp' };
+
+/** 再生可否の応答 */
+export interface DlnaPlaybackAvailability {
+    status: DlnaPlaybackStatus;
+    /** 利用者向けの説明 (available は null) */
+    reason: string | null;
+    resources: DlnaPlaybackResourceInfo[];
+}
 
 /** sidecar の状態 (API・画面の表示に使う) */
 export type DlnaSidecarState = 'disabled' | 'stopped' | 'starting' | 'running' | 'error';
@@ -76,6 +132,21 @@ export interface DlnaSyncResult {
 export default interface IDlnaSyncModel {
     /** 外部録画の指定リソースを sidecar に照会する。 */
     getPlaybackResource(deviceId: number, itemId: number, resourceIndex: number): Promise<DlnaPlaybackResource>;
+    /**
+     * DTCP-IP の録画の接続情報を返す (Operator 内部用)。
+     * @param deviceId: number
+     * @param itemId: number
+     * @param resourceIndex: number
+     * @return Promise<DlnaPlaybackTarget>
+     */
+    getPlaybackTarget(deviceId: number, itemId: number, resourceIndex: number): Promise<DlnaPlaybackTarget>;
+    /**
+     * 録画の再生可否と再生候補の版を返す。機器・項目が無ければ null。
+     * @param deviceId: number
+     * @param itemId: number
+     * @return Promise<DlnaPlaybackAvailability | null>
+     */
+    getPlaybackAvailability(deviceId: number, itemId: number): Promise<DlnaPlaybackAvailability | null>;
     /**
      * dlna.enabled が true のときだけ sidecar を起動し、定期探索を始める。無効なら何もしない。
      * @return Promise<void>
