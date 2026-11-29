@@ -65,3 +65,43 @@ test('_docker.yml のキャッシュは mode=min (max は使わない)', () => {
     assert.match(docker, /mode=min,scope=/);
     assert.doesNotMatch(docker, /mode=max/);
 });
+
+// workflow の文字列照合では event_name の取り違えを検出できなかったため、公開対象を決める script を実際に動かす。
+test('docker.yml の公開対象の判定 (実行)', { skip: process.platform === 'win32' }, t => {
+    const os = require('node:os');
+    const { spawnSync } = require('node:child_process');
+    const step = read('docker.yml').split('- name: Resolve and validate target')[1].split(/\n      - /)[0];
+    const script = step.split('run: |\n')[1].replace(/^ {10}/gm, '');
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'epgs-docker-'));
+    t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+    const git = (...args) => {
+        const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+        assert.equal(r.status, 0, r.stderr);
+        return r.stdout.trim();
+    };
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'a');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git('tag', '2.0.0-stuayu-260101');
+    const sha = git('rev-parse', 'HEAD');
+    const output = path.join(cwd, 'out');
+    const run = env => {
+        fs.writeFileSync(output, '');
+        const base = { RELEASE_TAG: '', REF: sha, RUN_ID: '', EVENT: 'push', GITHUB_REF_NAME: 'main', CURRENT_RUN_ID: '10', GITHUB_OUTPUT: output };
+        const r = spawnSync('bash', ['-c', script], { cwd, encoding: 'utf8', env: { PATH: process.env.PATH, ...base, ...env } });
+        return r.status === 0 ? fs.readFileSync(output, 'utf8').trim().split('\n').slice(1).join(' ') : 'refused';
+    };
+    const tag = '2.0.0-stuayu-260101';
+    assert.equal(run({ RUN_ID: '10' }), 'version=main run-id=10');
+    assert.equal(run({ RUN_ID: '9' }), 'refused');
+    assert.equal(run({ RUN_ID: '10', GITHUB_REF_NAME: 'feature' }), 'refused');
+    assert.equal(run({ RUN_ID: '10', EVENT: 'pull_request' }), 'refused');
+    assert.equal(run({ RUN_ID: '10', EVENT: 'workflow_dispatch' }), 'refused');
+    assert.equal(run({ EVENT: 'workflow_dispatch' }), 'version=main run-id=10');
+    assert.equal(run({ EVENT: 'workflow_dispatch', GITHUB_REF_NAME: 'feature' }), 'refused');
+    assert.equal(run({ RELEASE_TAG: tag, RUN_ID: '9', GITHUB_REF_NAME: tag }), `version=${tag} run-id=9`);
+    assert.equal(run({ RELEASE_TAG: tag, RUN_ID: '9', EVENT: 'workflow_dispatch' }), `version=${tag} run-id=9`);
+    git('commit', '-q', '--allow-empty', '-m', 'b');
+    assert.equal(run({ RUN_ID: '10' }), 'refused');
+    assert.equal(run({ RELEASE_TAG: tag, RUN_ID: '9' }), 'refused');
+});
