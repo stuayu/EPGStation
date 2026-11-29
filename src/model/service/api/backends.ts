@@ -19,7 +19,9 @@ get.apiDoc = {
     responses: {
         200: {
             description: 'バックエンド一覧',
-            content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/BackendInfo' } } } },
+            content: {
+                'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/BackendInfo' } } },
+            },
         },
         default: {
             description: '予期しないエラー',

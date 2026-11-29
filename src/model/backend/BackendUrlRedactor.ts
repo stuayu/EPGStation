@@ -3,7 +3,8 @@
  * 利用者の画面・API 応答・ログへ URL の資格情報やトークンを出さないために使う。
  */
 export default class BackendUrlRedactor {
-    private static readonly SECRET_QUERY_KEYS = /^(token|access_token|refresh_token|password|secret|api[_-]?key|key|authorization)$/i;
+    private static readonly SECRET_QUERY_KEYS =
+        /^(token|access_token|refresh_token|password|secret|api[_-]?key|key|authorization)$/i;
 
     /**
      * 接続先文字列を表示用に伏せる。named pipe / unix socket は資格情報を持たないためそのまま返す。

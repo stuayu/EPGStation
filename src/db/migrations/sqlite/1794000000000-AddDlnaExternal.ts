@@ -12,7 +12,9 @@ export class AddDlnaExternal1794000000000 implements MigrationInterface {
         await q.query(
             `CREATE TABLE "external_item" ("id" integer PRIMARY KEY AUTOINCREMENT NOT NULL, "deviceId" integer NOT NULL, "objectId" varchar(191) NOT NULL, "parentId" varchar(191) NOT NULL, "kind" varchar(16) NOT NULL, "title" text NOT NULL, "upnpClass" text, "metadata" text NOT NULL, "protection" text, "resources" text NOT NULL, "durationSec" integer, "startAt" bigint, "channelName" text, "lastSeenSyncId" bigint NOT NULL, "stale" boolean NOT NULL DEFAULT (0), "updatedAt" bigint NOT NULL, CONSTRAINT "FK_f48621ca05621faf6e3a86e33fb" FOREIGN KEY ("deviceId") REFERENCES "external_device" ("id") ON DELETE CASCADE ON UPDATE NO ACTION)`,
         );
-        await q.query(`CREATE UNIQUE INDEX "IDX_external_item_device_object" ON "external_item" ("deviceId", "objectId")`);
+        await q.query(
+            `CREATE UNIQUE INDEX "IDX_external_item_device_object" ON "external_item" ("deviceId", "objectId")`,
+        );
         await q.query(`CREATE INDEX "IDX_external_item_device_parent" ON "external_item" ("deviceId", "parentId")`);
     }
 

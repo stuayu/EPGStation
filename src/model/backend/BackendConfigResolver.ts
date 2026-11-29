@@ -151,7 +151,10 @@ export default class BackendConfigResolver {
      */
     private static resolveChannels(value: unknown, errors: string[]): number[] | null {
         if (value === undefined || value === null) return null;
-        if (!Array.isArray(value) || value.some(item => typeof item !== 'number' || !Number.isInteger(item) || item <= 0)) {
+        if (
+            !Array.isArray(value) ||
+            value.some(item => typeof item !== 'number' || !Number.isInteger(item) || item <= 0)
+        ) {
             errors.push('channels は正の整数 (channelId) の配列で指定する');
 
             return null;

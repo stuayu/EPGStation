@@ -225,7 +225,12 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
             title: string;
             totalBytes: number | null;
             protection: TransferProtection | null;
-            meta: { channelName: string | null; startAt: number | null; durationSec: number | null; description: string | null };
+            meta: {
+                channelName: string | null;
+                startAt: number | null;
+                durationSec: number | null;
+                description: string | null;
+            };
         }>;
     }> {
         if (option.mode !== 'move' && option.mode !== 'copy') throw new TransferError('INVALID_MODE', 400);
@@ -252,13 +257,25 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
             title: string;
             totalBytes: number | null;
             protection: TransferProtection | null;
-            meta: { channelName: string | null; startAt: number | null; durationSec: number | null; description: string | null };
+            meta: {
+                channelName: string | null;
+                startAt: number | null;
+                durationSec: number | null;
+                description: string | null;
+            };
         }> = [];
 
         for (const objectId of objectIds) {
             const row = byObjectId.get(objectId);
             if (row === undefined) {
-                items.push({ objectId, title: '', totalBytes: null, protection: null, warnings: [], rejects: ['ITEM_NOT_FOUND'] });
+                items.push({
+                    objectId,
+                    title: '',
+                    totalBytes: null,
+                    protection: null,
+                    warnings: [],
+                    rejects: ['ITEM_NOT_FOUND'],
+                });
                 continue;
             }
 
@@ -388,7 +405,9 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
         if (job.finalizeSent === true) {
             // FINALIZE 後の失敗は機器側で移動が済んでいる。ファイルがあり検証値が残っている取り込み失敗だけ、登録し直す
             if (state === 'FAILED' && job.sha256 !== null && job.outputPath !== null && job.recordedId === null) {
-                await this.serialize(jobId, () => this.transitionJob(jobId, 'VERIFYING', { message: '取り込みを再試行する' }));
+                await this.serialize(jobId, () =>
+                    this.transitionJob(jobId, 'VERIFYING', { message: '取り込みを再試行する' }),
+                );
                 this.fireRegister(jobId, { filePath: job.outputPath, expectedBytes: null, expectedSha256: job.sha256 });
 
                 return;
@@ -425,14 +444,19 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
 
         if (action === 'fail') {
             await this.serialize(jobId, () =>
-                this.transitionJob(jobId, 'FAILED', { message: '利用者が失敗として閉じた', patch: { error: 'MANUALLY_FAILED' } }),
+                this.transitionJob(jobId, 'FAILED', {
+                    message: '利用者が失敗として閉じた',
+                    patch: { error: 'MANUALLY_FAILED' },
+                }),
             );
 
             return;
         }
 
         if (job.outputPath === null) throw new TransferError('NO_OUTPUT', 409);
-        await this.serialize(jobId, () => this.transitionJob(jobId, 'VERIFYING', { message: '手動解決: 取り込みを行う' }));
+        await this.serialize(jobId, () =>
+            this.transitionJob(jobId, 'VERIFYING', { message: '手動解決: 取り込みを行う' }),
+        );
         this.fireRegister(jobId, { filePath: job.outputPath, expectedBytes: null, expectedSha256: job.sha256 });
     }
 
@@ -484,7 +508,11 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
 
         let stopped = false;
         try {
-            const result = await this.sidecar.call('stopReceive', { receiveId: session.receiveId }, { timeoutMs: 15 * 1000 });
+            const result = await this.sidecar.call(
+                'stopReceive',
+                { receiveId: session.receiveId },
+                { timeoutMs: 15 * 1000 },
+            );
             stopped = result.stopped;
         } finally {
             this.receive = null;
@@ -588,7 +616,9 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
             if (job.mode !== 'move' || job.deviceId === null) continue;
             if (this.running.has(job.id) === true || busyDevices.has(job.deviceId) === true) continue;
             busyDevices.add(job.deviceId);
-            this.runMove(job.id, 'start').catch(err => this.log.system.error(`transfer run failed: ${errorCodeOf(err)}`));
+            this.runMove(job.id, 'start').catch(err =>
+                this.log.system.error(`transfer run failed: ${errorCodeOf(err)}`),
+            );
         }
     }
 
@@ -712,7 +742,11 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
             }),
         );
         if (job === null) return;
-        await this.registerJob(jobId, { filePath: move.outputPath, expectedBytes: move.bytes, expectedSha256: move.sha256 });
+        await this.registerJob(jobId, {
+            filePath: move.outputPath,
+            expectedBytes: move.bytes,
+            expectedSha256: move.sha256,
+        });
     }
 
     /**
@@ -793,9 +827,7 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
             const sidecarFinalizeSent = err instanceof DlnaSidecarError && err.data?.finalizeSent === true;
             const finalizeSent = job.finalizeSent === true || sidecarFinalizeSent;
             const cancelled =
-                ctx.cancelRequested === true ||
-                code === DLNA_SIDECAR_ERROR_CODE.CANCELLED ||
-                code === 'CANCELLED';
+                ctx.cancelRequested === true || code === DLNA_SIDECAR_ERROR_CODE.CANCELLED || code === 'CANCELLED';
 
             const state = job.state as TransferState;
             if (finalizeSent === true || state === 'VERIFYING' || state === 'FINALIZING') {
@@ -871,7 +903,11 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
             if (flipFinalize === true) {
                 // FINALIZE の反転は即時に書く。落ちたときに「送ったかどうか」を失わないため
                 await this.jobDB.updateJob(jobId, { finalizeSent: true, updatedAt: now });
-                await this.jobDB.addEvent(jobId, { state: job.state as TransferState, message: 'FINALIZE を送信した (取消不可)', at: now });
+                await this.jobDB.addEvent(jobId, {
+                    state: job.state as TransferState,
+                    message: 'FINALIZE を送信した (取消不可)',
+                    at: now,
+                });
             }
             if (flipFinalize === true || now - sample.dbAt >= TransferJobManageModel.DB_PROGRESS_INTERVAL_MS) {
                 sample.dbAt = now;
@@ -968,7 +1004,10 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
             } else if (notification.state === 'CANCELLED' && state !== 'RECOVERY_REQUIRED') {
                 await this.transitionJob(id, 'CANCELLED', { message: '受信を取り消した' });
             } else if (notification.state === 'FAILED') {
-                const to: TransferState = notification.finalizeSent === true || current.finalizeSent === true ? 'RECOVERY_REQUIRED' : 'FAILED';
+                const to: TransferState =
+                    notification.finalizeSent === true || current.finalizeSent === true
+                        ? 'RECOVERY_REQUIRED'
+                        : 'FAILED';
                 await this.transitionJob(id, to, {
                     message: `受信に失敗: ${notification.error?.code ?? 'unknown'}`,
                     patch: { error: notification.error?.code ?? 'RECEIVE_FAILED' },
@@ -986,7 +1025,13 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
                     expectedSha256: notification.sha256 ?? null,
                 });
             }
-            this.pushProgressIfDue(id, this.sampleFor(id, notification.bytes, now), notification.total, state, notification.total);
+            this.pushProgressIfDue(
+                id,
+                this.sampleFor(id, notification.bytes, now),
+                notification.total,
+                state,
+                notification.total,
+            );
         });
     }
 
@@ -1008,14 +1053,17 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
             this.log.system.info(`transfer recovery: job: ${job.id} state: ${job.state} action: ${action}`);
             if (action === 'requeue') {
                 if (job.state === 'PREPARING') {
-                    await this.serialize(job.id, () => this.transitionJob(job.id, 'QUEUED', { message: '再起動のため実行待ちに戻した' }));
+                    await this.serialize(job.id, () =>
+                        this.transitionJob(job.id, 'QUEUED', { message: '再起動のため実行待ちに戻した' }),
+                    );
                 }
             } else if (action === 'resume') {
                 const ready = await this.waitForSidecar(TransferJobManageModel.SIDECAR_WAIT_MS);
                 if (ready === false) {
                     await this.serialize(job.id, () =>
                         this.transitionJob(job.id, 'RECOVERY_REQUIRED', {
-                            message: '再起動後に sidecar を起動できず再開できない。機器のコピー回数を確認してから手動解決する',
+                            message:
+                                '再起動後に sidecar を起動できず再開できない。機器のコピー回数を確認してから手動解決する',
                             patch: { error: 'SIDECAR_UNAVAILABLE' },
                         }),
                     );
@@ -1030,7 +1078,10 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
                 );
             } else if (action === 'fail') {
                 await this.serialize(job.id, () =>
-                    this.transitionJob(job.id, 'FAILED', { message: '再起動により受信が中断した', patch: { error: 'RECEIVE_INTERRUPTED' } }),
+                    this.transitionJob(job.id, 'FAILED', {
+                        message: '再起動により受信が中断した',
+                        patch: { error: 'RECEIVE_INTERRUPTED' },
+                    }),
                 );
             }
         }
@@ -1080,7 +1131,10 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
 
         assertTransferTransition(from, to);
         const values: Partial<MediaTransferJob> = { ...patch, state: to };
-        if (isTerminalTransferState(to) === true && (option.patch === undefined || 'finishedAt' in option.patch === false)) {
+        if (
+            isTerminalTransferState(to) === true &&
+            (option.patch === undefined || 'finishedAt' in option.patch === false)
+        ) {
             values.finishedAt = now;
         }
         await this.jobDB.updateJob(jobId, values);
@@ -1088,7 +1142,14 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
         this.log.system.info(`transfer state: job: ${jobId} ${from} -> ${to}`);
 
         const next = Object.assign(current, values);
-        this.pushProgressIfDue(jobId, this.sampleFor(jobId, Number(next.transferredBytes), now), next.totalBytes, to, null, true);
+        this.pushProgressIfDue(
+            jobId,
+            this.sampleFor(jobId, Number(next.transferredBytes), now),
+            next.totalBytes,
+            to,
+            null,
+            true,
+        );
         // 終了したジョブの進捗サンプルは残さない
         if (isTerminalTransferState(to) === true) this.progress.delete(jobId);
 
@@ -1165,7 +1226,6 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
 
         return job;
     }
-
 }
 
 /**

@@ -13,22 +13,32 @@ export default class DlnaApiModel implements IDlnaApiModel {
         @inject('IIPCClient') private ipc: IIPCClient,
     ) {}
 
-    public async getStatus(): Promise<apid.DlnaStatus> { return await this.ipc.dlna.getStatus(); }
+    public async getStatus(): Promise<apid.DlnaStatus> {
+        return await this.ipc.dlna.getStatus();
+    }
     private enabled(): void {
         if (this.config.getConfig().dlna?.enabled !== true) throw new Error('DlnaDisabled');
     }
     public async devices(): Promise<apid.DlnaDevice[]> {
         this.enabled();
-        return (await this.db.findDevices()).map(device => ({ ...device, capabilities: JSON.parse(device.capabilities) }));
+        return (await this.db.findDevices()).map(device => ({
+            ...device,
+            capabilities: JSON.parse(device.capabilities),
+        }));
     }
     public async items(deviceId: number, parentId: string, offset: number, limit: number): Promise<apid.DlnaItemPage> {
         this.enabled();
-        if (await this.db.findDeviceById(deviceId) === null) throw new Error('DlnaDeviceNotFound');
+        if ((await this.db.findDeviceById(deviceId)) === null) throw new Error('DlnaDeviceNotFound');
         const page = await this.db.findItemPage(deviceId, parentId, offset, limit);
-        return { ...page, items: page.items.map(item => ({
-            ...item, metadata: JSON.parse(item.metadata),
-            protection: item.protection === null ? null : JSON.parse(item.protection), resources: JSON.parse(item.resources),
-        })) };
+        return {
+            ...page,
+            items: page.items.map(item => ({
+                ...item,
+                metadata: JSON.parse(item.metadata),
+                protection: item.protection === null ? null : JSON.parse(item.protection),
+                resources: JSON.parse(item.resources),
+            })),
+        };
     }
     public async discover(): Promise<apid.DlnaDiscoverResult> {
         this.enabled();
@@ -36,7 +46,7 @@ export default class DlnaApiModel implements IDlnaApiModel {
     }
     public async sync(deviceId: number): Promise<apid.DlnaSyncResult> {
         this.enabled();
-        if (await this.db.findDeviceById(deviceId) === null) throw new Error('DlnaDeviceNotFound');
+        if ((await this.db.findDeviceById(deviceId)) === null) throw new Error('DlnaDeviceNotFound');
         return await this.ipc.dlna.syncDevice(deviceId);
     }
 }

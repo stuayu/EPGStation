@@ -293,7 +293,8 @@ export default class IPCServer implements IIPCServer {
         this.functions[ModelName.dlna] = {
             getStatus: async () => container.get<IDlnaSyncModel>('IDlnaSyncModel').getStatus(),
             discoverNow: async () => container.get<IDlnaSyncModel>('IDlnaSyncModel').discoverNow(),
-            syncDevice: async msg => container.get<IDlnaSyncModel>('IDlnaSyncModel').syncDevice(this.getArgsValue<number>(msg, 'deviceId')),
+            syncDevice: async msg =>
+                container.get<IDlnaSyncModel>('IDlnaSyncModel').syncDevice(this.getArgsValue<number>(msg, 'deviceId')),
         };
         this.functions[ModelName.power] = { cancel: async () => container.get<any>('IPowerManageModel').cancel() };
         this.functions[ModelName.transfer] = this.getTransferFunctions();
@@ -311,7 +312,10 @@ export default class IPCServer implements IIPCServer {
             cancel: async msg => await manage().cancel(this.getArgsValue<number>(msg, 'jobId')),
             retry: async msg => await manage().retry(this.getArgsValue<number>(msg, 'jobId')),
             resolve: async msg =>
-                await manage().resolve(this.getArgsValue<number>(msg, 'jobId'), this.getArgsValue<'complete' | 'fail'>(msg, 'action')),
+                await manage().resolve(
+                    this.getArgsValue<number>(msg, 'jobId'),
+                    this.getArgsValue<'complete' | 'fail'>(msg, 'action'),
+                ),
             startReceive: async msg => await manage().startReceive(this.getArgsValue<string>(msg, 'interfaceAddress')),
             stopReceive: async () => await manage().stopReceive(),
             getReceiveStatus: async () => manage().getReceiveStatus(),

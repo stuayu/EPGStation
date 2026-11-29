@@ -64,10 +64,16 @@ export default class SeriesBroadcastDB implements ISeriesBroadcastDB {
         }
 
         // 修復経路は所属を変更しない。読み取り後に所属が変わった場合も上書きしない。
-        const result = await repo.createQueryBuilder().update().set(SeriesBroadcastDB.toSyncValues(value, now))
+        const result = await repo
+            .createQueryBuilder()
+            .update()
+            .set(SeriesBroadcastDB.toSyncValues(value, now))
             .where('id = :id AND seriesId = :seriesId', { id: current.id, seriesId: value.seriesId })
-            .andWhere(value.episodeId === null ? 'episodeId IS NULL' : 'episodeId = :episodeId', { episodeId: value.episodeId })
-            .andWhere('manualLock = :manualLock', { manualLock: false }).execute();
+            .andWhere(value.episodeId === null ? 'episodeId IS NULL' : 'episodeId = :episodeId', {
+                episodeId: value.episodeId,
+            })
+            .andWhere('manualLock = :manualLock', { manualLock: false })
+            .execute();
         if (result.affected !== 1) throw new Error('SeriesBroadcastOwnershipConflict');
 
         return (await find()) ?? current;
@@ -125,7 +131,8 @@ export default class SeriesBroadcastDB implements ISeriesBroadcastDB {
         const repo = manager.getRepository(SeriesBroadcast);
         const linkRepo = manager.getRepository(RecordedSeriesLink);
         const find = () => {
-            const query = repo.createQueryBuilder('broadcast')
+            const query = repo
+                .createQueryBuilder('broadcast')
                 .where('broadcast.channelId = :channelId AND broadcast.startAt = :startAt', value);
             if (manager.connection.options.type === 'mysql') query.setLock('pessimistic_write');
             return query.getOne();
@@ -160,7 +167,10 @@ export default class SeriesBroadcastDB implements ISeriesBroadcastDB {
                 .update()
                 .set({ broadcastId: null })
                 .where('broadcastId = :broadcastId', { broadcastId: current.id })
-                .andWhere('(seriesId <> :seriesId OR episodeId <> :episodeId OR (episodeId IS NULL AND :episodeId IS NOT NULL) OR (episodeId IS NOT NULL AND :episodeId IS NULL))', { seriesId: value.seriesId, episodeId: value.episodeId })
+                .andWhere(
+                    '(seriesId <> :seriesId OR episodeId <> :episodeId OR (episodeId IS NULL AND :episodeId IS NOT NULL) OR (episodeId IS NOT NULL AND :episodeId IS NULL))',
+                    { seriesId: value.seriesId, episodeId: value.episodeId },
+                )
                 .andWhere('recordedId <> :recordedId', { recordedId })
                 .execute();
 

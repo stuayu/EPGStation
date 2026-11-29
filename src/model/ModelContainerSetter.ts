@@ -735,7 +735,10 @@ export const set = (container: Container): void => {
         .inSingletonScope();
     container.bind<ISeriesApiModel>('ISeriesApiModel').to(SeriesApiModel).inSingletonScope();
     container.bind<ISeriesEpisodesApiModel>('ISeriesEpisodesApiModel').to(SeriesEpisodesApiModel).inSingletonScope();
-    container.bind<ISeriesCollectionApiModel>('ISeriesCollectionApiModel').to(SeriesCollectionApiModel).inSingletonScope();
+    container
+        .bind<ISeriesCollectionApiModel>('ISeriesCollectionApiModel')
+        .to(SeriesCollectionApiModel)
+        .inSingletonScope();
     container.bind<IEpisodeWatchApiModel>('IEpisodeWatchApiModel').to(EpisodeWatchApiModel).inSingletonScope();
     container.bind<IAnnictSyncApiModel>('IAnnictSyncApiModel').to(AnnictSyncApiModel).inSingletonScope();
     container.bind<ISeriesMappingApiModel>('ISeriesMappingApiModel').to(SeriesMappingApiModel).inSingletonScope();

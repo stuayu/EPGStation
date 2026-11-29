@@ -100,7 +100,11 @@ abstract class StreamBaseModel<T> implements IStreamBaseModel<T> {
     /** 実際に選ばれたライブ上流を世代の診断既定値にする。 */
     protected setPlaybackBackend(backendId: string): void {
         if (this.playbackManager && this.playbackContext) {
-            this.playbackManager.attachBackend(this.playbackContext.playbackSessionId, this.playbackContext.generation, backendId);
+            this.playbackManager.attachBackend(
+                this.playbackContext.playbackSessionId,
+                this.playbackContext.generation,
+                backendId,
+            );
         }
     }
 

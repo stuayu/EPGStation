@@ -43,7 +43,8 @@ export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
         limit: number,
         userId: number | null = null,
     ): Promise<apid.SeriesEpisodesResult | null> {
-        if (!isFeatureEnabled(this.config.getConfig(), 'seriesLibrary')) throw new Error('SeriesLibraryFeatureIsDisabled');
+        if (!isFeatureEnabled(this.config.getConfig(), 'seriesLibrary'))
+            throw new Error('SeriesLibraryFeatureIsDisabled');
         if (!(await this.db.getSeries(seriesId))) return null;
         offset = Math.max(0, Math.floor(offset));
         limit = Math.min(100, Math.max(1, Math.floor(limit)));
@@ -55,14 +56,16 @@ export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
             list.push(row);
             groups.set(key, list);
         }
-        const sorted = [...groups.entries()].sort(([a], [b]) => a === null ? 1 : b === null ? -1 : 0);
+        const sorted = [...groups.entries()].sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : 0));
         const page = sorted.slice(offset, offset + limit);
         const pageRows = page.flatMap(([, values]) => values);
         const pageRecordedIds = pageRows.map(row => row.recordedId);
-        const pageEpisodeIds = [...new Set(page.flatMap(([key]) => key === null ? [] : [key]))];
+        const pageEpisodeIds = [...new Set(page.flatMap(([key]) => (key === null ? [] : [key])))];
         const [details, broadcastItems, recordingResults, manualRows] = await Promise.all([
             this.db.findEpisodeRecordingDetails(pageRecordedIds),
-            this.broadcasts.findByIds([...new Set(pageRows.flatMap(row => row.broadcastId == null ? [] : [row.broadcastId]))]),
+            this.broadcasts.findByIds([
+                ...new Set(pageRows.flatMap(row => (row.broadcastId == null ? [] : [row.broadcastId]))),
+            ]),
             this.findRecordingResults(pageRecordedIds),
             this.episodeWatch.findManualStates(userId, pageEpisodeIds),
         ]);
@@ -71,15 +74,18 @@ export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
         for (const row of manualRows) {
             const id = Number(row.episodeId);
             const current = manualByEpisode.get(id);
-            if (!current || Number(row.updatedAt) > current.updatedAt) manualByEpisode.set(id, { status: row.status, updatedAt: Number(row.updatedAt) });
+            if (!current || Number(row.updatedAt) > current.updatedAt)
+                manualByEpisode.set(id, { status: row.status, updatedAt: Number(row.updatedAt) });
         }
         // 保存先が切断・削除されているファイルを除き、同時アクセス数も制限する。
         const files = details.recorded.flatMap(recorded => recorded.videoFiles ?? []);
         const available = new Set<number>();
         for (let i = 0; i < files.length; i += 16) {
-            await Promise.all(files.slice(i, i + 16).map(async file => {
-                if (await this.isAvailable(file)) available.add(file.id);
-            }));
+            await Promise.all(
+                files.slice(i, i + 16).map(async file => {
+                    if (await this.isAvailable(file)) available.add(file.id);
+                }),
+            );
         }
         for (const recorded of details.recorded) {
             recorded.videoFiles = (recorded.videoFiles ?? []).filter(file => available.has(file.id));
@@ -87,17 +93,27 @@ export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
         const recordings = new Map(details.recorded.map(item => [Number(item.id), item]));
         const byBroadcast = new Map(broadcastItems.map(item => [Number(item.id), item]));
         const episodes: apid.SeriesEpisodeGroup[] = page.map(([key, items]) => {
-            const candidates = selectSeriesRecordings(items.flatMap(row => {
-                const rec = recordings.get(Number(row.recordedId));
-                if (!rec) return [];
-                const quality = evaluateRecordedQuality({
-                    dropLog: rec.dropLogFile ?? null,
-                    recordingResult: recordingResults.get(rec.id) ?? null,
-                    source: 'local',
-                });
-                return [{ recordedId: rec.id, source: 'local' as const, playable: (rec.videoFiles?.length ?? 0) > 0,
-                    online: true, qualityLevel: quality.level, videoFiles: rec.videoFiles ?? [] }];
-            }));
+            const candidates = selectSeriesRecordings(
+                items.flatMap(row => {
+                    const rec = recordings.get(Number(row.recordedId));
+                    if (!rec) return [];
+                    const quality = evaluateRecordedQuality({
+                        dropLog: rec.dropLogFile ?? null,
+                        recordingResult: recordingResults.get(rec.id) ?? null,
+                        source: 'local',
+                    });
+                    return [
+                        {
+                            recordedId: rec.id,
+                            source: 'local' as const,
+                            playable: (rec.videoFiles?.length ?? 0) > 0,
+                            online: true,
+                            qualityLevel: quality.level,
+                            videoFiles: rec.videoFiles ?? [],
+                        },
+                    ];
+                }),
+            );
             const ranked = new Map(candidates.map((candidate, index) => [candidate.recordedId, { candidate, index }]));
             const broadcastGroups = new Map<number | null, apid.SeriesEpisodeBroadcast>();
             for (const row of items) {
@@ -108,38 +124,69 @@ export default class SeriesEpisodesApiModel implements ISeriesEpisodesApiModel {
                 const id = broadcast?.id ?? null;
                 let group = broadcastGroups.get(id);
                 if (!group) {
-                    group = { broadcastId: id, channelId: broadcast ? Number(broadcast.channelId) : null,
-                        channelName: broadcast ? row.channelName : null, startAt: broadcast ? Number(broadcast.startAt) : null,
-                        airType: broadcast?.airType ?? 'unknown', broadcastComment: broadcast ? resolveBroadcastComment(broadcast) : null,
+                    group = {
+                        broadcastId: id,
+                        channelId: broadcast ? Number(broadcast.channelId) : null,
+                        channelName: broadcast ? row.channelName : null,
+                        startAt: broadcast ? Number(broadcast.startAt) : null,
+                        airType: broadcast?.airType ?? 'unknown',
+                        broadcastComment: broadcast ? resolveBroadcastComment(broadcast) : null,
                         // 放送回のサブタイトルを優先し、無ければ話数共通のタイトル
                         subTitle: resolveEpisodeDisplayTitle(row.broadcastSubTitle, row.episodeTitle),
-                        recordings: [] };
+                        recordings: [],
+                    };
                     broadcastGroups.set(id, group);
                 }
-                group.recordings.push({ recordedId: rec.id, videoFiles: (rec.videoFiles ?? []).map(f => ({
-                    id: f.id, type: f.type, name: f.name, size: Number(f.size), width: f.width, height: f.height, bitRate: f.bitRate,
-                })),
-                    qualityLevel: selected.candidate.qualityLevel, source: 'local', reasons: selected.candidate.reasons });
+                group.recordings.push({
+                    recordedId: rec.id,
+                    videoFiles: (rec.videoFiles ?? []).map(f => ({
+                        id: f.id,
+                        type: f.type,
+                        name: f.name,
+                        size: Number(f.size),
+                        width: f.width,
+                        height: f.height,
+                        bitRate: f.bitRate,
+                    })),
+                    qualityLevel: selected.candidate.qualityLevel,
+                    source: 'local',
+                    reasons: selected.candidate.reasons,
+                });
             }
-            for (const group of broadcastGroups.values()) group.recordings.sort((a, b) => ranked.get(a.recordedId)!.index - ranked.get(b.recordedId)!.index);
+            for (const group of broadcastGroups.values())
+                group.recordings.sort((a, b) => ranked.get(a.recordedId)!.index - ranked.get(b.recordedId)!.index);
             const ids = new Set(items.map(row => Number(row.recordedId)));
             // 話数の視聴状態は、話数に紐付く全録画のファイル単位履歴と手動設定から求める (EpisodeWatchStatus と同じ関数)
             const summary = summarizeEpisodeWatch(
-                details.histories.filter(h => ids.has(Number(h.recordedId))).map(h => ({
-                    recordedId: Number(h.recordedId), videoFileId: Number(h.videoFileId), status: h.status,
-                    position: Number(h.position), duration: Number(h.duration), updatedAt: Number(h.updatedAt),
-                })),
+                details.histories
+                    .filter(h => ids.has(Number(h.recordedId)))
+                    .map(h => ({
+                        recordedId: Number(h.recordedId),
+                        videoFileId: Number(h.videoFileId),
+                        status: h.status,
+                        position: Number(h.position),
+                        duration: Number(h.duration),
+                        updatedAt: Number(h.updatedAt),
+                    })),
                 key === null ? null : (manualByEpisode.get(key) ?? null),
             );
             const first = items[0];
             const best = candidates[0] && recordings.get(candidates[0].recordedId);
             // 話数の見出しは最も再生される録画 (最良候補) の放送回のサブタイトルを優先する
-            const bestRow = candidates[0] ? items.find(row => Number(row.recordedId) === candidates[0].recordedId) : undefined;
+            const bestRow = candidates[0]
+                ? items.find(row => Number(row.recordedId) === candidates[0].recordedId)
+                : undefined;
             const titleRow = bestRow ?? first;
-            return { episodeId: key, number: key === null ? null : Number(first.episodeNumber),
-                title: key === null ? null : resolveEpisodeDisplayTitle(titleRow.broadcastSubTitle, titleRow.episodeTitle),
-                comment: key === null ? null : first.episodeComment, thumbnail: best?.thumbnails?.[0] ? `./api/thumbnails/${best.thumbnails[0].id}` : null,
-                watchStatus: summary.hasState ? summary.status : null, broadcasts: [...broadcastGroups.values()] };
+            return {
+                episodeId: key,
+                number: key === null ? null : Number(first.episodeNumber),
+                title:
+                    key === null ? null : resolveEpisodeDisplayTitle(titleRow.broadcastSubTitle, titleRow.episodeTitle),
+                comment: key === null ? null : first.episodeComment,
+                thumbnail: best?.thumbnails?.[0] ? `./api/thumbnails/${best.thumbnails[0].id}` : null,
+                watchStatus: summary.hasState ? summary.status : null,
+                broadcasts: [...broadcastGroups.values()],
+            };
         });
         return { total: sorted.length, offset, limit, episodes };
     }

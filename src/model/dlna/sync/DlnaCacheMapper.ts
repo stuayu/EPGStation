@@ -1,4 +1,10 @@
-import type { DlnaDevice, DlnaItem, DlnaObject, DlnaProtectionValue, DlnaResource } from '../sidecar/DlnaSidecarProtocol';
+import type {
+    DlnaDevice,
+    DlnaItem,
+    DlnaObject,
+    DlnaProtectionValue,
+    DlnaResource,
+} from '../sidecar/DlnaSidecarProtocol';
 
 /** external_item の 1 行ぶん (lastSeenSyncId と stale を除く。同期処理が付ける) */
 export interface DlnaItemRow {

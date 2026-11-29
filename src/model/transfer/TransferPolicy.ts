@@ -154,8 +154,11 @@ namespace TransferPolicy {
      * @return string 空になった場合は 'recording'
      */
     export const sanitizeFileNameTitle = (title: string): string => {
-        // eslint-disable-next-line no-control-regex
-        const replaced = title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/gu, '_').replace(/\s+/gu, ' ').trim();
+        const replaced = title
+            // eslint-disable-next-line no-control-regex
+            .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/gu, '_')
+            .replace(/\s+/gu, ' ')
+            .trim();
         // 先頭のドットは隠しファイルになるため除く。末尾のドット・空白は Windows で無視されるため除く
         const trimmed = replaced.replace(/^\.+/u, '').replace(/[. ]+$/u, '');
         const limited = Array.from(trimmed).slice(0, FILE_NAME_TITLE_MAX_LENGTH).join('');

@@ -67,8 +67,14 @@ const MIB = 1024 * 1024;
 const RATE_WINDOW_MS = 5000;
 
 /** 直近 5 秒の受信量から 20 秒分の枝バッファ上限を求める。 */
-export function calculateLiveSourceBufferLimit(samples: ReadonlyArray<{ time: number; bytes: number }>, now: number): number {
-    const bytes = samples.reduce((sum, sample) => sum + (sample.time > now - RATE_WINDOW_MS && sample.time <= now ? sample.bytes : 0), 0);
+export function calculateLiveSourceBufferLimit(
+    samples: ReadonlyArray<{ time: number; bytes: number }>,
+    now: number,
+): number {
+    const bytes = samples.reduce(
+        (sum, sample) => sum + (sample.time > now - RATE_WINDOW_MS && sample.time <= now ? sample.bytes : 0),
+        0,
+    );
     return Math.min(256 * MIB, Math.max(32 * MIB, (bytes * 20 * 1000) / RATE_WINDOW_MS));
 }
 
@@ -92,7 +98,10 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
     private static readonly FIRST_DATA_TIMEOUT_MS = 10 * 1000;
     private static readonly SOURCE_STALLED_MS = 5 * 1000;
     private static readonly SWITCH_MIN_INTERVAL_MS = 30 * 1000;
-    private static readonly allBranches = new Map<Branch, { manager: LiveStreamSourceManageModel; source: SharedSource }>();
+    private static readonly allBranches = new Map<
+        Branch,
+        { manager: LiveStreamSourceManageModel; source: SharedSource }
+    >();
     private static readonly BUFFER_LIMIT_REASON = 'live source branch buffer limit exceeded';
     private static readonly TOTAL_BUFFER_LIMIT_REASON = 'live source total buffer limit exceeded';
     private static readonly SWITCH_EVENT = 'backendSwitch';
@@ -122,7 +131,11 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
         let source = this.sources.get(channelId);
         // EOF を出さずに止まった上流は、再接続も同じ無音の接続へ吸い込まれる。
         // 既存の枝も終了させ、次の視聴で正常な上流を開き直す。
-        if (source !== undefined && !source.closed && Date.now() - source.lastDataAt >= LiveStreamSourceManageModel.SOURCE_STALLED_MS) {
+        if (
+            source !== undefined &&
+            !source.closed &&
+            Date.now() - source.lastDataAt >= LiveStreamSourceManageModel.SOURCE_STALLED_MS
+        ) {
             this.handleUpstreamClosed(source, 'upstream stalled');
             source.stream.destroy();
             source = undefined;
@@ -240,7 +253,9 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
                 if (hasNext === false) {
                     throw err;
                 }
-                this.log.stream.warn(`live backend failover: ${channelId} ${provider.id} -> next candidate (${reason})`);
+                this.log.stream.warn(
+                    `live backend failover: ${channelId} ${provider.id} -> next candidate (${reason})`,
+                );
             }
         }
 
@@ -265,19 +280,35 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
         const startedAt = Date.now();
         let timedOut = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const request = provider.getServiceStream({ channelId, priority, decode: true, purpose: 'live', signal: controller.signal });
+        const request = provider.getServiceStream({
+            channelId,
+            priority,
+            decode: true,
+            purpose: 'live',
+            signal: controller.signal,
+        });
         // タイムアウト後に応答が届く実装でも、使われない接続を残さない。
-        void request.then(stream => { if (timedOut && !stream.destroyed) stream.destroy(); }, () => {});
-        const stream = firstDataTimeoutMs === null ? await request : await Promise.race([
-            request,
-            new Promise<never>((_, reject) => {
-                timer = setTimeout(() => {
-                    timedOut = true;
-                    controller.abort();
-                    reject(new Error(`NoDataWithin${firstDataTimeoutMs}ms`));
-                }, firstDataTimeoutMs);
-            }),
-        ]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
+        void request.then(
+            stream => {
+                if (timedOut && !stream.destroyed) stream.destroy();
+            },
+            () => {},
+        );
+        const stream =
+            firstDataTimeoutMs === null
+                ? await request
+                : await Promise.race([
+                      request,
+                      new Promise<never>((_, reject) => {
+                          timer = setTimeout(() => {
+                              timedOut = true;
+                              controller.abort();
+                              reject(new Error(`NoDataWithin${firstDataTimeoutMs}ms`));
+                          }, firstDataTimeoutMs);
+                      }),
+                  ]).finally(() => {
+                      if (timer !== undefined) clearTimeout(timer);
+                  });
         const source = this.createSource(channelId, provider.id, stream);
         try {
             if (firstDataTimeoutMs !== null) {
@@ -617,23 +648,30 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
 
     private enforceTotalLimit(): void {
         let total = 0;
-        let largest: { branch: Branch; manager: LiveStreamSourceManageModel; source: SharedSource; bytes: number } | undefined;
+        let largest:
+            { branch: Branch; manager: LiveStreamSourceManageModel; source: SharedSource; bytes: number } | undefined;
         for (const [branch, owner] of LiveStreamSourceManageModel.allBranches) {
             const bytes = owner.manager.getQueuedBytes(branch);
             total += bytes;
             if (largest == null || bytes > largest.bytes) largest = { branch, ...owner, bytes };
         }
         if (total > LiveStreamSourceManageModel.MAX_TOTAL_BUFFER_BYTES && largest != null) {
-            largest.manager.failBranch(largest.source, largest.branch, LiveStreamSourceManageModel.TOTAL_BUFFER_LIMIT_REASON);
+            largest.manager.failBranch(
+                largest.source,
+                largest.branch,
+                LiveStreamSourceManageModel.TOTAL_BUFFER_LIMIT_REASON,
+            );
             this.enforceTotalLimit();
         }
     }
 
-    private failBranch(source: SharedSource, branch: Branch, reason = LiveStreamSourceManageModel.BUFFER_LIMIT_REASON): void {
+    private failBranch(
+        source: SharedSource,
+        branch: Branch,
+        reason = LiveStreamSourceManageModel.BUFFER_LIMIT_REASON,
+    ): void {
         branch.stats.disconnectReason = reason;
-        this.log.stream.warn(
-            `${reason}: ${source.channelId} (queued: ${this.getQueuedBytes(branch)})`,
-        );
+        this.log.stream.warn(`${reason}: ${source.channelId} (queued: ${this.getQueuedBytes(branch)})`);
         branch.stream.destroy(new Error(reason));
         this.release(source, branch);
     }

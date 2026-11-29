@@ -54,7 +54,8 @@ export default class SeriesCollectionApiModel implements ISeriesCollectionApiMod
      * @return Promise<apid.SeriesCollection | null> シリーズが無い場合は null
      */
     public async get(seriesId: number, now: number = Date.now()): Promise<apid.SeriesCollection | null> {
-        if (!isFeatureEnabled(this.config.getConfig(), 'seriesLibrary')) throw new Error('SeriesLibraryFeatureIsDisabled');
+        if (!isFeatureEnabled(this.config.getConfig(), 'seriesLibrary'))
+            throw new Error('SeriesLibraryFeatureIsDisabled');
         const series = await this.seriesDB.getSeries(seriesId);
         if (!series) return null;
 
@@ -106,9 +107,16 @@ export default class SeriesCollectionApiModel implements ISeriesCollectionApiMod
                 bestRecordedId: slot.bestRecordedId,
                 listIndex: slot.listIndex,
                 reasons: slot.reasons,
-                replacements: this.needsReplacement(slot) && programs !== null && programs.length > 0
-                    ? pickReplacementCandidates(programs, series.normalizedTitle, slot.episodeNumber!, now, slot.seasonNumber ?? 1)
-                    : [],
+                replacements:
+                    this.needsReplacement(slot) && programs !== null && programs.length > 0
+                        ? pickReplacementCandidates(
+                              programs,
+                              series.normalizedTitle,
+                              slot.episodeNumber!,
+                              now,
+                              slot.seasonNumber ?? 1,
+                          )
+                        : [],
             })),
         };
     }
@@ -222,7 +230,16 @@ export default class SeriesCollectionApiModel implements ISeriesCollectionApiMod
      * @return Promise<FutureProgramCandidate[] | null> 検索に失敗した場合は null
      */
     private async findFuturePrograms(keyword: string): Promise<FutureProgramCandidate[] | null> {
-        const searchOption: apid.RuleSearchOption = { keyword, name: true, GR: true, BS: true, CS: true, SKY: true, BS4K: true, CS4K: true };
+        const searchOption: apid.RuleSearchOption = {
+            keyword,
+            name: true,
+            GR: true,
+            BS: true,
+            CS: true,
+            SKY: true,
+            BS4K: true,
+            CS4K: true,
+        };
         for (let i = 1; i <= 40; i++) (searchOption as Record<string, unknown>)[`NW${i}`] = true;
         try {
             const programs = await this.programDB.findRule({ searchOption });

@@ -60,7 +60,12 @@ export default class DlnaDB implements IDlnaDB {
             .execute();
     }
 
-    public async findItemPage(deviceId: number, parentId: string, offset: number, limit: number): Promise<DlnaItemPage> {
+    public async findItemPage(
+        deviceId: number,
+        parentId: string,
+        offset: number,
+        limit: number,
+    ): Promise<DlnaItemPage> {
         const c = await this.op.getConnection();
         const repo = c.getRepository(ExternalItem);
         const where = { deviceId, parentId };
@@ -97,9 +102,7 @@ export default class DlnaDB implements IDlnaDB {
         }
         const c = await this.op.getConnection();
         for (let i = 0; i < items.length; i += DlnaDB.INSERT_CHUNK_SIZE) {
-            await c
-                .getRepository(ExternalItem)
-                .insert(items.slice(i, i + DlnaDB.INSERT_CHUNK_SIZE));
+            await c.getRepository(ExternalItem).insert(items.slice(i, i + DlnaDB.INSERT_CHUNK_SIZE));
         }
     }
 

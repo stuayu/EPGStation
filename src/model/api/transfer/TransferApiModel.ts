@@ -26,7 +26,13 @@ export default class TransferApiModel implements ITransferApiModel {
 
         return {
             job: toTransferJobView(job),
-            events: events.map(event => ({ id: event.id, jobId: event.jobId, at: Number(event.at), state: event.state as TransferState, message: event.message })),
+            events: events.map(event => ({
+                id: event.id,
+                jobId: event.jobId,
+                at: Number(event.at),
+                state: event.state as TransferState,
+                message: event.message,
+            })),
         };
     }
 

@@ -30,7 +30,10 @@ export const handleTransferError = (res: Response, error: unknown): void => {
  */
 export const parseStateQuery = (value: unknown): TransferState[] | undefined => {
     const raw = Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
-    const states = raw.filter((state): state is TransferState => typeof state === 'string' && (TRANSFER_STATES as readonly string[]).includes(state));
+    const states = raw.filter(
+        (state): state is TransferState =>
+            typeof state === 'string' && (TRANSFER_STATES as readonly string[]).includes(state),
+    );
 
     return states.length > 0 ? states : undefined;
 };

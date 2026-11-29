@@ -95,7 +95,10 @@ export default class TransferJobDB implements ITransferJobDB {
         await c.getRepository(MediaTransferJob).update({ id }, values);
     }
 
-    public async addEvent(jobId: number, event: { state: TransferState; message: string | null; at: number }): Promise<void> {
+    public async addEvent(
+        jobId: number,
+        event: { state: TransferState; message: string | null; at: number },
+    ): Promise<void> {
         const c = await this.op.getConnection();
         await c.getRepository(MediaTransferEvent).insert({
             jobId,

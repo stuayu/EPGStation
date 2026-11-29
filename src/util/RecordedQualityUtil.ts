@@ -32,7 +32,10 @@ export function evaluateRecordedQuality(input: RecordedQualityInput): RecordedQu
         // しきい値未満のスクランブル (選局直後などの一過性) は異常として扱わない
         reasons.push({
             code: 'verified-normal',
-            message: log.scramblingCnt === 0 ? 'ドロップログに異常はありません。' : '一過性のスクランブルのみで、継続的な異常はありません。',
+            message:
+                log.scramblingCnt === 0
+                    ? 'ドロップログに異常はありません。'
+                    : '一過性のスクランブルのみで、継続的な異常はありません。',
         });
         return { level: 'verified-normal', severity: 'none', reasons, counts };
     }

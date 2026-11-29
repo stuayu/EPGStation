@@ -441,7 +441,9 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
         if (candidates.length === 0) {
             throw new Error(`BackendIsNotAvailable: channelId: ${reserve.channelId}, purpose: record`);
         }
-        const firstDataTimeoutMs = resolveRecordingRetryConfig(this.configuration.getConfig().recording).firstDataTimeoutMs;
+        const firstDataTimeoutMs = resolveRecordingRetryConfig(
+            this.configuration.getConfig().recording,
+        ).firstDataTimeoutMs;
         const failures: string[] = [];
         const isAborted = (): boolean => abortSignal?.aborted === true;
         for (let index = 0; index < candidates.length; index++) {
@@ -476,7 +478,8 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
             } catch (err: unknown) {
                 const message = BackendUrlRedactor.redactText(err instanceof Error ? err.message : String(err));
                 // 録画の中止による失敗はバックエンドの障害ではないため、遮断器へ報告しない
-                if (failover === true && isAborted() === false) this.backendRouter.reportStreamFailure(provider.id, message);
+                if (failover === true && isAborted() === false)
+                    this.backendRouter.reportStreamFailure(provider.id, message);
                 if (isLast === true || isAborted()) throw err;
                 failures.push(`${provider.id}: ${message}`);
                 this.log.system.warn(

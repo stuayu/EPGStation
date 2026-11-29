@@ -44,7 +44,12 @@ export const resolveTransferConfig = (input: IConfigFile['transfer'] | undefined
     const source = input ?? {};
 
     return {
-        maxConcurrent: clampInt(source.maxConcurrent, TransferConfig.DEFAULT_MAX_CONCURRENT, 1, TransferConfig.MAX_CONCURRENT_LIMIT),
+        maxConcurrent: clampInt(
+            source.maxConcurrent,
+            TransferConfig.DEFAULT_MAX_CONCURRENT,
+            1,
+            TransferConfig.MAX_CONCURRENT_LIMIT,
+        ),
         waitWhileRecordingCount: clampInt(
             source.waitWhileRecordingCount,
             TransferConfig.DEFAULT_WAIT_WHILE_RECORDING_COUNT,

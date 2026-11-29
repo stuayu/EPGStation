@@ -186,7 +186,8 @@ function classifyGroup(
     }
     const bestRow = byId.get(best.recordedId)!;
     const hasOtherBroadcastIssue = ranked.some(
-        candidate => ISSUE_LEVELS.has(candidate.qualityLevel) && !isSameBroadcast(bestRow, byId.get(candidate.recordedId)!),
+        candidate =>
+            ISSUE_LEVELS.has(candidate.qualityLevel) && !isSameBroadcast(bestRow, byId.get(candidate.recordedId)!),
     );
     return {
         state: hasOtherBroadcastIssue ? 'alternative' : 'saved',
@@ -305,7 +306,10 @@ export function buildSeriesCollection(input: BuildSeriesCollectionInput): Series
         }
         const total = input.totalEpisodesBySeason?.[season];
         const totalMax = typeof total === 'number' && total > 0 ? Math.floor(total) : 0;
-        const upper = Math.min(SERIES_COLLECTION_MAX_EPISODE_NUMBER, Math.max(totalMax, Math.floor(observedMax), registeredMax));
+        const upper = Math.min(
+            SERIES_COLLECTION_MAX_EPISODE_NUMBER,
+            Math.max(totalMax, Math.floor(observedMax), registeredMax),
+        );
         for (let n = 1; n <= upper; n++) numbers.add(n);
         numbersBySeason.set(season, numbers);
         observedMaxBySeason.set(season, observedMax);
@@ -444,7 +448,11 @@ export function pickReplacementCandidates(
         .filter(({ startAt }) => startAt > now)
         .filter(({ program }) => {
             const parsed = parseSeriesInfo(program.name);
-            return parsed.normalizedTitle === normalizedTitle && parsed.episodeNumber === episodeNumber && parsed.seasonNumber === seasonNumber;
+            return (
+                parsed.normalizedTitle === normalizedTitle &&
+                parsed.episodeNumber === episodeNumber &&
+                parsed.seasonNumber === seasonNumber
+            );
         })
         .sort((a, b) => a.startAt - b.startAt)
         .slice(0, SERIES_COLLECTION_MAX_REPLACEMENTS)

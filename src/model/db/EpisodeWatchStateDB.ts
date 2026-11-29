@@ -115,7 +115,9 @@ export default class EpisodeWatchStateDB implements IEpisodeWatchStateDB {
         const c = await this.op.getConnection();
         const result: { id: number; title: string | null }[] = [];
         for (const chunk of EpisodeWatchStateDB.chunks(ids)) {
-            const rows = await c.getRepository(Series).find({ where: { id: In(chunk) }, select: { id: true, title: true } });
+            const rows = await c
+                .getRepository(Series)
+                .find({ where: { id: In(chunk) }, select: { id: true, title: true } });
             result.push(...rows.map(row => ({ id: row.id, title: row.title ?? null })));
         }
 

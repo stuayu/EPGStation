@@ -120,7 +120,9 @@ export default class TransferRegistrar implements ITransferRegistrar {
         }
         this.recordedEvent.emitAddUploadedVideoFile(videoFileId, isNewRecorded, recordedId);
 
-        this.log.system.info(`transfer registered: recordedId: ${recordedId} videoFileId: ${videoFileId} new: ${isNewRecorded}`);
+        this.log.system.info(
+            `transfer registered: recordedId: ${recordedId} videoFileId: ${videoFileId} new: ${isNewRecorded}`,
+        );
 
         return { recordedId, videoFileId, bytes: verified.bytes, sha256: verified.sha256 };
     }
@@ -213,9 +215,14 @@ export default class TransferRegistrar implements ITransferRegistrar {
      * @param meta: TransferJobMeta | null
      * @return Promise<apid.ChannelId | null>
      */
-    private async resolveChannelId(tsInfo: TsInfo | null, meta: TransferJobMeta | null): Promise<apid.ChannelId | null> {
+    private async resolveChannelId(
+        tsInfo: TsInfo | null,
+        meta: TransferJobMeta | null,
+    ): Promise<apid.ChannelId | null> {
         if (tsInfo !== null && tsInfo.networkId !== null && tsInfo.serviceId !== null) {
-            const channel = await this.channelDB.findNetworkIdAndServiceId(tsInfo.networkId, tsInfo.serviceId).catch(() => null);
+            const channel = await this.channelDB
+                .findNetworkIdAndServiceId(tsInfo.networkId, tsInfo.serviceId)
+                .catch(() => null);
             if (channel !== null) return channel.id;
         }
         if (meta?.channelName !== null && typeof meta?.channelName === 'string' && meta.channelName !== '') {

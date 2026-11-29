@@ -503,11 +503,15 @@ export default class SeriesDB implements ISeriesDB {
             };
         });
     }
-    public async findEpisodeRecordingDetails(ids: number[]): Promise<{ recorded: Recorded[]; histories: WatchHistory[] }> {
+    public async findEpisodeRecordingDetails(
+        ids: number[],
+    ): Promise<{ recorded: Recorded[]; histories: WatchHistory[] }> {
         if (ids.length === 0) return { recorded: [], histories: [] };
         const c = await this.op.getConnection();
         const [recorded, histories] = await Promise.all([
-            c.getRepository(Recorded).find({ where: { id: In(ids) }, relations: { videoFiles: true, thumbnails: true, dropLogFile: true } }),
+            c
+                .getRepository(Recorded)
+                .find({ where: { id: In(ids) }, relations: { videoFiles: true, thumbnails: true, dropLogFile: true } }),
             c.getRepository(WatchHistory).find({ where: { recordedId: In(ids) } }),
         ]);
         return { recorded, histories };
@@ -705,8 +709,8 @@ export default class SeriesDB implements ISeriesDB {
                 previousEpisodeId: value.previous?.episodeId ?? null,
                 previousAirType: value.previous?.airType ?? null,
                 // 既存 MySQL の varchar(32) に収まる形式。旧履歴の値は従来どおり読める。
-                previousMatchMethod: value.previous == null ? null :
-                    `${value.previous.matchMethod}:${value.previous.broadcastId ?? ''}`,
+                previousMatchMethod:
+                    value.previous == null ? null : `${value.previous.matchMethod}:${value.previous.broadcastId ?? ''}`,
                 previousConfidence: value.previous?.confidence ?? null,
                 previousManualLock: value.previous?.manualLock ?? null,
                 undone: false,

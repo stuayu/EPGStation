@@ -44,7 +44,10 @@ export const VIDEO_SHORTCUTS: VideoShortcut[] = [
  * @param options kind: 再生種別 / keyboardShortcutEnabled: 端末設定が有効か
  * @return VideoShortcut[]
  */
-export function getVideoShortcutHelpItems(options: { kind: 'live' | 'recorded'; keyboardShortcutEnabled: boolean }): VideoShortcut[] {
+export function getVideoShortcutHelpItems(options: {
+    kind: 'live' | 'recorded';
+    keyboardShortcutEnabled: boolean;
+}): VideoShortcut[] {
     return VIDEO_SHORTCUTS.filter(item => {
         if (item.code === undefined) return true;
         if (options.keyboardShortcutEnabled !== true) return false;

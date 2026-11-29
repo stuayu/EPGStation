@@ -1225,7 +1225,11 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         reason: 'notYetWired',
         fields: [
             { path: 'transfer.maxConcurrent', label: '同時に実行する転送の上限 (1〜4)', type: 'number' },
-            { path: 'transfer.waitWhileRecordingCount', label: '録画中の本数がこの値以上なら転送を待つ', type: 'number' },
+            {
+                path: 'transfer.waitWhileRecordingCount',
+                label: '録画中の本数がこの値以上なら転送を待つ',
+                type: 'number',
+            },
             { path: 'transfer.finalizeDelaySec', label: 'FINALIZE 前の待ち秒数 (0〜60)', type: 'number' },
             { path: 'transfer.receivePort', label: 'ダビング受信の待受ポート', type: 'number' },
         ],

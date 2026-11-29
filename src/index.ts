@@ -292,7 +292,9 @@ const installShutdownHandlers = (): void => {
         async signal => {
             log.system.info(`Operator shutdown requested: ${signal}`);
             await container.get<IRecordingManageModel>('IRecordingManageModel').shutdown();
-            await container.get<import('./model/transfer/ITransferJobManageModel').default>('ITransferJobManageModel').stop();
+            await container
+                .get<import('./model/transfer/ITransferJobManageModel').default>('ITransferJobManageModel')
+                .stop();
             await container.get<import('./model/dlna/sync/IDlnaSyncModel').default>('IDlnaSyncModel').stop();
             try {
                 await telemetry.shutdown();

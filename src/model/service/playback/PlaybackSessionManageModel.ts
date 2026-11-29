@@ -96,7 +96,8 @@ export default class PlaybackSessionManageModel implements IPlaybackSessionManag
             playbackSessionId: id,
             generation,
             streamId: input.streamId === undefined ? (session.streams.get(generation) ?? null) : input.streamId,
-            backendId: input.backendId === undefined ? (session.backends.get(generation) ?? 'default') : input.backendId,
+            backendId:
+                input.backendId === undefined ? (session.backends.get(generation) ?? 'default') : input.backendId,
             sequence: ++session.sequence,
             timestamp: Date.now(),
         };

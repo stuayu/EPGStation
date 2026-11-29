@@ -260,7 +260,10 @@ export interface PlaybackFreezeSample {
 }
 
 /** 現在位置を含む連続バッファの残り秒数。取得失敗時は null。 */
-export const getPlaybackBufferedAhead = (ranges: Pick<TimeRanges, 'length' | 'start' | 'end'>, currentTime: number): number | null => {
+export const getPlaybackBufferedAhead = (
+    ranges: Pick<TimeRanges, 'length' | 'start' | 'end'>,
+    currentTime: number,
+): number | null => {
     try {
         for (let i = 0; i < ranges.length; i++) {
             const start = ranges.start(i);
@@ -274,7 +277,10 @@ export const getPlaybackBufferedAhead = (ranges: Pick<TimeRanges, 'length' | 'st
 };
 
 /** timeupdate を間引きつつ 30 秒の履歴と waiting/poll を保持する。 */
-export const appendPlaybackFreezeSample = (samples: readonly PlaybackFreezeSample[], sample: PlaybackFreezeSample): PlaybackFreezeSample[] => {
+export const appendPlaybackFreezeSample = (
+    samples: readonly PlaybackFreezeSample[],
+    sample: PlaybackFreezeSample,
+): PlaybackFreezeSample[] => {
     const recent = samples.filter(item => item.at >= sample.at - 30_000 && item.at <= sample.at);
     if (sample.event === 'timeupdate') {
         const previous = [...recent].reverse().find(item => item.event === 'timeupdate');
@@ -400,22 +406,43 @@ export const classifyPlaybackFreeze = (
     if (presented === 'flat' || decoded === 'flat') {
         // 停止した 5 秒の直前にも同じ長さの窓を設け、同じ計数器が平均 5 fps 超で進んだことを確認する。
         // 静止画コンテンツや観測開始直後のフレーム数停止を、故障と誤認しない。
-        const previous = observed.filter(sample => sample.at >= windowStart - config.freezeWindowMs && sample.at <= windowStart);
-        if (previous.length < 2 || previous[0].at - (windowStart - config.freezeWindowMs) > config.freezeCoverageToleranceMs ||
+        const previous = observed.filter(
+            sample => sample.at >= windowStart - config.freezeWindowMs && sample.at <= windowStart,
+        );
+        if (
+            previous.length < 2 ||
+            previous[0].at - (windowStart - config.freezeWindowMs) > config.freezeCoverageToleranceMs ||
             windowStart - previous[previous.length - 1].at > config.freezeCoverageToleranceMs ||
-            previous.some(sample => sample.paused || sample.seeking || sample.hidden || sample.readyState < 2 || !sample.hasVideoTrack)) return none;
+            previous.some(
+                sample =>
+                    sample.paused || sample.seeking || sample.hidden || sample.readyState < 2 || !sample.hasVideoTrack,
+            )
+        )
+            return none;
         const wasMoving = (key: 'presentedFrames' | 'totalVideoFrames'): boolean => {
             const values = previous.filter(sample => sample[key] !== null && Number.isFinite(sample[key]));
             if (values.length < 2) return false;
             const start = values[0];
             const end = values[values.length - 1];
-            if (start.at - (windowStart - config.freezeWindowMs) > config.freezeCoverageToleranceMs ||
-                windowStart - end.at > config.freezeCoverageToleranceMs) return false;
+            if (
+                start.at - (windowStart - config.freezeWindowMs) > config.freezeCoverageToleranceMs ||
+                windowStart - end.at > config.freezeCoverageToleranceMs
+            )
+                return false;
             const elapsed = (end.at - start.at) / 1000;
-            return elapsed > 0 && ((end[key] as number) - (start[key] as number)) / elapsed > 5 &&
-                values.every((value, index) => index === 0 || (value[key] as number) >= (values[index - 1][key] as number));
+            return (
+                elapsed > 0 &&
+                ((end[key] as number) - (start[key] as number)) / elapsed > 5 &&
+                values.every(
+                    (value, index) => index === 0 || (value[key] as number) >= (values[index - 1][key] as number),
+                )
+            );
         };
-        if (!(presented === 'flat' && wasMoving('presentedFrames')) && !(decoded === 'flat' && wasMoving('totalVideoFrames'))) return none;
+        if (
+            !(presented === 'flat' && wasMoving('presentedFrames')) &&
+            !(decoded === 'flat' && wasMoving('totalVideoFrames'))
+        )
+            return none;
         return { kind: 'video-frozen', reason: 'video-frozen' };
     }
 
