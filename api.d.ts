@@ -3407,8 +3407,21 @@ export interface AddProgramReminderOption { programId: ProgramId; minutesBefore:
 /** 録画品質の判定結果。数値を取得できない場合は counts を null とする。 */
 export type RecordedQualityLevel = 'verified-normal' | 'assumed-normal' | 'drop-detected' | 'scramble-detected' | 'incomplete' | 'unknown';
 export type RecordedQualitySeverity = 'none' | 'warning' | 'error';
+/**
+ * 判定理由の code。判定結果と同じ値 (level) のほかに、unknown の不足理由を表す値を持つ。
+ * 不足理由: no-drop-log (ドロップログなし) / no-session (録画セッション情報なし) / inspection-pending (品質検査待ち) /
+ * storage-offline (保存先オフライン) / analysis-failed (ファイル解析失敗) / insufficient-evidence (判定材料不足)
+ */
+export type RecordedQualityReasonCode =
+    | RecordedQualityLevel
+    | 'no-drop-log'
+    | 'no-session'
+    | 'inspection-pending'
+    | 'storage-offline'
+    | 'analysis-failed'
+    | 'insufficient-evidence';
 export interface RecordedQualityReason {
-    code: RecordedQualityLevel;
+    code: RecordedQualityReasonCode;
     message: string;
 }
 export interface RecordedQuality {
@@ -3417,10 +3430,25 @@ export interface RecordedQuality {
     reasons: RecordedQualityReason[];
     counts: { error: number; drop: number; scrambling: number } | null;
 }
+/** 実ファイルの検査結果。inspectedRangeClean は検査範囲を見ていないなら null (false は検査範囲に異常あり) */
+export interface RecordedQualityInspection {
+    fileExists: boolean;
+    containerParsed: boolean;
+    hasVideoOrAudio: boolean;
+    durationPlausible: boolean;
+    inspectedRangeClean: boolean | null;
+}
 export interface RecordedQualityInput {
     dropLog: Pick<DropLogFile, 'errorCnt' | 'dropCnt' | 'scramblingCnt'> | null;
+    /** 録画結果。録画セッションが無い録画は null (status/gapSec が null なのは「結果はあるが内容が不明」) */
     recordingResult: { status: RecordedItem['recordingStatus'] | null; gapSec: number | null } | null;
     source: 'local' | 'external' | null;
+    /** ファイル検査結果。未指定・null は未検査 (ドロップログの無い録画を正常相当にする根拠の 1 つ) */
+    inspection?: RecordedQualityInspection | null;
+    /** 保存先が切断・削除されている。未指定は false。判定は unknown (削除扱いにはしない) */
+    storageOffline?: boolean;
+    /** ファイル解析 (ffprobe など) が失敗した。未指定は false */
+    analysisFailed?: boolean;
 }
 
 /** 話数ごとにページングした録画候補 */
@@ -3454,6 +3482,8 @@ export interface SeriesEpisodeRecording {
     recordedId: number;
     videoFiles: Array<{ id: number; type: string; name: string; size: number; width: number | null; height: number | null; bitRate: number | null }>;
     qualityLevel: RecordedQualityLevel;
+    /** qualityLevel が unknown のときの不足理由 (RecordedQualityReason.code)。サーバが付けたときだけ入る */
+    qualityReasonCodes?: RecordedQualityReasonCode[];
     source: 'local';
     reasons: string[];
 }
