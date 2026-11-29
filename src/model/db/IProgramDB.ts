@@ -21,6 +21,8 @@ export interface FindRuleOption {
     searchOption: apid.RuleSearchOption;
     reserveOption?: apid.RuleReserveOption;
     limit?: number;
+    /** Cache-based ranking needs every matched candidate before applying its final page limit. */
+    skipLimit?: boolean;
 }
 
 /**

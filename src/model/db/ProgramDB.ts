@@ -674,7 +674,7 @@ export default class ProgramDB implements IProgramDB {
 
         // あいまい照合・分指定は SQL の半角列/時単位列で正確に表せないため、
         // 他の条件で候補を絞った後にメモリ上で評価する。
-        if (option.searchOption.isFuzzy !== true) {
+        if (option.searchOption.isFuzzy !== true && option.skipLimit !== true) {
             queryBuilder.limit(option.limit);
         }
 
@@ -698,7 +698,11 @@ export default class ProgramDB implements IProgramDB {
             }
             return true;
         });
-        return option.searchOption.isFuzzy === true || hasMinuteTimes ? filtered.slice(0, option.limit) : filtered;
+        return option.skipLimit === true
+            ? filtered
+            : option.searchOption.isFuzzy === true || hasMinuteTimes
+              ? filtered.slice(0, option.limit)
+              : filtered;
     }
 
     private matchFuzzyKeywords(program: Program, option: apid.RuleSearchOption): boolean {

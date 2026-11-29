@@ -37,6 +37,7 @@
                 <span>{{ item.display.channelName }}</span>
             </div>
             <div class="text text-caption font-weight-light">{{ item.display.time }} ({{ item.display.durationText }})</div>
+            <RecordedToruSnapshot :recorded="item.recordedItem" :compact="true" class="mt-1"></RecordedToruSnapshot>
             <div v-if="typeof item.display.watchStatus !== 'undefined'" class="watch-progress">
                 <v-chip size="x-small" :color="watchStatusColor(item.display.watchStatus)">
                     {{ watchStatusLabel(item.display.watchStatus) }}
@@ -65,6 +66,7 @@
 import RecordedQualityOverlay from '@/components/recorded/RecordedQualityOverlay.vue';
 import RecordedItemMenu from '@/components/recorded/RecordedItemMenu.vue';
 import OfflineDownloadBadge from '@/components/recorded/OfflineDownloadBadge.vue';
+import RecordedToruSnapshot from '@/components/toru/RecordedToruSnapshot.vue';
 import { RecordedDisplayData } from '@/model/state/recorded/IRecordedUtil';
 import WatchStatusUtil from '@/util/WatchStatusUtil';
 import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
@@ -73,6 +75,7 @@ import * as apid from '../../../../api';
 @Component({
     components: {
         RecordedQualityOverlay,
+        RecordedToruSnapshot,
         RecordedItemMenu,
         OfflineDownloadBadge,
     },

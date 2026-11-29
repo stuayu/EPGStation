@@ -7,7 +7,7 @@
         >
             <template v-slot:menu>
                 <GuideTimeSelector v-if="isLoading === false"></GuideTimeSelector>
-                <GuideMainMenu v-on:updatedgenre="onUpdateGenre"></GuideMainMenu>
+                <GuideMainMenu v-on:updatedgenre="onUpdateGenre" v-on:updatedtorudisplay="onUpdateToruDisplayMode"></GuideMainMenu>
             </template>
         </TitleBar>
         <div class="app-content guide" v-bind:class="darkClassList">
@@ -66,6 +66,9 @@ import IGuideState, { FetchGuideOption } from '@/model/state/guide/IGuideState';
 import IScrollPositionState from '@/model/state/IScrollPositionState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { IGuideSizeSettingStorageModel } from '@/model/storage/guide/IGuideSizeSettingStorageModel';
+import IToruState from '@/model/state/toru/IToruState';
+import { IToruDisplaySettingStorageModel } from '@/model/storage/toru/IToruDisplaySettingStorageModel';
+import { ToruGuideDisplayMode } from '@/util/ToruDisplayTypes';
 import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISettingStorageModel';
 import GuideRouteUtil from '@/util/GuideRouteUtil';
 import UaUtil from '@/util/UaUtil';
@@ -115,11 +118,87 @@ class Guide extends Vue {
     private sizeSetting = container.get<IGuideSizeSettingStorageModel>('IGuideSizeSettingStorageModel');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
     private socketIoModel: ISocketIOModel = container.get<ISocketIOModel>('ISocketIOModel');
+    private toruState: IToruState = container.get<IToruState>('IToruState');
+    private toruDisplaySetting: IToruDisplaySettingStorageModel = container.get<IToruDisplaySettingStorageModel>('IToruDisplaySettingStorageModel');
     private reminderApi: IReminderApiModel = container.get<IReminderApiModel>('IReminderApiModel');
     // socket.io の通知はメソッドで受ける (クラスフィールドのコールバックだと this が Vue インスタンスにならず、画面へ反映されない)
     public onUpdateStatus(): void {
         this.guideState.updateReserves();
         void this.updateReminderIndicators();
+    }
+
+    /**
+     * トル数の取得結果を番組表へ反映する (変わった番組の要素だけ更新する)
+     * @param programIds: number[] 変更のあった番組 ID
+     */
+    public onToruChanged(programIds: number[]): void {
+        this.guideState.applyToruCounts(programIds, (programId: number) => this.toruState.getCount(programId));
+    }
+
+    /**
+     * 番組表を描画した後、表示中の番組のトル数を反映して未取得分を取りに行く
+     */
+    private syncToru(): void {
+        const programIds = this.guideState.getProgramIds();
+        this.applyToruCounts(programIds);
+        void this.loadToru(programIds);
+    }
+
+    /**
+     * キャッシュの現在値を指定番組の DOM に部分反映する
+     * @param programIds: number[]
+     */
+    private applyToruCounts(programIds: number[]): void {
+        this.guideState.applyToruCounts(programIds, (programId: number) => this.toruState.getCount(programId));
+    }
+
+    /**
+     * 未取得のトル数を取得する。失敗時は番組表の表示をそのまま残す (0 とは描かない)
+     * @param programIds: number[]
+     */
+    private async loadToru(programIds: number[]): Promise<void> {
+        if (programIds.length === 0) return;
+        try {
+            await this.toruState.fetchStatus();
+            await this.toruState.fetchCounts(programIds);
+            // 機能無効化時は fetchStatus が共有キャッシュを消す。変更通知が無い実装でも
+            // 番組表側に残った古い値を消すため、取得後のキャッシュを再反映する。
+            this.applyToruCounts(programIds);
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
+    /**
+     * トル数の表示モードを変える
+     * @param mode: string
+     */
+    public onUpdateToruDisplayMode(mode: string): void {
+        const value = mode as ToruGuideDisplayMode;
+        this.guideState.setToruDisplayMode(value);
+    }
+
+    /**
+     * アプリ復帰時・再接続時に取り直す (取得済みの番組も対象。10 分以内は省略)
+     */
+    public onVisibilityChange(): void {
+        if (document.visibilityState !== 'visible') return;
+        void this.refreshToru();
+    }
+
+    public onSocketConnect(): void {
+        void this.refreshToru();
+    }
+
+    private async refreshToru(): Promise<void> {
+        try {
+            await this.toruState.fetchStatus();
+            await this.toruState.refreshAll();
+            // 無効状態や照合不能を含め、現在のキャッシュを番組表へ部分反映する。
+            this.applyToruCounts(this.guideState.getProgramIds());
+        } catch (err) {
+            console.error(err);
+        }
     }
 
     private async updateReminderIndicators(): Promise<void> {
@@ -193,6 +272,12 @@ class Guide extends Vue {
         this.socketIoModel.onUpdateState(this.onUpdateStatus);
         this.socketIoModel.onUpdateOnAirProgram(this.onUpdateOnAirProgram);
         this.socketIoModel.onUpdateProgram(this.onUpdateProgramUpdated);
+        this.socketIoModel.onConnect(this.onSocketConnect);
+
+        // トル数: 表示モードと変更通知、復帰時の取り直し
+        this.guideState.setToruDisplayMode(this.toruDisplaySetting.getSavedValue().guide);
+        this.toruState.addChangeListener(this.onToruChanged);
+        document.addEventListener('visibilitychange', this.onVisibilityChange, false);
 
         if (UaUtil.isiOS() === true) {
             // html の class に guide を追加
@@ -209,6 +294,9 @@ class Guide extends Vue {
         this.socketIoModel.offUpdateState(this.onUpdateStatus);
         this.socketIoModel.offUpdateOnAirProgram(this.onUpdateOnAirProgram);
         this.socketIoModel.offUpdateProgram(this.onUpdateProgramUpdated);
+        this.socketIoModel.offConnect(this.onSocketConnect);
+        this.toruState.removeChangeListener(this.onToruChanged);
+        document.removeEventListener('visibilitychange', this.onVisibilityChange, false);
 
         if (this.pendingRefreshTimer !== null) {
             clearTimeout(this.pendingRefreshTimer);
@@ -529,6 +617,7 @@ class Guide extends Vue {
 
         this.setDisplayRange();
         this.updateVisibleProgramDoms();
+        this.syncToru();
     }
 
     /**
@@ -862,6 +951,25 @@ $window-width: 600px
 
             .description
                 white-space: pre-wrap
+            /* トル数: 色・アイコン・数値で示す。セル全体の背景色は変えない */
+            .toru
+                display: flex
+                align-items: center
+                gap: 2px
+                font-weight: bold
+                line-height: 1.1
+                white-space: nowrap
+                overflow: hidden
+                .toru-icon
+                    font-size: 1.1em
+                &.toru-level-many .toru-icon
+                    color: #1e88e5
+                &.toru-level-so-many .toru-icon
+                    color: #ef6c00
+                &.toru-level-festival .toru-icon
+                    color: #c62828
+            &.toru-popular
+                box-shadow: inset 4px 0 0 #ef6c00
 
         &.is-dark
             .item

@@ -1,225 +1,388 @@
 <template>
     <v-main>
         <TitleBar :title="versionState.getVersionString()"></TitleBar>
-        <DashboardContinueWatching v-if="isShow" :refreshKey="historyRefreshKey"></DashboardContinueWatching>
-        <div class="app-content d-flex flex-column mx-auto">
+        <div class="app-content mx-auto">
+            <div class="dashboard-actions d-flex justify-end align-center ga-2 px-3 pt-2">
+                <v-chip v-if="layoutSource !== ''" size="small" variant="tonal">{{ layoutSource }}</v-chip>
+                <v-btn v-if="isEditing === false" size="small" variant="outlined" prepend-icon="mdi-pencil" :disabled="layoutLoading" @click="openEditor">編集</v-btn>
+                <v-btn v-if="isEditing === false" size="small" variant="text" prepend-icon="mdi-restore" :disabled="layoutLoading || isInherited" @click="resetOpen = true">標準に戻す</v-btn>
+                <v-btn v-if="hasConflict" size="small" variant="tonal" color="warning" @click="conflictOpen = true">同期の競合</v-btn>
+            </div>
             <transition name="page">
-                <div v-if="isShow" class="dashboard" v-bind:class="dashboardClass">
-                    <DashboardItem ref="recordingItem" :title="recordingTitle" v-on:scroll="onRecordingScroll">
-                        <template v-slot:items>
-                            <div class="px-2">
-                                <div v-for="r in recordingState.getRecorded()" v-bind:key="r.recordedItem.id">
-                                    <RecordedsmallCard
-                                        :item="r"
-                                        :isEditMode="false"
-                                        :isShowDropInfo="false"
-                                        v-on:detail="gotoRecordedDetail"
-                                        v-on:stopEncode="stopEncode"
-                                        :noThumbnail="true"
-                                    ></RecordedsmallCard>
-                                </div>
-                                <div v-if="recordingState.getTotal() > recordingState.getRecorded().length" class="my-2">
-                                    <v-btn variant="text" block color="primary" class="mx-auto" v-on:click="gotoNextPage('/recording')">more</v-btn>
-                                </div>
-                            </div>
+                <div v-if="isShow" class="dashboard" :class="dashboardClass" data-testid="dashboard">
+                    <DashboardBuilder
+                        v-if="isEditing"
+                        context="personal"
+                        :layouts="editingLayouts"
+                        :reset-token="resetToken"
+                        :saving="saving"
+                        :initial-device="device"
+                        :inheritance="inheritance"
+                        @save="onSave"
+                        @cancel="closeEditor"
+                        @reset-device="onInheritDevice"
+                        @reset-all="onInheritAll"
+                        @device-change="onBuilderDeviceChange"
+                    >
+                        <template #widget="slotProps">
+                            <DashboardWidgetItem :type="slotProps.widget.type" :settings="slotProps.widget.settings" :dashboard-data="dashboardData"></DashboardWidgetItem>
                         </template>
-                    </DashboardItem>
-                    <DashboardItem ref="recordedItem" :title="recordedTitle" v-on:scroll="onRecordedScroll">
-                        <template v-slot:items>
-                            <div class="px-2" v-if="settingValue !== null">
-                                <div v-for="r in recordedState.getRecorded()" v-bind:key="r.recordedItem.id">
-                                    <RecordedsmallCard
-                                        :item="r"
-                                        :isEditMode="false"
-                                        :isShowDropInfo="settingValue.isShowDropInfoInsteadOfDescription"
-                                        v-on:detail="gotoRecordedDetail"
-                                        v-on:stopEncode="stopEncode"
-                                    ></RecordedsmallCard>
-                                </div>
-                                <div v-if="recordedState.getTotal() > recordedState.getRecorded().length" class="my-2">
-                                    <v-btn variant="text" block color="primary" class="mx-auto" v-on:click="gotoNextPage('/recorded')">more</v-btn>
-                                </div>
-                            </div>
+                        <template #settings="slotProps">
+                            <FollowedSeriesSettingsForm
+                                v-if="slotProps.widget?.type === 'followedSeries'"
+                                :model-value="slotProps.widget.settings"
+                                @update:model-value="slotProps.apply"
+                            ></FollowedSeriesSettingsForm>
+                            <WidgetSettingsForm
+                                v-else-if="isKnownKind(slotProps.widget?.type)"
+                                :kind="slotProps.widget.type"
+                                :model-value="slotProps.widget.settings"
+                                @update:model-value="slotProps.apply"
+                            ></WidgetSettingsForm>
                         </template>
-                    </DashboardItem>
-                    <DashboardItem ref="reserveItem" :title="reserveTitle" v-model:bage="reserveConflictCnt" v-on:scroll="onReserveScroll" v-on:bage="gotoConflicts">
-                        <template v-slot:items>
-                            <div>
-                                <ReservesCard :reserves="reservesState.getReserves()" :flat="true" :isEditMode="false"></ReservesCard>
-                                <div v-if="reservesState.getTotal() > reservesState.getReserves().length" class="px-2 pb-2">
-                                    <v-btn variant="text" block color="primary" class="mx-auto" v-on:click="gotoNextPage('/reserves')">more</v-btn>
-                                </div>
-                            </div>
-                        </template>
-                    </DashboardItem>
-                    <DashboardStorageCard v-if="isShowStorageCard"></DashboardStorageCard>
-                    <DashboardMissingEpisodeCard v-if="isShowMissingEpisodeCard"></DashboardMissingEpisodeCard>
+                    </DashboardBuilder>
+                    <DashboardWidgetRenderer v-else :widgets="placements" :device="device" :dashboard-data="dashboardData"></DashboardWidgetRenderer>
                 </div>
             </transition>
         </div>
+
+        <v-dialog v-model="resetOpen" max-width="420">
+            <v-card>
+                <v-card-title>標準レイアウトに戻しますか</v-card-title>
+                <v-card-text>この端末の個人レイアウトを継承状態に戻します。</v-card-text>
+                <v-card-actions><v-spacer></v-spacer><v-btn variant="text" @click="resetOpen = false">キャンセル</v-btn><v-btn color="primary" @click="resetCurrentDevice">戻す</v-btn></v-card-actions>
+            </v-card>
+        </v-dialog>
+        <v-dialog v-model="conflictOpen" max-width="480">
+            <v-card>
+                <v-card-title>この端末の設定が別の場所で更新されました</v-card-title>
+                <v-card-text>ローカルの編集を続けるか、サーバーの設定を使うか選べます。</v-card-text>
+                <v-card-actions class="flex-wrap">
+                    <v-btn variant="text" @click="resolveConflict('continueEditing')">編集を続ける</v-btn>
+                    <v-spacer></v-spacer>
+                    <v-btn variant="outlined" @click="resolveConflict('acceptServer')">サーバーを使う</v-btn>
+                    <v-btn color="primary" @click="resolveConflict('keepLocal')">ローカルを保存</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
     </v-main>
 </template>
 
 <script lang="ts">
-import DashboardItem from '@/components/dashboard/DashboardItem.vue';
-import DashboardContinueWatching from '@/components/dashboard/DashboardContinueWatching.vue';
-import DashboardMissingEpisodeCard from '@/components/dashboard/DashboardMissingEpisodeCard.vue';
-import DashboardStorageCard from '@/components/dashboard/DashboardStorageCard.vue';
-import RecordedsmallCard from '@/components/recorded/RecordedSmallCard.vue';
-import ReservesCard from '@/components/reserves/ReservesCard.vue';
+import { DashboardGridDevice, DashboardWidgetPlacement, resolveDashboardDevice } from '@/components/dashboard/dashboardGridPlacement';
+import { createBuiltinDashboardPlacements } from '@/components/dashboard/builtinDashboardLayout';
+import DashboardWidgetRenderer from '@/components/dashboard/DashboardWidgetRenderer.vue';
+import DashboardBuilder from '@/components/dashboard/builder/DashboardBuilder.vue';
+import DashboardWidgetItem from '@/components/dashboard/DashboardWidgetItem.vue';
+import WidgetSettingsForm from '@/components/dashboard/widgets/WidgetSettingsForm.vue';
+import FollowedSeriesSettingsForm from '@/components/dashboard/widgets/FollowedSeriesSettingsForm.vue';
+import { isDashboardWidgetKind } from '@/components/dashboard/widgets/widgetSettings';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
 import container from '@/model/ModelContainer';
-import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
-import ISocketIOModel from '@/model/socketio/ISocketIOModel';
 import IDashboardState from '@/model/state/dashboard/IDashboardState';
 import IDashboardContinueWatchingState from '@/model/state/dashboard/IDashboardContinueWatchingState';
+import IAuthApiModel from '@/model/api/auth/IAuthApiModel';
+import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
+import ISocketIOModel from '@/model/socketio/ISocketIOModel';
+import DashboardLayoutSyncModel, { DashboardLayoutConflictChoice, DashboardLayoutSettingsResponse, VersionedUserDashboardLayout } from '@/model/storage/dashboard/DashboardLayoutSyncModel';
+import DashboardLayoutStorageModel from '@/model/storage/dashboard/DashboardLayoutStorageModel';
+import type { DashboardLayout } from '../../../src/shared/dashboard/DashboardLayoutTypes';
+import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import IScrollPositionState from '@/model/state/IScrollPositionState';
-import IRecordedState from '@/model/state/recorded/IRecordedState';
-import IRecordingState from '@/model/state/recording/IRecordingState';
-import IReservesState from '@/model/state/reserve/IReservesState';
-import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import IVersionState from '@/model/state/version/IVersionState';
-import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISettingStorageModel';
-import { isFeatureEnabled } from '@/util/FeatureFlags';
 import UaUtil from '@/util/UaUtil';
 import Util from '@/util/Util';
 import ResizeObserver from 'resize-observer-polyfill';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 import type { RouteLocationNormalized as Route } from 'vue-router';
-import * as apid from '../../../api';
 
-interface ScrollData {
-    recordingScroll: number;
-    recordedScroll: number;
-    reserveScroll: number;
-}
+/**
+ * 機能フラグ dashboard が無効のときは出さないウィジェット種別 (旧ホーム画面の出し分けと同じ)
+ */
+const DASHBOARD_FLAG_WIDGETS: readonly string[] = ['storage', 'missingEpisodes'];
 
-
+/**
+ * ホーム画面 (ダッシュボード)
+ * 表示する中身はウィジェット単位で各自が取得・更新する。ここは端末区分の判定と配置の受け渡しだけを担う。
+ * 配置は組み込み初期レイアウトから始め、保存済みレイアウトの読み込みは設定の層 (共通デフォルト・個人設定) で行う。
+ */
 @Component({
     components: {
         TitleBar,
-        DashboardItem,
-        DashboardContinueWatching,
-        ReservesCard,
-        RecordedsmallCard,
-        DashboardStorageCard,
-        DashboardMissingEpisodeCard,
+        DashboardWidgetRenderer,
+        DashboardBuilder,
+        DashboardWidgetItem,
+        WidgetSettingsForm,
+        FollowedSeriesSettingsForm,
     },
 })
 class Dashboard extends Vue {
     public isShow: boolean = false;
+    public device: DashboardGridDevice = 'desktop';
+    public placements: DashboardWidgetPlacement[] = [];
+    public isEditing: boolean = false;
+    public layoutLoading: boolean = true;
+    public saving: boolean = false;
+    public resetOpen: boolean = false;
+    public conflictOpen: boolean = false;
+    public resetToken: number = 0;
+    public layoutResponse: DashboardLayoutSettingsResponse | null = null;
+    public editingLayouts: Record<DashboardGridDevice, DashboardLayout> = createEmptyLayouts();
+    public inheritedDevices: string[] = [];
+    public conflictDevice: DashboardGridDevice = 'desktop';
+
     public dashboardState: IDashboardState = container.get<IDashboardState>('IDashboardState');
-    public continueWatchingState: IDashboardContinueWatchingState = container.get<IDashboardContinueWatchingState>('IDashboardContinueWatchingState');
-    public historyRefreshKey = 0;
-    public recordedState: IRecordedState = container.get<IRecordedState>('IRecordedState');
-    public recordingState: IRecordingState = container.get<IRecordingState>('IRecordingState');
-    public reservesState: IReservesState = container.get<IReservesState>('IReservesState');
-
-    private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
-    public settingValue: ISettingValue | null = null;
-    private scrollState: IScrollPositionState = container.get<IScrollPositionState>('IScrollPositionState');
-    private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
-    private socketIoModel: ISocketIOModel = container.get<ISocketIOModel>('ISocketIOModel');
+    private continueWatchingState: IDashboardContinueWatchingState = container.get<IDashboardContinueWatchingState>('IDashboardContinueWatchingState');
+    private authApiModel: IAuthApiModel = container.get<IAuthApiModel>('IAuthApiModel');
     private serverConfigModel: IServerConfigModel = container.get<IServerConfigModel>('IServerConfigModel');
+    private dashboardLayoutSync: DashboardLayoutSyncModel = container.get<DashboardLayoutSyncModel>('DashboardLayoutSyncModel');
+    private dashboardLayoutStorage: DashboardLayoutStorageModel = container.get<DashboardLayoutStorageModel>('DashboardLayoutStorageModel');
+    private settingModel: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
+    private socketIoModel: ISocketIOModel = container.get<ISocketIOModel>('ISocketIOModel');
+    private scrollState: IScrollPositionState = container.get<IScrollPositionState>('IScrollPositionState');
     public versionState: IVersionState = container.get<IVersionState>('IVersionState');
-    // socket.io の通知はメソッドで受ける (クラスフィールドのコールバックだと this が Vue インスタンスにならず、画面へ反映されない)
-    public async onUpdateStatus(): Promise<void> {
-        try {
-            await this.fetchAllData();
-            void this.continueWatchingState.fetchData();
-        } catch (err) {
-            console.error(err);
-        }
-    }
-
-    /**
-     * 視聴履歴の状態が更新されたら続きの一覧を描き直す (続きの取得と次話の解決は待たない)
-     */
-    public onHistoryUpdated(): void {
-        this.historyRefreshKey++;
-    }
-
-    /**
-     * 画面に復帰したとき視聴履歴を取り直す
-     */
-    public onVisibilityChange(): void {
-        if (document.visibilityState === 'visible') {
-            void this.continueWatchingState.fetchData();
-        }
-    }
-    private recordingScroll: number = 0;
-    private recordedScroll: number = 0;
-    private reserveScroll: number = 0;
 
     private resizeObserver: ResizeObserver | null = null;
 
-    get recordingTitle(): string {
-        return `録画中 ${this.recordingState.getRecorded().length}/${this.recordingState.getTotal()}`;
+    get dashboardData(): import('../../../api').DashboardData | null { return this.dashboardState.getData(); }
+    get layoutSource(): string {
+        const source = this.layoutResponse?.effective[this.device]?.source;
+        return source === 'personal' ? '個人レイアウト' : source === 'system' ? '標準レイアウト' : source === 'builtin' ? '初期レイアウト' : '';
+    }
+    get isInherited(): boolean { return this.layoutResponse?.personal[this.device]?.mode !== 'custom'; }
+    get hasConflict(): boolean { return this.dashboardLayoutSync.getConflict(this.device) !== null; }
+    get inheritance(): Partial<Record<DashboardGridDevice, { sourceLabel: string; revision: number }>> {
+        const result: Partial<Record<DashboardGridDevice, { sourceLabel: string; revision: number }>> = {};
+        for (const device of ['desktop', 'tablet', 'mobile'] as const) {
+            const entry = this.layoutResponse?.effective[device];
+            if (entry) result[device] = { sourceLabel: entry.source === 'personal' ? '個人設定' : entry.source === 'system' ? '標準設定' : '組み込み初期値', revision: entry.revision };
+        }
+        return result;
     }
 
-    get recordedTitle(): string {
-        return `録画済み ${this.recordedState.getRecorded().length}/${this.recordedState.getTotal()}`;
-    }
-
-    get reserveTitle(): string {
-        return `予約 ${this.reservesState.getReserves().length}/${this.reservesState.getTotal()}`;
-    }
-
-    get reserveConflictCnt(): number {
-        return this.dashboardState.getConflictCnt();
-    }
-
-    /**
-     * ストレージ使用状況カードを表示するか (featureFlags.dashboard 連動)
-     */
-    get isShowStorageCard(): boolean {
-        return this.dashboardState.isEnabled();
-    }
-
-    /**
-     * 録り逃しアラートカードを表示するか (featureFlags.dashboard かつ featureFlags.seriesLibrary が必要)
-     */
-    get isShowMissingEpisodeCard(): boolean {
-        return this.dashboardState.isEnabled() === true && isFeatureEnabled(this.serverConfigModel.getConfig(), 'seriesLibrary') === true;
-    }
-
-    get dashboardClass(): any {
+    get dashboardClass(): Record<string, boolean> {
         return {
             'pb-4': UaUtil.isiOS(),
         };
     }
 
     public created(): void {
-        this.settingValue = this.setting.getSavedValue();
-
-        // socket.io イベント
-        this.socketIoModel.onUpdateState(this.onUpdateStatus);
+        this.device = resolveDashboardDevice(window.innerWidth);
         document.addEventListener('visibilitychange', this.onVisibilityChange);
-        this.continueWatchingState.subscribe(this.onHistoryUpdated);
+        this.socketIoModel.onUpdateState(this.onDashboardUpdate);
+        void this.loadDashboard();
     }
 
-    public mounted(): void {
+    public async mounted(): Promise<void> {
+        // 端末区分は画面の幅で決める (UA では判定しない)。サイドバーの開閉や画面回転で変わる
+        this.resizeObserver = new ResizeObserver(() => this.onResize());
+        this.resizeObserver.observe(this.$el);
+        this.onResize();
+
+        if (UaUtil.isiOS() === true) {
+            if (this.needFixAddressBar() === true) {
+                this.addFixAddressBarClass();
+            }
+        }
+
+        // ホームは一覧のスクロール位置を持たないため、復元待ちの合図だけ片付ける
+        await this.scrollState.emitDoneGetData();
+        this.scrollState.isNeedRestoreHistory = false;
+    }
+
+    public beforeUnmount(): void {
+        document.removeEventListener('visibilitychange', this.onVisibilityChange);
+        this.socketIoModel.offUpdateState(this.onDashboardUpdate);
+        this.dashboardLayoutSync.dispose();
+        this.isShow = false;
+
+        if (UaUtil.isiOS() === true) {
+            this.removeFixAddressBarClass();
+        }
+
+        if (this.resizeObserver !== null) {
+            this.resizeObserver.disconnect();
+            this.resizeObserver = null;
+        }
+    }
+
+    /**
+     * 画面幅が変わったら端末区分を取り直す。区分が変わったときだけ配置を作り直す
+     * (保存済みレイアウトの別端末分は触らない)
+     */
+    public onResize(): void {
+        const width = this.$el instanceof HTMLElement ? this.$el.clientWidth : window.innerWidth;
+        const next = resolveDashboardDevice(width > 0 ? width : window.innerWidth);
+        if (next !== this.device) {
+            this.device = next;
+        }
+        this.updateAddressBarFix();
+    }
+
+    @Watch('device')
+    public onDeviceChanged(): void {
+        this.updatePlacements();
+    }
+
+    /**
+     * 組み込み配置から、機能フラグで出さないウィジェットを除く
+     * @param device: 端末区分
+     */
+    private updatePlacements(): void {
+        const effective = this.layoutResponse?.effective[this.device]?.layout;
+        if (effective) {
+            this.placements = effective.widgets.filter(widget => this.dashboardState.isEnabled() === true || DASHBOARD_FLAG_WIDGETS.includes(widget.type) === false) as DashboardWidgetPlacement[];
+            return;
+        }
+        this.placements = [];
+    }
+
+    public async loadDashboard(): Promise<void> {
+        this.layoutLoading = true;
+        const config = this.serverConfigModel.getConfig();
+        try {
+            const auth = await this.authApiModel.getStatus();
+            const serverUrl = new URL(Util.getSubDirectory() || '/', window.location.origin).toString();
+            this.dashboardLayoutSync.setScope(serverUrl, auth.enabled && auth.user !== null, auth.user?.id ?? null);
+            this.dashboardLayoutSync.initialize();
+            try { this.layoutResponse = await this.dashboardLayoutSync.load(); }
+            catch (error) {
+                console.error(error);
+                this.applyLocalLayoutFallback();
+            }
+        } catch (error) {
+            console.error(error);
+            this.applyLocalLayoutFallback();
+        }
+        const isHalfWidth = this.settingModel.getSavedValue().isHalfWidthDisplayed;
+        await this.dashboardState.fetchData(isHalfWidth, 50);
+        this.updatePlacements();
+        this.isShow = true;
+        this.layoutLoading = false;
+    }
+
+    private applyLocalLayoutFallback(): void {
+        try {
+            const cache = this.dashboardLayoutStorage.get();
+            if (this.layoutResponse !== null) return;
+            const custom = {} as Record<DashboardGridDevice, DashboardLayout>;
+            for (const device of ['desktop', 'tablet', 'mobile'] as const) {
+                const local = cache.layouts[device];
+                custom[device] = local.mode === 'custom' && local.layout ? local.layout : { schemaVersion: 1, revision: 0, widgets: [] };
+            }
+            this.placements = custom[this.device].widgets.length > 0
+                ? custom[this.device].widgets as DashboardWidgetPlacement[]
+                : createBuiltinDashboardPlacements(this.device);
+        } catch { this.placements = createBuiltinDashboardPlacements(this.device); }
+    }
+
+    public openEditor(): void {
+        const response = this.layoutResponse;
+        if (!response) return;
+        this.editingLayouts = Object.fromEntries(['desktop', 'tablet', 'mobile'].map(device => [device, cloneLayout(response.effective[device as DashboardGridDevice].layout)])) as Record<DashboardGridDevice, DashboardLayout>;
+        this.inheritedDevices = [];
+        this.resetToken++;
+        this.isEditing = true;
+    }
+
+    public async onSave(payload: { layouts: Record<DashboardGridDevice, DashboardLayout>; changedDevices: DashboardGridDevice[] }): Promise<void> {
+        if (!this.layoutResponse) return;
+        this.saving = true;
+        try {
+            for (const device of payload.changedDevices) {
+                const previous = this.layoutResponse.personal[device];
+                const inherited = this.inheritedDevices.includes(device);
+                const next: VersionedUserDashboardLayout = inherited
+                    ? { mode: 'inherit', layout: null, baseDefaultRevision: this.layoutResponse.defaults.revision, updatedAt: Date.now(), revision: previous.revision }
+                    : { mode: 'custom', layout: cloneLayout(payload.layouts[device]), baseDefaultRevision: this.layoutResponse.defaults.revision, updatedAt: Date.now(), revision: previous.revision };
+                const result = await this.dashboardLayoutSync.saveDevice(device, next, previous.revision);
+                if (result !== null) this.layoutResponse = result;
+                else {
+                    const effectiveLayout: DashboardLayout = inherited ? this.layoutResponse.defaults.layouts[device] : cloneLayout(payload.layouts[device]);
+                    this.layoutResponse = {
+                        ...this.layoutResponse,
+                        personal: { ...this.layoutResponse.personal, [device]: next },
+                        effective: { ...this.layoutResponse.effective, [device]: { source: inherited ? 'system' : 'personal', revision: next.revision, layout: effectiveLayout } },
+                    };
+                }
+                const conflict = this.dashboardLayoutSync.getConflict(device);
+                if (conflict !== null) { this.conflictDevice = device; this.conflictOpen = true; return; }
+            }
+            this.isEditing = false;
+            this.updatePlacements();
+        } catch (error) {
+            console.error(error);
+        } finally { this.saving = false; }
+    }
+
+    public onInheritDevice(device: DashboardGridDevice): void {
+        if (!this.layoutResponse) return;
+        this.editingLayouts = { ...this.editingLayouts, [device]: cloneLayout(this.layoutResponse.defaults.layouts[device]) };
+        this.inheritedDevices = [...new Set([...this.inheritedDevices, device])];
+        this.resetToken++;
+    }
+
+    public onInheritAll(): void {
+        if (!this.layoutResponse) return;
+        this.editingLayouts = Object.fromEntries(['desktop', 'tablet', 'mobile'].map(device => [device, cloneLayout(this.layoutResponse!.defaults.layouts[device as DashboardGridDevice])])) as Record<DashboardGridDevice, DashboardLayout>;
+        this.inheritedDevices = ['desktop', 'tablet', 'mobile'];
+        this.resetToken++;
+    }
+
+    public onBuilderDeviceChange(device: DashboardGridDevice): void { this.conflictDevice = device; }
+
+    public async resetCurrentDevice(): Promise<void> {
+        this.resetOpen = false;
+        const response = await this.dashboardLayoutSync.resetDevice(this.device);
+        if (response) this.layoutResponse = response;
+        else if (this.layoutResponse) {
+            const current = this.layoutResponse.personal[this.device];
+            this.layoutResponse = {
+                ...this.layoutResponse,
+                personal: { ...this.layoutResponse.personal, [this.device]: { mode: 'inherit', layout: null, baseDefaultRevision: this.layoutResponse.defaults.revision, updatedAt: Date.now(), revision: current.revision } },
+                effective: { ...this.layoutResponse.effective, [this.device]: { source: 'system', revision: this.layoutResponse.defaults.revision, layout: this.layoutResponse.defaults.layouts[this.device] } },
+            };
+        }
+        this.updatePlacements();
+    }
+
+    public async resolveConflict(choice: DashboardLayoutConflictChoice): Promise<void> {
+        await this.dashboardLayoutSync.resolveConflict(this.conflictDevice, choice);
+        this.conflictOpen = false;
+        if (choice === 'acceptServer') this.layoutResponse = await this.dashboardLayoutSync.load();
+        if (choice === 'keepLocal' && this.layoutResponse) this.layoutResponse = await this.dashboardLayoutSync.load();
+        if (choice !== 'continueEditing') this.updatePlacements();
+    }
+
+    public closeEditor(): void { this.isEditing = false; this.inheritedDevices = []; this.updatePlacements(); }
+
+    public isKnownKind(type: unknown): boolean { return isDashboardWidgetKind(type); }
+
+    public onDashboardUpdate(): void {
+        if (this.isShow && this.isEditing === false) void this.dashboardState.fetchData(this.settingModel.getSavedValue().isHalfWidthDisplayed, 50);
+    }
+
+    /**
+     * 画面に戻ったとき視聴履歴の続きを取り直す (その他のウィジェットは各自が更新を受ける)
+     */
+    public onVisibilityChange(): void {
+        if (document.visibilityState === 'visible') {
+            void this.continueWatchingState.fetchData();
+            void this.dashboardState.fetchData(this.settingModel.getSavedValue().isHalfWidthDisplayed, 50);
+        }
+    }
+
+    /**
+     * iOS / iPadOS の横向きでアドレスバーの位置を直す判定 (幅の変化ごとに見直す)
+     */
+    private updateAddressBarFix(): void {
         if (UaUtil.isiOS() === false) {
             return;
         }
-
-        /**
-         * iOS, iPadOS 使用時に横示時にアドレスバーの位置を修正させる
-         */
         if (this.needFixAddressBar() === true) {
             this.addFixAddressBarClass();
-        }
-
-        // set resize observer
-        this.resizeObserver = new ResizeObserver(() => {
-            if (this.needFixAddressBar() === true) {
-                this.addFixAddressBarClass();
-            } else {
-                this.removeFixAddressBarClass();
-            }
-        });
-        if (this.resizeObserver !== null) {
-            this.resizeObserver.observe(this.$el);
+        } else {
+            this.removeFixAddressBarClass();
         }
     }
 
@@ -235,7 +398,6 @@ class Dashboard extends Vue {
      * アドレスバーの修正
      */
     private addFixAddressBarClass(): void {
-        // html の class に guide を追加
         const element = document.getElementsByTagName('html')[0];
         element.classList.add('fix-address-bar2');
         element.style.overflow = 'auto';
@@ -245,298 +407,16 @@ class Dashboard extends Vue {
      * アドレスバーの修正を消去
      */
     private removeFixAddressBarClass(): void {
-        // html の class から guide を削除
         const element = document.getElementsByTagName('html')[0];
         element.classList.remove('fix-address-bar2');
         element.style.overflow = '';
     }
 
-    public beforeUnmount(): void {
-        // socket.io イベント
-        this.socketIoModel.offUpdateState(this.onUpdateStatus);
-        document.removeEventListener('visibilitychange', this.onVisibilityChange);
-        this.continueWatchingState.unsubscribe(this.onHistoryUpdated);
-        this.continueWatchingState.invalidate();
-
-        this.isShow = false;
-
-        if (UaUtil.isiOS() === true) {
-            this.removeFixAddressBarClass();
-        }
-
-        if (this.resizeObserver !== null) {
-            this.resizeObserver.disconnect();
-        }
-    }
-
     /**
-     * 録画中スクロール
-     * @param e: Event
-     */
-    public onRecordingScroll(e: Event): void {
-        this.recordingScroll = (e.target as HTMLElement).scrollTop;
-    }
-
-    /**
-     * 録画済みスクロール
-     * @param e: Event
-     */
-    public onRecordedScroll(e: Event): void {
-        this.recordedScroll = (e.target as HTMLElement).scrollTop;
-    }
-
-    /**
-     * 予約スクロール
-     * @param e: Event
-     */
-    public onReserveScroll(e: Event): void {
-        this.reserveScroll = (e.target as HTMLElement).scrollTop;
-    }
-
-    /**
-     * 録画詳細へ飛ぶ
-     */
-    public gotoRecordedDetail(recordedId: apid.RecordedId): void {
-        Util.move(this.$router, { path: `/recorded/detail/${recordedId.toString(10)}` });
-    }
-
-    /**
-     * 指定したパスの次ページへ飛ぶ
-     */
-    public gotoNextPage(path: string): void {
-        Util.move(this.$router, {
-            path: path,
-            query: {
-                page: '2',
-            },
-        });
-    }
-
-    /**
-     * 予約競合ページへ飛ぶ
-     */
-    public gotoConflicts(): void {
-        console.log('goto conflict');
-        Util.move(this.$router, {
-            path: '/reserves',
-            query: {
-                type: 'conflict',
-            },
-        });
-    }
-
-    /**
-     * エンコード停止
-     * @param recordedId: apid.RecordedId
-     */
-    public async stopEncode(recordedId: apid.RecordedId): Promise<void> {
-        try {
-            await this.recordedState.stopEncode(recordedId);
-            this.snackbarState.open({
-                color: 'success',
-                text: 'エンコード停止',
-            });
-        } catch (err) {
-            console.error(err);
-            this.snackbarState.open({
-                color: 'error',
-                text: 'エンコード停止に失敗',
-            });
-        }
-    }
-
-    /**
-     * ページ更新時に呼ばれる
-     */
-    public handleBeforeRouteUpdate(to: Route, from: Route, next: () => void): void {
-        this.saveScrollPosition();
-        next();
-    }
-
-    /**
-     * ページ離脱時に呼ばれる
+     * ページ離脱時に呼ばれる (ホームはスクロール位置を保存しない)
      */
     public handleBeforeRouteLeave(to: Route, from: Route, next: () => void): void {
-        this.saveScrollPosition();
         next();
-    }
-
-    /**
-     * スクロール位置を記録する
-     */
-    private saveScrollPosition(): void {
-        try {
-            this.scrollState.saveScrollData({
-                recordingScroll: this.recordingScroll,
-                recordedScroll: this.recordedScroll,
-                reserveScroll: this.reserveScroll,
-            });
-        } catch (err) {
-            console.error(err);
-        }
-    }
-
-    @Watch('$route', { immediate: true, deep: true })
-    public onUrlChange(): void {
-        this.$nextTick(() => {
-            this.dashboardState.clearDate();
-            this.recordingState.clearData();
-            this.recordedState.clearData();
-            this.reservesState.clearDate();
-
-            this.$nextTick(async () => {
-                await this.fetchAllData();
-
-                this.isShow = true;
-                void this.continueWatchingState.fetchData();
-
-                this.$nextTick(async () => {
-                    // スクロール位置復元を許可
-                    await this.scrollState.emitDoneGetData();
-
-                    if (this.scrollState.isNeedRestoreHistory === true) {
-                        // スクロール位置復元
-                        const position = this.scrollState.getScrollData<ScrollData>();
-                        if (position !== null) {
-                            if (typeof this.$refs.recordingItem !== 'undefined') {
-                                (this.$refs.recordingItem as InstanceType<typeof DashboardItem>).setScrollTop(position.recordingScroll);
-                            }
-                            if (typeof this.$refs.recordedItem !== 'undefined') {
-                                (this.$refs.recordedItem as InstanceType<typeof DashboardItem>).setScrollTop(position.recordedScroll);
-                            }
-                            if (typeof this.$refs.reserveItem !== 'undefined') {
-                                (this.$refs.reserveItem as InstanceType<typeof DashboardItem>).setScrollTop(position.reserveScroll);
-                            }
-                        }
-
-                        this.scrollState.isNeedRestoreHistory = false;
-                    }
-                });
-            });
-        });
-    }
-
-    /**
-     * 録画中・録画済み・予約情報をまとめて取得する
-     * featureFlags.dashboard が有効な場合は集約 API (`GET /api/dashboard`) から 1 リクエストで取得し、
-     * その結果を各 State (recordingState/recordedState/reservesState) にそのまま反映する (個別 API は呼ばない)
-     * 無効時、もしくは集約 API 取得に失敗した場合は従来通り個別 API から取得する (フォールバック)
-     */
-    private async fetchAllData(): Promise<void> {
-        if (this.settingValue === null) {
-            throw new Error('SettingValueIsNull');
-        }
-
-        const isHalfWidth = this.settingValue.isHalfWidthDisplayed;
-        const limit = Math.min(50, Math.max(1, this.settingValue.recordingLength, this.settingValue.recordedLength, this.settingValue.reservesLength));
-
-        await this.dashboardState.fetchData(isHalfWidth, limit).catch(err => {
-            this.snackbarState.open({
-                color: 'error',
-                text: '予約情報取得に失敗',
-            });
-            console.error(err);
-        });
-
-        const data = this.dashboardState.getData();
-        if (data !== null) {
-            this.recordingState.setData(data.recording, isHalfWidth);
-            this.recordedState.setData(data.recentlyRecorded, isHalfWidth);
-            this.reservesState.setData(data.upcomingReserves, isHalfWidth);
-
-            return;
-        }
-
-        // フォールバック: 機能フラグ無効時 (または集約 API 失敗時) は個別 API から取得する
-        await this.recordingState.fetchData(this.createFetchRecordingDataOption()).catch(err => {
-            this.snackbarState.open({
-                color: 'error',
-                text: '録画中データ取得に失敗',
-            });
-            console.error(err);
-        });
-        await this.recordedState.fetchData(this.createFetchRecordedDataOption()).catch(err => {
-            this.snackbarState.open({
-                color: 'error',
-                text: '録画済みデータ取得に失敗',
-            });
-            console.error(err);
-        });
-        await this.reservesState.fetchData(this.createFetchReserveDataOption()).catch(err => {
-            this.snackbarState.open({
-                color: 'error',
-                text: '予約データ取得に失敗',
-            });
-            console.error(err);
-        });
-    }
-
-    /**
-     * 録画中番組データ取得時のオプションを生成する
-     * @return GetReserveOption
-     */
-    private createFetchRecordingDataOption(): apid.GetRecordedOption {
-        if (this.settingValue === null) {
-            throw new Error('SettingValueIsNull');
-        }
-
-        return {
-            isHalfWidth: this.settingValue.isHalfWidthDisplayed,
-            offset: (Util.getPageNum(this.$route) - 1) * this.settingValue.recordingLength,
-            limit: this.settingValue.recordingLength,
-        };
-    }
-
-    /**
-     * 録画データ取得時のオプションを生成する
-     * @return GetReserveOption
-     */
-    private createFetchRecordedDataOption(): apid.GetRecordedOption {
-        if (this.settingValue === null) {
-            throw new Error('SettingValueIsNull');
-        }
-
-        const option: apid.GetRecordedOption = {
-            isHalfWidth: this.settingValue.isHalfWidthDisplayed,
-            offset: (Util.getPageNum(this.$route) - 1) * this.settingValue.recordedLength,
-            limit: this.settingValue.recordedLength,
-        };
-
-        // query から読み取り
-        if (typeof this.$route.query.keyword === 'string') {
-            option.keyword = this.$route.query.keyword;
-        }
-        if (typeof this.$route.query.ruleId !== 'undefined') {
-            option.ruleId = parseInt(this.$route.query.ruleId as string, 10);
-        }
-        if (typeof this.$route.query.channelId !== 'undefined') {
-            option.channelId = parseInt(this.$route.query.channelId as string, 10);
-        }
-        if (typeof this.$route.query.genre !== 'undefined') {
-            option.genre = parseInt(this.$route.query.genre as string, 10);
-        }
-        if (typeof this.$route.query.hasOriginalFile !== 'undefined') {
-            option.hasOriginalFile = (this.$route.query.hasOriginalFile as any) === true || this.$route.query.hasOriginalFile === 'true';
-        }
-
-        return option;
-    }
-
-    /**
-     * 予約データ取得時のオプションを生成する
-     * @return GetReserveOption
-     */
-    private createFetchReserveDataOption(): apid.GetReserveOption {
-        if (this.settingValue === null) {
-            throw new Error('SettingValueIsNull');
-        }
-
-        return {
-            type: 'normal',
-            isHalfWidth: this.settingValue.isHalfWidthDisplayed,
-            offset: (Util.getPageNum(this.$route) - 1) * this.settingValue.reservesLength,
-            limit: this.settingValue.reservesLength,
-        };
     }
 }
 
@@ -544,41 +424,25 @@ namespace Dashboard {
     export const MIN_MIDTH_OF_SIDE_BY_SIDE = 1023;
 }
 
+function createEmptyLayouts(): Record<DashboardGridDevice, DashboardLayout> {
+    const empty = (): DashboardLayout => ({ schemaVersion: 1, revision: 0, widgets: [] });
+    return { desktop: empty(), tablet: empty(), mobile: empty() };
+}
+
+function cloneLayout(layout: DashboardLayout): DashboardLayout {
+    return JSON.parse(JSON.stringify(layout)) as DashboardLayout;
+}
+
 export default Object.assign(toNative(Dashboard), {
-    beforeRouteUpdate(this: Dashboard, to: Route, from: Route, next: () => void): void {
-            this.handleBeforeRouteUpdate(to, from, next);
-        },
     beforeRouteLeave(this: Dashboard, to: Route, from: Route, next: () => void): void {
-            this.handleBeforeRouteLeave(to, from, next);
-        },
+        this.handleBeforeRouteLeave(to, from, next);
+    },
 });
 </script>
 
 <style lang="sass" scoped>
+// ホームは幅に応じて列数が変わるだけで、ページ全体を通常どおりスクロールさせる
 .app-content
-    max-width: 600px
-
-// 横並び用設定
-@media screen and (min-width: 1023px)
-    .app-content
-        position: relative
-        height: 100%
-        max-width: 1800px
-
-    // 「視聴を続ける」の行があるときは、その高さを引いてページの二重スクロールを防ぐ
-    .dashboard-history + .app-content
-        height: calc(100% - 88px)
-
-    .app-content
-        .dashboard
-            display: flex
-            flex-wrap: wrap
-            position: absolute
-            top: 0
-            height: 100%
-            width: 100%
-            overflow-y: auto
-
-            .dash-board-item
-                width: 33.3%
+    max-width: 1800px
+    width: 100%
 </style>

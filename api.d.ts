@@ -26,6 +26,60 @@ export interface PutClientSettingsOption {
     settings: Record<string, unknown>;
     baseUpdatedAt: UnixtimeMS;
 }
+
+export type DashboardDevice = 'desktop' | 'tablet' | 'mobile';
+export interface DashboardLayoutWidget {
+    id: string;
+    type: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    settings: Record<string, unknown>;
+    settingsSchemaVersion: number;
+}
+export interface DashboardLayout {
+    schemaVersion: number;
+    revision: number;
+    widgets: DashboardLayoutWidget[];
+}
+export interface DashboardPersonalLayout {
+    mode: 'inherit' | 'custom';
+    layout: DashboardLayout | null;
+    baseDefaultRevision: number | null;
+    updatedAt: UnixtimeMS;
+    revision: number;
+}
+export interface DashboardLayoutDefaults {
+    schemaVersion: number;
+    revision: number;
+    layouts: Record<DashboardDevice, DashboardLayout>;
+    updatedAt: UnixtimeMS;
+    updatedBy: number | null;
+}
+export interface DashboardLayoutSettingsResponse {
+    authMode: 'authenticated' | 'anonymous';
+    defaults: DashboardLayoutDefaults;
+    personal: Record<DashboardDevice, DashboardPersonalLayout>;
+    effective: Record<DashboardDevice, { source: 'personal' | 'system' | 'builtin'; revision: number; layout: DashboardLayout }>;
+}
+export interface PutDashboardLayoutOption {
+    changes: Partial<Record<DashboardDevice,
+        { mode: 'inherit'; baseRevision: number } |
+        { mode: 'custom'; layout: DashboardLayout; baseRevision: number }
+    >>;
+}
+export interface DashboardSystemLayoutSettingsResponse {
+    published: DashboardLayoutDefaults;
+    draft: DashboardLayoutDefaults;
+    history: Array<DashboardLayoutDefaults & { id: number }>;
+}
+export interface PutDashboardSystemLayoutDraftOption {
+    layouts: Record<DashboardDevice, DashboardLayout>;
+    baseRevision: number;
+}
+export interface DashboardSystemLayoutRevisionOption { baseRevision: number; }
+export interface RollbackDashboardSystemLayoutOption extends DashboardSystemLayoutRevisionOption { historyId: number; }
 export type RecordingPresetId = number;
 export type EncodeId = number;
 export type ChannelType =
@@ -630,6 +684,12 @@ export interface RecordedItem {
     isEncoding: boolean;
     isProtected: boolean;
     recordingStatus?: 'completed' | 'partial' | 'failed' | 'canceled';
+    /** 録画開始時にキャッシュから取得したトル数。0 は取得済み、未取得は未設定 */
+    toruCount?: number;
+    /** toruCount の人気度計算に使われた基準値 */
+    toruHighlightBase?: number;
+    /** トル数データの取得時刻 (録画時刻とは別) */
+    toruCapturedAt?: UnixtimeMS;
     endReason?: string;
     transportGaps?: RecordingTransportGap[];
     // 録画セッションの結果 (status と欠落秒数)。セッションが無い録画・結果が確定していない録画では入らない
@@ -1009,6 +1069,8 @@ export interface GetRecordedOption {
     offset?: number;
     limit?: number;
     isReverse?: boolean;
+    /** Sort by the recording-time Toru snapshot before applying offset/limit. */
+    sortBy?: 'toruCount';
     ruleId?: RuleId;
     channelId?: ChannelId;
     genre?: ProgramGenreLv1;
@@ -1493,6 +1555,64 @@ export interface ScheduleSearchOption {
     option: RuleSearchOption;
     isHalfWidth: boolean;
     limit?: number;
+    /** Toru cache sort is applied before the response limit. */
+    toruSort?: 'popularity' | 'toruCount';
+    toruRegionId?: number;
+    toruGroupId?: 1 | 2 | 5;
+}
+
+/** Torne キャッシュに収録されている番組のトル数。未取得番組は応答 items に含まれない。 */
+export interface ToruCountItem {
+    programId: ProgramId;
+    count: number;
+    highlightBase: number | null;
+    ratio: number | null;
+    popularityLevel: 'normal' | 'many' | 'so-many' | 'festival' | null;
+    regionId: number | null;
+    groupId: 1 | 2 | 5;
+    updatedAt: UnixtimeMS | null;
+    stale: boolean;
+}
+
+export interface ToruCountsResponse {
+    updatedAt: UnixtimeMS | null;
+    stale: boolean;
+    items: ToruCountItem[];
+}
+
+export type ToruReservationStatus = 'unreserved' | 'manual' | 'rule' | 'conflict' | 'skipped' | 'duplicate' | 'recording' | 'recorded' | 'unknown';
+
+export interface ToruReservationSummary {
+    status: ToruReservationStatus;
+    reserveIds?: ReserveId[];
+    recordedIds?: RecordedId[];
+    ruleId?: RuleId;
+}
+
+export interface ToruRankingItem {
+    program: ScheduleProgramItem;
+    toru: ToruCountItem | null;
+    reservation: ToruReservationSummary | 'unknown';
+}
+
+export interface ToruRankingResponse {
+    total: number;
+    items: ToruRankingItem[];
+}
+
+export interface ToruStatusResponse {
+    enabled: boolean;
+    updatedAt: UnixtimeMS | null;
+    stale: boolean;
+    refreshing: boolean;
+    regions: number[];
+    lastError: string | null;
+}
+
+export interface ToruRefreshResponse {
+    accepted: boolean;
+    refreshing: boolean;
+    retryAfterMs: number | null;
 }
 
 /**

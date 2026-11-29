@@ -1,0 +1,126 @@
+<template>
+    <div class="schedule-widget px-2 pb-2">
+        <WidgetStatus v-if="status !== 'ready'" :state="status" :message="message"></WidgetStatus>
+        <v-list v-else lines="two" density="compact" class="py-0">
+            <v-list-item v-for="row in rows" :key="row.key" class="px-2" v-on:click="gotoGuide">
+                <v-list-item-title class="text-body-2 schedule-name">{{ row.programName }}</v-list-item-title>
+                <v-list-item-subtitle class="text-caption">{{ row.channelName }} ・ {{ row.timeText }}</v-list-item-subtitle>
+            </v-list-item>
+        </v-list>
+    </div>
+</template>
+
+<script lang="ts">
+import WidgetStatus from '@/components/dashboard/widgets/WidgetStatus.vue';
+import { createBroadcastWaveFlags, matchesChannelType } from '@/components/dashboard/widgets/widgetScheduleFlags';
+import container from '@/model/ModelContainer';
+import IScheduleApiModel from '@/model/api/schedule/IScheduleApiModel';
+import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
+import DateUtil from '@/util/DateUtil';
+import Util from '@/util/Util';
+import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
+import * as apid from '../../../../../api';
+import { UpcomingProgramsSettings } from './widgetSettings';
+
+interface ScheduleRow {
+    key: string;
+    channelName: string;
+    programName: string;
+    startAt: number;
+    timeText: string;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * 放送予定の番組ウィジェット: これから放送される番組を期間・放送波・ジャンルで絞って時刻順に出す
+ */
+@Component({
+    components: {
+        WidgetStatus,
+    },
+})
+class UpcomingProgramsWidget extends Vue {
+    @Prop({ required: true })
+    public settings!: UpcomingProgramsSettings;
+
+    public status: 'loading' | 'ready' | 'empty' | 'error' = 'loading';
+    public message: string = '';
+    public rows: ScheduleRow[] = [];
+
+    private scheduleApiModel: IScheduleApiModel = container.get<IScheduleApiModel>('IScheduleApiModel');
+    private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
+
+    public created(): void {
+        void this.fetchData();
+    }
+
+    @Watch('settings', { deep: true })
+    public onSettingsChanged(): void {
+        void this.fetchData();
+    }
+
+    /**
+     * 今から期間内の番組表を取得し、放送波・ジャンルで絞って時刻順に並べる
+     */
+    public async fetchData(): Promise<void> {
+        this.status = 'loading';
+        const isHalfWidth = this.setting.getSavedValue().isHalfWidthDisplayed;
+        const now = Date.now();
+        try {
+            const schedules = await this.scheduleApiModel.getSchedules({
+                ...createBroadcastWaveFlags(this.settings.channelType),
+                startAt: now,
+                endAt: now + this.settings.hours * HOUR_MS,
+                isHalfWidth,
+            } as apid.ScheduleOption);
+
+            const rows: ScheduleRow[] = [];
+            for (const schedule of schedules) {
+                if (matchesChannelType(this.settings.channelType, schedule.channel) === false) {
+                    continue;
+                }
+                for (const program of schedule.programs) {
+                    if (program.endAt <= now || this.matchesGenre(program) === false) {
+                        continue;
+                    }
+                    rows.push({
+                        key: `${schedule.channel.id}-${program.id}`,
+                        channelName: schedule.channel.name,
+                        programName: program.name,
+                        startAt: program.startAt,
+                        timeText: `${DateUtil.format(DateUtil.getJaDate(new Date(program.startAt)), 'MM/dd hh:mm')}`,
+                    });
+                }
+            }
+
+            rows.sort((a, b) => a.startAt - b.startAt);
+            this.rows = rows.slice(0, this.settings.limit);
+            this.status = this.rows.length === 0 ? 'empty' : 'ready';
+            this.message = this.rows.length === 0 ? '条件に合う放送予定の番組はありません' : '';
+        } catch (err) {
+            console.error(err);
+            this.rows = [];
+            this.status = 'error';
+            this.message = '放送予定の番組を取得できませんでした';
+        }
+    }
+
+    /**
+     * ジャンル (第 1 / 第 2) の絞り込み。-1 は全ジャンル
+     */
+    private matchesGenre(program: apid.ScheduleProgramItem): boolean {
+        if (this.settings.genre < 0) {
+            return true;
+        }
+
+        return program.genre1 === this.settings.genre || program.genre2 === this.settings.genre;
+    }
+
+    public gotoGuide(): void {
+        Util.move(this.$router, { path: '/guide' });
+    }
+}
+
+export default toNative(UpcomingProgramsWidget);
+</script>

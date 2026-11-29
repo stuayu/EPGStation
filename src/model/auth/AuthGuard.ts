@@ -94,6 +94,8 @@ const ADMIN_API_PREFIXES: readonly string[] = [
     '/dlna',
     // システム設定 (連携トークン・通知先・ログレベルなど)
     '/settings',
+    // システム共通のダッシュボード標準レイアウト (公開前下書き・履歴を含む)
+    '/dashboard/layouts/system',
     '/dtcp',
     // ログインユーザーの管理
     '/auth/users',

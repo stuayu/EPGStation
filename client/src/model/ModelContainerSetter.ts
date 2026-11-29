@@ -11,6 +11,8 @@ import EncodeApiModel from './api/encode/EncodeApiModel';
 import IEncodeApiModel from './api/encode/IEncodeApiModel';
 import IRepositoryModel from './api/IRepositoryModel';
 import ClientSettingsSyncModel from './storage/ClientSettingsSyncModel';
+import DashboardLayoutStorageModel from './storage/dashboard/DashboardLayoutStorageModel';
+import DashboardLayoutSyncModel from './storage/dashboard/DashboardLayoutSyncModel';
 import IRecordedApiModel from './api/recorded/IRecordedApiModel';
 import RecordedApiModel from './api/recorded/RecordedApiModel';
 import ISeriesApiModel from './api/series/ISeriesApiModel';
@@ -45,6 +47,12 @@ import IRecordingApiModel from './api/recording/IRecordingApiModel';
 import RecordingApiModel from './api/recording/RecordingApiModel';
 import RepositoryModel from './api/RepositoryModel';
 import IReservesApiModel from './api/reserves/IReservesApiModel';
+import IToruApiModel from './api/toru/IToruApiModel';
+import ToruApiModel from './api/toru/ToruApiModel';
+import IToruState from './state/toru/IToruState';
+import ToruState from './state/toru/ToruState';
+import IRankingState from './state/ranking/IRankingState';
+import RankingState from './state/ranking/RankingState';
 import ReservesApiModel from './api/reserves/ReservesApiModel';
 import IRuleApiModel from './api/rule/IRuleApiModel';
 import RuleApiModel from './api/rule/RuleApiModel';
@@ -74,6 +82,8 @@ import DashboardState from './state/dashboard/DashboardState';
 import IDashboardState from './state/dashboard/IDashboardState';
 import DashboardContinueWatchingState from './state/dashboard/DashboardContinueWatchingState';
 import IDashboardContinueWatchingState from './state/dashboard/IDashboardContinueWatchingState';
+import DashboardSystemLayoutApiModel from './api/dashboardSystemLayout/DashboardSystemLayoutApiModel';
+import IDashboardSystemLayoutApiModel from './api/dashboardSystemLayout/IDashboardSystemLayoutApiModel';
 import DropLogDialogState from './state/dropLog/DropLogDialogState';
 import IDropLogDialogState from './state/dropLog/IDropLogDialogState';
 import AddEncodeState from './state/encode/AddEncodeState';
@@ -154,6 +164,8 @@ import GuideSizeSettingStorageModel from './storage/guide/GuideSizeSettingStorag
 import { IGuideGenreSettingStorageModel } from './storage/guide/IGuideGenreSettingStorageModel';
 import { IGuideProgramDialogSettingStorageModel } from './storage/guide/IGuideProgramDialogSettingStorageModel';
 import { IGuideSizeSettingStorageModel } from './storage/guide/IGuideSizeSettingStorageModel';
+import { IToruDisplaySettingStorageModel } from './storage/toru/IToruDisplaySettingStorageModel';
+import ToruDisplaySettingStorageModel from './storage/toru/ToruDisplaySettingStorageModel';
 import IStorageOperationModel from './storage/IStorageOperationModel';
 import { IOnAirSelectStreamSettingStorageModel } from './storage/onair/IOnAirSelectStreamSettingStorageModel';
 import OnAirSelectStreamSettingStorageModel from './storage/onair/OnAirSelectStreamSettingStorageModel';
@@ -199,6 +211,9 @@ export default (container: Container): void => {
     container.bind<IReservesApiModel>('IReservesApiModel').to(ReservesApiModel).inSingletonScope();
 
     container.bind<IScheduleApiModel>('IScheduleApiModel').to(ScheduleApiModel).inSingletonScope();
+    container.bind<IToruApiModel>('IToruApiModel').to(ToruApiModel).inSingletonScope();
+    container.bind<IToruState>('IToruState').to(ToruState).inSingletonScope();
+    container.bind<IRankingState>('IRankingState').to(RankingState).inSingletonScope();
 
     container.bind<IStreamApiModel>('IStreamApiModel').to(StreamApiModel).inSingletonScope();
 
@@ -251,6 +266,7 @@ export default (container: Container): void => {
     container.bind<IGuideGenreSettingStorageModel>('IGuideGenreSettingStorageModel').to(GuideGenreSettingStorageModel).inSingletonScope();
 
     container.bind<IGuideSizeSettingStorageModel>('IGuideSizeSettingStorageModel').to(GuideSizeSettingStorageModel).inSingletonScope();
+    container.bind<IToruDisplaySettingStorageModel>('IToruDisplaySettingStorageModel').to(ToruDisplaySettingStorageModel).inSingletonScope();
 
     container.bind<IAddEncodeSettingStorageModel>('IAddEncodeSettingStorageModel').to(AddEncodeSettingStorageModel).inSingletonScope();
 
@@ -274,6 +290,9 @@ export default (container: Container): void => {
 
     container.bind<IDashboardState>('IDashboardState').to(DashboardState).inSingletonScope();
     container.bind<IDashboardContinueWatchingState>('IDashboardContinueWatchingState').to(DashboardContinueWatchingState).inSingletonScope();
+    container.bind<IDashboardSystemLayoutApiModel>('IDashboardSystemLayoutApiModel').to(DashboardSystemLayoutApiModel).inSingletonScope();
+    container.bind<DashboardLayoutStorageModel>('DashboardLayoutStorageModel').to(DashboardLayoutStorageModel).inSingletonScope();
+    container.bind<DashboardLayoutSyncModel>('DashboardLayoutSyncModel').to(DashboardLayoutSyncModel).inSingletonScope();
 
     container.bind<IOnAirState>('IOnAirState').to(OnAirState).inSingletonScope();
 

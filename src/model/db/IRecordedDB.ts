@@ -218,6 +218,7 @@ export default interface IRecordedDB {
         columnOption?: RecordedColumnOption,
         isReverse?: boolean,
     ): Promise<Recorded[]>;
+    findProgramIds(programIds: apid.ProgramId[]): Promise<Recorded[]>;
     findAll(option: FindAllOption, columnOption: RecordedColumnOption): Promise<[Recorded[], number]>;
     findDuplicateCandidates(channelId: apid.ChannelId, startAt: number, toleranceMs: number): Promise<Recorded[]>;
     findChannelList(): Promise<apid.RecordedChannelListItem[]>;

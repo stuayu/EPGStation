@@ -1,0 +1,101 @@
+<template>
+    <v-card variant="outlined" class="ranking-item-card mb-2">
+        <div class="d-flex align-start pa-3 ga-3">
+            <div class="flex-grow-1 min-w-0">
+                <div class="text-caption text-medium-emphasis">{{ channelName }}・{{ timeText }}</div>
+                <div class="text-subtitle-2 font-weight-bold program-name">{{ item.program.name }}</div>
+                <div class="d-flex flex-wrap align-center ga-2 mt-1">
+                    <ToruBadge :item="item.toru" :compact="false"></ToruBadge>
+                    <ReserveStatusChip :summary="item.reservation"></ReserveStatusChip>
+                    <span v-if="onAirNow" class="text-caption text-success">放送中</span>
+                </div>
+            </div>
+        </div>
+        <v-divider></v-divider>
+        <div class="d-flex flex-wrap ga-1 pa-2 justify-end">
+            <v-btn size="small" variant="text" color="primary" @click="$emit('detail', item)">詳細・予約</v-btn>
+            <v-btn size="small" variant="text" color="primary" @click="gotoGuide">番組表</v-btn>
+            <v-btn v-if="onAirNow" size="small" variant="text" color="primary" @click="gotoOnAir">視聴</v-btn>
+            <v-btn v-if="recordedId !== null" size="small" variant="text" color="primary" @click="gotoRecorded">録画を見る</v-btn>
+        </div>
+    </v-card>
+</template>
+
+<script lang="ts">
+import ReserveStatusChip from '@/components/toru/ReserveStatusChip.vue';
+import ToruBadge from '@/components/toru/ToruBadge.vue';
+import { ToruRankingItem } from '@/model/api/toru/ToruTypes';
+import DateUtil from '@/util/DateUtil';
+import Util from '@/util/Util';
+import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
+
+/**
+ * ランキングの 1 件。予約状態は ReserveStatusChip、トル数は ToruBadge で示す
+ */
+@Component({
+    components: { ToruBadge, ReserveStatusChip },
+})
+class RankingItemCard extends Vue {
+    @Prop({ type: Object, required: true }) public item!: ToruRankingItem;
+    @Prop({ type: String, default: '' }) public channelName!: string;
+
+    get timeText(): string {
+        const start = DateUtil.getJaDate(new Date(this.item.program.startAt));
+        const end = DateUtil.getJaDate(new Date(this.item.program.endAt));
+        return `${DateUtil.format(start, 'MM/dd hh:mm')} ～ ${DateUtil.format(end, 'hh:mm')}`;
+    }
+
+    get onAirNow(): boolean {
+        const now = Date.now();
+        return this.item.program.startAt <= now && now < this.item.program.endAt;
+    }
+
+    /**
+     * 録画済みの番組 ID (録画を見る導線用)。無ければ null
+     */
+    get recordedId(): number | null {
+        if (typeof this.item.reservation !== 'object') return null;
+        const ids = this.item.reservation.recordedIds;
+        return Array.isArray(ids) && ids.length > 0 ? ids[0] : null;
+    }
+
+    /**
+     * 番組表の該当時刻を開く
+     */
+    public async gotoGuide(): Promise<void> {
+        await Util.move(this.$router, {
+            path: '/guide',
+            query: { time: DateUtil.format(DateUtil.getJaDate(new Date(this.item.program.startAt)), 'YYMMddhh') },
+        });
+    }
+
+    /**
+     * 放映中の番組を見る (配信先の選択は放映中画面で行う)
+     */
+    public async gotoOnAir(): Promise<void> {
+        await Util.move(this.$router, { path: '/onair' });
+    }
+
+    /**
+     * 録画済みの詳細を開く
+     */
+    public async gotoRecorded(): Promise<void> {
+        if (this.recordedId === null) return;
+        await Util.move(this.$router, { path: `/recorded/detail/${this.recordedId}` });
+    }
+}
+
+export default toNative(RankingItemCard);
+</script>
+
+<style lang="sass" scoped>
+.ranking-item-card
+    .program-name
+        white-space: normal
+        display: -webkit-box
+        -webkit-line-clamp: 2
+        -webkit-box-orient: vertical
+        overflow: hidden
+.min-w-0
+    min-width: 0
+</style>

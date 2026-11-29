@@ -231,6 +231,11 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
         for (const [key, v] of Object.entries(value)) {
             validateAppSettingValue(key, v);
         }
+        const dashboardValue = value.dashboard;
+        if (typeof dashboardValue === 'object' && dashboardValue !== null && !Array.isArray(dashboardValue)
+            && Object.hasOwn(dashboardValue, 'systemLayouts')) {
+            throw new Error('AppSettingInvalid:dashboard.systemLayouts must use the dedicated dashboard layout API');
+        }
         // config.yml への重ね書きは編集を許可したキーだけに絞る
         if (typeof value.config !== 'undefined') {
             const overlay = sanitizeConfigOverlay(value.config);
@@ -308,6 +313,29 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
     public async rollback(key: string): Promise<AppSettingUpdateResult> {
         this.ensureEnabled();
         if (!APP_SETTING_ALLOWED_KEYS.has(key)) throw new Error(`UnknownAppSetting:${key}`);
+        if (key === 'dashboard') {
+            const current = await this.db.getEntry(key);
+            const currentValue = typeof current?.value === 'object' && current.value !== null && !Array.isArray(current.value)
+                ? current.value as Record<string, unknown>
+                : {};
+            if (Object.hasOwn(currentValue, 'systemLayouts')) {
+                throw new Error('AppSettingInvalid:dashboard.systemLayouts must use the dedicated dashboard layout API');
+            }
+            const latest = await this.history.findLatest(key);
+            let previousHasSystemLayouts = false;
+            if (latest !== null) {
+                try {
+                    const previous = JSON.parse(latest.previousValue) as unknown;
+                    previousHasSystemLayouts = typeof previous === 'object' && previous !== null && !Array.isArray(previous)
+                        && Object.hasOwn(previous, 'systemLayouts');
+                } catch {
+                    // popLatest() の既存 validation が不正な履歴を拒否する。
+                }
+            }
+            if (previousHasSystemLayouts) {
+                throw new Error('AppSettingInvalid:dashboard.systemLayouts must use the dedicated dashboard layout API');
+            }
+        }
         const last = await this.history.popLatest(key);
         if (last === null) throw new Error('AppSettingHistoryIsNotFound');
         let previousValue: unknown;

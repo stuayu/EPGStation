@@ -46,6 +46,18 @@ export default class Recorded extends BaseEntity {
     })
     public programId!: number | null;
 
+    /** 録画開始時に既存キャッシュから取得したトル数。未取得は null */
+    @Column({ type: 'integer', nullable: true })
+    public toruCount!: number | null;
+
+    /** 録画時点でトル数へ適用した基準値 */
+    @Column({ type: 'integer', nullable: true })
+    public toruHighlightBase!: number | null;
+
+    /** トル数データ自体の取得時刻。録画時刻とは区別する */
+    @Column({ type: 'bigint', nullable: true })
+    public toruCapturedAt!: number | null;
+
     @Column({
         type: 'bigint',
     })

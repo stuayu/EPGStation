@@ -3844,3 +3844,39 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
   - UT `client-series-collection-view.test.js` (表示の純粋関数)
   - ITA `series-broadcast-sqlite.test.js` の追加ケース (実 SQLite で放送回・話数・保存先の有無を読んで判定する)
 - **未検証**: 実ブラウザでの画面 (375px / 1280px のマスの折り返し、クリックでの展開とスクロール) は未検証。指示役が実機で、`curl -s 'http://localhost:8888/api/series/<seriesId>/collection' | head -c 800` で応答を、シリーズ詳細画面でマスの押下を確認すること。EPG の再放送候補は作品名の検索に依存するため、同名の別作品や表記ゆれは拾えない場合がある。
+
+## 2026-11-29 トル数の録画保存と番組検索連携
+
+- Toru の最新正常キャッシュから録画開始時のトル数・基準値・取得時刻を保存する nullable 列を追加。外部通信は録画処理から行わず、6 時間以内の値だけを記録する。古い録画は NULL のまま、0 トルは有効値として扱う。
+- 番組検索に popularity / toruCount ソートと地域・放送グループ絞り込みを追加。キャッシュで全候補をソートしてから件数制限する。
+- Torne client の有効化は管理者が設定する `EPGSTATION_TORU_ENABLED=true` と6個の `EPGSTATION_TORNE_*` 環境変数がすべて揃った場合だけ許可する。Operator が EPG 更新後に取得・更新し、原子的な `data/toru-cache.json` を Service と共有する。EPG 更新時は外部通信せずキャッシュを再照合する。
+- `/api/schedules/toru-counts` / `toru-ranking` / `toru-status` / `toru-refresh` を追加。ランキングは時刻・放送グループ・地域・ジャンル・無料放送・予約状態の複合条件で絞り、予約と録画状態を番組 ID で一括照会してソート後にページングする。手動更新は管理者限定で15分間隔、無効時503・頻度制限429・上流失敗502。
+- Recorded のトル数スナップショット migration を SQLite / MySQL / PostgreSQL に追加した。
+- 詳細: `doc/toru-integration.md`
+- 検証: `npm run compile` は成功。Toru UT / ITA、全体テスト、lint は作業終了時の結果を後続に記載する。
+
+## 2026-11-29 ダッシュボード標準・個人レイアウトの保存と同期
+
+- システム標準レイアウトを `AppSetting.dashboard.systemLayouts` に公開版・下書き・公開履歴として保存する。下書き保存、公開、履歴からの復元は下書き revision で競合を検知し、公開履歴を最大 20 件保持する。
+- 個人レイアウトは `ClientSetting` のユーザー別データへ端末ごとに保存し、revision 比較で同一端末の同時更新を拒否する。異なる端末区分の更新は独立して保存する。
+- 認証無効または匿名時の個人設定はサーバーの共有 userId=0 へ書かず、サーバー URL・ユーザー ID で分離したクライアントストレージへ置く。保存失敗・オフライン時は端末別 pending を残し、同一端末の競合ではローカル版とサーバー版を保持する。
+- レイアウト JSON は共有レジストリ検証器で検証する。汎用 `/client-settings` PUT からのレイアウト更新を拒否し、専用 API の revision 検証を迂回させない。
+- 詳細: `doc/customizable-dashboard.md` の第 1・16〜18 節。
+- 検証: `npm run test:ut` 成功 (全体行カバレッジ 82.87%)。client build は同作業の別記録を参照。実ブラウザ同期、管理者権限の HTTP 結合確認は未検証。
+
+## 2026-11-29 ダッシュボード同期テストとトル数録画一覧の補完
+
+- 個人設定の UT Repository が `create()` で保存値を空 JSON に置き換えていたため、ユーザー分離・同端末競合・別プロセス CAS の再現性が失われていた。スタブを TypeORM の受け渡しに合わせ、別端末更新の独立保存も含めて確認する。
+- クライアント設定同期テストに `reflect-metadata` をロードし、テストファイル単体でも decorator 初期化できるようにした。AppSetting undo は現在値にシステム標準がある場合、履歴 DB を参照する前に専用 API の利用を拒否する。
+- 録画一覧へ録画時点トル数順の切替を追加。API の `sortBy=toruCount` は SQL で `NULL` を末尾にしてから offset / limit を適用し、同数は録画日時・ID の降順で整列する。
+- Toru 状態は `recordingStatus=completed` だけを録画済みにし、partial / failed / canceled / null を `unknown` とする。トル数の放送グループは GR / NW1〜NW40 / BS / CS を明示し、未対応波を BS に割り当てない。
+- 詳細: `doc/customizable-dashboard.md`、`doc/toru-integration.md`。
+- 検証: `npm run compile`・`npm run lint`・`npm run test:ci`・`cd client && npm run build` 成功。UT 3205 / ITA 248 / ITB 83 件が成功し、dashboard layout OpenAPI の匿名 401・一般ユーザー 403・管理者 200 も ITA で確認した。録画一覧の URL 切替 UI を追加したが、Playwright Chromium はこの macOS sandbox で Mach port 起動制限により開始できず、接続済みブラウザも利用不可だったため画面幅・操作・実測性能は未検証。iOS / Android 実機と Torne 認証情報も今回利用できず未検証。過去 `/tmp/epg-dashboard-work/` の画像・計測は今回の証拠として扱わない。
+
+## 2026-11-29 レビュー指摘の修正
+
+- Recorded のトル数順で CASE 式を直接 `ORDER BY` せず、NULL 判定の計算列を選択して別名で並べる。TypeORM の JOIN + skip/take distinct pagination で alias error を避け、NULL 末尾・0 件・同値時の録画日時 / ID 降順を保つ。`hasOriginalFile` の再取得後もページ内 ID 順を維持する。
+- クライアント設定の transaction は SQLite / better-sqlite3 の DataSource ごとに直列化する。標準設定と個人 dashboard の両方を同じ queue に通し、ユーザー単位のロック、CAS / 409、ユーザー分離を維持する。MySQL pool は並行 transaction のままにする。
+- ダッシュボード編集のモバイル操作ボタンは可用幅内で縮む。シリーズ表示中は録画トル数順を無効化し、ハンドラも URL を変更しない。
+- 検証: `npm run compile`、`npm run lint`、`npm run test:ci`、`cd client && npm run build`、`git diff --check` は成功。ITA 249 件、ITB 83 件が成功し、UT カバレッジは 82.86%。build には Vite の既存 deprecation / chunk size warning が出る。実 WebKit 320px の修正後 bounding box とタップ操作は未検証。ブラウザ起動は Playwright cache 作成時の `EPERM` で止まったため再試行せず、レビュー時に計測された修正前 scrollWidth 336px / 編集ボタン右端 335.7px を記録する。
+- WebKit 録画一覧の console error は実アプリ再現を確認できていない。実 API は `/api/rules/keyword` から `{ items: [...] }` を返すが、fixture は未実装時に `{}` を返し得る。PWA の Service Worker が有効な状態では `page.route()` interception が迂回される可能性があるため、実ブラウザでの確認時は Service Worker を block し、fixture に正しい API 応答を用意する。

@@ -14,6 +14,7 @@ import IEitPresentStore from '../../service/stream/util/IEitPresentStore';
 import { resolveEitBroadcastTime, resolveEitOnAirProgram, resolveFreshEitProgram } from './EitOnAirResolver';
 import ProgramAudioTrackUtil from '../../../util/ProgramAudioTrackUtil';
 import ProgramAudioUtil from '../../../util/ProgramAudioUtil';
+import { IToruCountModel } from '../../torne/IToruCountModel';
 
 @injectable()
 export default class ScheduleApiModel implements IScheduleApiModel {
@@ -23,6 +24,7 @@ export default class ScheduleApiModel implements IScheduleApiModel {
     private broadcastAffiliation: IBroadcastAffiliation;
     private configuration: IConfiguration;
     private eitPresentStore?: IEitPresentStore;
+    private toruCountModel?: IToruCountModel;
 
     constructor(
         @inject('IChannelDB') channelDB: IChannelDB,
@@ -31,6 +33,7 @@ export default class ScheduleApiModel implements IScheduleApiModel {
         @inject('IBroadcastAffiliation') broadcastAffiliation: IBroadcastAffiliation,
         @inject('IConfiguration') configuration: IConfiguration,
         @inject('IEitPresentStore') eitPresentStore?: IEitPresentStore,
+        @inject('IToruCountModel') toruCountModel?: IToruCountModel,
     ) {
         this.channelDB = channelDB;
         this.programDB = programDB;
@@ -38,6 +41,7 @@ export default class ScheduleApiModel implements IScheduleApiModel {
         this.broadcastAffiliation = broadcastAffiliation;
         this.configuration = configuration;
         this.eitPresentStore = eitPresentStore;
+        this.toruCountModel = toruCountModel;
     }
 
     /**
@@ -510,11 +514,41 @@ export default class ScheduleApiModel implements IScheduleApiModel {
         option: apid.RuleSearchOption,
         isHalfWidth: boolean,
         limit?: number,
+        toru?: Pick<apid.ScheduleSearchOption, 'toruSort' | 'toruRegionId' | 'toruGroupId'>,
     ): Promise<apid.ScheduleProgramItem[]> {
         const programs = await this.programDB.findRule({
             searchOption: option,
-            limit: limit,
+            // popularity/count sorting must happen before page truncation.
+            limit,
+            skipLimit: toru?.toruSort !== undefined,
         });
+
+        if (toru?.toruSort !== undefined) {
+            const snapshot = this.toruCountModel?.snapshot();
+            const channelTypes = toru.toruGroupId === undefined ? null : new Map((await this.channelDB.findAll()).map(channel => [channel.id, channel.channelType]));
+            const withCount = programs.flatMap(program => {
+                const count = snapshot?.programCounts[String(program.id)];
+                if (count === undefined || (toru.toruRegionId !== undefined && !count.regions.includes(toru.toruRegionId))) return [];
+                if (toru.toruGroupId !== undefined) {
+                    const type = channelTypes?.get(program.channelId);
+                    const group = type === 'GR' || (typeof type === 'string' && type.startsWith('NW')) ? 1 : type === 'BS' ? 2 : type === 'CS' ? 5 : null;
+                    if (group !== toru.toruGroupId) return [];
+                }
+                return [{ program, count }];
+            });
+            withCount.sort((a, b) => {
+                if (toru.toruSort === 'popularity') {
+                    const ratioA = a.count.ratio ?? -1;
+                    const ratioB = b.count.ratio ?? -1;
+                    if (ratioA !== ratioB) return ratioB - ratioA;
+                }
+                if (a.count.count !== b.count.count) return b.count.count - a.count.count;
+                if (a.program.startAt !== b.program.startAt) return a.program.startAt - b.program.startAt;
+                return a.program.id - b.program.id;
+            });
+            const sorted = withCount.slice(0, limit).map(item => item.program);
+            return sorted.map(program => this.toScheduleProgramItem(program, isHalfWidth, true));
+        }
 
         return programs.map(p => {
             return this.toScheduleProgramItem(p, isHalfWidth, true);

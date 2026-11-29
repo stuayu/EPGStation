@@ -37,6 +37,16 @@ export default class RecordedItemUtil implements IRecordedItemUtil {
         if (recorded.recordingStatus !== null && typeof recorded.recordingStatus !== 'undefined') {
             item.recordingStatus = <apid.RecordedItem['recordingStatus']>recorded.recordingStatus;
         }
+        // 古い録画や録画時にキャッシュが無かった場合は未設定のまま返す。0 は有効な取得値。
+        if (recorded.toruCount !== null && typeof recorded.toruCount !== 'undefined') {
+            item.toruCount = recorded.toruCount;
+        }
+        if (recorded.toruHighlightBase !== null && typeof recorded.toruHighlightBase !== 'undefined') {
+            item.toruHighlightBase = recorded.toruHighlightBase;
+        }
+        if (recorded.toruCapturedAt !== null && typeof recorded.toruCapturedAt !== 'undefined') {
+            item.toruCapturedAt = recorded.toruCapturedAt;
+        }
         if (recorded.endReason !== null && typeof recorded.endReason !== 'undefined') {
             item.endReason = recorded.endReason;
         }

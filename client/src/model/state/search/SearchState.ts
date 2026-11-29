@@ -8,6 +8,7 @@ import DateUtil from '../../../util/DateUtil';
 import { createTimeReserveOption, createTimeSpecificationSearchOption, getRuleOptionMode } from '@/util/TimeSpecificationOption.mjs';
 import IScheduleApiModel from '../../api/schedule/IScheduleApiModel';
 import IChannelModel from '../../channels/IChannelModel';
+import IToruState from '../toru/IToruState';
 import IServerConfigModel from '../../serverConfig/IServerConfigModel';
 import { ISettingStorageModel } from '../../storage/setting/ISettingStorageModel';
 import IGuideProgramDialogState from '../guide/IGuideProgramDialogState';
@@ -28,6 +29,7 @@ import ISearchState, {
     SubGenreItem,
     TimeReserveOption,
     Week,
+    ToruSearchSort,
 } from './ISearchState';
 
 @injectable()
@@ -62,6 +64,9 @@ export default class SearchState implements ISearchState {
 
     private ruleId: apid.RuleId | null = null;
 
+    public toruSort: ToruSearchSort = 'none';
+
+    private toruState: IToruState;
     private searchResult: SearchResultItem[] | null = null;
     private reservesResult: apid.ReserveItem[] | null = null;
 
@@ -75,7 +80,9 @@ export default class SearchState implements ISearchState {
         @inject('IGuideReserveUtil') reserveIndexUtil: IGuideReserveUtil,
         @inject('IGuideProgramDialogState') programDialogState: IGuideProgramDialogState,
         @inject('ISettingStorageModel') settingModel: ISettingStorageModel,
+        @inject('IToruState') toruState: IToruState,
     ) {
+        this.toruState = toruState;
         this.channelModel = channelModel;
         this.serverConfig = serverConfig;
         this.scheduleApiModel = scheduleApiModel;
@@ -1500,6 +1507,7 @@ export default class SearchState implements ISearchState {
         const scheduleSearchOption = this.createScheduleSearchOption(this.searchOption);
         const newResult = await this.scheduleApiModel.getScheduleSearch(scheduleSearchOption);
         const reserveIndex = await this.getReserveIndex(newResult);
+        this.fetchToruForResult(newResult);
 
         this.searchResult = newResult.map(p => {
             const startAt = DateUtil.getJaDate(new Date(p.startAt));
@@ -1585,11 +1593,38 @@ export default class SearchState implements ISearchState {
      * @return apid.ScheduleSearchOption
      */
     private createScheduleSearchOption(option: SearchOption): apid.ScheduleSearchOption {
-        return {
+        // toruSort は api.yml 側の追加 (契約: toru-ui-contract.md) を待つ間もこの型で送れるようにする
+        const result: apid.ScheduleSearchOption & { toruSort?: 'popularity' | 'toruCount' } = {
             option: this.createRuleSearchOption(option),
             isHalfWidth: this.settingModel.getSavedValue().isHalfWidthDisplayed,
             limit: this.settingModel.getSavedValue().searchLength,
         };
+        // 並び替えはサーバ側で件数を切る前に行う (取得済みページだけを並べ替えない)
+        if (this.toruSort !== 'none') {
+            result.toruSort = this.toruSort === 'popularity' ? 'popularity' : 'toruCount';
+        }
+        return result;
+    }
+
+    /**
+     * 検索結果のトル数を取得する (失敗しても検索結果は表示する)
+     * @param programs: apid.ScheduleProgramItem[]
+     */
+    private fetchToruForResult(programs: apid.ScheduleProgramItem[]): void {
+        const ids = programs.map(p => p.id);
+        if (ids.length === 0) return;
+        this.toruState
+            .fetchStatus()
+            .then(() => this.toruState.fetchCounts(ids))
+            .catch(err => console.error(err));
+    }
+
+    /**
+     * 人気度順・トル数順の並びを設定する
+     * @param value: ToruSearchSort
+     */
+    public setToruSort(value: ToruSearchSort): void {
+        this.toruSort = value;
     }
 
     /**

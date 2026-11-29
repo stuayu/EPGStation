@@ -521,8 +521,20 @@ export default class RecordedDB implements IRecordedDB {
             queryBuilder.take(option.limit);
         }
 
-        // order by
-        queryBuilder = queryBuilder.orderBy('recorded.startAt', option.isReverse ? 'ASC' : 'DESC');
+        // order by (トル数順も DB で offset / limit より前に適用する)
+        if (option.sortBy === 'toruCount') {
+            queryBuilder = queryBuilder
+                // JOIN + skip/take は TypeORM が distinctAlias で ID を再取得する。
+                // 生の CASE 式を orderBy に渡すと「CASE WHEN recorded」全体を alias として
+                // 解釈して失敗するため、計算列を選択し、その列 alias で順序付ける。
+                .addSelect('CASE WHEN recorded.toruCount IS NULL THEN 1 ELSE 0 END', 'toruCountIsNull')
+                .orderBy('toruCountIsNull', 'ASC')
+                .addOrderBy('recorded.toruCount', 'DESC')
+                .addOrderBy('recorded.startAt', 'DESC')
+                .addOrderBy('recorded.id', 'DESC');
+        } else {
+            queryBuilder = queryBuilder.orderBy('recorded.startAt', option.isReverse ? 'ASC' : 'DESC');
+        }
 
         // videoFiles
         if (columnOption.isNeedVideoFiles === true) {
@@ -561,6 +573,13 @@ export default class RecordedDB implements IRecordedDB {
             const result = await this.promieRetry.run(() => {
                 return this.findIds(recordedIds, columnOption, option.isReverse);
             });
+
+            if (option.sortBy === 'toruCount') {
+                // hasOriginalFile uses a second fetch to exclude encoded files. Keep the
+                // page's already sorted ID order after the relation fetch.
+                const orderById = new Map(recordedIds.map((id, index) => [id, index]));
+                result.sort((a, b) => (orderById.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (orderById.get(b.id) ?? Number.MAX_SAFE_INTEGER));
+            }
 
             return [result, total];
         }
@@ -676,6 +695,28 @@ export default class RecordedDB implements IRecordedDB {
         return await this.promieRetry.run(() => {
             return queryBuilder.getMany();
         });
+    }
+
+    /** 指定番組 ID に紐づく録画をまとめて返す (ランキングの録画状態表示用)
+     * @param programIds 番組 ID 一覧
+     * @return Promise<Recorded[]>
+     */
+    public async findProgramIds(programIds: apid.ProgramId[]): Promise<Recorded[]> {
+        const uniqueIds = [...new Set(programIds)];
+        if (uniqueIds.length === 0) return [];
+        const connection = await this.op.getConnection();
+        const rows: Recorded[] = [];
+        for (let i = 0; i < uniqueIds.length; i += 500) {
+            const ids = uniqueIds.slice(i, i + 500);
+            const batch = await this.promieRetry.run(() =>
+                connection.getRepository(Recorded).createQueryBuilder('recorded')
+                    .select(['recorded.id', 'recorded.programId', 'recorded.isRecording', 'recorded.recordingStatus'])
+                    .where('recorded.programId IN (:...programIds)', { programIds: ids })
+                    .getMany(),
+            );
+            rows.push(...batch);
+        }
+        return rows;
     }
 
     /**

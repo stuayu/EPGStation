@@ -40,9 +40,11 @@
                 </div>
                 <div class="program-name">{{ item.display.name }}</div>
                 <div class="program-time">{{ item.display.time }}</div>
+                <ToruBadge v-if="toruEnabled" :item="getToruItem(item.schedule.programs[0])" :compact="true" :hideUnavailable="true" class="toru-line"></ToruBadge>
                 <template v-if="getNextProgramName(item) !== ''">
                     <div class="next-name">NEXT ▶ {{ getNextProgramName(item) }}</div>
                     <div class="program-time">{{ getNextProgramTime(item) }}</div>
+                    <ToruBadge v-if="toruEnabled" :item="getToruItem(getNextProgram(item))" :compact="true" :hideUnavailable="true" class="toru-line"></ToruBadge>
                 </template>
                 <v-progress-linear :model-value="item.display.digestibility" height="2" color="primary" class="progress"></v-progress-linear>
             </div>
@@ -56,10 +58,13 @@
 
 <script lang="ts">
 import PinnedChannelsDialog from '@/components/channel/PinnedChannelsDialog.vue';
+import ToruBadge from '@/components/toru/ToruBadge.vue';
+import { ToruCountItem } from '@/model/api/toru/ToruTypes';
 import container from '@/model/ModelContainer';
 import ISocketIOModel from '@/model/socketio/ISocketIOModel';
 import IOnAirState, { OnAirDisplayData, OnAirTabItem } from '@/model/state/onair/IOnAirState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
+import IToruState from '@/model/state/toru/IToruState';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import DateUtil from '@/util/DateUtil';
 import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
@@ -72,6 +77,7 @@ import * as apid from '../../../../api';
 @Component({
     components: {
         PinnedChannelsDialog,
+        ToruBadge,
     },
 })
 class WatchPanelChannels extends Vue {
@@ -88,8 +94,11 @@ class WatchPanelChannels extends Vue {
     private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
     private socketIoModel: ISocketIOModel = container.get<ISocketIOModel>('ISocketIOModel');
+    private toruState: IToruState = container.get<IToruState>('IToruState');
     private updateTimer: ReturnType<typeof setTimeout> | null = null;
     private digestibilityTimer: ReturnType<typeof setInterval> | null = null;
+    private isFetchingData: boolean = false;
+    private fetchAgain: boolean = false;
 
     /**
      * ピン留めタブの識別子 (テンプレートから参照するため getter で公開する)
@@ -126,6 +135,28 @@ class WatchPanelChannels extends Vue {
         void this.fetchData();
     }
 
+    /** Socket.IO 再接続後は共有トル数キャッシュも再検証する */
+    public onSocketConnect(): void {
+        void this.refreshAfterReconnect();
+        void this.fetchData();
+    }
+
+    /** アプリ・タブ復帰後に表示中の放送情報とトル数を再同期する */
+    public onVisibilityChange(): void {
+        if (document.visibilityState !== 'visible') return;
+        void this.refreshAfterReconnect();
+        void this.fetchData();
+    }
+
+    private async refreshAfterReconnect(): Promise<void> {
+        try {
+            await this.toruState.fetchStatus(true);
+            await this.toruState.refreshAll();
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
     public async created(): Promise<void> {
         // ピン留めが 1 件も無いと「ピン留めした放送局がありません」だけの画面で開いてしまうため、
         // その場合は最初の放送波・地域タブを初期選択にする (ピン留めタブ自体は残す)
@@ -140,6 +171,8 @@ class WatchPanelChannels extends Vue {
         this.socketIoModel.onUpdateState(this.onUpdateOnAirProgram);
         this.socketIoModel.onUpdateOnAirProgram(this.onUpdateOnAirProgram);
         this.socketIoModel.onUpdateProgram(this.onUpdateProgram);
+        this.socketIoModel.onConnect(this.onSocketConnect);
+        document.addEventListener('visibilitychange', this.onVisibilityChange, false);
 
         await this.fetchData();
     }
@@ -149,6 +182,8 @@ class WatchPanelChannels extends Vue {
         this.socketIoModel.offUpdateState(this.onUpdateOnAirProgram);
         this.socketIoModel.offUpdateOnAirProgram(this.onUpdateOnAirProgram);
         this.socketIoModel.offUpdateProgram(this.onUpdateProgram);
+        this.socketIoModel.offConnect(this.onSocketConnect);
+        document.removeEventListener('visibilitychange', this.onVisibilityChange, false);
 
         if (this.updateTimer !== null) {
             clearTimeout(this.updateTimer);
@@ -164,18 +199,33 @@ class WatchPanelChannels extends Vue {
      * 放送中の番組を取得し、番組の切り替わりに合わせて次の取得を予約する
      */
     private async fetchData(): Promise<void> {
-        await this.onAirState
-            .fetchData({
-                isHalfWidth: this.setting.getSavedValue().isHalfWidthDisplayed,
-                includeNextProgram: true,
-            })
-            .catch(err => {
-                this.snackbarState.open({
-                    color: 'error',
-                    text: '番組情報取得に失敗',
-                });
-                console.error(err);
-            });
+        if (this.isFetchingData === true) {
+            this.fetchAgain = true;
+            return;
+        }
+        this.isFetchingData = true;
+        try {
+            do {
+                this.fetchAgain = false;
+                await this.onAirState
+                    .fetchData({
+                        isHalfWidth: this.setting.getSavedValue().isHalfWidthDisplayed,
+                        includeNextProgram: true,
+                    })
+                    .catch(err => {
+                        this.snackbarState.open({
+                            color: 'error',
+                            text: '番組情報取得に失敗',
+                        });
+                        console.error(err);
+                    });
+
+                // 現在・次の番組のトル数 (取得失敗時は表示しないだけで、番組一覧は従来どおり)
+                this.fetchToru();
+            } while (Boolean(this.fetchAgain));
+        } finally {
+            this.isFetchingData = false;
+        }
 
         if (this.updateTimer !== null) {
             clearTimeout(this.updateTimer);
@@ -189,6 +239,39 @@ class WatchPanelChannels extends Vue {
                 this.onAirState.updateDigestibility();
             }, 10 * 1000);
         }
+    }
+
+    /**
+     * 現在・次の番組のトル数を取得する
+     */
+    private fetchToru(): void {
+        if (this.toruState.isEnabled() === false) return;
+        const ids: number[] = [];
+        for (const item of this.items) {
+            for (const program of item.schedule.programs.slice(0, 2)) {
+                ids.push(program.id);
+            }
+        }
+        this.toruState
+            .fetchStatus()
+            .then(() => this.toruState.fetchCounts(ids))
+            .catch(err => console.error(err));
+    }
+
+    /**
+     * 番組のトル数 (未取得・番組なしは undefined)
+     * @param program: apid.ScheduleProgramItem | null
+     * @return ToruCountItem | undefined
+     */
+    public getToruItem(program: apid.ScheduleProgramItem | null): ToruCountItem | undefined {
+        return program === null ? undefined : this.toruState.getCount(program.id);
+    }
+
+    /**
+     * トル数機能の有効性 (無効なら表示しない)
+     */
+    get toruEnabled(): boolean {
+        return this.toruState.isEnabled();
     }
 
     /**

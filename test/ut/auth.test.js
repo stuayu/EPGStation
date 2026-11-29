@@ -281,6 +281,8 @@ test('anonymous users must never reach the admin only endpoints', () => {
     for (const path of [
         '/settings/system',
         '/settings/config',
+        '/dashboard/layouts/system',
+        '/dashboard/layouts/system/draft',
         '/auth/users',
         '/update/run',
         '/logs',
@@ -407,7 +409,7 @@ test('sessions can not be issued or verified without a signing key', async () =>
 // --- 権限 (システム管理者 / 一般) ---
 
 test('admin only endpoints are separated from the ones every user may call', () => {
-    for (const path of ['/settings', '/settings/system', '/auth/users', '/auth/users/1/role', '/update', '/update/run', '/logs']) {
+    for (const path of ['/settings', '/settings/system', '/dashboard/layouts/system', '/dashboard/layouts/system/publish', '/auth/users', '/auth/users/1/role', '/update', '/update/run', '/logs']) {
         assert.equal(isAdminApiPath(path), true, path);
     }
     // 視聴・録画閲覧など一般ユーザーが使う API は管理者限定にしない

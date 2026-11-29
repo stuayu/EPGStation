@@ -62,6 +62,7 @@ import { usesManagedEnd } from './RecordingStreamEndPolicy';
 import telemetry from '../../observability/Telemetry';
 import RecordingSessionTracker from './RecordingSessionTracker';
 import RecordingResumeCoordinator from './RecordingResumeCoordinator';
+import { IToruCountModel } from '../../torne/IToruCountModel';
 
 /**
  * Recorder
@@ -170,6 +171,7 @@ class RecorderModel implements IRecorderModel {
         @inject('IIPCServer') ipc: IIPCServer,
         @inject('IRecordingSessionDB') recordingSessionDB: IRecordingSessionDB,
         @inject('IReservationManageModel') @optional() reservationManage?: IReservationManageModel,
+        @inject('IToruCountModel') @optional() private readonly toruCountModel?: IToruCountModel,
     ) {
         this.log = logger.getLogger();
         this.config = configuration.getConfig();
@@ -1561,6 +1563,21 @@ class RecorderModel implements IRecorderModel {
 
         if (this.dropLogFileId !== null && recorded !== null) {
             recorded.dropLogFileId = this.dropLogFileId;
+        }
+
+        // 録画開始中に外部通信せず、6 時間以内の正常キャッシュだけをスナップショットする。
+        try {
+            const snapshot = this.toruCountModel?.snapshot();
+            const count = snapshot?.programCounts[String(recorded.programId ?? '')];
+            if (snapshot !== null && snapshot !== undefined && count !== undefined && Date.now() - snapshot.updatedAt <= 6 * 60 * 60 * 1000) {
+                recorded.toruCount = count.count;
+                recorded.toruHighlightBase = count.highlightBase;
+                recorded.toruCapturedAt = count.updatedAt;
+            }
+        } catch (err) {
+            // トル数スナップショット失敗で録画を失敗させない。
+            this.log.system.warn(`toru snapshot unavailable for reserve ${this.reserve.id}`);
+            this.log.system.warn(err);
         }
 
         return recorded;
