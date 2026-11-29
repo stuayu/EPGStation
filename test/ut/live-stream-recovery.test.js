@@ -145,3 +145,100 @@ test('旧 HLS 停止の応答待ち中に新規開始しても新しい配信を
     }
     assert.deepEqual(stopped, [41, 42]);
 });
+
+/** VideoContainer.vue から指定したメソッドだけを取り出したクラスを作る。 */
+function loadContainer(names, globals) {
+    const vue = fs.readFileSync(path.resolve(__dirname, '../../client/src/components/video/VideoContainer.vue'), 'utf8');
+    const script = vue.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1];
+    const tree = ts.createSourceFile('VideoContainer.ts', script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const klass = tree.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'VideoContainer');
+    const methods = klass.members.filter(member => names.includes(member.name?.getText(tree))).map(member => member.getText(tree));
+    const js = ts.transpileModule(`class VideoContainer { ${methods.join('\n')} } return VideoContainer;`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    return new Function(...Object.keys(globals), js)(...Object.values(globals));
+}
+
+test('受信停止の診断は現在の generation だけで再接続する', () => {
+    const stalled = { ...base, trigger: 'source-stalled', currentGeneration: 2, diagnosticGeneration: 2 };
+    assert.equal(shouldRecoverLiveStream(stalled), true);
+    assert.equal(shouldRecoverLiveStream({ ...stalled, diagnosticGeneration: 1 }), false);
+    assert.equal(shouldRecoverLiveStream({ ...stalled, currentGeneration: undefined, diagnosticGeneration: undefined }), false);
+});
+
+test('準備中の再接続を、切替前の配信のエラーで取り消さない', () => {
+    const View = loadContainer(['requestLiveReconnect'], {});
+    const view = new View();
+    const oldVideo = {};
+    let video = oldVideo;
+    let scheduled = 0;
+    Object.assign(view, { liveRetryActive: true, liveRetryAttempt: 1, liveRetryOldVideo: oldVideo, getHtmlVideo: () => video, scheduleLiveReconnect: () => scheduled++ });
+    view.requestLiveReconnect('hls-fatal');
+    view.requestLiveReconnect('mpegts-complete');
+    assert.equal(scheduled, 0);
+    view.requestLiveReconnect('source-stalled');
+    assert.equal(scheduled, 0);
+    video = {};
+    view.requestLiveReconnect('hls-fatal');
+    assert.equal(scheduled, 1);
+});
+
+test('破棄済みプレイヤーの off が例外でも監視の付け替えを続ける', () => {
+    const View = loadContainer(['bindLivePluginEvents', 'unbindLivePluginEvents'], { markRaw: value => value });
+    const view = new View();
+    const bound = [];
+    const next = { on: name => bound.push(name) };
+    Object.assign(view, { livePlugin: { off() { throw new TypeError('destroyed'); } }, livePluginKind: 'mpegts', videoParam: { type: 'LiveMpegTs' }, isLiveWebPlayback: () => true });
+    view.bindLivePluginEvents({ mpegts: next });
+    assert.equal(view.livePlugin, next);
+    assert.deepEqual(bound, ['loading_complete', 'error']);
+});
+
+test('受信停止が猶予内に解消したら再接続しない', () => {
+    const timers = new Map();
+    let id = 0;
+    const View = loadContainer(['onLiveSourceStalled', 'clearLiveSourceStalled', 'LIVE_SOURCE_STALLED_GRACE_MS'], {
+        window: { setTimeout: fn => (timers.set(++id, fn), id), clearTimeout: key => timers.delete(key) },
+    });
+    const view = new View();
+    const requested = [];
+    view.requestLiveReconnect = trigger => requested.push(trigger);
+    view.onLiveSourceStalled({ resolved: false });
+    view.onLiveSourceStalled({ resolved: true });
+    assert.equal(timers.size, 0);
+    view.onLiveSourceStalled({ resolved: false });
+    [...timers.values()][0]();
+    assert.deepEqual(requested, ['source-stalled']);
+});
+
+test('M2TS-LL の試行打ち切りではプレイヤーの作り直しだけを行い二重に要求しない', () => {
+    const View = loadContainer(['runLiveReconnect', 'LIVE_HLS_ATTEMPT_LIMIT_MS', 'LIVE_MPEGTS_ATTEMPT_LIMIT_MS'], {
+        getLiveStreamRetryDelay, window: { setTimeout: () => 1 }, navigator: { onLine: true }, document: { visibilityState: 'visible' },
+    });
+    for (const [type, expected] of [['LiveMpegTs', 0], ['LiveHLS', 1]]) {
+        const view = new View();
+        let video = {};
+        let reloads = 0;
+        const player = { getActiveQualitySwitchId: () => 3, cancelQualitySwitch: () => { video = {}; return true; }, reloadCurrentQuality: () => { reloads++; return true; } };
+        Object.assign(view, { liveRetryActive: true, liveRetryAttempt: 1, liveRetrySwitchId: 3, videoParam: { type }, getVideo: () => player, getHtmlVideo: () => video });
+        view.runLiveReconnect();
+        assert.equal(reloads, expected, type);
+        assert.equal(view.liveRetryOldVideo === video, type === 'LiveHLS');
+    }
+});
+
+test('テンプレートで使うコンポーネントは全て components へ登録されている', () => {
+    const missing = [];
+    const root = path.resolve(__dirname, '../../client/src');
+    for (const name of fs.readdirSync(root, { recursive: true })) {
+        if (!String(name).endsWith('.vue')) continue;
+        const source = fs.readFileSync(path.join(root, String(name)), 'utf8');
+        const script = source.match(/<script[^>]*>([\s\S]*?)<\/script>/);
+        if (script === null) continue;
+        const template = source.slice(0, script.index);
+        const registered = new Set(script[1].match(/components:\s*\{([^}]*)\}/)?.[1].match(/\w+/g) ?? []);
+        for (const [, imported] of script[1].matchAll(/import (\w+) from ['"][^'"]+\.vue['"]/g)) {
+            const kebab = imported.replace(/\B([A-Z])/g, '-$1').toLowerCase();
+            if (new RegExp(`<(${imported}|${kebab})[\\s>/]`).test(template) && !registered.has(imported)) missing.push(`${name}: ${imported}`);
+        }
+    }
+    assert.deepEqual(missing, []);
+});

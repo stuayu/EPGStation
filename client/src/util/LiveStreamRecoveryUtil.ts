@@ -1,6 +1,7 @@
 /** ライブ配信の再接続が必要になる契機。 */
 export type LiveStreamRecoveryTrigger =
     | 'stream-stopped'
+    | 'source-stalled'
     | 'mpegts-complete'
     | 'mpegts-fatal-network'
     | 'hls-fatal'
@@ -27,6 +28,7 @@ export const shouldRecoverLiveStream = (observation: LiveStreamRecoveryObservati
         return observation.currentGeneration !== undefined && observation.diagnosticGeneration === observation.currentGeneration &&
             (observation.diagnosticReason === 'upstream-end' || observation.diagnosticReason === 'encoder-exit');
     }
+    if (observation.trigger === 'source-stalled') return observation.currentGeneration !== undefined && observation.diagnosticGeneration === observation.currentGeneration;
     if (observation.trigger === 'buffer-underrun') return (observation.underrunDurationMs ?? 0) >= 5000;
     return true;
 };

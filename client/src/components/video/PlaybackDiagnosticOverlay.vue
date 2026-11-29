@@ -11,11 +11,11 @@
                 <dt>原因</dt>
                 <dd>{{ view.causeLabel }}</dd>
             </div>
-            <div class="playback-diagnostic-meta-row">
+            <div v-if="view.certaintyLabel !== ''" class="playback-diagnostic-meta-row">
                 <dt>確度</dt>
                 <dd>{{ view.certaintyLabel }}</dd>
             </div>
-            <div class="playback-diagnostic-meta-row">
+            <div v-if="view.recoveryLabel !== ''" class="playback-diagnostic-meta-row">
                 <dt>復旧</dt>
                 <dd>{{ view.recoveryLabel }}</dd>
             </div>

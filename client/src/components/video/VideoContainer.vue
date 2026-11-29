@@ -381,6 +381,8 @@ import {
         OfflineMpeg2Video,
         OfflineHevcVideo,
         NativeVideo,
+        PlaybackDiagnosticOverlay,
+        PlaybackStatsPanel,
     },
 })
 class VideoContainer extends Vue {
@@ -537,6 +539,12 @@ class VideoContainer extends Vue {
     private liveRetrySwitchId: number | null = null;
     private liveRetryOldVideo: HTMLVideoElement | null = null;
     private liveUserPaused = false;
+    private liveSourceStalledTimer: number | undefined;
+    // サーバは受信停止 3 秒で通知し、5 秒で共有上流を開き直す。猶予を足して 5 秒を越えてから要求する
+    private static readonly LIVE_SOURCE_STALLED_GRACE_MS = 2500;
+    // 応答の無い試行を諦めるまでの時間。失敗は通知で分かるので、正常な開始 (HLS は受信 + 2 セグメント) を打ち切らない長さにする
+    private static readonly LIVE_HLS_ATTEMPT_LIMIT_MS = 20_000;
+    private static readonly LIVE_MPEGTS_ATTEMPT_LIMIT_MS = 12_000;
     private livePauseIntentUntil = 0;
     private liveUnderrunSince: number | null = null;
     private livePendingTrigger: { trigger: LiveStreamRecoveryTrigger; event?: apid.PlaybackDiagnosticEvent; underrunDurationMs: number } | null = null;
@@ -926,6 +934,7 @@ class VideoContainer extends Vue {
         if (result.result === 'accepted') {
             this.diagnosticState = result.state;
             if (event.errorCode === 'STREAM_STOPPED') this.requestLiveReconnect('stream-stopped', event);
+            if (event.errorCode === 'SOURCE_STALLED') this.onLiveSourceStalled(event);
         }
     }
 
@@ -1089,6 +1098,8 @@ class VideoContainer extends Vue {
     /** 1 秒ごとの更新。待機の経過表示・詳細統計の更新・申告の送信待ちを進める */
     public onPlaybackDiagnosticTick(): void {
         const now = Date.now();
+        // ライブは timeupdate を受けないため、切替後に再生が戻ったことをここで確かめる
+        if (this.waitingSince !== null) this.observeDiagnosticProgress();
         if (this.waitingSince !== null) this.diagnosticNow = now;
         if (this.isStatsPanelOpen === true) {
             const native = this.$refs.nativeVideo as { refreshStats?: () => Promise<void> } | undefined;
@@ -1107,7 +1118,9 @@ class VideoContainer extends Vue {
     private requestLiveReconnect(trigger: LiveStreamRecoveryTrigger, event?: apid.PlaybackDiagnosticEvent, underrunDurationMs = 0): void {
         if (this.liveRetryActive) {
             // 新しい backend が失敗したら、試行終了後の指数間隔で次を予約する。
-            if (trigger !== 'buffer-underrun' && trigger !== 'stream-stopped' && trigger !== 'frame-stalled') this.scheduleLiveReconnect();
+            const pluginError = trigger === 'hls-fatal' || trigger === 'mpegts-complete' || trigger === 'mpegts-fatal-network';
+            // 新しい映像へ切り替わるまでに届く plugin のエラーは、切替前の配信のもの。準備中の試行を取り消さない。
+            if (pluginError && (this.liveRetryAttempt === 0 || this.getHtmlVideo() !== this.liveRetryOldVideo)) this.scheduleLiveReconnect();
             return;
         }
         if (!shouldRecoverLiveStream({
@@ -1127,6 +1140,21 @@ class VideoContainer extends Vue {
         this.scheduleLiveReconnect();
     }
 
+    /** 受信停止の通知を受け、猶予内に解消しなければ再接続する。 */
+    private onLiveSourceStalled(event: apid.PlaybackDiagnosticEvent): void {
+        this.clearLiveSourceStalled();
+        if (event.resolved) return;
+        this.liveSourceStalledTimer = window.setTimeout(() => {
+            this.liveSourceStalledTimer = undefined;
+            this.requestLiveReconnect('source-stalled', event);
+        }, VideoContainer.LIVE_SOURCE_STALLED_GRACE_MS);
+    }
+
+    private clearLiveSourceStalled(): void {
+        if (this.liveSourceStalledTimer !== undefined) window.clearTimeout(this.liveSourceStalledTimer);
+        this.liveSourceStalledTimer = undefined;
+    }
+
     private scheduleLiveReconnect(immediate = false): void {
         if (!this.liveRetryActive || this.liveUserPaused || !navigator.onLine || document.visibilityState === 'hidden') return;
         if (this.liveRetryTimer !== undefined) window.clearTimeout(this.liveRetryTimer);
@@ -1139,28 +1167,33 @@ class VideoContainer extends Vue {
         if (!this.liveRetryActive || this.liveUserPaused || !navigator.onLine || document.visibilityState === 'hidden') return;
         const player = this.getVideo();
         const active = player?.getActiveQualitySwitchId() ?? null;
+        // M2TS-LL は作り直した時点で配信要求も出る。続けて画質の読み直しをすると二重に開く
+        let rebuilt = false;
         if (active !== null && active === this.liveRetrySwitchId) {
-            try { player?.cancelQualitySwitch(active, true); } catch (err) { console.error(err); }
+            const old = this.getHtmlVideo();
+            try { rebuilt = player?.cancelQualitySwitch(active, true) === true && this.videoParam.type === 'LiveMpegTs' && this.getHtmlVideo() !== old; } catch (err) { console.error(err); }
+            if (rebuilt) this.liveRetryOldVideo = old;
         }
         else if (active !== null) { this.cancelLiveReconnect(); return; }
-        this.liveRetryOldVideo = this.getHtmlVideo();
+        if (!rebuilt) this.liveRetryOldVideo = this.getHtmlVideo();
         this.liveDecodedVideo = null;
         this.liveDecodedBaseline = null;
         this.liveRetryAttempt++;
-        let started = false;
-        try { started = player?.reloadCurrentQuality() === true; } catch (err) { console.error(err); }
+        let started = rebuilt;
+        if (!rebuilt) try { started = player?.reloadCurrentQuality() === true; } catch (err) { console.error(err); }
         const startingHls = !started && this.videoParam.type === 'LiveHLS';
         if (startingHls) {
             const live = player as (typeof player & { invalidateLiveStart?: () => void; retryLiveStart?: () => Promise<void> });
             live?.invalidateLiveStart?.();
             void live?.retryLiveStart?.();
         }
-        this.liveRetrySwitchId = started ? (player?.getActiveQualitySwitchId() ?? null) : null;
+        this.liveRetrySwitchId = started && !rebuilt ? (player?.getActiveQualitySwitchId() ?? null) : null;
         const delay = getLiveStreamRetryDelay(this.liveRetryAttempt + 1, Math.random());
-        this.liveRetryTimer = window.setTimeout(this.runLiveReconnect, started || startingHls ? Math.max(8000, delay) : delay);
+        this.liveRetryTimer = window.setTimeout(this.runLiveReconnect, started || startingHls ? Math.max(this.videoParam.type === 'LiveHLS' ? VideoContainer.LIVE_HLS_ATTEMPT_LIMIT_MS : VideoContainer.LIVE_MPEGTS_ATTEMPT_LIMIT_MS, delay) : delay);
     }
 
     private cancelLiveReconnect(): void {
+        this.clearLiveSourceStalled();
         if (this.liveRetryTimer !== undefined) window.clearTimeout(this.liveRetryTimer);
         this.liveRetryTimer = undefined;
         this.liveRetryActive = false;
@@ -1204,11 +1237,16 @@ class VideoContainer extends Vue {
     }
 
     private unbindLivePluginEvents(): void {
-        if (this.livePlugin?.off) {
-            if (this.livePluginKind === 'mpegts') {
-                this.livePlugin.off('loading_complete', this.onLiveMpegtsComplete);
-                this.livePlugin.off('error', this.onLiveMpegtsError);
-            } else this.livePlugin.off('hlsError', this.onLiveHlsError);
+        const plugin = this.livePlugin;
+        const kind = this.livePluginKind;
+        // 破棄済みの mpegts.js は off() で例外を投げる。ここで止まると新しいプレイヤーの監視に進めない
+        try {
+            if (kind === 'mpegts') {
+                plugin?.off?.('loading_complete', this.onLiveMpegtsComplete);
+                plugin?.off?.('error', this.onLiveMpegtsError);
+            } else plugin?.off?.('hlsError', this.onLiveHlsError);
+        } catch {
+            // 破棄済みなので解除するものが無い
         }
         this.livePlugin = null;
         this.livePluginKind = null;
