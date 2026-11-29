@@ -76,3 +76,4 @@ main の初回 CI (run 46230407769) は **Docker publish だけ失敗**、ほか
 - **P2-06 の実測** (headless Chrome、1920x1080 JPEG 783KB、10 枚、各 6 回の中央値、他の作業で負荷あり): 等速は変更前から longtask 0 ms。CPU 1/6・並列 10 で longtask 102 → 116 ms、最大停止 114.5 → 124 ms。出力は 1 byte も変わらない。JPEG 圧縮は toBlob で元から別スレッドのため効かない
 - PR #45 は利用者がマージ済み。v2 へ取り込んだ
 - CI (2026-11-29): main `5d0b70bb` は成功し、Docker publish も成功 (PR #45 の修正を実地で確認)。v2 `f52ef358` は成功したが、**ブランチへの push では Windows / Linux / macOS ビルド・Android・iOS・Docker・sidecar は実行されない** (skip)。実行されたのは compile / lint / format / UT / ITA / MySQL / web。3 OS の確認には PR が要る
+- P0-10 の実測 (2026-11-29, macOS): ループバックでは実 UDP 1900 の M-SEARCH に 5 件応答、Browse → 再生 (206)、停止後に資源 0。LAN の実アドレス宛ては、この Mac のファイアウォールが素の Node の UDP / TCP も遮断するため**測れていない** (実装を通さない対照でも届かない)。macOS で使うには Node への着信許可が要る
