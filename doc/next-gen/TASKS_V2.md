@@ -27,11 +27,12 @@ main の初回 CI (run 46230407769) は **Docker publish だけ失敗**、ほか
 | --- | --- | --- |
 | P0-01 | 指示役 | 完了 |
 | P0-02 | 指示役 | 未着手 (隔離 E2E で実施) |
-| P0-03 (サーバ) | Codex Terra medium | 差し戻し 1 回目 (シリーズ統合・削除後に古い seriesId が残る、再照合されない、N+1) |
-| P0-06 / P2-01・02 (部品) | Codex Terra medium | 実装中 |
-| P2-06 | Codex Luna medium | 実装中 |
-| P3-01 / P3-06 / P3-08 | Codex Luna medium / Terra low / Terra low | 実装中 |
-| P0-04 | Terra medium | 待ち (P0-06 の IPC 統合後) |
+| P0-03 (サーバ) / P0-06 | Codex Terra medium | 統合済み (差し戻し各 1 回)。実機器・実録画は未検証 |
+| P2-01・02 (部品) | Codex Terra medium | 統合済み (差し戻し 1 回)。配信への配線は未着手 |
+| P2-06 | Codex Luna medium | 不採用 (実測で UI 停止が減らない) |
+| P3-01 | Codex Luna medium | 差し戻し 1 回目 (ホーム全体の表示が次話の解決待ちになる、重複、配置) |
+| P3-06 / P3-08 | Codex Terra low | 統合済み |
+| P0-04 段階 1 | Codex Terra medium | 実装中 |
 | P0-05 | - | 待ち (放送中 item と channelId の対応契約、実機器) |
 | P0-07 / P0-08 | - | 待ち (P0-06 後に直列。P0-08 は「1 予約 1 videoFile」前提を崩すため設計が先) |
 | P0-09 | - | 除外 (channel 表へ入るのは既定 Mirakurun の getServices だけ。追加バックエンドの局は取り込まれず重複の発生源が無い) |
@@ -42,7 +43,9 @@ main の初回 CI (run 46230407769) は **Docker publish だけ失敗**、ほか
 | P2-05 / P2-07 | - | 契約作成 (Queue は transient でサムネイル・CM・外部コマンドが別々。エンコードは録画の有無を見ない) |
 | P2-08 | - | 待ち (再生開始時間の計測シナリオが先) |
 | P1-02 DPlayer | - | 候補決定。libratechw dogfood/integration の `e0c3389b` (現行の子孫、ahead 16 / behind 0)。1 件だけ更新し、画質切替・シーク・一時停止維持・MPEG-2 Original を実ブラウザで比較してから採用 |
-| P1-03〜05 | Haiku medium | 調査中 |
+| P1-03 mpegts.js | - | 待ち。3506fc23 は現行の子孫 (ahead 130)。build 時パッチの置換元が 0 件になるため、ADTS 偽同期対策の要否を実音声で確かめてから |
+| P1-04 mpeg2toh264 | - | 待ち。9cde78d9 は現行の 24 コミットを含まない |
+| P1-05 web-bml | - | 据え置き (47fec53 以降は `./worker` と Node stream の decodeTS が無くなる) |
 | P1-06 字幕 v2 | - | 待ち (DPlayer の全候補が aribb24.js ~1.11.5。v2 は単独で上げられない) |
 | P1-07〜09 | - | 待ち。Media3 と Capacitor patch は個別に、OkHttp 5 / AGP 9 / Kotlin / Gradle は混ぜない |
 | P1-10 | 指示役 | patch だけ先行。lockfile は指示役が専用 worktree で更新する |
@@ -50,7 +53,8 @@ main の初回 CI (run 46230407769) は **Docker publish だけ失敗**、ほか
 | P3-03 / P3-04 | - | 契約作成 (まとめて) |
 | P3-05 | - | 除外 (再放送候補・予約提案は実装済み) |
 | P3-07 / P3-09 | - | 待ち (効果の実測後 / P3-01 後) |
-| P4 | Haiku medium | 調査中 |
+| P4-01・02 字幕 | - | 契約作成。ネイティブは PTS と字幕データだけを送り、WebView の canvas で描く案。Android の PTS、iOS の emsg 受信、original の ID3 有無を先に測る |
+| P4-03〜10 | - | 待ち (P4-05 は一部、P4-06 は既存、P4-09 は無し) |
 | P5-01 | Haiku medium | 完了 |
 | P5-02〜12 | - | 待ち (入力形式 decode=1&format=tlv の可否と BS4K 受信環境が先) |
 | P6-01 | Haiku medium | 完了 |
@@ -67,3 +71,5 @@ main の初回 CI (run 46230407769) は **Docker publish だけ失敗**、ほか
 - 依存更新の規則: 公開から 14 日未満の版は採らない。node_modules は worktree 間で共有しているため、更新は実体を持つ専用 worktree で行う
 - MMT/TLV: 標準 FFmpeg 9.1 (手元) に mmt / tlv の demuxer は無い。`TsPacketFramer` は 0x47 が 188 間隔で 3 つ並ぶまで出力しないため、raw TLV を既定経路 (reconnectEnabled=true) へ流すと録画データが捨てられる。P5-03 は専用経路が必須
 - `src/model/api/series/SeriesMaintenanceApiModel.ts.orig` が git に入っている (不要ファイル。v2 では消していない)
+- **P2-06 の実測** (headless Chrome、1920x1080 JPEG 783KB、10 枚、各 6 回の中央値、他の作業で負荷あり): 等速は変更前から longtask 0 ms。CPU 1/6・並列 10 で longtask 102 → 116 ms、最大停止 114.5 → 124 ms。出力は 1 byte も変わらない。JPEG 圧縮は toBlob で元から別スレッドのため効かない
+- PR #45 は利用者がマージ済み。v2 へ取り込んだ
