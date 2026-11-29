@@ -9,11 +9,13 @@
  * minimum / maximum / maxLength / items / const な同等の範囲のみ
  */
 import { LOG_LEVELS } from '../../log/LogLevel';
+import { validateDashboardDefaultsState } from '../dashboard/DashboardLayoutSettingsUtil';
 
 export type SchemaType = 'object' | 'array' | 'string' | 'number' | 'boolean';
 
 export interface JsonSchema {
     type: SchemaType;
+    nullable?: boolean;
     properties?: Record<string, JsonSchema>;
     required?: string[];
     additionalProperties?: boolean;
@@ -50,6 +52,58 @@ const syobocalChannelMapEntrySchema: JsonSchema = {
         serviceId: { type: 'number', minimum: 0, maximum: 1000000 },
         // 未登録局フラグ (false の場合、しょぼいカレンダーへの問い合わせ自体をスキップする)
         syobocal: { type: 'boolean' },
+    },
+};
+
+const dashboardWidgetSchema: JsonSchema = {
+    type: 'object',
+    required: ['id', 'type', 'x', 'y', 'w', 'h', 'settings', 'settingsSchemaVersion'],
+    additionalProperties: false,
+    properties: {
+        id: { type: 'string', maxLength: 100 },
+        type: { type: 'string', maxLength: 100 },
+        x: { type: 'number', minimum: 0, maximum: 11 },
+        y: { type: 'number', minimum: 0, maximum: 1000 },
+        w: { type: 'number', minimum: 1, maximum: 12 },
+        h: { type: 'number', minimum: 1, maximum: 1000 },
+        hidden: { type: 'boolean' },
+        settings: { type: 'object', additionalProperties: true, properties: {} },
+        settingsSchemaVersion: { type: 'number', minimum: 1 },
+    },
+};
+
+const dashboardLayoutSchema: JsonSchema = {
+    type: 'object',
+    required: ['schemaVersion', 'revision', 'widgets'],
+    additionalProperties: false,
+    properties: {
+        schemaVersion: { type: 'number', enum: [1] },
+        revision: { type: 'number', minimum: 0 },
+        widgets: { type: 'array', items: dashboardWidgetSchema },
+    },
+};
+
+const dashboardLayoutSetSchema: JsonSchema = {
+    type: 'object',
+    required: ['desktop', 'tablet', 'mobile'],
+    additionalProperties: false,
+    properties: {
+        desktop: dashboardLayoutSchema,
+        tablet: dashboardLayoutSchema,
+        mobile: dashboardLayoutSchema,
+    },
+};
+
+const dashboardDefaultsVersionSchema: JsonSchema = {
+    type: 'object',
+    required: ['schemaVersion', 'revision', 'layouts', 'updatedAt', 'updatedBy'],
+    additionalProperties: false,
+    properties: {
+        schemaVersion: { type: 'number', enum: [1] },
+        revision: { type: 'number', minimum: 0 },
+        layouts: dashboardLayoutSetSchema,
+        updatedAt: { type: 'number', minimum: 0 },
+        updatedBy: { type: 'number', nullable: true, minimum: 0 },
     },
 };
 
@@ -134,7 +188,33 @@ export const APP_SETTING_SCHEMA: Record<string, JsonSchema> = {
     dashboard: {
         type: 'object',
         additionalProperties: true,
-        properties: {},
+        properties: {
+            systemLayouts: {
+                type: 'object',
+                required: ['published', 'draft', 'history'],
+                additionalProperties: false,
+                properties: {
+                    published: dashboardDefaultsVersionSchema,
+                    draft: dashboardDefaultsVersionSchema,
+                    history: {
+                        type: 'array',
+                        items: {
+                            type: 'object',
+                            required: ['id', 'schemaVersion', 'revision', 'layouts', 'updatedAt', 'updatedBy'],
+                            additionalProperties: false,
+                            properties: {
+                                id: { type: 'number', minimum: 1 },
+                                schemaVersion: { type: 'number', enum: [1] },
+                                revision: { type: 'number', minimum: 0 },
+                                layouts: dashboardLayoutSetSchema,
+                                updatedAt: { type: 'number', minimum: 0 },
+                                updatedBy: { type: 'number', nullable: true, minimum: 0 },
+                            },
+                        },
+                    },
+                },
+            },
+        },
     },
     // config.yml への重ね書き (GUI から編集した設定)。
     // 構造は config.yml と同じで、編集を許可するトップレベルキーは
@@ -182,6 +262,7 @@ function typeOf(value: unknown): SchemaType | 'null' | 'undefined' {
 
 function validateAgainst(schema: JsonSchema, value: unknown, path: string): void {
     if (typeof value === 'undefined') return; // 省略は許可 (部分更新のため)
+    if (value === null && schema.nullable === true) return;
     const actual = typeOf(value);
     if (schema.type === 'number' && actual === 'number') {
         if (!Number.isFinite(value)) throw new Error(`AppSettingInvalid:${path}:must be finite number`);
@@ -241,6 +322,16 @@ export function validateAppSettingValue(key: string, value: unknown): void {
     if (size > MAX_VALUE_BYTES)
         throw new Error(`AppSettingInvalid:${key}:value too large (max ${MAX_VALUE_BYTES} bytes)`);
     validateAgainst(schema, value, key);
+    if (key === 'dashboard' && typeof value === 'object' && value !== null && !Array.isArray(value)) {
+        const systemLayouts = (value as Record<string, unknown>).systemLayouts;
+        if (typeof systemLayouts !== 'undefined') {
+            try {
+                validateDashboardDefaultsState(systemLayouts);
+            } catch (error) {
+                throw new Error(`AppSettingInvalid:dashboard.systemLayouts:${error instanceof Error ? error.message : 'invalid'}`);
+            }
+        }
+    }
 }
 
 /**

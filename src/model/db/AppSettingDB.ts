@@ -29,10 +29,67 @@ export default class AppSettingDB implements IAppSettingDB {
         }
         return result;
     }
+    async getEntry(key: string): Promise<{ value: unknown; updatedAt: number } | null> {
+        const c = await this.op.getConnection();
+        const row = await c.getRepository(AppSetting).findOneBy({ key });
+        if (row === null) return null;
+        let value: unknown = null;
+        try {
+            value = JSON.parse(row.value);
+        } catch (err) {
+            this.log.system.error(`AppSettingDB: failed to parse value for key "${key}"`);
+            this.log.system.error(err);
+        }
+        return { value, updatedAt: Number(row.updatedAt) };
+    }
+    async compareAndSwap(key: string, expectedUpdatedAt: number | null, value: unknown): Promise<boolean> {
+        const c = await this.op.getConnection();
+        const repository = c.getRepository(AppSetting);
+        const updatedAt = Math.max(Date.now(), (expectedUpdatedAt ?? 0) + 1);
+        const serialized = JSON.stringify(value);
+        if (expectedUpdatedAt === null) {
+            try {
+                await repository.insert(repository.create({ key, value: serialized, updatedAt }));
+                return true;
+            } catch (error) {
+                if (AppSettingDB.isUniqueConstraintError(error)) return false;
+                throw error;
+            }
+        }
+        const result = await repository.update({ key, updatedAt: expectedUpdatedAt }, { value: serialized, updatedAt });
+        return result.affected === 1;
+    }
+    private static isUniqueConstraintError(error: unknown): boolean {
+        if (typeof error !== 'object' || error === null) return false;
+        const wrapper = error as { code?: unknown; message?: unknown; driverError?: { code?: unknown; message?: unknown } };
+        const value = wrapper.driverError ?? wrapper;
+        return value.code === 'ER_DUP_ENTRY'
+            || value.code === 'SQLITE_CONSTRAINT_PRIMARYKEY'
+            || value.code === 'SQLITE_CONSTRAINT_UNIQUE'
+            || (value.code === 'SQLITE_CONSTRAINT' && typeof value.message === 'string' && value.message.includes('UNIQUE'));
+    }
     async upsert(values: Record<string, unknown>) {
         const c = await this.op.getConnection();
         const repo = c.getRepository(AppSetting);
-        for (const [key, value] of Object.entries(values))
-            await repo.save(repo.create({ key, value: JSON.stringify(value), updatedAt: Date.now() }));
+        for (const [key, value] of Object.entries(values)) {
+            if (key !== 'dashboard') {
+                await repo.save(repo.create({ key, value: JSON.stringify(value), updatedAt: Date.now() }));
+                continue;
+            }
+            if (typeof value !== 'object' || value === null || Array.isArray(value) || Object.hasOwn(value, 'systemLayouts')) {
+                throw new Error('DashboardSystemLayoutsUseDedicatedApi');
+            }
+            let saved = false;
+            for (let attempt = 0; attempt < 5 && saved === false; attempt++) {
+                const current = await this.getEntry(key);
+                const currentValue = typeof current?.value === 'object' && current.value !== null && !Array.isArray(current.value)
+                    ? current.value as Record<string, unknown>
+                    : {};
+                const next = { ...(value as Record<string, unknown>) };
+                if (Object.hasOwn(currentValue, 'systemLayouts')) next.systemLayouts = currentValue.systemLayouts;
+                saved = await this.compareAndSwap(key, current?.updatedAt ?? null, next);
+            }
+            if (saved === false) throw new Error('AppSettingConflict:dashboard');
+        }
     }
 }

@@ -87,6 +87,9 @@ export interface Week {
 /**
  * 検索オプション
  */
+/** 検索結果の並び (トル数由来)。none は従来どおり放送時刻順 */
+export type ToruSearchSort = 'none' | 'popularity' | 'toruCount';
+
 export interface SearchOption {
     keyword: string | null;
     keywordOption: KeywordOption;
@@ -211,6 +214,9 @@ export interface QuerySearchOption {
 export default interface ISearchState {
     isTimeSpecification: boolean;
     setTimeSpecification(value: boolean | null): void;
+    /** 人気度順・トル数順 (サーバ側で並べ替えてから件数を切る) */
+    toruSort: ToruSearchSort;
+    setToruSort(value: ToruSearchSort): void;
     addTimeReserveRange(): void;
     searchOption: SearchOption | null;
     timeReserveOption: TimeReserveOption | null;

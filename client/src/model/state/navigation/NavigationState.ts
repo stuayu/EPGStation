@@ -382,6 +382,13 @@ export default class NavigationState implements INavigationState {
             },
         });
         newItems.push({
+            icon: 'mdi-trophy-outline',
+            title: '人気番組',
+            herf: {
+                path: '/ranking',
+            },
+        });
+        newItems.push({
             icon: 'mdi-calendar',
             title: 'ルール',
             herf: {

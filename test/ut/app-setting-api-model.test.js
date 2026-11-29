@@ -15,6 +15,24 @@ function createInstance() {
 
 const PLACEHOLDER = AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER;
 
+test('dashboard.systemLayouts は汎用 AppSetting 更新経路から変更できない', async () => {
+    const model = createInstance();
+    model.ensureEnabled = () => {};
+    const layout = { schemaVersion: 1, revision: 0, widgets: [] };
+    const version = { schemaVersion: 1, revision: 0, layouts: { desktop: layout, tablet: layout, mobile: layout }, updatedAt: 0, updatedBy: null };
+    await assert.rejects(
+        model.update({ dashboard: { systemLayouts: { published: version, draft: version, history: [] } } }),
+        /AppSettingInvalid:dashboard.systemLayouts.*dedicated dashboard layout API/,
+    );
+});
+
+test('dashboard.systemLayouts を含む AppSetting 全体の undo は専用復元経路へ誘導する', async () => {
+    const model = createInstance();
+    model.ensureEnabled = () => {};
+    model.db = { getEntry: async () => ({ value: { systemLayouts: {} }, updatedAt: 1 }) };
+    await assert.rejects(model.rollback('dashboard'), /AppSettingInvalid:dashboard.systemLayouts.*dedicated dashboard layout API/);
+});
+
 test('maskConfig: 追加バックエンドの URL は配列内の各要素で伏せる', () => {
     const m = createInstance();
     const masked = m.maskConfig({ backends: [{ id: 'a', url: 'http://user:pass@example.test' }, { id: 'b', url: 'http://other.test' }] });

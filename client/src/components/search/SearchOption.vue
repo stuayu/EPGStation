@@ -1,6 +1,17 @@
 <template>
     <div class="search-option mx-auto">
         <v-switch :model-value="searchState.isTimeSpecification" label="時刻指定" class="my-3" @update:model-value="searchState.setTimeSpecification"></v-switch>
+        <v-select
+            v-if="searchState.isTimeSpecification === false"
+            class="toru-sort-select my-2"
+            label="並び順"
+            density="compact"
+            variant="outlined"
+            hide-details
+            :items="toruSortItems"
+            :model-value="searchState.toruSort"
+            @update:model-value="onChangeToruSort"
+        ></v-select>
         <v-card v-if="searchState.isTimeSpecification === false">
             <div class="pa-4">
                 <SearchOptionRow title="キーワード">
@@ -479,7 +490,7 @@
 import SearchGenreOption from '@/components/search/SearchGenreOption.vue';
 import SearchOptionRow from '@/components/search/SearchOptionRow.vue';
 import container from '@/model/ModelContainer';
-import ISearchState, { SearchOption as SearchOptionValue, TimeReserveOption } from '@/model/state/search/ISearchState';
+import ISearchState, { SearchOption as SearchOptionValue, TimeReserveOption, ToruSearchSort } from '@/model/state/search/ISearchState';
 import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
 import VuetifyUtil from '@/util/VuetifyUtil';
 import type { ComponentPublicInstance } from 'vue';
@@ -502,6 +513,19 @@ class SearchOption extends Vue {
     }
 
     public searchState: ISearchState = container.get<ISearchState>('ISearchState');
+    public toruSortItems: { title: string; value: ToruSearchSort }[] = [
+        { title: '放送時刻順', value: 'none' },
+        { title: '人気度順 (トル数)', value: 'popularity' },
+        { title: 'トル数順', value: 'toruCount' },
+    ];
+
+    /**
+     * 並び順の変更。検索結果は次の検索から反映する (取得済みページは並べ替えない)
+     * @param value: ToruSearchSort
+     */
+    public onChangeToruSort(value: ToruSearchSort): void {
+        this.searchState.setToruSort(value);
+    }
 
 
     get searchOptionValue(): SearchOptionValue {

@@ -13,6 +13,7 @@
                     <v-tab value="dtcp">DLNA / DTCP-IP</v-tab>
                     <v-tab value="notification">通知</v-tab>
                     <v-tab value="series">シリーズ管理</v-tab>
+                    <v-tab value="dashboard">ホーム画面</v-tab>
                     <v-tab value="config">設定ファイル</v-tab>
                     <v-tab v-if="isUpdateEnabled === true" value="update">更新</v-tab>
                     <v-tab v-if="isAuthEnabled === true" value="account">アカウント</v-tab>
@@ -896,6 +897,11 @@
                         </v-window-item>
 
                         <!-- 設定ファイルタブ: config.yml をフォームから編集する -->
+                        <!-- ホーム画面の標準レイアウト (管理者限定。下書きと公開を分け、公開履歴から復元できる) -->
+                        <v-window-item value="dashboard">
+                            <DashboardSystemDefaults v-if="tab === 'dashboard'"></DashboardSystemDefaults>
+                        </v-window-item>
+
                         <v-window-item value="config">
                             <ConfigFormPanel></ConfigFormPanel>
                         </v-window-item>
@@ -1034,6 +1040,7 @@ import UpdatePanel from '@/components/update/UpdatePanel.vue';
 import ConfigFormPanel from '@/components/settings/ConfigFormPanel.vue';
 import RecordingPresetManager from '@/components/settings/RecordingPresetManager.vue';
 import DtcpCredentialManager from '@/components/settings/DtcpCredentialManager.vue';
+import DashboardSystemDefaults from '@/components/dashboard/system/DashboardSystemDefaults.vue';
 import IAuthApiModel, { AuthUserItem } from '@/model/api/auth/IAuthApiModel';
 import container from '@/model/ModelContainer';
 import IChannelsApiModel from '@/model/api/channels/IChannelsApiModel';
@@ -1086,7 +1093,7 @@ interface ChannelMapEntryForm {
     syobocal: boolean;
 }
 
-@Component({ components: { TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager } })
+@Component({ components: { TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager, DashboardSystemDefaults } })
 class SystemSetting extends Vue {
     // 一括解析ジョブの進捗ポーリング間隔
     private static readonly ANALYZE_JOB_POLLING_INTERVAL = 2000;

@@ -278,7 +278,7 @@ test('the anonymous setting is reported to the client', async () => {
 
 test('anonymous users must never reach the admin only endpoints', () => {
     // 匿名許可でも、この一覧に載っているパスはログイン + 管理者権限が要る
-    for (const path of ['/settings/system', '/settings/config', '/auth/users', '/update/run', '/logs', '/power/cancel']) {
+    for (const path of ['/settings/system', '/settings/config', '/dashboard/layouts/system', '/dashboard/layouts/system/draft', '/auth/users', '/update/run', '/logs', '/power/cancel']) {
         assert.equal(isAdminApiPath(path), true, path);
     }
     // 閲覧・予約などは匿名でも通す対象
@@ -392,7 +392,7 @@ test('sessions can not be issued or verified without a signing key', async () =>
 // --- 権限 (システム管理者 / 一般) ---
 
 test('admin only endpoints are separated from the ones every user may call', () => {
-    for (const path of ['/settings', '/settings/system', '/auth/users', '/auth/users/1/role', '/update', '/update/run', '/logs']) {
+    for (const path of ['/settings', '/settings/system', '/dashboard/layouts/system', '/dashboard/layouts/system/publish', '/auth/users', '/auth/users/1/role', '/update', '/update/run', '/logs']) {
         assert.equal(isAdminApiPath(path), true, path);
     }
     // 視聴・録画閲覧など一般ユーザーが使う API は管理者限定にしない

@@ -12,7 +12,9 @@ import ReservesCard from '@/components/reserves/ReservesCard.vue';
 import ReservesTableItems from '@/components/reserves/ReservesTableItems.vue';
 import { ReserveStateData } from '@/model/state/reserve/IReserveStateUtil';
 import ResizeObserver from 'resize-observer-polyfill';
-import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
+import container from '@/model/ModelContainer';
+import IToruState from '@/model/state/toru/IToruState';
+import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../api';
 
 @Component({
@@ -29,6 +31,25 @@ class ReserveItems extends Vue {
     public isEditMode!: boolean;
 
     public isTable: boolean = false;
+
+    private toruState: IToruState = container.get<IToruState>('IToruState');
+
+    /**
+     * 予約一覧が変わったら、表示中の番組のトル数を取得する (取得済みは再取得しない)
+     */
+    @Watch('reserves', { immediate: true })
+    public onChangeReserves(): void {
+        if (this.toruState.isEnabled() === false) return;
+        const ids: number[] = [];
+        for (const reserve of this.reserves) {
+            if (reserve.reserveItem.programId !== undefined) ids.push(reserve.reserveItem.programId);
+        }
+        if (ids.length === 0) return;
+        this.toruState
+            .fetchStatus()
+            .then(() => this.toruState.fetchCounts(ids))
+            .catch(err => console.error(err));
+    }
 
     private resizeObserver: ResizeObserver | null = null;
 

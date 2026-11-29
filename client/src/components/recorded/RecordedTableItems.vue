@@ -7,6 +7,7 @@
                         <th>タイトル</th>
                         <th v-if="isMobile === false" class="channel">放送局</th>
                         <th class="time">時間</th>
+                        <th v-if="isMobile === false" class="toru">録画時トル</th>
                         <th class="menu"></th>
                     </tr>
                 </thead>
@@ -41,6 +42,7 @@
                                 ></v-img>
                                 <span class="text-caption text-medium-emphasis">{{ item.display.channelName }}</span>
                             </div>
+                            <RecordedToruSnapshot v-if="isMobile === true" :recorded="item.recordedItem" :compact="true" class="mt-1"></RecordedToruSnapshot>
                         </td>
                         <td v-if="isMobile === false" class="channel-cell">
                             <div class="d-flex align-center channel-line">
@@ -56,6 +58,7 @@
                             </div>
                         </td>
                         <td>{{ item.display.shortTime }} ({{ item.display.durationText }})</td>
+                        <td v-if="isMobile === false"><RecordedToruSnapshot :recorded="item.recordedItem" :compact="true"></RecordedToruSnapshot></td>
                         <td class="menu">
                             <RecordedItemMenu v-if="isEditMode === false" :recordedItem="item.recordedItem" v-on:stopEncode="stopEncode"></RecordedItemMenu>
                         </td>
@@ -70,6 +73,7 @@
 import RecordedQualityOverlay from '@/components/recorded/RecordedQualityOverlay.vue';
 import RecordedItemMenu from '@/components/recorded/RecordedItemMenu.vue';
 import OfflineDownloadBadge from '@/components/recorded/OfflineDownloadBadge.vue';
+import RecordedToruSnapshot from '@/components/toru/RecordedToruSnapshot.vue';
 import { RecordedDisplayData } from '@/model/state/recorded/IRecordedUtil';
 import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../api';
@@ -77,6 +81,7 @@ import * as apid from '../../../../api';
 @Component({
     components: {
         RecordedQualityOverlay,
+        RecordedToruSnapshot,
         RecordedItemMenu,
         OfflineDownloadBadge,
     },

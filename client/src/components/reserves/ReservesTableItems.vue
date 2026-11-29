@@ -33,6 +33,7 @@
                                 <div v-if="isMobile === true" class="text-caption text-medium-emphasis">{{ reserve.display.channelName }}</div>
                                 <div v-if="formatEstimatedSize(reserve.reserveItem.estimatedSize) !== null" class="text-caption text-medium-emphasis">{{ formatEstimatedSize(reserve.reserveItem.estimatedSize) }}</div>
                                 <ReserveScheduleStatus :reserveItem="reserve.reserveItem" class="d-block mt-1"></ReserveScheduleStatus>
+                                <ToruBadge :item="getToruItem(reserve)" :compact="true" :hideUnavailable="true" class="d-block mt-1"></ToruBadge>
                             </td>
                             <td v-if="isMobile === false">{{ reserve.display.description }}</td>
                             <td>
@@ -48,6 +49,10 @@
 </template>
 
 <script lang="ts">
+import ToruBadge from '@/components/toru/ToruBadge.vue';
+import container from '@/model/ModelContainer';
+import { ToruCountItem } from '@/model/api/toru/ToruTypes';
+import IToruState from '@/model/state/toru/IToruState';
 import ReserveDialog from '@/components/reserves/ReserveDialog.vue';
 import ReserveMenu from '@/components/reserves/ReserveMenu.vue';
 import ReserveScheduleStatus from '@/components/reserves/ReserveScheduleStatus.vue';
@@ -60,6 +65,7 @@ import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
         ReserveMenu,
         ReserveDialog,
         ReserveScheduleStatus,
+        ToruBadge,
     },
 })
 class ReservesTableItems extends Vue {
@@ -82,6 +88,17 @@ class ReservesTableItems extends Vue {
 
     public isOpenDialog: boolean = false;
     public dialogReserve: ReserveStateData | null = null;
+    private toruState: IToruState = container.get<IToruState>('IToruState');
+
+    /**
+     * 予約の番組のトル数 (未取得・時刻指定予約は undefined)
+     * @param reserve: ReserveStateData
+     * @return ToruCountItem | undefined
+     */
+    public getToruItem(reserve: ReserveStateData): ToruCountItem | undefined {
+        const programId = reserve.reserveItem.programId;
+        return programId === undefined ? undefined : this.toruState.getCount(programId);
+    }
 
     public clickItem(reserve: ReserveStateData): void {
         if (this.isEditMode === true) {

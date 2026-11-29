@@ -6,6 +6,9 @@ import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { isOfflineStartup } from '@/util/OfflineStartup';
 import { normalizeSeriesTitleForGuide } from '@/util/SeriesTitleNormalizer';
 import { resolveSingleStationAppend } from '@/util/GuideAppendPolicy.mjs';
+import { getToruLevelClass, getToruLevelIcon, formatToruCount, getToruLevelLabel, resolveGuideToruMode, shouldOmitToruForCell } from '@/util/ToruDisplayUtil.mjs';
+import { ToruGuideDisplayMode } from '@/util/ToruDisplayTypes';
+import { ToruCountItem } from '../../api/toru/ToruTypes';
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../../../api';
 import DateUtil from '../../../util/DateUtil';
@@ -51,6 +54,9 @@ class GuideState implements IGuideState {
     private timeLength: number = 0;
     private schedules: apid.Schedule[] = [];
     private reserveIndex: ReserveStateItemIndex = {};
+    // トル数 (番組 ID -> 取得済み値)。未取得の番組はキーが無い
+    private toruIndex: { [programId: number]: ToruCountItem } = {};
+    private toruDisplayMode: ToruGuideDisplayMode = 'standard';
 
     constructor(
         @inject('IScheduleApiModel') scheduleApiModel: IScheduleApiModel,
@@ -136,6 +142,7 @@ class GuideState implements IGuideState {
         this.timeLength = 0;
         this.schedules = [];
         this.reserveIndex = {};
+        this.toruIndex = {};
     }
 
     /**
@@ -478,6 +485,8 @@ class GuideState implements IGuideState {
                 role: 'button',
                 tabindex: '0',
                 'aria-label': `${DateUtil.format(DateUtil.getJaDate(new Date(option.program.startAt)), 'MM/dd hh:mm')} ${option.channel.name} ${option.program.name}`,
+                'data-program-id': String(option.program.id),
+                'data-duration-min': String(Math.floor((option.program.endAt - option.program.startAt) / 60000)),
                 style:
                     `height: calc(${option.height} * (var(--timescale-height) / 60));` +
                     `top: calc(${option.top} * (var(--timescale-height) / 60)); ` +
@@ -508,7 +517,68 @@ class GuideState implements IGuideState {
             element.click();
         };
 
+        // トル数 (取得済みなら表示。未取得・非表示設定なら要素を作らない)
+        this.renderToruElement(element, this.toruIndex[option.program.id]);
+
         return element;
+    }
+
+    /**
+     * 番組がスケジュール上で正常に予約済みか (競合・スキップ・重複は含めない)
+     * @param programId: apid.ProgramId
+     * @return boolean
+     */
+    private isReservedForToru(programId: apid.ProgramId): boolean {
+        const reserve = this.reserveIndex[programId];
+        return typeof reserve !== 'undefined' && reserve.type === 'reserve';
+    }
+
+    /**
+     * 番組セル内のトル数要素を作る・更新する・外す。セル全体の背景色は変えない
+     * @param element: HTMLElement 番組セル
+     * @param item: ToruCountItem | undefined 未取得なら undefined
+     */
+    private renderToruElement(element: HTMLElement, item: ToruCountItem | undefined): void {
+        const programId = Number(element.getAttribute('data-program-id') ?? NaN);
+        const durationMin = Number(element.getAttribute('data-duration-min') ?? NaN);
+        const isReserved = Number.isFinite(programId) && this.isReservedForToru(programId);
+        const view = resolveGuideToruMode(this.toruDisplayMode, item, isReserved);
+        const old = element.querySelector(':scope > .toru');
+        element.classList.toggle('toru-popular', view.visible && view.emphasized);
+
+        if (view.visible === false || item === undefined || shouldOmitToruForCell(durationMin)) {
+            if (old !== null) old.remove();
+            return;
+        }
+
+        const toruEl = old !== null ? (old as HTMLElement) : document.createElement('div');
+        toruEl.setAttribute('class', `toru ${getToruLevelClass(item.popularityLevel)}`);
+        const levelLabel = getToruLevelLabel(item.popularityLevel);
+        toruEl.setAttribute('title', levelLabel === '' ? `トル数 ${formatToruCount(item.count)}` : `トル数 ${formatToruCount(item.count)} (${levelLabel})`);
+        toruEl.setAttribute('aria-label', toruEl.getAttribute('title') ?? '');
+        if (old === null) {
+            const icon = document.createElement('i');
+            icon.setAttribute('class', `mdi ${getToruLevelIcon(item.popularityLevel)} toru-icon`);
+            icon.setAttribute('aria-hidden', 'true');
+            const text = document.createElement('span');
+            text.setAttribute('class', 'toru-count');
+            toruEl.appendChild(icon);
+            toruEl.appendChild(text);
+        }
+        const countEl = toruEl.querySelector('.toru-count');
+        if (countEl !== null) countEl.textContent = formatToruCount(item.count);
+        const iconEl = toruEl.querySelector('.toru-icon');
+        if (iconEl !== null) iconEl.setAttribute('class', `mdi ${getToruLevelIcon(item.popularityLevel)} toru-icon`);
+
+        if (old === null) {
+            // 番組名・時刻の直後に置く (表示優先順位: 番組名 > 時刻 > 予約 > トル数 > 概要)
+            const timeEl = element.querySelector(':scope > .time');
+            if (timeEl !== null) {
+                timeEl.after(toruEl);
+            } else {
+                element.appendChild(toruEl);
+            }
+        }
     }
 
     /**
@@ -669,6 +739,9 @@ class GuideState implements IGuideState {
 
         this.reserveIndex = newReserveIndex;
 
+        // 予約状態により「人気かつ未予約」の強調が変わるため、トル数表示を合わせる
+        this.refreshToruDisplay(Object.keys(this.toruIndex).map(Number));
+
         // 番組ダイアログを開いている場合は予約情報を更新する
         if (this.programDialogState.isOpen === true) {
             const programId = this.programDialogState.getProgramId();
@@ -682,6 +755,54 @@ class GuideState implements IGuideState {
                               ruleId: this.reserveIndex[programId].item.ruleId,
                           },
                 );
+            }
+        }
+    }
+
+    /**
+     * 番組表に載っている番組 ID を返す
+     * @return apid.ProgramId[]
+     */
+    public getProgramIds(): apid.ProgramId[] {
+        return Object.keys(this.programDomIndex).map(Number);
+    }
+
+    /**
+     * トル数表示モードを変える (番組表の全要素を部分更新する)
+     * @param mode: ToruGuideDisplayMode
+     */
+    public setToruDisplayMode(mode: ToruGuideDisplayMode): void {
+        this.toruDisplayMode = mode;
+        this.refreshToruDisplay(Object.keys(this.toruIndex).map(Number));
+    }
+
+    /**
+     * トル数の取得結果を番組表へ反映する。対象番組の要素だけを更新し、番組表を再生成しない
+     * @param programIds: apid.ProgramId[] 反映対象の番組 ID (番組表に無いものは無視)
+     * @param getCount: (programId) => ToruCountItem | undefined 取得済みの値 (未取得は undefined)
+     */
+    public applyToruCounts(programIds: apid.ProgramId[], getCount: (programId: apid.ProgramId) => ToruCountItem | undefined): void {
+        for (const programId of programIds) {
+            const item = getCount(programId);
+            if (typeof item === 'undefined') {
+                delete this.toruIndex[programId];
+            } else {
+                this.toruIndex[programId] = item;
+            }
+        }
+        this.refreshToruDisplay(programIds);
+    }
+
+    /**
+     * 指定番組の要素のトル数表示を更新する
+     * @param programIds: apid.ProgramId[]
+     */
+    private refreshToruDisplay(programIds: apid.ProgramId[]): void {
+        for (const programId of programIds) {
+            const elements = this.programDomIndex[programId];
+            if (typeof elements === 'undefined') continue;
+            for (const element of elements) {
+                this.renderToruElement(element, this.toruIndex[programId]);
             }
         }
     }

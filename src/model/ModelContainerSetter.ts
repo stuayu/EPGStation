@@ -88,6 +88,15 @@ import ISeriesCommentRepairApiModel from './api/series/ISeriesCommentRepairApiMo
 import SeriesCommentRepairApiModel from './api/series/SeriesCommentRepairApiModel';
 import IScheduleApiModel from './api/schedule/IScheduleApiModel';
 import ScheduleApiModel from './api/schedule/ScheduleApiModel';
+import TorneClient from './torne/TorneClient';
+import ToruCountModel from './torne/ToruCountModel';
+import { ITorneClient } from './torne/ITorneClient';
+import { IToruCountModel } from './torne/IToruCountModel';
+import ToruCountManageModel from './torne/ToruCountManageModel';
+import IToruCountManageModel from './torne/IToruCountManageModel';
+import ToruApiModel from './api/toru/ToruApiModel';
+import IToruApiModel from './api/toru/IToruApiModel';
+import { resolveTorneClientOptions } from './torne/TorneEnvironment';
 import IProgramSeriesApiModel from './api/schedule/IProgramSeriesApiModel';
 import ProgramSeriesApiModel from './api/schedule/ProgramSeriesApiModel';
 import ILogApiModel from './api/log/ILogApiModel';
@@ -194,6 +203,8 @@ import ICaptureApiModel from './api/capture/ICaptureApiModel';
 import CaptureApiModel from './api/capture/CaptureApiModel';
 import IClientSettingsApiModel from './api/clientSettings/IClientSettingsApiModel';
 import ClientSettingsApiModel from './api/clientSettings/ClientSettingsApiModel';
+import IDashboardLayoutSettingsModel from './api/dashboard/IDashboardLayoutSettingsModel';
+import DashboardLayoutSettingsModel from './api/dashboard/DashboardLayoutSettingsModel';
 import EPGUpdateExecutorManageModel from './epgUpdater/EPGUpdateExecutorManageModel';
 import EPGUpdateManageModel from './epgUpdater/EPGUpdateManageModel';
 import EPGUpdater from './epgUpdater/EPGUpdater';
@@ -743,6 +754,16 @@ export const set = (container: Container): void => {
     container.bind<IChannelApiModel>('IChannelApiModel').to(ChannelApiModel).inSingletonScope();
 
     container.bind<IScheduleApiModel>('IScheduleApiModel').to(ScheduleApiModel).inSingletonScope();
+    container.bind<ITorneClient>('ITorneClient').toDynamicValue(() => {
+        const options = resolveTorneClientOptions();
+        if (options === null) {
+            return { fetchRegion: async () => { throw new Error('ToruFeatureDisabled'); } };
+        }
+        return new TorneClient(options);
+    }).inSingletonScope();
+    container.bind<IToruCountModel>('IToruCountModel').to(ToruCountModel).inSingletonScope();
+    container.bind<IToruCountManageModel>('IToruCountManageModel').to(ToruCountManageModel).inSingletonScope();
+    container.bind<IToruApiModel>('IToruApiModel').to(ToruApiModel).inSingletonScope();
     container.bind<IProgramSeriesApiModel>('IProgramSeriesApiModel').to(ProgramSeriesApiModel).inSingletonScope();
 
     container.bind<IReserveApiModel>('IReserveApiModel').to(ReserveApiModel).inSingletonScope();
@@ -802,6 +823,7 @@ export const set = (container: Container): void => {
     container.bind<ICaptureThumbnailModel>('ICaptureThumbnailModel').to(CaptureThumbnailModel).inSingletonScope();
     container.bind<ICaptureApiModel>('ICaptureApiModel').to(CaptureApiModel).inSingletonScope();
     container.bind<IClientSettingsApiModel>('IClientSettingsApiModel').to(ClientSettingsApiModel).inSingletonScope();
+    container.bind<IDashboardLayoutSettingsModel>('IDashboardLayoutSettingsModel').to(DashboardLayoutSettingsModel).inSingletonScope();
 
     container.bind<IEncodeApiModel>('IEncodeApiModel').to(EncodeApiModel).inSingletonScope();
 

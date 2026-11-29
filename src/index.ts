@@ -169,6 +169,7 @@ const setTunersWithRetry = async (): Promise<void> => {
  * Operator 機能起動処理
  */
 const runOperator = async () => {
+    await container.get<import('./model/torne/IToruCountManageModel').default>('IToruCountManageModel').start();
     container.get<import('./model/operator/power/IPowerManageModel').default>('IPowerManageModel').start();
     await container.get<import('./model/dlna/sync/IDlnaSyncModel').default>('IDlnaSyncModel').start();
     // 転送ジョブ: sidecar の通知購読と、再起動後の未完了ジョブの復旧 (非同期)
@@ -292,6 +293,7 @@ const installShutdownHandlers = (): void => {
         async signal => {
             log.system.info(`Operator shutdown requested: ${signal}`);
             await container.get<IRecordingManageModel>('IRecordingManageModel').shutdown();
+            container.get<import('./model/torne/IToruCountManageModel').default>('IToruCountManageModel').stop();
             await container
                 .get<import('./model/transfer/ITransferJobManageModel').default>('ITransferJobManageModel')
                 .stop();

@@ -15,6 +15,20 @@
                     <div v-if="typeof dialogState.displayData.extended !== 'undefined'" class="extended my-2" id="program-extended">
                         {{ dialogState.displayData.extended }}
                     </div>
+                    <!-- トル数 (取得できた番組だけ。未取得は「取得できていません」、0 トルは 0 と出す) -->
+                    <div v-if="toruDetail !== null" class="toru-detail my-2" id="program-toru">
+                        <div class="text-body-2 font-weight-bold">
+                            <i :class="['mdi', toruDetail.icon, 'toru-detail-icon']" aria-hidden="true"></i>
+                            トル数 {{ toruDetail.count }}
+                            <span v-if="toruDetail.levelLabel !== ''">（{{ toruDetail.levelLabel }}）</span>
+                        </div>
+                        <div class="text-caption sub-text">
+                            {{ toruDetail.groupLabel }}・基準値 {{ toruDetail.base }}<span v-if="toruDetail.ratio !== null">・{{ toruDetail.ratio }}</span>
+                            <span v-if="toruDetail.stale === true">・古い可能性があります</span>
+                        </div>
+                        <div class="text-caption sub-text">トル数は人気の目安です。実況の勢いや視聴者数とは別の値です。</div>
+                    </div>
+                    <div v-else-if="toruUnavailable === true" class="text-caption sub-text my-2">トル数は取得できていません</div>
                     <div class="typs sub-text my-1">
                         <div v-if="typeof dialogState.displayData.videoType !== 'undefined'">
                             {{ dialogState.displayData.videoType }}
@@ -96,9 +110,28 @@ import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { IGuideProgramDialogSettingStorageModel } from '@/model/storage/guide/IGuideProgramDialogSettingStorageModel';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import { isFeatureEnabled } from '@/util/FeatureFlags';
+import IToruState from '@/model/state/toru/IToruState';
+import {
+    formatToruCount,
+    formatToruRatio,
+    getToruGroupLabel,
+    getToruLevelIcon,
+    getToruLevelLabel,
+    isToruAvailable,
+} from '@/util/ToruDisplayUtil.mjs';
 import StrUtil from '@/util/StrUtil';
 import Util from '@/util/Util';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
+
+interface ToruDetail {
+    count: string;
+    icon: string;
+    levelLabel: string;
+    groupLabel: string;
+    base: string;
+    ratio: string | null;
+    stale: boolean;
+}
 
 @Component({})
 class ProgramDialog extends Vue {
@@ -112,10 +145,38 @@ class ProgramDialog extends Vue {
     private reminderApi: IReminderApiModel = container.get<IReminderApiModel>('IReminderApiModel');
     private guideState: IGuideState = container.get<IGuideState>('IGuideState');
     private serverConfigModel: IServerConfigModel = container.get<IServerConfigModel>('IServerConfigModel');
+    private toruState: IToruState = container.get<IToruState>('IToruState');
     public activeReminder: ProgramReminder | null = null;
     public isReminderLoading: boolean = false;
     public reminderMinutesBefore: number = 5;
     public reminderMinuteOptions: number[] = [1, 3, 5, 10, 15, 30];
+
+    /**
+     * 開いている番組のトル数表示情報。取得できていなければ null
+     */
+    public get toruDetail(): ToruDetail | null {
+        const programId = this.dialogState.getProgramId();
+        if (programId === null) return null;
+        const item = this.toruState.getCount(programId);
+        if (item === undefined || isToruAvailable(item) === false) return null;
+        return {
+            count: formatToruCount(item.count),
+            icon: getToruLevelIcon(item.popularityLevel),
+            levelLabel: getToruLevelLabel(item.popularityLevel),
+            groupLabel: getToruGroupLabel(item.groupId),
+            base: item.highlightBase === null ? '未算出' : formatToruCount(item.highlightBase),
+            ratio: formatToruRatio(item.ratio),
+            stale: this.toruState.isStale(programId),
+        };
+    }
+
+    /**
+     * 開いている番組がトル数未取得か (取得は試みたが得られていない)
+     */
+    public get toruUnavailable(): boolean {
+        const programId = this.dialogState.getProgramId();
+        return programId !== null && this.toruDetail === null;
+    }
 
     /**
      * 番組 ⇔ シリーズ連携機能が有効か (featureFlags.programSeriesMapping)
@@ -376,6 +437,19 @@ class ProgramDialog extends Vue {
     }
 
     /**
+     * 開いた番組のトル数を取得する (取得済みなら再取得しない)。失敗しても番組詳細は表示を続ける
+     * @param programId: apid.ProgramId
+     */
+    private async loadToru(programId: number): Promise<void> {
+        try {
+            await this.toruState.fetchStatus();
+            await this.toruState.fetchCounts([programId]);
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
+    /**
      * dialog の表示状態が変更されたときに呼ばれる
      */
     @Watch('dialogState.isOpen', { immediate: true })
@@ -402,6 +476,7 @@ class ProgramDialog extends Vue {
             this.activeReminder = null;
             this.reminderMinutesBefore = 5;
             if (program !== null) {
+                void this.loadToru(program.id);
                 void this.reminderApi
                     .getByProgramId(program.id)
                     .then(reminder => {

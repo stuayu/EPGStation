@@ -10,7 +10,7 @@ export const post: Operation = async (req, res) => {
         api.responseJSON(
             res,
             200,
-            await scheduleApiModel.search(req.body.option, req.body.isHalfWidth, req.body.limit),
+            await scheduleApiModel.search(req.body.option, req.body.isHalfWidth, req.body.limit, req.body),
         );
     } catch (err: unknown) {
         api.responseServerError(res, api.getErrorMessage(err));

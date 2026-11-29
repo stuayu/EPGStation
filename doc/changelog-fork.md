@@ -3783,3 +3783,22 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
   - UT `client-series-collection-view.test.js` (表示の純粋関数)
   - ITA `series-broadcast-sqlite.test.js` の追加ケース (実 SQLite で放送回・話数・保存先の有無を読んで判定する)
 - **未検証**: 実ブラウザでの画面 (375px / 1280px のマスの折り返し、クリックでの展開とスクロール) は未検証。指示役が実機で、`curl -s 'http://localhost:8888/api/series/<seriesId>/collection' | head -c 800` で応答を、シリーズ詳細画面でマスの押下を確認すること。EPG の再放送候補は作品名の検索に依存するため、同名の別作品や表記ゆれは拾えない場合がある。
+
+## 2026-11-29 トル数の録画保存と番組検索連携
+
+- Toru の最新正常キャッシュから録画開始時のトル数・基準値・取得時刻を保存する nullable 列を追加。外部通信は録画処理から行わず、6 時間以内の値だけを記録する。古い録画は NULL のまま、0 トルは有効値として扱う。
+- 番組検索に popularity / toruCount ソートと地域・放送グループ絞り込みを追加。キャッシュで全候補をソートしてから件数制限する。
+- Torne client の有効化は管理者が設定する `EPGSTATION_TORU_ENABLED=true` と6個の `EPGSTATION_TORNE_*` 環境変数がすべて揃った場合だけ許可する。Operator が EPG 更新後に取得・更新し、原子的な `data/toru-cache.json` を Service と共有する。EPG 更新時は外部通信せずキャッシュを再照合する。
+- `/api/schedules/toru-counts` / `toru-ranking` / `toru-status` / `toru-refresh` を追加。ランキングは時刻・放送グループ・地域・ジャンル・無料放送・予約状態の複合条件で絞り、予約と録画状態を番組 ID で一括照会してソート後にページングする。手動更新は管理者限定で15分間隔、無効時503・頻度制限429・上流失敗502。
+- Recorded のトル数スナップショット migration を SQLite / MySQL / PostgreSQL に追加した。
+- 詳細: `doc/toru-integration.md`
+- 検証: `npm run compile` は成功。Toru UT / ITA、全体テスト、lint は作業終了時の結果を後続に記載する。
+
+## 2026-11-29 ダッシュボード標準・個人レイアウトの保存と同期
+
+- システム標準レイアウトを `AppSetting.dashboard.systemLayouts` に公開版・下書き・公開履歴として保存する。下書き保存、公開、履歴からの復元は下書き revision で競合を検知し、公開履歴を最大 20 件保持する。
+- 個人レイアウトは `ClientSetting` のユーザー別データへ端末ごとに保存し、revision 比較で同一端末の同時更新を拒否する。異なる端末区分の更新は独立して保存する。
+- 認証無効または匿名時の個人設定はサーバーの共有 userId=0 へ書かず、サーバー URL・ユーザー ID で分離したクライアントストレージへ置く。保存失敗・オフライン時は端末別 pending を残し、同一端末の競合ではローカル版とサーバー版を保持する。
+- レイアウト JSON は共有レジストリ検証器で検証する。汎用 `/client-settings` PUT からのレイアウト更新を拒否し、専用 API の revision 検証を迂回させない。
+- 詳細: `doc/customizable-dashboard.md` の第 1・16〜18 節。
+- 検証: `npm run test:ut` 成功 (全体行カバレッジ 82.87%)。client build は同作業の別記録を参照。実ブラウザ同期、管理者権限の HTTP 結合確認は未検証。

@@ -456,6 +456,96 @@ paths:
                         application/json:
                             schema: { $ref: '#/components/schemas/ClientSettingsResponse' }
                 '413': { description: 設定が 256 KiB を超える }
+    /dashboard/layouts:
+        get:
+            summary: ダッシュボードの標準・個人レイアウト取得
+            responses:
+                '200':
+                    description: 公開標準、呼び出しユーザーの個人設定、端末別の適用値
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DashboardLayoutSettingsResponse' }
+        put:
+            summary: 個人ダッシュボードレイアウト保存
+            description: 認証済みユーザー自身の端末別レイアウトだけを保存する。同じ端末の revision が進んでいれば 409 と現行設定を返す。認証無効・匿名時はクライアントローカルへ保存する。
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/PutDashboardLayoutOption' }
+            responses:
+                '200':
+                    description: 保存後のレイアウト設定
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DashboardLayoutSettingsResponse' }
+                '400': { description: レイアウトまたは revision が不正 }
+                '401': { description: 認証が必要 }
+                '409':
+                    description: 同一端末の設定が競合
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DashboardLayoutSettingsResponse' }
+                '413': { description: レイアウトが大きすぎる }
+    /dashboard/layouts/system:
+        get:
+            summary: システム標準レイアウトの下書き・履歴取得
+            responses:
+                '200':
+                    description: 管理者向けの公開値、下書き、公開履歴
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DashboardSystemLayoutSettingsResponse' }
+                '403': { description: 管理者権限が必要 }
+    /dashboard/layouts/system/draft:
+        put:
+            summary: システム標準レイアウトの下書き保存
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/PutDashboardSystemLayoutDraftOption' }
+            responses:
+                '200':
+                    description: 下書き保存後の状態
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DashboardSystemLayoutSettingsResponse' }
+                '403': { description: 管理者権限が必要 }
+                '409': { description: 下書きが他の管理者によって変更された }
+    /dashboard/layouts/system/publish:
+        post:
+            summary: システム標準レイアウト公開
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/DashboardSystemLayoutRevisionOption' }
+            responses:
+                '200':
+                    description: 公開後の状態
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DashboardSystemLayoutSettingsResponse' }
+                '403': { description: 管理者権限が必要 }
+                '409': { description: 公開値が他の管理者によって変更された }
+    /dashboard/layouts/system/rollback:
+        post:
+            summary: システム標準レイアウトを履歴から復元
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/RollbackDashboardSystemLayoutOption' }
+            responses:
+                '200':
+                    description: 復元後の状態
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/DashboardSystemLayoutSettingsResponse' }
+                '403': { description: 管理者権限が必要 }
+                '404': { description: 指定した履歴が存在しない }
+                '409': { description: 公開値が他の管理者によって変更された }
     /power/cancel:
         post:
             summary: 休止予定を取り消す
@@ -696,6 +786,48 @@ paths:
                         application/json:
                             schema: { $ref: '#/components/schemas/RecordingResultList' }
 
+    /schedules/toru-counts:
+        get:
+            summary: 番組ごとのトル数を取得
+            parameters:
+                - { name: programIds, in: query, description: カンマ区切りの番組ID (最大500件), schema: { type: string } }
+                - { name: regionId, in: query, schema: { type: integer, minimum: 10, maximum: 62 } }
+                - { name: groupId, in: query, schema: { type: integer, enum: [1, 2, 5] } }
+            responses:
+                '200': { description: トル数一覧, content: { application/json: { schema: { $ref: '#/components/schemas/ToruCountsResponse' } } } }
+                '400': { description: 番組IDが不正 }
+    /schedules/toru-ranking:
+        get:
+            summary: 人気番組ランキングを取得
+            parameters:
+                - { name: regionId, in: query, schema: { type: integer, minimum: 10, maximum: 62 } }
+                - { name: groupId, in: query, schema: { type: integer, enum: [1, 2, 5] } }
+                - { name: startAt, in: query, schema: { $ref: '#/components/schemas/UnixtimeMS' } }
+                - { name: endAt, in: query, schema: { $ref: '#/components/schemas/UnixtimeMS' } }
+                - { name: sort, in: query, schema: { type: string, enum: [popularity, toruCount, startAt], default: popularity } }
+                - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+                - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+                - { name: isFree, in: query, schema: { type: boolean } }
+                - { name: includeOnAir, in: query, schema: { type: boolean, default: true } }
+                - { name: genre, in: query, schema: { type: integer, minimum: 0, maximum: 15 } }
+                - { name: reservation, in: query, description: カンマ区切りの予約状態カテゴリ, schema: { type: string } }
+            responses:
+                '200': { description: 人気番組, content: { application/json: { schema: { $ref: '#/components/schemas/ToruRankingResponse' } } } }
+                '400': { description: 期間または予約フィルターが不正 }
+    /schedules/toru-status:
+        get:
+            summary: トル数キャッシュ状態を取得
+            responses:
+                '200': { description: キャッシュ状態, content: { application/json: { schema: { $ref: '#/components/schemas/ToruStatusResponse' } } } }
+    /schedules/toru-refresh:
+        post:
+            summary: トル数を手動更新
+            responses:
+                '200': { description: 更新受付, content: { application/json: { schema: { $ref: '#/components/schemas/ToruRefreshResponse' } } } }
+                '429': { description: 15分間の頻度制限 }
+                '502': { description: Torne 更新失敗 }
+                '503': { description: 機能無効または認証情報不足 }
+
     /recording-results/{sessionId}:
         get:
             summary: 録画結果と接続試行を取得
@@ -715,6 +847,64 @@ paths:
 
 components:
     schemas:
+        ToruCountItem:
+            type: object
+            required: [programId, count, highlightBase, ratio, popularityLevel, regionId, groupId, updatedAt, stale]
+            properties:
+                programId: { $ref: '#/components/schemas/ProgramId' }
+                count: { type: integer, minimum: 0 }
+                highlightBase: { type: integer, nullable: true }
+                ratio: { type: number, nullable: true }
+                popularityLevel: { type: string, nullable: true, enum: [normal, many, so-many, festival] }
+                regionId: { type: integer, nullable: true }
+                groupId: { type: integer, enum: [1, 2, 5] }
+                updatedAt: { type: integer, nullable: true }
+                stale: { type: boolean }
+        ToruCountsResponse:
+            type: object
+            required: [updatedAt, stale, items]
+            properties:
+                updatedAt: { type: integer, nullable: true }
+                stale: { type: boolean }
+                items: { type: array, items: { $ref: '#/components/schemas/ToruCountItem' } }
+        ToruRankingResponse:
+            type: object
+            required: [total, items]
+            properties:
+                total: { type: integer }
+                items: { type: array, items: { $ref: '#/components/schemas/ToruRankingItem' } }
+        ToruRankingItem:
+            type: object
+            required: [program, toru, reservation]
+            properties:
+                program: { $ref: '#/components/schemas/ScheduleProgramItem' }
+                toru: { allOf: [{ $ref: '#/components/schemas/ToruCountItem' }], nullable: true }
+                reservation: { $ref: '#/components/schemas/ToruReservationSummary' }
+        ToruReservationSummary:
+            type: object
+            required: [status]
+            properties:
+                status: { type: string, enum: [unreserved, manual, rule, conflict, skipped, duplicate, recording, recorded, unknown] }
+                reserveIds: { type: array, items: { $ref: '#/components/schemas/ReserveId' } }
+                recordedIds: { type: array, items: { $ref: '#/components/schemas/RecordedId' } }
+                ruleId: { $ref: '#/components/schemas/RuleId' }
+        ToruStatusResponse:
+            type: object
+            required: [enabled, updatedAt, stale, refreshing, regions, lastError]
+            properties:
+                enabled: { type: boolean }
+                updatedAt: { type: integer, nullable: true }
+                stale: { type: boolean }
+                refreshing: { type: boolean }
+                regions: { type: array, items: { type: integer } }
+                lastError: { type: string, nullable: true }
+        ToruRefreshResponse:
+            type: object
+            required: [accepted, refreshing, retryAfterMs]
+            properties:
+                accepted: { type: boolean }
+                refreshing: { type: boolean }
+                retryAfterMs: { type: integer, nullable: true }
         BackendInfo:
             type: object
             required: [id, name, kind, isDefault, priority, enabled, useForLive, useForRecording, channels, maxConcurrent, displayUrl, runtime]
@@ -993,6 +1183,154 @@ components:
             properties:
                 settings: { type: object, additionalProperties: true }
                 baseUpdatedAt: { $ref: '#/components/schemas/UnixtimeMS' }
+        DashboardDevice:
+            type: string
+            enum: [desktop, tablet, mobile]
+        DashboardLayoutWidget:
+            type: object
+            required: [id, type, x, y, w, h, settings, settingsSchemaVersion]
+            additionalProperties: false
+            properties:
+                id: { type: string, minLength: 1, maxLength: 128 }
+                type:
+                    type: string
+                    enum: [continueWatching, featuredPrograms, toruRanking, recording, recentRecordings, reserves, reserveConflicts, onAirPrograms, upcomingPrograms, storage, missingEpisodes, followedSeries, savedSearches, quickAccess, systemStatus, section]
+                x: { type: integer, minimum: 0, maximum: 11 }
+                y: { type: integer, minimum: 0, maximum: 100 }
+                w: { type: integer, minimum: 1, maximum: 12 }
+                h: { type: integer, minimum: 1, maximum: 12 }
+                hidden: { type: boolean }
+                settings: { type: object, additionalProperties: true }
+                settingsSchemaVersion: { type: integer, minimum: 1 }
+        DashboardLayout:
+            type: object
+            required: [schemaVersion, revision, widgets]
+            additionalProperties: false
+            properties:
+                schemaVersion: { type: integer, enum: [1] }
+                revision: { type: integer, minimum: 0 }
+                widgets:
+                    type: array
+                    maxItems: 50
+                    items: { $ref: '#/components/schemas/DashboardLayoutWidget' }
+        DashboardLayoutByDevice:
+            type: object
+            required: [desktop, tablet, mobile]
+            additionalProperties: false
+            properties:
+                desktop: { $ref: '#/components/schemas/DashboardLayout' }
+                tablet: { $ref: '#/components/schemas/DashboardLayout' }
+                mobile: { $ref: '#/components/schemas/DashboardLayout' }
+        DashboardPersonalLayout:
+            type: object
+            required: [mode, layout, baseDefaultRevision, updatedAt, revision]
+            additionalProperties: false
+            properties:
+                mode: { type: string, enum: [inherit, custom] }
+                layout: { allOf: [{ $ref: '#/components/schemas/DashboardLayout' }], nullable: true }
+                baseDefaultRevision: { type: integer, minimum: 0, nullable: true }
+                updatedAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                revision: { type: integer, minimum: 0 }
+        DashboardPersonalLayoutByDevice:
+            type: object
+            required: [desktop, tablet, mobile]
+            additionalProperties: false
+            properties:
+                desktop: { $ref: '#/components/schemas/DashboardPersonalLayout' }
+                tablet: { $ref: '#/components/schemas/DashboardPersonalLayout' }
+                mobile: { $ref: '#/components/schemas/DashboardPersonalLayout' }
+        DashboardLayoutDefaults:
+            type: object
+            required: [schemaVersion, revision, layouts, updatedAt, updatedBy]
+            additionalProperties: false
+            properties:
+                schemaVersion: { type: integer, enum: [1] }
+                revision: { type: integer, minimum: 0 }
+                layouts: { $ref: '#/components/schemas/DashboardLayoutByDevice' }
+                updatedAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                updatedBy: { type: integer, minimum: 0, nullable: true }
+        DashboardLayoutSettingsResponse:
+            type: object
+            required: [authMode, defaults, personal, effective]
+            additionalProperties: false
+            properties:
+                authMode: { type: string, enum: [authenticated, anonymous] }
+                defaults: { $ref: '#/components/schemas/DashboardLayoutDefaults' }
+                personal: { $ref: '#/components/schemas/DashboardPersonalLayoutByDevice' }
+                effective:
+                    type: object
+                    required: [desktop, tablet, mobile]
+                    additionalProperties: false
+                    properties:
+                        desktop: { $ref: '#/components/schemas/DashboardEffectiveLayout' }
+                        tablet: { $ref: '#/components/schemas/DashboardEffectiveLayout' }
+                        mobile: { $ref: '#/components/schemas/DashboardEffectiveLayout' }
+        DashboardEffectiveLayout:
+            type: object
+            required: [source, revision, layout]
+            additionalProperties: false
+            properties:
+                source: { type: string, enum: [personal, system, builtin] }
+                revision: { type: integer, minimum: 0 }
+                layout: { $ref: '#/components/schemas/DashboardLayout' }
+        PutDashboardLayoutOption:
+            type: object
+            required: [changes]
+            additionalProperties: false
+            properties:
+                changes:
+                    type: object
+                    minProperties: 1
+                    maxProperties: 1
+                    additionalProperties: false
+                    properties:
+                        desktop: { $ref: '#/components/schemas/PutDashboardPersonalLayoutOption' }
+                        tablet: { $ref: '#/components/schemas/PutDashboardPersonalLayoutOption' }
+                        mobile: { $ref: '#/components/schemas/PutDashboardPersonalLayoutOption' }
+        PutDashboardPersonalLayoutOption:
+            type: object
+            required: [mode, baseRevision]
+            additionalProperties: false
+            properties:
+                mode: { type: string, enum: [inherit, custom] }
+                layout: { $ref: '#/components/schemas/DashboardLayout' }
+                baseRevision: { type: integer, minimum: 0 }
+        DashboardSystemLayoutSettingsResponse:
+            type: object
+            required: [published, draft, history]
+            additionalProperties: false
+            properties:
+                published: { $ref: '#/components/schemas/DashboardLayoutDefaults' }
+                draft: { $ref: '#/components/schemas/DashboardLayoutDefaults' }
+                history:
+                    type: array
+                    maxItems: 20
+                    items:
+                        allOf:
+                            - { $ref: '#/components/schemas/DashboardLayoutDefaults' }
+                            - type: object
+                              required: [id]
+                              properties: { id: { type: integer, minimum: 1 } }
+        PutDashboardSystemLayoutDraftOption:
+            type: object
+            required: [layouts, baseRevision]
+            additionalProperties: false
+            properties:
+                layouts: { $ref: '#/components/schemas/DashboardLayoutByDevice' }
+                baseRevision: { type: integer, minimum: 0 }
+        DashboardSystemLayoutRevisionOption:
+            type: object
+            required: [baseRevision]
+            additionalProperties: false
+            properties:
+                baseRevision: { type: integer, minimum: 0 }
+        RollbackDashboardSystemLayoutOption:
+            type: object
+            required: [historyId, baseRevision]
+            additionalProperties: false
+            properties:
+                historyId: { type: integer, minimum: 1 }
+                baseRevision: { type: integer, minimum: 0 }
         ProgramReminder:
             type: object
             required: [id, programId, channelId, name, startAt, minutesBefore, userId, createdAt]
@@ -1924,6 +2262,19 @@ components:
                 limit:
                     description: 検索結果取得最大件数
                     type: number
+                toruSort:
+                    description: トル数キャッシュで全候補を並び替えてから limit を適用
+                    type: string
+                    enum: [popularity, toruCount]
+                toruRegionId:
+                    description: 地域を指定したトル数順検索
+                    type: integer
+                    minimum: 10
+                    maximum: 62
+                toruGroupId:
+                    description: 放送グループ (地デジ 1、BS 2、CS 5)
+                    type: integer
+                    enum: [1, 2, 5]
 
         Rules:
             description: ルール情報
@@ -2824,6 +3175,21 @@ components:
                     description: 録画結果。null は従来録画または完了扱い
                     type: string
                     enum: [completed, partial, failed, canceled]
+                toruCount:
+                    description: 録画開始時点で利用可能だったトル数。未取得は null、0 は取得済み
+                    type: integer
+                    nullable: true
+                toruHighlightBase:
+                    description: トル数の人気度計算に使った基準値
+                    type: integer
+                    nullable: true
+                toruCapturedAt:
+                    description: トル数データの取得時刻 (Unix milliseconds)
+                    type: integer
+                    nullable: true
+                toruStale:
+                    description: 録画時点のトル数データが古い可能性があるか
+                    type: boolean
                 endReason:
                     description: 録画終了理由コード
                     type: string

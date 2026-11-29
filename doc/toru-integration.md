@@ -1,0 +1,56 @@
+# トル数サーバー統合
+
+本書はトル数機能のサーバー側契約と永続化を記録する。トル数データは外部サービスから直接録画開始処理で取得せず、Toru コアが管理する最新の正常キャッシュを参照する。
+
+## 録画スナップショット
+
+`recorded` に `toruCount`、`toruHighlightBase`、`toruCapturedAt` を保存する。トル数 0 は取得済みの有効値で、未取得は 3 列を `NULL` にする。`toruCapturedAt` は元データの正常取得時刻であり、録画開始時刻と混同しない。既存録画を推測値で埋めない。
+
+SQLite / MySQL / PostgreSQL の migration は同じ nullable 列を追加する。録画 API は値がある場合だけこれらを返す。コアキャッシュが stale なら録画時点情報として保存しない。
+
+## 有効化と認証情報
+
+Torne 連携は Operator と Service の両方へ次の環境変数を設定した場合だけ有効になる。設定ファイル・API・クライアントから認証情報は読み込まない。環境変数は管理者が正規に取得・設定する。
+
+```sh
+EPGSTATION_TORU_ENABLED=true
+EPGSTATION_TORNE_USERNAME=...
+EPGSTATION_TORNE_PASSWORD=...
+EPGSTATION_TORNE_MOBILE_ID_AUTH=...
+EPGSTATION_TORNE_USER_ID=...
+EPGSTATION_TORNE_DEVICE_ID=...
+EPGSTATION_TORNE_VERSION=...
+```
+
+フラグが `true` でない、または6項目のいずれかが未設定・空の場合は通信しない。資格情報はログへ出さない。キャッシュは `data/toru-cache.json` に一時ファイルから rename する方式で保存し、Operator が生成、Service が読み取る。キャッシュ破損・読み書き失敗・Torne 障害は録画や起動を止めない。
+
+初回取得は Operator 起動後の EPG 更新完了を待って開始する。以降は成功時3時間、失敗時15/30/60/180分で再試行し、手動更新は15分間隔。EPG 更新完了時はキャッシュの再照合だけを行う。手動更新 API は `POST /api/schedules/toru-refresh`、データは `/api/schedules/toru-counts` と `/api/schedules/toru-ranking`、状態は `/api/schedules/toru-status` で取得する。
+
+## 番組検索
+
+`POST /api/schedules/search` は `toruSort` (`popularity` / `toruCount`)、`toruRegionId`、`toruGroupId` を受け付ける。Toru ソート時は通常の検索候補をすべて取得し、キャッシュ値で並べ替え・地域/グループ絞り込みをした後に `limit` を適用する。トル数未取得の番組はトル数順検索に含めない。ルール検索の入力型・通常検索順は変更しない。
+
+## API
+
+`GET /api/schedules/toru-counts` は任意の `programIds` (カンマ区切り、最大500件) と `regionId` を受け付ける。未取得番組は items に含めず、0 は count=0 で返す。ランキング API は `startAt` / `endAt`、放送グループ、地域、genre、無料放送、放送中の除外、予約カテゴリ (`reserved` / `unreserved` / `conflict` / `skipped` / `duplicate`)、sort、offset、limit を受け付け、フィルターとソート後にページングする。予約と録画状態は番組IDをまとめて検索し、N+1 の状態照会はしない。失敗・部分録画は正常な `recorded` と誤認せず `unknown` にする。ランキングの未取得値は `toru: null`。
+
+手動更新は管理者のみ。認証情報不足・機能無効は 503、15 分内の再要求は 429、上流取得失敗は資格情報や応答内容を含めず 502 とする。更新中の同時要求は同じ更新 Promise を共有する。
+
+## 検証
+
+`test/ita/recorded-toru-snapshot-migration.test.js` が SQLite の up/down/up、既存行の NULL 維持、0 の保存、および MySQL/PostgreSQL の SQL 形状を確認する。`test/ita/toru-ranking-batch-query.test.js` は実 SQLite で録画状態の番組 ID 一括検索を確認する。PostgreSQL migration SQL は形状検査であり、PostgreSQL サーバ実行は未検証。`test/ut/torne-environment.test.js` は環境変数の明示有効化と6項目必須を fixture で確認する。`test/ut/toru-count-manage-model.test.js` は同時手動更新の共有と15分制限を fixture で確認する。`test/ut/toru-api-model.test.js` は地域・放送波・番組 ID のフィルター、ランキングの予約一括照会とページ条件を確認する。`test/ut/recorded-toru-snapshot.test.js` は API の 0 / 未取得の区別、`test/ut/toru-schedule-search.test.js` は limit 前ソートを確認する。
+
+## クライアント UI
+
+番組表・人気番組ランキング・検索・予約・録画済み・視聴画面がトル数を表示する。判定と表示の純粋関数は `client/src/util/ToruDisplayUtil.mjs`、キャッシュは `client/src/util/ToruCountCache.mjs`、ランキング条件は `client/src/util/RankingQueryUtil.mjs` にある。取得は `ToruApiModel` (`/api/schedules/toru-counts` / `toru-ranking` / `toru-status`) と共有の `ToruState` が行い、同じ番組を重複取得しない。
+
+- **未取得と 0 トルを区別する**。キャッシュに無い番組は未取得で、0 トルは有効値として表示する。通信失敗時は既存の表示を消さず、未取得を未予約として描かない。
+- **番組表**は既存の番組 DOM 索引 (`programDomIndex`) を使って対象要素だけを更新する (`GuideState.applyToruCounts()`)。番組表の再生成は行わない。表示モードは `ToruDisplaySettingStorageModel` (端末ごと) に保存し、番組表メニュー「トル数の表示」で変える。セルの背景色は人気度で変えず、アイコン・数値・左端の細いアクセントで示す。放送時間 15 分未満の番組は省く。
+- **予約状態**は `ReservationSummary` の列挙で扱う。競合・スキップ・重複は正常予約として描かない (`ReserveStatusChip`)。番組表の既存 class (`reserve` / `conflict` / `skip` / `overlap`) は `summaryFromReserveType()` で同じ列挙へ写す。
+- **ランキング** (`/ranking`) の絞り込み・並び替え・ページングはすべてサーバ側。画面は 20 件ずつ、最大 100 件まで読み込む。詳細・予約は既存の `ProgramDialog` を使う (予約状態は `toDialogReserve()` で渡す)。
+- **検索** は `ScheduleSearchOption.toruSort` を送り、並び替えは次の検索からサーバ側で行う。取得済みページだけを並べ替えない。
+- **録画済み** は録画開始時点の `toruCount` / `toruHighlightBase` / `toruCapturedAt` を「録画時 トル」として表示する。値が null の録画には何も出さず、現在値で補完しない (`RecordedToruSnapshot`、`getRecordedToruSnapshot()`)。
+- **視聴画面** は放送中・次番組のトル数を番組一覧に表示する。プレイヤー・再生処理には触れない。
+- **更新のタイミング**: 番組表は再接続・タブの前面復帰時に全件を取り直す (10 分以内は省略)。予約一覧・ランキングは既存の `onUpdateState` (予約変更の通知) で読み込み済みの範囲を取り直す。
+
+検証は `test/ut/client-toru-display-util.test.js`、`test/ut/client-toru-count-cache.test.js`、`test/ut/client-ranking-query.test.js`、`test/ut/client-toru-state.test.js` (偽 API を使う単体テスト。本番の取得処理には入れない)。

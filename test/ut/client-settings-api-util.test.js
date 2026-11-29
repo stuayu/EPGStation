@@ -9,4 +9,5 @@ test('client settings validation accepts JSON objects up to 256 KiB and rejects 
     assert.equal(validateClientSettings(null), 'InvalidClientSettings');
     assert.equal(validateClientSettings([]), 'InvalidClientSettings');
     assert.equal(validateClientSettings('settings'), 'InvalidClientSettings');
+    assert.equal(validateClientSettings({ dashboardLayouts: { layouts: {} } }), 'InvalidClientSettings');
 });

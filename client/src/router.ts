@@ -17,6 +17,7 @@ import RecordingResults from './views/RecordingResults.vue';
 import Reserves from './views/Reserves.vue';
 import Rule from './views/Rule.vue';
 import Search from './views/Search.vue';
+import Ranking from './views/Ranking.vue';
 import Settings from './views/Settings.vue';
 import Transfers from './views/Transfers.vue';
 import SnsAccounts from './views/SnsAccounts.vue';
@@ -70,6 +71,7 @@ export default createRouter({
         { path: '/offline-videos/:key/watch', name: 'offline-video-watch', component: OfflineVideoWatch },
         { path: '/encode', name: 'encode', component: Encode },
         { path: '/search', name: 'search', component: Search },
+        { path: '/ranking', name: 'ranking', component: Ranking },
         { path: '/rule', name: 'rule', component: Rule },
         { path: '/settings', name: 'settings', component: Settings },
         { path: '/settings/sns', name: 'settings-sns', component: SnsAccounts },

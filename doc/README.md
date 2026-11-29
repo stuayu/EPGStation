@@ -11,6 +11,7 @@ EPGStation (stuayu フォーク) のドキュメントの入口。**目的から
 | 設定を変える | [conf-manual.md](conf-manual.md) — `config.yml` の全項目マニュアル |
 | ログ設定を変える | [log-manual.md](log-manual.md) |
 | WebAPI を叩く | [webapi.md](webapi.md) — 一覧は Swagger UI (`/api/debug`) にある |
+| ホーム画面を編集する・トル数と人気番組を見る | [customizable-dashboard.md](customizable-dashboard.md) — 第1部 利用者ガイド (実装途中のため一部は目標仕様) |
 | どんな画面があるか見る | [screenshots.md](screenshots.md) |
 | 字幕・低遅延の設定を詰める | [caption-lowlatency-setup.md](caption-lowlatency-setup.md) |
 | Kodi と連携する | [kodi.md](kodi.md) |
@@ -35,6 +36,7 @@ EPGStation (stuayu フォーク) のドキュメントの入口。**目的から
 | --- | --- |
 | ライブ/録画配信・エンコード・プレイヤー | [streaming-refresh.md](streaming-refresh.md) |
 | 設定項目の追加・変更 | [conf-manual.md](conf-manual.md) |
+| ホーム画面ウィジェット・レイアウト・トル数 | [customizable-dashboard.md](customizable-dashboard.md) — 第2部 開発者ガイド |
 | API の追加・変更 | ルートの `api.yml` (OpenAPI 定義が仕様の正) |
 | テストの書き方・方針 | [testing.md](testing.md) |
 | programId 録画の開始・終了制御 | [recording-service-stream-design.md](recording-service-stream-design.md) — service stream へ移行する設計と検証計画 |

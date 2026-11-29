@@ -674,6 +674,28 @@ export default class RecordedDB implements IRecordedDB {
         });
     }
 
+    /** 指定番組 ID に紐づく録画をまとめて返す (ランキングの録画状態表示用)
+     * @param programIds 番組 ID 一覧
+     * @return Promise<Recorded[]>
+     */
+    public async findProgramIds(programIds: apid.ProgramId[]): Promise<Recorded[]> {
+        const uniqueIds = [...new Set(programIds)];
+        if (uniqueIds.length === 0) return [];
+        const connection = await this.op.getConnection();
+        const rows: Recorded[] = [];
+        for (let i = 0; i < uniqueIds.length; i += 500) {
+            const ids = uniqueIds.slice(i, i + 500);
+            const batch = await this.promieRetry.run(() =>
+                connection.getRepository(Recorded).createQueryBuilder('recorded')
+                    .select(['recorded.id', 'recorded.programId', 'recorded.isRecording', 'recorded.recordingStatus'])
+                    .where('recorded.programId IN (:...programIds)', { programIds: ids })
+                    .getMany(),
+            );
+            rows.push(...batch);
+        }
+        return rows;
+    }
+
     /**
      * シリーズ化バックフィル用に録画を id 昇順でチャンク取得する (録画中のものは除く)
      * @param afterId: number
