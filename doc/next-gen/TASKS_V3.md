@@ -46,21 +46,20 @@
 
 ## 状態
 
-Wave 1 統合後のベースライン (macOS、統合ブランチ): compile / lint / format:check / client build 成功。UT 3221 件 (成功 3220・skip 1・失敗 0)、ITA 241 件、sidecar pytest 135 件すべて成功。
+統合後のベースライン (macOS、統合ブランチ): compile / lint / format:check / client build 成功。UT 3442 件 (成功 3441・skip 1・失敗 0)、ITA 252 件、ITB 91 件、sidecar pytest 146 件すべて成功。
 
 | ID | 担当 | 状態 |
 | --- | --- | --- |
-| S1 / S1b (SERIES-01/02 + 展開キー) | implementer | 統合済み。実ブラウザ未検証 |
-| S3 (SERIES-03 util / selector / UI) | implementer-high | 統合済み。**呼び出し側 (SeriesEpisodesApiModel / SeriesCollectionApiModel) に inspection 等が未配線のため、本番で正常相当はまだ出ない** |
-| D1 (DLNA-01/04/05 三値・リソース属性) | implementer | 統合済み (詳細ダイアログの文言を指示役が修正)。実機 (DMR-BRW560) 未検証 |
-| PA (PLAYER-05) | implementer | 統合済み。実機未検証。バッファリング中の一時停止不可は W2-A で直す |
-| PB (PLAYER-02 部品) | implementer-high | 統合済み。NativeVideo への配線は W2-A |
-| PC (PLAYER-04/06 + innerHTML) | implementer | 統合済み。iOS 無変換は無効 (プラグインが .m3u8 以外を拒否、API に container 無し) |
-| W2-A (NativeVideo 配線 + ネイティブ画質メニュー + 操作 API) | - | 実装中 |
-| W2-B (PLAYER-01/03/07/08 VideoContainer / BaseVideo / NormalVideo) | - | 実装中 |
-| S4a (SERIES-04 自動修復バッチ) | - | 実装中 |
-| D2a (DLNA-02/03 再生可否 API・非保護/保護の再生経路) | - | 実装中 |
-| SERIES-05 品質検査バッチ / S3 配線 / SERIES-06 管理 UI | - | 待ち (S4a の状態保存とキューの契約確定後) |
-| DLNA 再生 UI / ExternalDlna の VideoParam | - | 待ち (D2a の API 契約確定後) |
-| ICON (ネイティブアプリのアイコンを Web UI のアイコンへ揃える) | 指示役 | 統合済み (利用者の追加依頼)。生成スクリプト `tools/mobile/generate-app-icons.py`。実機のランチャー・ホーム画面での見え方は未検証 |
-| VERSION (2.17.0-stuayu → 2.18.0-stuayu) | 指示役 | 統合済み (利用者の追加依頼)。モバイルアプリ自体の版 (0.1.0 / 1.0) は別系統のため据え置き |
+| S1 / S1b (SERIES-01/02 + 展開キー) | implementer | 統合済み |
+| S3 (SERIES-03) | implementer-high | 統合済み。S5 で呼び出し側へ配線済み |
+| S4a (SERIES-04 自動修復) | implementer | 統合済み。MySQL migration は未実行。**録画完了時の修復キュー追加は S5 で実装** (未確定キューにある録画だけ登録) |
+| S5 (SERIES-05 品質検査 + S3 配線 + 修復キュー) | implementer | 統合済み (修復キューの無関係録画の登録を指示役が修正)。Stage 3 (範囲検査) は既定無効の予約のみ |
+| S6 (SERIES-06 管理 UI) | implementer | 統合済み。シリーズ一覧の個別操作は見送り。実サーバ未検証 |
+| D1 (DLNA 三値) | implementer | 統合済み。実機未検証 |
+| D2a (DLNA 再生可否・DTCP 再生) | implementer | 統合済み。**実機未検証 (コピー回数不変も未確認)** |
+| D3 (DLNA 再生 UI・ExternalDlna) | implementer | 統合済み。実機器・DTCP の実再生未検証 |
+| PA / PB / PC / W2-A / W2-B (プレイヤー) | implementer | 統合済み。実機 (iOS / Android) 未検証 |
+| V1 (実ブラウザ検証) | implementer | 統合済み (ページ送り修正のみ)。**実サーバへ書き込みを送る事故あり (利用者確認済み、取り消し不要)**。以後は `tools/test-server-guard/proxy.mjs` 経由のみ |
+| V2 (視聴画面の残課題の修正と再検証) | implementer | 実装中 |
+| ICON / VERSION | 指示役 | 統合済み |
+| 保留 | - | iOS の無変換再生 (プラグイン拡張 + API に container)、mobile のバージョン、Stage 3 の範囲検査、シリーズ一覧の個別操作、DLNA 時間シーク、Wave 2 のネイティブのミュート/PiP/矢印キー |
