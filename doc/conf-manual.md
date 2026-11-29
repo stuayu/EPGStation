@@ -1197,20 +1197,20 @@ transfer:
 
 ### dlnaMediaServer
 
-EPGStation の録画を DLNA MediaServer として LAN の機器 (テレビ・DLNA プレイヤー等) へ公開する設定。既定では無効で、socket を 1 つも開かない。**認証はない**ため、LAN 内でだけ使う。設定変更には EPGStation の再起動が必要。`dlna` (録画機からの取り込み) とは独立している。
+EPGStation の録画を DLNA MediaServer として LAN の機器 (テレビ・DLNA プレイヤー等) へ公開する設定。**既定で有効**。止めるときは `enabled: false` を書く (socket を 1 つも開かなくなる)。**認証はない**ため LAN の全端末から録画が見える。待受ポートを外部へ公開しない。設定変更には EPGStation の再起動が必要。`dlna` (録画機からの取り込み) とは独立している。
 
 ```yaml
 dlnaMediaServer:
-    enabled: false
+    enabled: true
     port: 8200
     friendlyName: EPGStation
     # interface: 192.168.0.10
 ```
 
-- `enabled`: true で Service が専用の HTTP サーバ (Web UI とは別ポート) と SSDP (UDP 1900 のマルチキャスト) を起動する。
+- `enabled`: 既定 true。Service が専用の HTTP サーバ (Web UI とは別ポート) と SSDP (UDP 1900 のマルチキャスト) を起動する。
 - `port`: 専用 HTTP サーバの待受ポート (既定 8200)。
 - `friendlyName`: 機器一覧に出す名前 (既定 EPGStation)。
-- `interface`: 待受する LAN 側 IPv4 (任意)。省略すると非ループバックのプライベート IPv4 すべてで待ち受ける。`0.0.0.0` には bind しない。
+- `interface`: 待受する LAN 側 IPv4 (任意)。省略すると非ループバックのプライベート IPv4 すべてで待ち受ける。`0.0.0.0` を指定すると全アドレスで待ち受け (IPv4 を直書きした Host だけ受け付ける)、機器の探索への応答には LAN 側の実アドレスを使う。グローバル IP を直接持つ環境では外部からも見えるので使わない。Docker で探索に応答するには host ネットワークが要る。
 
 公開するのは録画完了済み (録画中・失敗を除く) の録画ファイルだけで、一覧は「すべて / シリーズ別 / 局別」の 3 階層。Host ヘッダーが待受の `IP:port` と一致しない要求は 403 にする (DNS rebinding 対策で、IP による許可制限ではない)。機器ごとの識別子 (UDN) は `data/dlnaMediaServer.json` に保存し、削除すると機器から別の機器として見える。
 

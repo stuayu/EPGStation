@@ -1,6 +1,7 @@
 import { inject, injectable } from 'inversify';
 import * as http from 'http';
 import * as path from 'path';
+import IConfigFile from '../../IConfigFile';
 import IConfiguration from '../../IConfiguration';
 import ILoggerModel from '../../ILoggerModel';
 import ILogger from '../../ILogger';
@@ -12,6 +13,15 @@ import { defaultDlnaIdentityIo, loadOrCreateDlnaUdn } from './DlnaMediaServerIde
 import { DlnaScheduler } from './DlnaSsdpResponder';
 import { ipv4ToInt, DlnaNetworkInterfaceInfo } from './DlnaNetworkAddress';
 import * as os from 'os';
+
+/**
+ * 公開が有効か。既定は有効で、false を明示したときだけ無効 (一部の項目だけ書いた設定でも有効のまま)
+ * @param settings: IConfigFile['dlnaMediaServer']
+ * @return boolean
+ */
+export const isDlnaMediaServerEnabled = (settings: IConfigFile['dlnaMediaServer']): boolean => {
+    return settings?.enabled !== false;
+};
 
 /**
  * config.dlnaMediaServer に従って DLNA MediaServer を起動・停止する (Service プロセスで動く)
@@ -47,21 +57,21 @@ export default class DlnaMediaServerManageModel implements IDlnaMediaServerManag
     }
 
     /**
-     * enabled が true のときだけ待受を開始する。失敗は例外にせずログへ残す
+     * enabled: false でなければ待受を開始する。失敗は例外にせずログへ残す
      * @return Promise<void>
      */
     public async start(): Promise<void> {
         const settings = this.config.getConfig().dlnaMediaServer;
-        if (settings?.enabled !== true) return;
+        if (isDlnaMediaServerEnabled(settings) === false) return;
         if (this.server !== null) return;
 
         try {
-            const port = settings.port ?? DlnaMediaServerManageModel.DEFAULT_PORT;
+            const port = settings?.port ?? DlnaMediaServerManageModel.DEFAULT_PORT;
             if (Number.isInteger(port) === false || port < 1 || port > 65535) {
                 this.log.system.error(`dlnaMediaServer.port が不正なため起動しません: ${String(port)}`);
                 return;
             }
-            const configuredInterface = settings.interface ?? null;
+            const configuredInterface = settings?.interface ?? null;
             if (configuredInterface !== null && ipv4ToInt(configuredInterface) === null) {
                 this.log.system.error(`dlnaMediaServer.interface は IPv4 で指定してください: ${configuredInterface}`);
                 return;
@@ -84,7 +94,7 @@ export default class DlnaMediaServerManageModel implements IDlnaMediaServerManag
             this.server = server;
             const listening = await server.start({
                 port,
-                friendlyName: settings.friendlyName || DlnaMediaServerManageModel.DEFAULT_FRIENDLY_NAME,
+                friendlyName: settings?.friendlyName || DlnaMediaServerManageModel.DEFAULT_FRIENDLY_NAME,
                 interface: configuredInterface,
                 udn,
             });

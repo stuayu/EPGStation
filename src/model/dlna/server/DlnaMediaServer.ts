@@ -5,7 +5,12 @@ import DlnaMediaStreamer from './DlnaMediaStreamer';
 import DlnaSoapController from './DlnaSoapController';
 import DlnaStreamLimiter from './DlnaStreamLimiter';
 import IDlnaLibrary from './IDlnaLibrary';
-import { DlnaNetworkInterfaceInfo, DlnaServedAddress, selectServedAddresses } from './DlnaNetworkAddress';
+import {
+    DLNA_ANY_ADDRESS,
+    DlnaNetworkInterfaceInfo,
+    DlnaServedAddress,
+    selectServedAddresses,
+} from './DlnaNetworkAddress';
 import DlnaSsdpResponder, { DlnaScheduler, DlnaSsdpSocket } from './DlnaSsdpResponder';
 
 export interface DlnaMediaServerSettings {
@@ -59,7 +64,8 @@ export default class DlnaMediaServer {
         this.started = true;
 
         const served = selectServedAddresses(this.deps.listInterfaces(), settings.interface);
-        if (served.length === 0) {
+        const isAny = settings.interface === DLNA_ANY_ADDRESS;
+        if (served.length === 0 && isAny === false) {
             this.deps.log('error', 'DLNA MediaServer: 待受できる LAN 側 IPv4 アドレスがありません');
             return 0;
         }
@@ -72,7 +78,9 @@ export default class DlnaMediaServer {
 
         const listening: DlnaServedAddress[] = [];
         let actualPort: number | null = null;
-        for (const item of served) {
+        // 0.0.0.0 は 1 本で待ち受け、告知には LAN 側のアドレスを使う
+        const targets = isAny ? [{ address: DLNA_ANY_ADDRESS, netmask: null }] : served;
+        for (const item of targets) {
             const listener = await this.listenOn(item.address, settings.port, settings, soap, streamer);
             if (listener === null) continue;
             this.listeners.push({ address: item.address, server: listener.server });
@@ -96,7 +104,7 @@ export default class DlnaMediaServer {
             log: this.deps.log,
         });
         this.ssdp = ssdp;
-        const ok = await ssdp.start(listening);
+        const ok = await ssdp.start(isAny ? served : listening);
         if (ok === false) {
             this.deps.log('error', 'DLNA MediaServer: SSDP の待受に失敗しました (HTTP のみ動作します)');
         }
@@ -148,6 +156,7 @@ export default class DlnaMediaServer {
                     'request',
                     createDlnaHttpHandler({
                         host: `${address}:${actualPort}`,
+                        allowAnyIpv4Host: address === DLNA_ANY_ADDRESS,
                         udn: settings.udn,
                         friendlyName: settings.friendlyName,
                         soap,

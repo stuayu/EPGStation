@@ -8,12 +8,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const DlnaMediaServer = require('../../dist/model/dlna/server/DlnaMediaServer').default;
+const { isDlnaMediaServerEnabled } = require('../../dist/model/dlna/server/DlnaMediaServerManageModel');
 const { selectServedAddresses } = require('../../dist/model/dlna/server/DlnaNetworkAddress');
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /** UDP を開かない偽 socket と 127.0.0.1 の空きポートで MediaServer を動かす */
-async function withServer(socketOverride, library, run) {
+async function withServer(socketOverride, library, run, address = '127.0.0.1') {
     const servers = [];
     const server = new DlnaMediaServer({
         library,
@@ -42,7 +43,7 @@ async function withServer(socketOverride, library, run) {
         log() {},
     });
     try {
-        const started = await server.start({ port: 0, friendlyName: 'x', interface: '127.0.0.1', udn: 'uuid:1' });
+        const started = await server.start({ port: 0, friendlyName: 'x', interface: address, udn: 'uuid:1' });
         await run({ server, started, port: servers[0].address()?.port, servers });
     } finally {
         await server.stop();
@@ -103,9 +104,53 @@ test('SSDP の送信が同期例外を投げても HTTP の待受は閉じる', 
     });
 });
 
-test('0.0.0.0 やマルチキャストを待受に指定できない', () => {
-    for (const address of ['0.0.0.0', '224.0.0.1', '255.255.255.255']) {
+test('0.0.0.0 は LAN 側アドレスで告知し、マルチキャストは待受に指定できない', () => {
+    const lan = { address: '192.168.1.2', netmask: '255.255.255.0', family: 'IPv4', internal: false };
+    assert.deepEqual(
+        selectServedAddresses([lan], '0.0.0.0').map(item => item.address),
+        ['192.168.1.2'],
+    );
+    for (const address of ['0.0.0.1', '224.0.0.1', '255.255.255.255']) {
         assert.deepEqual(selectServedAddresses([], address), []);
     }
     assert.equal(selectServedAddresses([], '192.168.1.2').length, 1);
+});
+
+test('0.0.0.0 では IPv4 直書きの Host だけを受け付け、その Host で URL を返す', async () => {
+    const request = (port, host) =>
+        new Promise((resolve, reject) => {
+            const options = { host: '127.0.0.1', port, path: '/description.xml', headers: { host }, agent: false };
+            http.get(options, res => {
+                res.resume();
+                resolve(res.statusCode);
+            }).on('error', reject);
+        });
+    await withServer(
+        {},
+        {},
+        async ({ started, port }) => {
+            assert.equal(started, 1);
+            for (const host of [`127.0.0.1:${port}`, '192.168.1.5:18200', '192.168.1.5']) {
+                assert.equal(await request(port, host), 200, host);
+            }
+            for (const host of [
+                'evil.example',
+                `localhost:${port}`,
+                '1.2.3.4.evil.example',
+                '999.1.1.1',
+                '1.2.3.4:99999',
+                '[::1]:1',
+            ]) {
+                assert.equal(await request(port, host), 403, host);
+            }
+        },
+        '0.0.0.0',
+    );
+});
+
+test('既定は有効で、false を明示したときだけ無効', () => {
+    assert.equal(isDlnaMediaServerEnabled(undefined), true);
+    assert.equal(isDlnaMediaServerEnabled({ port: 8300 }), true);
+    assert.equal(isDlnaMediaServerEnabled({ enabled: true }), true);
+    assert.equal(isDlnaMediaServerEnabled({ enabled: false }), false);
 });

@@ -12,6 +12,23 @@ export interface DlnaServedAddress {
     netmask: string | null;
 }
 
+/** 全アドレスで待ち受ける指定 */
+export const DLNA_ANY_ADDRESS = '0.0.0.0';
+
+/**
+ * Host ヘッダーが IPv4 の直書き (ポートは任意) か。
+ * DNS rebinding にはホスト名が要るため、0.0.0.0 で待ち受けるときは IPv4 の直書きだけを受け付ける
+ * (Docker のポート転送では、待受アドレスとも待受ポートとも一致しない Host が届く)
+ * @param host: string
+ * @return boolean
+ */
+export const isIpv4Host = (host: string): boolean => {
+    const match = /^([0-9.]+)(?::(\d{1,5}))?$/.exec(host);
+    if (match === null || ipv4ToInt(match[1]) === null) return false;
+
+    return match[2] === undefined || (Number(match[2]) >= 1 && Number(match[2]) <= 65535);
+};
+
 const IPV4_PATTERN = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
 /**
@@ -90,7 +107,8 @@ export const selectServedAddresses = (
     const seen = new Set<string>();
 
     if (configured !== null) {
-        // 全アドレスの待受 (0.0.0.0) は許さない (Host の検証と LOCATION が成り立たない)
+        // 0.0.0.0 は HTTP の待受にだけ使い、告知 (LOCATION) には実際の LAN 側アドレスを使う
+        if (configured === DLNA_ANY_ADDRESS) return selectServedAddresses(interfaces, null);
         if (isServableIpv4(configured) === false) return result;
         const found = ipv4.find(item => item.address === configured);
         result.push({ address: configured, netmask: found?.netmask ?? null });

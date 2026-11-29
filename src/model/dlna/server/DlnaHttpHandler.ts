@@ -1,6 +1,7 @@
 import * as http from 'http';
 import DlnaMediaStreamer from './DlnaMediaStreamer';
 import DlnaSoapController, { DlnaControlService } from './DlnaSoapController';
+import { isIpv4Host } from './DlnaNetworkAddress';
 import { resolveDlnaRoute } from './DlnaRoute';
 import { DLNA_SOAP_BODY_LIMIT } from './DlnaSoapRequest';
 import { CONNECTION_MANAGER_SCPD, CONTENT_DIRECTORY_SCPD, buildDeviceDescription } from './DlnaDescriptionXml';
@@ -8,6 +9,8 @@ import { CONNECTION_MANAGER_SCPD, CONTENT_DIRECTORY_SCPD, buildDeviceDescription
 export interface DlnaHttpHandlerOptions {
     // この待受の "IP:port"。Host ヘッダーがこれと一致しない要求は 403 にする
     host: string;
+    // true なら host との一致ではなく、IPv4 の直書きであることを求める (0.0.0.0 で待ち受けるとき)
+    allowAnyIpv4Host?: boolean;
     udn: string;
     friendlyName: string;
     soap: DlnaSoapController;
@@ -26,7 +29,12 @@ export const createDlnaHttpHandler = (options: DlnaHttpHandlerOptions): http.Req
     return (req, res) => {
         const handle = async (): Promise<void> => {
             const host = req.headers.host;
-            if (typeof host !== 'string' || host.toLowerCase() !== options.host.toLowerCase()) {
+            const isAllowed =
+                typeof host === 'string' &&
+                (options.allowAnyIpv4Host === true
+                    ? isIpv4Host(host)
+                    : host.toLowerCase() === options.host.toLowerCase());
+            if (isAllowed === false) {
                 return sendText(req, res, 403, 'Forbidden');
             }
 
@@ -97,7 +105,8 @@ const handleControl = async (
         soapActionHeader: typeof req.headers.soapaction === 'string' ? req.headers.soapaction : undefined,
         contentType: req.headers['content-type'],
         body,
-        baseUrl: `http://${options.host}`,
+        // 検証済みの Host を使う。0.0.0.0 やポート転送でも、その機器から届く URL になる
+        baseUrl: `http://${req.headers.host}`,
     });
     res.statusCode = reply.status;
     res.setHeader('Content-Type', reply.contentType);

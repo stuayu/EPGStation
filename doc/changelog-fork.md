@@ -146,7 +146,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### DLNA MediaServer (録画の LAN 公開)
 
-`dlnaMediaServer.enabled` (既定 false) で、Service が専用ポート (既定 8200) の HTTP と SSDP を起動し、完了した録画を読み取り専用で公開する。認証は無く、LAN の全端末から見える。Web ポートはプロキシや Tunnel で外部公開されることがあるため絶対に載せない。Host ヘッダーの一致を必須にし DNS rebinding を防ぐ (IP 許可リストは無い)。SSDP の LOCATION は送信元と同じサブネットの自分の IP (Node の dgram は受信 interface が分からない)。実装は `src/model/dlna/server/`。
+`dlnaMediaServer.enabled` (**既定 true**、利用者の指示) で、Service が専用ポート (既定 8200) の HTTP と SSDP を起動し、完了した録画を読み取り専用で公開する。認証は無く、LAN の全端末から見える。Web ポートはプロキシや Tunnel で外部公開されることがあるため絶対に載せない。Host ヘッダーの一致を必須にし DNS rebinding を防ぐ (IP 許可リストは無い)。`interface: 0.0.0.0` のときは IPv4 直書きの Host だけを受け付ける。SSDP の LOCATION は送信元と同じサブネットの自分の IP (Node の dgram は受信 interface が分からない)。実装は `src/model/dlna/server/`。
 
 注意点: 録画を調べている間に切断されると `close` は二度と来ないため、同時配信の枠を取る前に `res.destroyed` を見る (見ないと 8 回で以後ずっと 503)。一覧は実ファイルの有無で抜かない (続きの取得位置がずれる)。dgram は同期例外を投げるので必ず `sendSafely()` を通す。実 LAN・実クライアント・Windows は未検証。
 
