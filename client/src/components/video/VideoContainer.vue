@@ -6,7 +6,7 @@
             </div>
             <div class="video-wrap">
                 <NormalVideo
-                    v-if="videoParam.type == 'Normal'"
+                    v-if="videoParam.type == 'Normal' && nativeRecordedWanted === false"
                     ref="video"
                     v-bind:programName="programName"
                     v-model:videoSrc="videoParam.src"
@@ -120,7 +120,7 @@
                     v-bind:mode="nativeLiveSource?.mode ?? nativeRecordedSource?.mode ?? 0"
                     v-bind:isLive="nativeRecordedSource === null"
                     v-bind:videoFileId="nativeRecordedSource?.videoFileId ?? 0"
-                    v-bind:recordedId="nativeRecordedSource !== null && 'recordedId' in videoParam ? videoParam.recordedId : null"
+                    v-bind:recordedId="nativeRecordedSource !== null ? ('recordedId' in videoParam ? videoParam.recordedId : mediaRecordedId) : null"
                     v-bind:initialPosition="nativeInitialPosition"
                     v-bind:durationSeconds="nativeRecordedDuration"
                     v-bind:hlsMode="nativeRecordedHlsMode"
@@ -437,12 +437,44 @@ class VideoContainer extends Vue {
     public nativeRecordedDuration = 0;
     private nativePosition: { position: number; duration: number } | null = null;
 
-    public get nativeRecordedSource(): { videoFileId: number; mode: number } | null {
+    /**
+     * ネイティブで録画を読む対象の videoFileId。録画の再生 (RecordedStreaming / RecordedHLS / Normal) で、
+     * フォールバック前かつ正の整数のときだけ値を返す。
+     * @return number | null videoFileId。対象外は null
+     */
+    private get nativeRecordedVideoFileId(): number | null {
         const param = this.videoParam;
-        if (this.nativeFallback || (param.type !== 'RecordedStreaming' && param.type !== 'RecordedHLS')) return null;
-        return shouldUseNativePlayer({ isNativeApp: isNativeApp(), enabled: readNativePlayerSettings().enabled, isLive: false })
-            ? { videoFileId: param.videoFileId, mode: param.mode }
-            : null;
+        if (this.nativeFallback || (param.type !== 'RecordedStreaming' && param.type !== 'RecordedHLS' && param.type !== 'Normal')) return null;
+        const videoFileId = param.videoFileId;
+
+        return typeof videoFileId === 'number' && Number.isSafeInteger(videoFileId) && videoFileId > 0 ? videoFileId : null;
+    }
+
+    /**
+     * 録画をネイティブで再生する候補か (端末設定 ON・ネイティブアプリ・フォールバック前)。
+     * true の間は DPlayer (NormalVideo) を出さない。mode の解決や読み込み準備の完了は別に待つ。
+     * @return boolean
+     */
+    public get nativeRecordedWanted(): boolean {
+        return this.nativeRecordedVideoFileId !== null && shouldUseNativePlayer({ isNativeApp: isNativeApp(), enabled: readNativePlayerSettings().enabled, isLive: false });
+    }
+
+    /**
+     * ネイティブで読む録画の対象。Normal は録画 HLS の mode (選択中プロファイル) が解決できたときだけ対象にする。
+     * mode が無い Normal は loadPlaybackOptions() で DPlayer へ落とす (mode 0 などを推測しない)。
+     * @return { videoFileId: number; mode: number } | null
+     */
+    public get nativeRecordedSource(): { videoFileId: number; mode: number } | null {
+        const videoFileId = this.nativeRecordedVideoFileId;
+        if (videoFileId === null || this.nativeRecordedWanted === false) return null;
+        const param = this.videoParam;
+        if (param.type === 'Normal') {
+            const hlsMode = this.nativeRecordedHlsMode;
+            return hlsMode === null ? null : { videoFileId, mode: hlsMode };
+        }
+        if (param.type === 'RecordedStreaming' || param.type === 'RecordedHLS') return { videoFileId, mode: param.mode };
+
+        return null;
     }
 
     public get nativeRecordedHlsMode(): number | null {
@@ -647,6 +679,8 @@ class VideoContainer extends Vue {
             this.playbackOptions = this.playbackOptionsState.options;
             this.playbackProfiles = this.playbackOptions?.profiles.filter(profile => profile.available === true) ?? [];
             this.selectedPlaybackId = this.playbackOptionsState.selectedPresetId;
+            // ネイティブ録画の Normal は変換 HLS の mode が必要。得られなければ DPlayer へ落とす (NativeVideo の nativeFallback と同じ扱い)
+            if (this.nativeRecordedWanted === true && this.videoParam.type === 'Normal' && this.nativeRecordedHlsMode === null) this.nativeFallback = true;
             // 録画 API は auto 自体を profiles に含めず resolvedId を選択状態にする。
             // 既定値が auto なら、表示中の ID が解決済みでも自動 fallback を有効に保つ。
             this.autoPlayback =
@@ -709,6 +743,8 @@ class VideoContainer extends Vue {
         } catch (err) {
             // 旧 config のみの環境では従来の DPlayer quality を使う
             console.error(err);
+            // ネイティブで録画を読む Normal は mode が得られないまま待ち続けないよう DPlayer へ落とす
+            if (this.nativeRecordedWanted === true && this.videoParam.type === 'Normal') this.nativeFallback = true;
         }
     }
 
