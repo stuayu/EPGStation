@@ -1,0 +1,93 @@
+name: Docker build
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ''
+      push:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: Docker ${{ matrix.distro }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [debian, alpine]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Resolve image and revision
+        id: image
+        shell: bash
+        run: |
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: inputs.push
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and load for smoke test
+        id: local
+        if: ${{ !inputs.push }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.${{ matrix.distro }}
+          platforms: linux/${{ matrix.arch }}
+          tags: epgstation-smoke:local
+          labels: org.opencontainers.image.revision=${{ steps.image.outputs.revision }}
+          load: true
+          cache-from: type=gha,scope=${{ matrix.distro }}-${{ matrix.arch }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=min,scope={0}-{1}', matrix.distro, matrix.arch) || '' }}
+      - name: Build, push by digest and load for smoke test
+        id: pushed
+        if: inputs.push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.${{ matrix.distro }}
+          platforms: linux/${{ matrix.arch }}
+          labels: org.opencontainers.image.revision=${{ steps.image.outputs.revision }}
+          outputs: |
+            type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=true
+            type=docker,name=epgstation-smoke:local
+          cache-from: type=gha,scope=${{ matrix.distro }}-${{ matrix.arch }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=min,scope={0}-{1}', matrix.distro, matrix.arch) || '' }}
+      - name: Smoke test
+        run: bash scripts/ci/docker-smoke.sh epgstation-smoke:local
+      - name: Save digest
+        if: inputs.push
+        env:
+          DIGEST: ${{ steps.pushed.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          mkdir -p /tmp/docker-digest
+          printf '%s\n' "$DIGEST" > /tmp/docker-digest/digest.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.push
+        with:
+          name: docker-digest-${{ matrix.distro }}-${{ matrix.arch }}
+          path: /tmp/docker-digest/digest.txt
+          if-no-files-found: error
+          retention-days: 30

@@ -109,7 +109,7 @@
 - Wi-Fi / モバイル回線別の設定、オフライン保存のネイティブダウンロード
 - 実機での性能測定
 
-モバイル CI (`.github/workflows/mobile.yml`) は Android と iOS のビルド・自動テストを実行する。GitHub Actions 上での実行結果は未確認。
+モバイル CI (`.github/workflows/ci.yml` → `_android.yml` / `_ios.yml`) は Android と iOS のビルド・自動テストを実行する。GitHub Actions 上での実行結果は未確認。
 
 ## 開発メモ
 

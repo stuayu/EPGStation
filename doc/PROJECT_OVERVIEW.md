@@ -148,13 +148,16 @@ flowchart TB
 - **Provider パターン**: 複数インスタンスが要るもの (Recorder, Encoder, Stream) は `toProvider()` でファクトリ注入
 - **JSDoc 風の日本語コメント** を public メソッドに付与
 - **エラーハンドリング**: サーバ API は try/catch → `api.responseServerError()`。クライアントは try/catch → `ISnackbarState.open()` + `console.error`
-- Lint/Format: ESLint (Flat Config) + Prettier。`npm run build-server` に組み込み済み
+- Lint/Format: ESLint (Flat Config) + Prettier。`npm run lint` / `npm run format:check` で検査し、修正は `npm run lint:fix` / `npm run format` で行う。ビルドには含まれない
 
 ## ビルド・運用
 
 ```bash
 npm run all-install   # サーバ + クライアントの依存インストール
 npm run build         # Linux/Mac (build-win で Windows)
+npm run typecheck     # 出力せずサーバの型検査
+npm run build-server  # dist を消去してサーバをコンパイル
+npm run build-client  # Web UI の型検査とビルド
 npm start             # node dist/index.js
 npm run backup / restore       # DB バックアップ / リストア
 npm run recover-channel-name   # 過去の録画の放送局名を復元 (既定 dry run, --apply で更新)
@@ -164,7 +167,7 @@ npm run recover-channel-name   # 過去の録画の放送局名を復元 (既定
 - 設定は `config/config.yml` (テンプレートから起動時に自動コピー)。ログ設定は `config/{operator,service,epgUpdater}LogConfig.yml`
 - マイグレーションは起動時に自動実行 (`migrationsRun: true`)
 - Docker: `Dockerfile.alpine` / `Dockerfile.debian` のマルチステージ
-- CI: `build-validation.yml` (3 OS × Node 24)、`docker.yml` (Docker Hub push)、`release.yml` (タグ push で 3 OS 分の 7z を作り GitHub Release 作成)
+- CI: `ci.yml` が検査と 3 OS × Node 24 のビルドを実行し、`docker.yml` は Docker Hub へ公開する。`release.yml` は検証済み成果物を再利用し、条件を満たさない場合は再ビルドする
 - データ放送 (BML) は `web-bml` を npm 依存として使うだけで追加のビルド手順は無い
 
 ## 主要機能と実装場所

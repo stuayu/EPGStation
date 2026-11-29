@@ -18,6 +18,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - ライブ配信の上流切断から同一画質で再接続 → 2026-11-29
 - 再生診断のバックエンド識別と再放送検索失敗の表示を修正 → 2026-11-29
 - 偽 Mirakurun によるライブ / 録画バックエンド切替の計測シナリオ → 2026-11-29
+- CI/CD を検査・3 OS ビルド・Release 再利用の workflow に分離 → 2026-11-29
 
 - 視聴画面のキーボードショートカットと、話数の別録画への再生位置引き継ぎ → 2026-11-29
 - シリーズ詳細の収集状況ヒートマップ (話数ごとの欠番・品質異常・未放送と再放送候補の提案) → 2026-11-29
@@ -148,6 +149,14 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 ### 偽 Mirakurun によるバックエンド切替の計測
 
 `tools/playback-harness` に `live-failover` と `recording-failover` を追加。ローカルの指定ポートで ffmpeg を使う偽 Mirakurun を2台起動し、ライブの正常 / 503 / 無データ / 配信中切断と、時刻指定録画中の主系切断を計測する。開始前に `GET /api/backends` の登録先が指定 URL 2台と一致するか確認し、不一致なら対象 API を呼ばず安全停止する。ライブは HTTP 状態・初回データ時間・接続先・残留上流数、録画は TS の 188 byte 整合・同期バイト・録画 attempt・gapSec を出力する。実サーバを使う前に隔離された検証環境と専用ポートを用意する。
+
+### CI/CD を検査・3 OS ビルド・Release 再利用の workflow に分離
+
+`build-validation.yml` と `mobile.yml` を `ci.yml` へ統合して削除した。`ci.yml` は `_web.yml` (client を 1 回だけビルドして `web-dist` を保存)、`_test.yml` (lint / format:check / ut / ita / itb / mysql migration)、`_build.yml` (ubuntu / windows / macOS の server ビルドと配布 7z)、`_android.yml` / `_ios.yml` / `_sidecar.yml` / `_docker.yml` を呼び、最後の `CI Gate` が必要 job の成否をまとめる。3 OS の build job は client の `npm ci` をせず `web-dist` を展開する。Windows の依存取得が全体時間の大半を占めていたため、server の `npm ci --timing` の所要時間を Job Summary に出す。
+
+Release は同じ SHA の main CI 成功 run が `CI Gate` を通り、成果物の manifest と `SHA256SUMS` が一致するときだけ成果物を再利用する。条件を満たさない・期限切れの場合は再ビルドし、チェックサム不一致は公開せず失敗させる。Mirakurun は `.github/mirakurun-revision` の固定 revision だけを取得し、`npm ci` と `git status` の追跡ファイル検査を通す。permissions は既定 `contents: read`、checkout は `persist-credentials: false`、全 job に timeout を置く。配布 7z は `-mx=3` にし、`config/config.yml` と `.git` は含めない。
+
+実装場所は `.github/workflows/`、`.github/actions/node-install/`、`scripts/ci/`、`scripts/create-build-manifest.js`。設計契約は `doc/ci/DESIGN.md`、運用は `doc/ci/OPERATIONS.md`。GitHub Actions 上での全 job の成功は本作業時点では未確認。
 
 ## 2026-11-28
 

@@ -1,0 +1,144 @@
+name: Release builds
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ''
+      web-artifact:
+        type: string
+        default: web-dist
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      # release-expected.js (BUILD_TARGETS) と対応する。arch は runner の実値と照合する (下の確認 step)。
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: X64
+          - os: windows-latest
+            arch: X64
+          - os: macOS-latest
+            arch: ARM64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          path: EPGStation
+      - name: Check runner architecture
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          [[ "$RUNNER_ARCH" == "$EXPECTED_ARCH" ]] || { echo "Runner architecture $RUNNER_ARCH does not match the pinned $EXPECTED_ARCH" >&2; exit 1; }
+      - name: Read Mirakurun revision
+        id: revision
+        shell: bash
+        run: echo "revision=$(tr -d '\r\n' < EPGStation/.github/mirakurun-revision)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: stuayu/Mirakurun
+          ref: ${{ steps.revision.outputs.revision }}
+          path: Mirakurun
+          persist-credentials: false
+      - uses: ./EPGStation/.github/actions/node-install
+        id: install
+        with:
+          directory: EPGStation
+          cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install Windows service manager
+        if: runner.os == 'Windows'
+        run: npm install winser -g
+      - name: Locate npm cache
+        id: npm-cache
+        shell: bash
+        run: echo "path=$(npm config get cache)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: mirakurun-cache
+        if: hashFiles('Mirakurun/package-lock.json') != ''
+        with:
+          path: ${{ steps.npm-cache.outputs.path }}
+          key: mirakurun-${{ runner.os }}-${{ runner.arch }}-${{ steps.revision.outputs.revision }}-${{ hashFiles('Mirakurun/package-lock.json') }}
+      - name: Install Mirakurun
+        id: mirakurun
+        shell: bash
+        working-directory: Mirakurun
+        run: |
+          start=$SECONDS
+          if [ -f package-lock.json ]; then npm ci --timing; else npm install --timing; fi
+          echo "seconds=$((SECONDS-start))" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && hashFiles('Mirakurun/package-lock.json') != '' && steps.mirakurun-cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ steps.npm-cache.outputs.path }}
+          key: mirakurun-${{ runner.os }}-${{ runner.arch }}-${{ steps.revision.outputs.revision }}-${{ hashFiles('Mirakurun/package-lock.json') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.web-artifact }}
+          path: EPGStation/client/dist
+      - name: Build server
+        id: build
+        shell: bash
+        working-directory: EPGStation
+        run: |
+          start=$SECONDS
+          npm run build-server
+          echo "seconds=$((SECONDS-start))" >> "$GITHUB_OUTPUT"
+      - name: Write build manifest text
+        # 従来の 4 行。EPGStation/ 直下に置き、EPGStation のアーカイブへ入れる。
+        shell: bash
+        working-directory: EPGStation
+        run: node scripts/create-build-manifest.js --mirakurun-dir ../Mirakurun
+      - name: Check tracked files
+        shell: bash
+        working-directory: EPGStation
+        run: |
+          git status --porcelain --untracked-files=no
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - name: Archive
+        id: archive
+        shell: bash
+        env:
+          OS_NAME: ${{ matrix.os }}
+        # 作業ディレクトリは workspace 直下 (EPGStation/ と Mirakurun/ の親)。
+        # JSON manifest と SHA256SUMS は workspace 直下に作り、upload の対象と同じ場所に置く。
+        run: |
+          start=$SECONDS
+          7z a -t7z -mx=3 "EPGStation-$OS_NAME.7z" ./EPGStation -xr!.git -x!EPGStation/config/config.yml -x!EPGStation/data -x!EPGStation/logs -x!EPGStation/recorded -x!EPGStation/.env -x!EPGStation/client/node_modules
+          7z a -t7z -mx=3 "Mirakurun-$OS_NAME.7z" ./Mirakurun -xr!.git -x!Mirakurun/config/config.yml -x!Mirakurun/data -x!Mirakurun/logs -x!Mirakurun/.env
+          echo "seconds=$((SECONDS-start))" >> "$GITHUB_OUTPUT"
+          # --output と --archives は EPGStation/ 基準で解決されるため、workspace 直下のファイルは ../ で指す。
+          # manifest にはアーカイブの basename だけが記録される。
+          (cd EPGStation && node scripts/create-build-manifest.js --json --output ../build-manifest.json --archives "../EPGStation-$OS_NAME.7z" "../Mirakurun-$OS_NAME.7z")
+          node -e 'const fs=require("fs"),c=require("crypto"); for(const p of process.argv.slice(1)) console.log(c.createHash("sha256").update(fs.readFileSync(p)).digest("hex")+"  "+p)' "EPGStation-$OS_NAME.7z" "Mirakurun-$OS_NAME.7z" build-manifest.json > SHA256SUMS
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.os }}
+          path: |
+            EPGStation-${{ matrix.os }}.7z
+            Mirakurun-${{ matrix.os }}.7z
+            build-manifest.json
+            SHA256SUMS
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: ${{ github.ref == 'refs/heads/main' && 30 || 3 }}
+      - name: Summary
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.install.outputs.cache-hit }}
+          INSTALL_SECONDS: ${{ steps.install.outputs.seconds }}
+          MIRAKURUN_INSTALL_SECONDS: ${{ steps.mirakurun.outputs.seconds }}
+          BUILD_SECONDS: ${{ steps.build.outputs.seconds }}
+          ARCHIVE_SECONDS: ${{ steps.archive.outputs.seconds }}
+          OS_NAME: ${{ matrix.os }}
+        run: |
+          CI_SUMMARY_JSON="$(node -e 'const fs=require("fs"); const e=process.env; const files=["EPGStation-"+e.OS_NAME+".7z","Mirakurun-"+e.OS_NAME+".7z"]; console.log(JSON.stringify({cache:e.CACHE_HIT,install:e.INSTALL_SECONDS,mirakurunInstall:e.MIRAKURUN_INSTALL_SECONDS,build:e.BUILD_SECONDS,archive:e.ARCHIVE_SECONDS,artifacts:Object.fromEntries(files.map(p=>[p,fs.statSync(p).size]))}))')"
+          export CI_SUMMARY_JSON
+          node EPGStation/scripts/ci/summary.js

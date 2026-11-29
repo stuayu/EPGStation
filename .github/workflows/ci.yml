@@ -1,0 +1,170 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      duplicate: ${{ steps.detect.outputs.duplicate }}
+      full: ${{ steps.detect.outputs.full }}
+      web: ${{ steps.detect.outputs.web }}
+      android: ${{ steps.detect.outputs.android }}
+      ios: ${{ steps.detect.outputs.ios }}
+      sidecar: ${{ steps.detect.outputs.sidecar }}
+      docker: ${{ steps.detect.outputs.docker }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test CI decision logic
+        run: node --test scripts/ci/ci-logic.test.js scripts/ci/summary.test.js
+      - id: detect
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+          HEAD_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          duplicate=false
+          full=false
+          if [[ "$EVENT_NAME" == push && "$REF" != refs/heads/main ]]; then
+            prs=$(gh api --method GET "repos/$REPOSITORY/pulls" -f state=open -f "head=$REPOSITORY_OWNER:$REF_NAME" -F per_page=100)
+            if jq -e --arg sha "$HEAD_SHA" 'any(.[]; .head.sha == $sha)' <<< "$prs" >/dev/null; then
+              duplicate=true
+            fi
+          fi
+          if [[ "$EVENT_NAME" == workflow_dispatch || "$REF" == refs/heads/main ]]; then
+            full=true
+          fi
+          echo "duplicate=$duplicate" >> "$GITHUB_OUTPUT"
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          if [[ "$full" == true ]] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            printf '.github/workflows/ci.yml\0' | node scripts/ci/detect-changes.js
+          else
+            git diff --no-renames --name-only -z "$BASE_SHA" "$HEAD_SHA" | node scripts/ci/detect-changes.js
+          fi
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.duplicate != 'true'
+    uses: ./.github/workflows/_test.yml
+    with:
+      ref: ${{ github.sha }}
+      run-itb: ${{ github.event_name == 'pull_request' || needs.changes.outputs.full == 'true' }}
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.duplicate != 'true' && (needs.changes.outputs.web == 'true' || needs.changes.outputs.android == 'true' || needs.changes.outputs.ios == 'true' || github.event_name == 'pull_request' || needs.changes.outputs.full == 'true')
+    uses: ./.github/workflows/_web.yml
+    with:
+      ref: ${{ github.sha }}
+
+  build:
+    needs: [changes, web]
+    if: needs.changes.outputs.duplicate != 'true' && (github.event_name == 'pull_request' || needs.changes.outputs.full == 'true')
+    uses: ./.github/workflows/_build.yml
+    with:
+      ref: ${{ github.sha }}
+      web-artifact: web-dist
+
+  android:
+    needs: [changes, web]
+    if: needs.changes.outputs.duplicate != 'true' && (needs.changes.outputs.full == 'true' || (github.event_name == 'pull_request' && needs.changes.outputs.android == 'true'))
+    uses: ./.github/workflows/_android.yml
+    with:
+      ref: ${{ github.sha }}
+      web-artifact: web-dist
+
+  ios:
+    needs: [changes, web]
+    if: needs.changes.outputs.duplicate != 'true' && (needs.changes.outputs.full == 'true' || (github.event_name == 'pull_request' && needs.changes.outputs.ios == 'true'))
+    uses: ./.github/workflows/_ios.yml
+    with:
+      ref: ${{ github.sha }}
+      web-artifact: web-dist
+
+  sidecar:
+    needs: changes
+    if: needs.changes.outputs.duplicate != 'true' && (needs.changes.outputs.full == 'true' || (github.event_name == 'pull_request' && needs.changes.outputs.sidecar == 'true'))
+    uses: ./.github/workflows/_sidecar.yml
+    with:
+      ref: ${{ github.sha }}
+
+  docker:
+    needs: changes
+    if: needs.changes.outputs.duplicate != 'true' && (needs.changes.outputs.full == 'true' || (github.event_name == 'pull_request' && needs.changes.outputs.docker == 'true'))
+    uses: ./.github/workflows/_docker.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      ref: ${{ github.sha }}
+      push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+  gate:
+    name: CI Gate
+    if: always()
+    needs: [changes, test, web, build, android, ios, sidecar, docker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check required jobs
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          EXPECTED_JSON="$(node -e '
+            const n = JSON.parse(process.env.NEEDS_JSON);
+            const o = n.changes.outputs || {};
+            const active = o.duplicate !== "true";
+            const full = o.full === "true";
+            const required = v => v ? "required" : "optional-skip";
+            console.log(JSON.stringify({ changes: "required", test: required(active),
+              web: required(active && (o.web === "true" || o.android === "true" || o.ios === "true" || process.env.EVENT_NAME === "pull_request" || full)),
+              build: required(active && (process.env.EVENT_NAME === "pull_request" || full)),
+              android: required(active && (full || (process.env.EVENT_NAME === "pull_request" && o.android === "true"))),
+              ios: required(active && (full || (process.env.EVENT_NAME === "pull_request" && o.ios === "true"))),
+              sidecar: required(active && (full || (process.env.EVENT_NAME === "pull_request" && o.sidecar === "true"))),
+              docker: required(active && (full || (process.env.EVENT_NAME === "pull_request" && o.docker === "true"))) }));')"
+          export EXPECTED_JSON
+          node scripts/ci/gate.js
+
+  # main への push で、この run の digest (docker job が push 済み) を main タグへ付ける。
+  # gate の成功後だけ動く。再ビルドはしない。タグの公開は release.yml から呼ぶ。
+  docker-publish:
+    name: Docker publish (main)
+    needs: gate
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.gate.result == 'success' }}
+    uses: ./.github/workflows/docker.yml
+    permissions:
+      contents: read
+      packages: write
+      actions: read
+    with:
+      ref: ${{ github.sha }}
+      digest-run-id: ${{ github.run_id }}

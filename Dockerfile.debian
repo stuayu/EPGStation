@@ -1,48 +1,38 @@
-# クライアントはプラットフォーム依存のコードを含まないため、BUILDPLATFORMでビルドした結果を
-# 全てのTARGETPLATFORMで再利用できる。これによりビルド時間を短縮できる。
+# syntax=docker/dockerfile:1
+# client はホスト側でビルドできるが、server の native addon は対象アーキテクチャで作る。
 FROM --platform=$BUILDPLATFORM node:24-trixie AS client-builder
-COPY client/package*.json /app/client/
 WORKDIR /app/client
-RUN npm config set fetch-retries 10 \
-    && npm config set fetch-retry-mintimeout 100000 \
-    && npm config set fetch-retry-maxtimeout 600000
-# どこで時間が掛かっているのか確認できるようにログレベルを変更。
-RUN npm install --no-save --loglevel=info
-# clientフォルダー外にビルドに必要なファイルが存在するため、全てコピーする。
+COPY .npmrc /app/.npmrc
+COPY client/package*.json client/.npmrc ./
+RUN --mount=type=cache,target=/root/.npm npm ci --loglevel=info
 COPY . /app/
 RUN npm run build --loglevel=info
 
-# サーバーはbetter-sqlite3のようなプラットフォーム依存のネイティブ・アドオンを含んでいる。そのため、各
-# TARGETPLATFORMごとにソースをビルドしなければならない。BUILDPLATFORM以外のTARGETPLATFORMでは、QEMU
-# 上でnpmコマンドを実行することになるため、どうしても時間が掛かる。
-#
-# `npm install`時にネイティブ・アドオンをクロスビルドできればビルド時間を短縮できるが、現時点では明
-# 確な手順は存在しない。https://github.com/mapbox/node-pre-gyp/issues/348を見ればそれが分かる。
-#
-# `npm run build-server`はプラットフォーム依存処理を含まないため、これをBUILDPLATFORMで実行すること
-# でビルド時間をさらに短縮可能だが、手順が煩雑で面倒なので現時点では行っていない。
 FROM node:24-trixie AS server-builder
-ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update
-RUN apt-get install -y build-essential python3
+ENV DEBIAN_FRONTEND=noninteractive DOCKER=YES
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential python3 git \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY package*.json /app/
-ENV DOCKER="YES"
-RUN npm config set fetch-retries 10 \
-    && npm config set fetch-retry-mintimeout 100000 \
-    && npm config set fetch-retry-maxtimeout 600000
-RUN npm install --no-save --loglevel=info
-# 最終イメージのサイズ削減のため、すべてコピーした後でclientフォルダーを削除。clientフォルダー以外
-# をコピーする方法は，ファイルが追加された場合に変更する必要があるため採用しない。
+COPY package*.json .npmrc ./
+RUN --mount=type=cache,target=/root/.npm npm ci --loglevel=info
 COPY . .
-RUN rm -rf client
 RUN npm run build-server --loglevel=info
 
 FROM node:24-trixie-slim
 LABEL maintainer="l3tnun"
-COPY --from=server-builder /app /app/
-COPY --from=client-builder /app/client /app/client/
-EXPOSE 8888
 WORKDIR /app
+# 動的 require を含むため依存は保持。native addon は同じ Debian 系からコピーする。
+COPY --from=server-builder /app/node_modules ./node_modules
+COPY --from=server-builder /app/dist ./dist
+COPY --from=server-builder /app/package.json /app/api.yml /app/ormconfig.js ./
+COPY --from=server-builder /app/config ./config
+COPY --from=server-builder /app/img ./img
+COPY --from=server-builder /app/doc ./doc
+COPY --from=server-builder /app/dlna-sidecar/epgstation_dlna_sidecar ./dlna-sidecar/epgstation_dlna_sidecar
+COPY --from=server-builder /app/dlna-sidecar/pyproject.toml ./dlna-sidecar/pyproject.toml
+COPY --from=client-builder /app/client/dist ./client/dist
+# .dockerignore で除いた実行時ディレクトリ。ボリューム無しでも起動できるように作る。
+RUN mkdir -p data/key data/streamfiles drop logs/EPGUpdater logs/Operator logs/Service recorded thumbnail
+EXPOSE 8888
 ENTRYPOINT ["npm"]
 CMD ["start"]

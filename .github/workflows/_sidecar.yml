@@ -1,0 +1,78 @@
+name: _sidecar
+
+# dlna-sidecar (Python) の単体テスト。ci.yml から呼ばれる再利用 workflow。
+# Windows 対応が最優先のため ubuntu と windows の 2 OS で実行する。
+# 認証情報 (PYDTCPIP_CERTIFICATE / PYDTCPIP_PRIVATE_KEY) は使わない。実機の DTCP は対象外。
+# 依存は dlna-sidecar/constraints.txt で版固定し、-c で適用する (ハッシュ無し)。
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: '検査する ref (未指定は呼び出し元の github.sha)'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: sidecar-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      JUNIT_PATH: test-results/sidecar-junit-${{ matrix.os }}.xml
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      # 復元は全 ref、保存は main のみ (setup-python の cache は PR でも保存するため使わない)
+      - name: Locate pip cache
+        id: pip-dir
+        run: echo "path=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore pip cache
+        id: pip-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pip-dir.outputs.path }}
+          key: pip-${{ runner.os }}-${{ runner.arch }}-py3.13-${{ hashFiles('dlna-sidecar/pyproject.toml', 'dlna-sidecar/constraints.txt') }}
+
+      - name: Install dlna-sidecar (constraints)
+        run: python -m pip install -c dlna-sidecar/constraints.txt -e "./dlna-sidecar[test]"
+
+      - name: Run pytest
+        run: python -m pytest dlna-sidecar/tests -q --junitxml="$JUNIT_PATH"
+
+      - name: Save pip cache
+        if: github.ref == 'refs/heads/main' && steps.pip-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pip-dir.outputs.path }}
+          key: pip-${{ runner.os }}-${{ runner.arch }}-py3.13-${{ hashFiles('dlna-sidecar/pyproject.toml', 'dlna-sidecar/constraints.txt') }}
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sidecar-junit-${{ matrix.os }}
+          path: ${{ env.JUNIT_PATH }}
+          retention-days: 3
+          if-no-files-found: warn

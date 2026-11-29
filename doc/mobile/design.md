@@ -225,7 +225,7 @@ interface PlaybackEngine {
 
 - `mobile/` に Capacitor プロジェクト (独立 `package.json`、`webDir` は `../client/dist`)。ルートの既存 scripts・Docker・CI job は変更しない
 - ルート `package.json` に `build:web` / `build:android` / `build:ios` / `build:all` を**追加のみ**
-- `.github/workflows/mobile.yml` を新設: Android (ubuntu, JDK 21, assembleDebug + unit test)、iOS (macos, xcodebuild 未署名 simulator build)。
+- `.github/workflows/ci.yml` から Android / iOS の再利用 workflow を呼ぶ: Android (ubuntu, JDK 21, assembleDebug + unit test)、iOS (macos, xcodebuild 未署名 simulator build)。
   署名は Secrets がある場合だけ実行する別 job
 - 依存は版を固定 (Capacitor 8.6.2 — 調査時点で 2 週間以上前の最新安定版)
 - 最低 OS: Android 7.0 (API 24、Capacitor 8 の既定 minSdk)、iOS 15 (Capacitor 8 の既定)。PoC で Media3 の要件と突き合わせて確定

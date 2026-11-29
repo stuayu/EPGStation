@@ -24,7 +24,7 @@
 | iOS: ゲートウェイ・接続先選択 (Swift Package) | `GatewayTests` 19 件、`ServerSelectionTests` 8 件 (ソース上の `func test` の数。progress.md は 17 件と記載) | `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --package-path mobile/ios/EPGSGateway` | 実施済み (件数は progress.md と要照合) |
 | Web UI の型チェックとビルド | — | `cd client && npm run build` | 未記録。Web UI を変更したときに実施 |
 | iOS アプリのビルド (Simulator, 署名なし) | — | `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -project mobile/ios/App/App.xcodeproj -scheme App -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build` | 実施済み (progress.md: Simulator ビルド) |
-| CI (`.github/workflows/mobile.yml`) | Android: `spotlessCheck assembleDebug testDebugUnitTest`、iOS: `swift test` と `xcodebuild` | GitHub Actions | **未確認** (GitHub 上の実行結果は未確認と progress.md に記載) |
+| CI (`.github/workflows/ci.yml` → `_android.yml` / `_ios.yml`) | Android: `spotlessCheck lintDebug assembleDebug testDebugUnitTest`、iOS: Swift lint / test、`xcodebuild` と simulator smoke | GitHub Actions | **未確認** (GitHub 上の実行結果は未確認と progress.md に記載) |
 
 注意:
 

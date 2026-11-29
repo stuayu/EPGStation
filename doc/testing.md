@@ -1,6 +1,6 @@
 # テスト方針
 
-`node:test` ベース。テストは `dist/` の JS を `require()` するため、各 npm script が先に `npm run compile` を実行する。
+`node:test` ベース。テストは `dist/` の JS を `require()` する。通常の `test:ut` / `test:ita` / `test:itb` は先に `npm run compile` を実行する。
 テストコード自体は **JavaScript (`.test.js`)** で書く。
 
 | レベル | コマンド | 置き場所 | 対象 |
@@ -11,6 +11,8 @@
 
 - `npm test` = UT + ITA。**コミット前に必ず通す**
 - `npm run test:ci` = UT + ITA + ITB
+- コンパイル済みの `dist/` を共有するときは `npm run test:ut:run` / `test:ita:run` / `test:itb:run` を使う。UT の 80% ゲートは同じ。
+- `npm run lint` と `npm run format:check` は検査のみ。修正はそれぞれ `npm run lint:fix` と `npm run format`。`npm run typecheck` は出力せず型検査し、`npm run build-server` は `dist/` を消去してコンパイルする。
 
 ## 手動・実機計測: playback harness
 
