@@ -86,9 +86,31 @@ test('スクリーンリーダー向けの説明は状態・録画・理由を�
     assert.equal(text, '第3話: 欠番、録画なし、放送済みと判定できますが、録画がありません');
 });
 
-test('話数一覧の展開キーは話数 ID の文字列。録画の無い話数は null', () => {
-    assert.equal(view.seriesCollectionEpisodeKey(slot({ episodeId: 103 })), '103');
-    assert.equal(view.seriesCollectionEpisodeKey(slot({ episodeId: null })), null);
+const group = (overrides = {}) => ({
+    episodeId: 103,
+    episodeGroupKey: 'e:103',
+    number: 3,
+    title: null,
+    comment: null,
+    thumbnail: null,
+    watchStatus: null,
+    broadcasts: [],
+    ...overrides,
+});
+
+test('話数一覧の展開キーは枠の話数 ID で一覧を引き、そのグループの episodeGroupKey を返す', () => {
+    const episodes = [group({ episodeId: 102, episodeGroupKey: 'e:102' }), group({ episodeId: 103, episodeGroupKey: 'e:103' })];
+    assert.equal(view.seriesCollectionEpisodeKey(slot({ episodeId: 103 }), episodes), 'e:103');
+    // API のキーをそのまま使う (枠側から組み立て直さない)
+    const renamed = [group({ episodeId: 103, episodeGroupKey: 'e:103-api' })];
+    assert.equal(view.seriesCollectionEpisodeKey(slot({ episodeId: 103 }), renamed), 'e:103-api');
+});
+
+test('録画の無い話数 (話数 ID なし) と、絞り込みで一覧に無い話数は null', () => {
+    const episodes = [group({ episodeId: 103, episodeGroupKey: 'e:103' })];
+    assert.equal(view.seriesCollectionEpisodeKey(slot({ episodeId: null }), episodes), null);
+    assert.equal(view.seriesCollectionEpisodeKey(slot({ episodeId: 999 }), episodes), null);
+    assert.equal(view.seriesCollectionEpisodeKey(slot({ episodeId: 103 }), []), null);
 });
 
 test('枠の安定キーは話数番号とシーズンで決まり、話数不明は unknown と読む', () => {

@@ -450,6 +450,8 @@ import ISeriesApiModel, {
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import IScrollPositionState from '@/model/state/IScrollPositionState';
 import SeriesDisplay from '@/util/SeriesDisplay';
+import { seriesCollectionEpisodeKey } from '@/util/SeriesCollectionView';
+import { expandAllEpisodeGroupKeys, sanitizeExpandedEpisodeKeys, toggleEpisodeGroupKey } from '@/util/SeriesEpisodeGroupKey';
 import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISettingStorageModel';
 import * as apid from '../../../api';
 import { Component, Vue, toNative } from 'vue-facing-decorator';
@@ -630,7 +632,8 @@ class SeriesDetailView extends Vue {
         let scrollY: number | null = null;
         try {
             const saved = JSON.parse(sessionStorage.getItem(`series-detail-${this.id}`) || 'null');
-            if (Array.isArray(saved?.expanded)) this.expandedEpisodes = saved.expanded.filter((value: unknown) => typeof value === 'string');
+            // 旧形式のキー (話数 ID の数値・'unknown') は捨てる。話数一覧の読み込み後は episodeGroupKey で開閉する
+            this.expandedEpisodes = sanitizeExpandedEpisodeKeys(saved?.expanded);
             if (typeof saved?.scrollY === 'number') scrollY = saved.scrollY;
         } catch (err) { console.error(err); }
         void this.loadFutureProposals();
@@ -665,11 +668,18 @@ class SeriesDetailView extends Vue {
         }
         return episodes;
     }
+    /**
+     * 話数グループの展開を切り替える。キーは API の episodeGroupKey (話数不明同士は別キーなので独立に開閉する)
+     * @param key 話数グループのキー
+     */
     toggleEpisode(key: string): void {
-        this.expandedEpisodes = this.expandedEpisodes.includes(key) ? this.expandedEpisodes.filter(value => value !== key) : [...this.expandedEpisodes, key];
+        this.expandedEpisodes = toggleEpisodeGroupKey(this.expandedEpisodes, key);
     }
+    /**
+     * 表示中の全話数グループを展開する (話数不明のグループも含む)
+     */
     expandAllEpisodes(): void {
-        this.expandedEpisodes = this.displayedEpisodes.map(episode => episode.episodeId === null ? 'unknown' : String(episode.episodeId));
+        this.expandedEpisodes = expandAllEpisodeGroupKeys(this.displayedEpisodes);
     }
     editEpisodeComment(id: number): void {
         const item = this.detail?.recorded.find(row => row.episodeId === id);
@@ -807,15 +817,16 @@ class SeriesDetailView extends Vue {
             this.snackbarState.open({ color: 'info', text: '一括編集・分割中は話数一覧を表示していません' });
             return;
         }
-        const episodeId = slot.episodeId;
-        if (!this.displayedEpisodes.some(episode => episode.episodeId === episodeId)) {
+        // 展開キーは表示中の一覧のグループから API の episodeGroupKey を引く (一覧に無ければ絞り込みで隠れている)
+        const key = seriesCollectionEpisodeKey(slot, this.displayedEpisodes);
+        if (key === null) {
             this.snackbarState.open({ color: 'info', text: '放送局の絞り込みで、この話数は表示されていません' });
             return;
         }
-        const key = String(episodeId);
         if (!this.expandedEpisodes.includes(key)) this.expandedEpisodes = [...this.expandedEpisodes, key];
         await this.$nextTick();
-        document.querySelector(`[data-episode-key="${key}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        // スクロール先は SeriesEpisodeGroup の data-episode-key (話数 ID の文字列) で探す。話数確定の枠は一覧内で一意
+        document.querySelector(`[data-episode-key="${String(slot.episodeId)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     /**
      * 作品コメントの編集ダイアログを開く
