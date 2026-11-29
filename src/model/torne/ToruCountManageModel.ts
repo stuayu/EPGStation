@@ -55,7 +55,8 @@ export default class ToruCountManageModel implements IToruCountManageModel {
     public async refreshManually(): Promise<boolean> {
         if (!this.enabled) throw new Error('ToruFeatureDisabled');
         if (this.activeRefresh !== null) return this.activeRefresh;
-        if (this.lastManualAttemptAt !== null && Date.now() - this.lastManualAttemptAt < 15 * MINUTE) throw new Error('ToruRefreshRateLimited');
+        if (this.lastManualAttemptAt !== null && Date.now() - this.lastManualAttemptAt < 15 * MINUTE)
+            throw new Error('ToruRefreshRateLimited');
         this.lastManualAttemptAt = Date.now();
         return this.refresh(true);
     }
@@ -87,8 +88,12 @@ export default class ToruCountManageModel implements IToruCountManageModel {
     private async performRefresh(manual: boolean): Promise<boolean> {
         try {
             const [channels, programs] = await Promise.all([this.channelDB.findAll(), this.programDB.findAll()]);
-            const channelTypes = new Map(channels.map(channel => [`${channel.networkId}:${channel.serviceId}`, channel.channelType]));
-            const identities = programs.map(program => toIdentity(program, channelTypes.get(`${program.networkId}:${program.serviceId}`)));
+            const channelTypes = new Map(
+                channels.map(channel => [`${channel.networkId}:${channel.serviceId}`, channel.channelType]),
+            );
+            const identities = programs.map(program =>
+                toIdentity(program, channelTypes.get(`${program.networkId}:${program.serviceId}`)),
+            );
             const ok = manual
                 ? await this.model.refreshManually(channels.map(toChannel), identities)
                 : await this.model.refresh(channels.map(toChannel), identities);
@@ -106,8 +111,14 @@ export default class ToruCountManageModel implements IToruCountManageModel {
         if (!snapshot) return;
         try {
             const [programs, channels] = await Promise.all([this.programDB.findAll(), this.channelDB.findAll()]);
-            const channelTypes = new Map(channels.map(channel => [`${channel.networkId}:${channel.serviceId}`, channel.channelType]));
-            this.model.rematch(programs.map(program => toIdentity(program, channelTypes.get(`${program.networkId}:${program.serviceId}`))));
+            const channelTypes = new Map(
+                channels.map(channel => [`${channel.networkId}:${channel.serviceId}`, channel.channelType]),
+            );
+            this.model.rematch(
+                programs.map(program =>
+                    toIdentity(program, channelTypes.get(`${program.networkId}:${program.serviceId}`)),
+                ),
+            );
             await this.persist();
         } catch (_error) {
             // EPG refresh must not fail because Toru cache rematching failed.

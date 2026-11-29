@@ -13,7 +13,9 @@ export const post: Operation = async (req, res) => {
             api.responseError(res, { code: 400, message: 'DashboardDefaultsInvalidRevision' });
             return;
         }
-        const result = await container.get<IDashboardLayoutSettingsModel>('IDashboardLayoutSettingsModel').publish(body.baseRevision as number, adminId);
+        const result = await container
+            .get<IDashboardLayoutSettingsModel>('IDashboardLayoutSettingsModel')
+            .publish(body.baseRevision as number, adminId);
         api.responseJSON(res, 200, result);
     } catch (error) {
         respondDashboardLayoutError(res, error);
@@ -24,9 +26,19 @@ post.apiDoc = {
     summary: 'システム標準レイアウト公開',
     tags: ['dashboard'],
     description: '下書き全体を原子的に公開し、公開済みの旧版を履歴へ追加する。',
-    requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/DashboardSystemLayoutRevisionOption' } } } },
+    requestBody: {
+        required: true,
+        content: {
+            'application/json': { schema: { $ref: '#/components/schemas/DashboardSystemLayoutRevisionOption' } },
+        },
+    },
     responses: {
-        200: { description: '公開後の状態', content: { 'application/json': { schema: { $ref: '#/components/schemas/DashboardSystemLayoutSettingsResponse' } } } },
+        200: {
+            description: '公開後の状態',
+            content: {
+                'application/json': { schema: { $ref: '#/components/schemas/DashboardSystemLayoutSettingsResponse' } },
+            },
+        },
         401: { description: 'ログインが必要' },
         403: { description: '管理者権限が必要' },
         409: { description: '公開版が他の管理者によって変更された' },

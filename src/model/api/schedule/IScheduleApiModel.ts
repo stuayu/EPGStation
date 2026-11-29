@@ -5,6 +5,11 @@ export default interface IScheduleApiModel {
     getSchedules(option: apid.ScheduleOption): Promise<apid.Schedule[]>;
     getChannelSchedule(option: apid.ChannelScheduleOption): Promise<apid.Schedule[]>;
     getBroadcastingSchedule(option: apid.BroadcastingScheduleOption): Promise<apid.Schedule[]>;
-    search(option: apid.RuleSearchOption, isHalfWidth: boolean, limit?: number, toru?: Pick<apid.ScheduleSearchOption, 'toruSort' | 'toruRegionId' | 'toruGroupId'>): Promise<apid.ScheduleProgramItem[]>;
+    search(
+        option: apid.RuleSearchOption,
+        isHalfWidth: boolean,
+        limit?: number,
+        toru?: Pick<apid.ScheduleSearchOption, 'toruSort' | 'toruRegionId' | 'toruGroupId'>,
+    ): Promise<apid.ScheduleProgramItem[]>;
     getLiveAudioTracks(channelId: apid.ChannelId): Promise<apid.VideoAudioTrack[]>;
 }

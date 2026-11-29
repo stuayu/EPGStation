@@ -1569,7 +1569,12 @@ class RecorderModel implements IRecorderModel {
         try {
             const snapshot = this.toruCountModel?.snapshot();
             const count = snapshot?.programCounts[String(recorded.programId ?? '')];
-            if (snapshot !== null && snapshot !== undefined && count !== undefined && Date.now() - snapshot.updatedAt <= 6 * 60 * 60 * 1000) {
+            if (
+                snapshot !== null &&
+                snapshot !== undefined &&
+                count !== undefined &&
+                Date.now() - snapshot.updatedAt <= 6 * 60 * 60 * 1000
+            ) {
                 recorded.toruCount = count.count;
                 recorded.toruHighlightBase = count.highlightBase;
                 recorded.toruCapturedAt = count.updatedAt;

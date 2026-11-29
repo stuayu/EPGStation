@@ -578,7 +578,11 @@ export default class RecordedDB implements IRecordedDB {
                 // hasOriginalFile uses a second fetch to exclude encoded files. Keep the
                 // page's already sorted ID order after the relation fetch.
                 const orderById = new Map(recordedIds.map((id, index) => [id, index]));
-                result.sort((a, b) => (orderById.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (orderById.get(b.id) ?? Number.MAX_SAFE_INTEGER));
+                result.sort(
+                    (a, b) =>
+                        (orderById.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+                        (orderById.get(b.id) ?? Number.MAX_SAFE_INTEGER),
+                );
             }
 
             return [result, total];
@@ -709,7 +713,9 @@ export default class RecordedDB implements IRecordedDB {
         for (let i = 0; i < uniqueIds.length; i += 500) {
             const ids = uniqueIds.slice(i, i + 500);
             const batch = await this.promieRetry.run(() =>
-                connection.getRepository(Recorded).createQueryBuilder('recorded')
+                connection
+                    .getRepository(Recorded)
+                    .createQueryBuilder('recorded')
                     .select(['recorded.id', 'recorded.programId', 'recorded.isRecording', 'recorded.recordingStatus'])
                     .where('recorded.programId IN (:...programIds)', { programIds: ids })
                     .getMany(),

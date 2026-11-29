@@ -126,7 +126,12 @@ export default class ToruCountModel implements IToruCountModel {
             if (!channel.isWatchable || group === undefined) continue;
             serviceMap.set(`${group}/${channel.serviceId}`, channel.networkId);
             const regionId = channel.serviceId >>> 10;
-            if ((channel.type === 'GR' || /^NW(?:[1-9]|[1-3]\d|40)$/.test(channel.type)) && regionId >= 10 && regionId <= 62) regions.add(regionId);
+            if (
+                (channel.type === 'GR' || /^NW(?:[1-9]|[1-3]\d|40)$/.test(channel.type)) &&
+                regionId >= 10 &&
+                regionId <= 62
+            )
+                regions.add(regionId);
         }
         if (serviceMap.size === 0) return false;
         if (regions.size === 0) regions.add(23);

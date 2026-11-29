@@ -1,7 +1,10 @@
 import { DASHBOARD_DEVICES, DASHBOARD_WIDGET_TYPES } from './DashboardLayoutTypes';
 import type { DashboardDevice, DashboardWidgetType, WidgetSettings } from './DashboardLayoutTypes';
 
-export interface WidgetSize { w: number; h: number }
+export interface WidgetSize {
+    w: number;
+    h: number;
+}
 export type WidgetDeviceSizes = Record<DashboardDevice, WidgetSize>;
 export type WidgetSettingsMigration = (settings: WidgetSettings) => WidgetSettings;
 
@@ -25,7 +28,11 @@ export interface DashboardWidgetDefinition {
     migrateSettings: (fromVersion: number, settings: WidgetSettings) => WidgetSettings | null;
 }
 
-const sizes = (desktop: WidgetSize, tablet: WidgetSize, mobile: WidgetSize): WidgetDeviceSizes => ({ desktop, tablet, mobile });
+const sizes = (desktop: WidgetSize, tablet: WidgetSize, mobile: WidgetSize): WidgetDeviceSizes => ({
+    desktop,
+    tablet,
+    mobile,
+});
 const names: Record<DashboardWidgetType, [string, string, string, string]> = {
     continueWatching: ['視聴を再開', '視聴途中の録画を再開します', 'mdi-play-circle', '録画'],
     featuredPrograms: ['注目の番組', '条件に合う注目番組を表示します', 'mdi-star', '番組'],
@@ -46,38 +53,71 @@ const names: Record<DashboardWidgetType, [string, string, string, string]> = {
 };
 
 const sizeFor = (type: DashboardWidgetType): WidgetDeviceSizes => {
-    const wide = ['continueWatching', 'toruRanking', 'featuredPrograms', 'onAirPrograms', 'upcomingPrograms', 'recentRecordings'].includes(type);
-    return sizes(
-        wide ? { w: 6, h: 3 } : { w: 3, h: 3 },
-        wide ? { w: 4, h: 3 } : { w: 2, h: 3 },
-        { w: 1, h: 2 },
-    );
+    const wide = [
+        'continueWatching',
+        'toruRanking',
+        'featuredPrograms',
+        'onAirPrograms',
+        'upcomingPrograms',
+        'recentRecordings',
+    ].includes(type);
+    return sizes(wide ? { w: 6, h: 3 } : { w: 3, h: 3 }, wide ? { w: 4, h: 3 } : { w: 2, h: 3 }, { w: 1, h: 2 });
 };
 const defaultSettings = (type: DashboardWidgetType): WidgetSettings => {
-    if (type === 'toruRanking') return { limit: 10, period: 'today', sort: 'popularity', display: 'list', showToruCount: true, showPopularity: true, showReserveButton: true };
+    if (type === 'toruRanking')
+        return {
+            limit: 10,
+            period: 'today',
+            sort: 'popularity',
+            display: 'list',
+            showToruCount: true,
+            showPopularity: true,
+            showReserveButton: true,
+        };
     if (type === 'section') return { title: '', spacing: 'normal' };
-    if (['continueWatching', 'recording', 'recentRecordings', 'reserves', 'reserveConflicts', 'missingEpisodes'].includes(type)) return { limit: 5 };
+    if (
+        [
+            'continueWatching',
+            'recording',
+            'recentRecordings',
+            'reserves',
+            'reserveConflicts',
+            'missingEpisodes',
+        ].includes(type)
+    )
+        return { limit: 5 };
     return {};
 };
 
 export const dashboardWidgetRegistry: Readonly<Record<DashboardWidgetType, DashboardWidgetDefinition>> = Object.freeze(
-    Object.fromEntries(DASHBOARD_WIDGET_TYPES.map(type => {
-        const [name, description, icon, category] = names[type];
-        const base = sizeFor(type);
-        const min = sizes({ w: 1, h: 1 }, { w: 1, h: 1 }, { w: 1, h: 1 });
-        const max = sizes({ w: 12, h: 12 }, { w: 12, h: 12 }, { w: 12, h: 12 });
-        const definition: DashboardWidgetDefinition = {
-            type, name, description, icon, category,
-            component: `Dashboard${type[0].toUpperCase()}${type.slice(1)}`,
-            settingsComponent: `Dashboard${type[0].toUpperCase()}${type.slice(1)}Settings`,
-            defaultSettings: defaultSettings(type), defaultSize: base, minSize: min, maxSize: max,
-            devices: DASHBOARD_DEVICES, featureFlags: type === 'toruRanking' ? ['toruCount'] : [],
-            permissions: type === 'systemStatus' ? ['admin'] : [], multiple: type !== 'systemStatus',
-            settingsSchemaVersion: 1,
-            migrateSettings: (from, settings) => from === 1 ? { ...settings } : null,
-        };
-        return [type, definition];
-    })) as Record<DashboardWidgetType, DashboardWidgetDefinition>,
+    Object.fromEntries(
+        DASHBOARD_WIDGET_TYPES.map(type => {
+            const [name, description, icon, category] = names[type];
+            const base = sizeFor(type);
+            const min = sizes({ w: 1, h: 1 }, { w: 1, h: 1 }, { w: 1, h: 1 });
+            const max = sizes({ w: 12, h: 12 }, { w: 12, h: 12 }, { w: 12, h: 12 });
+            const definition: DashboardWidgetDefinition = {
+                type,
+                name,
+                description,
+                icon,
+                category,
+                component: `Dashboard${type[0].toUpperCase()}${type.slice(1)}`,
+                settingsComponent: `Dashboard${type[0].toUpperCase()}${type.slice(1)}Settings`,
+                defaultSettings: defaultSettings(type),
+                defaultSize: base,
+                minSize: min,
+                maxSize: max,
+                devices: DASHBOARD_DEVICES,
+                featureFlags: type === 'toruRanking' ? ['toruCount'] : [],
+                permissions: type === 'systemStatus' ? ['admin'] : [],
+                multiple: type !== 'systemStatus',
+                settingsSchemaVersion: 1,
+                migrateSettings: (from, settings) => (from === 1 ? { ...settings } : null),
+            };
+            return [type, definition];
+        }),
+    ) as Record<DashboardWidgetType, DashboardWidgetDefinition>,
 );
 
 export function getDashboardWidgetDefinition(type: string): DashboardWidgetDefinition | undefined {

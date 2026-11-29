@@ -10,15 +10,18 @@ export const put: Operation = async (req, res) => {
         const adminId = await requireDashboardAdmin(req, res);
         if (adminId === null) return;
         const body = req.body as { layouts?: Record<DashboardDevice, DashboardLayout>; baseRevision?: number };
-        if (!Number.isSafeInteger(body?.baseRevision) || (body.baseRevision as number) < 0 || typeof body.layouts !== 'object' || body.layouts === null) {
+        if (
+            !Number.isSafeInteger(body?.baseRevision) ||
+            (body.baseRevision as number) < 0 ||
+            typeof body.layouts !== 'object' ||
+            body.layouts === null
+        ) {
             api.responseError(res, { code: 400, message: 'DashboardDefaultsInvalidRevision' });
             return;
         }
-        const result = await container.get<IDashboardLayoutSettingsModel>('IDashboardLayoutSettingsModel').saveDraft(
-            body.layouts,
-            body.baseRevision as number,
-            adminId,
-        );
+        const result = await container
+            .get<IDashboardLayoutSettingsModel>('IDashboardLayoutSettingsModel')
+            .saveDraft(body.layouts, body.baseRevision as number, adminId);
         api.responseJSON(res, 200, result);
     } catch (error) {
         respondDashboardLayoutError(res, error);
@@ -29,9 +32,19 @@ put.apiDoc = {
     summary: 'システム標準レイアウトの下書き保存',
     tags: ['dashboard'],
     description: '管理者が標準レイアウトを保存する。公開前は一般ユーザーの適用値に反映されない。',
-    requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/PutDashboardSystemLayoutDraftOption' } } } },
+    requestBody: {
+        required: true,
+        content: {
+            'application/json': { schema: { $ref: '#/components/schemas/PutDashboardSystemLayoutDraftOption' } },
+        },
+    },
     responses: {
-        200: { description: '保存後の状態', content: { 'application/json': { schema: { $ref: '#/components/schemas/DashboardSystemLayoutSettingsResponse' } } } },
+        200: {
+            description: '保存後の状態',
+            content: {
+                'application/json': { schema: { $ref: '#/components/schemas/DashboardSystemLayoutSettingsResponse' } },
+            },
+        },
         400: { description: '下書きが不正' },
         401: { description: 'ログインが必要' },
         403: { description: '管理者権限が必要' },

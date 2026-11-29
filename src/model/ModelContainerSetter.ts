@@ -809,13 +809,20 @@ export const set = (container: Container): void => {
     container.bind<IChannelApiModel>('IChannelApiModel').to(ChannelApiModel).inSingletonScope();
 
     container.bind<IScheduleApiModel>('IScheduleApiModel').to(ScheduleApiModel).inSingletonScope();
-    container.bind<ITorneClient>('ITorneClient').toDynamicValue(() => {
-        const options = resolveTorneClientOptions();
-        if (options === null) {
-            return { fetchRegion: async () => { throw new Error('ToruFeatureDisabled'); } };
-        }
-        return new TorneClient(options);
-    }).inSingletonScope();
+    container
+        .bind<ITorneClient>('ITorneClient')
+        .toDynamicValue(() => {
+            const options = resolveTorneClientOptions();
+            if (options === null) {
+                return {
+                    fetchRegion: async () => {
+                        throw new Error('ToruFeatureDisabled');
+                    },
+                };
+            }
+            return new TorneClient(options);
+        })
+        .inSingletonScope();
     container.bind<IToruCountModel>('IToruCountModel').to(ToruCountModel).inSingletonScope();
     container.bind<IToruCountManageModel>('IToruCountManageModel').to(ToruCountManageModel).inSingletonScope();
     container.bind<IToruApiModel>('IToruApiModel').to(ToruApiModel).inSingletonScope();
@@ -883,7 +890,10 @@ export const set = (container: Container): void => {
     container.bind<ICaptureThumbnailModel>('ICaptureThumbnailModel').to(CaptureThumbnailModel).inSingletonScope();
     container.bind<ICaptureApiModel>('ICaptureApiModel').to(CaptureApiModel).inSingletonScope();
     container.bind<IClientSettingsApiModel>('IClientSettingsApiModel').to(ClientSettingsApiModel).inSingletonScope();
-    container.bind<IDashboardLayoutSettingsModel>('IDashboardLayoutSettingsModel').to(DashboardLayoutSettingsModel).inSingletonScope();
+    container
+        .bind<IDashboardLayoutSettingsModel>('IDashboardLayoutSettingsModel')
+        .to(DashboardLayoutSettingsModel)
+        .inSingletonScope();
 
     container.bind<IEncodeApiModel>('IEncodeApiModel').to(EncodeApiModel).inSingletonScope();
 

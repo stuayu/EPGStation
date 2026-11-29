@@ -45,5 +45,7 @@ export function createBuiltinDashboardLayout(device: DashboardDevice): Dashboard
 }
 
 export function createBuiltinDashboardLayouts(): Record<DashboardDevice, DashboardLayout> {
-    return Object.fromEntries(DASHBOARD_DEVICES.map(device => [device, createBuiltinDashboardLayout(device)])) as Record<DashboardDevice, DashboardLayout>;
+    return Object.fromEntries(
+        DASHBOARD_DEVICES.map(device => [device, createBuiltinDashboardLayout(device)]),
+    ) as Record<DashboardDevice, DashboardLayout>;
 }

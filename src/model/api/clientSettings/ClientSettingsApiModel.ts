@@ -31,14 +31,17 @@ export default class ClientSettingsApiModel implements IClientSettingsApiModel {
         if (Object.hasOwn(settings, 'dashboardLayouts')) throw new Error('InvalidClientSettings');
         const normalizedUserId = userId ?? 0;
         const connection = await this.dbOperator.getConnection();
-        return this.withConnectionLock(connection, () => this.withUserLock(
-            normalizedUserId,
-            () => this.putTransaction(connection, normalizedUserId, settings, baseUpdatedAt),
-        ));
+        return this.withConnectionLock(connection, () =>
+            this.withUserLock(normalizedUserId, () =>
+                this.putTransaction(connection, normalizedUserId, settings, baseUpdatedAt),
+            ),
+        );
     }
 
     /** 個人レイアウトを取得する。認証無効環境では共有匿名行を読まず、ローカル用初期値を返す。 */
-    public async getDashboardLayouts(userId: number | null): Promise<Record<DashboardDevice, DashboardPersonalLayoutEntry>> {
+    public async getDashboardLayouts(
+        userId: number | null,
+    ): Promise<Record<DashboardDevice, DashboardPersonalLayoutEntry>> {
         if (userId === null) return this.emptyDashboardLayouts();
         const repository = (await this.dbOperator.getConnection()).getRepository(ClientSetting);
         const entity = await repository.findOneBy({ userId });
@@ -64,50 +67,67 @@ export default class ClientSettingsApiModel implements IClientSettingsApiModel {
         }
         const normalizedValue = this.validateDashboardEntry(value, device);
         const connection = await this.dbOperator.getConnection();
-        return this.withConnectionLock(connection, () => this.withUserLock(userId, async () => {
-            for (let attempt = 0; attempt < 5; attempt++) {
-                const result = await connection.transaction(async manager => {
-                    const repository = manager.getRepository(ClientSetting);
-                    const entity = await repository.findOneBy({ userId });
-                    const settings = entity === null ? {} : JSON.parse(entity.settings) as Record<string, unknown>;
-                    const current = this.normalizeDashboardLayouts(settings.dashboardLayouts);
-                    if (current[device].revision !== baseRevision) {
-                        throw Object.assign(new Error('DashboardPersonalLayoutConflict'), { current: current[device], personal: current });
-                    }
-                    current[device] = { ...normalizedValue, revision: baseRevision + 1, updatedAt: Date.now() };
-                    settings.dashboardLayouts = { layouts: current };
-                    const updatedAt = Math.max(Date.now(), (entity?.updatedAt ?? 0) + 1);
-                    const serialized = JSON.stringify(settings);
-                    if (entity === null) {
-                        try {
-                            await repository.insert(repository.create({ userId, settings: serialized, updatedAt }));
-                            return { saved: true, current };
-                        } catch (error) {
-                            if (this.isDuplicateClientSettingError(error)) return { saved: false, current };
-                            throw error;
+        return this.withConnectionLock(connection, () =>
+            this.withUserLock(userId, async () => {
+                for (let attempt = 0; attempt < 5; attempt++) {
+                    const result = await connection.transaction(async manager => {
+                        const repository = manager.getRepository(ClientSetting);
+                        const entity = await repository.findOneBy({ userId });
+                        const settings =
+                            entity === null ? {} : (JSON.parse(entity.settings) as Record<string, unknown>);
+                        const current = this.normalizeDashboardLayouts(settings.dashboardLayouts);
+                        if (current[device].revision !== baseRevision) {
+                            throw Object.assign(new Error('DashboardPersonalLayoutConflict'), {
+                                current: current[device],
+                                personal: current,
+                            });
                         }
-                    }
-                    const update = await repository.update({ userId, updatedAt: entity.updatedAt }, { settings: serialized, updatedAt });
-                    return { saved: update.affected === 1, current };
+                        current[device] = { ...normalizedValue, revision: baseRevision + 1, updatedAt: Date.now() };
+                        settings.dashboardLayouts = { layouts: current };
+                        const updatedAt = Math.max(Date.now(), (entity?.updatedAt ?? 0) + 1);
+                        const serialized = JSON.stringify(settings);
+                        if (entity === null) {
+                            try {
+                                await repository.insert(repository.create({ userId, settings: serialized, updatedAt }));
+                                return { saved: true, current };
+                            } catch (error) {
+                                if (this.isDuplicateClientSettingError(error)) return { saved: false, current };
+                                throw error;
+                            }
+                        }
+                        const update = await repository.update(
+                            { userId, updatedAt: entity.updatedAt },
+                            { settings: serialized, updatedAt },
+                        );
+                        return { saved: update.affected === 1, current };
+                    });
+                    if (result.saved) return result.current;
+                }
+                const latest = await this.getDashboardLayouts(userId);
+                throw Object.assign(new Error('DashboardPersonalLayoutConflict'), {
+                    current: latest[device],
+                    personal: latest,
                 });
-                if (result.saved) return result.current;
-            }
-            const latest = await this.getDashboardLayouts(userId);
-            throw Object.assign(new Error('DashboardPersonalLayoutConflict'), {
-                current: latest[device],
-                personal: latest,
-            });
-        }));
+            }),
+        );
     }
 
     private isDuplicateClientSettingError(error: unknown): boolean {
         if (typeof error !== 'object' || error === null) return false;
-        const wrapper = error as { code?: unknown; message?: unknown; driverError?: { code?: unknown; message?: unknown } };
+        const wrapper = error as {
+            code?: unknown;
+            message?: unknown;
+            driverError?: { code?: unknown; message?: unknown };
+        };
         const value = wrapper.driverError ?? wrapper;
-        return value.code === 'ER_DUP_ENTRY'
-            || value.code === 'SQLITE_CONSTRAINT_PRIMARYKEY'
-            || value.code === 'SQLITE_CONSTRAINT_UNIQUE'
-            || (value.code === 'SQLITE_CONSTRAINT' && typeof value.message === 'string' && value.message.includes('UNIQUE'));
+        return (
+            value.code === 'ER_DUP_ENTRY' ||
+            value.code === 'SQLITE_CONSTRAINT_PRIMARYKEY' ||
+            value.code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+            (value.code === 'SQLITE_CONSTRAINT' &&
+                typeof value.message === 'string' &&
+                value.message.includes('UNIQUE'))
+        );
     }
 
     private async withUserLock<T>(normalizedUserId: number, operation: () => Promise<T>): Promise<T> {
@@ -160,12 +180,14 @@ export default class ClientSettingsApiModel implements IClientSettingsApiModel {
     }
 
     private normalizeDashboardLayouts(value: unknown): Record<DashboardDevice, DashboardPersonalLayoutEntry> {
-        const rawSettings = typeof value === 'object' && value !== null && !Array.isArray(value)
-            ? (value as Record<string, unknown>).layouts
-            : undefined;
-        const raw = typeof rawSettings === 'object' && rawSettings !== null && !Array.isArray(rawSettings)
-            ? rawSettings as Record<string, unknown>
-            : {};
+        const rawSettings =
+            typeof value === 'object' && value !== null && !Array.isArray(value)
+                ? (value as Record<string, unknown>).layouts
+                : undefined;
+        const raw =
+            typeof rawSettings === 'object' && rawSettings !== null && !Array.isArray(rawSettings)
+                ? (rawSettings as Record<string, unknown>)
+                : {};
         const result = this.emptyDashboardLayouts();
         for (const device of DASHBOARD_DEVICES) {
             const entry = raw[device];
@@ -173,7 +195,8 @@ export default class ClientSettingsApiModel implements IClientSettingsApiModel {
             const candidate = entry as Record<string, unknown>;
             if (candidate.mode === 'inherit') {
                 result[device] = {
-                    mode: 'inherit', layout: null,
+                    mode: 'inherit',
+                    layout: null,
                     baseDefaultRevision: this.nonNegativeInt(candidate.baseDefaultRevision),
                     updatedAt: this.nonNegativeInt(candidate.updatedAt) ?? 0,
                     revision: this.nonNegativeInt(candidate.revision) ?? 0,
@@ -182,7 +205,8 @@ export default class ClientSettingsApiModel implements IClientSettingsApiModel {
                 const normalized = validateSharedDashboardLayout(candidate.layout);
                 if (normalized.layout === null) continue;
                 result[device] = {
-                    mode: 'custom', layout: normalized.layout,
+                    mode: 'custom',
+                    layout: normalized.layout,
                     baseDefaultRevision: this.nonNegativeInt(candidate.baseDefaultRevision),
                     updatedAt: this.nonNegativeInt(candidate.updatedAt) ?? 0,
                     revision: this.nonNegativeInt(candidate.revision) ?? 0,
@@ -192,26 +216,48 @@ export default class ClientSettingsApiModel implements IClientSettingsApiModel {
         return result;
     }
 
-    private validateDashboardEntry(value: DashboardPersonalLayoutEntry, device: DashboardDevice): DashboardPersonalLayoutEntry {
+    private validateDashboardEntry(
+        value: DashboardPersonalLayoutEntry,
+        device: DashboardDevice,
+    ): DashboardPersonalLayoutEntry {
         if (value.mode === 'inherit') {
-            if (!Number.isSafeInteger(value.revision) || value.revision < 0 ||
-                !(value.baseDefaultRevision === null || (Number.isSafeInteger(value.baseDefaultRevision) && value.baseDefaultRevision >= 0))) {
+            if (
+                !Number.isSafeInteger(value.revision) ||
+                value.revision < 0 ||
+                !(
+                    value.baseDefaultRevision === null ||
+                    (Number.isSafeInteger(value.baseDefaultRevision) && value.baseDefaultRevision >= 0)
+                )
+            ) {
                 throw new Error('DashboardPersonalSettingsInvalid');
             }
-            return { mode: 'inherit', layout: null, baseDefaultRevision: value.baseDefaultRevision, updatedAt: 0, revision: value.revision };
+            return {
+                mode: 'inherit',
+                layout: null,
+                baseDefaultRevision: value.baseDefaultRevision,
+                updatedAt: 0,
+                revision: value.revision,
+            };
         }
         if (value.mode !== 'custom') throw new Error('DashboardPersonalSettingsInvalid');
         const result = validateSharedDashboardLayout(value.layout);
-        if (result.layout === null) throw new Error(`DashboardPersonalSettingsInvalid:${device}:${result.errors.join('; ')}`);
-        if (!Number.isSafeInteger(value.revision) || value.revision < 0 ||
-            !(value.baseDefaultRevision === null || (Number.isSafeInteger(value.baseDefaultRevision) && value.baseDefaultRevision >= 0))) {
+        if (result.layout === null)
+            throw new Error(`DashboardPersonalSettingsInvalid:${device}:${result.errors.join('; ')}`);
+        if (
+            !Number.isSafeInteger(value.revision) ||
+            value.revision < 0 ||
+            !(
+                value.baseDefaultRevision === null ||
+                (Number.isSafeInteger(value.baseDefaultRevision) && value.baseDefaultRevision >= 0)
+            )
+        ) {
             throw new Error('DashboardPersonalSettingsInvalid');
         }
         return { ...value, layout: result.layout, updatedAt: 0 };
     }
 
     private nonNegativeInt(value: unknown): number | null {
-        return Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : null;
+        return Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null;
     }
 
     private async putTransaction(
@@ -230,13 +276,18 @@ export default class ClientSettingsApiModel implements IClientSettingsApiModel {
                 const nextSettings = { ...settings };
                 if (entity !== null) {
                     const currentSettings = JSON.parse(entity.settings) as Record<string, unknown>;
-                    if (Object.hasOwn(currentSettings, 'dashboardLayouts')) nextSettings.dashboardLayouts = currentSettings.dashboardLayouts;
+                    if (Object.hasOwn(currentSettings, 'dashboardLayouts'))
+                        nextSettings.dashboardLayouts = currentSettings.dashboardLayouts;
                 }
                 const serialized = JSON.stringify(nextSettings);
                 const updatedAt = Math.max(Date.now(), baseUpdatedAt + 1, (entity?.updatedAt ?? 0) + 1);
                 if (entity === null) {
                     try {
-                        const inserted = repository.create({ userId: normalizedUserId, settings: serialized, updatedAt });
+                        const inserted = repository.create({
+                            userId: normalizedUserId,
+                            settings: serialized,
+                            updatedAt,
+                        });
                         await repository.insert(inserted);
                         return { saved: true, response: this.toResponse(inserted) };
                     } catch (error) {

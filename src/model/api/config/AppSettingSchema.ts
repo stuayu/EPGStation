@@ -328,7 +328,9 @@ export function validateAppSettingValue(key: string, value: unknown): void {
             try {
                 validateDashboardDefaultsState(systemLayouts);
             } catch (error) {
-                throw new Error(`AppSettingInvalid:dashboard.systemLayouts:${error instanceof Error ? error.message : 'invalid'}`);
+                throw new Error(
+                    `AppSettingInvalid:dashboard.systemLayouts:${error instanceof Error ? error.message : 'invalid'}`,
+                );
             }
         }
     }

@@ -1,6 +1,9 @@
 /** ダッシュボード設定のサーバー側検証と改訂管理に使う小さな純粋関数群。 */
 import { DASHBOARD_DEVICES } from '../../../shared/dashboard/DashboardLayoutTypes';
-import type { DashboardDevice, DashboardLayout as DashboardLayoutLike } from '../../../shared/dashboard/DashboardLayoutTypes';
+import type {
+    DashboardDevice,
+    DashboardLayout as DashboardLayoutLike,
+} from '../../../shared/dashboard/DashboardLayoutTypes';
 import { validateDashboardLayout as validateSharedDashboardLayout } from '../../../shared/dashboard/DashboardLayoutValidation';
 
 export { DASHBOARD_DEVICES };
@@ -44,9 +47,10 @@ export function mergeDashboardPersonalLayouts(
         const localEntry = local[device];
         // 同じ revision の場合、ローカル側が明示した custom は未送信編集として保持する。
         // サーバーに新しい revision がある場合は、競合 UI で決定するまで別関数で保持する。
-        result[device] = localEntry.mode === 'custom' && localEntry.revision >= remoteEntry.revision
-            ? clone(localEntry)
-            : clone(remoteEntry);
+        result[device] =
+            localEntry.mode === 'custom' && localEntry.revision >= remoteEntry.revision
+                ? clone(localEntry)
+                : clone(remoteEntry);
     }
     return result;
 }
@@ -75,10 +79,16 @@ export function validateDashboardLayout(
 ): asserts value is DashboardLayoutLike {
     const result = validateSharedDashboardLayout(value);
     if (result.layout === null) throw new Error(`DashboardLayoutInvalid:${device}:${result.errors.join('; ')}`);
-    if (allowedWidgetTypes !== undefined && result.layout.widgets.some(widget => allowedWidgetTypes.has(widget.type) === false)) {
+    if (
+        allowedWidgetTypes !== undefined &&
+        result.layout.widgets.some(widget => allowedWidgetTypes.has(widget.type) === false)
+    ) {
         throw new Error(`DashboardLayoutInvalid:${device}:unknown widget type`);
     }
-    if (widgetSettingsValidator !== undefined && result.layout.widgets.some(widget => widgetSettingsValidator(widget.type, widget.settings) === false)) {
+    if (
+        widgetSettingsValidator !== undefined &&
+        result.layout.widgets.some(widget => widgetSettingsValidator(widget.type, widget.settings) === false)
+    ) {
         throw new Error(`DashboardLayoutInvalid:${device}:invalid widget settings`);
     }
     if (isRecord(value) && result.migrated) Object.assign(value, result.layout);
@@ -101,9 +111,17 @@ export function validateDashboardDefaultsState(value: unknown): asserts value is
         throw new Error('DashboardDefaultsInvalid:expected published, draft and history');
     }
     const validateVersion = (version: Record<string, unknown>, path: string): void => {
-        if (version.schemaVersion !== 1 || !Number.isSafeInteger(version.revision) || (version.revision as number) < 0 ||
-            !Number.isSafeInteger(version.updatedAt) || (version.updatedAt as number) < 0 ||
-            !(version.updatedBy === null || (Number.isSafeInteger(version.updatedBy) && (version.updatedBy as number) >= 0))) {
+        if (
+            version.schemaVersion !== 1 ||
+            !Number.isSafeInteger(version.revision) ||
+            (version.revision as number) < 0 ||
+            !Number.isSafeInteger(version.updatedAt) ||
+            (version.updatedAt as number) < 0 ||
+            !(
+                version.updatedBy === null ||
+                (Number.isSafeInteger(version.updatedBy) && (version.updatedBy as number) >= 0)
+            )
+        ) {
             throw new Error(`DashboardDefaultsInvalid:${path}:invalid metadata`);
         }
         validateDashboardLayouts(version.layouts);
@@ -144,13 +162,17 @@ export function publishDashboardDefaults(
     updatedAt: number,
     updatedBy: number | null,
 ): DashboardDefaultsStateLike {
-    if (state.draft.revision !== baseRevision || state.draft.revision <= state.published.revision) throw new Error('DashboardDefaultsConflict');
+    if (state.draft.revision !== baseRevision || state.draft.revision <= state.published.revision)
+        throw new Error('DashboardDefaultsConflict');
     validateDashboardLayouts(state.draft.layouts);
     const published = { ...clone(state.draft), revision: state.draft.revision, updatedAt, updatedBy };
     return {
         published,
         draft: clone(published),
-        history: [...state.history, { ...clone(state.published), id: state.history.reduce((max, item) => Math.max(max, item.id), 0) + 1 }].slice(-20),
+        history: [
+            ...state.history,
+            { ...clone(state.published), id: state.history.reduce((max, item) => Math.max(max, item.id), 0) + 1 },
+        ].slice(-20),
     };
 }
 
@@ -176,7 +198,10 @@ export function rollbackDashboardDefaults(
     return {
         published: restored,
         draft: clone(restored),
-        history: [...state.history, { ...clone(state.published), id: state.history.reduce((max, item) => Math.max(max, item.id), 0) + 1 }].slice(-20),
+        history: [
+            ...state.history,
+            { ...clone(state.published), id: state.history.reduce((max, item) => Math.max(max, item.id), 0) + 1 },
+        ].slice(-20),
     };
 }
 

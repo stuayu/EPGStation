@@ -8,7 +8,9 @@ import IDashboardLayoutSettingsModel from '../../../api/dashboard/IDashboardLayo
 import container from '../../../ModelContainer';
 import * as api from '../../api';
 
-export async function getDashboardLayoutResponse(req: Request): Promise<{ response: Record<string, unknown>; userId: number | null }> {
+export async function getDashboardLayoutResponse(
+    req: Request,
+): Promise<{ response: Record<string, unknown>; userId: number | null }> {
     const auth = container.get<IAuthModel>('IAuthModel');
     const userId = await getRequestUserId(req, auth);
     const [defaults, personal] = await Promise.all([
@@ -16,15 +18,25 @@ export async function getDashboardLayoutResponse(req: Request): Promise<{ respon
         container.get<IClientSettingsApiModel>('IClientSettingsApiModel').getDashboardLayouts(userId),
     ]);
     const devices = ['desktop', 'tablet', 'mobile'] as const;
-    const effective = Object.fromEntries(devices.map(device => {
-        const entry = personal[device];
-        const source = entry.mode === 'custom' && entry.layout !== null ? 'personal' : defaults.revision > 0 ? 'system' : 'builtin';
-        return [device, {
-            source,
-            revision: source === 'personal' ? entry.revision : defaults.revision,
-            layout: source === 'personal' ? entry.layout : defaults.layouts[device],
-        }];
-    }));
+    const effective = Object.fromEntries(
+        devices.map(device => {
+            const entry = personal[device];
+            const source =
+                entry.mode === 'custom' && entry.layout !== null
+                    ? 'personal'
+                    : defaults.revision > 0
+                      ? 'system'
+                      : 'builtin';
+            return [
+                device,
+                {
+                    source,
+                    revision: source === 'personal' ? entry.revision : defaults.revision,
+                    layout: source === 'personal' ? entry.layout : defaults.layouts[device],
+                },
+            ];
+        }),
+    );
     return {
         userId,
         response: {
@@ -54,6 +66,7 @@ export function respondDashboardLayoutError(res: Response, error: unknown): void
     const message = api.getErrorMessage(error);
     if (message.includes('Conflict')) api.responseError(res, { code: 409, message });
     else if (message.includes('HistoryNotFound')) api.responseError(res, { code: 404, message });
-    else if (message.startsWith('Dashboard') || message.startsWith('AppSettingInvalid')) api.responseError(res, { code: 400, message });
+    else if (message.startsWith('Dashboard') || message.startsWith('AppSettingInvalid'))
+        api.responseError(res, { code: 400, message });
     else api.responseServerError(res, message);
 }

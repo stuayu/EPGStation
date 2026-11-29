@@ -39,9 +39,7 @@ interface DashboardSettingsSnapshot {
 export default class DashboardLayoutSettingsModel {
     private writeTail: Promise<void> = Promise.resolve();
 
-    constructor(
-        @inject('IAppSettingDB') private readonly db: IAppSettingDB,
-    ) {
+    constructor(@inject('IAppSettingDB') private readonly db: IAppSettingDB) {
         this.builtInLayouts = createBuiltinDashboardLayouts();
     }
 
@@ -74,7 +72,11 @@ export default class DashboardLayoutSettingsModel {
     }
 
     /** 選択した公開履歴を新しい公開 revision として復元する。 */
-    public async rollback(historyId: number, baseRevision: number, updatedBy: number | null): Promise<DashboardSystemSettingsResponse> {
+    public async rollback(
+        historyId: number,
+        baseRevision: number,
+        updatedBy: number | null,
+    ): Promise<DashboardSystemSettingsResponse> {
         return this.mutate(state => rollbackDashboardDefaults(state, historyId, baseRevision, Date.now(), updatedBy));
     }
 
@@ -104,7 +106,9 @@ export default class DashboardLayoutSettingsModel {
         return { published: base, draft: clone(base), history: [] };
     }
 
-    private async mutate(operation: (state: DashboardDefaultsStateLike) => DashboardDefaultsStateLike): Promise<DashboardSystemSettingsResponse> {
+    private async mutate(
+        operation: (state: DashboardDefaultsStateLike) => DashboardDefaultsStateLike,
+    ): Promise<DashboardSystemSettingsResponse> {
         return this.serialize(async () => {
             for (let attempt = 0; attempt < 5; attempt++) {
                 const snapshot = await this.getSnapshot();

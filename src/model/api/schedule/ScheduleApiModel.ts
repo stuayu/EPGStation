@@ -525,13 +525,27 @@ export default class ScheduleApiModel implements IScheduleApiModel {
 
         if (toru?.toruSort !== undefined) {
             const snapshot = this.toruCountModel?.snapshot();
-            const channelTypes = toru.toruGroupId === undefined ? null : new Map((await this.channelDB.findAll()).map(channel => [channel.id, channel.channelType]));
+            const channelTypes =
+                toru.toruGroupId === undefined
+                    ? null
+                    : new Map((await this.channelDB.findAll()).map(channel => [channel.id, channel.channelType]));
             const withCount = programs.flatMap(program => {
                 const count = snapshot?.programCounts[String(program.id)];
-                if (count === undefined || (toru.toruRegionId !== undefined && !count.regions.includes(toru.toruRegionId))) return [];
+                if (
+                    count === undefined ||
+                    (toru.toruRegionId !== undefined && !count.regions.includes(toru.toruRegionId))
+                )
+                    return [];
                 if (toru.toruGroupId !== undefined) {
                     const type = channelTypes?.get(program.channelId);
-                    const group = type === 'GR' || (typeof type === 'string' && type.startsWith('NW')) ? 1 : type === 'BS' ? 2 : type === 'CS' ? 5 : null;
+                    const group =
+                        type === 'GR' || (typeof type === 'string' && type.startsWith('NW'))
+                            ? 1
+                            : type === 'BS'
+                              ? 2
+                              : type === 'CS'
+                                ? 5
+                                : null;
                     if (group !== toru.toruGroupId) return [];
                 }
                 return [{ program, count }];

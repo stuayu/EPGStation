@@ -3,7 +3,9 @@ import { DASHBOARD_DEVICES } from '../../../../shared/dashboard/DashboardLayoutT
 import type { DashboardDevice, DashboardLayout } from '../../../../shared/dashboard/DashboardLayoutTypes';
 import IAuthModel from '../../../auth/IAuthModel';
 import { getRequestUserId } from '../../../auth/RequestUser';
-import IClientSettingsApiModel, { DashboardPersonalLayoutEntry } from '../../../api/clientSettings/IClientSettingsApiModel';
+import IClientSettingsApiModel, {
+    DashboardPersonalLayoutEntry,
+} from '../../../api/clientSettings/IClientSettingsApiModel';
 import container from '../../../ModelContainer';
 import * as api from '../../api';
 import { getDashboardLayoutResponse, respondDashboardLayoutError } from './DashboardLayoutRouteUtil';
@@ -26,7 +28,13 @@ export const put: Operation = async (req, res) => {
             return;
         }
         const body = req.body as { changes?: unknown };
-        if (typeof body !== 'object' || body === null || typeof body.changes !== 'object' || body.changes === null || Array.isArray(body.changes)) {
+        if (
+            typeof body !== 'object' ||
+            body === null ||
+            typeof body.changes !== 'object' ||
+            body.changes === null ||
+            Array.isArray(body.changes)
+        ) {
             api.responseError(res, { code: 400, message: 'DashboardPersonalSettingsInvalid' });
             return;
         }
@@ -36,12 +44,21 @@ export const put: Operation = async (req, res) => {
             return;
         }
         const [deviceName, rawChange] = Object.entries(changes)[0];
-        if (!DASHBOARD_DEVICES.includes(deviceName as DashboardDevice) || typeof rawChange !== 'object' || rawChange === null || Array.isArray(rawChange)) {
+        if (
+            !DASHBOARD_DEVICES.includes(deviceName as DashboardDevice) ||
+            typeof rawChange !== 'object' ||
+            rawChange === null ||
+            Array.isArray(rawChange)
+        ) {
             api.responseError(res, { code: 400, message: 'DashboardPersonalSettingsInvalid' });
             return;
         }
         const change = rawChange as Record<string, unknown>;
-        if (!Number.isSafeInteger(change.baseRevision) || (change.baseRevision as number) < 0 || (change.mode !== 'inherit' && change.mode !== 'custom')) {
+        if (
+            !Number.isSafeInteger(change.baseRevision) ||
+            (change.baseRevision as number) < 0 ||
+            (change.mode !== 'inherit' && change.mode !== 'custom')
+        ) {
             api.responseError(res, { code: 400, message: 'DashboardPersonalSettingsInvalid' });
             return;
         }
@@ -49,17 +66,14 @@ export const put: Operation = async (req, res) => {
         const { response: currentResponse } = await getDashboardLayoutResponse(req);
         const value: DashboardPersonalLayoutEntry = {
             mode: change.mode,
-            layout: change.mode === 'custom' ? change.layout as DashboardLayout : null,
+            layout: change.mode === 'custom' ? (change.layout as DashboardLayout) : null,
             baseDefaultRevision: (currentResponse.defaults as { revision: number }).revision,
             updatedAt: Date.now(),
             revision: change.baseRevision as number,
         };
-        await container.get<IClientSettingsApiModel>('IClientSettingsApiModel').putDashboardLayout(
-            userId,
-            device,
-            value,
-            change.baseRevision as number,
-        );
+        await container
+            .get<IClientSettingsApiModel>('IClientSettingsApiModel')
+            .putDashboardLayout(userId, device, value, change.baseRevision as number);
         const { response } = await getDashboardLayoutResponse(req);
         api.responseJSON(res, 200, response);
     } catch (error) {
@@ -77,18 +91,36 @@ get.apiDoc = {
     tags: ['dashboard'],
     description: '公開済みシステム標準、ログインユーザー自身の個人設定、端末別の適用値を返す。下書きは含めない。',
     responses: {
-        200: { description: 'レイアウト設定', content: { 'application/json': { schema: { $ref: '#/components/schemas/DashboardLayoutSettingsResponse' } } } },
+        200: {
+            description: 'レイアウト設定',
+            content: {
+                'application/json': { schema: { $ref: '#/components/schemas/DashboardLayoutSettingsResponse' } },
+            },
+        },
     },
 };
 put.apiDoc = {
     summary: '個人ダッシュボードレイアウト保存',
     tags: ['dashboard'],
     description: '認証済みユーザー自身の単一端末レイアウトを revision 比較で保存する。匿名環境はローカル保存を使う。',
-    requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/PutDashboardLayoutOption' } } } },
+    requestBody: {
+        required: true,
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/PutDashboardLayoutOption' } } },
+    },
     responses: {
-        200: { description: '保存後のレイアウト', content: { 'application/json': { schema: { $ref: '#/components/schemas/DashboardLayoutSettingsResponse' } } } },
+        200: {
+            description: '保存後のレイアウト',
+            content: {
+                'application/json': { schema: { $ref: '#/components/schemas/DashboardLayoutSettingsResponse' } },
+            },
+        },
         400: { description: 'リクエストが不正' },
         401: { description: '認証が必要' },
-        409: { description: '同一端末の設定が競合', content: { 'application/json': { schema: { $ref: '#/components/schemas/DashboardLayoutSettingsResponse' } } } },
+        409: {
+            description: '同一端末の設定が競合',
+            content: {
+                'application/json': { schema: { $ref: '#/components/schemas/DashboardLayoutSettingsResponse' } },
+            },
+        },
     },
 };

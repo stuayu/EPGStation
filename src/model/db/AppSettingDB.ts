@@ -61,12 +61,20 @@ export default class AppSettingDB implements IAppSettingDB {
     }
     private static isUniqueConstraintError(error: unknown): boolean {
         if (typeof error !== 'object' || error === null) return false;
-        const wrapper = error as { code?: unknown; message?: unknown; driverError?: { code?: unknown; message?: unknown } };
+        const wrapper = error as {
+            code?: unknown;
+            message?: unknown;
+            driverError?: { code?: unknown; message?: unknown };
+        };
         const value = wrapper.driverError ?? wrapper;
-        return value.code === 'ER_DUP_ENTRY'
-            || value.code === 'SQLITE_CONSTRAINT_PRIMARYKEY'
-            || value.code === 'SQLITE_CONSTRAINT_UNIQUE'
-            || (value.code === 'SQLITE_CONSTRAINT' && typeof value.message === 'string' && value.message.includes('UNIQUE'));
+        return (
+            value.code === 'ER_DUP_ENTRY' ||
+            value.code === 'SQLITE_CONSTRAINT_PRIMARYKEY' ||
+            value.code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+            (value.code === 'SQLITE_CONSTRAINT' &&
+                typeof value.message === 'string' &&
+                value.message.includes('UNIQUE'))
+        );
     }
     async upsert(values: Record<string, unknown>) {
         const c = await this.op.getConnection();
@@ -76,15 +84,21 @@ export default class AppSettingDB implements IAppSettingDB {
                 await repo.save(repo.create({ key, value: JSON.stringify(value), updatedAt: Date.now() }));
                 continue;
             }
-            if (typeof value !== 'object' || value === null || Array.isArray(value) || Object.hasOwn(value, 'systemLayouts')) {
+            if (
+                typeof value !== 'object' ||
+                value === null ||
+                Array.isArray(value) ||
+                Object.hasOwn(value, 'systemLayouts')
+            ) {
                 throw new Error('DashboardSystemLayoutsUseDedicatedApi');
             }
             let saved = false;
             for (let attempt = 0; attempt < 5 && saved === false; attempt++) {
                 const current = await this.getEntry(key);
-                const currentValue = typeof current?.value === 'object' && current.value !== null && !Array.isArray(current.value)
-                    ? current.value as Record<string, unknown>
-                    : {};
+                const currentValue =
+                    typeof current?.value === 'object' && current.value !== null && !Array.isArray(current.value)
+                        ? (current.value as Record<string, unknown>)
+                        : {};
                 const next = { ...(value as Record<string, unknown>) };
                 if (Object.hasOwn(currentValue, 'systemLayouts')) next.systemLayouts = currentValue.systemLayouts;
                 saved = await this.compareAndSwap(key, current?.updatedAt ?? null, next);

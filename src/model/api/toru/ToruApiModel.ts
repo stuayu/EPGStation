@@ -24,49 +24,80 @@ export default class ToruApiModel implements IToruApiModel {
         @inject('IScheduleApiModel') private readonly schedules: IScheduleApiModel,
     ) {}
 
-    public async counts(programIds?: number[], regionId?: number, groupId?: 1 | 2 | 5): Promise<apid.ToruCountsResponse> {
+    public async counts(
+        programIds?: number[],
+        regionId?: number,
+        groupId?: 1 | 2 | 5,
+    ): Promise<apid.ToruCountsResponse> {
         await this.ensureCache();
         const snapshot = this.toru.snapshot();
-        const countMap = snapshot !== null && Date.now() - snapshot.updatedAt < 24 * 60 * 60_000 ? snapshot.programCounts : {};
+        const countMap =
+            snapshot !== null && Date.now() - snapshot.updatedAt < 24 * 60 * 60_000 ? snapshot.programCounts : {};
         const ids = programIds === undefined ? Object.keys(countMap).map(Number) : [...new Set(programIds)];
         const [programRows, channelRows] = await Promise.all([this.programs.findIds(ids), this.channels.findAll()]);
         const channelsById = new Map(channelRows.map(channel => [channel.id, channel]));
         const items = programRows.flatMap(program => {
             const count = countMap[String(program.id)];
             if (!count) return [];
-            const item = this.toItem(program, count, snapshot?.updatedAt ?? null, channelsById.get(program.channelId)?.channelType);
+            const item = this.toItem(
+                program,
+                count,
+                snapshot?.updatedAt ?? null,
+                channelsById.get(program.channelId)?.channelType,
+            );
             if (item === null) return [];
-            return item && (regionId === undefined || item.regionId === regionId) && (groupId === undefined || item.groupId === groupId) ? [item] : [];
+            return item &&
+                (regionId === undefined || item.regionId === regionId) &&
+                (groupId === undefined || item.groupId === groupId)
+                ? [item]
+                : [];
         });
-        return { updatedAt: snapshot?.updatedAt ?? null, stale: snapshot === null || Date.now() - snapshot.updatedAt >= 6 * 60 * 60_000, items };
+        return {
+            updatedAt: snapshot?.updatedAt ?? null,
+            stale: snapshot === null || Date.now() - snapshot.updatedAt >= 6 * 60 * 60_000,
+            items,
+        };
     }
 
     public async ranking(query: Record<string, unknown>): Promise<apid.ToruRankingResponse> {
         await this.ensureCache();
         const snapshot = this.toru.snapshot();
-        const counts = snapshot !== null && Date.now() - snapshot.updatedAt < 24 * 60 * 60_000 ? snapshot.programCounts : {};
+        const counts =
+            snapshot !== null && Date.now() - snapshot.updatedAt < 24 * 60 * 60_000 ? snapshot.programCounts : {};
         const now = Date.now();
         const range = typeof query.range === 'number' ? query.range : 7 * 24 * 60 * 60_000;
         const channelRows = await this.channels.findAll();
         const channelsById = new Map(channelRows.map(channel => [channel.id, channel]));
         const startAt = typeof query.startAt === 'number' ? query.startAt : now;
         const endAt = typeof query.endAt === 'number' ? query.endAt : startAt + range;
-        if (!Number.isSafeInteger(startAt) || !Number.isSafeInteger(endAt) || endAt <= startAt || endAt - startAt > 8 * 24 * 60 * 60_000) {
+        if (
+            !Number.isSafeInteger(startAt) ||
+            !Number.isSafeInteger(endAt) ||
+            endAt <= startAt ||
+            endAt - startAt > 8 * 24 * 60 * 60_000
+        ) {
             throw new Error('ToruRankingQueryInvalid');
         }
-        const reservationFilter = typeof query.reservation === 'string'
-            ? query.reservation.split(',').map(value => value.trim()).filter(Boolean)
-            : null;
+        const reservationFilter =
+            typeof query.reservation === 'string'
+                ? query.reservation
+                      .split(',')
+                      .map(value => value.trim())
+                      .filter(Boolean)
+                : null;
         const validReservationCategories = new Set(['reserved', 'unreserved', 'conflict', 'skipped', 'duplicate']);
         if (reservationFilter !== null && reservationFilter.some(value => !validReservationCategories.has(value))) {
             throw new Error('ToruRankingQueryInvalid');
         }
-        let programs = (await this.programs.findAll()).filter(program => program.startAt < endAt && program.endAt > startAt);
+        let programs = (await this.programs.findAll()).filter(
+            program => program.startAt < endAt && program.endAt > startAt,
+        );
         if (query.isFree === true) programs = programs.filter(program => program.isFree);
         if (query.includeOnAir === false) programs = programs.filter(program => program.startAt > now);
         if (typeof query.genre === 'number') {
             programs = programs.filter(
-                program => program.genre1 === query.genre || program.genre2 === query.genre || program.genre3 === query.genre,
+                program =>
+                    program.genre1 === query.genre || program.genre2 === query.genre || program.genre3 === query.genre,
             );
         }
         if (query.groupId === 1 || query.groupId === 2 || query.groupId === 5) {
@@ -74,7 +105,10 @@ export default class ToruApiModel implements IToruApiModel {
                 program => groupForType(channelsById.get(program.channelId)?.channelType) === query.groupId,
             );
         }
-        if (typeof query.regionId === 'number') programs = programs.filter(program => counts[String(program.id)]?.regions.includes(query.regionId as number));
+        if (typeof query.regionId === 'number')
+            programs = programs.filter(program =>
+                counts[String(program.id)]?.regions.includes(query.regionId as number),
+            );
         const programIds = programs.map(p => p.id);
         const [reserveRows, recordedRows] = await Promise.all([
             this.reserves.findProgramIds(programIds),
@@ -90,16 +124,35 @@ export default class ToruApiModel implements IToruApiModel {
             if (row.programId === null) continue;
             recordedByProgram.set(row.programId, [...(recordedByProgram.get(row.programId) ?? []), row]);
         }
-        let items = await Promise.all(programs.map(async program => ({
-            program: await this.schedules.getSchedule(program.id, false),
-            toru: this.toItem(program, counts[String(program.id)] ?? null, snapshot?.updatedAt ?? null, channelsById.get(program.channelId)?.channelType),
-            reservation: reservationSummary(reserveByProgram.get(program.id) ?? [], recordedByProgram.get(program.id) ?? []),
-        })));
-        if (reservationFilter !== null) items = items.filter(item => reservationFilter.includes(reservationCategory(item.reservation.status)));
+        let items = await Promise.all(
+            programs.map(async program => ({
+                program: await this.schedules.getSchedule(program.id, false),
+                toru: this.toItem(
+                    program,
+                    counts[String(program.id)] ?? null,
+                    snapshot?.updatedAt ?? null,
+                    channelsById.get(program.channelId)?.channelType,
+                ),
+                reservation: reservationSummary(
+                    reserveByProgram.get(program.id) ?? [],
+                    recordedByProgram.get(program.id) ?? [],
+                ),
+            })),
+        );
+        if (reservationFilter !== null)
+            items = items.filter(item => reservationFilter.includes(reservationCategory(item.reservation.status)));
         const sort = query.sort === 'toruCount' || query.sort === 'startAt' ? query.sort : 'popularity';
         items.sort((a, b) => {
-            if (sort === 'toruCount') return (b.toru?.count ?? -1) - (a.toru?.count ?? -1) || (a.program?.startAt ?? 0) - (b.program?.startAt ?? 0) || (a.program?.id ?? 0) - (b.program?.id ?? 0);
-            if (sort === 'startAt') return (a.program?.startAt ?? 0) - (b.program?.startAt ?? 0) || (a.program?.id ?? 0) - (b.program?.id ?? 0);
+            if (sort === 'toruCount')
+                return (
+                    (b.toru?.count ?? -1) - (a.toru?.count ?? -1) ||
+                    (a.program?.startAt ?? 0) - (b.program?.startAt ?? 0) ||
+                    (a.program?.id ?? 0) - (b.program?.id ?? 0)
+                );
+            if (sort === 'startAt')
+                return (
+                    (a.program?.startAt ?? 0) - (b.program?.startAt ?? 0) || (a.program?.id ?? 0) - (b.program?.id ?? 0)
+                );
             return (
                 (b.toru?.ratio ?? -1) - (a.toru?.ratio ?? -1) ||
                 (b.toru?.count ?? -1) - (a.toru?.count ?? -1) ||
@@ -110,7 +163,10 @@ export default class ToruApiModel implements IToruApiModel {
         const total = items.length;
         const offset = Math.max(0, Number(query.offset) || 0);
         const limit = Math.max(1, Math.min(100, Number(query.limit) || 20));
-        return { total, items: items.slice(offset, offset + limit).filter(item => item.program !== null) as apid.ToruRankingItem[] };
+        return {
+            total,
+            items: items.slice(offset, offset + limit).filter(item => item.program !== null) as apid.ToruRankingItem[],
+        };
     }
 
     public async status(): Promise<apid.ToruStatusResponse> {
@@ -125,13 +181,26 @@ export default class ToruApiModel implements IToruApiModel {
         return { accepted, refreshing: status.refreshing, retryAfterMs: status.refreshing ? null : 15 * 60_000 };
     }
 
-    private toItem(program: Program, count: any, updatedAt: number | null, channelType?: string): apid.ToruCountItem | null {
+    private toItem(
+        program: Program,
+        count: any,
+        updatedAt: number | null,
+        channelType?: string,
+    ): apid.ToruCountItem | null {
         if (count === null) return null;
         const groupId = groupForType(channelType);
         if (groupId === null) return null;
-        return { programId: program.id, count: count.count, highlightBase: count.highlightBase, ratio: count.ratio, popularityLevel: count.popularityLevel,
-            regionId: count.regions[0] ?? null, groupId, updatedAt: count.updatedAt ?? updatedAt,
-            stale: Date.now() - (count.updatedAt ?? updatedAt ?? 0) >= 6 * 60 * 60_000 };
+        return {
+            programId: program.id,
+            count: count.count,
+            highlightBase: count.highlightBase,
+            ratio: count.ratio,
+            popularityLevel: count.popularityLevel,
+            regionId: count.regions[0] ?? null,
+            groupId,
+            updatedAt: count.updatedAt ?? updatedAt,
+            stale: Date.now() - (count.updatedAt ?? updatedAt ?? 0) >= 6 * 60 * 60_000,
+        };
     }
 
     private async ensureCache(): Promise<void> {
@@ -140,7 +209,9 @@ export default class ToruApiModel implements IToruApiModel {
             const stat = await fs.promises.stat(cachePath);
             if (stat.mtimeMs <= this.cacheMtime) return;
             if (this.toru.restoreCache(await fs.promises.readFile(cachePath, 'utf8'))) this.cacheMtime = stat.mtimeMs;
-        } catch (_error) { /* cache unavailable */ }
+        } catch (_error) {
+            /* cache unavailable */
+        }
     }
 }
 
@@ -156,20 +227,20 @@ function reservationSummary(reserves: any[], recorded: any[]): apid.ToruReservat
     const status: apid.ToruReservationStatus = recorded.some(row => row.isRecording)
         ? 'recording'
         : reserves.some(row => row.isConflict)
-            ? 'conflict'
-            : reserves.some(row => row.isSkip)
-              ? 'skipped'
-              : reserves.some(row => row.isOverlap)
-                ? 'duplicate'
-                : completedRecords.length > 0
-                  ? 'recorded'
-                  : reserves.some(row => row.ruleId !== null)
-                    ? 'rule'
-                    : reserves.length > 0
-                      ? 'manual'
-                      : hasUnconfirmedRecording
-                        ? 'unknown'
-                        : 'unreserved';
+          ? 'conflict'
+          : reserves.some(row => row.isSkip)
+            ? 'skipped'
+            : reserves.some(row => row.isOverlap)
+              ? 'duplicate'
+              : completedRecords.length > 0
+                ? 'recorded'
+                : reserves.some(row => row.ruleId !== null)
+                  ? 'rule'
+                  : reserves.length > 0
+                    ? 'manual'
+                    : hasUnconfirmedRecording
+                      ? 'unknown'
+                      : 'unreserved';
     return {
         status,
         reserveIds: reserves.map(row => row.id),
