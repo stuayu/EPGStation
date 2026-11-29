@@ -2540,6 +2540,77 @@ export interface ReanalyzeSeriesResult {
 export type SeriesCommentRepairState = 'running' | 'completed' | 'canceled' | 'failed';
 
 /**
+ * 自動メタデータ修復の対象範囲 (all = 欠落のある録画すべて / series = 指定シリーズ / recorded = 指定録画)
+ */
+export type SeriesRepairScope = 'all' | 'series' | 'recorded';
+
+/**
+ * 自動メタデータ修復の開始オプション
+ */
+export interface SeriesRepairOption {
+    scope?: SeriesRepairScope;
+    // scope が series のとき必須
+    seriesIds?: SeriesId[];
+    // scope が recorded のとき必須
+    recordedIds?: RecordedId[];
+}
+
+/**
+ * 自動メタデータ修復の実行状態
+ */
+export type SeriesRepairRunState = 'idle' | 'running' | 'completed' | 'canceled' | 'failed';
+
+/**
+ * 録画ごとの修復状態
+ */
+export type SeriesRepairState =
+    | 'pending'
+    | 'running'
+    | 'succeeded'
+    | 'transient-failed'
+    | 'no-data'
+    | 'manual-locked'
+    | 'excluded';
+
+/**
+ * 自動メタデータ修復の進捗・直近の実行結果・録画ごとの状態件数
+ */
+export interface SeriesRepairStatus {
+    state: SeriesRepairRunState;
+    // 直近の実行の対象範囲 (一度も実行していなければ null)
+    scope: SeriesRepairScope | null;
+    // 直近の実行の開始・終了時刻 (ms)
+    startedAt: UnixtimeMS | null;
+    finishedAt: UnixtimeMS | null;
+    error: string | null;
+    // 今回の実行の対象件数 (開始時に数えた件数)
+    total: number;
+    // 処理済み件数
+    processed: number;
+    // 補完が揃った件数
+    succeeded: number;
+    // 判定不能 (情報源に番組情報が無い・未確定のまま・再試行の上限到達) の件数
+    noData: number;
+    // 外部 API の一時障害で次回以降に再試行する件数
+    transientFailed: number;
+    // 手動確定・手動紐付けのため触らなかった件数
+    manualLocked: number;
+    // 録画またはシリーズが無くなっていて対象外にした件数
+    excluded: number;
+    // 録画中のため負荷を抑えて待った回数
+    throttled: number;
+    // 1 回の上限件数に達して止まったか
+    limitReached: boolean;
+    lastRecordedId: RecordedId;
+    // 直近に完了した時刻 (ms)。未実行なら null
+    lastRunAt: UnixtimeMS | null;
+    // 次の定期実行予定時刻 (ms)。定期実行が無効なら null
+    nextRunAt: UnixtimeMS | null;
+    // 修復状態ごとの録画件数 (DB 上の全録画)
+    stateCounts: { [state: string]: number };
+}
+
+/**
  * 放送回コメントの修復の開始オプション
  */
 export interface SeriesCommentRepairOption {

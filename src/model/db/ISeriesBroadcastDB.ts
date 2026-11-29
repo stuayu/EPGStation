@@ -83,6 +83,17 @@ export default interface ISeriesBroadcastDB {
      */
     updateById(id: number, value: SeriesBroadcastSnapshot): Promise<void>;
     /**
+     * 自動メタデータ修復で、録画リンクの欠落項目 (話数・放送回) だけを 1 トランザクションで埋める。
+     * 書き込み直前に録画リンクを読み直し、expected の内容 (所属・話数・放送回・更新時刻) と食い違う場合
+     * (手動編集・別経路での再解決を含む) や手動確定の場合は何も書かず conflict を返す。
+     * 既に値が入っている項目 (話数・放送回) は上書きしない。放送回は所属が違う既存の放送回を書き換えず、
+     * その場合は放送回だけ付けずに broadcastSkipped を返す
+     * @param value: FillLinkMissingInput
+     * @return Promise<FillLinkMissingResult>
+     */
+    fillLinkMissing(value: FillLinkMissingInput): Promise<FillLinkMissingResult>;
+
+    /**
      * 放送回を削除する (修復で新規作成した放送回を取り消すため)
      * @param id: number
      * @return Promise<void>
@@ -93,6 +104,23 @@ export default interface ISeriesBroadcastDB {
     findAll(): Promise<SeriesBroadcast[]>;
     restore(items: SeriesBroadcast[]): Promise<void>;
 }
+
+// 修復の書き込み入力。expected は読み取り時点の録画リンク
+export interface FillLinkMissingInput {
+    recordedId: number;
+    expected: Pick<RecordedSeriesLink, 'seriesId' | 'episodeId' | 'broadcastId' | 'updatedAt'>;
+    // 補完する話数 (既存の話数が無い場合だけ書く)。補完しないなら null
+    episodeId: number | null;
+    // 補完する放送回の内容 (seriesId / episodeId は書き込み時に録画リンクの値で決める)。補完しないなら null
+    broadcast: SyobocalBroadcastDraft | null;
+    now: number;
+}
+
+export type FillLinkMissingResult =
+    // broadcastSkipped: 所属が違う既存の放送回があり、放送回だけ付けなかった
+    | { kind: 'written'; broadcastSkipped: boolean }
+    // 書き込み直前の確認で対象が変わっていたため何も書かなかった
+    | { kind: 'conflict' };
 
 // ロールバック用に退避する放送回の内容 (主キー・作成時刻・局・開始時刻は変えないので含めない)
 export type SeriesBroadcastSnapshot = Pick<

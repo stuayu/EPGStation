@@ -11,6 +11,7 @@ import {
     UploadedVideoFileOption,
 } from '../operator/recorded/IRecordedManageModel';
 import { SeriesBackfillOption } from '../operator/series/ISeriesBackfillManageModel';
+import { SeriesRepairOption } from '../operator/series/ISeriesRepairManageModel';
 import IEncodeManageModel from '../service/encode/IEncodeManageModel';
 import ISocketIOManageModel from '../service/socketio/ISocketIOManageModel';
 import IEitPresentStore from '../service/stream/util/IEitPresentStore';
@@ -749,6 +750,30 @@ export default class IPCClient implements IIPCClient {
                 return this.send({
                     model: ModelName.series,
                     func: SeriesFunctions.cancelCommentRepair,
+                });
+            },
+            startRepair: (option: SeriesRepairOption) => {
+                return this.send(
+                    {
+                        model: ModelName.series,
+                        func: SeriesFunctions.startRepair,
+                        args: {
+                            option: option,
+                        },
+                    },
+                    0, // タイムアウトなし (バックグラウンドで開始するだけなので即座に返る)
+                );
+            },
+            getRepairStatus: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.getRepairStatus,
+                });
+            },
+            cancelRepair: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.cancelRepair,
                 });
             },
             rollbackCommentRepair: (runId: string) => {

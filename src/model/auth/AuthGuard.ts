@@ -103,6 +103,8 @@ const ADMIN_API_PREFIXES: readonly string[] = [
     '/logs',
     // 放送回コメントの修復 (シリーズ全体の書き換えとロールバック)
     '/series/comment-repair',
+    // 既存録画の自動メタデータ修復 (話数・放送回の一括補完。録画の書き換えを伴う)
+    '/series/repair',
     '/power/cancel',
     '/backends',
     // キャプチャ DB の再構築 (保存先の全走査と一括登録。他人の画像を含む DB 全体に影響する)

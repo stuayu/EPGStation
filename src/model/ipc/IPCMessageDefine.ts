@@ -247,6 +247,10 @@ export enum SeriesFunctions {
     getCommentRepairStatus = 'getCommentRepairStatus',
     cancelCommentRepair = 'cancelCommentRepair',
     rollbackCommentRepair = 'rollbackCommentRepair',
+    // 自動メタデータ修復 (SERIES-04)
+    startRepair = 'startRepair',
+    getRepairStatus = 'getRepairStatus',
+    cancelRepair = 'cancelRepair',
 }
 
 /**

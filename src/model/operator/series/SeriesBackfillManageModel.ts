@@ -11,6 +11,7 @@ import ISyobocalProgramLookup from '../../metadata/syobocal/ISyobocalProgramLook
 import IWorkDictionary, { WorkMatch } from '../../series/IWorkDictionary';
 import { displaySeriesTitle, parseSeriesInfo } from '../../series/SeriesNormalizer';
 import { SeriesResolveTrace } from '../../series/ISeriesResolver';
+import ISeriesMaintenanceLock from './ISeriesMaintenanceLock';
 import ISeriesBackfillManageModel, {
     SeriesAnalyzeResult,
     SeriesBackfillOption,
@@ -52,7 +53,9 @@ export default class SeriesBackfillManageModel implements ISeriesBackfillManageM
 
     private running: boolean = false;
     private cancelRequested: boolean = false;
-    private persistedLoaded: boolean = false;
+    // 永続状態の読み込み (1 回だけ)。読み込み中に来た呼び出しも同じ Promise を待つ
+    private persistedLoading: Promise<void> | null = null;
+    private maintenanceLock: ISeriesMaintenanceLock;
     // IAppSettingDB に永続化される実バックフィルの状態
     private realStatus: SeriesBackfillStatus = SeriesBackfillManageModel.initialStatus(false);
     // ドライラン・部分実行 (直近 N 件) 専用の状態 (永続化しない)。start() の度に初期化される
@@ -73,6 +76,7 @@ export default class SeriesBackfillManageModel implements ISeriesBackfillManageM
         @inject('ISeriesResolver') seriesResolver: ISeriesResolver,
         @inject('IWorkDictionary') workDictionary: IWorkDictionary,
         @inject('ISyobocalProgramLookup') programLookup: ISyobocalProgramLookup,
+        @inject('ISeriesMaintenanceLock') maintenanceLock: ISeriesMaintenanceLock,
     ) {
         this.log = logger.getLogger();
         this.recordedDB = recordedDB;
@@ -81,6 +85,7 @@ export default class SeriesBackfillManageModel implements ISeriesBackfillManageM
         this.seriesResolver = seriesResolver;
         this.workDictionary = workDictionary;
         this.programLookup = programLookup;
+        this.maintenanceLock = maintenanceLock;
     }
 
     /**
@@ -89,11 +94,33 @@ export default class SeriesBackfillManageModel implements ISeriesBackfillManageM
      * @return Promise<SeriesBackfillResult>
      */
     public async start(option: SeriesBackfillOption = {}): Promise<SeriesBackfillResult> {
-        await this.ensureRealStatusLoaded();
-
+        // 二重起動の防止: 実行中の判定と実行権の取得を、await を挟まず同期的に行う。
+        // (以前は下限の取得や永続状態の読み込みの await の後で判定していたため、同時に 2 回呼ぶと両方が走った)
         if (this.running) {
+            await this.ensureRealStatusLoaded();
             return this.publicStatus();
         }
+        // 修復などの別の保守ジョブが同じ録画を書き換えている間は走らせない
+        if (this.maintenanceLock.tryAcquire('backfill') === false) {
+            throw new Error('SeriesMaintenanceIsBusy');
+        }
+        this.running = true;
+        try {
+            await this.startRun(option);
+        } catch (err) {
+            this.releaseRun();
+            throw err;
+        }
+
+        return this.publicStatus();
+    }
+
+    /**
+     * 実行権を取得済みの start() の本体。永続状態の読み込み・チャンク処理の開始までを行う
+     * @param option: SeriesBackfillOption
+     */
+    private async startRun(option: SeriesBackfillOption): Promise<void> {
+        await this.ensureRealStatusLoaded();
 
         const dryRun = option.dryRun === true;
         const onlyUnlinked = option.onlyUnlinked === true;
@@ -139,7 +166,6 @@ export default class SeriesBackfillManageModel implements ISeriesBackfillManageM
         status.finishedAt = null;
         status.error = null;
         this.cancelRequested = false;
-        this.running = true;
 
         if (persist === true) {
             await this.persistReal();
@@ -151,10 +177,16 @@ export default class SeriesBackfillManageModel implements ISeriesBackfillManageM
             status.state = 'failed';
             status.error = err instanceof Error ? err.message : String(err);
             status.finishedAt = Date.now();
-            this.running = false;
+            this.releaseRun();
         });
+    }
 
-        return this.publicStatus();
+    /**
+     * 実行中フラグと保守ロックを解放する (実行の終わり・開始失敗のどちらからでも呼ぶ)
+     */
+    private releaseRun(): void {
+        this.running = false;
+        this.maintenanceLock.release('backfill');
     }
 
     /**
@@ -301,7 +333,7 @@ export default class SeriesBackfillManageModel implements ISeriesBackfillManageM
             this.log.system.error('series backfill: failed');
             this.log.system.error(err);
         } finally {
-            this.running = false;
+            this.releaseRun();
         }
     }
 
@@ -574,12 +606,19 @@ export default class SeriesBackfillManageModel implements ISeriesBackfillManageM
      * IAppSettingDB から永続化された実バックフィルの状態を読み込む (プロセス生存期間中 1 度だけ)
      * 異常終了により 'running' のまま保存されていた場合は 'canceled' 扱いとし、次回 start() で再開できるようにする
      */
-    private async ensureRealStatusLoaded(): Promise<void> {
-        if (this.persistedLoaded) {
-            return;
+    private ensureRealStatusLoaded(): Promise<void> {
+        if (this.persistedLoading === null) {
+            this.persistedLoading = this.loadRealStatus().catch(err => {
+                // 読み込みに失敗したら次の呼び出しで読み直す
+                this.persistedLoading = null;
+                throw err;
+            });
         }
-        this.persistedLoaded = true;
 
+        return this.persistedLoading;
+    }
+
+    private async loadRealStatus(): Promise<void> {
         const all = await this.settingsDB.getAll();
         const saved = (all as Record<string, unknown>)[SeriesBackfillManageModel.SETTING_KEY];
         if (saved && typeof saved === 'object') {

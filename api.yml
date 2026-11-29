@@ -5551,6 +5551,134 @@ components:
                     allOf:
                         - $ref: '#/components/schemas/SeriesBackfillResult'
 
+        SeriesRepairScope:
+            description: 自動メタデータ修復の対象範囲 (all = 欠落のある録画すべて / series = 指定シリーズ / recorded = 指定録画)
+            type: string
+            enum:
+                - all
+                - series
+                - recorded
+
+        SeriesRepairOption:
+            description: 自動メタデータ修復の開始オプション
+            type: object
+            properties:
+                scope:
+                    $ref: '#/components/schemas/SeriesRepairScope'
+                seriesIds:
+                    description: scope が series のとき必須。これらのシリーズにリンク済みの録画だけを対象にする
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SeriesId'
+                recordedIds:
+                    description: scope が recorded のとき必須。これらの録画だけを対象にする
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/RecordedId'
+
+        SeriesRepairRunState:
+            description: 自動メタデータ修復の実行状態
+            type: string
+            enum:
+                - idle
+                - running
+                - completed
+                - canceled
+                - failed
+
+        SeriesRepairState:
+            description: 録画ごとの修復状態
+            type: string
+            enum:
+                - pending
+                - running
+                - succeeded
+                - transient-failed
+                - no-data
+                - manual-locked
+                - excluded
+
+        SeriesRepairStatus:
+            description: 自動メタデータ修復の進捗・直近の実行結果・録画ごとの状態件数
+            type: object
+            required:
+                - state
+                - total
+                - processed
+                - succeeded
+                - noData
+                - transientFailed
+                - manualLocked
+                - excluded
+                - throttled
+                - limitReached
+                - lastRecordedId
+                - stateCounts
+            properties:
+                state:
+                    $ref: '#/components/schemas/SeriesRepairRunState'
+                scope:
+                    description: 直近の実行の対象範囲 (一度も実行していなければ null)
+                    type: string
+                    nullable: true
+                    enum:
+                        - all
+                        - series
+                        - recorded
+                startedAt:
+                    description: 直近の実行の開始時刻 (ms)
+                    type: integer
+                    nullable: true
+                finishedAt:
+                    description: 直近の実行の終了時刻 (ms)
+                    type: integer
+                    nullable: true
+                error:
+                    type: string
+                    nullable: true
+                total:
+                    description: 今回の実行の対象件数 (開始時に数えた件数)
+                    type: integer
+                processed:
+                    description: 処理済み件数
+                    type: integer
+                succeeded:
+                    description: 補完が揃った件数
+                    type: integer
+                noData:
+                    description: 判定不能 (情報源に番組情報が無い・未確定のまま・再試行の上限到達) の件数
+                    type: integer
+                transientFailed:
+                    description: 外部 API の一時障害で次回以降に再試行する件数
+                    type: integer
+                manualLocked:
+                    description: 手動確定・手動紐付けのため触らなかった件数
+                    type: integer
+                excluded:
+                    description: 録画またはシリーズが無くなっていて対象外にした件数
+                    type: integer
+                throttled:
+                    description: 録画中のため負荷を抑えて待った回数
+                    type: integer
+                limitReached:
+                    description: 1 回の上限件数に達して止まったか (残りは次回の定期実行で処理する)
+                    type: boolean
+                lastRecordedId:
+                    $ref: '#/components/schemas/RecordedId'
+                lastRunAt:
+                    description: 直近に完了した時刻 (ms)。未実行なら null
+                    type: integer
+                    nullable: true
+                nextRunAt:
+                    description: 次の定期実行予定時刻 (ms)。定期実行が無効なら null
+                    type: integer
+                    nullable: true
+                stateCounts:
+                    description: 修復状態ごとの録画件数 (DB 上の全録画)
+                    type: object
+                    additionalProperties:
+                        type: integer
+
         SeriesCommentRepairOption:
             description: 放送回コメントの修復の開始オプション
             type: object

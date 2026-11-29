@@ -18,6 +18,7 @@ import IReservationManageModel from '../operator/reservation/IReservationManageM
 import IRuleManageModel from '../operator/rule/IRuleManageModel';
 import ISeriesBackfillManageModel, { SeriesBackfillOption } from '../operator/series/ISeriesBackfillManageModel';
 import ISeriesCommentRepairModel from '../series/ISeriesCommentRepairModel';
+import ISeriesRepairManageModel, { SeriesRepairOption } from '../operator/series/ISeriesRepairManageModel';
 import IThumbnailManageModel from '../operator/thumbnail/IThumbnailManageModel';
 import ICmDetectionManageModel from '../operator/cmDetection/ICmDetectionManageModel';
 import IUpdateManageModel from '../update/IUpdateManageModel';
@@ -72,6 +73,7 @@ export default class IPCServer implements IIPCServer {
     private encodeEvent: IOperatorEncodeEvent;
     private seriesBackfillManage: ISeriesBackfillManageModel;
     private seriesCommentRepair: ISeriesCommentRepairModel;
+    private seriesRepairManage: ISeriesRepairManageModel;
     private appSettingChangeEvent: IAppSettingChangeEvent;
     private updateManage: IUpdateManageModel;
     private eitPresentStore: IEitPresentStore;
@@ -96,6 +98,7 @@ export default class IPCServer implements IIPCServer {
         @inject('IEitPresentStore') eitPresentStore: IEitPresentStore,
         @inject('ICmDetectionManageModel') cmDetectionManage: ICmDetectionManageModel,
         @inject('ISeriesCommentRepairModel') seriesCommentRepair: ISeriesCommentRepairModel,
+        @inject('ISeriesRepairManageModel') seriesRepairManage: ISeriesRepairManageModel,
     ) {
         this.reservationManage = reservationManage;
         this.recordedManage = recordedManage;
@@ -108,6 +111,7 @@ export default class IPCServer implements IIPCServer {
         this.encodeEvent = encodeEvent;
         this.seriesBackfillManage = seriesBackfillManage;
         this.seriesCommentRepair = seriesCommentRepair;
+        this.seriesRepairManage = seriesRepairManage;
         this.appSettingChangeEvent = appSettingChangeEvent;
         this.updateManage = updateManage;
         this.eitPresentStore = eitPresentStore;
@@ -794,6 +798,23 @@ export default class IPCServer implements IIPCServer {
             const runId = this.getArgsValue<string>(msg, 'runId');
 
             return await this.seriesCommentRepair.rollback(runId);
+        };
+
+        // startRepair (自動メタデータ修復の開始。実行はバックグラウンドで続く)
+        index[SeriesFunctions.startRepair] = async msg => {
+            const option = this.getArgsValue<SeriesRepairOption>(msg, 'option');
+
+            return await this.seriesRepairManage.start(option);
+        };
+
+        // getRepairStatus
+        index[SeriesFunctions.getRepairStatus] = async () => {
+            return await this.seriesRepairManage.getStatus();
+        };
+
+        // cancelRepair
+        index[SeriesFunctions.cancelRepair] = async () => {
+            await this.seriesRepairManage.cancel();
         };
 
         return index;

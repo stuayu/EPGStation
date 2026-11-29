@@ -12,6 +12,7 @@ import {
     SeriesBackfillOption,
     SeriesBackfillResult,
 } from '../operator/series/ISeriesBackfillManageModel';
+import { SeriesRepairOption, SeriesRepairStatus } from '../operator/series/ISeriesRepairManageModel';
 
 export interface IPCReservationManageModel {
     getBroadcastStatus(): Promise<apid.BroadcastStatus>;
@@ -90,6 +91,10 @@ export interface IPCSeriesManageModel {
     getCommentRepairStatus(): Promise<apid.SeriesCommentRepairStatus>;
     cancelCommentRepair(): Promise<void>;
     rollbackCommentRepair(runId: string): Promise<apid.SeriesCommentRepairRun>;
+    // 自動メタデータ修復 (SERIES-04)
+    startRepair(option: SeriesRepairOption): Promise<SeriesRepairStatus>;
+    getRepairStatus(): Promise<SeriesRepairStatus>;
+    cancelRepair(): Promise<void>;
 }
 
 export interface IPCAppSettingManageModel {

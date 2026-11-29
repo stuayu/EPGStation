@@ -8,6 +8,7 @@ import ILogger from '../ILogger';
 import ILoggerModel from '../ILoggerModel';
 import ISyobocalProgramLookup from '../metadata/syobocal/ISyobocalProgramLookup';
 import ISeriesBackfillManageModel from '../operator/series/ISeriesBackfillManageModel';
+import ISeriesMaintenanceLock from '../operator/series/ISeriesMaintenanceLock';
 import ISeriesCommentRepairJournal, { RepairJournalEntry } from './ISeriesCommentRepairJournal';
 import ISeriesCommentRepairModel from './ISeriesCommentRepairModel';
 import {
@@ -67,6 +68,7 @@ export default class SeriesCommentRepairModel implements ISeriesCommentRepairMod
         @inject('ISyobocalProgramLookup') private programLookup: ISyobocalProgramLookup,
         @inject('ISeriesCommentRepairJournal') private journal: ISeriesCommentRepairJournal,
         @inject('ISeriesBackfillManageModel') private backfill: ISeriesBackfillManageModel,
+        @inject('ISeriesMaintenanceLock') private maintenanceLock: ISeriesMaintenanceLock,
     ) {
         this.log = logger.getLogger();
     }
@@ -77,15 +79,36 @@ export default class SeriesCommentRepairModel implements ISeriesCommentRepairMod
      * @return Promise<apid.SeriesCommentRepairStatus>
      */
     public async start(option: apid.SeriesCommentRepairOption = {}): Promise<apid.SeriesCommentRepairStatus> {
-        await this.ensureLoaded();
-        if (this.running) return this.status();
-
-        const seriesIds = SeriesCommentRepairModel.normalizeSeriesIds(option.seriesIds);
         if (option.dryRun === true) {
-            this.startDryRun(seriesIds);
+            await this.ensureLoaded();
+            if (this.running) return this.status();
+            this.startDryRun(SeriesCommentRepairModel.normalizeSeriesIds(option.seriesIds));
 
             return this.status();
         }
+        // 実行中の判定と保守ジョブの排他取得は await の前に行う (二重起動と、他の保守ジョブとの競合を防ぐ)
+        await this.ensureLoaded();
+        if (this.running) return this.status();
+        if (this.maintenanceLock.tryAcquire('comment-repair') === false) throw new Error('SeriesMaintenanceIsBusy');
+
+        let started = false;
+        try {
+            const status = await this.startRun(option);
+            started = this.running;
+            return status;
+        } finally {
+            // 実行が始まらなかった場合は排他を解放する (始まった実行は executeRun の終わりで解放する)
+            if (started === false) this.maintenanceLock.release('comment-repair');
+        }
+    }
+
+    /**
+     * 本実行の開始 (排他は呼び出し元で取得済み)
+     * @param option: apid.SeriesCommentRepairOption
+     * @return Promise<apid.SeriesCommentRepairStatus>
+     */
+    private async startRun(option: apid.SeriesCommentRepairOption): Promise<apid.SeriesCommentRepairStatus> {
+        const seriesIds = SeriesCommentRepairModel.normalizeSeriesIds(option.seriesIds);
 
         // バックフィルと同じ録画の話数を書き換えるため、同時には走らせない
         const backfill = await this.backfill.getStatus();
@@ -221,6 +244,8 @@ export default class SeriesCommentRepairModel implements ISeriesCommentRepairMod
         run.resumable = finished !== 'completed' && run.rolledBackAt === null;
         this.running = false;
         this.cancelRequested = false;
+        // 本実行の排他を解放する (start() で取得したもの)
+        this.maintenanceLock.release('comment-repair');
         this.log.system.info(
             `series comment repair: ${finished} runId=${run.runId} (processed=${run.seriesProcessed}/${run.seriesTotal}, ` +
                 `linked=${run.counts.linked}, created=${run.counts.broadcastsCreated}, ` +

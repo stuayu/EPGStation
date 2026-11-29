@@ -85,6 +85,8 @@ import SeriesImageModel from './api/series/SeriesImageModel';
 import ISeriesBackfillApiModel from './api/series/ISeriesBackfillApiModel';
 import SeriesBackfillApiModel from './api/series/SeriesBackfillApiModel';
 import ISeriesCommentRepairApiModel from './api/series/ISeriesCommentRepairApiModel';
+import ISeriesRepairApiModel from './api/series/ISeriesRepairApiModel';
+import SeriesRepairApiModel from './api/series/SeriesRepairApiModel';
 import SeriesCommentRepairApiModel from './api/series/SeriesCommentRepairApiModel';
 import IScheduleApiModel from './api/schedule/IScheduleApiModel';
 import ScheduleApiModel from './api/schedule/ScheduleApiModel';
@@ -140,6 +142,8 @@ import ISeriesDB from './db/ISeriesDB';
 import SeriesDB from './db/SeriesDB';
 import ISeriesBroadcastDB from './db/ISeriesBroadcastDB';
 import SeriesBroadcastDB from './db/SeriesBroadcastDB';
+import ISeriesRepairStateDB from './db/ISeriesRepairStateDB';
+import SeriesRepairStateDB from './db/SeriesRepairStateDB';
 import ISyobocalTitleDB from './db/ISyobocalTitleDB';
 import SyobocalTitleDB from './db/SyobocalTitleDB';
 import IAnnictWorkDB from './db/IAnnictWorkDB';
@@ -287,6 +291,12 @@ import IImportJobManageModel from './operator/recorded/IImportJobManageModel';
 import ImportJobManageModel from './operator/recorded/ImportJobManageModel';
 import ISeriesBackfillManageModel from './operator/series/ISeriesBackfillManageModel';
 import SeriesBackfillManageModel from './operator/series/SeriesBackfillManageModel';
+import ISeriesMaintenanceLock from './operator/series/ISeriesMaintenanceLock';
+import SeriesMaintenanceLock from './operator/series/SeriesMaintenanceLock';
+import ISeriesRepairManageModel from './operator/series/ISeriesRepairManageModel';
+import SeriesRepairManageModel from './operator/series/SeriesRepairManageModel';
+import ISeriesRecordingRepairer from './series/ISeriesRecordingRepairer';
+import SeriesRecordingRepairer from './series/SeriesRecordingRepairer';
 import ISeriesCommentRepairModel from './series/ISeriesCommentRepairModel';
 import SeriesCommentRepairModel from './series/SeriesCommentRepairModel';
 import ISeriesCommentRepairJournal from './series/ISeriesCommentRepairJournal';
@@ -550,6 +560,7 @@ export const set = (container: Container): void => {
     container.bind<IAnnictWatchSyncDB>('IAnnictWatchSyncDB').to(AnnictWatchSyncDB).inSingletonScope();
     container.bind<ISeriesDB>('ISeriesDB').to(SeriesDB).inSingletonScope();
     container.bind<ISeriesBroadcastDB>('ISeriesBroadcastDB').to(SeriesBroadcastDB).inSingletonScope();
+    container.bind<ISeriesRepairStateDB>('ISeriesRepairStateDB').to(SeriesRepairStateDB).inSingletonScope();
     container.bind<ISyobocalTitleDB>('ISyobocalTitleDB').to(SyobocalTitleDB).inSingletonScope();
     container.bind<IAnnictWorkDB>('IAnnictWorkDB').to(AnnictWorkDB).inSingletonScope();
     container.bind<IWikidataProgramDB>('IWikidataProgramDB').to(WikidataProgramDB).inSingletonScope();
@@ -643,6 +654,10 @@ export const set = (container: Container): void => {
         .bind<ISeriesCommentRepairModel>('ISeriesCommentRepairModel')
         .to(SeriesCommentRepairModel)
         .inSingletonScope();
+    // 保守ジョブ (バックフィル・自動修復・放送回コメント修復) の同時実行を防ぐ排他
+    container.bind<ISeriesMaintenanceLock>('ISeriesMaintenanceLock').to(SeriesMaintenanceLock).inSingletonScope();
+    container.bind<ISeriesRecordingRepairer>('ISeriesRecordingRepairer').to(SeriesRecordingRepairer).inSingletonScope();
+    container.bind<ISeriesRepairManageModel>('ISeriesRepairManageModel').to(SeriesRepairManageModel).inSingletonScope();
 
     container.bind<IUpdateManageModel>('IUpdateManageModel').to(UpdateManageModel).inSingletonScope();
 
@@ -776,6 +791,7 @@ export const set = (container: Container): void => {
         .bind<ISeriesCommentRepairApiModel>('ISeriesCommentRepairApiModel')
         .to(SeriesCommentRepairApiModel)
         .inSingletonScope();
+    container.bind<ISeriesRepairApiModel>('ISeriesRepairApiModel').to(SeriesRepairApiModel).inSingletonScope();
 
     container.bind<IRecordingApiModel>('IRecordingApiModel').to(RecordingApiModel).inSingletonScope();
 

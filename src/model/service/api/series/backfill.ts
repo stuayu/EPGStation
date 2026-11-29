@@ -12,6 +12,7 @@ export const post: Operation = async (req, res) => {
     } catch (e) {
         const message = api.getErrorMessage(e);
         if (message === 'SeriesLibraryFeatureIsDisabled') api.responseError(res, { code: 404, message });
+        else if (message === 'SeriesMaintenanceIsBusy') api.responseError(res, { code: 409, message });
         else api.responseServerError(res, message);
     }
 };
@@ -52,6 +53,7 @@ post.apiDoc = {
                 },
             },
         },
+        409: { description: '自動メタデータ修復・放送回コメント修復が実行中' },
         default: {
             description: '予期しないエラー',
             content: {

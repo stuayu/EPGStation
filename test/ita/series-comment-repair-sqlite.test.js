@@ -213,6 +213,7 @@ async function setup(dir, lookups) {
         lookupFrom(lookups),
         journal,
         backfill,
+        { tryAcquire: () => true, release: () => {}, current: () => null },
     );
     return { ds, seriesDB, broadcastDB, model, ids };
 }

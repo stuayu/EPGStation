@@ -165,7 +165,16 @@ function createWorld({ series = [], episodes = [], links = [], lookups = {}, bac
 
     const backfill = { getStatus: async () => ({ state: world.backfillState }) };
 
-    world.deps = [logger, seriesDB, broadcastDB, settingsDB, programLookup, journal, backfill];
+    // 保守ジョブの排他 (SeriesMaintenanceLock と同じ振る舞い)
+    let holder = null;
+    const maintenanceLock = {
+        tryAcquire: owner => (holder !== null ? false : ((holder = owner), true)),
+        release: owner => {
+            if (holder === owner) holder = null;
+        },
+        current: () => holder,
+    };
+    world.deps = [logger, seriesDB, broadcastDB, settingsDB, programLookup, journal, backfill, maintenanceLock];
     return world;
 }
 
@@ -416,6 +425,14 @@ test('再開できる実行があるのに別の作品を指定すると拒否�
     await assert.rejects(model.start({ seriesIds: [1] }), /CommentRepairResumableRunExists/u);
     await assert.rejects(model.start({ seriesIds: [] }), /InvalidRequestBody/u);
     await assert.rejects(model.start({ seriesIds: 'x' }), /InvalidRequestBody/u);
+});
+
+test('他の保守ジョブ (自動メタデータ修復など) が保持中は修復を開始しない', async () => {
+    const world = basicWorld();
+    // 保守ジョブの排他が取れない状態にする
+    world.deps[7] = { tryAcquire: () => false, release: () => {}, current: () => 'repair' };
+    const model = new SeriesCommentRepairModel(...world.deps);
+    await assert.rejects(model.start({}), { message: 'SeriesMaintenanceIsBusy' });
 });
 
 test('バックフィル実行中は修復を開始しない', async () => {

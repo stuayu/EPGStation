@@ -21,6 +21,7 @@ import IWikidataProgramDictionary from './model/metadata/wikidata/IWikidataProgr
 import ISyobocalTitleDictionary from './model/metadata/syobocal/ISyobocalTitleDictionary';
 import IImportWatchManageModel from './model/operator/recorded/IImportWatchManageModel';
 import ISeriesStartupPipeline from './model/operator/series/ISeriesStartupPipeline';
+import ISeriesRepairManageModel from './model/operator/series/ISeriesRepairManageModel';
 import ISeriesMetadataFiller from './model/series/ISeriesMetadataFiller';
 import IRecordingManageModel from './model/operator/recording/IRecordingManageModel';
 import IReservationManageModel from './model/operator/reservation/IReservationManageModel';
@@ -209,6 +210,11 @@ const runOperator = async () => {
     // (featureFlags.seriesLibrary 有効時のみ。seriesStartup.enable: false で無効化できる)
     const seriesStartupPipeline = container.get<ISeriesStartupPipeline>('ISeriesStartupPipeline');
     seriesStartupPipeline.schedule();
+
+    // 欠落した話数・放送回を放送予定と作品辞書で後から補完する自動修復 (SERIES-04)。起動後の初回と定期実行を予約する
+    // (seriesRepair.enable: false で無効化。保守ジョブとは排他する)
+    const seriesRepairManage = container.get<ISeriesRepairManageModel>('ISeriesRepairManageModel');
+    seriesRepairManage.schedule();
 
     // 設定変更を受け取って再適用できるようにする
     const configOverlayLoader = container.get<IConfigOverlayLoader>('IConfigOverlayLoader');

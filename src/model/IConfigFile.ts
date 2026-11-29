@@ -645,6 +645,25 @@ export default interface IConfigFile {
         maxTokensLimit?: number;
     };
 
+    // 既存録画の自動メタデータ修復 (SERIES-04)。話数・サブタイトル・放送回が欠落した録画だけを、
+    // 情報源 (放送予定・作品辞書) で後から補完する。LLM は使わない。featureFlags.seriesLibrary が有効な場合のみ動く
+    seriesRepair?: {
+        // false で定期実行と起動後の実行を止める (手動の開始 API は動く)。既定 true
+        enable?: boolean;
+        // サーバー起動から最初の補完までの待ち時間 (ms)。既定 600000 (10 分)
+        delayMs?: number;
+        // 定期補完の間隔 (ms)。直前の実行の終わりから数える。既定 21600000 (6 時間)
+        intervalMs?: number;
+        // 1 チャンクで取得する録画件数。既定 25 (1〜500)
+        chunkSize?: number;
+        // 1 回の実行で処理する録画件数の上限。残りは次回の定期実行で続きから処理する。既定 100
+        maxItemsPerRun?: number;
+        // チャンク間の待機時間 (ms)。既定 750
+        chunkIntervalMs?: number;
+        // 判定不能 (情報源に番組情報が無い) の録画を再確認する期限 (日)。7〜30 に丸める。既定 14
+        noDataRecheckDays?: number;
+    };
+
     // サーバー起動時のシリーズ照合パイプライン (featureFlags.seriesLibrary 有効時は既定で動作する)。
     // 作品辞書の自動同期の完了を待ってから、未リンク録画のバックフィルを自動実行する
     seriesStartup?: {
