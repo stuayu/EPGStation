@@ -15,6 +15,8 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- バージョンを 2.18.0-stuayu へ上げた (次期改修 v3) → 2026-11-29
+- ネイティブアプリのアイコンを Web UI のアイコンへ揃えた → 2026-11-29
 - DLNA MediaServer (録画の LAN 公開) → 2026-11-29
 - ホームに「視聴を続ける」「次の話」を追加 → 2026-11-29
 - DLNA 外部録画 (非保護) の直接再生 API → 2026-11-29
@@ -143,6 +145,16 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
 ## 2026-11-29
+
+### バージョンを 2.18.0-stuayu へ上げた (次期改修 v3)
+
+プレイヤー統合 (ネイティブ操作バー・再読み込み・直接再生)、シリーズ情報の自動修復と表示修正、DLNA 外部録画の再生をまとめた大規模改修のため、マイナーを上げた。`package.json` / `package-lock.json` と `client/package.json` / `client/package-lock.json` の 4 ファイルだけを更新する (リリースタグ `X.Y.Z-stuayu-YYMMDD` は従来どおり公開時に別に付ける)。モバイルアプリ自体の版 (`mobile/package.json` の 0.1.0、Android `versionName` / iOS `MARKETING_VERSION` の 1.0) は別系統のため変えていない。
+
+### ネイティブアプリのアイコンを Web UI のアイコンへ揃えた
+
+ネイティブアプリ (Capacitor) のアイコンが Capacitor 既定の画像のままで、ブラウザのタブや PWA に出ているアイコン (白地に青いテレビ) と違っていた。`client/public/icon/ios-large.png` を元に、`tools/mobile/generate-app-icons.py` で iOS (1024px、アルファ無し) と Android (レガシー・丸・アダプティブ前景の 5 密度) を生成して置き換えた。再生成は `uv run --with pillow python tools/mobile/generate-app-icons.py`。
+
+注意点: Android のアダプティブ前景は、ランチャーが円形に切り抜いても欠けないよう、テレビを 66% に縮小して中央へ置く (81% だと四隅が円からはみ出した)。背景は `values/ic_launcher_background.xml` の白のまま。元画像を差し替えたときだけ再実行する。実機のランチャーでの見え方は未確認。
 
 ### DLNA MediaServer (録画の LAN 公開)
 

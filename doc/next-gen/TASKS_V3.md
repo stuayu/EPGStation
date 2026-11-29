@@ -62,3 +62,5 @@ Wave 1 統合後のベースライン (macOS、統合ブランチ): compile / li
 | D2a (DLNA-02/03 再生可否 API・非保護/保護の再生経路) | - | 実装中 |
 | SERIES-05 品質検査バッチ / S3 配線 / SERIES-06 管理 UI | - | 待ち (S4a の状態保存とキューの契約確定後) |
 | DLNA 再生 UI / ExternalDlna の VideoParam | - | 待ち (D2a の API 契約確定後) |
+| ICON (ネイティブアプリのアイコンを Web UI のアイコンへ揃える) | 指示役 | 統合済み (利用者の追加依頼)。生成スクリプト `tools/mobile/generate-app-icons.py`。実機のランチャー・ホーム画面での見え方は未検証 |
+| VERSION (2.17.0-stuayu → 2.18.0-stuayu) | 指示役 | 統合済み (利用者の追加依頼)。モバイルアプリ自体の版 (0.1.0 / 1.0) は別系統のため据え置き |
