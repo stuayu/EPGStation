@@ -46,14 +46,19 @@
 
 ## 状態
 
+Wave 1 統合後のベースライン (macOS、統合ブランチ): compile / lint / format:check / client build 成功。UT 3221 件 (成功 3220・skip 1・失敗 0)、ITA 241 件、sidecar pytest 135 件すべて成功。
+
 | ID | 担当 | 状態 |
 | --- | --- | --- |
-| S1 (SERIES-01/02 + API 型) | implementer | 実装中 (`v3/s1`) |
-| S3 (SERIES-03 util / selector / UI) | implementer-high | 実装中 (`v3/s3`)。呼び出し側の配線は S1 統合後 |
-| D1 (DLNA-01/04/05 三値・リソース属性) | implementer | 実装中 (`v3/d1`) |
-| PA (PLAYER-05 ネイティブ再読み込み時の一時停止維持) | implementer | 実装中 (`v3/pa`) |
-| PB (PLAYER-02 ネイティブ操作 UI 部品) | implementer-high | 実装中 (`v3/pb`)。NativeVideo.vue への配線は PA 統合後 |
-| PC (PLAYER-04/06 直接再生設定・ソース判定 + innerHTML 修正) | implementer | 実装中 (`v3/pc`) |
-| PLAYER-01 / 03 / 07 / 08 | - | 待ち (Wave 2。VideoContainer.vue を PC が先に触るため直列) |
-| SERIES-04/05/06 (自動修復・品質バッチ・管理 UI) | - | 待ち (S1 / S3 の契約確定後) |
-| DLNA-02/03 (再生 UI・サーバ経路・DTCP) | - | 待ち (D1 後。DTCP は pydtcpip の公開ストリーミング API の確認が先) |
+| S1 / S1b (SERIES-01/02 + 展開キー) | implementer | 統合済み。実ブラウザ未検証 |
+| S3 (SERIES-03 util / selector / UI) | implementer-high | 統合済み。**呼び出し側 (SeriesEpisodesApiModel / SeriesCollectionApiModel) に inspection 等が未配線のため、本番で正常相当はまだ出ない** |
+| D1 (DLNA-01/04/05 三値・リソース属性) | implementer | 統合済み (詳細ダイアログの文言を指示役が修正)。実機 (DMR-BRW560) 未検証 |
+| PA (PLAYER-05) | implementer | 統合済み。実機未検証。バッファリング中の一時停止不可は W2-A で直す |
+| PB (PLAYER-02 部品) | implementer-high | 統合済み。NativeVideo への配線は W2-A |
+| PC (PLAYER-04/06 + innerHTML) | implementer | 統合済み。iOS 無変換は無効 (プラグインが .m3u8 以外を拒否、API に container 無し) |
+| W2-A (NativeVideo 配線 + ネイティブ画質メニュー + 操作 API) | - | 実装中 |
+| W2-B (PLAYER-01/03/07/08 VideoContainer / BaseVideo / NormalVideo) | - | 実装中 |
+| S4a (SERIES-04 自動修復バッチ) | - | 実装中 |
+| D2a (DLNA-02/03 再生可否 API・非保護/保護の再生経路) | - | 実装中 |
+| SERIES-05 品質検査バッチ / S3 配線 / SERIES-06 管理 UI | - | 待ち (S4a の状態保存とキューの契約確定後) |
+| DLNA 再生 UI / ExternalDlna の VideoParam | - | 待ち (D2a の API 契約確定後) |
