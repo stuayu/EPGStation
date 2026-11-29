@@ -133,7 +133,7 @@ Release が成果物を再利用するための条件 (すべて満たすこと)
 6. **Settings > Actions > General で fork PR の workflow 実行を承認制にする** (外部からの PR で workflow を走らせる前に確認するため)。
 7. **既定の GITHUB_TOKEN 権限を読み取りにする。** workflow ごとに権限は明示しているので、これは保険。
 
-Docker Hub などの認証情報は、使う job にだけ渡し、main とタグの run からだけ読めるようにする。この点は設計 (DESIGN.md) に明記されていないため、設定時に確認する。
+コンテナの公開先は GitHub Container Registry (ghcr.io) だけで、認証は実行ごとの GITHUB_TOKEN を使う (Docker Hub の認証情報は持たない)。ほかの認証情報を追加する場合は、使う job にだけ渡し、main とタグの run からだけ読めるようにする。この点は設計 (DESIGN.md) に明記されていないため、設定時に確認する。
 
 ## 7. 性能の測り方
 
@@ -202,4 +202,4 @@ gh cache delete --all --succeed-on-no-caches
 - artifact は保持期限で自動的に消える。手で消す必要は通常ない。
 - **Release の再利用は main の最新成功 run の成果物を使う。** その run の成果物を消すと、次の Release は再ビルドになる (失敗はしない)。
 - run を消すと、その run の artifact も消える (`gh run delete <run-id>`)。古い run をまとめて消す場合も、main の最新成功 run は残す。
-- Docker Hub 上の古い digest の整理は、この設計 (DESIGN.md) に含まれていない。必要になったら別途決める。
+- GitHub Container Registry 上の古い digest の整理は、この設計 (DESIGN.md) に含まれていない。必要になったら別途決める。

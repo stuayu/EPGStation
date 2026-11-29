@@ -167,7 +167,7 @@ npm run recover-channel-name   # 過去の録画の放送局名を復元 (既定
 - 設定は `config/config.yml` (テンプレートから起動時に自動コピー)。ログ設定は `config/{operator,service,epgUpdater}LogConfig.yml`
 - マイグレーションは起動時に自動実行 (`migrationsRun: true`)
 - Docker: `Dockerfile.alpine` / `Dockerfile.debian` のマルチステージ
-- CI: `ci.yml` が検査と 3 OS × Node 24 のビルドを実行し、`docker.yml` は Docker Hub へ公開する。`release.yml` は検証済み成果物を再利用し、条件を満たさない場合は再ビルドする
+- CI: `ci.yml` が検査と 3 OS × Node 24 のビルドを実行し、`docker.yml` は GitHub Container Registry (`ghcr.io/stuayu/epgstation`) へ公開する。`release.yml` は検証済み成果物を再利用し、条件を満たさない場合は再ビルドする
 - データ放送 (BML) は `web-bml` を npm 依存として使うだけで追加のビルド手順は無い
 
 ## 主要機能と実装場所

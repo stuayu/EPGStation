@@ -2,8 +2,8 @@
 
 | ブランチ | 状態                                                                                                                                                                                       |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| main     | [![build](https://github.com/stuayu/EPGStation/actions/workflows/build-validation.yml/badge.svg?branch=main)](https://github.com/stuayu/EPGStation/actions/workflows/build-validation.yml) |
-| test     | [![build](https://github.com/stuayu/EPGStation/actions/workflows/build-validation.yml/badge.svg?branch=test)](https://github.com/stuayu/EPGStation/actions/workflows/build-validation.yml) |
+| main     | [![build](https://github.com/stuayu/EPGStation/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/stuayu/EPGStation/actions/workflows/ci.yml) |
+| test     | [![build](https://github.com/stuayu/EPGStation/actions/workflows/ci.yml/badge.svg?branch=test)](https://github.com/stuayu/EPGStation/actions/workflows/ci.yml) |
 
 [Mirakurun](https://github.com/Chinachu/Mirakurun) を使用した録画管理ソフト [l3tnun/EPGStation](https://github.com/l3tnun/EPGStation) のフォーク版です。
 モバイルフレンドリーな Web インターフェイスはそのままに、**Windows 完全対応**・**県外地上波 (NW1〜NW40)**・**シリーズ管理**などを追加しています。
@@ -113,7 +113,8 @@ Windows でサービスとして常駐させる場合は `npm run install-win-se
 
 ### Docker
 
-タグを打つたびに `ghcr.io/stuayu/epgstation` へマルチアーキテクチャのイメージを公開しています。
+`main` への push とリリースタグのたびに、GitHub Container Registry の `ghcr.io/stuayu/epgstation` へマルチアーキテクチャのイメージを公開しています。
+開発版は `main` / `main-alpine` です。
 `latest` / `<バージョン>` は Debian ベース、`alpine` サフィックス付きは Alpine ベースです
 (Dockerfile は `Dockerfile.debian` / `Dockerfile.alpine`)。
 
