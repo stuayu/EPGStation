@@ -51,7 +51,6 @@ jobs:
         id: install
         with:
           directory: EPGStation
-          cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Windows service manager
         if: runner.os == 'Windows'
         run: npm install winser -g
@@ -61,10 +60,10 @@ jobs:
         run: echo "path=$(npm config get cache)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: mirakurun-cache
-        if: hashFiles('Mirakurun/package-lock.json') != ''
+        # Mirakurun は lock を持たず依存の版が動くため、node_modules ではなくダウンロードだけを保存する
         with:
           path: ${{ steps.npm-cache.outputs.path }}
-          key: mirakurun-${{ runner.os }}-${{ runner.arch }}-${{ steps.revision.outputs.revision }}-${{ hashFiles('Mirakurun/package-lock.json') }}
+          key: mirakurun-npm-${{ runner.os }}-${{ runner.arch }}-${{ steps.revision.outputs.revision }}-${{ hashFiles('Mirakurun/package.json') }}
       - name: Install Mirakurun
         id: mirakurun
         shell: bash
@@ -74,10 +73,10 @@ jobs:
           if [ -f package-lock.json ]; then npm ci --timing; else npm install --timing; fi
           echo "seconds=$((SECONDS-start))" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && hashFiles('Mirakurun/package-lock.json') != '' && steps.mirakurun-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.mirakurun-cache.outputs.cache-hit != 'true'
         with:
           path: ${{ steps.npm-cache.outputs.path }}
-          key: mirakurun-${{ runner.os }}-${{ runner.arch }}-${{ steps.revision.outputs.revision }}-${{ hashFiles('Mirakurun/package-lock.json') }}
+          key: mirakurun-npm-${{ runner.os }}-${{ runner.arch }}-${{ steps.revision.outputs.revision }}-${{ hashFiles('Mirakurun/package.json') }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.web-artifact }}

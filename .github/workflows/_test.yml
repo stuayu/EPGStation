@@ -21,8 +21,6 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/node-install
         id: install
-        with:
-          cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Compile
         id: compile
         run: |
@@ -72,8 +70,6 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/node-install
         id: install
-        with:
-          cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Fetch tags for UT
         if: matrix.check == 'ut'
         # release-tag.test.js が実在する全タグを判定する。浅い checkout にはタグが無い
@@ -83,7 +79,6 @@ jobs:
         uses: ./.github/actions/node-install
         with:
           directory: client
-          cache: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-dist

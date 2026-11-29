@@ -2,7 +2,7 @@
 
 ## 原則
 1. 一度ビルド・検証した成果物を Release で再利用する。再ビルドは最後の手段で、そのときも main の共通キャッシュを使う。
-2. キャッシュは速度のためだけ。未命中でも通り、検査は省略しない。node_modules / .venv / 秘密情報は保存しない。
+2. キャッシュは速度のためだけ。未命中でも通り、検査は省略しない。node_modules は lock・package.json・.npmrc・OS image・arch・node と npm の完全な版が一致するときだけ共有し、復元後に lock との一致と native addon の動作を検査する (不一致なら npm ci)。.venv / 秘密情報は保存しない。
 3. permissions は既定 `contents: read`。checkout は `persist-credentials: false`。外部 Action は pins.md の SHA 固定 + バージョンコメント。`${{ }}` の利用者入力を run に直接展開せず env 経由。`pull_request_target` は使わない。
 4. 全 job に timeout-minutes。再利用 workflow は `on: workflow_call` のみ。
 
@@ -34,11 +34,11 @@
 - `ci.yml` 最後の job **`gate`** (表示名は PR と main だけ `CI Gate`、それ以外は `CI Gate (branch)`。`if: always()`): 必要 job が success または意図した skipped のときだけ成功。main では `gate` の成功が Release での再利用条件。
 
 ## キャッシュキー
-- npm: setup-node の `cache: npm` + `cache-dependency-path` に使う lockfile だけ。Mirakurun は revision と lockfile。
+- npm: `.github/actions/node-install` が node_modules (`modules-v1-…`、CI・Release・nightly で共通) とダウンロード (`npm-…`) を扱う。node_modules の保存は main と同じリポジトリの PR (PR の分はその PR からしか読めない)。Mirakurun は lock を持たないためダウンロードだけを revision と package.json で保存する。
 - Gradle: gradle/actions/setup-gradle のみ (`cache-read-only: ${{ github.ref != 'refs/heads/main' }}`)。手動 cache を重ねない。
 - SwiftPM: `swiftpm-${{ runner.os }}-${{ runner.arch }}-xcode<ver>-${{ hashFiles(Package.resolved, Package.swift) }}`、restore-keys は xcode<ver> まで。
 - pip: setup-python `cache: pip`。
-- Docker: gha `scope=<distro>-<arch>`。書き込みは main のみ。
+- Docker: gha `scope=<distro>-<arch>`、`mode=max` (npm ci の層まで)。書き込みは main のみ。
 - 保存は原則 main のみ (restore / save を分離)。タグの run が読めるのは main のキャッシュだけである点に注意。
 
 ## Release の再利用条件 (F)

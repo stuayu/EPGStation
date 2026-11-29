@@ -29,18 +29,19 @@
 ## 2. キャッシュ一覧
 
 キャッシュは速度のためだけに使う。キャッシュが無くても処理は通り、検査は省略しない。
-`node_modules` / `.venv` / 秘密情報は保存しない。
+`node_modules` は復元後に lock との一致と native addon の動作を検査し、使えなければ `npm ci` へ戻る。`.venv` / 秘密情報は保存しない。
 
 GitHub の既定の保持ルール: 7 日アクセスが無いものは削除される。リポジトリ全体の上限は 10 GB で、超えると古いものから削除される。
 
 | キャッシュ | 対象 | キー | 保存条件 | 復元条件 | 保持 |
 | --- | --- | --- | --- | --- | --- |
-| npm | `setup-node` の `cache: npm` | 利用する lockfile の hash (`cache-dependency-path`) | main のみ保存 | 同じ lockfile の hash | GitHub の既定 |
-| Mirakurun ビルド | Mirakurun の build 結果 | Mirakurun の revision と lockfile | main のみ保存 | 同じ revision と lockfile | GitHub の既定 |
+| node_modules | `.github/actions/node-install` | `modules-v1-<OS image>-<arch>-node<版>-npm<版>-<dir>-<hash(lock, package.json, .npmrc)>` | main と、同じリポジトリの PR (PR の分はその PR だけが読める。fork・dependabot は保存しない) | 完全一致だけ。CI・Release・nightly で共通 | GitHub の既定 |
+| npm のダウンロード | 同上 (node_modules が使えないときだけ復元) | `npm-<os>-<arch>-<lock hash>` | main のみ保存 | 完全一致 | GitHub の既定 |
+| Mirakurun のダウンロード | `_build.yml` | `mirakurun-npm-<os>-<arch>-<revision>-<package.json hash>` | main のみ保存 | 完全一致 (lock が無いため node_modules は保存しない) | GitHub の既定 |
 | Gradle | `gradle/actions/setup-gradle` | ライブラリが管理 (手動の cache は重ねない) | main のみ書き込み (`cache-read-only` は main 以外で true) | ライブラリが管理 | GitHub の既定 |
 | SwiftPM | iOS の依存 | `swiftpm-<os>-<arch>-xcode<ver>-<hash(Package.resolved, Package.swift)>` | main のみ保存 | 同じ xcode 版の最新 (restore-keys は `xcode<ver>` まで) | GitHub の既定 |
 | pip | `setup-python` の `cache: pip` | ライブラリが管理 | main のみ保存 | ライブラリが管理 | GitHub の既定 |
-| Docker BuildKit | `type=gha`、`scope=<distro>-<arch>` | scope ごと | main のみ書き込み (PR・タグは読むだけ) | scope が一致するもの | GitHub の既定 |
+| Docker BuildKit | `type=gha`、`scope=<distro>-<arch>`、`mode=max` (npm ci の層まで) | scope ごと | main のみ書き込み (PR・タグは読むだけ) | scope が一致するもの | GitHub の既定 |
 
 注意:
 - 保存は原則 main のみ。restore と save は分ける。
