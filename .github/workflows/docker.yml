@@ -84,8 +84,9 @@ jobs:
             run_id=$RUN_ID
           else
             if [[ -n "$RUN_ID" ]]; then
-              # main 版の再利用: ci.yml の main push の run だけを受け付ける (workflow_call の経路に限る)。
-              [[ "$EVENT" == workflow_call && "$RUN_ID" =~ ^[0-9]+$ ]] || { echo 'digest-run-id is only accepted from workflow_call' >&2; exit 1; }
+              # main 版の再利用: ci.yml の main push で、その run 自身の digest だけを受け付ける。
+              # 再利用 workflow の event_name は workflow_call ではなく呼び出し元のもの (push) になる。
+              [[ "$EVENT" == push && "$GITHUB_REF_NAME" == main && "$RUN_ID" =~ ^[0-9]+$ && "$RUN_ID" == "$CURRENT_RUN_ID" ]] || { echo 'digest-run-id is only accepted from the same main push run' >&2; exit 1; }
               run_id=$RUN_ID
             else
               run_id=$CURRENT_RUN_ID
