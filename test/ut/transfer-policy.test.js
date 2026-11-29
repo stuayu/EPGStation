@@ -8,7 +8,7 @@ const { parseTransferProtection, parseTransferMeta, toTransferJobView } = requir
 
 const known = copyCount => ({ copyCount, known: true, source: 'metadata' });
 const unknown = { copyCount: null, known: false, source: '' };
-const base = { mode: 'move', isItem: true, isProtected: false, isMoveSupported: true, protection: known(3), totalBytes: 1000, space: 'ok' };
+const base = { mode: 'move', isItem: true, isProtected: false, moveSupport: 'supported', protection: known(3), totalBytes: 1000, space: 'ok' };
 
 test('残りコピー 0 の移動は最後の Move として警告し、コピーは拒否する', () => {
     const last = TransferPolicy.evaluatePreview({ ...base, protection: known(0) });
@@ -39,7 +39,7 @@ test('保護録画は警告し、容量不足と Move 不可は拒否する', ()
     const noDir = TransferPolicy.evaluatePreview({ ...base, space: 'no-dir' });
     assert.deepEqual(noDir.rejects, ['NO_RECORDED_DIR']);
 
-    const unsupported = TransferPolicy.evaluatePreview({ ...base, isMoveSupported: false });
+    const unsupported = TransferPolicy.evaluatePreview({ ...base, moveSupport: 'unsupported' });
     assert.deepEqual(unsupported.rejects, ['MOVE_NOT_SUPPORTED']);
 });
 
@@ -126,4 +126,23 @@ test('DB の JSON 列は壊れていても例外にせず null として扱い�
     assert.equal(view.createdAt, 5);
     assert.equal(view.meta.channelName, 'NHK');
     assert.equal(view.finalizeSent, false);
+});
+
+test('Move 対応の三値: unsupported だけ拒否し、unknown (省略・旧キャッシュ) は拒否しない', () => {
+    const unknown = TransferPolicy.evaluatePreview({ ...base, moveSupport: 'unknown' });
+    assert.deepEqual(unknown.rejects, [], '省略は非対応の証拠にしない');
+    assert.equal(unknown.rejects.includes('MOVE_NOT_SUPPORTED'), false);
+
+    const supported = TransferPolicy.evaluatePreview({ ...base, moveSupport: 'supported' });
+    assert.deepEqual(supported.rejects, []);
+});
+
+test('保存済みメタデータの moveSupport を読む: 新キーが無い旧キャッシュは unknown、旧 boolean から推定しない', () => {
+    assert.equal(TransferPolicy.readMoveSupportStatus({ status: 'supported', source: 'protocol_info' }), 'supported');
+    assert.equal(TransferPolicy.readMoveSupportStatus({ status: 'unsupported', source: 'protocol_info' }), 'unsupported');
+    assert.equal(TransferPolicy.readMoveSupportStatus({ status: 'unknown', source: null }), 'unknown');
+    assert.equal(TransferPolicy.readMoveSupportStatus(undefined), 'unknown', '旧キャッシュ (キー無し)');
+    assert.equal(TransferPolicy.readMoveSupportStatus(null), 'unknown');
+    assert.equal(TransferPolicy.readMoveSupportStatus('supported'), 'unknown', '形が違えば unknown');
+    assert.equal(TransferPolicy.readMoveSupportStatus({ status: 'bogus' }), 'unknown');
 });

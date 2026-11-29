@@ -28,6 +28,20 @@ export type DlnaSidecarMethod =
     | 'stopReceive';
 
 /**
+ * 機能 (Move など) の対応状況の三値。
+ * - supported: 機器が対応と示した
+ * - unsupported: 機器が非対応と示した (または形式を解釈できなかった)
+ * - unknown: 機器が値を省略した・未観測。非対応とは限らないため、拒否の根拠にしない
+ */
+export type DlnaSupportStatus = 'supported' | 'unsupported' | 'unknown';
+
+/** 機能の対応状況。source は取得元 (unknown のときは null) */
+export interface DlnaSupportValue {
+    status: DlnaSupportStatus;
+    source: string | null;
+}
+
+/**
  * 機器が報告したコピー回数などの保護情報。「不明」と「0」を区別するため known を持つ。
  */
 export interface DlnaProtectionValue {
@@ -78,7 +92,12 @@ export interface DlnaResource {
     isDtcp: boolean;
     /** 原本画質か。null = 確認できない (Original unconfirmed) */
     isOriginal: boolean | null;
-    isConverted: boolean;
+    /** 変換版か。null = 確認できない (旧 sidecar は常に bool) */
+    isConverted: boolean | null;
+    /** 移動専用の版か (pydtcpip の variant.is_move_only)。版の情報が無いときは省略または null。旧 sidecar は省略 */
+    isMoveOnly?: boolean | null;
+    /** 版の種別 (main / mobile)。版の情報が無いときは省略または null。旧 sidecar は省略 */
+    variantKind?: string | null;
     qualityLabel: string | null;
     durationMs: number | null;
     resolution: string | null;
@@ -113,8 +132,17 @@ export interface DlnaItem {
     resources: DlnaResource[];
     /** 残りコピー回数 (取得状態つき) */
     remainingCopies: DlnaProtectionValue;
+    /** 旧フィールド: moveSupport が supported のときだけ true */
     isMoveSupported: boolean;
+    /** 旧フィールド: transactionMoveSupport が supported のときだけ true */
     isTransactionMoveSupported: boolean;
+    /**
+     * Move 対応の三値。旧 sidecar は省略する (利用側は unknown として扱う)。
+     * unknown は「機器が広告しなかった」で、非対応とは区別する
+     */
+    moveSupport?: DlnaSupportValue;
+    /** transaction Move 対応の三値。旧 sidecar は省略する */
+    transactionMoveSupport?: DlnaSupportValue;
     /** 放送局名 (DIDL-Lite の upnp:channelName)。機器が返さなければ null */
     channelName?: string | null;
     /** チャンネル番号 (upnp:channelNr)。機器の書式のまま */

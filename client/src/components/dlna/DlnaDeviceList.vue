@@ -19,7 +19,7 @@
                         {{ device.online === true ? 'オンライン' : 'オフライン' }}
                     </v-chip>
                     <v-chip size="small" variant="outlined">{{ device.profile }}</v-chip>
-                    <v-chip v-if="isUnverified(device)" size="small" color="warning" variant="tonal">未検証の機種</v-chip>
+                    <v-chip v-if="isUnverified(device)" size="small" color="warning" variant="tonal">互換性未検証</v-chip>
                 </div>
                 <div class="text-caption">最終同期: {{ formatTime(device.lastSyncedAt) }}</div>
                 <div v-if="device.online !== true" class="text-caption text-warning">

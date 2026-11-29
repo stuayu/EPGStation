@@ -22,9 +22,13 @@
                     <dd>{{ item.metadata.writeStatus ?? '機器が返していません' }}</dd>
                     <dt>移動</dt>
                     <dd>
-                        <span v-if="blockReason === null">移動できます</span>
+                        <span v-if="blockReason === null">{{
+                            item.metadata.moveSupport.status === 'unknown' ? '移動を試行できます (機器の対応は未確認)' : '移動できます'
+                        }}</span>
                         <span v-else class="text-error">{{ blockReason }}</span>
                     </dd>
+                    <dt>機器の移動対応</dt>
+                    <dd>{{ moveSupportText }}</dd>
                 </dl>
 
                 <div class="text-subtitle-2 mt-3 mb-1">画質 (配信リソース)</div>
@@ -74,7 +78,13 @@
 import container from '@/model/ModelContainer';
 import { DlnaItemView, DlnaResourceSummary } from '@/model/api/dlna/DlnaTypes';
 import IDlnaBrowseState from '@/model/state/dlna/IDlnaBrowseState';
-import { formatBroadcastStart, formatCopyControl, formatDurationLabel, getMoveBlockReason } from '@/util/DlnaItemUtil';
+import {
+    describeMoveSupport,
+    formatBroadcastStart,
+    formatCopyControl,
+    formatDurationLabel,
+    getMoveBlockReason,
+} from '@/util/DlnaItemUtil';
 import { formatTransferBytes } from '@/util/TransferUtil';
 import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
 
@@ -116,6 +126,10 @@ class DlnaItemDetailDialog extends Vue {
 
     get durationText(): string {
         return this.item === null ? '—' : formatDurationLabel(this.item.durationSec);
+    }
+
+    get moveSupportText(): string {
+        return this.item === null ? '—' : describeMoveSupport(this.item.metadata.moveSupport);
     }
 
     get copyLabel(): string {
