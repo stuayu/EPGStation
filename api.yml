@@ -47,6 +47,35 @@ paths:
                 '200': { description: コンテンツ一覧, content: { application/json: { schema: { $ref: '#/components/schemas/DlnaItemPage' } } } }
                 '404': { description: 機器が存在しない }
                 '409': { description: DLNA 無効 }
+    /dlna/devices/{deviceId}/items/{itemId}/stream:
+        parameters:
+            - { name: deviceId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            - { name: itemId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            - { name: resource, in: query, required: true, schema: { type: integer, minimum: 1 } }
+        get:
+            summary: 非保護の DLNA 録画を再生
+            tags: [dlna]
+            responses:
+                '200': { description: 録画データ }
+                '206': { description: 範囲指定の録画データ }
+                '403': { description: 保護された録画 (PROTECTED) }
+                '404': { description: 録画が存在しない }
+                '409': { description: 録画または機器が利用できない }
+                '416': { description: 範囲指定が不正 }
+                '502': { description: 上流エラー }
+                '503': { description: 同時接続数超過 }
+        head:
+            summary: 非保護の DLNA 録画のヘッダーを取得
+            tags: [dlna]
+            responses:
+                '200': { description: 録画のヘッダー }
+                '206': { description: 範囲指定のヘッダー }
+                '403': { description: 保護された録画 (PROTECTED) }
+                '404': { description: 録画が存在しない }
+                '409': { description: 録画または機器が利用できない }
+                '416': { description: 範囲指定が不正 }
+                '502': { description: 上流エラー }
+                '503': { description: 同時接続数超過 }
     /dlna/discover:
         post:
             summary: 機器を探索

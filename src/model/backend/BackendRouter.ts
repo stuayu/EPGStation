@@ -62,7 +62,13 @@ export default class BackendRouter implements IBackendRouter {
         // 追加バックエンドの無い従来構成では、遮断によって既存の接続動作を変えない。
         if (this.registry.getEntries().length === 1 && candidates[0]?.id === DEFAULT_BACKEND_ID) return candidates;
 
-        return candidates.filter(provider => monitor.canAttempt(provider.id));
+        const localCandidates = candidates.filter(provider =>
+            monitor.canAttemptLocally === undefined
+                ? monitor.canAttempt(provider.id)
+                : monitor.canAttemptLocally(provider.id),
+        );
+        const available = localCandidates.filter(provider => !(monitor.isRemoteOpen?.(provider.id) ?? false));
+        return available.length === 0 ? localCandidates : available;
     }
 
     /**
@@ -81,9 +87,19 @@ export default class BackendRouter implements IBackendRouter {
             .filter(entry => entry.policy.isDefault === false && this.isRecordingEligible(entry, channelId))
             .sort(compareByPriority)
             .map(entry => entry.provider)
-            .filter(provider => this.healthMonitor?.canAttempt(provider.id) ?? true);
+            .filter(
+                provider =>
+                    this.healthMonitor?.canAttemptLocally?.(provider.id) ??
+                    this.healthMonitor?.canAttempt(provider.id) ??
+                    true,
+            );
 
-        return defaultProvider === undefined ? additional : [defaultProvider, ...additional];
+        const candidates = defaultProvider === undefined ? additional : [defaultProvider, ...additional];
+        if (this.healthMonitor?.isRemoteOpen === undefined) return candidates;
+        return [
+            ...candidates.filter(provider => !this.healthMonitor?.isRemoteOpen(provider.id)),
+            ...candidates.filter(provider => this.healthMonitor?.isRemoteOpen(provider.id)),
+        ];
     }
 
     /**

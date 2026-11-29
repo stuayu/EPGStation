@@ -72,7 +72,108 @@ export interface RecordedProgramUpdateValues {
     audioComponentType?: number;
 }
 
+/**
+ * DLNA MediaServer が公開する録画ファイル 1 件 (VideoFile 単位)
+ */
+export interface DlnaVideoFileRow {
+    videoFileId: number;
+    parentDirectoryName: string;
+    filePath: string;
+    size: number;
+    videoCodec: string | null;
+    width: number | null;
+    height: number | null;
+    recordedId: number;
+    name: string;
+    startAt: number;
+    // 録画時間 (ミリ秒)
+    durationMs: number;
+    channelId: number;
+    channelName: string | null;
+    // 録画に紐付くポスター系サムネイルの id (無ければ null)
+    thumbnailId: number | null;
+}
+
+export interface DlnaVideoFileFilter {
+    // 指定したシリーズにリンクされた録画だけ
+    seriesId?: number;
+    // 指定した放送局の録画だけ
+    channelId?: number;
+}
+
+export interface DlnaSeriesFolderRow {
+    seriesId: number;
+    title: string;
+    count: number;
+}
+
+export interface DlnaChannelFolderRow {
+    channelId: number;
+    name: string | null;
+    count: number;
+}
+
+export interface DlnaThumbnailRow {
+    filePath: string;
+    format: string;
+}
+
 export default interface IRecordedDB {
+    /**
+     * DLNA 公開対象の VideoFile を startAt 降順で一定件数ずつ取得する。
+     * 対象: 録画完了 (completed / partial / 旧データの null) の録画に紐付く VideoFile。録画中・失敗は含めない
+     * @param filter: DlnaVideoFileFilter
+     * @param offset: number
+     * @param limit: number
+     * @return Promise<DlnaVideoFileRow[]>
+     */
+    findDlnaVideoFilePage(filter: DlnaVideoFileFilter, offset: number, limit: number): Promise<DlnaVideoFileRow[]>;
+    /**
+     * findDlnaVideoFilePage と同じ対象の件数
+     * @param filter: DlnaVideoFileFilter
+     * @return Promise<number>
+     */
+    countDlnaVideoFiles(filter: DlnaVideoFileFilter): Promise<number>;
+    /**
+     * 公開対象の VideoFile を 1 件引く。対象外・存在しない場合は null
+     * @param videoFileId: number
+     * @return Promise<DlnaVideoFileRow | null>
+     */
+    findDlnaVideoFile(videoFileId: number): Promise<DlnaVideoFileRow | null>;
+    /**
+     * シリーズ別フォルダ (公開対象の録画が 1 件以上あるシリーズ) をタイトル昇順で取得する
+     * @param offset: number
+     * @param limit: number
+     * @return Promise<DlnaSeriesFolderRow[]>
+     */
+    findDlnaSeriesFolderPage(offset: number, limit: number): Promise<DlnaSeriesFolderRow[]>;
+    countDlnaSeriesFolders(): Promise<number>;
+    /**
+     * 公開対象の録画が 1 件以上あるシリーズのタイトル。無ければ null
+     * @param seriesId: number
+     * @return Promise<string | null>
+     */
+    findDlnaSeriesFolderTitle(seriesId: number): Promise<string | null>;
+    /**
+     * 局別フォルダ (公開対象の録画が 1 件以上ある放送局) を放送局 ID 昇順で取得する
+     * @param offset: number
+     * @param limit: number
+     * @return Promise<DlnaChannelFolderRow[]>
+     */
+    findDlnaChannelFolderPage(offset: number, limit: number): Promise<DlnaChannelFolderRow[]>;
+    countDlnaChannelFolders(): Promise<number>;
+    /**
+     * 公開対象の録画が 1 件以上ある放送局の名前。無ければ undefined
+     * @param channelId: number
+     * @return Promise<string | null | undefined> 名前が無い局は null、対象外は undefined
+     */
+    findDlnaChannelFolderName(channelId: number): Promise<string | null | undefined>;
+    /**
+     * 公開対象の録画に紐付くサムネイルを 1 件引く (対象外・存在しない場合は null)
+     * @param thumbnailId: number
+     * @return Promise<DlnaThumbnailRow | null>
+     */
+    findDlnaThumbnail(thumbnailId: number): Promise<DlnaThumbnailRow | null>;
     restore(items: Recorded[]): Promise<void>;
     insertOnce(recorded: Recorded): Promise<apid.RecordedId>;
     updateOnce(recorded: Recorded): Promise<void>;

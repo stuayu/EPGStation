@@ -1,5 +1,6 @@
 import { inject, injectable } from 'inversify';
 import { EntityManager, In, IsNull, Like, Not, SelectQueryBuilder } from 'typeorm';
+import ExternalSeriesLink from '../../db/entities/ExternalSeriesLink';
 import Recorded from '../../db/entities/Recorded';
 import RecordedSeriesLink from '../../db/entities/RecordedSeriesLink';
 import Series from '../../db/entities/Series';
@@ -788,6 +789,14 @@ export default class SeriesDB implements ISeriesDB {
                     { seriesId: toSeriesId, episodeId: newEpisodeId, updatedAt: Date.now() },
                 );
             }
+            const externalRepo = manager.getRepository(ExternalSeriesLink);
+            const externalLinks = await externalRepo.find({ where: { seriesId: fromSeriesId } });
+            for (const link of externalLinks) {
+                await externalRepo.update(
+                    { id: link.id },
+                    { seriesId: toSeriesId, episodeId: await toEpisodeId(link.episodeId), updatedAt: Date.now() },
+                );
+            }
             // 放送回は移行先のシリーズへ付け替える (話数の参照も移行先の話数へ張り替える)
             const broadcasts = await broadcastRepo.find({ where: { seriesId: fromSeriesId } });
             for (const broadcast of broadcasts) {
@@ -919,8 +928,12 @@ export default class SeriesDB implements ISeriesDB {
                 // 並行して録画が紐づいたシリーズは対象外にする
                 const links = await linkRepo.find({ where: { seriesId: In(chunk) } });
                 const used = new Set(links.map(l => l.seriesId));
+                const externalRepo = manager.getRepository(ExternalSeriesLink);
+                const locked = await externalRepo.find({ where: { seriesId: In(chunk), manualLock: true } });
+                for (const link of locked) used.add(link.seriesId);
                 const targets = chunk.filter(id => used.has(id) === false);
                 if (targets.length === 0) continue;
+                await externalRepo.delete({ seriesId: In(targets) });
                 await manager.getRepository(SeriesEpisode).delete({ seriesId: In(targets) });
                 await this.deleteBroadcastsOfSeries(manager, targets);
                 await manager.getRepository(SeriesAlias).delete({ seriesId: In(targets) });
@@ -1000,6 +1013,8 @@ export default class SeriesDB implements ISeriesDB {
         const queryRunner = c.createQueryRunner();
         await queryRunner.startTransaction();
         try {
+            // 復元後に同じ ID が別作品を指す可能性があるため、旧リンクを持ち越さない。
+            await queryRunner.manager.createQueryBuilder().delete().from(ExternalSeriesLink).execute();
             await queryRunner.manager.createQueryBuilder().delete().from(Series).execute();
             for (const item of items) await queryRunner.manager.insert(Series, item);
             await queryRunner.commitTransaction();
@@ -1019,6 +1034,12 @@ export default class SeriesDB implements ISeriesDB {
         const queryRunner = c.createQueryRunner();
         await queryRunner.startTransaction();
         try {
+            // 話数 ID の再利用を考慮し、作品と手動ロックは保持して話数のみ外す。
+            await queryRunner.manager
+                .createQueryBuilder()
+                .update(ExternalSeriesLink)
+                .set({ episodeId: null })
+                .execute();
             await queryRunner.manager.createQueryBuilder().delete().from(SeriesEpisode).execute();
             for (const item of items) await queryRunner.manager.insert(SeriesEpisode, item);
             await queryRunner.commitTransaction();

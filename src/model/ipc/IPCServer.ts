@@ -46,6 +46,7 @@ import {
 } from './IPCMessageDefine';
 import { EitOnAirRecord } from '../api/schedule/EitOnAirResolver';
 import IEitPresentStore from '../service/stream/util/IEitPresentStore';
+import IBackendHealthMonitor from '../backend/IBackendHealthMonitor';
 
 interface IFunctionIndex {
     [functionName: string]: (msg: SendMessage) => Promise<any>;
@@ -116,11 +117,26 @@ export default class IPCServer implements IIPCServer {
 
     public register(child: ChildProcess): void {
         this.child = child;
+        const healthMonitor = container.isBound('IBackendHealthMonitor')
+            ? container.get<IBackendHealthMonitor>('IBackendHealthMonitor')
+            : undefined;
+        healthMonitor?.configureSharing('operator', value => {
+            if (this.child === child && child.connected === true)
+                child.send({ type: 'notifyBackendHealth', value }, () => {});
+        });
         child.once('exit', () => {
+            if (this.child !== child) return;
+            this.child = null;
             this.powerActivity.updatedAt = 0;
+            healthMonitor?.clearRemoteHealth();
         });
 
         this.child.on('message', async (msg: SendMessage) => {
+            if (this.child !== child) return;
+            if ((<any>msg).type === 'notifyBackendHealth') {
+                healthMonitor?.receiveSharedHealth((<any>msg).value);
+                return;
+            }
             if ((<any>msg).type === 'powerActivity') {
                 const value = (<any>msg).value;
                 if (typeof value?.updatedAt === 'number') this.powerActivity = value;
@@ -291,6 +307,14 @@ export default class IPCServer implements IIPCServer {
         this.functions[ModelName.update] = this.getUpdateFunctions();
         this.functions[ModelName.reminder] = this.getReminderFunctions();
         this.functions[ModelName.dlna] = {
+            getPlaybackResource: async msg =>
+                container
+                    .get<IDlnaSyncModel>('IDlnaSyncModel')
+                    .getPlaybackResource(
+                        this.getArgsValue<number>(msg, 'deviceId'),
+                        this.getArgsValue<number>(msg, 'itemId'),
+                        this.getArgsValue<number>(msg, 'resourceIndex'),
+                    ),
             getStatus: async () => container.get<IDlnaSyncModel>('IDlnaSyncModel').getStatus(),
             discoverNow: async () => container.get<IDlnaSyncModel>('IDlnaSyncModel').discoverNow(),
             syncDevice: async msg =>

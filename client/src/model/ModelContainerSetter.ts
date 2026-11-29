@@ -72,6 +72,8 @@ import ISocketIOModel from './socketio/ISocketIOModel';
 import SocketIOModel from './socketio/SocketIOModel';
 import DashboardState from './state/dashboard/DashboardState';
 import IDashboardState from './state/dashboard/IDashboardState';
+import DashboardContinueWatchingState from './state/dashboard/DashboardContinueWatchingState';
+import IDashboardContinueWatchingState from './state/dashboard/IDashboardContinueWatchingState';
 import DropLogDialogState from './state/dropLog/DropLogDialogState';
 import IDropLogDialogState from './state/dropLog/IDropLogDialogState';
 import AddEncodeState from './state/encode/AddEncodeState';
@@ -271,6 +273,7 @@ export default (container: Container): void => {
     container.bind<ISnackbarState>('ISnackbarState').to(SnackbarState).inSingletonScope();
 
     container.bind<IDashboardState>('IDashboardState').to(DashboardState).inSingletonScope();
+    container.bind<IDashboardContinueWatchingState>('IDashboardContinueWatchingState').to(DashboardContinueWatchingState).inSingletonScope();
 
     container.bind<IOnAirState>('IOnAirState').to(OnAirState).inSingletonScope();
 

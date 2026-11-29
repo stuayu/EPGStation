@@ -1,10 +1,15 @@
 import { inject, injectable } from 'inversify';
+import { randomUUID } from 'crypto';
 import ILogger from '../ILogger';
 import ILoggerModel from '../ILoggerModel';
 import BackendCircuitBreaker, { BackendBreakerState } from './BackendCircuitBreaker';
 import BackendUrlRedactor from './BackendUrlRedactor';
 import IBackendRegistry from './IBackendRegistry';
-import IBackendHealthMonitor, { BackendHealth, BackendRuntimeSnapshot } from './IBackendHealthMonitor';
+import IBackendHealthMonitor, {
+    BackendHealth,
+    BackendHealthMessage,
+    BackendRuntimeSnapshot,
+} from './IBackendHealthMonitor';
 import IBackendProvider from './IBackendProvider';
 
 /** バックエンドごとの実行時の状態 */
@@ -15,6 +20,8 @@ interface BackendRuntime {
     lastStream: { ok: boolean; at: number; error: string | null } | null;
     activeUpstreams: number;
     lastError: string | null;
+    streamFailedAt: number | null;
+    streamSucceededAt: number | null;
 }
 
 /**
@@ -22,7 +29,7 @@ interface BackendRuntime {
  *
  * getStatus() を 30 秒ごとに呼ぶ (タイムアウト 5 秒)。HTTP の応答だけでは配信が成り立つか分からないため、
  * ストリーム取得の成功・失敗 (Router 経由で報告される) と組み合わせて健全性を決める。
- * 状態は段階 3 で Operator と共有するまで各プロセスごとに持つ。
+ * 相手の状態は独立した期限付きヒントとして保持する。
  */
 @injectable()
 export default class BackendHealthMonitor implements IBackendHealthMonitor {
@@ -34,6 +41,133 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
     private runtimes = new Map<string, BackendRuntime>();
     private timer: ReturnType<typeof setInterval> | null = null;
     private probing = false;
+    private origin: 'operator' | 'service' | null = null;
+    private sender: ((message: BackendHealthMessage) => void) | null = null;
+    private readonly instanceId = randomUUID();
+    private sequence = 0;
+    private heartbeat: ReturnType<typeof setInterval> | null = null;
+    private remote = new Map<string, BackendHealthMessage>();
+    private remoteInstance: string | null = null;
+    private remoteSequence = 0;
+    private retiredInstances = new Set<string>();
+    private lastSent = new Map<string, string>();
+
+    public configureSharing(origin: 'operator' | 'service', send: (message: BackendHealthMessage) => void): void {
+        if (!this.hasAdditionalBackends()) return;
+        this.origin = origin;
+        this.sender = send;
+        if (this.heartbeat === null) {
+            this.heartbeat = setInterval(() => this.sendAll(), 15000);
+            this.heartbeat.unref?.();
+        }
+        this.sendAll();
+    }
+
+    public receiveSharedHealth(value: unknown): void {
+        if (typeof value !== 'object' || value === null) return;
+        const message = value as BackendHealthMessage;
+        if (
+            (message.origin !== 'operator' && message.origin !== 'service') ||
+            typeof message.instanceId !== 'string' ||
+            message.instanceId.length === 0 ||
+            typeof message.backendId !== 'string' ||
+            !this.registry.getEntries().some(e => e.provider.id === message.backendId) ||
+            !['open', 'closed', 'half-open'].includes(message.breakerState) ||
+            (message.openedAt !== null && !Number.isFinite(message.openedAt)) ||
+            (message.breakerState === 'open' && message.openedAt === null) ||
+            !Number.isSafeInteger(message.sequence) ||
+            message.sequence < 1 ||
+            !Number.isFinite(message.at) ||
+            !Number.isSafeInteger(message.activeUpstreams) ||
+            message.activeUpstreams < 0 ||
+            (message.streamFailedAt !== null && !Number.isFinite(message.streamFailedAt)) ||
+            (message.streamSucceededAt !== null && !Number.isFinite(message.streamSucceededAt))
+        )
+            return;
+        if (!this.hasAdditionalBackends() || this.origin === null || message.origin === this.origin) return;
+        if (message.instanceId !== this.remoteInstance) {
+            if (this.retiredInstances.has(message.instanceId)) return;
+            this.retireRemoteInstance();
+            this.remoteInstance = message.instanceId;
+            this.remoteSequence = 0;
+            this.remote.clear();
+        }
+        if (message.sequence <= this.remoteSequence) return;
+        this.remoteSequence = message.sequence;
+        this.remote.set(message.backendId, message);
+    }
+
+    public clearRemoteHealth(): void {
+        if (this.origin !== 'operator') return;
+        this.retireRemoteInstance();
+        this.remoteInstance = null;
+        this.remoteSequence = 0;
+        this.remote.clear();
+    }
+
+    private retireRemoteInstance(): void {
+        if (this.remoteInstance === null) return;
+        this.retiredInstances.add(this.remoteInstance);
+        if (this.retiredInstances.size > 8) {
+            const oldest = this.retiredInstances.values().next().value;
+            if (oldest !== undefined) this.retiredInstances.delete(oldest);
+        }
+    }
+
+    public isRemoteOpen(backendId: string): boolean {
+        if (!this.hasAdditionalBackends()) return false;
+        const remote = this.remote.get(backendId);
+        if (
+            remote === undefined ||
+            remote.breakerState !== 'open' ||
+            Date.now() - remote.at > 60000 ||
+            remote.at > Date.now()
+        )
+            return false;
+        const runtime = this.getRuntime(backendId);
+        if (runtime.activeUpstreams > 0) return false;
+        return runtime.streamSucceededAt === null || runtime.streamSucceededAt <= remote.openedAt!;
+    }
+
+    private hasAdditionalBackends(): boolean {
+        return this.registry.getEntries().some(entry => entry.policy.isDefault === false);
+    }
+
+    private sendAll(): void {
+        for (const entry of this.registry.getEntries()) this.publish(entry.provider.id, true);
+    }
+
+    private publish(backendId: string, force = false): void {
+        if (this.sender === null || this.origin === null || !this.hasAdditionalBackends()) return;
+        const runtime = this.getRuntime(backendId);
+        const now = Date.now();
+        const openTimes = [runtime.breaker, runtime.statusBreaker]
+            .filter(breaker => breaker.getState(now) === 'open')
+            .map(breaker => breaker.getOpenedAt())
+            .filter((at): at is number => at !== null);
+        const payload = {
+            backendId,
+            breakerState: this.getSnapshot(backendId).breaker.state,
+            openedAt: openTimes.length === 0 ? null : Math.max(...openTimes),
+            streamFailedAt: runtime.streamFailedAt,
+            streamSucceededAt: runtime.streamSucceededAt,
+            activeUpstreams: runtime.activeUpstreams,
+        };
+        const serialized = JSON.stringify(payload);
+        if (!force && this.lastSent.get(backendId) === serialized) return;
+        this.lastSent.set(backendId, serialized);
+        try {
+            this.sender({
+                ...payload,
+                origin: this.origin,
+                instanceId: this.instanceId,
+                sequence: ++this.sequence,
+                at: Date.now(),
+            });
+        } catch {
+            // IPC が使えなくてもローカル監視は続行する。
+        }
+    }
 
     constructor(
         @inject('IBackendRegistry') registry: IBackendRegistry,
@@ -61,6 +195,8 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
     public stop(): void {
         if (this.timer !== null) clearInterval(this.timer);
         this.timer = null;
+        if (this.heartbeat !== null) clearInterval(this.heartbeat);
+        this.heartbeat = null;
     }
 
     /**
@@ -137,9 +273,15 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
      * @return boolean
      */
     public canAttempt(backendId: string): boolean {
+        return this.canAttemptLocally(backendId) && !this.isRemoteOpen(backendId);
+    }
+
+    public canAttemptLocally(backendId: string): boolean {
         const runtime = this.getRuntime(backendId);
         const now = Date.now();
-        return runtime.breaker.canAttempt(now) && runtime.statusBreaker.canAttempt(now);
+        const result = runtime.breaker.canAttempt(now) && runtime.statusBreaker.canAttempt(now);
+        this.publish(backendId);
+        return result;
     }
 
     /**
@@ -162,6 +304,8 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
         const runtime = this.getRuntime(backendId);
         runtime.breaker.recordSuccess();
         runtime.lastStream = { ok: true, at: Date.now(), error: null };
+        runtime.streamSucceededAt = runtime.lastStream.at;
+        this.publish(backendId);
     }
 
     /**
@@ -176,8 +320,10 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
         const before = runtime.breaker.getState(now);
         runtime.breaker.recordFailure(now);
         runtime.lastStream = { ok: false, at: now, error: redacted };
+        runtime.streamFailedAt = now;
         runtime.lastError = redacted;
         this.logIfOpened(backendId, before, runtime.breaker.getState(now));
+        this.publish(backendId);
     }
 
     /**
@@ -186,6 +332,7 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
      */
     public retainUpstream(backendId: string): void {
         this.getRuntime(backendId).activeUpstreams++;
+        this.publish(backendId);
     }
 
     /**
@@ -195,6 +342,7 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
     public releaseUpstream(backendId: string): void {
         const runtime = this.getRuntime(backendId);
         runtime.activeUpstreams = Math.max(0, runtime.activeUpstreams - 1);
+        this.publish(backendId);
     }
 
     /**
@@ -203,7 +351,12 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
      * @return number
      */
     public getActiveUpstreams(backendId: string): number {
-        return this.getRuntime(backendId).activeUpstreams;
+        const remote = this.remote.get(backendId);
+        const remoteActive =
+            remote !== undefined && Date.now() >= remote.at && Date.now() - remote.at <= 60000
+                ? remote.activeUpstreams
+                : 0;
+        return this.getRuntime(backendId).activeUpstreams + remoteActive;
     }
 
     /**
@@ -229,6 +382,8 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
             runtime.lastError = message;
             this.log.system.debug(`backend status check failed: ${provider.id}: ${message}`);
             this.logIfOpened(provider.id, before, runtime.statusBreaker.getState(now));
+        } finally {
+            this.publish(provider.id);
         }
     }
 
@@ -259,6 +414,8 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
                 lastStream: null,
                 activeUpstreams: 0,
                 lastError: null,
+                streamFailedAt: null,
+                streamSucceededAt: null,
             };
             this.runtimes.set(backendId, runtime);
         }

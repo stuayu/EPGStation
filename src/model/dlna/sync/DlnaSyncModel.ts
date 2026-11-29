@@ -4,14 +4,22 @@ import ExternalDevice from '../../../db/entities/ExternalDevice';
 import ExternalItem from '../../../db/entities/ExternalItem';
 import IConfiguration from '../../IConfiguration';
 import IDlnaDB from '../../db/IDlnaDB';
+import ILoggerModel from '../../ILoggerModel';
 import IDtcpCredentialProvider from '../credentials/IDtcpCredentialProvider';
+import IExternalSeriesLinkModel from '../series/IExternalSeriesLinkModel';
 import { DlnaConfig, resolveDlnaConfig } from '../DlnaConfig';
 import IDlnaSidecarClient from '../sidecar/IDlnaSidecarClient';
 import { DLNA_SIDECAR_PROTOCOL_VERSION, DlnaSidecarError } from '../sidecar/DlnaSidecarProtocol';
 import { resolveDlnaCapability } from '../capability/DlnaCapability';
 import { DlnaCacheMapper, toDeviceFields, toItemRow } from './DlnaCacheMapper';
 import { planDlnaItemUpserts } from './DlnaItemSyncPlanner';
-import IDlnaSyncModel, { DlnaDiscoverResult, DlnaLastError, DlnaStatus, DlnaSyncResult } from './IDlnaSyncModel';
+import IDlnaSyncModel, {
+    DlnaDiscoverResult,
+    DlnaLastError,
+    DlnaStatus,
+    DlnaSyncResult,
+    DlnaPlaybackResource,
+} from './IDlnaSyncModel';
 
 /** Operator が所有する DLNA sidecar とキャッシュの同期。 */
 @injectable()
@@ -36,6 +44,8 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
         @inject('IDlnaSidecarClient') private readonly sidecar: IDlnaSidecarClient,
         @inject('IDlnaDB') private readonly db: IDlnaDB,
         @inject('IDtcpCredentialProvider') private readonly credentials: IDtcpCredentialProvider,
+        @inject('IExternalSeriesLinkModel') private readonly seriesLink: IExternalSeriesLinkModel,
+        @inject('ILoggerModel') private readonly logger: ILoggerModel,
     ) {}
 
     private get config() {
@@ -198,6 +208,50 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
         }
     }
 
+    public async getPlaybackResource(
+        deviceId: number,
+        itemId: number,
+        resourceIndex: number,
+    ): Promise<DlnaPlaybackResource> {
+        try {
+            const [device, item] = await Promise.all([this.db.findDeviceById(deviceId), this.db.findItemById(itemId)]);
+            if (!device || !item || item.deviceId !== deviceId || item.kind !== 'item') return { status: 'notFound' };
+            if (!device.online || item.stale) return { status: 'conflict' };
+            // DLNA 無効・sidecar 停止は「機器・録画が利用できない」(409)。sidecar の呼び出し失敗だけ 502 にする
+            if (!this.config.enabled || !this.sidecar.isRunning()) return { status: 'conflict' };
+            const result = await this.sidecar.call('getMetadata', {
+                location: device.location,
+                objectId: item.objectId,
+                withChapters: false,
+            });
+            const object = result?.object;
+            if (!object || object.kind !== 'item' || !Array.isArray(object.resources)) return { status: 'notFound' };
+            const resource = object.resources.find(value => value.index === resourceIndex);
+            if (!resource) return { status: 'notFound' };
+            if (
+                object.isProtected !== false ||
+                resource.isDtcp !== false ||
+                typeof resource.protocolInfo !== 'string' ||
+                /dtcp|application\/x-dtcp1/i.test(resource.protocolInfo)
+            ) {
+                return { status: 'protected' };
+            }
+            if (typeof resource.url !== 'string' || resource.url.length === 0) return { status: 'unavailable' };
+            const mimeType = resource.protocolInfo.split(':')[2] || null;
+            return {
+                status: 'ok',
+                url: resource.url,
+                isDtcp: false,
+                mimeType,
+                sizeBytes: resource.sizeBytes ?? null,
+                location: device.location,
+            };
+        } catch {
+            // sidecar の例外には URL が含まれうるため、文言を外部へ渡さない。
+            return { status: 'unavailable' };
+        }
+    }
+
     public syncDevice(deviceId: number): Promise<DlnaSyncResult> {
         if (!this.config.enabled) return Promise.reject(new Error('DLNA_DISABLED'));
         const existing = this.syncs.get(deviceId);
@@ -335,6 +389,13 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
             status = 'failed';
             reason = error instanceof DlnaSidecarError ? error.code : 'SYNC_FAILED';
             this.recordError(error);
+        }
+        if (status === 'completed' && this.seriesLink) {
+            try {
+                await this.seriesLink.linkDevice(deviceId);
+            } catch {
+                this.logger?.getLogger().system.warn(`DLNA シリーズ紐付けに失敗しました (deviceId=${deviceId})`);
+            }
         }
         return {
             deviceId,

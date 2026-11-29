@@ -1,6 +1,7 @@
 import * as apid from '../../../api';
 import { EitOnAirRecord } from '../api/schedule/EitOnAirResolver';
 import { TransferProgressEvent } from '../transfer/TransferTypes';
+import { BackendHealthMessage } from '../backend/IBackendHealthMonitor';
 
 export type MessageId = number;
 
@@ -16,10 +17,17 @@ export interface ParentMessage {
         | 'notifyProgramStarting'
         | 'notifyEitPresent'
         | 'notifyEitPresentToOperator'
+        | 'notifyBackendHealth'
         | 'powerActivity'
         | 'notifyPowerSuspending'
         | 'notifyTransferProgress';
     value?: any;
+}
+
+/** Operator / Service 間のバックエンド状態通知 */
+export interface NotifyBackendHealthMessage extends ParentMessage {
+    type: 'notifyBackendHealth';
+    value: BackendHealthMessage;
 }
 
 export interface NotifyEitPresentMessage extends ParentMessage {

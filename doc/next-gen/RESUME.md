@@ -1,3 +1,5 @@
+> **2026-11-29: PR #44 で main へ統合済み。以降の正本は [TASKS_V2.md](TASKS_V2.md)。以下は v1 当時の記録。**
+
 # 再開手順 (最新: f2561231 時点、2026-11-28 19:30 JST ごろ Haiku が利用上限)
 
 ブランチ feature/next-gen-platform (ローカルのみ、push していない)。リセット: Haiku 23:30 / Codex 23:42 (JST)。**Codex 優先** (利用者指示)。

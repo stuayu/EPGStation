@@ -12,6 +12,8 @@ export interface DlnaItemPage {
  * 行は機器が消えても消さない。削除は行わず、stale フラグと online フラグで表す。
  */
 export default interface IDlnaDB {
+    /** external_item の ID で取得する */
+    findItemById(id: number): Promise<ExternalItem | null>;
     /**
      * id で機器を 1 件取得する
      * @param id: number

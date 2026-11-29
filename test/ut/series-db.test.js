@@ -121,6 +121,13 @@ function makeConnection() {
         createQueryRunner: () => ({
             manager: {
                 createQueryBuilder: () => ({
+                    update: Entity => ({
+                        set: patch => ({
+                            execute: async () => {
+                                for (const row of storeFor(Entity).rows) Object.assign(row, patch);
+                            },
+                        }),
+                    }),
                     delete: () => ({
                         from: Entity => ({
                             execute: async () => {

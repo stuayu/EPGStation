@@ -1,6 +1,7 @@
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../../api';
 import IConfiguration from '../../IConfiguration';
+import { DlnaPlaybackResource } from '../../dlna/sync/IDlnaSyncModel';
 import IDlnaDB from '../../db/IDlnaDB';
 import IIPCClient from '../../ipc/IIPCClient';
 import IDlnaApiModel from './IDlnaApiModel';
@@ -39,6 +40,14 @@ export default class DlnaApiModel implements IDlnaApiModel {
                 resources: JSON.parse(item.resources),
             })),
         };
+    }
+    public async getPlaybackResource(
+        deviceId: number,
+        itemId: number,
+        resourceIndex: number,
+    ): Promise<DlnaPlaybackResource> {
+        this.enabled();
+        return await this.ipc.dlna.getPlaybackResource(deviceId, itemId, resourceIndex);
     }
     public async discover(): Promise<apid.DlnaDiscoverResult> {
         this.enabled();

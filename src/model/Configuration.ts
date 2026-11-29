@@ -500,6 +500,13 @@ namespace Configuration {
             finalizeDelaySec: 0,
             receivePort: 57000,
         },
+        // DLNA MediaServer (録画の公開)。既定は有効
+        dlnaMediaServer: {
+            enabled: true,
+            port: 8200,
+            friendlyName: 'EPGStation',
+            interface: null,
+        },
     };
 }
 

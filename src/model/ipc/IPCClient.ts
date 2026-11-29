@@ -99,6 +99,12 @@ export default class IPCClient implements IIPCClient {
         this.setUpdate();
         this.setReminder();
         this.dlna = {
+            getPlaybackResource: (deviceId, itemId, resourceIndex) =>
+                this.send({
+                    model: ModelName.dlna,
+                    func: 'getPlaybackResource',
+                    args: { deviceId, itemId, resourceIndex },
+                }),
             getStatus: () => this.send({ model: ModelName.dlna, func: 'getStatus' }),
             discoverNow: () => this.send({ model: ModelName.dlna, func: 'discoverNow' }, 0),
             syncDevice: deviceId => this.send({ model: ModelName.dlna, func: 'syncDevice', args: { deviceId } }, 0),
@@ -127,6 +133,8 @@ export default class IPCClient implements IIPCClient {
             this.listener.emit('ipcDisconnect');
         });
         process.on('message', async (msg: ReplayMessage | ParentMessage) => {
+            // 健全性通知は ServiceExecutor が処理する。応答 ID を含んでも IPC 応答にしない。
+            if ((<ParentMessage>msg).type === 'notifyBackendHealth') return;
             if (typeof (<ReplayMessage>msg).id !== 'undefined') {
                 // 送信したメッセージの応答
                 this.listener.emit((<ReplayMessage>msg).id.toString(10), msg);

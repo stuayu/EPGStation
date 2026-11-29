@@ -363,6 +363,10 @@ import ServiceServer from './service/ServiceServer';
 import ISocketIOManageModel from './service/socketio/ISocketIOManageModel';
 import SocketIOManageModel from './service/socketio/SocketIOManageModel';
 import IPlaybackSessionManageModel from './service/playback/IPlaybackSessionManageModel';
+import IDlnaLibrary from './dlna/server/IDlnaLibrary';
+import DlnaLibrary from './dlna/server/DlnaLibrary';
+import IDlnaMediaServerManageModel from './dlna/server/IDlnaMediaServerManageModel';
+import DlnaMediaServerManageModel from './dlna/server/DlnaMediaServerManageModel';
 import PlaybackSessionManageModel from './service/playback/PlaybackSessionManageModel';
 import ILiveStreamBaseModel, {
     LiveHLSStreamModelProvider,
@@ -418,6 +422,10 @@ import IDtcpCredentialProfileDB from './db/IDtcpCredentialProfileDB';
 import DtcpCredentialProfileDB from './db/DtcpCredentialProfileDB';
 import IDlnaSyncModel from './dlna/sync/IDlnaSyncModel';
 import DlnaSyncModel from './dlna/sync/DlnaSyncModel';
+import IExternalSeriesLinkModel from './dlna/series/IExternalSeriesLinkModel';
+import ExternalSeriesLinkModel from './dlna/series/ExternalSeriesLinkModel';
+import IExternalSeriesLinkDB from './db/IExternalSeriesLinkDB';
+import ExternalSeriesLinkDB from './db/ExternalSeriesLinkDB';
 import IDlnaApiModel from './api/dlna/IDlnaApiModel';
 import ITransferJobDB from './db/ITransferJobDB';
 import TransferJobDB from './db/TransferJobDB';
@@ -428,6 +436,8 @@ import TransferJobManageModel from './transfer/TransferJobManageModel';
 import ITransferApiModel from './api/transfer/ITransferApiModel';
 import TransferApiModel from './api/transfer/TransferApiModel';
 import DlnaApiModel from './api/dlna/DlnaApiModel';
+import IDlnaPlaybackProxy from './dlna/playback/IDlnaPlaybackProxy';
+import DlnaPlaybackProxy from './dlna/playback/DlnaPlaybackProxy';
 
 /**
  * container に 各 Model を登録する
@@ -438,7 +448,10 @@ export const set = (container: Container): void => {
     container.bind<IDtcpCredentialProfileDB>('IDtcpCredentialProfileDB').to(DtcpCredentialProfileDB).inSingletonScope();
     container.bind<IDtcpCredentialProvider>('IDtcpCredentialProvider').to(DtcpCredentialProvider).inSingletonScope();
     container.bind<IDlnaSyncModel>('IDlnaSyncModel').to(DlnaSyncModel).inSingletonScope();
+    container.bind<IExternalSeriesLinkModel>('IExternalSeriesLinkModel').to(ExternalSeriesLinkModel).inSingletonScope();
+    container.bind<IExternalSeriesLinkDB>('IExternalSeriesLinkDB').to(ExternalSeriesLinkDB).inSingletonScope();
     container.bind<IDlnaApiModel>('IDlnaApiModel').to(DlnaApiModel).inSingletonScope();
+    container.bind<IDlnaPlaybackProxy>('IDlnaPlaybackProxy').to(DlnaPlaybackProxy).inSingletonScope();
     // 転送ジョブ (Move / ダビング受信)。管理・登録は Operator、API の読み取りは Service が DB から行う
     container.bind<ITransferJobDB>('ITransferJobDB').to(TransferJobDB).inSingletonScope();
     container.bind<ITransferRegistrar>('ITransferRegistrar').to(TransferRegistrar).inSingletonScope();
@@ -653,6 +666,12 @@ export const set = (container: Container): void => {
     container
         .bind<IPlaybackSessionManageModel>('IPlaybackSessionManageModel')
         .to(PlaybackSessionManageModel)
+        .inSingletonScope();
+
+    container.bind<IDlnaLibrary>('IDlnaLibrary').to(DlnaLibrary).inSingletonScope();
+    container
+        .bind<IDlnaMediaServerManageModel>('IDlnaMediaServerManageModel')
+        .to(DlnaMediaServerManageModel)
         .inSingletonScope();
 
     container

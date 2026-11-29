@@ -14,6 +14,8 @@ class ChannelApiModel implements IChannelApiModel {
     private mirakurunClient: mirakurun;
     private broadcastRegion: IBroadcastRegion;
     private broadcastAffiliation: IBroadcastAffiliation;
+    private logoCache = new Map<apid.ChannelId, { expiresAt: number; value: Buffer | Error }>();
+    private logoRequests = new Map<apid.ChannelId, Promise<Buffer>>();
 
     constructor(
         @inject('IChannelDB') channelDB: IChannelDB,
@@ -98,17 +100,59 @@ class ChannelApiModel implements IChannelApiModel {
             throw new Error(IChannelApiModelError.NOT_FOUND);
         }
 
+        const cached = this.logoCache.get(channelId);
+        if (cached !== undefined) {
+            this.logoCache.delete(channelId);
+            if (cached.expiresAt > Date.now()) {
+                this.logoCache.set(channelId, cached);
+                if (cached.value instanceof Error) {
+                    throw cached.value;
+                }
+                return cached.value;
+            }
+        }
+
+        const pending = this.logoRequests.get(channelId);
+        if (pending !== undefined) {
+            return await pending;
+        }
+
+        const request = this.fetchLogo(channelId);
+        this.logoRequests.set(channelId, request);
+        try {
+            return await request;
+        } finally {
+            this.logoRequests.delete(channelId);
+        }
+    }
+
+    private async fetchLogo(channelId: apid.ChannelId): Promise<Buffer> {
         // hasLogoData が true でもチューナー側がロゴを持っていないことがある
         // (県外地上波のように、受信できていない放送局のロゴは Mirakurun が 404 を返す)。
         // これをサーバエラーとして返すと画面のコンソールがエラーで埋まるため、素直に 404 として扱う
         try {
-            return await this.mirakurunClient.getLogoImage(channelId);
+            const logo = await this.mirakurunClient.getLogoImage(channelId);
+            this.rememberLogo(channelId, logo, 6 * 60 * 60 * 1000);
+            return logo;
         } catch (err: any) {
             if (err?.response?.status === 404 || err?.status === 404) {
-                throw new Error(IChannelApiModelError.NOT_FOUND);
+                const error = new Error(IChannelApiModelError.NOT_FOUND);
+                this.rememberLogo(channelId, error, 60 * 1000);
+                throw error;
             }
 
             throw err;
+        }
+    }
+
+    private rememberLogo(channelId: apid.ChannelId, value: Buffer | Error, ttl: number): void {
+        this.logoCache.delete(channelId);
+        this.logoCache.set(channelId, { value, expiresAt: Date.now() + ttl });
+        if (this.logoCache.size > 300) {
+            const oldest = this.logoCache.keys().next();
+            if (!oldest.done) {
+                this.logoCache.delete(oldest.value);
+            }
         }
     }
 }

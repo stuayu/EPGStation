@@ -1234,6 +1234,16 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
             { path: 'transfer.receivePort', label: 'ダビング受信の待受ポート', type: 'number' },
         ],
     },
+    // DLNA MediaServer (録画を LAN の DLNA 機器へ公開する)。既定は有効で、enabled: false なら socket を開かない。
+    // 変更は EPGStation の再起動で反映する (Service 起動時に 1 回だけ読む)
+    {
+        key: 'dlnaMediaServer',
+        label: 'DLNA MediaServer (録画の公開)',
+        hint: '既定は有効。LAN 上のテレビ等から録画を一覧・再生できる (認証は無い。止めるときは enabled: false)',
+        requiresRestart: true,
+        editable: 'ymlOnly',
+        reason: 'notYetWired',
+    },
 ] as const;
 
 export const CONFIG_SCHEMA_BY_KEY: ReadonlyMap<string, ConfigSchemaEntry> = new Map(

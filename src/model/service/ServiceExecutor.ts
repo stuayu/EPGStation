@@ -16,6 +16,8 @@ import IProgramDB from '../db/IProgramDB';
 import IHardwareEncoderDetector from '../encoder/IHardwareEncoderDetector';
 import IStreamManageModel from './stream/manager/IStreamManageModel';
 import telemetry from '../observability/Telemetry';
+import IBackendHealthMonitor from '../backend/IBackendHealthMonitor';
+import IDlnaMediaServerManageModel from '../dlna/server/IDlnaMediaServerManageModel';
 install();
 
 containerSetter.set(container);
@@ -32,10 +34,23 @@ process.on('unhandledRejection', err => {
     log.system.fatal(`unhandledRejection: ${err}`);
 });
 
+/**
+ * DLNA MediaServer を止める (byebye 告知と待受の close)。失敗しても終了処理は続ける
+ */
+const stopDlnaMediaServer = async (): Promise<void> => {
+    try {
+        await container.get<IDlnaMediaServerManageModel>('IDlnaMediaServerManageModel').stop();
+    } catch (err) {
+        log.system.error('DLNA MediaServer stop failed');
+        log.system.error(err);
+    }
+};
+
 let telemetryShutdownStarted = false;
 const shutdownTelemetry = async (): Promise<void> => {
     if (telemetryShutdownStarted) return;
     telemetryShutdownStarted = true;
+    await stopDlnaMediaServer();
     try {
         await telemetry.shutdown();
         process.exit(0);
@@ -47,6 +62,8 @@ const shutdownTelemetry = async (): Promise<void> => {
 };
 process.on('SIGTERM', () => void shutdownTelemetry());
 process.on('SIGINT', () => void shutdownTelemetry());
+// 親プロセスとの IPC が切れた (親の終了) ときも DLNA の告知を止める
+process.on('disconnect', () => void stopDlnaMediaServer());
 
 (async (): Promise<void> => {
     // 画面から変更された設定 (config.yml への重ね書き) を先に適用する。
@@ -61,6 +78,16 @@ process.on('SIGINT', () => void shutdownTelemetry());
         .get<ILogLevelApplier>('ILogLevelApplier')
         .apply()
         .catch(err => log.system.error(err));
+
+    const healthMonitor = container.get<IBackendHealthMonitor>('IBackendHealthMonitor');
+    process.on('message', (message: { type?: string; value?: unknown }) => {
+        if (message?.type === 'notifyBackendHealth') healthMonitor.receiveSharedHealth(message.value);
+    });
+    healthMonitor.configureSharing('service', value => {
+        if (typeof process.send !== 'undefined' && process.connected === true) {
+            process.send({ type: 'notifyBackendHealth', value }, () => {});
+        }
+    });
 
     const encodeFinishModel = container.get<IEncodeFinishModel>('IEncodeFinishModel');
     encodeFinishModel.set();
@@ -123,4 +150,7 @@ process.on('SIGINT', () => void shutdownTelemetry());
         log.system.fatal(err);
         process.exit(1);
     }
+
+    // DLNA MediaServer は専用ポートで動き、失敗してもログに残すだけで Service は止めない
+    void container.get<IDlnaMediaServerManageModel>('IDlnaMediaServerManageModel').start();
 })();

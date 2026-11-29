@@ -21,7 +21,7 @@
                     <v-chip v-if="broadcast.broadcastId !== null" size="x-small">{{ airTypeLabel(broadcast.airType) }}</v-chip>
                 </div>
                 <SyobocalComment v-if="broadcast.broadcastComment" :comment="broadcast.broadcastComment" class="episode-group__comment"></SyobocalComment>
-                <SeriesEpisodeRecording v-for="recording in broadcast.recordings" :key="recording.recordedId" :recording="recording" :emitPlay="emitPlay" :current="recording.recordedId === currentRecordedId" :next="recording.recordedId === nextRecordedId" @play="$emit('play', $event)"></SeriesEpisodeRecording>
+                <SeriesEpisodeRecording v-for="recording in broadcast.recordings" :key="recording.recordedId" :recording="recording" :emitPlay="emitPlay" :current="recording.recordedId === currentRecordedId" :next="recording.recordedId === nextRecordedId" :recommendationReason="recommendation?.recordedId === recording.recordedId ? recommendation.reason : null" @play="$emit('play', $event)"></SeriesEpisodeRecording>
             </section>
         </div>
     </section>
@@ -31,6 +31,7 @@ import * as apid from '../../../../api';
 import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
 import SeriesEpisodeRecording from './SeriesEpisodeRecording.vue';
 import SyobocalComment from './SyobocalComment.vue';
+import { recommendEpisodeRecording } from '../../util/SeriesBestRecording';
 @Component({ components: { SeriesEpisodeRecording, SyobocalComment }, emits: ['toggle', 'edit-comment', 'play'] })
 class SeriesEpisodeGroup extends Vue {
     @Prop({ required: true }) readonly episode!: apid.SeriesEpisodeGroup;
@@ -49,6 +50,9 @@ class SeriesEpisodeGroup extends Vue {
     }
     get containsCurrent(): boolean {
         return this.currentRecordedId !== null && this.episode.broadcasts.some(broadcast => broadcast.recordings.some(recording => recording.recordedId === this.currentRecordedId));
+    }
+    get recommendation(): { recordedId: number; reason: string } | null {
+        return recommendEpisodeRecording(this.episode);
     }
     get recordingCount(): number { return this.episode.broadcasts.reduce((sum, broadcast) => sum + broadcast.recordings.length, 0); }
     get watchLabel(): string | null {
