@@ -92,6 +92,9 @@ jobs:
     needs: [changes, web]
     if: needs.changes.outputs.duplicate != 'true' && (needs.changes.outputs.full == 'true' || (github.event_name == 'pull_request' && needs.changes.outputs.android == 'true'))
     uses: ./.github/workflows/_android.yml
+    secrets:
+      EPGS_ANDROID_KEYSTORE_BASE64: ${{ secrets.EPGS_ANDROID_KEYSTORE_BASE64 }}
+      EPGS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.EPGS_ANDROID_KEYSTORE_PASSWORD }}
     with:
       ref: ${{ github.sha }}
       web-artifact: web-dist

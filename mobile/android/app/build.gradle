@@ -26,6 +26,20 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // CI は毎回同じ鍵で署名し、APK を上書き更新できるようにする。
+    // 環境変数が無いとき (手元のビルド・fork の PR) は従来どおり端末ごとの debug 鍵を使う。
+    def ciKeystore = System.getenv('EPGS_ANDROID_KEYSTORE')
+    if (ciKeystore) {
+        signingConfigs {
+            debug {
+                storeFile = file(ciKeystore)
+                storeType = 'PKCS12'
+                storePassword = System.getenv('EPGS_ANDROID_KEYSTORE_PASSWORD')
+                keyAlias = 'epgstation'
+                keyPassword = System.getenv('EPGS_ANDROID_KEYSTORE_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false

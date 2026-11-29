@@ -40,7 +40,12 @@ test('初回データ期限付きで開いた上流は、期限までに chunk �
     const manager = new RecordingSourceLeaseManager();
     const { PassThrough } = require('node:stream');
     const silent = new PassThrough();
-    await assert.rejects(manager.acquire(9, async () => silent, 'priority:1:decode:true:backend:a', undefined, 50), /NoDataWithin50ms/);
+    await assert.rejects(manager.acquire(9, async () => silent, 'priority:1:decode:true:backend:a', undefined, 50), error => {
+        // 期限は接続と初回データの合計。数字は接続後の残り時間なので、接続にかかった分だけ 50 より小さくなる
+        const remaining = Number(/NoDataWithin(\d+)ms/.exec(error.message)?.[1]);
+        assert.ok(remaining >= 1 && remaining <= 50, error.message);
+        return true;
+    });
     assert.equal(silent.destroyed, true);
 });
 
