@@ -294,6 +294,16 @@ export default abstract class BaseVideo extends Vue {
         // 別オブジェクトになるため判定が成立し、**自分自身を pause してしまう**。
         // 再生ボタン・ホットキー・シーク後の再開が軒並み効かなくなる
         this.dp = markRaw(BaseVideo.createDPlayer(options));
+        // backend の生成直後に通知し、最初の EOF / fatal error を監視できるようにする。
+        const backendPlayer = this.dp as any;
+        if (typeof backendPlayer.initMSE === 'function') {
+            const initMSE = backendPlayer.initMSE.bind(backendPlayer);
+            backendPlayer.initMSE = (...args: any[]): void => {
+                initMSE(...args);
+                this.$emit('playbackBackendReady', backendPlayer.plugins);
+            };
+        }
+        this.$emit('playbackBackendReady', backendPlayer.plugins);
         this.isCommentMuteDisposed = false;
         if (this.isJikkyoCommentPostAvailable() !== true || jikkyoChannelId === null || setting.isEnableJikkyoCommentPost !== true) {
             // 入力ボックスだけでなく、それを開くコントローラのボタンごと隠す (.dplayer-comment が両方を含む)

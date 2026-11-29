@@ -45,6 +45,7 @@ export default abstract class LiveStreamBaseModel
     private static readonly LIVE_HLS_PARTS_PER_SEGMENT = 2;
 
     private stream: internal.Readable | null = null;
+    private sourceEndHandler: (() => void) | null = null;
     private healthMonitor: LiveTsHealthMonitor | null = null;
     private mirakurunStreamLease: LiveStreamSourceLease | null = null;
     private streamProcess: ChildProcess | null = null;
@@ -300,6 +301,17 @@ export default abstract class LiveStreamBaseModel
                 this.log.stream.warn(`live source stream error: ${err.message}`);
                 this.emitExitStream();
             });
+            // 正常 EOF でも上流は途切れている。エンコーダの終了や HTTP 応答の終了を
+            // 待つと停止診断が失われるため、入力側で先に配信を終了させる。
+            const onSourceEnd = () => {
+                this.removeSourceEndHandler();
+                sourceState.failed = true;
+                this.setStopReason('upstream-end');
+                this.emitExitStream();
+            };
+            this.sourceEndHandler = onSourceEnd;
+            this.stream.once('end', onSourceEnd);
+            this.stream.once('close', onSourceEnd);
 
             // エンコードプロセス生成
             this.log.stream.info(`create encode process: ${poption.cmd}`);
@@ -594,6 +606,7 @@ export default abstract class LiveStreamBaseModel
      * @return Promise<void>
      */
     public async stop(): Promise<void> {
+        this.removeSourceEndHandler();
         await super.stop();
 
         if (this.stream !== null) {
@@ -679,6 +692,14 @@ export default abstract class LiveStreamBaseModel
                 await this.fileDeleter.deleteAllFiles();
             }
         }
+    }
+
+    private removeSourceEndHandler(): void {
+        if (this.stream !== null && this.sourceEndHandler !== null) {
+            this.stream.removeListener('end', this.sourceEndHandler);
+            this.stream.removeListener('close', this.sourceEndHandler);
+        }
+        this.sourceEndHandler = null;
     }
 
     /**

@@ -356,3 +356,67 @@ test('エンコーダの spawn 失敗 (pid なし) は ENCODER_START_FAILED を�
     assert.ok(events.some(event => event.errorCode === 'ENCODER_START_FAILED'));
     assert.equal(events.some(event => event.errorCode === 'ENCODER_EXIT'), false);
 });
+
+test('エンコード中のライブ上流が正常 EOF になっても upstream-end で配信停止を記録する', async () => {
+    const events = [];
+    const sessionStops = [];
+    const manager = makeManager(events, sessionStops);
+    const upstream = new PassThrough();
+    const child = new EventEmitter();
+    child.kill = () => true;
+    child.exitCode = 0;
+    child.pid = 4321;
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    const model = new LiveStreamModel(
+        { getConfig: () => ({ streamingPriority: 0 }) },
+        { getLogger: () => log },
+        { create: async () => child }, {}, {}, { notifyClient() {} }, {}, {}, { clear() {} },
+        { acquire: async () => ({ stream: upstream, release() {}, getStats: () => ({ backendId: 'primary', disconnectReason: null }) }) },
+    );
+    model.setOption({ channelId: 100001, cmd: 'ffmpeg -i pipe:0 -f mpegts pipe:1' }, 0);
+    await manager.start(model, { playbackSessionId: 'session', generation: 3 });
+    upstream.end();
+    await waitFor(() => events.some(event => event.errorCode === 'STREAM_STOPPED'));
+    assert.equal(events.find(event => event.errorCode === 'STREAM_STOPPED')?.detail.reason, 'upstream-end');
+    assert.deepEqual(sessionStops, [['session', 3]]);
+});
+
+test('上流の end と close は一度だけ終了通知し、手動停止後の close は終了通知しない', async () => {
+    const makeLive = async () => {
+        const events = [];
+        const manager = makeManager(events, []);
+        const upstream = new PassThrough();
+        const child = new EventEmitter();
+        Object.assign(child, { kill: () => true, exitCode: 0, pid: 4321,
+            stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+        const model = new LiveStreamModel(
+            { getConfig: () => ({ streamingPriority: 0 }) }, { getLogger: () => log },
+            { create: async () => child }, {}, {}, { notifyClient() {} }, {}, {}, { clear() {} },
+            { acquire: async () => ({ stream: upstream, release() {}, getStats: () => ({ backendId: 'primary', disconnectReason: null }) }) },
+        );
+        model.setOption({ channelId: 100001, cmd: 'ffmpeg -i pipe:0 -f mpegts pipe:1' }, 0);
+        await manager.start(model, { playbackSessionId: 'session', generation: 1 });
+        return { manager, upstream, model, events };
+    };
+    const first = await makeLive();
+    let firstExits = 0;
+    const emitFirst = first.model.emitExitStream.bind(first.model);
+    first.model.emitExitStream = () => { firstExits++; emitFirst(); };
+    first.upstream.emit('end');
+    first.upstream.emit('close');
+    assert.equal(firstExits, 1);
+    await waitFor(() => first.events.some(event => event.errorCode === 'STREAM_STOPPED'));
+    assert.equal(first.events.filter(event => event.errorCode === 'STREAM_STOPPED').length, 1);
+    assert.equal(first.events.find(event => event.errorCode === 'STREAM_STOPPED').detail.reason, 'upstream-end');
+
+    const second = await makeLive();
+    await second.manager.stop(0, false, 'manual');
+    let lateExits = 0;
+    second.model.emitExitStream = () => { lateExits++; };
+    second.upstream.emit('close');
+    assert.equal(lateExits, 0);
+    assert.equal(second.events.filter(event => event.errorCode === 'STREAM_STOPPED').length, 1);
+    assert.equal(second.events.find(event => event.errorCode === 'STREAM_STOPPED').detail.reason, 'manual');
+});

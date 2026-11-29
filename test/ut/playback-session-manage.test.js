@@ -142,3 +142,16 @@ test('上流切替の購読先が無い構成 (liveSources を渡さない) で�
     m.attachChannel(playbackSessionId, generation, 1);
     assert.equal(m.get(playbackSessionId, null).diagnostics.length, 0);
 });
+
+test('障害を伴わない候補変更は上流到達不能の診断を通知しない', () => {
+    let listener;
+    const sent = [];
+    const m = new PlaybackSessionManageModel({ notifyPlaybackDiagnostic: e => sent.push(e) }, {
+        onBackendSwitch: fn => { listener = fn; return () => {}; },
+    });
+    const session = m.begin(undefined, 1);
+    m.attachChannel(session.playbackSessionId, session.generation, 100);
+    listener({ channelId: 100, fromBackendId: 'standby', toBackendId: 'primary', reason: 'candidate changed', at: Date.now() });
+    assert.equal(m.get(session.playbackSessionId, 1).diagnostics.length, 0);
+    assert.equal(sent.length, 0);
+});

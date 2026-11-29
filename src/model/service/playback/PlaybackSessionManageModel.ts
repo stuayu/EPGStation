@@ -129,6 +129,8 @@ export default class PlaybackSessionManageModel implements IPlaybackSessionManag
      * @param event: LiveStreamSourceBackendSwitch
      */
     private onLiveBackendSwitch(event: LiveStreamSourceBackendSwitch): void {
+        // 候補順の変化だけでは上流の障害を示さない。
+        if (event.reason === 'candidate changed') return;
         for (const [id, session] of this.sessions) {
             for (const generation of session.active) {
                 if (session.channels.get(generation) !== event.channelId) continue;
