@@ -152,8 +152,11 @@
                                 <div class="text-body-2 description">
                                     {{ recorded.display.description }}
                                 </div>
-                                <div v-if="isHideExtend === false" ref="extend" class="mt-2 text-body-2 extended">
-                                    {{ recorded.display.extended }}
+                                <div class="mt-2 text-body-2 extended">
+                                    <template v-for="(segment, index) in extendedSegments" :key="index">
+                                        <a v-if="segment.kind === 'link'" :href="segment.href" target="_blank" rel="noopener noreferrer">{{ segment.text }}</a>
+                                        <template v-else>{{ segment.text }}</template>
+                                    </template>
                                 </div>
                             </div>
                         </div>
@@ -194,6 +197,10 @@ import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISettingStorageModel';
 import Util from '@/util/Util';
 import RecordingReasonUtil from '@/util/RecordingReasonUtil';
+import { linkifyText, LinkifySegment } from '@/util/LinkifyTextUtil';
+import { parsePositiveIdParam } from '@/util/RecordedWatchIdUtil';
+import { isNativeApp } from '@/platform/nativeApp';
+import { readNativePlayerSettings, resolveDirectPlaybackRoute } from '@/platform/nativePlayerSettingsUtils';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../api';
 import IRecordedDetailState from '../model/state/recorded/detail/IRecordedDetailState';
@@ -228,7 +235,6 @@ class RecordedDetail extends Vue {
         }
     }
 
-    public isHideExtend = false;
     public isOpenDropLogDialog = false;
 
     public recordedDetailState: IRecordedDetailState = container.get<IRecordedDetailState>('IRecordedDetailState');
@@ -246,6 +252,11 @@ class RecordedDetail extends Vue {
 
     get recorded(): RecordedDisplayData | null {
         return this.recordedDetailState.getRecorded();
+    }
+
+    /** 番組詳細の本文を URL 付きの区間へ分ける。HTML は組み立てず、テンプレートの {{ }} でエスケープして描画する */
+    get extendedSegments(): LinkifySegment[] {
+        return linkifyText(this.recorded?.display.extended ?? '');
     }
 
     get offlineVideoIds(): number[] {
@@ -303,22 +314,39 @@ class RecordedDetail extends Vue {
         }
     }
 
+    /**
+     * 録画を再生する。行き先は resolveDirectPlaybackRoute で決める。
+     * ネイティブアプリの internal (アプリ内の視聴画面) は location.href へ進まず、既存の録画視聴ルートへ移る。
+     * 外部 URL へ渡すのは外部設定のときと通常 Web ブラウザの従来経路だけ。
+     * @param video: apid.VideoFile 再生する録画ファイル
+     */
     public play(video: apid.VideoFile): void {
-        if (video.type === 'encoded' && this.setting.getSavedValue().isPreferredPlayingOnWeb === true) {
+        const recordedId = parsePositiveIdParam(this.$route.params.id);
+        const videoId = typeof video === 'object' && video !== null ? parsePositiveIdParam(video.id) : null;
+        if (recordedId === null || videoId === null || this.recordedDetailState.getRecorded() === null) {
+            this.snackbarState.open({ color: 'error', text: '再生できる録画ファイルが見つかりません' });
+
+            return;
+        }
+
+        // 外部へ渡す URL は従来どおり (URL スキーム > 直接 URL の順。無ければ再生リスト)
+        const externalUrl = this.recordedDetailState.getVideoURL(video) ?? this.recordedDetailState.getVideoPlayListURL(video);
+        const route = resolveDirectPlaybackRoute({ isNativeApp: isNativeApp(), settings: readNativePlayerSettings(), externalUrl });
+        const watchOnWeb = video.type === 'encoded' && this.setting.getSavedValue().isPreferredPlayingOnWeb === true;
+
+        if (route === 'native' || route === 'dplayer-internal' || (route === 'web-legacy' && watchOnWeb)) {
             Util.move(this.$router, {
                 path: '/recorded/watch',
                 query: {
-                    videoId: video.id.toString(10),
-                    recordedId: this.$route.params.id,
+                    videoId: videoId.toString(10),
+                    recordedId: recordedId.toString(10),
                 },
             });
 
             return;
         }
 
-        const url = this.recordedDetailState.getVideoURL(video);
-
-        location.href = url !== null ? url : this.recordedDetailState.getVideoPlayListURL(video);
+        location.href = externalUrl;
     }
 
     public streaming(video: apid.VideoFile): void {
@@ -384,22 +412,6 @@ class RecordedDetail extends Vue {
             parseInt(Util.getRouteString(this.$route.params.id) ?? '', 10),
             this.settingValue === null ? true : this.settingValue.isHalfWidthDisplayed,
         );
-
-        // 番組詳細 URL 処理
-        this.$nextTick(() => {
-            this.isHideExtend = true;
-            this.$nextTick(() => {
-                this.isHideExtend = false;
-                this.$nextTick(() => {
-                    if (typeof this.$refs.extend !== 'undefined') {
-                        let str = (this.$refs.extend as Element).innerHTML;
-                        str = str.replace(/(http:\/\/[\x21-\x7e]+)/gi, "<a href='$1' target='_blank'>$1</a>");
-                        str = str.replace(/(https:\/\/[\x21-\x7e]+)/gi, "<a href='$1' target='_blank'>$1</a>");
-                        (this.$refs.extend as Element).innerHTML = str;
-                    }
-                });
-            });
-        });
     }
 }
 

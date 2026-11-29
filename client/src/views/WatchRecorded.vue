@@ -88,6 +88,7 @@ import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { JikkyoComment } from '@/util/JikkyoCommentClient';
 import { JikkyoKakologParam, resolveJikkyoKakologParam } from '@/util/JikkyoKakologParam';
 import { AribKeyCode } from 'web-bml';
+import { parsePositiveIdParam } from '@/util/RecordedWatchIdUtil';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 import { markRaw } from 'vue';
 import type { RouteLocationNormalized as Route, NavigationGuardNext } from 'vue-router';
@@ -393,8 +394,9 @@ class WatchRecorded extends Vue {
         this.videoParam = null;
 
         // 視聴パラメータセット
-        const videoId = typeof this.$route.query.videoId !== 'string' ? null : parseInt(this.$route.query.videoId, 10);
-        this.recordedId = typeof this.$route.query.recordedId !== 'string' ? null : parseInt(this.$route.query.recordedId, 10);
+        // 不正な ID (数字以外・0 以下) は null にして、存在しない動画の URL (./api/videos/NaN) を組み立てない
+        const videoId = parsePositiveIdParam(this.$route.query.videoId);
+        this.recordedId = parsePositiveIdParam(this.$route.query.recordedId);
         // 視聴 URL の position (秒) は初回の再生位置。範囲の判定は映像側で行う
         const requestedPlayPosition = parseRequestedPlayPosition(this.$route.query.position);
 
