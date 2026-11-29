@@ -53,6 +53,11 @@ export const createPlaybackQualityOptions = (
     );
     if (selectedIndex >= 0) return { options, currentIndex: selectedIndex };
 
+    // 別の配信方式の項目を「現在」にしない。現在位置は作り直し (reloadCurrentQuality) の対象にもなるため、
+    // 方式が違う項目を指すと、同じ画質の作り直しのつもりで配信方式ごと切り替わってしまう
+    const sameContainerIndex = options.findIndex(option => option.container === currentContainer);
+    if (sameContainerIndex >= 0) return { options, currentIndex: sameContainerIndex };
+
     const anySelectedIndex = options.findIndex(option => option.profile.id === selectedId);
 
     return { options, currentIndex: anySelectedIndex >= 0 ? anySelectedIndex : 0 };

@@ -36,6 +36,8 @@ interface SharedSource {
     /** 上流数 (BackendRouter.retainUpstream) として数えているか */
     counted: boolean;
     firstDataAt: number | null;
+    /** 上流作成時または最後のデータ受信時刻 */
+    lastDataAt: number;
     /** 初回データ・切断を待っている呼び出し側 (null なら成功、Error なら失敗で呼ばれる) */
     waiters: Array<(err: Error | null) => void>;
     /** 最初の枝が付くまでに届いた chunk (枝が無い間に捨てないため) */
@@ -88,6 +90,7 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
     private static readonly MAX_TOTAL_BUFFER_BYTES = 1024 * MIB;
     private static readonly MAX_PENDING_BYTES = 32 * MIB;
     private static readonly FIRST_DATA_TIMEOUT_MS = 10 * 1000;
+    private static readonly SOURCE_STALLED_MS = 5 * 1000;
     private static readonly SWITCH_MIN_INTERVAL_MS = 30 * 1000;
     private static readonly allBranches = new Map<Branch, { manager: LiveStreamSourceManageModel; source: SharedSource }>();
     private static readonly BUFFER_LIMIT_REASON = 'live source branch buffer limit exceeded';
@@ -117,6 +120,13 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
      */
     public async acquire(channelId: apid.ChannelId, priority: number): Promise<LiveStreamSourceLease> {
         let source = this.sources.get(channelId);
+        // EOF を出さずに止まった上流は、再接続も同じ無音の接続へ吸い込まれる。
+        // 既存の枝も終了させ、次の視聴で正常な上流を開き直す。
+        if (source !== undefined && !source.closed && Date.now() - source.lastDataAt >= LiveStreamSourceManageModel.SOURCE_STALLED_MS) {
+            this.handleUpstreamClosed(source, 'upstream stalled');
+            source.stream.destroy();
+            source = undefined;
+        }
         if (typeof source === 'undefined' || source.closed === true) {
             let opening = this.openings.get(channelId);
             if (typeof opening === 'undefined') {
@@ -303,6 +313,7 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
             ready: false,
             counted: false,
             firstDataAt: null,
+            lastDataAt: Date.now(),
             waiters: [],
             pending: [],
             pendingBytes: 0,
@@ -340,6 +351,7 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
         }
 
         const now = Date.now();
+        source.lastDataAt = now;
         const second = Math.floor(now / 1000) * 1000;
         source.samples = source.samples.filter(sample => sample.time > now - RATE_WINDOW_MS);
         const last = source.samples[source.samples.length - 1];
@@ -506,7 +518,9 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
         if (Date.now() - state.switchedAt >= LiveStreamSourceManageModel.SWITCH_MIN_INTERVAL_MS) return candidates;
 
         const sticky = candidates.find(provider => provider.id === state.backendId);
-        return sticky === undefined ? [] : [sticky];
+        // 往復を防ぐために今の系を優先するだけで、他の候補は消さない。
+        // 消すと、切り替え直後に今の系も落ちたとき、健全な予備があるのに配信できなくなる
+        return sticky === undefined ? candidates : [sticky, ...candidates.filter(provider => provider !== sticky)];
     }
 
     /**

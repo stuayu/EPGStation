@@ -181,6 +181,62 @@ test('共有上流の終了後は新しいMirakurun受信を開く', async () =>
     second.release();
 });
 
+test('5秒間データのない共有上流には新しい視聴を相乗りさせない', async () => {
+    const originalNow = Date.now;
+    let now = 100000;
+    Date.now = () => now;
+    const upstreams = [];
+    const { manager } = makeManager(async () => {
+        const stream = new PassThrough();
+        upstreams.push(stream);
+        return stream;
+    });
+    try {
+        const first = await manager.acquire(502, 1);
+        first.stream.resume();
+        upstreams[0].write(Buffer.from('ts'));
+        now += 4999;
+        const shared = await manager.acquire(502, 1);
+        assert.equal(upstreams.length, 1);
+        now += 1;
+        const replacement = await manager.acquire(502, 1);
+        assert.equal(upstreams.length, 2);
+        assert.equal(upstreams[0].destroyed, true);
+        assert.match(first.getStats().disconnectReason, /stalled/);
+        assert.match(shared.getStats().disconnectReason, /stalled/);
+        first.release();
+        shared.release();
+        replacement.release();
+    } finally {
+        Date.now = originalNow;
+        for (const stream of upstreams) stream.destroy();
+    }
+});
+
+test('初回データ前も5秒後の新規視聴は停止中の上流を再利用しない', async () => {
+    const originalNow = Date.now;
+    let now = 100000;
+    Date.now = () => now;
+    const upstreams = [];
+    const { manager } = makeManager(async () => {
+        const stream = new PassThrough();
+        upstreams.push(stream);
+        return stream;
+    });
+    try {
+        const first = await manager.acquire(503, 1);
+        now += 5000;
+        const second = await manager.acquire(503, 1);
+        assert.equal(upstreams.length, 2);
+        assert.equal(upstreams[0].destroyed, true);
+        first.release();
+        second.release();
+    } finally {
+        Date.now = originalNow;
+        for (const stream of upstreams) stream.destroy();
+    }
+});
+
 test('停滞枝だけが上限超過で異常終了し、上流と速い枝は全データを流し続ける', async t => {
     let now = 100000;
     t.mock.method(Date, 'now', () => now);

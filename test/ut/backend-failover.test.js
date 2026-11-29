@@ -16,7 +16,7 @@ test('優先度順で候補を選び遮断中の候補を返さない', () => {
     assert.deepEqual(allOpen.selectForStream(1, 'live'), []);
 });
 
-test('切替後30秒内は別バックエンドへ再切替しない', async () => {
+test('切替後30秒内は今の系を優先し、今の系が落ちたときだけ別の候補へ移る', async () => {
     let now = 100000;
     const original = Date.now;
     Date.now = () => now;
@@ -31,8 +31,12 @@ test('切替後30秒内は別バックエンドへ再切替しない', async () 
     const manager = new Manager(log, {}, router);
     try {
         const lease = await manager.acquire(1, 0); assert.equal(lease.getStats().backendId, 'other'); lease.release();
-        firstFails = false; secondFails = true; now += 1000;
-        await assert.rejects(manager.acquire(1, 0));
+        // 優先度の高い default が復旧しても、30 秒以内は今の系に留まる (往復しない)
+        firstFails = false; now += 1000;
+        const stay = await manager.acquire(1, 0); assert.equal(stay.getStats().backendId, 'other'); stay.release();
+        // 今の系が落ちたら、30 秒以内でも健全な候補へ移る
+        secondFails = true; now += 1000;
+        const moved = await manager.acquire(1, 0); assert.equal(moved.getStats().backendId, 'default'); moved.release();
     } finally { Date.now = original; streams.forEach(s => s.destroy()); }
 });
 

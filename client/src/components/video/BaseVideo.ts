@@ -140,6 +140,7 @@ export default abstract class BaseVideo extends Vue {
     private isProgrammaticQualitySwitch: boolean = false; // 親から起こした画質切替か (ユーザー操作と区別する)
     private forceQualityReloadRequested: boolean = false; // 現在の画質を同じ画質のまま作り直す要求中か (映像停止からの復旧)
     private playbackContainer: PlaybackContainer | null = null;
+    private playbackMode: number | null = null; // 再生中のサーバ mode (画質一覧が後から届いても現在位置を取り違えないため)
     private qualityPanelResizeObserver: ResizeObserver | null = null;
     private qualityPanelOpenObserver: MutationObserver | null = null;
 
@@ -1321,6 +1322,13 @@ export default abstract class BaseVideo extends Vue {
         const dp = this.dp as any;
         const index = dp.qualityIndex;
         if (typeof index !== 'number' || index < 0 || Array.isArray(dp.options?.video?.quality) === false) return false;
+        // 同じ方式の作り直しだけを行う。一覧の現在位置が別方式を指していたら配信方式ごと切り替わるため実行しない
+        const item = dp.options.video.quality[index] as PlaybackQuality | undefined;
+        if (typeof this.playbackContainer === 'string' && typeof item?.container === 'string' && item.container !== this.playbackContainer) {
+            console.error('[EPGStation][playback] reload skipped: quality index points to another container');
+
+            return false;
+        }
 
         this.isProgrammaticQualitySwitch = true;
         this.forceQualityReloadRequested = true;
@@ -1343,10 +1351,19 @@ export default abstract class BaseVideo extends Vue {
     }
 
     /** 対象世代の切替が停止した場合、旧 DPlayer を破棄し新しく作り直す。 */
-    public cancelQualitySwitch(id: number): boolean {
+    public cancelQualitySwitch(id: number, preserveSettings = false): boolean {
         if (this.qualitySwitchTrace?.id !== id || this.dp === null) return false;
+        const video = this.qualitySwitchTrace.oldVideo;
+        const snapshot = preserveSettings ? { volume: video.volume, muted: video.muted, playbackRate: video.playbackRate, subtitles: this.isShowingSubtitle() } : null;
         this.destroyPlayer(true);
         this.initVideoSetting();
+        const restored = this.dp as DPlayer | null;
+        if (snapshot !== null && restored !== null) {
+            restored.video.volume = snapshot.volume;
+            restored.video.muted = snapshot.muted;
+            restored.video.playbackRate = snapshot.playbackRate;
+            if (restored.subtitle !== null) snapshot.subtitles ? restored.subtitle.show() : restored.subtitle.hide();
+        }
         return true;
     }
 
@@ -1485,6 +1502,8 @@ export default abstract class BaseVideo extends Vue {
         selectableContainers?: SelectablePlaybackContainer[],
         currentMode?: number,
     ): void {
+        // 一覧がまだ空でも、呼び出し元が知っている現在の mode は覚えておく (一覧は後から届く)
+        if (typeof currentMode === 'number') this.playbackMode = currentMode;
         if (this.dp === null || profiles.length === 0) return;
         const dp = this.dp as any;
         this.playbackContainer = container;
@@ -1505,7 +1524,13 @@ export default abstract class BaseVideo extends Vue {
         }
         const type = oldQuality[0]?.type ?? dp.options?.video?.type ?? 'normal';
         // quality 配列の添字は mode ではないため、現在の項目が持つサーバ mode を使う (初回は未設定なので selectedId 側で引き当てる)
-        const resolvedMode = typeof currentMode === 'number' ? currentMode : typeof oldQuality[currentQualityIndex]?.mode === 'number' ? oldQuality[currentQualityIndex].mode : -1;
+        const oldItem = oldQuality[currentQualityIndex];
+        const resolvedMode =
+            typeof currentMode === 'number'
+                ? currentMode
+                : oldItem?.container === container && typeof oldItem?.mode === 'number'
+                  ? oldItem.mode
+                  : (this.playbackMode ?? -1);
         const qualityOptions = createPlaybackQualityOptions(profiles, containers, container as SelectablePlaybackContainer, resolvedMode, selectedId);
         // 同じ role の HEVC 版 / AVC 版など、表示名が衝突するものだけコーデック名で区別する
         const names = disambiguatePlaybackLabels(

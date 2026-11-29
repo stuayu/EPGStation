@@ -253,7 +253,7 @@
                 </button>
             </div>
             <PlaybackDiagnosticOverlay
-                v-if="playbackStatusView !== null && playbackStatusView.key !== dismissedStatusKey"
+                v-if="playbackStatusView !== null && (liveRetryActive || playbackStatusView.key !== dismissedStatusKey)"
                 v-bind:view="playbackStatusView"
                 v-bind:canRetry="true"
                 v-bind:canChangeQuality="canChangeQuality"
@@ -533,7 +533,7 @@ class VideoContainer extends Vue {
     private diagnosticTimerId: number | undefined;
     private liveRetryTimer: number | undefined;
     private liveRetryAttempt = 0;
-    private liveRetryActive = false;
+    public liveRetryActive = false;
     private liveRetrySwitchId: number | null = null;
     private liveRetryOldVideo: HTMLVideoElement | null = null;
     private liveUserPaused = false;
@@ -727,6 +727,7 @@ class VideoContainer extends Vue {
      */
     public onVideoError(error: unknown): void {
         if (this.liveRetryActive) { this.scheduleLiveReconnect(); return; }
+        if (this.isLiveWebPlayback()) { this.requestLiveReconnect('hls-fatal'); return; }
         this.tryFallback(error);
     }
 
@@ -1106,7 +1107,7 @@ class VideoContainer extends Vue {
     private requestLiveReconnect(trigger: LiveStreamRecoveryTrigger, event?: apid.PlaybackDiagnosticEvent, underrunDurationMs = 0): void {
         if (this.liveRetryActive) {
             // 新しい backend が失敗したら、試行終了後の指数間隔で次を予約する。
-            if (trigger !== 'buffer-underrun' && trigger !== 'stream-stopped') this.scheduleLiveReconnect();
+            if (trigger !== 'buffer-underrun' && trigger !== 'stream-stopped' && trigger !== 'frame-stalled') this.scheduleLiveReconnect();
             return;
         }
         if (!shouldRecoverLiveStream({
@@ -1138,15 +1139,25 @@ class VideoContainer extends Vue {
         if (!this.liveRetryActive || this.liveUserPaused || !navigator.onLine || document.visibilityState === 'hidden') return;
         const player = this.getVideo();
         const active = player?.getActiveQualitySwitchId() ?? null;
-        if (active !== null && active === this.liveRetrySwitchId) player?.cancelQualitySwitch(active);
+        if (active !== null && active === this.liveRetrySwitchId) {
+            try { player?.cancelQualitySwitch(active, true); } catch (err) { console.error(err); }
+        }
         else if (active !== null) { this.cancelLiveReconnect(); return; }
         this.liveRetryOldVideo = this.getHtmlVideo();
         this.liveDecodedVideo = null;
         this.liveDecodedBaseline = null;
         this.liveRetryAttempt++;
-        const started = player?.reloadCurrentQuality() === true;
+        let started = false;
+        try { started = player?.reloadCurrentQuality() === true; } catch (err) { console.error(err); }
+        const startingHls = !started && this.videoParam.type === 'LiveHLS';
+        if (startingHls) {
+            const live = player as (typeof player & { invalidateLiveStart?: () => void; retryLiveStart?: () => Promise<void> });
+            live?.invalidateLiveStart?.();
+            void live?.retryLiveStart?.();
+        }
         this.liveRetrySwitchId = started ? (player?.getActiveQualitySwitchId() ?? null) : null;
-        this.liveRetryTimer = window.setTimeout(this.runLiveReconnect, Math.max(8000, getLiveStreamRetryDelay(this.liveRetryAttempt + 1, Math.random())));
+        const delay = getLiveStreamRetryDelay(this.liveRetryAttempt + 1, Math.random());
+        this.liveRetryTimer = window.setTimeout(this.runLiveReconnect, started || startingHls ? Math.max(8000, delay) : delay);
     }
 
     private cancelLiveReconnect(): void {
@@ -1554,7 +1565,7 @@ class VideoContainer extends Vue {
 
     public onPause(): void {
         // 切替中に DPlayer が旧 video を停止した場合と、利用者の一時停止を区別する。
-        if (!this.liveRetryActive || Date.now() < this.livePauseIntentUntil || (this.getVideo()?.getActiveQualitySwitchId() ?? null) === null) {
+        if (!this.liveRetryActive || Date.now() < this.livePauseIntentUntil) {
             this.liveUserPaused = true;
             this.cancelLiveReconnect();
         }
@@ -1826,6 +1837,10 @@ class VideoContainer extends Vue {
         }
         if (decision.kind === 'buffered-freeze' || decision.kind === 'video-frozen') {
             this.markClientFrozen(decision.kind, now, video);
+            if (this.isLiveWebPlayback()) {
+                this.requestLiveReconnect('frame-stalled');
+                return;
+            }
             this.recoverPlaybackFreeze(decision.kind, now);
         }
     }
