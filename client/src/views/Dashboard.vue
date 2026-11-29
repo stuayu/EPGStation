@@ -1,6 +1,7 @@
 <template>
     <v-main>
         <TitleBar :title="versionState.getVersionString()"></TitleBar>
+        <DashboardContinueWatching v-if="isShow" :refreshKey="historyRefreshKey"></DashboardContinueWatching>
         <div class="app-content d-flex flex-column mx-auto">
             <transition name="page">
                 <div v-if="isShow" class="dashboard" v-bind:class="dashboardClass">
@@ -61,6 +62,7 @@
 
 <script lang="ts">
 import DashboardItem from '@/components/dashboard/DashboardItem.vue';
+import DashboardContinueWatching from '@/components/dashboard/DashboardContinueWatching.vue';
 import DashboardMissingEpisodeCard from '@/components/dashboard/DashboardMissingEpisodeCard.vue';
 import DashboardStorageCard from '@/components/dashboard/DashboardStorageCard.vue';
 import RecordedsmallCard from '@/components/recorded/RecordedSmallCard.vue';
@@ -70,6 +72,7 @@ import container from '@/model/ModelContainer';
 import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
 import ISocketIOModel from '@/model/socketio/ISocketIOModel';
 import IDashboardState from '@/model/state/dashboard/IDashboardState';
+import IDashboardContinueWatchingState from '@/model/state/dashboard/IDashboardContinueWatchingState';
 import IScrollPositionState from '@/model/state/IScrollPositionState';
 import IRecordedState from '@/model/state/recorded/IRecordedState';
 import IRecordingState from '@/model/state/recording/IRecordingState';
@@ -96,6 +99,7 @@ interface ScrollData {
     components: {
         TitleBar,
         DashboardItem,
+        DashboardContinueWatching,
         ReservesCard,
         RecordedsmallCard,
         DashboardStorageCard,
@@ -105,6 +109,8 @@ interface ScrollData {
 class Dashboard extends Vue {
     public isShow: boolean = false;
     public dashboardState: IDashboardState = container.get<IDashboardState>('IDashboardState');
+    public continueWatchingState: IDashboardContinueWatchingState = container.get<IDashboardContinueWatchingState>('IDashboardContinueWatchingState');
+    public historyRefreshKey = 0;
     public recordedState: IRecordedState = container.get<IRecordedState>('IRecordedState');
     public recordingState: IRecordingState = container.get<IRecordingState>('IRecordingState');
     public reservesState: IReservesState = container.get<IReservesState>('IReservesState');
@@ -120,8 +126,25 @@ class Dashboard extends Vue {
     public async onUpdateStatus(): Promise<void> {
         try {
             await this.fetchAllData();
+            void this.continueWatchingState.fetchData();
         } catch (err) {
             console.error(err);
+        }
+    }
+
+    /**
+     * 視聴履歴の状態が更新されたら続きの一覧を描き直す (続きの取得と次話の解決は待たない)
+     */
+    public onHistoryUpdated(): void {
+        this.historyRefreshKey++;
+    }
+
+    /**
+     * 画面に復帰したとき視聴履歴を取り直す
+     */
+    public onVisibilityChange(): void {
+        if (document.visibilityState === 'visible') {
+            void this.continueWatchingState.fetchData();
         }
     }
     private recordingScroll: number = 0;
@@ -171,6 +194,8 @@ class Dashboard extends Vue {
 
         // socket.io イベント
         this.socketIoModel.onUpdateState(this.onUpdateStatus);
+        document.addEventListener('visibilitychange', this.onVisibilityChange);
+        this.continueWatchingState.subscribe(this.onHistoryUpdated);
     }
 
     public mounted(): void {
@@ -229,6 +254,9 @@ class Dashboard extends Vue {
     public beforeUnmount(): void {
         // socket.io イベント
         this.socketIoModel.offUpdateState(this.onUpdateStatus);
+        document.removeEventListener('visibilitychange', this.onVisibilityChange);
+        this.continueWatchingState.unsubscribe(this.onHistoryUpdated);
+        this.continueWatchingState.invalidate();
 
         this.isShow = false;
 
@@ -360,6 +388,7 @@ class Dashboard extends Vue {
                 await this.fetchAllData();
 
                 this.isShow = true;
+                void this.continueWatchingState.fetchData();
 
                 this.$nextTick(async () => {
                     // スクロール位置復元を許可
@@ -536,6 +565,11 @@ export default Object.assign(toNative(Dashboard), {
         height: 100%
         max-width: 1800px
 
+    // 「視聴を続ける」の行があるときは、その高さを引いてページの二重スクロールを防ぐ
+    .dashboard-history + .app-content
+        height: calc(100% - 88px)
+
+    .app-content
         .dashboard
             display: flex
             flex-wrap: wrap

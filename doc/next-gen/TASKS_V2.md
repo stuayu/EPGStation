@@ -31,7 +31,7 @@ main の初回 CI (run 46230407769) は **Docker publish だけ失敗**、ほか
 | P0-03 (サーバ) / P0-06 | Codex Terra medium | 統合済み (差し戻し各 1 回)。実機器・実録画は未検証 |
 | P2-01・02 (部品) | Codex Terra medium | 統合済み (差し戻し 1 回)。配信への配線は未着手 |
 | P2-06 | Codex Luna medium | 不採用 (実測で UI 停止が減らない) |
-| P3-01 | Codex Luna medium | 差し戻し 1 回目 (ホーム全体の表示が次話の解決待ちになる、重複、配置) |
+| P3-01 | Codex Luna → Haiku medium → 指示役 | 統合済み (差し戻し 1 回、配置と状態遷移 3 点を指示役が修正)。実サーバ・Safari は未検証 |
 | P3-06 / P3-08 | Codex Terra low | 統合済み |
 | P0-04 段階 1 (サーバ) | Codex Terra → Haiku medium → 指示役 | 統合済み (一時停止で切れる不具合を指示役が修正)。実機器は未検証。Codex のレビュー待ち |
 | P0-04 段階 2 (DTCP) | - | 待ち (段階 1 のレビュー後) |
