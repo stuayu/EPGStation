@@ -1,6 +1,7 @@
 import { inject, injectable } from 'inversify';
 import SeriesRepairRecord from '../../db/entities/SeriesRepairRecord';
 import RecordedSeriesLink from '../../db/entities/RecordedSeriesLink';
+import SeriesPendingMatch from '../../db/entities/SeriesPendingMatch';
 import { SERIES_REPAIR_STATES } from '../series/SeriesRepairPolicy';
 import IDBOperator from './IDBOperator';
 import ISeriesRepairStateDB, { SeriesRepairStatePatch } from './ISeriesRepairStateDB';
@@ -86,6 +87,12 @@ export default class SeriesRepairStateDB implements ISeriesRepairStateDB {
         if (link !== null && (link.manualLock === true || link.matchMethod === 'manual')) return false;
         // 話数が決まっている録画は、既存の欠落判定 (バッチ) に任せる。ここでは未紐付け・話数未確定だけを登録する
         if (link !== null && link.episodeId !== null) return false;
+        // 紐付けが無い録画は、再判定待ちの未確定キューにある場合だけ登録する。
+        // シリーズと関係のない録画 (ニュースなど) まで登録すると、候補にならない行が録画のたびに増える
+        if (link === null) {
+            const queued = await c.getRepository(SeriesPendingMatch).findOne({ where: { recordedId } });
+            if (queued === null) return false;
+        }
 
         const current = await this.findByRecordedId(recordedId);
         if (current !== null && (current.state === 'running' || current.state === 'manual-locked')) return false;

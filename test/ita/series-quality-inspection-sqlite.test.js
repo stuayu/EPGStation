@@ -259,7 +259,7 @@ test('検査候補は録画中の録画を除き、対象の絞り込み (録画
     }
 });
 
-test('録画完了後の修復キュー登録: 紐付けが無い録画は pending で登録し、話数が決まった・手動の録画は登録しない', async () => {
+test('録画完了後の修復キュー登録: 未確定キューにある未紐付けの録画と話数未確定の録画だけ pending で登録し、無関係・手動の録画は登録しない', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epgstation-quality-'));
     const ds = createDataSource(path.join(dir, 'database.db'));
     await ds.initialize();
@@ -291,7 +291,18 @@ test('録画完了後の修復キュー登録: 紐付けが無い録画は pendi
             airType: 'unknown',
         });
 
-        assert.equal(await repairStates.enqueueIfIncomplete(1, 100), true, '紐付けが無い録画は対象');
+        // 紐付けが無く未確定キューにも無い録画 (シリーズと関係のない録画) は登録しない (候補にならない行を増やさない)
+        assert.equal(await repairStates.enqueueIfIncomplete(1, 100), false, '未確定キューに無い未紐付けの録画は対象外');
+        assert.equal(await repairStates.findByRecordedId(1), null);
+        await insertRow(ds, 'series_pending_match', {
+            recordedId: 1,
+            normalizedTitle: 'x',
+            channelId: 1,
+            candidatesJson: '[]',
+            reason: 'source-unavailable',
+            createdAt: 1,
+        });
+        assert.equal(await repairStates.enqueueIfIncomplete(1, 100), true, '未確定キューにある未紐付けの録画は対象');
         assert.equal((await repairStates.findByRecordedId(1)).state, 'pending');
         assert.equal(await repairStates.enqueueIfIncomplete(2, 100), true, '話数未確定の録画は対象');
         assert.equal(await repairStates.enqueueIfIncomplete(3, 100), false, '手動で紐付けた録画は対象外');
