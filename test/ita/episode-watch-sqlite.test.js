@@ -11,6 +11,7 @@ const SeriesBroadcastDB = require('../../dist/model/db/SeriesBroadcastDB').defau
 const EpisodeWatchStateDB = require('../../dist/model/db/EpisodeWatchStateDB').default;
 const EpisodeWatchApiModel = require('../../dist/model/api/series/EpisodeWatchApiModel').default;
 const SeriesEpisodesApiModel = require('../../dist/model/api/series/SeriesEpisodesApiModel').default;
+const VideoQualityInspectionDB = require('../../dist/model/db/VideoQualityInspectionDB').default;
 
 const distDir = path.join(__dirname, '..', '..', 'dist');
 const logger = { getLogger: () => ({ system: { info() {}, warn() {}, error() {}, debug() {} } }) };
@@ -185,6 +186,7 @@ test('実 SQLite で話数の視聴状態 (集約・手動設定・利用者分�
             { getFullFilePathFromVideoFile: file => path.join(dir, file.filePath) },
             { findByRecordedIds: async () => [], findAttemptsBySessionIds: async () => [] },
             episodeDB,
+            new VideoQualityInspectionDB({ getConnection: async () => ds }),
         );
         const shared = await episodes.list(series.id, 0, 10, null);
         const statusOf = n => shared.episodes.find(e => e.episodeId === ep[n].id).watchStatus;

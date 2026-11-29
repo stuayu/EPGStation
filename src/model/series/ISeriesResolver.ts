@@ -7,6 +7,9 @@ export interface SeriesRecordingInput {
     // 欠番補完予約提案 (§4.7) 経由の予約であれば、その予約 ID。
     // SeriesReservationHint が見つかった場合、通常のスコアリングより優先して episode/airType を確定させる
     reserveId?: number;
+    // true の場合、LLM (作品名の抽出) を使わない。自動メタデータ修復のように大量の録画を一括で再判定する経路で使う。
+    // LLM の推測だけで話数や放送回を確定させないため、修復では必ず true にする
+    skipLlm?: boolean;
 }
 
 /**

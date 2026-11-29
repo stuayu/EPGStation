@@ -229,6 +229,19 @@
                                         </div>
                                         <v-switch v-model="nativePlayerEnabled" hide-details></v-switch>
                                     </div>
+                                    <div class="my-2 d-flex flex-row align-center flex-wrap" style="gap: 8px">
+                                        <div style="flex: 1 1 auto; min-width: 0">
+                                            <v-list-item-title class="text-subtitle-1 setting-wrap-title">録画の再生先</v-list-item-title>
+                                            <v-list-item-subtitle>録画を開いたときの行き先です。外部アプリは録画 URL を外部へ渡します</v-list-item-subtitle>
+                                        </div>
+                                        <v-select
+                                            v-model="nativePlayerDirectTarget"
+                                            :items="nativePlayerDirectTargetItems"
+                                            hide-details
+                                            class="playback-small-setting"
+                                            style="flex: 0 0 auto"
+                                        ></v-select>
+                                    </div>
                                     <v-btn size="small" variant="outlined" class="mt-2" @click="openConnectionSettingsScreen">接続先の設定を開く</v-btn>
                                     <v-btn size="small" variant="outlined" class="mt-2 ml-2" @click="showAppDiagnosticsDialog = true">アプリ診断</v-btn>
                                     <AppDiagnosticsDialog v-model="showAppDiagnosticsDialog"></AppDiagnosticsDialog>
@@ -824,7 +837,7 @@ import { isNativeApp } from '@/platform/nativeApp';
 import { openConnectionSettings } from '@/platform/EpgsApp';
 import { BACKGROUND_AUDIO_BITRATES, BackgroundAudioSettings, readBackgroundAudioSettings } from '@/platform/backgroundAudioSettingsUtils';
 import { updateBackgroundAudioSettings } from '@/platform/BackgroundAudioSettings';
-import { NativePlayerSettings, readNativePlayerSettings, saveNativePlayerSettings } from '@/platform/nativePlayerSettingsUtils';
+import { DirectPlaybackTarget, NativePlayerSettings, readNativePlayerSettings, saveNativePlayerSettings } from '@/platform/nativePlayerSettingsUtils';
 import AppDiagnosticsDialog from '@/components/settings/AppDiagnosticsDialog.vue';
 
 interface GuideModeItem {
@@ -1143,9 +1156,20 @@ class Settings extends Vue {
         return this.nativePlayerSettings.enabled;
     }
     set nativePlayerEnabled(value: boolean) {
-        this.nativePlayerSettings = { enabled: value };
+        this.nativePlayerSettings = { ...this.nativePlayerSettings, enabled: value };
         saveNativePlayerSettings(this.nativePlayerSettings);
     }
+    get nativePlayerDirectTarget(): DirectPlaybackTarget {
+        return this.nativePlayerSettings.directPlaybackTarget;
+    }
+    set nativePlayerDirectTarget(value: DirectPlaybackTarget) {
+        this.nativePlayerSettings = { ...this.nativePlayerSettings, directPlaybackTarget: value };
+        saveNativePlayerSettings(this.nativePlayerSettings);
+    }
+    public readonly nativePlayerDirectTargetItems: { title: string; value: DirectPlaybackTarget }[] = [
+        { title: 'アプリ内で再生', value: 'internal' },
+        { title: '外部アプリで開く', value: 'external' },
+    ];
     get backgroundAudioBitrate(): number {
         return this.backgroundAudioSettings.bitrate;
     }

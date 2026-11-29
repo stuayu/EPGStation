@@ -11,6 +11,8 @@ import {
     UploadedVideoFileOption,
 } from '../operator/recorded/IRecordedManageModel';
 import { SeriesBackfillOption } from '../operator/series/ISeriesBackfillManageModel';
+import { SeriesRepairOption } from '../operator/series/ISeriesRepairManageModel';
+import { SeriesQualityInspectionOption } from '../operator/series/ISeriesQualityInspectionManageModel';
 import IEncodeManageModel from '../service/encode/IEncodeManageModel';
 import ISocketIOManageModel from '../service/socketio/ISocketIOManageModel';
 import IEitPresentStore from '../service/stream/util/IEitPresentStore';
@@ -105,6 +107,12 @@ export default class IPCClient implements IIPCClient {
                     func: 'getPlaybackResource',
                     args: { deviceId, itemId, resourceIndex },
                 }),
+            getPlaybackAvailability: (deviceId, itemId) =>
+                this.send({ model: ModelName.dlna, func: 'getPlaybackAvailability', args: { deviceId, itemId } }),
+            startDtcpPlayback: option =>
+                this.send({ model: ModelName.dlna, func: 'startDtcpPlayback', args: { option } }, 30000),
+            stopDtcpPlayback: playbackId =>
+                this.send({ model: ModelName.dlna, func: 'stopDtcpPlayback', args: { playbackId } }),
             getStatus: () => this.send({ model: ModelName.dlna, func: 'getStatus' }),
             discoverNow: () => this.send({ model: ModelName.dlna, func: 'discoverNow' }, 0),
             syncDevice: deviceId => this.send({ model: ModelName.dlna, func: 'syncDevice', args: { deviceId } }, 0),
@@ -749,6 +757,54 @@ export default class IPCClient implements IIPCClient {
                 return this.send({
                     model: ModelName.series,
                     func: SeriesFunctions.cancelCommentRepair,
+                });
+            },
+            startRepair: (option: SeriesRepairOption) => {
+                return this.send(
+                    {
+                        model: ModelName.series,
+                        func: SeriesFunctions.startRepair,
+                        args: {
+                            option: option,
+                        },
+                    },
+                    0, // タイムアウトなし (バックグラウンドで開始するだけなので即座に返る)
+                );
+            },
+            getRepairStatus: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.getRepairStatus,
+                });
+            },
+            cancelRepair: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.cancelRepair,
+                });
+            },
+            startQualityInspection: (option: SeriesQualityInspectionOption) => {
+                return this.send(
+                    {
+                        model: ModelName.series,
+                        func: SeriesFunctions.startQualityInspection,
+                        args: {
+                            option: option,
+                        },
+                    },
+                    0, // タイムアウトなし (バックグラウンドで開始するだけなので即座に返る)
+                );
+            },
+            getQualityInspectionStatus: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.getQualityInspectionStatus,
+                });
+            },
+            cancelQualityInspection: () => {
+                return this.send({
+                    model: ModelName.series,
+                    func: SeriesFunctions.cancelQualityInspection,
                 });
             },
             rollbackCommentRepair: (runId: string) => {

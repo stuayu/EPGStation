@@ -101,8 +101,8 @@
                 v-if="pageCount > 1"
                 v-model="page"
                 :length="pageCount"
-                :total-visible="7"
-                show-first-last-page
+                :total-visible="isMobile === true ? 3 : 7"
+                :show-first-last-page="isMobile === false"
                 density="comfortable"
                 class="mt-3"
                 @update:model-value="fetchData"
@@ -161,6 +161,11 @@ class WatchHistoryView extends Vue {
     private serverConfig: IServerConfigModel = container.get<IServerConfigModel>('IServerConfigModel');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
     private settingStorageModel: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
+
+    /** 狭い端末では先頭・最終のボタンと表示数を減らす (前後のボタンが画面外へ出るのを防ぐ) */
+    get isMobile(): boolean {
+        return this.$vuetify.display.smAndDown;
+    }
 
     get isEnabled(): boolean {
         return isFeatureEnabled(this.serverConfig.getConfig(), 'watchHistory');

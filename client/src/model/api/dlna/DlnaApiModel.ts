@@ -3,7 +3,7 @@ import type * as apid from '../../../../../api';
 import { parseDlnaItem } from '../../../util/DlnaItemUtil';
 import IRepositoryModel from '../IRepositoryModel';
 import IDlnaApiModel from './IDlnaApiModel';
-import { DlnaItemPageView } from './DlnaTypes';
+import { DlnaItemPageView, DlnaPlaybackAvailability } from './DlnaTypes';
 
 @injectable()
 export default class DlnaApiModel implements IDlnaApiModel {
@@ -23,6 +23,10 @@ export default class DlnaApiModel implements IDlnaApiModel {
         ).data;
 
         return { total: page.total, items: page.items.map(parseDlnaItem) };
+    }
+
+    public async getPlaybackAvailability(deviceId: number, itemId: number): Promise<DlnaPlaybackAvailability> {
+        return (await this.repository.get(`/dlna/devices/${deviceId}/items/${itemId}/playback`)).data;
     }
 
     public async discover(): Promise<apid.DlnaDiscoverResult> {

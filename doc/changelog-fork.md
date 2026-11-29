@@ -15,6 +15,15 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- 録画の再生先設定・ネイティブ録画経路・説明文リンクの安全化 (PLAYER-04/06) → 2026-11-29
+- ネイティブ操作バー・再読み込み・画質メニューと視聴画面の操作 UI 同期 (PLAYER-01/02/03/05/07/08) → 2026-11-29
+- シリーズ話数一覧の誤結合修正と品質判定・自動修復・自動検査 (SERIES-01〜06) → 2026-11-29
+- DLNA: Move 対応の三値化・再生可否 API・DTCP-IP 録画の再生・外部録画の再生 UI (DLNA-01〜05) → 2026-11-29
+- ページ送りが狭い・中程度の幅で画面外へはみ出す不具合を直した → 2026-11-29
+- 実機テストサーバへ読み取りだけを通すプロキシを追加 → 2026-11-29
+- 視聴画面の設定パネル・録画の再読み込み・番組表の読み込み表示・録画詳細の横はみ出しを修正 → 2026-11-29
+- バージョンを 2.18.0-stuayu へ上げた (次期改修 v3) → 2026-11-29
+- ネイティブアプリのアイコンを Web UI のアイコンへ揃えた → 2026-11-29
 - DLNA MediaServer (録画の LAN 公開) → 2026-11-29
 - ホームに「視聴を続ける」「次の話」を追加 → 2026-11-29
 - DLNA 外部録画 (非保護) の直接再生 API → 2026-11-29
@@ -143,6 +152,58 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
 ## 2026-11-29
+
+### 録画の再生先設定・ネイティブ録画経路・説明文リンクの安全化 (PLAYER-04/06)
+
+ネイティブアプリの端末設定に「録画の再生先」(アプリ内 / 外部アプリで開く、既定アプリ内。旧設定の `enabled` は変えない) を追加。ネイティブアプリの録画詳細の再生はアプリ内の視聴画面へ移り、外部アプリへ渡すのは明示選択時だけ。ネイティブ録画は「直接再生 → 変換 HLS → DPlayer」の順で、Android は HW デコーダが無くても変換 HLS を使い、通常録画 (Normal 型) もネイティブ再生の対象にした。iOS の無変換再生はプラグインが `.m3u8` 以外を拒否し API に container も無いため有効化していない。番組詳細の URL 自動リンクを `innerHTML` の文字列置換から DOM 描画へ変更 (修正前は `http://a.b/x'onmouseover='alert(1)` で `onmouseover` 属性が付いた。headless Chrome で実測)。
+
+実装場所: `client/src/platform/nativePlayerSettingsUtils.ts` (`resolveDirectPlaybackRoute`)、`nativePlayerSourceUtils.ts`、`client/src/util/LinkifyTextUtil.ts`、`VideoContainer.vue`。注意点: 録画 TS をアプリ内で開くと DPlayer の Normal 再生になり、ブラウザの `<video>` で再生できない TS は従来の外部 URL 逃げが無くなった。
+
+### ネイティブ操作バー・再読み込み・画質メニューと視聴画面の操作 UI 同期 (PLAYER-01/02/03/05/07/08)
+
+- ネイティブの再読み込みで一時停止中なのに再生が始まる不具合を直した (`reloadSource` が `wantsPlayback` を無条件に true にし、`autoplay: true` を直書きしていた)。利用者の再生意図を引き継ぎ、iOS のシークでバッファリング中の再生希望を落とす点、連打された再試行の二重起動も直した。バッファリング中に一時停止できない不具合も直した。
+- ネイティブ操作バーを DPlayer 同等の上下 2 段にし (シークバー: 再生済み・バッファ・チャプター・CM 区間、ドラッグ中はつまみ保持、確定は 1 回)、統計文言と字幕未対応の注意を外した。3 秒の自動非表示は `NativeVideo` がタイマーの唯一の所有者。歯車の画質メニューを追加し、選択で `mode` が変わって配信元が読み直される。字幕・音量・速度・音声・PiP・全画面はネイティブプラグインの TS API が無いためボタンを作っていない。
+- 詳細統計ボタンを操作 UI の表示状態 (`controlsVisible`) に同期させ、隠れている間は押せない・フォーカスできない状態にした。DPlayer の右アイコン先頭に再読み込みボタンを追加し、診断オーバーレイの再試行と同じ `requestPlayerReload()` へ一本化。画質一覧が無い直接再生は同じ要素の再初期化で位置・一時停止・音量・ミュート・速度を保つ。ネイティブでも外付けキーボードの K / N と次の話への位置引き継ぎが動く。
+
+実装場所: `NativeVideo.vue` / `native/*`、`VideoContainer.vue`、`BaseVideo.ts`、`client/src/util/{NativeReloadIntentUtil,NativeControlsVisibilityUtil,NativePlaybackOperationUtil,NativeSeekBarUtil,PlayerControlsVisibilityUtil,PlayerReloadUtil,PlayerQualityOptionsUtil,NativePlaybackAdapter}.ts`。注意点: 実機 (iOS / Android) は未検証。ネイティブのシークバーのバッファ帯は統計の更新間隔 (5 秒) だけ遅れる。
+
+### シリーズ話数一覧の誤結合修正と品質判定・自動修復・自動検査 (SERIES-01〜06)
+
+- 話数不明・放送回不明の録画が全部 1 グループに束ねられていた不具合を直した (同じ放送回を共有するものだけ束ね、それ以外は録画単位)。放送回の無い録画は録画由来の局・開始時刻を出し `metadataStatus: 'recording-only'`。サブタイトルは trim して空白だけを無効にし、画面に表示する。話数不明グループ同士が同時に開閉する不具合も直した。API に `episodeGroupKey` / `broadcastGroupKey` / `metadataStatus` を追加 (既存項目は不変)。
+- 録画品質の正常相当に根拠を持たせ、品質不明の理由 (Drop ログなし / 録画セッション情報なし / 品質検査待ち / 保存先オフライン / ファイル解析失敗 / 判定材料不足) を表示する。旧: 外部録画は根拠なしで正常相当。
+- 話数・サブタイトル・放送回が欠けた録画だけを自動で補完する修復バッチ (`seriesRepair`、既定有効・LLM 無し・欠落項目だけ・手動確定は不変) と、録画品質の自動検査 (`seriesQualityInspection`、ffprobe の軽量検査、同一ファイルは再検査しない)。管理 API は `/api/series/repair`・`/api/series/quality-inspection`、管理画面はサーバー設定 > シリーズ管理。バックフィルの二重起動 (実行中判定と `running` 設定の間の `await`) を再現して塞いだ (修正前は 2 本が並走)。
+
+実装場所: `src/model/api/series/SeriesEpisodesApiModel.ts`、`src/util/RecordedQualityUtil.ts`、`src/model/operator/series/*`、`src/model/series/{SeriesRepairPolicy,SeriesRecordingRepairer,SeriesQualityInspectionPolicy}.ts`、migration `1794700000000` / `1794800000000` (sqlite / mysql)。注意点: MySQL の migration は実 DB で未実行。保守ジョブの排他はプロセス内のみ。
+
+### DLNA: Move 対応の三値化・再生可否 API・DTCP-IP 録画の再生・外部録画の再生 UI (DLNA-01〜05)
+
+機器が省略した Move 対応を「非対応」ではなく「不明」として扱い、移動を拒否するのは明示的な非対応だけにした (旧キャッシュは再同期で更新)。再生可否 API (`GET /api/dlna/devices/{deviceId}/items/{itemId}/playback`) を追加し、保護ビットによる再生拒否を削除 (利用者の決定。非保護と同じ条件)。DTCP-IP 録画は sidecar が `DTCPClient.stream` で受信し、`127.0.0.1` の 1 回限りの受け口へ復号データを流す (Move / FINALIZE / COMPLETE は呼ばない、ディスクへ書かない、同時 2 件)。録画行の再生ボタンと詳細ダイアログの画質選択、外部録画用の視聴画面 `/dlna/watch` (`VideoParam.type = 'ExternalDlna'`、Range 非対応のためシーク無効) を追加。録画タイトル直下の移動不可の赤文字の常時表示をやめた。
+
+実装場所: `dlna-sidecar/epgstation_dlna_sidecar/{dto,server}.py`、`src/model/dlna/playback/*`、`DlnaSyncModel.ts`、`client/src/components/dlna/*`、`client/src/views/WatchExternalDlna.vue`、`client/src/util/DlnaPlaybackUtil.ts`。注意点: **実機 (DMR-BRW560 等) での復号再生とコピー回数不変は未検証**。受け口は 1 接続だけ受けるため、同じ端末の別プロセスが先に誤った token で接続すると再生が 502 になる。視聴画面は開く前に配信 URL へ 1 回 GET して状態を確認する (DTCP は再生枠を一瞬使う)。
+
+### ページ送りが狭い・中程度の幅で画面外へはみ出す不具合を直した
+
+共通の `Pagination.vue` が幅 500〜860px でも 12 件を固定表示して前後ボタンが画面外へ出ていた (`/recorded` 768px で scrollWidth 811 / 768)。幅に応じて表示数を 5 / 7 / 12 に減らした。視聴履歴のページ送りは 320 / 393px で先頭・最終ボタンを出さない。実ブラウザで修正前後を実測。
+
+### 実機テストサーバへ読み取りだけを通すプロキシを追加
+
+`tools/test-server-guard/proxy.mjs`。ブラウザ自動操作が書き込みを送る事故 (V1 検証で保留中のシリーズ割り当てが実サーバへ書かれた) を、ボタン名の除外リストではなくリクエストの遮断で防ぐ。GET / HEAD / OPTIONS とストリームの keep / 停止、socket.io の送信だけを通し、他は 405 にして記録する。
+### 視聴画面の設定パネル・録画の再読み込み・番組表の読み込み表示・録画詳細の横はみ出しを修正
+
+- **録画 M2TS-LL の再読み込みで再生が止まる**: DPlayer の `qualityCanplayHandler` は canplay 時に `!options.live && video.currentTime !== prevVideoCurrentTime` なら `seek(prev)` する。`resetCurrentTime` の画質切替 (再読み込みボタン・画質メニュー・自動復旧) は `options.live` を切替中だけ true にしていたが、canplay の時点では戻っており、mpegts.js の先頭 PTS ぶん `currentTime` が 0.06 秒などだと `seek(0)` が VirtualTimeline に「ストリーム範囲外」と判定され、同じ `ss` でストリームが二重に作り直されて `t=0` / paused のまま止まった (実測: 再読み込み 5 回中 1〜2 回、ss 要求 2 本)。`BaseVideo` で canplay ハンドラを `live=true` で実行するよう包み、再生位置は新しい `ss` から始まるものとして扱う。修正後は 10 回 (再生中 5 + 一時停止中 5) すべて ss 要求 1 本、再生/一時停止の意図を保持。
+- **設定 (最上位) パネルの下側の項目が押せない**: `.dplayer-setting-box` の既定の高さ `calc(100% - 72px)` が狭いプレイヤーで項目より低かった。`BaseVideo.applySettingsPanelSize()` が開いた瞬間に `resolveSettingsPanelMaxHeight()` (`src/util/PlaybackQualityOptionUtil.ts`) で高さを決め、収まらない分はパネル内でスクロールさせる。画質の副パネルは箱の高さも上限へ揃える (393x660 で箱 145px / パネル 204px だった)。
+- `Guide.vue`: 初回取得中 (番組 0 件) の白画面に読み込みスピナー (`.guide-initial-loading`) を出す。
+- `RecordedDetail.vue`: 番組詳細の長い文字列で 320px 幅が 4px 横はみ出していたため `overflow-wrap: anywhere` を追加。
+
+### バージョンを 2.18.0-stuayu へ上げた (次期改修 v3)
+
+プレイヤー統合 (ネイティブ操作バー・再読み込み・直接再生)、シリーズ情報の自動修復と表示修正、DLNA 外部録画の再生をまとめた大規模改修のため、マイナーを上げた。`package.json` / `package-lock.json` と `client/package.json` / `client/package-lock.json` の 4 ファイルだけを更新する (リリースタグ `X.Y.Z-stuayu-YYMMDD` は従来どおり公開時に別に付ける)。モバイルアプリ自体の版 (`mobile/package.json` の 0.1.0、Android `versionName` / iOS `MARKETING_VERSION` の 1.0) は別系統のため変えていない。
+
+### ネイティブアプリのアイコンを Web UI のアイコンへ揃えた
+
+ネイティブアプリ (Capacitor) のアイコンが Capacitor 既定の画像のままで、ブラウザのタブや PWA に出ているアイコン (白地に青いテレビ) と違っていた。`client/public/icon/ios-large.png` を元に、`tools/mobile/generate-app-icons.py` で iOS (1024px、アルファ無し) と Android (レガシー・丸・アダプティブ前景の 5 密度) を生成して置き換えた。再生成は `uv run --with pillow python tools/mobile/generate-app-icons.py`。
+
+注意点: Android のアダプティブ前景は、ランチャーが円形に切り抜いても欠けないよう、テレビを 66% に縮小して中央へ置く (81% だと四隅が円からはみ出した)。背景は `values/ic_launcher_background.xml` の白のまま。元画像を差し替えたときだけ再実行する。実機のランチャーでの見え方は未確認。
 
 ### DLNA MediaServer (録画の LAN 公開)
 

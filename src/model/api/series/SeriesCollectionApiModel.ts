@@ -23,6 +23,8 @@ import { evaluateRecordedQuality } from '../../../util/RecordedQualityUtil';
 import { buildRecordedRecordingResultIndex } from '../recorded/RecordingResultIndex';
 import IVideoUtil from '../video/IVideoUtil';
 import ISeriesCollectionApiModel from './ISeriesCollectionApiModel';
+import IVideoQualityInspectionDB, { QualityInspectionRows } from '../../db/IVideoQualityInspectionDB';
+import { qualityEvidenceForRecorded } from '../../series/SeriesQualityInspectionPolicy';
 
 /**
  * シリーズの収集状況 API (話数ごとのヒートマップ用)。
@@ -45,6 +47,7 @@ export default class SeriesCollectionApiModel implements ISeriesCollectionApiMod
         @inject('IVideoUtil') private videoUtil: IVideoUtil,
         @inject('IRecordingSessionDB') private recordingSessions: IRecordingSessionDB,
         @inject('IProgramDB') private programDB: IProgramDB,
+        @inject('IVideoQualityInspectionDB') private qualityInspections: IVideoQualityInspectionDB,
     ) {}
 
     /**
@@ -170,14 +173,27 @@ export default class SeriesCollectionApiModel implements ISeriesCollectionApiMod
     ): Promise<Map<number, CollectionRecordingStatus>> {
         const files = recorded.flatMap(item => item.videoFiles ?? []);
         const available = await this.findAvailableFileIds(files);
+        // 検査行は対象の動画ファイルをまとめて 1 回で引く (録画ごとに問い合わせない)
+        const inspectionRows: QualityInspectionRows = new Map(
+            (await this.qualityInspections.findByVideoFileIds(files.map(file => Number(file.id)))).map(row => [
+                Number(row.videoFileId),
+                row,
+            ]),
+        );
         const statuses = new Map<number, CollectionRecordingStatus>();
         for (const item of recorded) {
             const recordedId = Number(item.id);
-            const videoFiles = (item.videoFiles ?? []).filter(file => available.has(Number(file.id)));
+            const allFiles = item.videoFiles ?? [];
+            const videoFiles = allFiles.filter(file => available.has(Number(file.id)));
+            const evidence = qualityEvidenceForRecorded(allFiles, inspectionRows);
             const quality = evaluateRecordedQuality({
                 dropLog: item.dropLogFile ?? null,
                 recordingResult: results.get(recordedId) ?? null,
                 source: 'local',
+                inspection: evidence.inspection,
+                // 保存先が切断・削除されていて、録画のファイルが 1 つも読めない
+                storageOffline: allFiles.length > 0 && videoFiles.length === 0,
+                analysisFailed: evidence.analysisFailed,
             });
             statuses.set(recordedId, {
                 playable: videoFiles.length > 0,

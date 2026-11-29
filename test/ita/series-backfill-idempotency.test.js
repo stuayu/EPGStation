@@ -90,6 +90,18 @@ function makeInMemorySeriesDB() {
     };
 }
 
+// 保守ジョブの排他 (SeriesMaintenanceLock と同じ振る舞い)
+function makeMaintenanceLock() {
+    let holder = null;
+    return {
+        tryAcquire: owner => (holder !== null ? false : ((holder = owner), true)),
+        release: owner => {
+            if (holder === owner) holder = null;
+        },
+        current: () => holder,
+    };
+}
+
 function makeSettingsDB() {
     const store = {};
     return {
@@ -155,7 +167,7 @@ test('running the backfill twice over the same recordings does not change the re
     const resolver = new SeriesResolver(config, settingsDB, seriesDB, { dispatch: async () => {} }, workDictionary, llmTitleExtractor, programLookup, seriesDB.broadcastDB);
 
     // 1 回目の実行
-    const modelA = new SeriesBackfillManageModel(logger, recordedDB, seriesDB, settingsDB, resolver, workDictionary, programLookup);
+    const modelA = new SeriesBackfillManageModel(logger, recordedDB, seriesDB, settingsDB, resolver, workDictionary, programLookup, makeMaintenanceLock());
     await modelA.start({ chunkSize: 2, intervalMs: 0 });
     await waitUntil(async () => (await modelA.getStatus()).state === 'completed');
     const statusA = await modelA.getStatus();
@@ -173,7 +185,7 @@ test('running the backfill twice over the same recordings does not change the re
     // 2 回目の実行: 同じ録画集合に対してカーソルを 0 に戻して再度バックフィルする
     // (中断・再開が自由 = 何度実行しても同じ結果になる、という冪等性の検証)
     const settingsDB2 = makeSettingsDB();
-    const modelB = new SeriesBackfillManageModel(logger, recordedDB, seriesDB, settingsDB2, resolver, workDictionary, programLookup);
+    const modelB = new SeriesBackfillManageModel(logger, recordedDB, seriesDB, settingsDB2, resolver, workDictionary, programLookup, makeMaintenanceLock());
     await modelB.start({ chunkSize: 2, intervalMs: 0 });
     await waitUntil(async () => (await modelB.getStatus()).state === 'completed');
     const statusB = await modelB.getStatus();
@@ -200,7 +212,7 @@ test('running the backfill independently over two identical empty datasets produ
         const settingsDB = makeSettingsDB();
         const recordedDB = makeRecordedDB(makeRows());
         const resolver = new SeriesResolver(config, settingsDB, seriesDB, { dispatch: async () => {} }, workDictionary, llmTitleExtractor, programLookup, seriesDB.broadcastDB);
-        const model = new SeriesBackfillManageModel(logger, recordedDB, seriesDB, settingsDB, resolver, workDictionary, programLookup);
+        const model = new SeriesBackfillManageModel(logger, recordedDB, seriesDB, settingsDB, resolver, workDictionary, programLookup, makeMaintenanceLock());
         await model.start({ chunkSize: 1, intervalMs: 0 });
         await waitUntil(async () => (await model.getStatus()).state === 'completed');
         return snapshot(seriesDB);

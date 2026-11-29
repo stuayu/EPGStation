@@ -63,6 +63,14 @@ interface PlaybackDiagnosticEvent {
 - **RPC のメッセージ型の正は `src/model/dlna/sidecar/DlnaSidecarProtocol.ts`** (Python 側はこれに合わせる)。転送の相関キーは `transferId`、cancel の params は `{ targetId }`、ProtectionValue は `{ copyCount: number | null, known: boolean, source: string }`
 - EPGStation → レコーダーへの**保護コンテンツ送信は実装しない** (Source 実装が無いため)。capability `dtcpSource: false` で UI に理由を出す。認可済み SDK 用の `IDtcpSourceProvider` の口だけ用意する。非保護コンテンツの通常 DLNA アップロード (CreateObject) は別途調査
 
+### 3.1 v3 で追加した契約 (2026-11-29)
+
+- **Move 対応は三値**: item DTO の `moveSupport` / `transactionMoveSupport` = `{ status: 'supported' | 'unsupported' | 'unknown', source }`。PYD の `known` かつ True → supported、`known` かつ False または `unsupported` → unsupported、`omitted` / `not_observed` → unknown (**省略は非対応を意味しない**)。旧 boolean は互換のため残す (supported のときだけ true)。移動を拒否するのは `unsupported` のときだけ (クライアント `getMoveBlockReason`、サーバ `TransferPolicy`)。旧キャッシュ (新キー無し) は unknown。未検証機種 (`profileUnverified`) の Move を自動で試さない。resource DTO に `isMoveOnly` / `variantKind` を追加 (プロトコル版は 1 のまま)
+- **再生**: `GET /api/dlna/devices/{deviceId}/items/{itemId}/playback` (管理者限定) が再生可否 (`available` / `unconfirmed` / `no-resource` / `device-offline` / `stale` / `no-credentials` / `sidecar-unavailable` / `not-authorized` / `unsupported-protection`) と候補リソースを返す。move-only の版は候補から除く。判定はサーバが正で、クライアントは表示だけ。再生可否と移動可否は別
+- **保護ビットでは再生を拒否しない** (利用者の決定。v2 の「ログイン必須・no-store」等の追加条件も課さない)。非保護と同じ認可 (/dlna は管理者限定) で、保護と非保護で分岐しない
+- **DTCP-IP 録画の再生**: sidecar が `DTCPClient.stream` (pydtcpip 公開 API。Move ではなくコピー回数を消費しない) で受信し、Service が開いた `127.0.0.1` の 1 回限りの受け口へ復号データを流す (`startPlayback` / `stopPlayback` / `playback` 通知)。復号データをディスクへ書かない。同時 2 件。再生で Move / FINALIZE / COMPLETE を呼ばない。DTCP2 などは `unsupported-protection`。**実機未検証** (コピー回数が変わらないことも未確認)。Range は非対応 (全体を 200 で返す)。時間シークは機器の広告 (`supportsTimeSeek`) の判定だけで、時間範囲付き再生は未配線
+- **外部録画のクライアント**: `VideoParam.type = 'ExternalDlna'` (`videoFileId` / `recordedId` を持たない)。通常録画の履歴・位置・実況・SNS・データ放送・オフライン保存・ネイティブ再生は適用しない
+
 ## 4. キャプチャメタデータ (C-CAPTURE)
 
 KonomiTV 互換の EXIF は `doc/next-gen/KONOMITV_SPEC.md` の A 節が正。EPGStation 独自拡張は KonomiTV の JSON に混ぜず、別の EXIF 領域 (UserComment 0x9286 に `EPGS1:` 接頭辞付き JSON) に入れる。内部 IP・ファイルパス・トークンを入れない。
@@ -71,7 +79,7 @@ KonomiTV 互換の EXIF は `doc/next-gen/KONOMITV_SPEC.md` の A 節が正。EP
 
 - `RecordedQualityLevel = 'verified-normal' | 'assumed-normal' | 'drop-detected' | 'scramble-detected' | 'incomplete' | 'unknown'`
 - 評価関数は `src/util/RecordedQualityUtil.ts` の `evaluateRecordedQuality(input)` 1 か所 (サーバ・クライアント共有。Node API をトップレベルで使わない)。入力: ドロップログ (errorCnt / dropCnt / scramblingCnt、無ければ null)、録画セッション結果 (completed / partial / failed / null と欠落秒数)、録画元 (`'local' | 'external'`)
-- 民生機 (external) は異常情報が無ければ `assumed-normal` (警告アイコン無し)。PC 録画でドロップログが無いものは `unknown` (既定ではアイコン無し)。取れていない Drop 数を 0 と捏造しない
+- **正常相当 (`assumed-normal`) は根拠があるときだけ** (v3 で変更。旧: 民生機は異常情報が無ければ常に正常相当): Drop ログが無い録画で、(a) 録画結果が completed かつ `gapSec === 0` と確認でき (null は不可)、または (b) 録画セッションが無い旧録画・取り込み録画で、かつファイル検査 (存在・形式・音声/映像・再生時間) がすべて肯定のときだけ。`verified-normal` は Drop ログ有りの実測だけで、ffprobe の成功だけでは出さない。`gapSec === null` を 0 にしない。`unknown` の理由は `reasons` の `no-drop-log` / `no-session` / `inspection-pending` / `storage-offline` / `analysis-failed` / `insufficient-evidence`。検査結果は `video_quality_inspection` (SeriesQualityInspectionManageModel が ffprobe の軽量検査だけで作る。全編デコードしない) から渡す。PC 録画でドロップログが無いものは `unknown`。取れていない Drop 数を 0 と捏造しない
 - 候補の並べ替えは `src/util/SeriesRecordingSelector.ts` (同等品質なら local を優先)
 
 ## 6. 転送ジョブ (C-TRANSFER)

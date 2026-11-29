@@ -224,6 +224,19 @@ npm run recover-channel-name   # 過去の録画の放送局名を復元 (既定
 - **録画先は空き容量で自動振り替え**: 録画開始前に予想サイズ (番組長 × 放送種別ごとの想定ビットレート + 余裕) を出し、`config.recorded` の順に空きを見て最初に収まる保存先を選ぶ。満杯になり次第順次次へ送り、どこも足りなければ最も空きが大きい所を使う。判定は `RecordedDirCapacity.ts` (純粋関数)、空き取得は `RecordingUtilModel`。設定は `recording.storageFallback*`。予約一覧 API は各予約の `estimatedSize`、保存先 API は将来予約の割当後の見込み使用量と保存先ごとの最初の容量不足予約を返す
 - **ログで追える**: EIT[p/f] の受信・予約の再スケジュール・録画側の時刻変更を「変更前 → 変更後」の時刻付き info で出す (整形は `src/util/ProgramTimeLog.ts`)。クライアントへの通知も Operator / Service の両方で接続クライアント数付きの info を出す
 
+### 次期改修 v3 の要点 (プレイヤー・シリーズ・DLNA)
+
+- **視聴画面の操作 UI 表示は `VideoContainer.controlsVisible` が単一の正**。DPlayer は `player.controller.isShow()` と映像ルート要素の class (`dplayer-hide-controller`) の `MutationObserver` (document 全体は監視しない)、ネイティブは `NativeVideo` の `controlsVisibleChange` で同期する。詳細統計ボタンはこれに同期して消え、隠れている間は `visibility:hidden` + `pointer-events:none`。自動非表示は DPlayer が 3000ms (`Controller.setAutoHide`、Options で変更不可)、ネイティブは `NativeVideo` が同じ 3000ms を**唯一のタイマー所有者**として持つ (再生中のみ)
+- **再読み込みは `VideoContainer.requestPlayerReload()` に一本化**: 診断オーバーレイの再試行と操作バーのボタン (DPlayer は右アイコン先頭の `dplayer-player-restart-icon`、1 インスタンス 1 個) が同じ関数を呼ぶ。ネイティブは `retryPlayback()`、画質一覧ありは `reloadCurrentQuality()`、画質一覧なしの直接再生 (NormalVideo) は `BaseVideo.reloadDirectPlayback()` で同じ要素を再初期化 (位置・一時停止・音量・ミュート・速度を保つ)。連打は進行中を捨て、finally で解除。`location.reload()` は使わない
+- **ネイティブの再読み込みは利用者の再生意図を引き継ぐ** (`NativeReloadIntentUtil`、`PlaybackPauseIntentUtil`): `reloadSource()` が `wantsPlayback` を無条件に true にしない。一時停止中のリロードは停止のまま
+- **ネイティブ録画の経路順**: 直接再生 → 変換 HLS → アプリ内 DPlayer → 理由付きエラー (`decideNativeSource`)。Android は HW デコーダが無くても変換 HLS を使う。iOS の無変換 (MP4 の `recorded-file`) は、プラグインが `.m3u8` 以外を拒否し API に container も無いため**無効** (`IOS_RECORDED_FILE_PLUGIN_SUPPORTED = false`)。端末設定 `directPlaybackTarget: 'internal' | 'external'` (既定 internal。旧設定は補正され `enabled` は変えない)。ネイティブの画質メニューは `qualityOptions` / `qualityChange` で `mode` を切り替え、`NativeVideo` の mode watch が配信元を読み直す
+- **録画詳細の説明文のリンク化は DOM ノードで組み立てる** (`LinkifyTextUtil`)。`innerHTML` の文字列置換は属性注入の余地があった (`'` `"` を含む URL)。http / https のみ、`rel="noopener noreferrer"`
+- **シリーズ話数一覧**: `episodeGroupKey` (`e:<episodeId>` / `b:<broadcastId>` / `r:<recordedId>`)・`broadcastGroupKey`・`metadataStatus` (`confirmed` / `recording-only`) は表示用の一時キーで、DB の `episodeId` / `broadcastId` にしない。話数不明の録画は同じ放送回を共有するものだけ束ね、それ以外は録画単位。放送回が無い録画は録画由来の局・開始時刻を出す。展開状態のキーも `episodeGroupKey`
+- **シリーズ情報の自動修復** (`SeriesRepairManageModel` / `SeriesRecordingRepairer`、Operator): 話数・サブタイトル・放送回が欠けた録画だけを抽出 (`SeriesBackfillFilter.repairIncompleteOnly`)。確定済み作品の TID が一致する放送予定だけを採用し、**欠落項目だけ**を読み直し時点の値を条件にした CAS で埋める (手動確定・手動紐付け・既存の所属/話数/放送回は変えない)。LLM は使わない。状態は `series_repair_state` (`succeeded` / `no-data` / `transient-failed` / `manual-locked` / `excluded`)、429・通信・タイムアウトを区別して指数バックオフ。既定: 起動 10 分後、6 時間ごと、1 回最大 100 件、25 件ずつ、750ms 間隔 (`seriesRepair`)。通常バックフィルの永続カーソル (`seriesBackfill`) は動かさない
+- **録画品質の自動検査** (`SeriesQualityInspectionManageModel`、Operator): ffprobe の軽量検査 (存在・形式・音声/映像・再生時間) だけで `video_quality_inspection` を作る。サイズ・更新時刻・検査版が同じファイルは再検査しない。同時 1 件、録画中のファイルは対象外、保存先オフラインは削除扱いにしない。全編デコードや Stage 3 (範囲検査) は既定無効
+- **保守ジョブは `SeriesMaintenanceLock` で排他** (バックフィル・放送回コメント修復・自動修復・品質検査。プロセス内のみ。実行中の開始は 409)。管理 API (`/api/series/repair`・`/api/series/quality-inspection`、status / cancel) は管理者限定。管理画面は サーバー設定 > シリーズ管理
+- **実機テストサーバへの自動操作は書き込みを遮断する**: `tools/test-server-guard/proxy.mjs` (GET/HEAD/OPTIONS と stream の keep/停止、socket.io 送信だけ通す)。ボタン名の除外リストでは防げない (V1 検証で保留中のシリーズ割り当てが実サーバへ書かれた事故があった)
+
 ### シリーズ判定
 
 外部の作品タイトル辞書が主軸。3 つの辞書をローカル DB へ取り込み、`WorkDictionary` が 1 つのメモリ索引へ統合する。

@@ -1,0 +1,181 @@
+import type {
+    DlnaItemView,
+    DlnaPlaybackAvailability,
+    DlnaPlaybackResourceInfo,
+    DlnaPlaybackStatus,
+    DlnaResourceSummary,
+} from '../model/api/dlna/DlnaTypes';
+
+/**
+ * DLNA 録画の再生可否を画面に写すための純粋関数群。
+ * 再生可否の判定はサーバ (GET .../playback) が正であり、ここは status を表示文言と再生ボタンの可否へ写像するだけ。
+ * 移動可否 (DlnaItemUtil.getMoveBlockReason) とは別の判定で、互いに混ぜない。
+ * I/O と Node API を使わない (クライアントの bundle から読まれる)。
+ */
+
+/** 表示の強さ (snackbar・アラートの色の根拠) */
+export type DlnaPlaybackTone = 'success' | 'info' | 'warning' | 'error';
+
+/** 再生可否の表示内容 */
+export interface DlnaPlaybackView {
+    /** サーバが返した status。想定外の値は null (再生不可として扱う) */
+    status: DlnaPlaybackStatus | null;
+    /** 再生ボタンを有効にしてよいか。unconfirmed も再生を試せるため true */
+    canPlay: boolean;
+    tone: DlnaPlaybackTone;
+    /** 状態を説明する文言 */
+    message: string;
+    /** サーバが返した利用者向けの補足 (無ければ null)。機器 URL・トークンは含まれない前提 */
+    detail: string | null;
+    /** 再生候補 (移動専用の版は除外済み) */
+    resources: DlnaPlaybackResourceInfo[];
+}
+
+interface PlaybackStatusRule {
+    canPlay: boolean;
+    tone: DlnaPlaybackTone;
+    message: string;
+}
+
+/** status ごとの写像。新しい status を足すときはここと api.yml を同時に直す */
+const PLAYBACK_STATUS_RULES: Record<DlnaPlaybackStatus, PlaybackStatusRule> = {
+    available: { canPlay: true, tone: 'success', message: '再生できます' },
+    unconfirmed: { canPlay: true, tone: 'warning', message: '再生対応未確認です。再生を試せますが、成功は保証されません' },
+    'no-resource': { canPlay: false, tone: 'error', message: '再生に対応したリソースがありません' },
+    'device-offline': { canPlay: false, tone: 'error', message: '機器がオフラインのため再生できません' },
+    stale: { canPlay: false, tone: 'warning', message: '機器の情報が古くなっています。機器を同期してから再度お試しください' },
+    'no-credentials': { canPlay: false, tone: 'error', message: '認証情報が未設定のため再生できません (DTCP-IP の復号に必要です)' },
+    'sidecar-unavailable': { canPlay: false, tone: 'error', message: 'DLNA の再生機能が利用できません' },
+    'not-authorized': { canPlay: false, tone: 'error', message: '認可・保護の条件を満たさないため再生できません' },
+    'unsupported-protection': { canPlay: false, tone: 'error', message: '未対応の保護方式のため再生できません' },
+};
+
+/**
+ * 移動専用の版か。型は false 固定だが、応答は実行時の値として確かめる (型で保証されない古いサーバへの防御)
+ * @param resource: DlnaPlaybackResourceInfo
+ * @return boolean
+ */
+const isMoveOnlyResource = (resource: DlnaPlaybackResourceInfo): boolean => (resource.isMoveOnly as unknown) === true;
+
+const UNKNOWN_STATUS_RULE: PlaybackStatusRule = { canPlay: false, tone: 'error', message: '再生可否を判定できませんでした' };
+
+/**
+ * 再生可否の応答を表示内容へ写す。判定そのものは行わない。
+ * 候補の版は移動専用を除き、順序はサーバの返した順を保つ。
+ * @param response: DlnaPlaybackAvailability サーバの応答
+ * @return DlnaPlaybackView
+ */
+export const getPlaybackAvailability = (response: DlnaPlaybackAvailability): DlnaPlaybackView => {
+    const status = response.status;
+    const rule: PlaybackStatusRule = Object.prototype.hasOwnProperty.call(PLAYBACK_STATUS_RULES, status)
+        ? PLAYBACK_STATUS_RULES[status]
+        : UNKNOWN_STATUS_RULE;
+    const resources = (Array.isArray(response.resources) === true ? response.resources : []).filter(
+        resource => isMoveOnlyResource(resource) === false,
+    );
+
+    return {
+        status: Object.prototype.hasOwnProperty.call(PLAYBACK_STATUS_RULES, status) ? status : null,
+        // 候補が無い応答で canPlay を立てない (サーバが available を返しても候補ゼロなら再生先が無い)
+        canPlay: rule.canPlay === true && resources.length > 0,
+        tone: rule.tone,
+        message: rule.canPlay === true && resources.length === 0 ? PLAYBACK_STATUS_RULES['no-resource'].message : rule.message,
+        detail: typeof response.reason === 'string' && response.reason !== '' ? response.reason : null,
+        resources: resources,
+    };
+};
+
+/**
+ * 既定の再生リソース。原本 (isOriginal が true) を優先し、無ければ先頭。移動専用は含めない。候補が無ければ null
+ * @param resources: DlnaPlaybackResourceInfo[]
+ * @return DlnaPlaybackResourceInfo | null
+ */
+export const getDefaultPlaybackResource = (resources: DlnaPlaybackResourceInfo[]): DlnaPlaybackResourceInfo | null => {
+    const candidates = resources.filter(resource => isMoveOnlyResource(resource) === false);
+    const original = candidates.find(resource => resource.isOriginal === true);
+    if (typeof original !== 'undefined') {
+        return original;
+    }
+
+    return candidates.length > 0 ? candidates[0] : null;
+};
+
+/**
+ * 再生候補を画質表示 (describeDlnaResource) へ渡せる形にする。使えない項目は null / false で埋める
+ * @param resource: DlnaPlaybackResourceInfo
+ * @return DlnaResourceSummary
+ */
+export const playbackResourceToSummary = (resource: DlnaPlaybackResourceInfo): DlnaResourceSummary => {
+    return {
+        index: resource.index,
+        protocolInfo: '',
+        isDtcp: resource.isDtcp === true,
+        isOriginal: resource.isOriginal,
+        isConverted: resource.isConverted === true,
+        isMoveOnly: false,
+        variantKind: null,
+        qualityLabel: resource.label,
+        durationMs: resource.durationMs,
+        resolution: resource.resolution,
+        videoCodec: null,
+        bitrate: null,
+        sizeBytes: null,
+        cleartextSizeBytes: null,
+    };
+};
+
+/**
+ * 再生に使う配信 URL (相対)。サブディレクトリ運用でも current の origin 基準で解決されるよう ./ で始める
+ * @param deviceId: number
+ * @param itemId: number
+ * @param resource: number 1 始まりのリソース番号
+ * @return string
+ */
+export const buildDlnaStreamPath = (deviceId: number, itemId: number, resource: number): string => {
+    return `./api/dlna/devices/${deviceId}/items/${itemId}/stream?resource=${resource}`;
+};
+
+/** 外部録画の視聴画面のパス */
+export const DLNA_WATCH_PATH = '/dlna/watch';
+
+/**
+ * 外部録画の視聴画面への遷移先。通常録画の識別子 (recordedId / videoFileId) は含めない
+ * @param item: DlnaItemView 録画 (フォルダは渡さない)
+ * @param resource: number 再生するリソース番号
+ * @return { path: string; query: Record<string, string> }
+ */
+export const buildDlnaWatchLocation = (item: DlnaItemView, resource: number): { path: string; query: Record<string, string> } => {
+    return {
+        path: DLNA_WATCH_PATH,
+        query: {
+            deviceId: String(item.deviceId),
+            itemId: String(item.id),
+            resource: String(resource),
+            title: item.title,
+        },
+    };
+};
+
+/**
+ * 配信 URL の取得に失敗したときの利用者向けの文言。機器 URL・トークンは含めない
+ * @param status: number HTTP ステータス
+ * @return string
+ */
+export const describeDlnaStreamFailure = (status: number): string => {
+    switch (status) {
+        case 400:
+            return '再生の指定が正しくありません';
+        case 404:
+            return '録画が見つかりません。機器を同期してから再度お試しください';
+        case 409:
+            return 'DLNA 機器または録画が利用できません (DLNA 機能が無効か、機器がオフラインです)';
+        case 416:
+            return '指定された範囲は再生できません';
+        case 502:
+            return '機器からの取得に失敗しました。機器の状態を確認してください';
+        case 503:
+            return '同時に再生できる数の上限に達しています。しばらくしてから再度お試しください';
+        default:
+            return `再生を開始できませんでした (HTTP ${status})`;
+    }
+};

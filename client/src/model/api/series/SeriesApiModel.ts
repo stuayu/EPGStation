@@ -193,6 +193,24 @@ export default class SeriesApiModel implements ISeriesApiModel {
     public async cancelCommentRepair(): Promise<void> {
         await this.repository.post('/series/comment-repair/cancel', {});
     }
+    public async getRepairStatus(): Promise<apid.SeriesRepairStatus> {
+        return (await this.repository.get('/series/repair/status')).data;
+    }
+    public async startRepair(option: apid.SeriesRepairOption): Promise<apid.SeriesRepairStatus> {
+        return (await this.repository.post('/series/repair', option)).data;
+    }
+    public async cancelRepair(): Promise<void> {
+        await this.repository.post('/series/repair/cancel', {});
+    }
+    public async getQualityInspectionStatus(): Promise<apid.SeriesQualityInspectionStatus> {
+        return (await this.repository.get('/series/quality-inspection/status')).data;
+    }
+    public async startQualityInspection(option: apid.SeriesQualityInspectionOption): Promise<apid.SeriesQualityInspectionStatus> {
+        return (await this.repository.post('/series/quality-inspection', option)).data;
+    }
+    public async cancelQualityInspection(): Promise<void> {
+        await this.repository.post('/series/quality-inspection/cancel', {});
+    }
     public async rollbackCommentRepair(runId: string): Promise<SeriesCommentRepairRun> {
         return (await this.repository.post(`/series/comment-repair/${encodeURIComponent(runId)}/rollback`, {})).data;
     }

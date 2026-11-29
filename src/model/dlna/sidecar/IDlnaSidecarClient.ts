@@ -1,6 +1,7 @@
 import {
     DlnaSidecarMethod,
     DlnaSidecarNotification,
+    DlnaSidecarPlaybackNotification,
     DlnaSidecarParams,
     DlnaSidecarResults,
 } from './DlnaSidecarProtocol';
@@ -82,6 +83,12 @@ export default interface IDlnaSidecarClient {
      * @param listener: 転送イベントを受け取る関数
      */
     on(event: 'event', listener: (notification: DlnaSidecarNotification) => void): this;
+    /**
+     * DTCP-IP 再生の終了通知を購読する
+     * @param event: 'playback'
+     * @param listener: 再生の終了を受け取る関数
+     */
+    on(event: 'playback', listener: (notification: DlnaSidecarPlaybackNotification) => void): this;
 
     /**
      * 通知の購読を解除する
@@ -89,4 +96,10 @@ export default interface IDlnaSidecarClient {
      * @param listener: on で渡した関数
      */
     off(event: 'event', listener: (notification: DlnaSidecarNotification) => void): this;
+    /**
+     * 再生の終了通知の購読を解除する
+     * @param event: 'playback'
+     * @param listener: on で渡した関数
+     */
+    off(event: 'playback', listener: (notification: DlnaSidecarPlaybackNotification) => void): this;
 }

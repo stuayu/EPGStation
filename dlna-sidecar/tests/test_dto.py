@@ -83,3 +83,107 @@ def test_probe_detects_dtcp_content_type_ignoring_parameters():
                      content_type='application/x-dtcp1; charset=binary', content_format=None,
                      content_features=None, content_length=1234, time_range=None, headers={})
     assert dto.probe(info) == {'host': '192.168.10.3', 'port': 8000, 'contentLength': 1234, 'isDtcp': True}
+
+
+def _with_flags(move, transaction):
+    """機器の COM_FLAGS 由来の Move 判定だけを差し替えた録画を作る。"""
+    recording = make_recording()
+    protection = recording.protection.model_copy(
+        update={'is_move_supported': move, 'is_transaction_move_supported': transaction})
+    return recording.model_copy(update={'protection': protection})
+
+
+def _value(status, value=None):
+    return ProtectionValue[bool](status=status, value=value, source='protocol_info')
+
+
+@pytest.mark.parametrize('status,value,expected', [
+    ('known', True, 'supported'),
+    ('known', False, 'unsupported'),
+    ('unsupported', None, 'unsupported'),
+    ('omitted', None, 'unknown'),
+    ('not_observed', None, 'unknown'),
+])
+def test_support_status_keeps_omitted_apart_from_unsupported(status, value, expected):
+    assert dto.support_status(_value(status, value)) == expected
+
+
+def test_support_value_has_null_source_only_when_unknown():
+    assert dto.support_value(_value('known', True)) == {'status': 'supported', 'source': 'protocol_info'}
+    assert dto.support_value(_value('known', False)) == {'status': 'unsupported', 'source': 'protocol_info'}
+    assert dto.support_value(_value('omitted')) == {'status': 'unknown', 'source': None}
+
+
+def test_item_reports_move_support_tri_state_and_keeps_legacy_booleans():
+    supported = dto.item(_with_flags(_value('known', True), _value('known', True)))
+    assert supported['moveSupport'] == {'status': 'supported', 'source': 'protocol_info'}
+    assert supported['transactionMoveSupport'] == {'status': 'supported', 'source': 'protocol_info'}
+    assert supported['isMoveSupported'] is True
+    assert supported['isTransactionMoveSupported'] is True
+
+    omitted = dto.item(_with_flags(_value('omitted'), _value('omitted')))
+    assert omitted['moveSupport'] == {'status': 'unknown', 'source': None}
+    assert omitted['transactionMoveSupport'] == {'status': 'unknown', 'source': None}
+    # 旧フィールドは従来どおり supported のときだけ true (省略を unsupported に読み替えない)
+    assert omitted['isMoveSupported'] is False
+    assert omitted['isTransactionMoveSupported'] is False
+
+    refused = dto.item(_with_flags(_value('known', False), _value('unsupported')))
+    assert refused['moveSupport'] == {'status': 'unsupported', 'source': 'protocol_info'}
+    assert refused['transactionMoveSupport'] == {'status': 'unsupported', 'source': 'protocol_info'}
+
+
+def test_resource_reports_move_only_and_variant_kind_from_pydtcpip_variant():
+    from pydtcpip.models import ResourceVariant
+
+    base = make_resource()
+    assert dto.resource(1, base)['isMoveOnly'] is None
+    assert dto.resource(1, base)['variantKind'] is None
+
+    move_only = base.model_copy(update={'variant': ResourceVariant(kind='main', is_move_only=True)})
+    assert dto.resource(2, move_only)['isMoveOnly'] is True
+    assert dto.resource(2, move_only)['variantKind'] == 'main'
+
+    mobile = base.model_copy(update={'variant': ResourceVariant(kind='mobile', is_move_only=False)})
+    assert dto.resource(1, mobile)['isMoveOnly'] is False
+    assert dto.resource(1, mobile)['variantKind'] == 'mobile'
+
+
+def test_resource_keeps_unknown_conversion_as_none_and_resource_index_one_based():
+    from pydtcpip.models import ProtocolInfo
+
+    base = make_resource()
+    unknown = base.model_copy(update={'protocol_info': ProtocolInfo(
+        raw='http-get:*:application/x-dtcp1:DLNA.ORG_PN=MPEG_TS_HD',
+        protocol='http-get', network='*', content_type='application/x-dtcp1',
+        parameters={}, content_type_parameters={})})
+    assert unknown.is_converted is None
+    assert dto.resource(1, unknown)['isConverted'] is None
+    assert dto.resource(1, base)['isConverted'] is False
+
+    recording = make_recording(resources=(make_resource(converted='0'), make_resource(converted='1')))
+    assert [res['index'] for res in dto.item(recording)['resources']] == [1, 2]
+
+
+def test_resource_reports_time_seek_only_when_org_op_first_digit_is_one():
+    from pydtcpip.models import ProtocolInfo
+
+    from support import make_resource
+
+    def with_org_op(value):
+        base = make_resource()
+        parameters = {'DLNA.ORG_CI': '0'}
+        if value is not None:
+            parameters['DLNA.ORG_OP'] = value
+        info = ProtocolInfo(raw='', protocol='http-get', network='*', content_type='application/x-dtcp1',
+                            parameters=parameters, content_type_parameters={})
+        return base.model_copy(update={'protocol_info': info})
+
+    assert dto.resource(1, with_org_op('10'))['supportsTimeSeek'] is True
+    assert dto.resource(1, with_org_op('11'))['supportsTimeSeek'] is True
+    # 2 桁目 (Byte Range) だけでは時間シークとみなさない
+    assert dto.resource(1, with_org_op('01'))['supportsTimeSeek'] is False
+    assert dto.resource(1, with_org_op('00'))['supportsTimeSeek'] is False
+    # 広告が無い・空のときは対応とみなさない
+    assert dto.resource(1, with_org_op(None))['supportsTimeSeek'] is False
+    assert dto.resource(1, with_org_op(''))['supportsTimeSeek'] is False

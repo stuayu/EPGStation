@@ -1,5 +1,11 @@
 import type * as apid from '../../../api';
-import type { DlnaCopyProtection, DlnaItemMetadata, DlnaItemView, DlnaResourceSummary } from '../model/api/dlna/DlnaTypes';
+import type {
+    DlnaCopyProtection,
+    DlnaItemMetadata,
+    DlnaItemView,
+    DlnaResourceSummary,
+    DlnaSupportValue,
+} from '../model/api/dlna/DlnaTypes';
 
 /**
  * DLNA 機器のコンテンツを表示・判定するための純粋関数群。
@@ -46,7 +52,24 @@ export const parseCopyProtection = (raw: unknown): DlnaCopyProtection | null => 
 };
 
 /**
- * metadata の要約を読む。欠けた項目は安全側の値 (移動不可の判定に使うため isMoveSupported は既定 false)
+ * 保存された Move 対応の三値を読む。新キー (moveSupport) が無い旧キャッシュや形の崩れたものは unknown。
+ * 旧 boolean からは推定しない (false を unsupported と読み替えない)
+ * @param raw: unknown
+ * @return DlnaSupportValue
+ */
+export const parseSupportValue = (raw: unknown): DlnaSupportValue => {
+    if (isRecord(raw) === false) {
+        return { status: 'unknown', source: null };
+    }
+    if (raw.status === 'supported' || raw.status === 'unsupported') {
+        return { status: raw.status, source: asString(raw.source) };
+    }
+
+    return { status: 'unknown', source: null };
+};
+
+/**
+ * metadata の要約を読む。新キーが無ければ三値は unknown (拒否しない)。旧 boolean は互換のため読むだけ
  * @param raw: unknown
  * @return DlnaItemMetadata
  */
@@ -61,6 +84,8 @@ export const parseItemMetadata = (raw: unknown): DlnaItemMetadata => {
         isProtected: asBoolean(meta.isProtected),
         isMoveSupported: asBoolean(meta.isMoveSupported),
         isTransactionMoveSupported: asBoolean(meta.isTransactionMoveSupported),
+        moveSupport: parseSupportValue(meta.moveSupport),
+        transactionMoveSupport: parseSupportValue(meta.transactionMoveSupport),
         childCount: asNumber(meta.childCount),
     };
 };
@@ -90,6 +115,8 @@ export const parseResources = (raw: unknown): DlnaResourceSummary[] => {
             isDtcp: asBoolean(value.isDtcp),
             isOriginal: typeof value.isOriginal === 'boolean' ? value.isOriginal : null,
             isConverted: asBoolean(value.isConverted),
+            isMoveOnly: typeof value.isMoveOnly === 'boolean' ? value.isMoveOnly : null,
+            variantKind: asString(value.variantKind),
             qualityLabel: asString(value.qualityLabel),
             durationMs: asNumber(value.durationMs),
             resolution: asString(value.resolution),
@@ -165,7 +192,8 @@ export const getMoveBlockReason = (item: DlnaItemView): string | null => {
     if (item.metadata.isProtected === true || item.metadata.writeStatus === 'PROTECTED') {
         return '保護中の録画です。機器側で保護を解除してください';
     }
-    if (item.metadata.isMoveSupported !== true) {
+    // 非対応と確認できたときだけ止める。unknown (機器が広告しない・旧キャッシュ) は通す (未検証機種の自動判定はしない)
+    if (item.metadata.moveSupport.status === 'unsupported') {
         return 'この機器は移動に対応していません';
     }
     if (item.resources.length === 0) {
@@ -177,6 +205,22 @@ export const getMoveBlockReason = (item: DlnaItemView): string | null => {
     }
 
     return null;
+};
+
+/**
+ * Move 対応の表示文言。unknown は「非対応」ではなく「確認できない」として出す
+ * @param support: DlnaSupportValue
+ * @return string
+ */
+export const describeMoveSupport = (support: DlnaSupportValue): string => {
+    if (support.status === 'supported') {
+        return '移動対応';
+    }
+    if (support.status === 'unsupported') {
+        return '移動非対応';
+    }
+
+    return '移動対応不明 (機器が広告していません)';
 };
 
 /**
@@ -207,8 +251,9 @@ export const describeDlnaResource = (resource: DlnaResourceSummary): string => {
         origin = '変換版';
     }
     const protection = resource.isDtcp === true ? ' ・保護' : '';
+    const moveOnly = resource.isMoveOnly === true ? ' ・移動専用' : '';
 
-    return `${resource.index}. ${quality} (${origin}${protection})`;
+    return `${resource.index}. ${quality} (${origin}${protection}${moveOnly})`;
 };
 
 /**

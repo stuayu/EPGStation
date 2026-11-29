@@ -1,4 +1,5 @@
 import IDlnaSyncModel from '../dlna/sync/IDlnaSyncModel';
+import IDlnaDtcpPlaybackModel, { DlnaDtcpPlaybackStartOption } from '../dlna/playback/IDlnaDtcpPlaybackModel';
 import ITransferJobManageModel from '../transfer/ITransferJobManageModel';
 import { TransferProgressEvent } from '../transfer/TransferTypes';
 import { ChildProcess } from 'child_process';
@@ -18,6 +19,10 @@ import IReservationManageModel from '../operator/reservation/IReservationManageM
 import IRuleManageModel from '../operator/rule/IRuleManageModel';
 import ISeriesBackfillManageModel, { SeriesBackfillOption } from '../operator/series/ISeriesBackfillManageModel';
 import ISeriesCommentRepairModel from '../series/ISeriesCommentRepairModel';
+import ISeriesRepairManageModel, { SeriesRepairOption } from '../operator/series/ISeriesRepairManageModel';
+import ISeriesQualityInspectionManageModel, {
+    SeriesQualityInspectionOption,
+} from '../operator/series/ISeriesQualityInspectionManageModel';
 import IThumbnailManageModel from '../operator/thumbnail/IThumbnailManageModel';
 import ICmDetectionManageModel from '../operator/cmDetection/ICmDetectionManageModel';
 import IUpdateManageModel from '../update/IUpdateManageModel';
@@ -72,6 +77,8 @@ export default class IPCServer implements IIPCServer {
     private encodeEvent: IOperatorEncodeEvent;
     private seriesBackfillManage: ISeriesBackfillManageModel;
     private seriesCommentRepair: ISeriesCommentRepairModel;
+    private seriesRepairManage: ISeriesRepairManageModel;
+    private seriesQualityInspectionManage: ISeriesQualityInspectionManageModel;
     private appSettingChangeEvent: IAppSettingChangeEvent;
     private updateManage: IUpdateManageModel;
     private eitPresentStore: IEitPresentStore;
@@ -96,6 +103,9 @@ export default class IPCServer implements IIPCServer {
         @inject('IEitPresentStore') eitPresentStore: IEitPresentStore,
         @inject('ICmDetectionManageModel') cmDetectionManage: ICmDetectionManageModel,
         @inject('ISeriesCommentRepairModel') seriesCommentRepair: ISeriesCommentRepairModel,
+        @inject('ISeriesRepairManageModel') seriesRepairManage: ISeriesRepairManageModel,
+        @inject('ISeriesQualityInspectionManageModel')
+        seriesQualityInspectionManage: ISeriesQualityInspectionManageModel,
     ) {
         this.reservationManage = reservationManage;
         this.recordedManage = recordedManage;
@@ -108,6 +118,8 @@ export default class IPCServer implements IIPCServer {
         this.encodeEvent = encodeEvent;
         this.seriesBackfillManage = seriesBackfillManage;
         this.seriesCommentRepair = seriesCommentRepair;
+        this.seriesRepairManage = seriesRepairManage;
+        this.seriesQualityInspectionManage = seriesQualityInspectionManage;
         this.appSettingChangeEvent = appSettingChangeEvent;
         this.updateManage = updateManage;
         this.eitPresentStore = eitPresentStore;
@@ -315,6 +327,21 @@ export default class IPCServer implements IIPCServer {
                         this.getArgsValue<number>(msg, 'itemId'),
                         this.getArgsValue<number>(msg, 'resourceIndex'),
                     ),
+            getPlaybackAvailability: async msg =>
+                container
+                    .get<IDlnaSyncModel>('IDlnaSyncModel')
+                    .getPlaybackAvailability(
+                        this.getArgsValue<number>(msg, 'deviceId'),
+                        this.getArgsValue<number>(msg, 'itemId'),
+                    ),
+            startDtcpPlayback: async msg =>
+                container
+                    .get<IDlnaDtcpPlaybackModel>('IDlnaDtcpPlaybackModel')
+                    .start(this.getArgsValue<DlnaDtcpPlaybackStartOption>(msg, 'option')),
+            stopDtcpPlayback: async msg =>
+                container
+                    .get<IDlnaDtcpPlaybackModel>('IDlnaDtcpPlaybackModel')
+                    .stop(this.getArgsValue<string>(msg, 'playbackId')),
             getStatus: async () => container.get<IDlnaSyncModel>('IDlnaSyncModel').getStatus(),
             discoverNow: async () => container.get<IDlnaSyncModel>('IDlnaSyncModel').discoverNow(),
             syncDevice: async msg =>
@@ -794,6 +821,40 @@ export default class IPCServer implements IIPCServer {
             const runId = this.getArgsValue<string>(msg, 'runId');
 
             return await this.seriesCommentRepair.rollback(runId);
+        };
+
+        // startRepair (自動メタデータ修復の開始。実行はバックグラウンドで続く)
+        index[SeriesFunctions.startRepair] = async msg => {
+            const option = this.getArgsValue<SeriesRepairOption>(msg, 'option');
+
+            return await this.seriesRepairManage.start(option);
+        };
+
+        // getRepairStatus
+        index[SeriesFunctions.getRepairStatus] = async () => {
+            return await this.seriesRepairManage.getStatus();
+        };
+
+        // cancelRepair
+        index[SeriesFunctions.cancelRepair] = async () => {
+            await this.seriesRepairManage.cancel();
+        };
+
+        // startQualityInspection (録画品質の自動検査の開始。実行はバックグラウンドで続く)
+        index[SeriesFunctions.startQualityInspection] = async msg => {
+            const option = this.getArgsValue<SeriesQualityInspectionOption>(msg, 'option');
+
+            return await this.seriesQualityInspectionManage.start(option);
+        };
+
+        // getQualityInspectionStatus
+        index[SeriesFunctions.getQualityInspectionStatus] = async () => {
+            return await this.seriesQualityInspectionManage.getStatus();
+        };
+
+        // cancelQualityInspection
+        index[SeriesFunctions.cancelQualityInspection] = async () => {
+            await this.seriesQualityInspectionManage.cancel();
         };
 
         return index;

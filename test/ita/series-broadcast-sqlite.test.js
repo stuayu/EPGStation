@@ -9,6 +9,7 @@ const { DataSource } = require('typeorm');
 const SeriesDB = require('../../dist/model/db/SeriesDB').default;
 const SeriesBroadcastDB = require('../../dist/model/db/SeriesBroadcastDB').default;
 const EpisodeWatchStateDB = require('../../dist/model/db/EpisodeWatchStateDB').default;
+const VideoQualityInspectionDB = require('../../dist/model/db/VideoQualityInspectionDB').default;
 
 const distDir = path.join(__dirname, '..', '..', 'dist');
 const logger = { getLogger: () => ({ system: { info() {}, warn() {}, error() {}, debug() {} } }) };
@@ -262,7 +263,7 @@ test('実 SQLite の話数 API は複数録画と放送回をページ単位で�
             await ds.query('INSERT INTO video_file (id, parentDirectoryName, filePath, type, name, recordedId) VALUES (?, ?, ?, ?, ?, ?)', [id, 'test', `${id}.ts`, 'ts', `${id}.ts`, id]);
             await db.saveLink(link(id, series.id, id === 3 ? null : episode.id, id === 1 ? broadcast.id : null));
         }
-        const model = new Model({ getConfig: () => ({}) }, db, broadcasts, { getFullFilePathFromVideoFile: file => path.join(dir, file.filePath) }, { findByRecordedIds: async () => [] }, new EpisodeWatchStateDB(op));
+        const model = new Model({ getConfig: () => ({}) }, db, broadcasts, { getFullFilePathFromVideoFile: file => path.join(dir, file.filePath) }, { findByRecordedIds: async () => [] }, new EpisodeWatchStateDB(op), new VideoQualityInspectionDB(op));
         const first = await model.list(series.id, 0, 1);
         assert.equal(first.total, 2);
         assert.equal(first.episodes[0].number, 1);
@@ -363,6 +364,7 @@ test('実 SQLite の収集状況 API は放送回・話数を読み、保存先�
             { getFullFilePathFromVideoFile: file => path.join(dir, file.filePath) },
             { findByRecordedIds: async () => [], findAttemptsBySessionIds: async () => [] },
             { findRule: async () => [] },
+            new VideoQualityInspectionDB(op),
         );
         const result = await model.get(series.id, now);
         const byNumber = Object.fromEntries(result.episodes.map(item => [item.episodeNumber, item]));

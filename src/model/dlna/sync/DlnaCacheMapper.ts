@@ -4,6 +4,7 @@ import type {
     DlnaObject,
     DlnaProtectionValue,
     DlnaResource,
+    DlnaSupportValue,
 } from '../sidecar/DlnaSidecarProtocol';
 
 /** external_item の 1 行ぶん (lastSeenSyncId と stale を除く。同期処理が付ける) */
@@ -114,7 +115,11 @@ export const toResourcesJson = (resources: DlnaResource[]): string => {
         protocolInfo: resource.protocolInfo,
         isDtcp: resource.isDtcp,
         isOriginal: resource.isOriginal,
-        isConverted: resource.isConverted,
+        // 不明は null のまま保存する (false と読み替えない)
+        isConverted: resource.isConverted ?? null,
+        // 移動専用の版かどうか・版の種別。旧 sidecar や版の情報が無い機器は null
+        isMoveOnly: resource.isMoveOnly ?? null,
+        variantKind: resource.variantKind ?? null,
         qualityLabel: resource.qualityLabel,
         durationMs: resource.durationMs,
         resolution: resource.resolution,
@@ -125,6 +130,23 @@ export const toResourcesJson = (resources: DlnaResource[]): string => {
     }));
 
     return JSON.stringify(summaries);
+};
+
+/**
+ * Move 対応の三値を保存用の形にする。sidecar が省略したとき (旧 sidecar) は unknown として保存する。
+ * 省略を unsupported と読み替えない (pydtcpip は省略を非対応の証拠にしないと明記している)
+ * @param value: DlnaSupportValue | undefined
+ * @return DlnaSupportValue
+ */
+export const toSupportValue = (value: DlnaSupportValue | undefined): DlnaSupportValue => {
+    if (value === undefined || value === null) {
+        return { status: 'unknown', source: null };
+    }
+    if (value.status === 'supported' || value.status === 'unsupported') {
+        return { status: value.status, source: typeof value.source === 'string' ? value.source : null };
+    }
+
+    return { status: 'unknown', source: null };
 };
 
 /**
@@ -145,8 +167,12 @@ const toItemMetadataJson = (item: DlnaItem): string => {
         scheduledEndTime: item.scheduledEndTime ?? null,
         genres: item.genres ?? [],
         isProtected: item.isProtected,
+        // 旧フィールド (supported のときだけ true)
         isMoveSupported: item.isMoveSupported,
         isTransactionMoveSupported: item.isTransactionMoveSupported,
+        // 三値の対応状況 (新形式)
+        moveSupport: toSupportValue(item.moveSupport),
+        transactionMoveSupport: toSupportValue(item.transactionMoveSupport),
     });
 };
 

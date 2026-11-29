@@ -1,10 +1,12 @@
 import { inject, injectable } from 'inversify';
-import { DataSource, In, IsNull, Not, SelectQueryBuilder } from 'typeorm';
+import { Brackets, DataSource, In, IsNull, Not, SelectQueryBuilder } from 'typeorm';
 import * as apid from '../../../api';
 import Recorded from '../../db/entities/Recorded';
 import RecordedSeriesLink from '../../db/entities/RecordedSeriesLink';
 import Series from '../../db/entities/Series';
 import SeriesPendingMatch from '../../db/entities/SeriesPendingMatch';
+import SeriesEpisode from '../../db/entities/SeriesEpisode';
+import SeriesRepairRecord from '../../db/entities/SeriesRepairRecord';
 import Thumbnail from '../../db/entities/Thumbnail';
 import VideoFile from '../../db/entities/VideoFile';
 import WatchHistory from '../../db/entities/WatchHistory';
@@ -30,6 +32,8 @@ import IRecordedDB, {
     RecordedResultUpdateValues,
     SeriesBackfillCandidateRow,
     SeriesBackfillFilter,
+    SeriesRepairCandidateRow,
+    SeriesRepairFilter,
 } from './IRecordedDB';
 import IRecordedTagDB from './IRecordedTagDB';
 
@@ -705,6 +709,98 @@ export default class RecordedDB implements IRecordedDB {
     }
 
     /**
+     * 自動メタデータ修復の候補を id 昇順でチャンク取得する (録画中のものは除く)。
+     * シリーズ化バックフィルと同じクエリ (filter.repairIncompleteOnly) を使う
+     * @param afterId: number
+     * @param limit: number
+     * @param filter: SeriesRepairFilter
+     * @return Promise<SeriesRepairCandidateRow[]>
+     */
+    public async findForSeriesRepair(
+        afterId: number,
+        limit: number,
+        filter: SeriesRepairFilter,
+    ): Promise<SeriesRepairCandidateRow[]> {
+        return await this.findForSeriesBackfill(afterId, limit, { ...filter, repairIncompleteOnly: true });
+    }
+
+    /**
+     * 自動メタデータ修復の候補の件数を取得する (findForSeriesRepair と同じ条件)
+     * @param afterId: number
+     * @param filter: SeriesRepairFilter
+     * @return Promise<number>
+     */
+    public async countForSeriesRepair(afterId: number, filter: SeriesRepairFilter): Promise<number> {
+        return await this.countForSeriesBackfill(afterId, { ...filter, repairIncompleteOnly: true });
+    }
+
+    /**
+     * 自動メタデータ修復の候補条件 (filter.repairIncompleteOnly) を、バックフィルのクエリビルダへ足す。
+     * 判定は EXISTS / NOT IN のサブクエリで行い、結合で行が増えないようにする (N+1 を避ける)
+     * @param queryBuilder: SelectQueryBuilder<Recorded> createSeriesBackfillQuery() が作ったクエリ
+     * @param filter: SeriesBackfillFilter
+     */
+    private applySeriesRepairCondition(queryBuilder: SelectQueryBuilder<Recorded>, filter: SeriesBackfillFilter): void {
+        // 不完全なリンク: 話数が無い / 話数番号が無い / 作品に TID があるのにサブタイトルか放送回が無い
+        // (手動確定・手動紐付けは対象外。辞書の無い作品はサブタイトルも放送回も引けないため欠落扱いにしない)
+        const incompleteLinkSub = (qb: SelectQueryBuilder<Recorded>): string =>
+            qb
+                .subQuery()
+                .select('repairLink.recordedId')
+                .from(RecordedSeriesLink, 'repairLink')
+                .innerJoin(Series, 'repairSeries', 'repairSeries.id = repairLink.seriesId')
+                .leftJoin(SeriesEpisode, 'repairEpisode', 'repairEpisode.id = repairLink.episodeId')
+                .where('repairLink.manualLock = :repairManualLockFalse', { repairManualLockFalse: false })
+                .andWhere('repairLink.matchMethod <> :repairManualMethod', { repairManualMethod: 'manual' })
+                .andWhere(
+                    '(repairLink.episodeId IS NULL OR repairEpisode.episodeNumber IS NULL OR ' +
+                        '(repairSeries.syobocalTid IS NOT NULL AND (repairEpisode.title IS NULL OR repairLink.broadcastId IS NULL)))',
+                )
+                .getQuery();
+
+        // 未確定キュー: まだリンクされておらず、再判定待ちとして保留されている録画
+        const pendingUnlinkedSub = (qb: SelectQueryBuilder<Recorded>): string =>
+            qb.subQuery().select('repairPending.recordedId').from(SeriesPendingMatch, 'repairPending').getQuery();
+        const linkedSub = (qb: SelectQueryBuilder<Recorded>): string =>
+            qb.subQuery().select('repairAnyLink.recordedId').from(RecordedSeriesLink, 'repairAnyLink').getQuery();
+
+        queryBuilder.andWhere(
+            new Brackets(qb => {
+                qb.where(`recorded.id IN ${incompleteLinkSub(queryBuilder)}`).orWhere(
+                    new Brackets(inner => {
+                        inner
+                            .where(`recorded.id NOT IN ${linkedSub(queryBuilder)}`)
+                            .andWhere(`recorded.id IN ${pendingUnlinkedSub(queryBuilder)}`);
+                    }),
+                );
+            }),
+        );
+
+        // 修復状態による除外: 'excluded' (対象外) は常に除く。再試行待ち・判定不能は期限 (nextAttemptAt) まで除く
+        const excludedSub = (qb: SelectQueryBuilder<Recorded>): string =>
+            qb
+                .subQuery()
+                .select('repairState.recordedId')
+                .from(SeriesRepairRecord, 'repairState')
+                .where('repairState.state = :repairExcludedState', { repairExcludedState: 'excluded' })
+                .getQuery();
+        const backoffSub = (qb: SelectQueryBuilder<Recorded>): string =>
+            qb
+                .subQuery()
+                .select('backoffState.recordedId')
+                .from(SeriesRepairRecord, 'backoffState')
+                .where('backoffState.state IN (:...repairBackoffStates)', {
+                    repairBackoffStates: ['transient-failed', 'no-data'],
+                })
+                .andWhere('backoffState.nextAttemptAt > :repairNow', { repairNow: filter.now ?? Date.now() })
+                .getQuery();
+        queryBuilder.andWhere(`recorded.id NOT IN ${excludedSub(queryBuilder)}`);
+        if (filter.ignoreBackoff !== true) {
+            queryBuilder.andWhere(`recorded.id NOT IN ${backoffSub(queryBuilder)}`);
+        }
+    }
+
+    /**
      * シリーズ化バックフィルの残件数を取得する
      * @param afterId: number
      * @param filter: SeriesBackfillFilter
@@ -1174,6 +1270,10 @@ export default class RecordedDB implements IRecordedDB {
                     return `recorded.id IN ${sub}`;
                 })
                 .setParameter('pendingReason', 'source-unavailable');
+        }
+
+        if (filter.repairIncompleteOnly === true) {
+            this.applySeriesRepairCondition(queryBuilder, filter);
         }
 
         return queryBuilder;

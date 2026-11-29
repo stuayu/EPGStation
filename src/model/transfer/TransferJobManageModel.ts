@@ -306,7 +306,8 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
                 mode: option.mode,
                 isItem,
                 isProtected: metadata.isProtected === true,
-                isMoveSupported: metadata.isMoveSupported === true,
+                // 三値。unknown (旧キャッシュ・機器が省略) は拒否しない。拒否は unsupported のときだけ
+                moveSupport: TransferPolicy.readMoveSupportStatus(metadata.moveSupport),
                 protection,
                 totalBytes,
                 space: isItem === true ? await this.evaluateSpace(totalBytes) : 'ok',

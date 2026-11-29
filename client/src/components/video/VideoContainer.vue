@@ -1,12 +1,16 @@
 <template>
     <div class="video-container" ref="container">
-        <div class="video-content" v-bind:class="{ 'is-ipad': isiPad === true }">
+        <div
+            class="video-content"
+            v-bind:class="{ 'is-ipad': isiPad === true, 'is-seek-locked': isExternalDlnaPlayback === true }"
+            v-bind:title="isExternalDlnaPlayback === true ? seekLockedTitle : undefined"
+        >
             <div v-if="isLoading === true" class="loading">
                 <v-progress-circular :size="50" color="primary" indeterminate></v-progress-circular>
             </div>
             <div class="video-wrap">
                 <NormalVideo
-                    v-if="videoParam.type == 'Normal'"
+                    v-if="(videoParam.type == 'Normal' || videoParam.type == 'ExternalDlna') && nativeRecordedWanted === false"
                     ref="video"
                     v-bind:programName="programName"
                     v-model:videoSrc="videoParam.src"
@@ -120,7 +124,7 @@
                     v-bind:mode="nativeLiveSource?.mode ?? nativeRecordedSource?.mode ?? 0"
                     v-bind:isLive="nativeRecordedSource === null"
                     v-bind:videoFileId="nativeRecordedSource?.videoFileId ?? 0"
-                    v-bind:recordedId="nativeRecordedSource !== null && 'recordedId' in videoParam ? videoParam.recordedId : null"
+                    v-bind:recordedId="nativeRecordedSource !== null ? ('recordedId' in videoParam ? videoParam.recordedId : mediaRecordedId) : null"
                     v-bind:initialPosition="nativeInitialPosition"
                     v-bind:durationSeconds="nativeRecordedDuration"
                     v-bind:hlsMode="nativeRecordedHlsMode"
@@ -136,6 +140,10 @@
                     v-on:jikkyoComment="onJikkyoComment"
                     v-on:jikkyoError="onJikkyoError"
                     v-on:loadeddata="onLoadeddata"
+                    v-bind:qualityOptions="nativeQualityOptions"
+                    v-bind:currentQualityMode="nativeCurrentQualityMode"
+                    v-on:qualityChange="onNativeQualityChange"
+                    v-on:controlsVisibleChange="onNativeControlsVisibleChange"
                     v-on:screenshotRequest="onScreenshotRequest"
                 ></NativeVideo>
                 <LiveHLSVideo
@@ -247,7 +255,12 @@
                     v-on:screenshotRequest="onScreenshotRequest"
                 ></LiveMpegTsVideo>
             </div>
-            <div class="playback-status-tools">
+            <div
+                class="playback-status-tools"
+                v-bind:class="{ 'is-controls-hidden': isStatusToolsVisible === false }"
+                v-on:focusin="onStatusToolsFocusIn"
+                v-on:focusout="onStatusToolsFocusOut"
+            >
                 <button type="button" class="playback-status-toggle" v-on:click="toggleStatsPanel">
                     {{ isStatsPanelOpen === true ? '統計を閉じる' : '詳細統計' }}
                 </button>
@@ -329,6 +342,10 @@ import MediaSessionController, { getBrowserMediaSession } from '@/util/media/Med
 import WakeLockController, { getBrowserWakeLock } from '@/util/media/WakeLockController';
 import DocumentPipController, { getBrowserDocumentPictureInPicture } from '@/util/media/DocumentPipController';
 import KeyboardShortcutController, { KeyboardShortcutHandlers } from '@/util/media/KeyboardShortcutController';
+import { isPlayerControlsSurfaceVisible, readDPlayerControllerShown } from '@/util/PlayerControlsVisibilityUtil';
+import { PlayerReloadGate } from '@/util/PlayerReloadUtil';
+import { createNativePlaybackAdapter, NativePlaybackSource, PlaybackControlAdapter } from '@/util/NativePlaybackAdapter';
+import { buildNativeQualityOptions, findNativeQualityOption, PlayerQualityOption } from '@/util/PlayerQualityOptionsUtil';
 import { CurrentPlaybackSnapshot, setCurrentPlaybackProvider } from '@/util/media/EpisodePlaybackCarry';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import { readNativePlayerSettings, shouldUseNativePlayer } from '@/platform/nativePlayerSettingsUtils';
@@ -421,6 +438,17 @@ class VideoContainer extends Vue {
         return this.$vuetify.display.smAndDown;
     }
     /**
+     * 外部録画 (DLNA) か。Range 非対応の直接配信のためシークを止め、通常録画の保存先が無いためキャプチャも出さない
+     * @return boolean
+     */
+    public get isExternalDlnaPlayback(): boolean {
+        return this.videoParam.type === 'ExternalDlna';
+    }
+    /** シークを止めている理由 (ツールチップ) */
+    public get seekLockedTitle(): string {
+        return '外部録画は範囲指定の再生に未対応のため、シークできません';
+    }
+    /**
      * ネイティブプレイヤーで再生するライブの対象。対象外は null (既存の映像コンポーネントを使う)
      * @return { channelId: number; mode: number } | null 対象の channelId と mode
      */
@@ -429,7 +457,7 @@ class VideoContainer extends Vue {
         if (param.type !== 'LiveHLS' && param.type !== 'LiveMpegTs') return null;
         const useNative = shouldUseNativePlayer({ isNativeApp: isNativeApp(), enabled: readNativePlayerSettings().enabled, isLive: true });
 
-        return useNative ? { channelId: param.channelId, mode: param.mode } : null;
+        return useNative ? { channelId: param.channelId, mode: this.nativeModeOverride ?? param.mode } : null;
     }
     public nativeFallback = false;
     public nativeResumeLoaded = false;
@@ -437,12 +465,44 @@ class VideoContainer extends Vue {
     public nativeRecordedDuration = 0;
     private nativePosition: { position: number; duration: number } | null = null;
 
-    public get nativeRecordedSource(): { videoFileId: number; mode: number } | null {
+    /**
+     * ネイティブで録画を読む対象の videoFileId。録画の再生 (RecordedStreaming / RecordedHLS / Normal) で、
+     * フォールバック前かつ正の整数のときだけ値を返す。
+     * @return number | null videoFileId。対象外は null
+     */
+    private get nativeRecordedVideoFileId(): number | null {
         const param = this.videoParam;
-        if (this.nativeFallback || (param.type !== 'RecordedStreaming' && param.type !== 'RecordedHLS')) return null;
-        return shouldUseNativePlayer({ isNativeApp: isNativeApp(), enabled: readNativePlayerSettings().enabled, isLive: false })
-            ? { videoFileId: param.videoFileId, mode: param.mode }
-            : null;
+        if (this.nativeFallback || (param.type !== 'RecordedStreaming' && param.type !== 'RecordedHLS' && param.type !== 'Normal')) return null;
+        const videoFileId = param.videoFileId;
+
+        return typeof videoFileId === 'number' && Number.isSafeInteger(videoFileId) && videoFileId > 0 ? videoFileId : null;
+    }
+
+    /**
+     * 録画をネイティブで再生する候補か (端末設定 ON・ネイティブアプリ・フォールバック前)。
+     * true の間は DPlayer (NormalVideo) を出さない。mode の解決や読み込み準備の完了は別に待つ。
+     * @return boolean
+     */
+    public get nativeRecordedWanted(): boolean {
+        return this.nativeRecordedVideoFileId !== null && shouldUseNativePlayer({ isNativeApp: isNativeApp(), enabled: readNativePlayerSettings().enabled, isLive: false });
+    }
+
+    /**
+     * ネイティブで読む録画の対象。Normal は録画 HLS の mode (選択中プロファイル) が解決できたときだけ対象にする。
+     * mode が無い Normal は loadPlaybackOptions() で DPlayer へ落とす (mode 0 などを推測しない)。
+     * @return { videoFileId: number; mode: number } | null
+     */
+    public get nativeRecordedSource(): { videoFileId: number; mode: number } | null {
+        const videoFileId = this.nativeRecordedVideoFileId;
+        if (videoFileId === null || this.nativeRecordedWanted === false) return null;
+        const param = this.videoParam;
+        if (param.type === 'Normal') {
+            const hlsMode = this.nativeRecordedHlsMode;
+            return hlsMode === null ? null : { videoFileId, mode: this.nativeModeOverride ?? hlsMode };
+        }
+        if (param.type === 'RecordedStreaming' || param.type === 'RecordedHLS') return { videoFileId, mode: this.nativeModeOverride ?? param.mode };
+
+        return null;
     }
 
     public get nativeRecordedHlsMode(): number | null {
@@ -497,6 +557,8 @@ class VideoContainer extends Vue {
         void this.$nextTick(() => this.applyDataBroadcastingControl());
         this.setupMediaPlaybackIntegration();
         this.$el.addEventListener('click', this.onPlayerClickCapture, true);
+        this.$el.addEventListener(BaseVideo.PLAYER_RESTART_EVENT, this.onPlayerRestartRequest);
+        this.$el.addEventListener('touchstart', this.onPlayerTouchStart, { capture: true, passive: true });
     }
     private playbackOptionsState: IPlaybackOptionsState = container.get<IPlaybackOptionsState>('IPlaybackOptionsState');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
@@ -562,6 +624,23 @@ class VideoContainer extends Vue {
     private stallCount = 0;
     public isStatsPanelOpen = false;
     public statsRows: PlaybackStatRow[] = [];
+    /**
+     * 操作 UI (操作バー) の表示状態。正は VideoContainer で、DPlayer は controller の表示を
+     * class 変化の監視で、ネイティブは NativeVideo の controlsVisibleChange で受ける。
+     */
+    public controlsVisible = true;
+    // 操作 UI の中にキーボードフォーカスがあるか (フォーカス保持中は隠さない)
+    public statusToolsFocused = false;
+    // ネイティブの画質切替で選ばれた mode。videoParam は prop のため書き換えず、ここで上書きする
+    public nativeModeOverride: number | null = null;
+    // 再読み込みの連打ガードと世代 (進行中の完了が新しい対象を上書きしないため)
+    private readonly playerReloadGate = markRaw(new PlayerReloadGate());
+    // DPlayer の操作バー監視。対象プレイヤーのルート要素だけを class 変化で見る (document 全体は見ない)
+    private readonly controlsObservation = markRaw({
+        observer: null as MutationObserver | null,
+        player: null as unknown,
+        container: null as HTMLElement | null,
+    });
     private static readonly DIAGNOSTIC_TICK_MS = 1000;
     private static readonly RECENT_DIAGNOSTIC_LINES = 10;
 
@@ -618,6 +697,7 @@ class VideoContainer extends Vue {
     }
 
     public created(): void {
+        window.addEventListener('keydown', this.onSeekLockedKeyCapture, true);
         this.startPlaybackSession(false);
         this.markWaiting(true);
         // 再生対象は生成時に固定する。
@@ -647,6 +727,8 @@ class VideoContainer extends Vue {
             this.playbackOptions = this.playbackOptionsState.options;
             this.playbackProfiles = this.playbackOptions?.profiles.filter(profile => profile.available === true) ?? [];
             this.selectedPlaybackId = this.playbackOptionsState.selectedPresetId;
+            // ネイティブ録画の Normal は変換 HLS の mode が必要。得られなければ DPlayer へ落とす (NativeVideo の nativeFallback と同じ扱い)
+            if (this.nativeRecordedWanted === true && this.videoParam.type === 'Normal' && this.nativeRecordedHlsMode === null) this.nativeFallback = true;
             // 録画 API は auto 自体を profiles に含めず resolvedId を選択状態にする。
             // 既定値が auto なら、表示中の ID が解決済みでも自動 fallback を有効に保つ。
             this.autoPlayback =
@@ -709,6 +791,8 @@ class VideoContainer extends Vue {
         } catch (err) {
             // 旧 config のみの環境では従来の DPlayer quality を使う
             console.error(err);
+            // ネイティブで録画を読む Normal は mode が得られないまま待ち続けないよう DPlayer へ落とす
+            if (this.nativeRecordedWanted === true && this.videoParam.type === 'Normal') this.nativeFallback = true;
         }
     }
 
@@ -882,6 +966,9 @@ class VideoContainer extends Vue {
     @Watch('playbackTargetKey')
     public onPlaybackTargetChanged(): void {
         this.startPlaybackSession(true);
+        // 対象が変わったら進行中の再読み込みの完了は以後無効にし、ネイティブの画質選択も元に戻す
+        this.playerReloadGate.reset();
+        this.nativeModeOverride = null;
     }
 
     /**
@@ -1109,6 +1196,7 @@ class VideoContainer extends Vue {
         if (this.playbackStatusView === null) this.dismissedStatusKey = null;
         this.flushClientHealth(now);
         this.bindLivePluginEvents();
+        this.syncControlsObservation();
     }
 
     private isLiveWebPlayback(): boolean {
@@ -1276,7 +1364,8 @@ class VideoContainer extends Vue {
 
     /** 画質の選び直し (DPlayer の画質メニュー) を出せるか。ネイティブ・プロファイル 1 つだけなら出さない */
     public get canChangeQuality(): boolean {
-        return this.isWebPlayer() && (this.playbackProfiles.length > 1 || this.selectablePlaybackContainers.length > 1);
+        if (this.isWebPlayer() === false) return this.nativeQualityOptions.length > 1;
+        return this.playbackProfiles.length > 1 || this.selectablePlaybackContainers.length > 1;
     }
 
     /** DPlayer で再生しているか (ネイティブプレイヤーでは映像コンポーネントの操作が効かない) */
@@ -1289,22 +1378,176 @@ class VideoContainer extends Vue {
         this.dismissedStatusKey = this.playbackStatusView?.key ?? null;
     }
 
-    /** 再試行: 同じ画質で配信を作り直す (再生位置は引き継ぐ) */
+    /** 再試行 (診断オーバーレイ)。同じ画質で作り直す。経路は requestPlayerReload に一本化 */
     public onDiagnosticRetry(): void {
-        const native = this.$refs.nativeVideo as { retryPlayback?: () => Promise<void> } | undefined;
-        if (native?.retryPlayback !== undefined) {
-            this.markWaiting(true);
-            void native.retryPlayback();
+        void this.requestPlayerReload();
+    }
+
+    /**
+     * プレイヤーの再読み込みの共通入口 (診断オーバーレイの再試行・操作バーの再読み込みボタン)。
+     * 経路: ネイティブ → NativeVideo.retryPlayback() / DPlayer で画質一覧あり → reloadCurrentQuality() /
+     * 画質一覧なしの直接再生 → reloadDirectPlayback()。再生位置・画質・音量などは各経路が引き継ぐ。
+     * 進行中の再要求は捨て、完了・失敗のどちらでも解除する。ページ全体の再読み込みは行わない。
+     * @return 再読み込みを開始したら true
+     */
+    public async requestPlayerReload(): Promise<boolean> {
+        const generation = this.playerReloadGate.begin();
+        if (generation === null) return false;
+        try {
+            const native = this.$refs.nativeVideo as { retryPlayback?: () => Promise<void> } | undefined;
+            if (typeof native?.retryPlayback === 'function') {
+                this.markWaiting(true);
+                await native.retryPlayback();
+                return true;
+            }
+            const video = this.getVideo();
+            if (video === null) return false;
+            // 画質切替が進行中なら、その完了を待つ (二重に作り直さない。既存の quality switch ID を使う)
+            if (video.getActiveQualitySwitchId() !== null) return false;
+            this.suppressPlaybackStallDetection(VideoContainer.PLAYBACK_STALL_STARTUP_GRACE_MS);
+            if (video.reloadCurrentQuality() === true) return true;
+            return await video.reloadDirectPlayback();
+        } catch (err) {
+            console.error(err);
+            return false;
+        } finally {
+            this.playerReloadGate.finish(generation);
+            this.syncControlsObservation();
+        }
+    }
+
+    /**
+     * 外部録画のとき、シークに当たるキーを capture 段階で止める (DPlayer の hotkey と視聴のショートカットより先に受ける)。
+     * 入力欄にフォーカスがあるときは横取りしない
+     * @param e: KeyboardEvent
+     */
+    public onSeekLockedKeyCapture(e: KeyboardEvent): void {
+        if (this.isExternalDlnaPlayback === false) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable === true) return;
+        if (['ArrowLeft', 'ArrowRight', ',', '.', '[', ']'].includes(e.key) === false) return;
+        e.stopPropagation();
+        e.preventDefault();
+    }
+
+    /** 操作バーの再読み込みボタン (BaseVideo が発火し、ルート要素で受ける) */
+    public onPlayerRestartRequest(): void {
+        void this.requestPlayerReload();
+    }
+
+    /** 操作バーの表示状態を、DPlayer 側の制御 (controller) が見えているかで更新する */
+    private onDPlayerControllerMutated(): void {
+        this.refreshControlsVisible();
+    }
+
+    /** ネイティブの操作バーの表示状態 (NativeVideo の controlsVisibleChange) */
+    public onNativeControlsVisibleChange(visible: boolean): void {
+        this.controlsVisible = visible === true;
+    }
+
+    /** タッチで操作バーを出す (マウスの hover に依存しない)。DPlayer の controller に任せる */
+    public onPlayerTouchStart(): void {
+        if (this.isWebPlayer() === false) return;
+        const controller = (this.getPlaybackDPlayer() as unknown as { controller?: { show?: () => void } } | null)?.controller;
+        if (typeof controller?.show === 'function') controller.show();
+        this.refreshControlsVisible();
+    }
+
+    /** 操作 UI の中にフォーカスが入った (フォーカス保持中は隠さない) */
+    public onStatusToolsFocusIn(): void {
+        this.statusToolsFocused = true;
+    }
+
+    public onStatusToolsFocusOut(): void {
+        this.statusToolsFocused = false;
+    }
+
+    /** 詳細統計ボタンなどを出すか (controlsVisible・統計パネル・フォーカス保持の合成) */
+    public get isStatusToolsVisible(): boolean {
+        return isPlayerControlsSurfaceVisible({
+            controlsVisible: this.controlsVisible,
+            statsPanelOpen: this.isStatsPanelOpen === true,
+            focusWithin: this.statusToolsFocused,
+        });
+    }
+
+    /**
+     * DPlayer の操作バーの監視を、対象プレイヤーとルート要素に合わせる。
+     * 1 秒ごとの診断 tick から呼ぶ (プレイヤー再生成・画質切替で古い個体を見続けないため)。
+     * ネイティブでは監視せず、表示状態は NativeVideo から受ける。
+     */
+    private syncControlsObservation(): void {
+        if (this.isWebPlayer() === false) {
+            this.disconnectControlsObservation();
             return;
         }
-        const video = this.getVideo();
-        if (video === null || typeof video.reloadCurrentQuality !== 'function') return;
-        this.suppressPlaybackStallDetection(VideoContainer.PLAYBACK_STALL_STARTUP_GRACE_MS);
-        video.reloadCurrentQuality();
+        const player = this.getPlaybackDPlayer();
+        const root = ((player as unknown as { container?: HTMLElement } | null)?.container ?? null) as HTMLElement | null;
+        const obs = this.controlsObservation;
+        if (obs.observer !== null && obs.player === player && obs.container === root) {
+            this.refreshControlsVisible();
+            return;
+        }
+        this.disconnectControlsObservation();
+        if (player === null || root === null || typeof MutationObserver === 'undefined') return;
+        obs.observer = new MutationObserver(this.onDPlayerControllerMutated);
+        obs.observer.observe(root, { attributes: true, attributeFilter: ['class'] });
+        obs.player = player;
+        obs.container = root;
+        this.refreshControlsVisible();
+    }
+
+    private disconnectControlsObservation(): void {
+        const obs = this.controlsObservation;
+        obs.observer?.disconnect();
+        obs.observer = null;
+        obs.player = null;
+        obs.container = null;
+        // ネイティブ・監視対象なしのときは隠す理由が無いため表示へ戻す
+        if (this.isWebPlayer() === false) this.controlsVisible = true;
+    }
+
+    private refreshControlsVisible(): void {
+        const shown = readDPlayerControllerShown((this.getPlaybackDPlayer() as unknown as { controller?: unknown } | null)?.controller);
+        if (shown !== null) this.controlsVisible = shown;
+    }
+
+    /** ネイティブで選べる画質 (配信の mode と表示名)。NativeVideo の qualityOptions へ渡す */
+    public get nativeQualityOptions(): PlayerQualityOption[] {
+        return buildNativeQualityOptions(this.playbackProfiles, this.playbackOptions?.source, this.playbackOptions?.recommended);
+    }
+
+    /** ネイティブで現在配信している mode */
+    public get nativeCurrentQualityMode(): number | null {
+        return this.nativeLiveSource?.mode ?? this.nativeRecordedSource?.mode ?? null;
+    }
+
+    /**
+     * ネイティブの画質が選ばれた。提示した項目の中から選び、選択中のプロファイルと mode を更新する。
+     * NativeVideo は mode prop の変化で配信元を読み直すため、ここで mode を変えれば配信が切り替わる。
+     * @param mode NativeVideo が通知した mode
+     */
+    public onNativeQualityChange(mode: number): void {
+        const option = findNativeQualityOption(this.nativeQualityOptions, mode);
+        if (option === null || option.mode === this.nativeCurrentQualityMode) return;
+        this.selectedPlaybackId = option.profileId;
+        this.nativeModeOverride = option.mode;
+    }
+
+    /** NativeVideo の操作 (togglePlay / seekBy / seekTo / getPosition / getDuration) を BaseVideo 互換にしたもの。Web では null */
+    private getNativePlaybackAdapter(): PlaybackControlAdapter | null {
+        if (this.isWebPlayer()) return null;
+        return createNativePlaybackAdapter((this.$refs.nativeVideo as Partial<NativePlaybackSource> | undefined) ?? null);
     }
 
     /** 配信方式の変更: DPlayer の設定ボタンを押して既存の画質メニューを開く */
     public onDiagnosticChangeQuality(): void {
+        if (this.isWebPlayer() === false) {
+            // ネイティブは DOM の設定ボタンを持たない。NativeVideo の画質メニューを開く
+            const native = this.$refs.nativeVideo as { openQualityMenu?: () => void } | undefined;
+            native?.openQualityMenu?.();
+            return;
+        }
         const icon = (this.$el as HTMLElement).querySelector('.dplayer-setting-icon') as HTMLElement | null;
         icon?.click();
     }
@@ -1428,6 +1671,11 @@ class VideoContainer extends Vue {
     }
 
     public beforeUnmount(): void {
+        window.removeEventListener('keydown', this.onSeekLockedKeyCapture, true);
+        this.disconnectControlsObservation();
+        this.playerReloadGate.reset();
+        this.$el.removeEventListener(BaseVideo.PLAYER_RESTART_EVENT, this.onPlayerRestartRequest);
+        this.$el.removeEventListener('touchstart', this.onPlayerTouchStart, { capture: true });
         this.cancelLiveReconnect();
         this.unbindLivePluginEvents();
         window.removeEventListener('online', this.onLiveReconnectAvailable);
@@ -1541,6 +1789,10 @@ class VideoContainer extends Vue {
 
     /** DPlayer のカメラボタンから届いたキャプチャ要求を親へ中継する。 */
     public onScreenshotRequest(request: ScreenshotRequest): void {
+        if (this.isExternalDlnaPlayback === true) {
+            this.snackbarState.open({ color: 'info', text: '外部録画のキャプチャは未対応です' });
+            return;
+        }
         this.$emit('screenshotRequest', request);
     }
 
@@ -2136,13 +2388,13 @@ class VideoContainer extends Vue {
             new KeyboardShortcutController({
                 kind: this.isLivePlayback() ? 'live' : 'recorded',
                 // 端末設定 (既定 ON)。設定値は毎回読む。ネイティブ (Capacitor) の映像は DPlayer ではないため対象外
-                isEnabled: (): boolean => isNative === false && this.isKeyboardShortcutEnabled(),
+                isEnabled: (): boolean => this.isKeyboardShortcutEnabled(),
                 handlers: this.createKeyboardShortcutHandlers(),
             }),
         );
         this.keyboardShortcutController.attach(document);
         // 録画の再生中だけ、同じ話数の別録画へ切り替えるときの再生位置を NextUp が読めるようにする
-        setCurrentPlaybackProvider(isNative || this.isLivePlayback() ? null : (): CurrentPlaybackSnapshot | null => this.readCurrentPlaybackSnapshot());
+        setCurrentPlaybackProvider(this.isLivePlayback() ? null : (): CurrentPlaybackSnapshot | null => this.readCurrentPlaybackSnapshot());
         this.updateMediaSessionMetadata();
         this.onNextEpisodeAvailabilityChanged();
         void this.onMediaRecordedIdChanged();
@@ -2156,6 +2408,11 @@ class VideoContainer extends Vue {
         return {
             // K: 再生 / 一時停止 (Space と同じ)
             togglePlay: (): void => {
+                const nativeAdapter = this.getNativePlaybackAdapter();
+                if (nativeAdapter !== null) {
+                    nativeAdapter.togglePlay();
+                    return;
+                }
                 const base = this.getVideo();
                 const el = this.getHtmlVideo();
                 if (base === null || el === null) return;
@@ -2206,7 +2463,8 @@ class VideoContainer extends Vue {
      * @return CurrentPlaybackSnapshot | null
      */
     private readCurrentPlaybackSnapshot(): CurrentPlaybackSnapshot | null {
-        const base = this.getVideo();
+        const native = this.getNativePlaybackAdapter();
+        const base = native ?? this.getVideo();
         if (base === null) return null;
         return { videoFileId: this.getVideoFileId(), position: base.getCurrentTime(), duration: base.getDuration() };
     }
@@ -2383,11 +2641,27 @@ export default toNative(VideoContainer);
             .dplayer-subtitle
                 font-size: 26px
 
+        // 外部録画はシーク不可 (Range 非対応)。シークバーのクリック・タップを受けない
+        // DPlayer が作る要素は Vue の scoped 属性を持たないため :deep で届かせる
+        &.is-seek-locked
+            :deep(.dplayer-bar-wrap)
+                pointer-events: none
+
     .playback-status-tools
         position: absolute
         top: 8px
         left: 8px
         z-index: 4
+
+    // 操作 UI と同じく隠す。visibility で押下・フォーカスの対象からも外す (フォーカス保持中は controlsVisible 側で残す)
+    .playback-status-tools.is-controls-hidden
+        opacity: 0
+        visibility: hidden
+        pointer-events: none
+        transition: opacity 0.2s, visibility 0.2s
+
+    .playback-status-tools
+        transition: opacity 0.2s, visibility 0.2s
 
     .playback-status-toggle
         padding: 2px 8px

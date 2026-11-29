@@ -85,7 +85,7 @@
                     <th v-if="isMobile === false" class="nowrap">長さ</th>
                     <th>コピー制御</th>
                     <th v-if="isMobile === false">録画モード・画質</th>
-                    <th class="detail-col"></th>
+                    <th v-if="isMobile === false" class="detail-col"></th>
                 </tr>
             </thead>
             <tbody>
@@ -95,7 +95,8 @@
                             v-if="row.kind === 'item'"
                             :model-value="isSelected(row)"
                             :disabled="blockReason(row) !== null"
-                            :aria-label="`${row.title} を選ぶ`"
+                            :title="blockReason(row) ?? undefined"
+                            :aria-label="checkboxLabel(row)"
                             v-on:update:model-value="onToggle(row)"
                         ></v-checkbox-btn>
                     </td>
@@ -105,26 +106,56 @@
                             <span class="folder-title">{{ row.title }}</span>
                         </v-btn>
                         <div v-else class="item-title">{{ row.title }}</div>
-                        <div v-if="row.kind === 'item' && blockReason(row) !== null" class="text-caption text-error">{{ blockReason(row) }}</div>
                         <div v-if="row.stale === true" class="text-caption text-warning">機器から見えなくなった録画 (古い情報)</div>
                         <div v-if="isMobile === true && row.kind === 'item'" class="text-caption text-medium-emphasis">{{ mobileCaption(row) }}</div>
+                        <!-- 狭い端末は操作ボタンを行の下へ回す (右端の列だと画面外へ出るため) -->
+                        <div v-if="isMobile === true && row.kind === 'item'" class="row-actions mobile-actions">
+                            <v-btn
+                                icon
+                                variant="text"
+                                class="touch-target"
+                                aria-label="再生"
+                                :title="`${row.title} を再生`"
+                                :loading="playingItemId === row.id"
+                                :disabled="playingItemId !== null"
+                                v-on:click="onPlay(row)"
+                            >
+                                <v-icon>mdi-play</v-icon>
+                            </v-btn>
+                            <v-btn icon variant="text" class="touch-target" aria-label="録画の詳細" v-on:click="openDetail(row)">
+                                <v-icon>mdi-information-outline</v-icon>
+                            </v-btn>
+                        </div>
                     </td>
                     <td v-if="isMobile === false">{{ row.channelName ?? '—' }}</td>
                     <td v-if="isMobile === false" class="nowrap">{{ broadcastText(row) }}</td>
                     <td v-if="isMobile === false" class="nowrap">{{ row.kind === 'item' ? durationText(row.durationSec) : '' }}</td>
                     <td class="copy-cell">{{ copyText(row) }}</td>
                     <td v-if="isMobile === false">{{ qualityText(row) }}</td>
-                    <td class="detail-col">
-                        <v-btn
-                            v-if="row.kind === 'item'"
-                            icon
-                            variant="text"
-                            size="small"
-                            aria-label="録画の詳細"
-                            v-on:click="openDetail(row)"
-                        >
-                            <v-icon>mdi-information-outline</v-icon>
-                        </v-btn>
+                    <td v-if="isMobile === false" class="detail-col">
+                        <div v-if="row.kind === 'item'" class="row-actions">
+                            <v-btn
+                                icon
+                                variant="text"
+                                class="touch-target"
+                                aria-label="再生"
+                                :title="`${row.title} を再生`"
+                                :loading="playingItemId === row.id"
+                                :disabled="playingItemId !== null"
+                                v-on:click="onPlay(row)"
+                            >
+                                <v-icon>mdi-play</v-icon>
+                            </v-btn>
+                            <v-btn
+                                icon
+                                variant="text"
+                                class="touch-target"
+                                aria-label="録画の詳細"
+                                v-on:click="openDetail(row)"
+                            >
+                                <v-icon>mdi-information-outline</v-icon>
+                            </v-btn>
+                        </div>
                     </td>
                 </tr>
             </tbody>
@@ -158,9 +189,11 @@ import DlnaItemDetailDialog from '@/components/dlna/DlnaItemDetailDialog.vue';
 import DlnaTransferDialog from '@/components/dlna/DlnaTransferDialog.vue';
 import container from '@/model/ModelContainer';
 import { DlnaItemView } from '@/model/api/dlna/DlnaTypes';
+import IDlnaApiModel from '@/model/api/dlna/IDlnaApiModel';
 import IDlnaBrowseState, { DlnaBreadcrumb } from '@/model/state/dlna/IDlnaBrowseState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { describeDlnaQuality, formatBroadcastStart, formatCopyControl, formatDurationLabel, getMoveBlockReason } from '@/util/DlnaItemUtil';
+import { buildDlnaWatchLocation, getDefaultPlaybackResource, getPlaybackAvailability } from '@/util/DlnaPlaybackUtil';
 import { countMovable, DlnaSortKey, DlnaSortOrder, filterDlnaItems, sortDlnaItems } from '@/util/DlnaListUtil';
 import { describeDlnaSyncResult } from '@/util/DlnaStatusView';
 import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
@@ -176,6 +209,7 @@ class DlnaItemList extends Vue {
     public deviceId!: number;
 
     public dlnaBrowseState: IDlnaBrowseState = container.get<IDlnaBrowseState>('IDlnaBrowseState');
+    private dlnaApiModel: IDlnaApiModel = container.get<IDlnaApiModel>('IDlnaApiModel');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
 
     public keyword: string = '';
@@ -196,6 +230,9 @@ class DlnaItemList extends Vue {
     public isDetailOpen: boolean = false;
     public detailItem: DlnaItemView | null = null;
     public isTransferOpen: boolean = false;
+
+    /** 再生可否を確認中の録画 (押した行だけ読み込み表示にする。一覧では全件を取らない) */
+    public playingItemId: number | null = null;
 
     get isMobile(): boolean {
         return this.$vuetify.display.smAndDown;
@@ -248,6 +285,42 @@ class DlnaItemList extends Vue {
 
     public blockReason(row: DlnaItemView): string | null {
         return getMoveBlockReason(row);
+    }
+
+    /**
+     * 転送チェックボックスのラベル。移動できないときは理由を併記する (画面には常時出さない)
+     * @param row: DlnaItemView
+     * @return string
+     */
+    public checkboxLabel(row: DlnaItemView): string {
+        const reason = this.blockReason(row);
+
+        return reason === null ? `${row.title} を選ぶ` : `${row.title} を選ぶ (${reason})`;
+    }
+
+    /**
+     * 録画を再生する。再生可否はサーバに問い合わせ、再生できるときだけ視聴画面へ移る
+     * @param row: DlnaItemView 録画 (フォルダは対象外)
+     */
+    public async onPlay(row: DlnaItemView): Promise<void> {
+        if (row.kind !== 'item' || this.playingItemId !== null) {
+            return;
+        }
+        this.playingItemId = row.id;
+        try {
+            const view = getPlaybackAvailability(await this.dlnaApiModel.getPlaybackAvailability(row.deviceId, row.id));
+            const resource = getDefaultPlaybackResource(view.resources);
+            if (view.canPlay === false || resource === null) {
+                this.snackbarState.open({ color: view.tone === 'warning' ? 'warning' : 'error', text: view.detail === null ? view.message : `${view.message} (${view.detail})` });
+                return;
+            }
+            await this.$router.push(buildDlnaWatchLocation(row, resource.index));
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: '再生可否の確認に失敗しました' });
+        } finally {
+            this.playingItemId = null;
+        }
     }
 
     public broadcastText(row: DlnaItemView): string {
@@ -447,5 +520,20 @@ export default toNative(DlnaItemList);
     white-space: nowrap
 
 .detail-col
-    width: 48px
+    width: 104px
+
+.row-actions
+    display: flex
+    align-items: center
+    justify-content: flex-end
+    flex-wrap: nowrap
+
+.mobile-actions
+    justify-content: flex-start
+    margin-left: -8px
+
+// タップ領域は 44px 前後を確保する (小さい既定サイズのアイコンボタンは指で押しにくい)
+.touch-target
+    min-width: 44px
+    min-height: 44px
 </style>

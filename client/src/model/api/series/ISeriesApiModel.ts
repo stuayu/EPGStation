@@ -31,6 +31,10 @@ export type DeleteEmptySeriesResult = apid.DeleteEmptySeriesResult;
 export type DictionaryWorkItem = apid.DictionaryWorkItem;
 export type DictionaryWorkSearchResult = apid.DictionaryWorkSearchResult;
 export type CreateSeriesFromDictionaryResult = apid.CreateSeriesFromDictionaryResult;
+export type SeriesRepairOption = apid.SeriesRepairOption;
+export type SeriesRepairStatus = apid.SeriesRepairStatus;
+export type SeriesQualityInspectionOption = apid.SeriesQualityInspectionOption;
+export type SeriesQualityInspectionStatus = apid.SeriesQualityInspectionStatus;
 
 export interface RefreshSeriesMetadataResult {
     // 走査したシリーズ数
@@ -210,6 +214,30 @@ export default interface ISeriesApiModel {
      */
     startCommentRepair(option: SeriesCommentRepairOption): Promise<SeriesCommentRepairStatus>;
     cancelCommentRepair(): Promise<void>;
+    /**
+     * 不足情報の自動修復 (話数・サブタイトル・放送回の補完) の状態。管理者だけが呼べる
+     * @return Promise<SeriesRepairStatus>
+     */
+    getRepairStatus(): Promise<SeriesRepairStatus>;
+    /**
+     * 不足情報の自動修復を開始する。実行中なら現在の状態を返す。他の保守ジョブ実行中は 409
+     * @param option: SeriesRepairOption
+     * @return Promise<SeriesRepairStatus>
+     */
+    startRepair(option: SeriesRepairOption): Promise<SeriesRepairStatus>;
+    cancelRepair(): Promise<void>;
+    /**
+     * 録画品質の自動検査の状態。管理者だけが呼べる
+     * @return Promise<SeriesQualityInspectionStatus>
+     */
+    getQualityInspectionStatus(): Promise<SeriesQualityInspectionStatus>;
+    /**
+     * 録画品質の自動検査を開始する。実行中なら現在の状態を返す。他の保守ジョブ実行中は 409
+     * @param option: SeriesQualityInspectionOption
+     * @return Promise<SeriesQualityInspectionStatus>
+     */
+    startQualityInspection(option: SeriesQualityInspectionOption): Promise<SeriesQualityInspectionStatus>;
+    cancelQualityInspection(): Promise<void>;
     /**
      * 指定した実行の変更を取り消す (最新の実行だけ可能)
      */

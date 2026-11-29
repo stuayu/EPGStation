@@ -2,8 +2,16 @@
     <v-dialog v-model="dialogModel" max-width="640" :fullscreen="isMobile === true" scrollable>
         <v-card v-if="item !== null" class="detail-card">
             <v-card-item>
-                <v-card-title class="detail-title">{{ item.title }}</v-card-title>
-                <v-card-subtitle>{{ deviceName }}</v-card-subtitle>
+                <div class="d-flex align-start ga-2">
+                    <div class="title-block">
+                        <v-card-title class="detail-title">{{ item.title }}</v-card-title>
+                        <v-card-subtitle>{{ deviceName }}</v-card-subtitle>
+                    </div>
+                    <v-spacer></v-spacer>
+                    <v-btn icon variant="text" class="touch-target flex-grow-0" aria-label="閉じる" v-on:click="dialogModel = false">
+                        <v-icon>mdi-close</v-icon>
+                    </v-btn>
+                </div>
             </v-card-item>
             <v-card-text class="detail-body">
                 <dl class="detail-list text-body-2">
@@ -22,10 +30,35 @@
                     <dd>{{ item.metadata.writeStatus ?? '機器が返していません' }}</dd>
                     <dt>移動</dt>
                     <dd>
-                        <span v-if="blockReason === null">移動できます</span>
+                        <span v-if="blockReason === null">{{
+                            item.metadata.moveSupport.status === 'unknown' ? '移動を試行できます (機器の対応は未確認)' : '移動できます'
+                        }}</span>
                         <span v-else class="text-error">{{ blockReason }}</span>
                     </dd>
+                    <dt>機器の移動対応</dt>
+                    <dd>{{ moveSupportText }}</dd>
                 </dl>
+
+                <div class="text-subtitle-2 mt-3 mb-1">再生</div>
+                <v-alert v-if="playbackError !== null" type="error" density="compact" class="mb-2">{{ playbackError }}</v-alert>
+                <v-progress-linear v-else-if="playbackLoading === true" indeterminate class="mb-2"></v-progress-linear>
+                <template v-else-if="playback !== null">
+                    <v-alert :type="playback.tone" density="compact" variant="tonal" class="mb-2">
+                        {{ playback.message }}<span v-if="playback.detail !== null">（{{ playback.detail }}）</span>
+                    </v-alert>
+                    <v-select
+                        v-if="playback.resources.length > 0"
+                        v-model="selectedResource"
+                        class="resource-select"
+                        :items="resourceItems"
+                        item-title="title"
+                        item-value="value"
+                        label="画質"
+                        density="comfortable"
+                        variant="outlined"
+                        hide-details
+                    ></v-select>
+                </template>
 
                 <div class="text-subtitle-2 mt-3 mb-1">画質 (配信リソース)</div>
                 <v-table v-if="item.resources.length > 0" density="compact">
@@ -57,10 +90,18 @@
             </v-card-text>
             <v-card-actions class="flex-wrap">
                 <v-spacer></v-spacer>
-                <v-btn variant="text" v-on:click="dialogModel = false">閉じる</v-btn>
+                <v-btn variant="text" class="touch-target" v-on:click="dialogModel = false">閉じる</v-btn>
+                <v-btn
+                    variant="tonal"
+                    class="touch-target"
+                    :disabled="canPlay === false"
+                    prepend-icon="mdi-play"
+                    v-on:click="onPlay"
+                >再生</v-btn>
                 <v-btn
                     color="primary"
                     variant="flat"
+                    class="touch-target"
                     :disabled="blockReason !== null"
                     prepend-icon="mdi-swap-horizontal"
                     v-on:click="onTransfer"
@@ -73,10 +114,25 @@
 <script lang="ts">
 import container from '@/model/ModelContainer';
 import { DlnaItemView, DlnaResourceSummary } from '@/model/api/dlna/DlnaTypes';
+import IDlnaApiModel from '@/model/api/dlna/IDlnaApiModel';
 import IDlnaBrowseState from '@/model/state/dlna/IDlnaBrowseState';
-import { formatBroadcastStart, formatCopyControl, formatDurationLabel, getMoveBlockReason } from '@/util/DlnaItemUtil';
+import {
+    describeMoveSupport,
+    describeDlnaResource,
+    formatBroadcastStart,
+    formatCopyControl,
+    formatDurationLabel,
+    getMoveBlockReason,
+} from '@/util/DlnaItemUtil';
+import {
+    buildDlnaWatchLocation,
+    DlnaPlaybackView,
+    getDefaultPlaybackResource,
+    getPlaybackAvailability,
+    playbackResourceToSummary,
+} from '@/util/DlnaPlaybackUtil';
 import { formatTransferBytes } from '@/util/TransferUtil';
-import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
+import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 
 @Component({})
 class DlnaItemDetailDialog extends Vue {
@@ -90,6 +146,16 @@ class DlnaItemDetailDialog extends Vue {
     public deviceName!: string;
 
     public dlnaBrowseState: IDlnaBrowseState = container.get<IDlnaBrowseState>('IDlnaBrowseState');
+    private dlnaApiModel: IDlnaApiModel = container.get<IDlnaApiModel>('IDlnaApiModel');
+
+    /** 再生可否 (詳細を開いたときにサーバへ問い合わせる。一覧では取らない) */
+    public playback: DlnaPlaybackView | null = null;
+    public playbackLoading: boolean = false;
+    public playbackError: string | null = null;
+    /** 選んでいる再生リソース番号 (1 始まり) */
+    public selectedResource: number | null = null;
+    /** 古い応答で新しい表示を上書きしないための連番 */
+    private playbackSeq: number = 0;
 
     get dialogModel(): boolean {
         return this.isOpen;
@@ -100,6 +166,23 @@ class DlnaItemDetailDialog extends Vue {
 
     get isMobile(): boolean {
         return this.$vuetify.display.smAndDown;
+    }
+
+    /** 再生ボタンを有効にしてよいか (再生可否・リソースの選択・読み込み中でないこと) */
+    get canPlay(): boolean {
+        return this.item !== null && this.playback !== null && this.playback.canPlay === true && this.selectedResource !== null && this.playbackLoading === false;
+    }
+
+    /** 画質の選択肢。表示は画質一覧と同じ describeDlnaResource に揃える */
+    get resourceItems(): { title: string; value: number }[] {
+        if (this.playback === null) {
+            return [];
+        }
+
+        return this.playback.resources.map(resource => ({
+            title: describeDlnaResource(playbackResourceToSummary(resource)),
+            value: resource.index,
+        }));
     }
 
     get blockReason(): string | null {
@@ -116,6 +199,10 @@ class DlnaItemDetailDialog extends Vue {
 
     get durationText(): string {
         return this.item === null ? '—' : formatDurationLabel(this.item.durationSec);
+    }
+
+    get moveSupportText(): string {
+        return this.item === null ? '—' : describeMoveSupport(this.item.metadata.moveSupport);
     }
 
     get copyLabel(): string {
@@ -141,6 +228,64 @@ class DlnaItemDetailDialog extends Vue {
         return '不明';
     }
 
+    /** 詳細を開いたとき、または録画を選び直したときに再生可否を取り直す */
+    @Watch('isOpen')
+    public onOpenChanged(): void {
+        if (this.isOpen === true) {
+            void this.loadPlayback();
+        }
+    }
+
+    @Watch('item')
+    public onItemChanged(): void {
+        if (this.isOpen === true) {
+            void this.loadPlayback();
+        }
+    }
+
+    /**
+     * 再生可否をサーバから取得し、既定のリソース (原本優先) を選ぶ
+     */
+    public async loadPlayback(): Promise<void> {
+        const item = this.item;
+        const seq = ++this.playbackSeq;
+        this.playback = null;
+        this.selectedResource = null;
+        this.playbackError = null;
+        if (item === null || item.kind !== 'item') {
+            return;
+        }
+        this.playbackLoading = true;
+        try {
+            const view = getPlaybackAvailability(await this.dlnaApiModel.getPlaybackAvailability(item.deviceId, item.id));
+            if (seq !== this.playbackSeq) {
+                return;
+            }
+            this.playback = view;
+            this.selectedResource = getDefaultPlaybackResource(view.resources)?.index ?? null;
+        } catch (err) {
+            console.error(err);
+            if (seq === this.playbackSeq) {
+                this.playbackError = '再生可否の確認に失敗しました。機器の状態を確認してください';
+            }
+        } finally {
+            if (seq === this.playbackSeq) {
+                this.playbackLoading = false;
+            }
+        }
+    }
+
+    /**
+     * 選んだリソースで視聴画面を開く。ダイアログは閉じる
+     */
+    public onPlay(): void {
+        if (this.item === null || this.selectedResource === null || this.canPlay === false) {
+            return;
+        }
+        this.dialogModel = false;
+        void this.$router.push(buildDlnaWatchLocation(this.item, this.selectedResource));
+    }
+
     public onTransfer(): void {
         if (this.item === null || this.blockReason !== null) {
             return;
@@ -156,6 +301,14 @@ export default toNative(DlnaItemDetailDialog);
 .detail-title
     white-space: normal
     overflow-wrap: anywhere
+
+.title-block
+    min-width: 0
+    flex: 1 1 auto
+
+.touch-target
+    min-width: 44px
+    min-height: 44px
 
 .detail-list
     display: grid

@@ -32,6 +32,7 @@ import IEitPresentStore from '../service/stream/util/IEitPresentStore';
 import { decideRecordingFinishPolicy, RecordingResultStatus } from '../../util/RecordingResult';
 import IProgramReminderManageModel from '../operator/reminder/IProgramReminderManageModel';
 import ICmDetectionManageModel from '../operator/cmDetection/ICmDetectionManageModel';
+import ISeriesRepairManageModel from '../operator/series/ISeriesRepairManageModel';
 
 @injectable()
 export default class EventSetter implements IEventSetter {
@@ -61,6 +62,7 @@ export default class EventSetter implements IEventSetter {
     private eitPresentStore: IEitPresentStore;
     private channelDB: IChannelDB;
     private programReminderManage: IProgramReminderManageModel;
+    private seriesRepairManage: ISeriesRepairManageModel;
 
     private recordingUpdateQueue: Promise<void> = Promise.resolve();
 
@@ -94,6 +96,7 @@ export default class EventSetter implements IEventSetter {
         @inject('IChannelDB') channelDB: IChannelDB,
         @inject('IProgramReminderManageModel') programReminderManage: IProgramReminderManageModel,
         @inject('ICmDetectionManageModel') cmDetectionManage: ICmDetectionManageModel,
+        @inject('ISeriesRepairManageModel') seriesRepairManage: ISeriesRepairManageModel,
     ) {
         this.log = logger.getLogger();
         this.epgUpdateEvent = epgUpdateEvent;
@@ -120,6 +123,7 @@ export default class EventSetter implements IEventSetter {
         this.eitPresentStore = eitPresentStore;
         this.channelDB = channelDB;
         this.programReminderManage = programReminderManage;
+        this.seriesRepairManage = seriesRepairManage;
         this.cmDetectionManage = cmDetectionManage;
     }
 
@@ -437,6 +441,7 @@ export default class EventSetter implements IEventSetter {
                     startAt: recorded.startAt,
                     reserveId: reserve.id,
                 })
+                .then(() => this.queueSeriesRepair(recorded.id))
                 .catch(err => {
                     this.log.system.error('series resolve failed');
                     this.log.system.error(err);
@@ -622,9 +627,25 @@ export default class EventSetter implements IEventSetter {
                 channelId: recorded.channelId,
                 startAt: recorded.startAt,
             });
+            await this.queueSeriesRepair(recorded.id);
         } catch (err: any) {
             this.log.system.error('series resolve failed');
             this.log.system.error(err);
+        }
+    }
+
+    /**
+     * シリーズ判定を終えた録画が未紐付け・話数未確定のままなら、自動修復の次回の対象へ登録する。
+     * 録画直後は負荷が高いので即時には実行しない。失敗しても録画完了の処理は妨げない
+     * @param recordedId: apid.RecordedId
+     * @return Promise<void>
+     */
+    private async queueSeriesRepair(recordedId: apid.RecordedId): Promise<void> {
+        try {
+            await this.seriesRepairManage.enqueueRecorded(recordedId);
+        } catch (err: any) {
+            this.log.system.warn(`series repair enqueue failed (recordedId=${recordedId})`);
+            this.log.system.warn(err);
         }
     }
 

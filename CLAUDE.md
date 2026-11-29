@@ -146,6 +146,11 @@ npm run test:ci        # ut + ita + itb
 
 ### 環境・ビルド
 
+- **実機テストサーバ (`fuku-epgs.stuayu.com` など) へのブラウザ自動操作は `tools/test-server-guard/proxy.mjs` 経由にする**。ボタン名の除外リストでは書き込み (シリーズの割り当て・削除・メタデータ再取得) を防げなかった。GET 以外を 405 で遮断し、操作前に読み取りのスナップショットを取る
+- **ネイティブの再読み込みで `wantsPlayback` を無条件に true にしない / `autoplay: true` を直書きしない**。一時停止中のリロードで再生が始まる (`NativeReloadIntentUtil`)。操作バーの自動非表示タイマーの所有者は `NativeVideo` だけ
+- **`PUT` / 一括の保守ジョブは `SeriesMaintenanceLock` を通す** (バックフィル・コメント修復・自動修復・品質検査)。実行中判定と `running = true` の間に `await` を挟むと二重起動する
+- **シリーズ話数の一時キー (`episodeGroupKey` 等) を DB の `episodeId` / `broadcastId` にしない**。外部録画 (`ExternalDlna`) の `VideoParam` に通常録画の ID を持たせない
+
 - ルートの apiDoc (inline) が OpenAPI として不正だと express-openapi の初期化が途中で止まり、既存 API まで 404 になる。`$ref` の横に他のキーを置かない。検証テストを通す
 - **Windows 対応が最優先**。パスは `path.join`、Mirakurun の named pipe 対応を壊さない。CI は 3 OS × Node 24
 - `mirakurun` 依存は `stuayu/Mirakurun` の**タグで固定**する (現在の値は `package.json` を見る)。ブランチ参照は lockfile が壊れて CI が落ちるため禁止

@@ -247,6 +247,14 @@ export enum SeriesFunctions {
     getCommentRepairStatus = 'getCommentRepairStatus',
     cancelCommentRepair = 'cancelCommentRepair',
     rollbackCommentRepair = 'rollbackCommentRepair',
+    // 自動メタデータ修復 (SERIES-04)
+    startRepair = 'startRepair',
+    getRepairStatus = 'getRepairStatus',
+    cancelRepair = 'cancelRepair',
+    // 録画品質の自動検査 (SERIES-05)
+    startQualityInspection = 'startQualityInspection',
+    getQualityInspectionStatus = 'getQualityInspectionStatus',
+    cancelQualityInspection = 'cancelQualityInspection',
 }
 
 /**
