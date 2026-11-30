@@ -164,3 +164,19 @@ test('ネイティブアダプタ: 正常な位置はそのまま返す', () => 
     assert.equal(a.getCurrentTime(), 123.4);
     assert.equal(a.getDuration(), 1800);
 });
+
+test('操作バーの監視を外すとき: 監視を持っていた場合だけ表示へ戻す (ネイティブの毎秒 tick で隠れた操作 UI を戻さない)', () => {
+    // ネイティブは監視を持たない。毎秒の診断 tick が監視の解除を呼んでも controlsVisible を触らないこと
+    assert.equal(controls.shouldRestoreControlsVisibleOnDisconnect(false), false);
+    // DPlayer の監視を外すときは、外した後に表示へ戻す (前の隠れた状態を持ち越さない)
+    assert.equal(controls.shouldRestoreControlsVisibleOnDisconnect(true), true);
+});
+
+test('VideoContainer: ネイティブの毎秒 tick で controlsVisible を無条件に true にしない', () => {
+    const source = fs.readFileSync(path.resolve(__dirname, '../../client/src/components/video/VideoContainer.vue'), 'utf8');
+    const start = source.indexOf('private disconnectControlsObservation(): void {');
+    assert.ok(start >= 0, 'disconnectControlsObservation が見つからない');
+    const body = source.slice(start, source.indexOf('\n    }', start));
+    assert.match(body, /shouldRestoreControlsVisibleOnDisconnect\(hadObserver\)/);
+    assert.doesNotMatch(body, /this\.isWebPlayer\(\) === false\) this\.controlsVisible = true/);
+});

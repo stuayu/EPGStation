@@ -395,6 +395,8 @@ class NativeVideo extends Vue {
     public totalDuration = 0;
     public chapters: VideoChapter[] = [];
     private hlsOffset = 0;
+    // 録画の読み込み方式。file は元ファイル (時計は絶対位置)、hls は変換 HLS (時計は開始位置からの相対値)
+    private recordedSourceKind: 'file' | 'hls' | null = null;
     private pendingPosition = 0;
     private kakologClient: JikkyoKakologClient | null = null;
     private seekingRecorded = false;
@@ -653,7 +655,8 @@ class NativeVideo extends Vue {
         this.seekingRecorded = true;
         const sequence = ++this.seekSequence;
         try {
-            if (getNativeOs() === 'ios') {
+            // 変換 HLS の時計は開始位置からの相対値なので、範囲外への移動は配信を作り直す (iOS / Android 共通)
+            if (getNativeOs() === 'ios' || this.recordedSourceKind === 'hls') {
                 await this.reloadRecordedHls(target);
             } else {
                 await seekNativePlayer(target);
@@ -753,9 +756,12 @@ class NativeVideo extends Vue {
         this.snackbarState.open({ color: 'error', text: `キャプチャに失敗しました: ${reason}` });
     }
 
-    /** iOS の録画 HLS は開始位置の分だけ時刻がずれるため、その分を足して映像の時刻へ直す */
+    /**
+     * 録画の変換 HLS は開始位置 (ss) からの相対時計なので、その分を足して映像の時刻へ直す。
+     * 元ファイルの読み込みでは hlsOffset が 0 のため何も足さない (OS によらず同じ規則)。
+     */
     private getHlsOffset(): number {
-        return !this.isLive && getNativeOs() === 'ios' ? this.hlsOffset : 0;
+        return this.isLive ? 0 : this.hlsOffset;
     }
 
     private getPlaceholder(): HTMLElement | null {
@@ -832,6 +838,9 @@ class NativeVideo extends Vue {
                 if (recordedDecision.kind === 'unsupported') { this.$emit('nativeFallback'); return; }
                 if (recordedDecision.kind === 'recorded-file') {
                     this.currentContainer = 'original';
+                    // 元ファイルは時計が絶対位置なので、前の HLS の開始位置を持ち越さない
+                    this.recordedSourceKind = 'file';
+                    this.hlsOffset = 0;
                     await loadNativePlayer({ path: recordedDecision.path, positionSec: this.pendingPosition, autoplay });
                 } else if (recordedDecision.kind === 'recorded-hls') {
                     await this.startRecordedHls(this.pendingPosition, generation, autoplay);
@@ -883,10 +892,13 @@ class NativeVideo extends Vue {
     }
 
     private async startRecordedHls(position: number, generation: number, autoplay: boolean): Promise<void> {
-        this.hlsOffset = position;
-        this.clockPosition = position;
+        // サーバは ss を整数秒に切り捨てて配信するため、時計の基準もその値にそろえる (小数のままだと最大 1 秒ずれる)
+        const start = Math.max(0, Math.floor(Number.isFinite(position) ? position : 0));
+        this.recordedSourceKind = 'hls';
+        this.hlsOffset = start;
+        this.clockPosition = start;
         this.clockAt = performance.now();
-        const streamId = await this.streamApi.startRecordedHLS(this.videoFileId, position, this.hlsMode ?? this.mode);
+        const streamId = await this.streamApi.startRecordedHLS(this.videoFileId, start, this.hlsMode ?? this.mode);
         if (this.isStale(generation)) { await this.streamApi.stop(streamId).catch(err => console.error(err)); return; }
         this.streamId = streamId;
         this.hlsSession.startKeep(() => this.streamId);

@@ -153,6 +153,56 @@ class GatewayTest {
     }
 
     @Test
+    fun `上流の Content-Length を中継し ExoPlayer が長さを知ってシークできるようにする`() {
+        // 長さ不明の 200 応答は ExoPlayer がシーク不可として扱うため、録画の元ファイル再生が飛べなくなる
+        upstream.enqueue(MockResponse().setBody("0123456789").setResponseCode(200))
+        start()
+        client.newCall(request("/api/videos/1").build()).execute().use {
+            assertEquals(200, it.code)
+            assertEquals("10", it.header("Content-Length"))
+            assertEquals("0123456789", it.body!!.string())
+        }
+    }
+
+    @Test
+    fun `Range の 206 応答でも Content-Length と Content-Range を中継する`() {
+        upstream.enqueue(
+            MockResponse()
+                .setBody("0123456789")
+                .setResponseCode(206)
+                .setHeader("Content-Range", "bytes 100-109/1000")
+        )
+        start()
+        client
+            .newCall(request("/api/videos/1").header("Range", "bytes=100-").build())
+            .execute()
+            .use {
+                assertEquals(206, it.code)
+                assertEquals("10", it.header("Content-Length"))
+                assertEquals("bytes 100-109/1000", it.header("Content-Range"))
+            }
+    }
+
+    @Test
+    fun `Content-Encoding の付いた応答は Content-Length を中継しない (展開後の本文と食い違うため)`() {
+        upstream.enqueue(
+            MockResponse()
+                .setBody("zzzz")
+                .setHeader("Content-Encoding", "gzip")
+                .setHeader("Content-Length", "4")
+        )
+        start()
+        // Accept-Encoding を明示すると OkHttp は展開しないため、Content-Encoding が残る応答として扱える
+        client
+            .newCall(request("/api/x").header("Accept-Encoding", "identity").build())
+            .execute()
+            .use {
+                assertEquals(200, it.code)
+                assertNull(it.header("Content-Length"))
+            }
+    }
+
+    @Test
     fun `subdirectory が無い場合はルートへ写像する`() {
         upstream.enqueue(MockResponse().setBody("ok"))
         start()

@@ -17,6 +17,8 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 - 録画の再生先設定・ネイティブ録画経路・説明文リンクの安全化 (PLAYER-04/06) → 2026-11-29
 - ネイティブ操作バー・再読み込み・画質メニューと視聴画面の操作 UI 同期 (PLAYER-01/02/03/05/07/08) → 2026-11-29
+- ネイティブ視聴で左上の詳細統計ボタンが自動非表示されない不具合 (AUTOHIDE-01) → 2026-11-30
+- ネイティブ録画のシーク不能 (Android の直接再生・変換 HLS の時計基準) (NATIVE-SEEK) → 2026-11-30
 - ネイティブ再生の初回ブラックアウト (矩形の追従不足)・キーボード操作・CM 自動スキップ・Android の画質番号 (NATIVE-PARITY) → 2026-11-30
 - シリーズ話数一覧の誤結合修正と品質判定・自動修復・自動検査 (SERIES-01〜06) → 2026-11-29
 - DLNA: Move 対応の三値化・再生可否 API・DTCP-IP 録画の再生・外部録画の再生 UI (DLNA-01〜05) → 2026-11-29
@@ -154,6 +156,18 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ## 2026-11-30
 
+### ネイティブ録画のシークが効かない不具合 (NATIVE-SEEK)
+
+**原因 (Android の直接再生)**: `mobile/android/.../gateway/HttpProxyHandler.kt` がゲートウェイ経由の上流応答から `Content-Length` を落としていた。ExoPlayer は長さが分からない応答をシーク不可として扱うため、`/api/videos/{id}` の元ファイル再生は Range 要求で飛べなかった。Range の 206 応答は `Content-Range` で長さが分かるが、最初の要求 (200) が長さ不明のため再生全体がシーク不能になっていた。修正後は上流の `Content-Length` を中継する。OkHttp が透過的に展開した応答 (`Content-Encoding` が残らない) だけ残っている `Content-Length` を使い、展開後の本文と食い違う場合は中継しない。
+
+**原因 (Android の変換 HLS)**: 録画 HLS は `ss` (整数秒に切り捨て) の位置から配信され、プレイリストの時間軸は開始位置からの相対値になる。`NativeVideo.vue` の `getHlsOffset()` は iOS だけ開始位置を足していたため、Android では時計が相対値のまま、シークが絶対位置の `seekNativePlayer()` で送られ、プレイリストの範囲外へ飛んでいた。`getHlsOffset()` は OS によらず「ライブ以外は `hlsOffset`」にした。変換 HLS の範囲外へのシーク (`seekRecorded()`) は OS によらず配信を作り直す (`reloadRecordedHls()`)。元ファイルの読み込みでは `hlsOffset` を 0 に戻す (前の HLS の開始位置を持ち越さない)。
+
+**原因 (iOS の変換 HLS)**: `startRecordedHls()` が開始位置を小数のまま `hlsOffset` に持っていたが、サーバは `ss` を整数秒へ切り捨てるため、時計が最大 1 秒ずれた。開始位置を `Math.floor` にそろえた。
+
+**実装場所**: `client/src/components/video/NativeVideo.vue` (`recordedSourceKind`、`getHlsOffset()`、`seekRecorded()`、`startRecordedHls()`、`startPlayback()`)、`mobile/android/app/src/main/java/io/github/stuayu/epgstation/gateway/HttpProxyHandler.kt`。テストは `test/ut/client-native-recorded-seek.test.js` と `mobile/android/app/src/test/java/io/github/stuayu/epgstation/gateway/GatewayTest.kt` (Content-Length の中継 2 件と展開応答の非中継 1 件。修正前は中継 2 件が失敗することを確認済み)。
+
+**注意点**: iOS のゲートウェイ (`mobile/ios/EPGSGateway/Sources/EPGSGateway/HTTPProxyHandler.swift`) も上流の `Content-Length` を落とす。iOS の録画は変換 HLS だけを読み、元ファイルは読まないため現状は影響しないが、元ファイル再生を有効化するときは同じ修正が要る。実機 (Android / iOS) での確認は未実施。
+
 ### ネイティブ再生の初回ブラックアウト・映像位置ずれと DPlayer 同等の操作 (NATIVE-PARITY)
 
 **ブラックアウト・位置ずれの原因**: 映像は WebView の背面に置くため、`NativeRectTracker` が渡す矩形 (placeholder の `getBoundingClientRect()`) が映像の位置そのものになる。従来の追従は placeholder の大きさの変化 (ResizeObserver)・scroll・resize・orientationchange だけで、**位置だけが動く変化** (祖先の移動・CSS transition の完了) を拾えなかった。視聴画面は読み込み中にレイアウトが動くため、最初に送った矩形が古いまま残り、映像が本来の位置から外れて placeholder の背景 (黒) だけが見えた。操作バーの再読み込みで矩形と読み込みを一度やり直すと直ったのは、この古い矩形を捨てられたから。読み込み直前に矩形を確定させる経路も無かった。
@@ -196,6 +210,15 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - 詳細統計ボタンを操作 UI の表示状態 (`controlsVisible`) に同期させ、隠れている間は押せない・フォーカスできない状態にした。DPlayer の右アイコン先頭に再読み込みボタンを追加し、診断オーバーレイの再試行と同じ `requestPlayerReload()` へ一本化。画質一覧が無い直接再生は同じ要素の再初期化で位置・一時停止・音量・ミュート・速度を保つ。ネイティブでも外付けキーボードの K / N と次の話への位置引き継ぎが動く。
 
 実装場所: `NativeVideo.vue` / `native/*`、`VideoContainer.vue`、`BaseVideo.ts`、`client/src/util/{NativeReloadIntentUtil,NativeControlsVisibilityUtil,NativePlaybackOperationUtil,NativeSeekBarUtil,PlayerControlsVisibilityUtil,PlayerReloadUtil,PlayerQualityOptionsUtil,NativePlaybackAdapter}.ts`。注意点: 実機 (iOS / Android) は未検証。ネイティブのシークバーのバッファ帯は統計の更新間隔 (5 秒) だけ遅れる。
+
+### ネイティブ視聴で左上の詳細統計ボタンが自動非表示されない (AUTOHIDE-01)
+
+- 背景: ネイティブ視聴では下の操作バーは 3 秒で隠れるのに、左上の `.playback-status-tools` (詳細統計ボタン) は出続けた。ハーネス (`native-player --check autohide`) で、4 秒後に操作バーは隠れる一方、ボタンは `is-controls-hidden` が付かないまま、と数値で再現した。
+- 原因: `VideoContainer` の毎秒の診断 tick が `syncControlsObservation()` → `disconnectControlsObservation()` を呼び、ネイティブ (監視なし) のとき `controlsVisible = true` を無条件に代入していた。NativeVideo が 3 秒後に隠した状態を、1 秒以内に表示へ戻していた。
+- 修正: 表示へ戻すのは「DPlayer の監視を実際に外したとき」だけにした (`shouldRestoreControlsVisibleOnDisconnect()`、`PlayerControlsVisibilityUtil.ts`)。監視を付け直すときは controller の実値で揃えるため、先に表示へ戻してから `refreshControlsVisible()` を呼ぶ。
+- 実測 (chromium、iPhone 14 Pro 相当、再生中): 修正前は 4 秒後に操作バー hidden = true、左上ボタン hidden = false。修正後は 4 秒後に両方 hidden = true、タップで両方再表示、もう一度 4 秒後に両方 hidden = true。
+- 未検証: DPlayer 側の自動非表示はモックで映像が再生されないため比較できなかった (DPlayer は再生中だけ隠れる)。実機 (Android の WebView) での実測は未実施。
+- 実装場所: `client/src/components/video/VideoContainer.vue` (`disconnectControlsObservation` / `syncControlsObservation`)、`client/src/util/PlayerControlsVisibilityUtil.ts`、検証 `tools/playback-harness/lib/native-player.js` の `checkAutohide` (`--check autohide`)、UT `test/ut/client-player-controls.test.js`。
 
 ### シリーズ話数一覧の誤結合修正と品質判定・自動修復・自動検査 (SERIES-01〜06)
 

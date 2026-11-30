@@ -344,7 +344,7 @@ import MediaSessionController, { getBrowserMediaSession } from '@/util/media/Med
 import WakeLockController, { getBrowserWakeLock } from '@/util/media/WakeLockController';
 import DocumentPipController, { getBrowserDocumentPictureInPicture } from '@/util/media/DocumentPipController';
 import KeyboardShortcutController, { KeyboardShortcutHandlers } from '@/util/media/KeyboardShortcutController';
-import { isPlayerControlsSurfaceVisible, readDPlayerControllerShown } from '@/util/PlayerControlsVisibilityUtil';
+import { isPlayerControlsSurfaceVisible, readDPlayerControllerShown, shouldRestoreControlsVisibleOnDisconnect } from '@/util/PlayerControlsVisibilityUtil';
 import { PlayerReloadGate } from '@/util/PlayerReloadUtil';
 import { createNativePlaybackAdapter, NativePlaybackSource, PlaybackControlAdapter } from '@/util/NativePlaybackAdapter';
 import { buildNativeQualityOptions, findNativeQualityOption, PlayerQualityOption } from '@/util/PlayerQualityOptionsUtil';
@@ -1496,17 +1496,21 @@ class VideoContainer extends Vue {
         obs.observer.observe(root, { attributes: true, attributeFilter: ['class'] });
         obs.player = player;
         obs.container = root;
+        // 監視を付け直すときは前の状態 (ネイティブ由来の隠れた状態など) を持ち越さず、controller の実値で揃える
+        this.controlsVisible = true;
         this.refreshControlsVisible();
     }
 
     private disconnectControlsObservation(): void {
         const obs = this.controlsObservation;
+        const hadObserver = obs.observer !== null;
         obs.observer?.disconnect();
         obs.observer = null;
         obs.player = null;
         obs.container = null;
-        // ネイティブ・監視対象なしのときは隠す理由が無いため表示へ戻す
-        if (this.isWebPlayer() === false) this.controlsVisible = true;
+        // 監視を外したときだけ表示へ戻す。ネイティブは監視を持たず NativeVideo が正なので、毎秒の tick では触らない
+        // (触ると NativeVideo が隠した左上の操作 UI が 1 秒ごとに再表示される)
+        if (shouldRestoreControlsVisibleOnDisconnect(hadObserver) === true) this.controlsVisible = true;
     }
 
     private refreshControlsVisible(): void {

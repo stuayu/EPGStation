@@ -9,6 +9,7 @@
  * - blackout: 視聴画面を開いてから load 呼び出しまでの矩形 (最後に送った setRect) と placeholder の実位置のずれ
  * - layout: 同じ端末幅で DPlayer 視聴とネイティブ視聴の .video-area / 映像枠 / 操作バーの位置差と、操作ボタンの可視・クリック可否
  * - keys: キーボード操作ごとのブリッジ呼び出し・HLS 再読み込み (ss) の有無
+ * - autohide: 再生中の操作バー・左上の詳細統計ボタンが 3 秒で隠れ、タップで再表示されること
  *
  * 使い方: node tools/playback-harness/run.js native-player --dist <client/dist 相当> --check all --device "iPhone SE" --browser webkit
  */
@@ -360,6 +361,7 @@ const checkBlackout = async (ctx, options) => {
             },
             setRectCalls: data.rectLog.length,
             pageErrors: session.pageErrors.length,
+            pageErrorHead: session.pageErrors.slice(0, 5),
         };
     } finally {
         await session.close();
@@ -571,6 +573,118 @@ const checkKeys = async (ctx, options) => {
 const isKeyCaseOk = c => c.ok === true;
 
 /**
+ * autohide: 再生中に操作 UI (下の操作バー・左上の詳細統計ボタン) が controlsVisible に同期して
+ * 約 3 秒で隠れ、タップで再表示されることを computed style で数値化する。
+ * 左上の操作 UI は VideoContainer の .playback-status-tools (visibility で隠す) と、
+ * 視聴画面上部の .nav-back (狭い端末で戻る導線を置く) を対象にする。
+ */
+const AUTOHIDE_SNAPSHOT = () => {
+    const info = sel => {
+        const el = document.querySelector(sel);
+        if (el === null) return null;
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return {
+            visibility: cs.visibility,
+            opacity: Number(cs.opacity),
+            pointerEvents: cs.pointerEvents,
+            x: Math.round(r.left),
+            y: Math.round(r.top),
+            w: Math.round(r.width),
+            h: Math.round(r.height),
+            hidden: cs.visibility === 'hidden' || Number(cs.opacity) === 0,
+        };
+    };
+    return {
+        nativeBar: info('.native-video-bar'),
+        mobileControls: info('.native-video-mobile-controls'),
+        statusTools: info('.playback-status-tools'),
+        statusToolsClassHidden: document.querySelector('.playback-status-tools')?.classList.contains('is-controls-hidden') ?? null,
+        navBack: info('.nav-back'),
+        topBar: info('.watch-top-bar'),
+        calls: window.__calls.map(c => c.method).filter(m => m !== 'getClock' && m !== 'setRect').slice(-14),
+    };
+};
+
+const checkAutohide = async (ctx, options, native = true) => {
+    const session = await openWatchPage(ctx, options, { native, device: ctx.device, hash: ctx.hash });
+    try {
+        const { page } = session;
+        await page.waitForTimeout(1500);
+        // DPlayer 比較では映像を再生させない (ネイティブのブリッジ時計は持たない)。DPlayer の controller 表示は DOM の class で見る
+        if (native === false) {
+            await page.waitForTimeout(3500);
+            const dp = await page.evaluate(() => ({
+                controllerHiddenClass: document.querySelector('.dplayer')?.classList.contains('dplayer-hide-controller') ?? null,
+                statusToolsHidden: document.querySelector('.playback-status-tools')?.classList.contains('is-controls-hidden') ?? null,
+                statusToolsVisibility: document.querySelector('.playback-status-tools') ? getComputedStyle(document.querySelector('.playback-status-tools')).visibility : null,
+                videoPaused: document.querySelector('video')?.paused ?? null,
+            }));
+            return { device: ctx.device, browser: ctx.browserName, dplayerAfter4s: dp, pageErrors: session.pageErrors.length };
+        }
+        await page.evaluate(() => {
+            window.__setClock({ playing: true, positionSec: 100, durationSec: 1800 });
+            window.__emitNative('state', { state: 'ready' });
+            window.__emitNative('clock', { positionSec: 100, playing: true, buffering: false, durationSec: 1800 });
+            // 実機の時計は再生中に進む。止まったままだと NativeStallWatchdog が読み直して ready が落ちるため、再生中は進める
+            let pos = 100;
+            window.__ticker = setInterval(() => {
+                const last = window.__calls.filter(c => c.method === 'pause' || c.method === 'play').pop();
+                const playing = last === undefined || last.method === 'play';
+                if (playing) pos += 0.5;
+                window.__emitNative('clock', { positionSec: pos, playing, buffering: false, durationSec: 1800 });
+            }, 500);
+        });
+        await page.waitForTimeout(300);
+        const shown = await page.evaluate(AUTOHIDE_SNAPSHOT);
+        await page.waitForTimeout(4000);
+        const afterHide = await page.evaluate(AUTOHIDE_SNAPSHOT);
+        const box = await page.evaluate(() => {
+            const r = document.querySelector('.native-video-placeholder')?.getBoundingClientRect();
+            // 操作バー (下端) と左上の操作 UI を避け、映像の上寄りの中央をタップする (中央は操作バーの再生ボタンに当たる)
+            return r ? { x: r.left + r.width / 2, y: r.top + r.height * 0.3 } : null;
+        });
+        if (box !== null) await page.mouse.click(box.x, box.y);
+        await page.waitForTimeout(300);
+        const tapped = await page.evaluate(AUTOHIDE_SNAPSHOT);
+        await page.waitForTimeout(4000);
+        // タップは再生/一時停止のトグル。1 回目で一時停止になるため、もう一度タップして再生へ戻してから見る
+        if (box !== null) await page.mouse.click(box.x, box.y);
+        await page.waitForTimeout(300);
+        const tappedAgain = await page.evaluate(AUTOHIDE_SNAPSHOT);
+        await page.waitForTimeout(4000);
+        const tappedThenHidden = await page.evaluate(AUTOHIDE_SNAPSHOT);
+        const navBackHidden = afterHide.navBack === null ? null : afterHide.navBack.hidden;
+        const statusToolsHidden = afterHide.statusTools === null ? null : afterHide.statusTools.hidden;
+        const statusToolsShown = tapped.statusTools === null ? null : tapped.statusTools.hidden === false;
+        return {
+            device: ctx.device,
+            browser: ctx.browserName,
+            shownInitially: shown,
+            afterFourSeconds: afterHide,
+            afterTap: tapped,
+            afterTapThenFourSeconds: tappedThenHidden,
+            afterSecondTap: tappedAgain,
+            // 判定用の要約 (合格条件: 4 秒後に操作バーと左上の操作 UI が隠れ、タップで再表示され、再び隠れる)
+            summary: {
+                nativeBarHiddenAfter4s: afterHide.nativeBar?.hidden ?? null,
+                statusToolsHiddenAfter4s: statusToolsHidden,
+                navBackHiddenAfter4s: navBackHidden,
+                statusToolsShownAfterTap: statusToolsShown,
+                nativeBarShownAfterTap: tapped.nativeBar === null ? null : tapped.nativeBar.hidden === false,
+                nativeBarHiddenAfterTapThen4s: tappedThenHidden.nativeBar?.hidden ?? null,
+                statusToolsHiddenAfterTapThen4s: tappedThenHidden.statusTools?.hidden ?? null,
+            },
+            pageErrors: session.pageErrors.length,
+            pageErrorHead: session.pageErrors.slice(0, 6),
+
+        };
+    } finally {
+        await session.close();
+    }
+};
+
+/**
  * シナリオ本体。run.js の scenarios から呼ばれる。
  * @param options 共通オプション (dist, check, device, browser, nativeOs, port)
  */
@@ -601,6 +715,17 @@ const nativePlayer = async options => {
         if (check === 'layout' || check === 'all') {
             metrics.layout = await checkLayout(ctx, options);
             if (metrics.layout.nativeButtonsOffscreen > 0 || metrics.layout.nativeButtonsNotClickable > 0) passed = false;
+        }
+        if (check === 'autohide-dplayer') {
+            metrics.autohideDplayer = await checkAutohide(ctx, options, false);
+        }
+        if (check === 'autohide' || check === 'all') {
+            metrics.autohide = await checkAutohide(ctx, options);
+            // 合格条件: 4 秒後に操作バーと左上の操作 UI が隠れ、タップで再表示され、もう一度 4 秒後に隠れること
+            const s = metrics.autohide.summary;
+            if (s.nativeBarHiddenAfter4s !== true || s.statusToolsHiddenAfter4s !== true) passed = false;
+            if (s.statusToolsShownAfterTap !== true || s.nativeBarShownAfterTap !== true) passed = false;
+            if (s.nativeBarHiddenAfterTapThen4s !== true || s.statusToolsHiddenAfterTapThen4s !== true) passed = false;
         }
         if (check === 'keys' || check === 'all') {
             metrics.keys = await checkKeys(ctx, options);

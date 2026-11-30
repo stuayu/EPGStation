@@ -65,3 +65,12 @@ export const readDPlayerControllerShown = (controller: unknown): boolean | null 
         return null;
     }
 };
+
+/**
+ * 操作バーの監視 (DPlayer の MutationObserver) を外すとき、表示状態 (controlsVisible) を表示へ戻すか。
+ * 監視を持っていたときだけ戻す。ネイティブは監視を持たず NativeVideo の controlsVisibleChange が状態の正なので、
+ * 毎秒の診断 tick から戻すと NativeVideo が隠した左上の操作 UI (詳細統計ボタン) が再表示されてしまう。
+ * @param hadObserver 外す前に監視を持っていたか
+ * @return true なら controlsVisible を true へ戻す
+ */
+export const shouldRestoreControlsVisibleOnDisconnect = (hadObserver: boolean): boolean => hadObserver === true;

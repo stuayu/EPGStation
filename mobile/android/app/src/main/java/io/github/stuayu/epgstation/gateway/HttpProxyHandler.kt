@@ -159,11 +159,16 @@ internal fun Gateway.proxy(input: InputStream, out: OutputStream, req: Incoming,
                     "HTTP/1.1 ${response.code} ${response.message.ifEmpty { "OK" }}\r\n"
                         .toByteArray()
                 )
+                // Content-Length は録画の直接再生 (ExoPlayer) がシークに必要とするため中継する。
+                // OkHttp が透過的に展開した応答は Content-Length / Content-Encoding を落としているので、
+                // 残っている Content-Length は本文の実サイズと一致する
+                val forwardLength = response.header("Content-Encoding") == null
                 for ((name, value) in response.headers) {
                     if (
                         name.equals("Set-Cookie", true) ||
                             name.lowercase(Locale.ROOT) in
-                                setOf("connection", "transfer-encoding", "content-length")
+                                setOf("connection", "transfer-encoding") ||
+                            (name.equals("Content-Length", true) && !forwardLength)
                     )
                         continue
                     val v =
