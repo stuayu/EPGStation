@@ -59,7 +59,8 @@ export default class ToruApiModel implements IToruApiModel {
         };
     }
 
-    public async ranking(query: Record<string, unknown>): Promise<apid.ToruRankingResponse> {
+    public async ranking(input: Record<string, unknown>): Promise<apid.ToruRankingResponse> {
+        const query = normalizeRankingWindow(input);
         await this.ensureCache();
         const snapshot = this.toru.snapshot();
         const counts =
@@ -124,48 +125,53 @@ export default class ToruApiModel implements IToruApiModel {
             if (row.programId === null) continue;
             recordedByProgram.set(row.programId, [...(recordedByProgram.get(row.programId) ?? []), row]);
         }
-        let items = await Promise.all(
-            programs.map(async program => ({
-                program: await this.schedules.getSchedule(program.id, false),
-                toru: this.toItem(
-                    program,
-                    counts[String(program.id)] ?? null,
-                    snapshot?.updatedAt ?? null,
-                    channelsById.get(program.channelId)?.channelType,
-                ),
-                reservation: reservationSummary(
-                    reserveByProgram.get(program.id) ?? [],
-                    recordedByProgram.get(program.id) ?? [],
-                ),
-            })),
-        );
+        // 並べ替え・絞り込み・ページングは番組エンティティとトル数だけで行い、
+        // 番組詳細 (getSchedule) はページに載る分だけ取得する。期間内の全番組に取得を掛けると 1 週間分で約 50 秒かかる
+        let rows = programs.map(program => ({
+            program,
+            toru: this.toItem(
+                program,
+                counts[String(program.id)] ?? null,
+                snapshot?.updatedAt ?? null,
+                channelsById.get(program.channelId)?.channelType,
+            ),
+            reservation: reservationSummary(
+                reserveByProgram.get(program.id) ?? [],
+                recordedByProgram.get(program.id) ?? [],
+            ),
+        }));
         if (reservationFilter !== null)
-            items = items.filter(item => reservationFilter.includes(reservationCategory(item.reservation.status)));
+            rows = rows.filter(row => reservationFilter.includes(reservationCategory(row.reservation.status)));
         const sort = query.sort === 'toruCount' || query.sort === 'startAt' ? query.sort : 'popularity';
-        items.sort((a, b) => {
+        rows.sort((a, b) => {
             if (sort === 'toruCount')
                 return (
                     (b.toru?.count ?? -1) - (a.toru?.count ?? -1) ||
-                    (a.program?.startAt ?? 0) - (b.program?.startAt ?? 0) ||
-                    (a.program?.id ?? 0) - (b.program?.id ?? 0)
+                    a.program.startAt - b.program.startAt ||
+                    a.program.id - b.program.id
                 );
-            if (sort === 'startAt')
-                return (
-                    (a.program?.startAt ?? 0) - (b.program?.startAt ?? 0) || (a.program?.id ?? 0) - (b.program?.id ?? 0)
-                );
+            if (sort === 'startAt') return a.program.startAt - b.program.startAt || a.program.id - b.program.id;
             return (
                 (b.toru?.ratio ?? -1) - (a.toru?.ratio ?? -1) ||
                 (b.toru?.count ?? -1) - (a.toru?.count ?? -1) ||
-                (a.program?.startAt ?? 0) - (b.program?.startAt ?? 0) ||
-                (a.program?.id ?? 0) - (b.program?.id ?? 0)
+                a.program.startAt - b.program.startAt ||
+                a.program.id - b.program.id
             );
         });
-        const total = items.length;
+        const total = rows.length;
         const offset = Math.max(0, Number(query.offset) || 0);
         const limit = Math.max(1, Math.min(100, Number(query.limit) || 20));
+        const page = rows.slice(offset, offset + limit);
+        const items = await Promise.all(
+            page.map(async row => ({
+                program: await this.schedules.getSchedule(row.program.id, false),
+                toru: row.toru,
+                reservation: row.reservation,
+            })),
+        );
         return {
             total,
-            items: items.slice(offset, offset + limit).filter(item => item.program !== null) as apid.ToruRankingItem[],
+            items: items.filter(item => item.program !== null) as apid.ToruRankingItem[],
         };
     }
 
@@ -213,6 +219,28 @@ export default class ToruApiModel implements IToruApiModel {
             /* cache unavailable */
         }
     }
+}
+
+/**
+ * ランキングの期間 (startAt / endAt) を数値に揃える。
+ * api.yml の startAt / endAt は $ref 付きスキーマのため express-openapi が数値へ変換せず、文字列のまま届く。
+ * 文字列のまま判定すると期間指定が黙って無視され、既定の 1 週間になるため、ここで数値へ直す。
+ * 数字として読めない値は ToruRankingQueryInvalid (400) にする。
+ * @param query 受け取ったクエリ
+ * @return 期間を数値にしたクエリ (元のオブジェクトは変更しない)
+ */
+function normalizeRankingWindow(query: Record<string, unknown>): Record<string, unknown> {
+    const result = { ...query };
+    for (const key of ['startAt', 'endAt'] as const) {
+        const value = result[key];
+        if (value === undefined || typeof value === 'number') continue;
+        if (typeof value === 'string' && /^\d+$/.test(value)) {
+            result[key] = Number(value);
+            continue;
+        }
+        throw new Error('ToruRankingQueryInvalid');
+    }
+    return result;
 }
 
 function groupForType(type?: string): 1 | 2 | 5 | null {

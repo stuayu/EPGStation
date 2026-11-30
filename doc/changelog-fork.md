@@ -18,6 +18,8 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - 録画の再生先設定・ネイティブ録画経路・説明文リンクの安全化 (PLAYER-04/06) → 2026-11-29
 - ネイティブ操作バー・再読み込み・画質メニューと視聴画面の操作 UI 同期 (PLAYER-01/02/03/05/07/08) → 2026-11-29
 - ネイティブ視聴で左上の詳細統計ボタンが自動非表示されない不具合 (AUTOHIDE-01) → 2026-11-30
+- ダッシュボードの放送予定が BS4K / CS4K 未送信で 400、人気番組・注目番組ウィジェットが応答待ちで止まる不具合 (DASH-FOLLOWUP) → 2026-11-30
+- 人気番組ランキングの期間指定の無視と遅延 (TORU-RANKING) → 2026-11-30
 - ネイティブ録画のシーク不能 (Android の直接再生・変換 HLS の時計基準) (NATIVE-SEEK) → 2026-11-30
 - ネイティブ再生の初回ブラックアウト (矩形の追従不足)・キーボード操作・CM 自動スキップ・Android の画質番号 (NATIVE-PARITY) → 2026-11-30
 - シリーズ話数一覧の誤結合修正と品質判定・自動修復・自動検査 (SERIES-01〜06) → 2026-11-29
@@ -155,6 +157,34 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
 ## 2026-11-30
+
+### ダッシュボードの放送予定 400・人気番組ウィジェットの応答待ち (DASH-FOLLOWUP)
+
+**原因 1 (放送予定が 400)**: ダッシュボードの放送予定ウィジェットは `createBroadcastWaveFlags()` で番組表 API の放送波フラグを作っていたが、`BS4K` / `CS4K` を含めていなかった。`/api/schedules` は全放送波フラグを必須とするため、実機 (`fuku-epgs`) で 400 になり「放送予定の番組を取得できませんでした」と出ていた。ヘルパの戻り値が `as unknown as` で型を握りつぶしていたため、コンパイルでは検出されなかった。同じ列挙を持つ箇所は他に無いことを検索で確認した (番組表 `GuideState.BROADCAST_TYPES` は `BS4K` / `CS4K` を含む)。実測: 全フラグ (BS4K / CS4K を含む) で GET が 200、旧形式で 400。
+
+**修正 1**: `BROADCAST_WAVE_FLAG_KEYS` を定義し、ヘルパは全キーを必ず作る。放送波の絞り込みに `BS4K` / `CS4K` を追加 (BS / CS へ読み替えない)。`client/src/components/dashboard/widgets/widgetScheduleFlags.ts`、`widgetSettings.ts`。UT は api.yml の必須定義 (`requiredXxx`) と一致することを確認する (`test/ut/dashboard-broadcast-wave-flags.test.js`)。
+
+**原因 2 (人気番組・注目番組が読み込み中のまま)**: `ToruRankingWidget` / `FeaturedProgramsWidget` は応答の制限時間が無く、サーバが遅いと `loading` のまま止まった。実機では旧サーバのランキングが約 49 秒かかっていた (`TORU-RANKING` 参照)。
+
+**修正 2**: 取得 (設定・状態・ランキング) を 15 秒の制限時間 (`withTimeout()`) で打ち切り、タイムアウトは「時間内に応答がありませんでした。再試行してください」と表示して再試行ボタンを出す。古い取得の応答で新しい表示を上書きしないよう世代番号で捨てる。`client/src/util/AsyncTimeoutUtil.ts` (UT: `test/ut/client-async-timeout-util.test.js`)。
+
+**注意点**: 制限時間を過ぎた通信は中断しない (サーバ側では完了する)。再試行は同じ取得を取り直す。サーバ側の遅延そのものは `TORU-RANKING` で直す。
+
+**実装場所**: `client/src/components/dashboard/widgets/{widgetScheduleFlags.ts,widgetSettings.ts,ToruRankingWidget.vue,FeaturedProgramsWidget.vue}`、`client/src/util/AsyncTimeoutUtil.ts`。
+
+### 人気番組ランキングの期間指定の無視と遅延 (TORU-RANKING)
+
+**症状**: 番組表・検索のトル数は表示されるのに、ダッシュボードの「人気番組ランキング」「注目の番組」が読み込み中のまま長く止まり、ランキング画面も一覧が出るまで約 50 秒かかった。実機 (`fuku-epgs`) の `GET /api/schedules/toru-ranking` は、1 時間・6 時間・24 時間のどの期間を指定しても同じ件数 (約 13.8 万件) を約 49 秒で返していた。
+
+**原因 1 (期間が無視されていた)**: `startAt` / `endAt` は `api.yml` で `$ref` 付きスキーマのため、express-openapi が数値へ変換せず文字列のまま届く。`ToruApiModel.ranking()` は `typeof query.startAt === 'number'` で判定していたため、期間指定が黙って無視され、既定の 7 日窓になっていた。`endAt < startAt` でも 400 にならず 200 が返ることで確認した (`/api/schedules` は `parseInt` で自前に数値化している)。
+
+**原因 2 (期間内の全番組に詳細取得を掛けていた)**: 並べ替え・ページングの前に、期間内の全番組へ `schedules.getSchedule()` を呼んでいた。7 日窓では約 13.8 万回で、応答が約 49 秒かかった。
+
+**修正**: `normalizeRankingWindow()` で `startAt` / `endAt` の数字文字列を数値にする (数字として読めない値は `ToruRankingQueryInvalid` の 400)。並べ替え・絞り込み・ページングはトル数と番組エンティティだけで行い、`getSchedule()` はページに載る番組だけを呼ぶ。応答の形 (`total` / `items` / 各項目) は変えていない。
+
+**実装場所**: `src/model/api/toru/ToruApiModel.ts` (`ranking()`、`normalizeRankingWindow()`)、テスト `test/ut/toru-api-model.test.js` (期間の文字列指定、数字以外の 400、ページ分だけの詳細取得)。
+
+**注意点**: クライアント側 (番組表・検索・番組詳細・ウィジェット) は実機の数値で正しく表示されることを確認しており、変更していない。`ToruRankingWidget` / `FeaturedProgramsWidget` は応答を待つ間 `loading` のまま、タイムアウトは無い。修正後の応答時間は未計測 (サーバ反映後に `time curl ...toru-ranking?...` で確認する)。ダッシュボードの「放送予定の番組」は別件で `/api/schedules` に `BS4K` / `CS4K` を送らず 400 になる (本項目とは無関係)。
 
 ### ネイティブ録画のシークが効かない不具合 (NATIVE-SEEK)
 

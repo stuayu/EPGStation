@@ -49,7 +49,7 @@ export const DASHBOARD_WIDGET_KINDS: readonly DashboardWidgetKind[] = [
 ];
 
 export type ReserveFilterStatus = 'normal' | 'conflict' | 'skip' | 'overlap';
-export type ChannelTypeFilter = 'all' | 'GR' | 'BS' | 'CS' | 'SKY' | 'NW';
+export type ChannelTypeFilter = 'all' | 'GR' | 'BS' | 'CS' | 'SKY' | 'NW' | 'BS4K' | 'CS4K';
 export type QuickAccessTarget =
     | 'onair'
     | 'guide'
@@ -238,6 +238,8 @@ const CHANNEL_TYPE_OPTIONS: readonly WidgetSettingOption[] = [
     { value: 'CS', title: 'CS' },
     { value: 'SKY', title: 'スカパー' },
     { value: 'NW', title: '県外地上波 (NW)' },
+    { value: 'BS4K', title: 'BS4K' },
+    { value: 'CS4K', title: 'CS4K' },
 ];
 
 const CONTINUE_THUMBNAIL_OPTIONS: readonly WidgetSettingOption[] = [

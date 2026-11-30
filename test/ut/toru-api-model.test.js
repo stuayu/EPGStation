@@ -92,3 +92,97 @@ test('手動更新応答は更新受付状態を返す', async () => {
     const { model } = createModel();
     assert.deepEqual(await model.refresh(), { accepted: true, refreshing: false, retryAfterMs: 15 * 60_000 });
 });
+
+/**
+ * 期間指定と取得回数を確かめるため、番組を多数持つモデルを作る。
+ * schedules.getSchedule の呼び出しを記録し、ページに載る番組だけが詳細取得されることを確認する。
+ */
+function createLargeRankingModel(count, schedulesCalls) {
+    const programs = Array.from({ length: count }, (_value, index) => ({
+        id: 5000 + index,
+        channelId: 101,
+        networkId: 0x7880,
+        serviceId: 10 + index,
+        eventId: 20 + index,
+        startAt: NOW + 60_000 * (index + 1),
+        endAt: NOW + 60_000 * (index + 1) + 1_800_000,
+        isFree: true,
+        genre1: 1,
+        genre2: null,
+        genre3: null,
+    }));
+    const programCounts = Object.fromEntries(
+        programs.map((row, index) => [
+            String(row.id),
+            {
+                count: index,
+                highlightBase: 10,
+                ratio: index / 10,
+                popularityLevel: 'normal',
+                regions: [23],
+                updatedAt: NOW,
+            },
+        ]),
+    );
+    const toru = { snapshot: () => ({ ...snapshot, programCounts }), restoreCache: () => false };
+    const manager = {
+        status: () => ({
+            enabled: true,
+            updatedAt: NOW,
+            stale: false,
+            expiresAt: NOW + 86_400_000,
+            regions: [23],
+            refreshing: false,
+            lastError: null,
+        }),
+        refreshManually: async () => true,
+    };
+    const programDB = { findIds: async () => [], findAll: async () => programs };
+    const channelDB = { findAll: async () => [{ id: 101, channelType: 'GR' }] };
+    const reserveDB = { findProgramIds: async () => [] };
+    const recordedDB = { findProgramIds: async () => [] };
+    const schedules = {
+        getSchedule: async id => {
+            schedulesCalls.push(id);
+            const row = programs.find(item => item.id === id);
+            return { id, startAt: row.startAt, endAt: row.endAt, channelId: 101 };
+        },
+    };
+    return new ToruApiModel(toru, manager, programDB, channelDB, reserveDB, recordedDB, schedules);
+}
+
+test('ランキングは文字列で届いた期間 (startAt / endAt) を数値として扱う', async () => {
+    const { model } = createModel();
+    // 番組は今から 1 時間以内に放送される。9〜10 日後の期間には含まれないはず
+    const later = NOW + 9 * 86_400_000;
+    const result = await model.ranking({ startAt: String(later), endAt: String(later + 86_400_000), limit: 20 });
+    assert.equal(result.total, 0);
+    assert.deepEqual(result.items, []);
+});
+
+test('ランキングの期間に数字以外が来たら ToruRankingQueryInvalid で拒否する', async () => {
+    const { model } = createModel();
+    await assert.rejects(model.ranking({ startAt: 'abc', endAt: String(NOW + 3_600_000) }), {
+        message: 'ToruRankingQueryInvalid',
+    });
+});
+
+test('ランキングは並べ替え・ページングの後に、ページに載る番組だけ詳細を取得する', async () => {
+    const schedulesCalls = [];
+    const model = createLargeRankingModel(60, schedulesCalls);
+    const result = await model.ranking({
+        startAt: NOW,
+        endAt: NOW + 86_400_000,
+        sort: 'toruCount',
+        offset: 10,
+        limit: 5,
+    });
+    assert.equal(result.total, 60);
+    assert.equal(result.items.length, 5);
+    assert.equal(schedulesCalls.length, 5);
+    // 件数の降順 (件数 = 番号) なので、先頭 10 件を飛ばした 11 件目からは 49, 48, ...
+    assert.deepEqual(
+        result.items.map(item => item.toru.count),
+        [49, 48, 47, 46, 45],
+    );
+});

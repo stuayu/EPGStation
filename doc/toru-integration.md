@@ -35,7 +35,7 @@ EPGSTATION_TORNE_VERSION=...
 
 ## API
 
-`GET /api/schedules/toru-counts` は任意の `programIds` (カンマ区切り、最大500件) と `regionId` を受け付ける。未取得番組は items に含めず、0 は count=0 で返す。対応放送波は GR / NW1〜NW40、BS、CS に限り、BS4K や SKY などを BS / CS へ読み替えない。ランキング API は `startAt` / `endAt`、放送グループ、地域、genre、無料放送、放送中の除外、予約カテゴリ (`reserved` / `unreserved` / `conflict` / `skipped` / `duplicate`)、sort、offset、limit を受け付け、フィルターとソート後にページングする。予約と録画状態は番組IDをまとめて検索し、N+1 の状態照会はしない。`recordingStatus=completed` の録画だけを `recorded` とし、失敗・部分録画・中止・状態不明は `unknown` にする。ランキングの未取得値は `toru: null`。
+`GET /api/schedules/toru-counts` は任意の `programIds` (カンマ区切り、最大500件) と `regionId` を受け付ける。未取得番組は items に含めず、0 は count=0 で返す。対応放送波は GR / NW1〜NW40、BS、CS に限り、BS4K や SKY などを BS / CS へ読み替えない。ランキング API は `startAt` / `endAt`、放送グループ、地域、genre、無料放送、放送中の除外、予約カテゴリ (`reserved` / `unreserved` / `conflict` / `skipped` / `duplicate`)、sort、offset、limit を受け付け、フィルターとソート後にページングする。期間は express-openapi が数値へ変換しないため、サーバが数字の文字列を数値に直してから判定する (数字として読めない値は 400)。並べ替えと絞り込みは番組エンティティとトル数だけで行い、番組詳細 (`getSchedule`) はページに載る番組だけ取得する (期間内の全番組へ取得を掛けると 1 週間分で約 50 秒かかっていた)。予約と録画状態は番組IDをまとめて検索し、N+1 の状態照会はしない。`recordingStatus=completed` の録画だけを `recorded` とし、失敗・部分録画・中止・状態不明は `unknown` にする。ランキングの未取得値は `toru: null`。
 
 手動更新は管理者のみ。認証情報不足・機能無効は 503、15 分内の再要求は 429、上流取得失敗は資格情報や応答内容を含めず 502 とする。更新中の同時要求は同じ更新 Promise を共有する。
 
@@ -56,6 +56,7 @@ EPGSTATION_TORNE_VERSION=...
 - 録画一覧のタイトルバーの並べ替えボタンで、通常の録画日時順と録画スナップショットのトル数順を切り替える。トル数順は DB がページ取得前に並べ、未取得を末尾、同数を録画日時・録画 ID の降順で安定させる。
 - **視聴画面** は放送中・次番組のトル数を番組一覧に表示する。プレイヤー・再生処理には触れない。
 - **未設定・無効・取得失敗の導線**: 人気番組ランキング (`/ranking`)、ホームの「人気番組」「注目番組」ウィジェット、番組表の「トル数の表示」ダイアログは `client/src/util/ToruSetupUtil.mjs` の `resolveToruSetupGuide()` / `resolveToruErrorLink()` で案内と導線を決める。導線の可否は `client/src/util/ServerSettingsAccessUtil.ts` (`isServerSettingsOpenable()` と同じ基準: 機能 `systemSettings` が有効かつ認証無効または管理者) で判定し、一般ユーザーには出さない。設定ファイルの検索は、セクション名に一致したとき入力欄をすべて出す (`ConfigSearchUtil.mjs`)。
+- **ダッシュボードのトル数ウィジェット** (人気番組ランキング・注目の番組) は取得に 15 秒の制限時間を持つ。超えると「時間内に応答がありませんでした」と再試行ボタンを出し、読み込み中のまま止めない (`client/src/util/AsyncTimeoutUtil.ts`)。
 - **更新のタイミング**: 番組表は再接続・タブの前面復帰時に全件を取り直す (10 分以内は省略)。予約一覧・ランキングは既存の `onUpdateState` (予約変更の通知) で読み込み済みの範囲を取り直す。
 
 検証は `test/ut/client-toru-display-util.test.js`、`test/ut/client-toru-count-cache.test.js`、`test/ut/client-ranking-query.test.js`、`test/ut/client-toru-state.test.js` (偽 API を使う単体テスト。本番の取得処理には入れない)。未設定・無効の文言と導線は `test/ut/client-toru-setup-util.test.js`、状態の判定は `test/ut/torne-environment.test.js` と `test/ut/toru-count-manage-model.test.js`、設定一覧に `torne` が出ることは `test/ut/app-setting-api-model.test.js` で確認する。
