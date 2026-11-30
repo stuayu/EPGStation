@@ -407,3 +407,31 @@ test('管理設定で Torne を保存し、伏せ字の再送・認証情報の�
     assert.deepEqual(cleared.requiresRestartKeys, ['config.torne']);
     assert.equal(stored.config.torne, undefined);
 });
+
+test('設定画面の一覧に torne (トル数) が GUI 編集可能な項目として出て、認証情報欄は秘密情報扱い', async () => {
+    const model = createInstance();
+    model.ensureEnabled = () => {};
+    model.configuration = {
+        getOverlay: () => ({}),
+        getRawFileConfig: () => ({}),
+        getConfig: () => ({}),
+        getFileConfig: () => ({}),
+    };
+    const result = await model.getEditableConfig();
+    const torne = result.fields.find(field => field.key === 'torne');
+    assert.ok(torne, 'torne section must be returned to the settings screen');
+    assert.equal(torne.editable, 'gui');
+    assert.equal(torne.label, 'トル数 (Torne)');
+    assert.equal(torne.customEditor, undefined);
+    const paths = torne.fields.map(field => field.path);
+    assert.deepEqual(paths, [
+        'torne.enabled',
+        'torne.username',
+        'torne.password',
+        'torne.mobileIdAuth',
+        'torne.userId',
+        'torne.deviceId',
+        'torne.version',
+    ]);
+    assert.ok(torne.fields.filter(field => field.path !== 'torne.enabled').every(field => field.secret === true));
+});

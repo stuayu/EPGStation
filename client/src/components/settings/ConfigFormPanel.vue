@@ -243,7 +243,8 @@ import container from '@/model/ModelContainer';
 import ISystemSettingApiModel from '@/model/api/config/ISystemSettingApiModel';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import StreamProfileEditor from '@/components/settings/StreamProfileEditor.vue';
-import { Component, Vue, toNative } from 'vue-facing-decorator';
+import { fieldsMatchingKeyword } from '@/util/ConfigSearchUtil.mjs';
+import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../api';
 
 type ConfigProvenance = apid.ConfigProvenance;
@@ -283,11 +284,15 @@ interface UnclassifiedItem {
  */
 @Component({ components: { StreamProfileEditor } })
 class ConfigFormPanel extends Vue {
+    // 他画面からの導線 (例: トル数の未設定案内) で開くときの初期検索語。初回表示だけ反映する
+    @Prop({ type: String, default: '' }) public initialKeyword!: string;
+
     loaded = false;
     saving = false;
     keyword = '';
     openedSections: number[] = [0];
     restartKeys: string[] = [];
+    private appliedInitialKeyword = false;
 
     // config.yml の値 (差分を消したときに戻る先。既定値補完後)
     private fileConfig: Record<string, any> = {};
@@ -318,12 +323,8 @@ class ConfigFormPanel extends Vue {
     get visibleGuiSections(): GuiSection[] {
         const keyword = (this.keyword ?? '').trim().toLowerCase();
         if (keyword === '') return this.guiSections;
-        return this.guiSections
-            .map(section => ({
-                ...section,
-                fields: section.fields.filter(f => f.label.toLowerCase().includes(keyword) || f.path.toLowerCase().includes(keyword)),
-            }))
-            .filter(section => section.fields.length > 0);
+        // セクション名・キーに一致したときは入力欄をすべて出す (ConfigSearchUtil)
+        return this.guiSections.map(section => ({ ...section, fields: fieldsMatchingKeyword(section, section.fields, keyword) })).filter(section => section.fields.length > 0);
     }
     // guiSections のうち fields が空の項目。customEditor も付いておらず fields も無いため、
     // 画面のどこにも入力欄が出ない「分類漏れ」項目 (本来は customEditor か fields の設定漏れ)。
@@ -361,6 +362,18 @@ class ConfigFormPanel extends Vue {
         void this.load();
     }
 
+    /**
+     * 検索中は一致した項目を畳まずに出す (導線から開いたとき、該当の項目を探させない)
+     */
+    private openAllSections(): void {
+        const panels =
+            (this.visibleUnclassifiedItems.length > 0 ? 1 : 0) +
+            (this.visibleYmlOnlySafetyItems.length > 0 ? 1 : 0) +
+            (this.visibleYmlOnlyNotImplementedItems.length > 0 ? 1 : 0) +
+            this.visibleGuiSections.length;
+        this.openedSections = Array.from({ length: panels }, (_, index) => index);
+    }
+
     async load(): Promise<void> {
         try {
             const result = await this.api.getEditableConfig();
@@ -373,6 +386,11 @@ class ConfigFormPanel extends Vue {
             this.encodePresets = JSON.parse(JSON.stringify(result.effective?.encode ?? []));
             this.streamConfig = JSON.parse(JSON.stringify(result.effective?.stream ?? {}));
             this.loaded = true;
+            if (this.appliedInitialKeyword === false && this.initialKeyword !== '') {
+                this.appliedInitialKeyword = true;
+                this.keyword = this.initialKeyword;
+                this.openAllSections();
+            }
         } catch (err) {
             console.error(err);
             this.snackbarState.open({ color: 'error', text: '設定の取得に失敗しました' });

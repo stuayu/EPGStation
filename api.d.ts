@@ -1602,6 +1602,8 @@ export interface ToruRankingResponse {
 
 export interface ToruStatusResponse {
     enabled: boolean;
+    /** ready = 有効で認証情報が揃う / disabled = 無効 / unconfigured = 有効だが認証情報が未設定 */
+    setupState: 'ready' | 'disabled' | 'unconfigured';
     updatedAt: UnixtimeMS | null;
     stale: boolean;
     refreshing: boolean;

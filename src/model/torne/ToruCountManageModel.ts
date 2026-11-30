@@ -11,7 +11,7 @@ import IEPGUpdateEvent from '../event/IEPGUpdateEvent';
 import { IToruCountModel } from './IToruCountModel';
 import IToruCountManageModel from './IToruCountManageModel';
 import { ToruProgramIdentity } from './ToruCountTypes';
-import { isTorneEnabled } from './TorneEnvironment';
+import { getTorneSetupState, TorneSetupState } from './TorneEnvironment';
 
 @injectable()
 export default class ToruCountManageModel implements IToruCountManageModel {
@@ -24,6 +24,7 @@ export default class ToruCountManageModel implements IToruCountManageModel {
     private cachePath = path.resolve('data', 'toru-cache.json');
     private cacheMtime = 0;
     private readonly enabled: boolean;
+    private readonly setupState: TorneSetupState;
 
     public constructor(
         @inject('IToruCountModel') private readonly model: IToruCountModel,
@@ -33,7 +34,8 @@ export default class ToruCountManageModel implements IToruCountManageModel {
         @inject('IConfiguration') @optional() configuration?: IConfiguration,
         @inject('ISecretCrypto') @optional() crypto?: ISecretCrypto,
     ) {
-        this.enabled = isTorneEnabled(process.env, configuration?.getConfig().torne, crypto);
+        this.setupState = getTorneSetupState(process.env, configuration?.getConfig().torne, crypto);
+        this.enabled = this.setupState === 'ready';
         this.epgEvent.setUpdated(() => this.rematch());
     }
 
@@ -71,6 +73,7 @@ export default class ToruCountManageModel implements IToruCountManageModel {
         const updatedAt = snapshot?.updatedAt ?? null;
         return {
             enabled: this.enabled,
+            setupState: this.setupState,
             updatedAt,
             stale: updatedAt === null || Date.now() - updatedAt >= 6 * HOUR,
             regions: snapshot?.regions ?? [],

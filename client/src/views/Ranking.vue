@@ -4,7 +4,12 @@
         <v-container class="ranking-page">
             <RankingFilter :filter="rankingState.getFilter()" :regions="regions" v-on:change="onChangeFilter"></RankingFilter>
 
-            <v-alert v-if="isToruDisabled === true" type="info" variant="tonal" density="compact" class="my-3">トル数機能が無効になっています。</v-alert>
+            <v-alert v-if="isToruDisabled === true" type="info" variant="tonal" density="compact" class="my-3">
+                <div class="d-flex align-center flex-wrap ga-2">
+                    <span class="flex-grow-1">{{ toruGuide?.message ?? 'トル数機能が無効になっています。' }}</span>
+                    <v-btn v-if="toruGuide?.linkText && toruGuide?.linkTo" size="small" variant="text" color="primary" :to="toruGuide.linkTo">{{ toruGuide.linkText }}</v-btn>
+                </div>
+            </v-alert>
             <v-alert v-else-if="showCrossRegionNotice" type="info" variant="tonal" density="compact" class="my-3">
                 放送波や地域をまたぐ生のトル数は直接比べられないことがあります。並びは基準値に対する倍率を優先しています。
             </v-alert>
@@ -12,6 +17,7 @@
                 <div class="d-flex align-center flex-wrap ga-2">
                     <span class="flex-grow-1">{{ items.length > 0 ? '再取得に失敗しました。表示は前回の結果です (未予約とはみなしません)。' : '取得に失敗しました。' }}</span>
                     <v-btn size="small" variant="text" color="primary" @click="retry">再試行</v-btn>
+                    <v-btn v-if="errorLink !== null" size="small" variant="text" color="primary" :to="errorLink.linkTo">{{ errorLink.linkText }}</v-btn>
                 </div>
             </v-alert>
 
@@ -54,6 +60,9 @@ import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import { needsCrossRegionNotice, RANKING_MAX_ITEMS, RANKING_PAGE_SIZE, RankingFilter as RankingFilterType } from '@/util/RankingQueryUtil.mjs';
 import { toDialogReserve } from '@/util/ToruDisplayUtil.mjs';
+import { resolveToruErrorLink, resolveToruSetupGuide } from '@/util/ToruSetupUtil.mjs';
+import type { ToruSetupGuide } from '@/util/ToruSetupUtil.mjs';
+import { canOpenServerSettings } from '@/util/ServerSettingsAccessUtil';
 import * as apid from '../../../api';
 import { Component, Vue, toNative } from 'vue-facing-decorator';
 
@@ -68,6 +77,10 @@ class Ranking extends Vue {
     public maxItems: number = RANKING_MAX_ITEMS;
     public regions: number[] = [];
     public isToruDisabled: boolean = false;
+    /** トル数が無効・未設定のときの案内 (設定画面への導線を含む。不要なら null) */
+    public toruGuide: ToruSetupGuide | null = null;
+    /** 利用者がサーバー設定を開けるか (取得失敗時の導線に使う) */
+    private canOpenSettings: boolean = false;
 
     public rankingState: IRankingState = container.get<IRankingState>('IRankingState');
     private toruState: IToruState = container.get<IToruState>('IToruState');
@@ -97,6 +110,11 @@ class Ranking extends Vue {
         return this.rankingState.hasError();
     }
 
+    /** 取得失敗時にトル数の設定を確認する導線 (権限が無ければ null) */
+    get errorLink(): { linkText: string; linkTo: object } | null {
+        return resolveToruErrorLink(this.canOpenSettings);
+    }
+
     get showCrossRegionNotice(): boolean {
         return needsCrossRegionNotice(this.rankingState.getFilter());
     }
@@ -111,6 +129,8 @@ class Ranking extends Vue {
         if (status !== null) {
             this.regions = status.regions;
         }
+        this.canOpenSettings = await canOpenServerSettings();
+        this.toruGuide = resolveToruSetupGuide(status, this.canOpenSettings);
         this.isToruDisabled = this.toruState.isEnabled() === false;
 
         try {

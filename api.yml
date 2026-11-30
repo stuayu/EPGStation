@@ -900,9 +900,15 @@ components:
                 ruleId: { $ref: '#/components/schemas/RuleId' }
         ToruStatusResponse:
             type: object
-            required: [enabled, updatedAt, stale, refreshing, regions, lastError]
+            required: [enabled, setupState, updatedAt, stale, refreshing, regions, lastError]
             properties:
                 enabled: { type: boolean }
+                setupState:
+                    type: string
+                    enum: [ready, disabled, unconfigured]
+                    description: >-
+                        ready = 有効で認証情報が揃っている / disabled = 利用者が無効にしている /
+                        unconfigured = 有効だが認証情報が未入力・復号不可 (サーバー設定で入力が必要)
                 updatedAt: { type: integer, nullable: true }
                 stale: { type: boolean }
                 refreshing: { type: boolean }

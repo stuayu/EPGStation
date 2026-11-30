@@ -23,7 +23,9 @@ EPGSTATION_TORNE_DEVICE_ID=...
 EPGSTATION_TORNE_VERSION=...
 ```
 
-停止するには画面の「トル数連携を有効にする」をオフにするか、`EPGSTATION_TORU_ENABLED=false` を設定する。既存の `true` は引き続き使える。6項目のいずれかが未設定・空の場合や、フラグに未対応の値を指定した場合は通信しない。資格情報はログへ出さない。キャッシュは `data/toru-cache.json` に一時ファイルから rename する方式で保存し、Operator が生成、Service が読み取る。キャッシュ破損・読み書き失敗・Torne 障害は録画や起動を止めない。
+停止するには画面の「トル数連携を有効にする」をオフにするか、`EPGSTATION_TORU_ENABLED=false` を設定する。既存の `true` は引き続き使える。6項目のいずれかが未設定・空の場合や、フラグに未対応の値を指定した場合は通信しない。
+
+連携の状態は `/api/schedules/toru-status` の `setupState` で返す。`ready` は有効で認証情報が揃っている状態、`disabled` は利用者が無効にしている状態、`unconfigured` は有効だが認証情報が未入力・復号できない状態を表す。`enabled` は `setupState === 'ready'` と同じ意味で、従来どおり残す。画面は `unconfigured` と `disabled` で文言を分ける。管理者が見るときは「サーバー設定を開く」導線 (`/settings/system?tab=config&keyword=トル数`) を出し、一般ユーザーには管理者への案内だけを出す。保存直後は起動時に読んだ状態のまま表示されるため、再起動後に `ready` へ変わる。資格情報はログへ出さない。キャッシュは `data/toru-cache.json` に一時ファイルから rename する方式で保存し、Operator が生成、Service が読み取る。キャッシュ破損・読み書き失敗・Torne 障害は録画や起動を止めない。
 
 初回取得は Operator 起動後の EPG 更新完了を待って開始する。以降は成功時3時間、失敗時15/30/60/180分で再試行し、手動更新は15分間隔。EPG 更新完了時はキャッシュの再照合だけを行う。手動更新 API は `POST /api/schedules/toru-refresh`、データは `/api/schedules/toru-counts` と `/api/schedules/toru-ranking`、状態は `/api/schedules/toru-status` で取得する。
 
@@ -53,6 +55,7 @@ EPGSTATION_TORNE_VERSION=...
 - **録画済み** は録画開始時点の `toruCount` / `toruHighlightBase` / `toruCapturedAt` を「録画時 トル」として表示する。値が null の録画には何も出さず、現在値で補完しない (`RecordedToruSnapshot`、`getRecordedToruSnapshot()`)。
 - 録画一覧のタイトルバーの並べ替えボタンで、通常の録画日時順と録画スナップショットのトル数順を切り替える。トル数順は DB がページ取得前に並べ、未取得を末尾、同数を録画日時・録画 ID の降順で安定させる。
 - **視聴画面** は放送中・次番組のトル数を番組一覧に表示する。プレイヤー・再生処理には触れない。
+- **未設定・無効・取得失敗の導線**: 人気番組ランキング (`/ranking`)、ホームの「人気番組」「注目番組」ウィジェット、番組表の「トル数の表示」ダイアログは `client/src/util/ToruSetupUtil.mjs` の `resolveToruSetupGuide()` / `resolveToruErrorLink()` で案内と導線を決める。導線の可否は `client/src/util/ServerSettingsAccessUtil.ts` (`isServerSettingsOpenable()` と同じ基準: 機能 `systemSettings` が有効かつ認証無効または管理者) で判定し、一般ユーザーには出さない。設定ファイルの検索は、セクション名に一致したとき入力欄をすべて出す (`ConfigSearchUtil.mjs`)。
 - **更新のタイミング**: 番組表は再接続・タブの前面復帰時に全件を取り直す (10 分以内は省略)。予約一覧・ランキングは既存の `onUpdateState` (予約変更の通知) で読み込み済みの範囲を取り直す。
 
-検証は `test/ut/client-toru-display-util.test.js`、`test/ut/client-toru-count-cache.test.js`、`test/ut/client-ranking-query.test.js`、`test/ut/client-toru-state.test.js` (偽 API を使う単体テスト。本番の取得処理には入れない)。
+検証は `test/ut/client-toru-display-util.test.js`、`test/ut/client-toru-count-cache.test.js`、`test/ut/client-ranking-query.test.js`、`test/ut/client-toru-state.test.js` (偽 API を使う単体テスト。本番の取得処理には入れない)。未設定・無効の文言と導線は `test/ut/client-toru-setup-util.test.js`、状態の判定は `test/ut/torne-environment.test.js` と `test/ut/toru-count-manage-model.test.js`、設定一覧に `torne` が出ることは `test/ut/app-setting-api-model.test.js` で確認する。

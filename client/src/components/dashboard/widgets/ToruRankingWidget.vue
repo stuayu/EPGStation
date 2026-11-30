@@ -1,6 +1,11 @@
 <template>
     <div class="toru-ranking-widget px-2 pb-2">
-        <WidgetStatus v-if="status !== 'ready'" :state="status" :message="message"></WidgetStatus>
+        <div v-if="status !== 'ready'">
+            <WidgetStatus :state="status" :message="message"></WidgetStatus>
+            <div v-if="settingsLink !== null" class="d-flex justify-center pb-2">
+                <v-btn size="small" variant="tonal" color="primary" :to="settingsLink.linkTo">{{ settingsLink.linkText }}</v-btn>
+            </div>
+        </div>
         <v-list v-else density="compact" class="py-0">
             <v-list-item v-for="(item, index) in items" :key="item.program.id" class="px-2" @click="open(item.program)">
                 <template #prepend><span class="ranking-number">{{ index + 1 }}</span></template>
@@ -20,6 +25,8 @@ import IGuideProgramDialogState from '@/model/state/guide/IGuideProgramDialogSta
 import type { ToruRankingItem } from '@/model/api/toru/ToruTypes';
 import { ToruRankingSettings } from './widgetSettings';
 import { resolveRankingRange } from '@/util/RankingQueryUtil.mjs';
+import { resolveToruErrorLink, resolveToruSetupGuide } from '@/util/ToruSetupUtil.mjs';
+import { canOpenServerSettings } from '@/util/ServerSettingsAccessUtil';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 
 @Component({ components: { WidgetStatus } })
@@ -28,6 +35,8 @@ class ToruRankingWidget extends Vue {
     public status: 'loading' | 'ready' | 'empty' | 'disabled' | 'error' = 'loading';
     public message = '';
     public items: ToruRankingItem[] = [];
+    /** 未設定・取得失敗時に出す設定画面への導線 (不要・権限なしなら null) */
+    public settingsLink: { linkText: string; linkTo: object } | null = null;
     private api = container.get<IToruApiModel>('IToruApiModel');
     private toruState = container.get<IToruState>('IToruState');
     private dialog = container.get<IGuideProgramDialogState>('IGuideProgramDialogState');
@@ -36,8 +45,17 @@ class ToruRankingWidget extends Vue {
 
     public async fetchData(): Promise<void> {
         this.status = 'loading';
+        this.settingsLink = null;
+        const canOpen = await canOpenServerSettings();
         const status = await this.toruState.fetchStatus();
-        if (status?.enabled === false) { this.items = []; this.status = 'disabled'; this.message = 'トル数機能は無効です'; return; }
+        if (status?.enabled === false) {
+            const guide = resolveToruSetupGuide(status, canOpen);
+            this.items = [];
+            this.status = 'disabled';
+            this.message = guide?.message ?? 'トル数機能は無効です';
+            this.settingsLink = guide?.linkText && guide.linkTo ? { linkText: guide.linkText, linkTo: guide.linkTo } : null;
+            return;
+        }
         const now = Date.now();
         const range = resolveRankingRange(this.settings.period === 'threeDays' ? '3days' : this.settings.period, now);
         try {
@@ -47,6 +65,7 @@ class ToruRankingWidget extends Vue {
             this.message = this.items.length === 0 ? '対象期間の番組はありません' : '';
         } catch (error) {
             console.error(error); this.status = 'error'; this.message = '人気番組を取得できませんでした';
+            this.settingsLink = resolveToruErrorLink(canOpen);
         }
     }
 

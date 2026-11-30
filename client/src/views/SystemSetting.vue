@@ -934,7 +934,7 @@
                         </v-window-item>
 
                         <v-window-item value="config">
-                            <ConfigFormPanel></ConfigFormPanel>
+                            <ConfigFormPanel :initial-keyword="configInitialKeyword"></ConfigFormPanel>
                         </v-window-item>
 
                         <!-- 更新タブ: リリース版 / main ブランチの最新へのワンクリック更新 -->
@@ -1137,6 +1137,12 @@ class SystemSetting extends Vue {
     }
 
     tab = 'basic';
+
+    /** ?tab=config&keyword=... で開かれたときの設定ファイル画面の初期検索語 */
+    get configInitialKeyword(): string {
+        const keyword = this.$route.query.keyword;
+        return typeof keyword === 'string' ? keyword : '';
+    }
     saving = false;
     testingTargetName: string | null = null;
 
@@ -1646,9 +1652,10 @@ class SystemSetting extends Vue {
 
     async mounted() {
         try {
-            // シリーズ詳細などからの「進捗を見る」導線は ?tab=series で開く
-            if (this.$route.query.tab === 'series') {
-                this.tab = 'series';
+            // シリーズ詳細などからの「進捗を見る」導線は ?tab=series で開く。
+            // トル数の未設定案内などは ?tab=config&keyword=... で設定ファイルの項目を絞って開く
+            if (this.$route.query.tab === 'series' || this.$route.query.tab === 'config') {
+                this.tab = this.$route.query.tab;
             }
             // 認証有効時、一般ユーザーはこの画面を開けない (API 側も 403 で弾く)
             await this.loadAuth();
