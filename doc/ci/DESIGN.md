@@ -28,6 +28,7 @@
 - `_test.yml`: compile 1 回 → artifact `server-dist` を共有し lint / format:check / ut / ita / itb / mysql migration。
 - `_build.yml`: 入力 `ref`, `web-artifact`。3 OS で server + Mirakurun を build し、artifact **`release-<os>`** (os = ubuntu-latest / windows-latest / macOS-latest) に `EPGStation-<os>.7z`, `Mirakurun-<os>.7z`, `build-manifest.json`, `SHA256SUMS` を入れる (`compression-level: 0`、main は retention 30 日、それ以外 3 日)。**.git・node 以外の秘密・実 config を含めない** (現行 Release と同じディレクトリ構造。`EPGStation/` `Mirakurun/`)。7z は `-mx=3` から実測で決める。
 - `_android.yml` / `_ios.yml`: 入力 `ref`, `web-artifact` (同じ run の web-dist を使う)。
+  - iOS は同じ macOS ランナーでビルドを完了してから Simulator を起動し、ビルド直後のアプリをスモークテストする。
   - アプリの artifact (保持は main 30 日、それ以外 14 日): `android-debug-apk` (Secret の固定鍵で署名し証明書を照合。鍵の登録は管理者が `scripts/android-signing-setup.sh` で 1 回行う。Secret が無い run は `android-debug-apk-throwaway-key`) / `ios-apps` (`EPGStation-ios-simulator.zip` と未署名の `EPGStation-ios-unsigned.ipa`。実機へ入れるには利用者自身の署名が必要)。
 - `_sidecar.yml`: 入力 `ref`。
 - `_docker.yml`: 入力 `ref`, `push` (bool)。distro x arch の 4 job → digest を artifact `docker-digest-<distro>-<arch>` に保存。`push: false` は build + smoke のみ。

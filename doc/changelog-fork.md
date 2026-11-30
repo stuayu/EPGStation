@@ -4043,3 +4043,7 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
 - 設定ファイルの検索はセクション名・キーに一致したとき、そのセクションの入力欄をすべて出すようにした。欄単体の一致は従来どおり欄ごとに絞る。
 - 保存直後は起動時の状態を表示するため、再起動まで「未設定」のまま見える。保存時の「再起動が必要」表示で案内する (未対応の課題)。
 - 検証: `npm run compile`、`npm run lint`、`npm test` (UT 3575 件・ITA 260 件、UT 行カバレッジ 83.23%)、`cd client && npm run build` は成功。新規の単体テストは `test/ut/client-toru-setup-util.test.js`、`torne-environment.test.js`、`toru-count-manage-model.test.js`、`app-setting-api-model.test.js`。実ブラウザでの導線表示・狭い端末での折り返しは未検証。
+
+## 2026-11-30 iOS CI のランナー待ちを減らす
+
+- iOS のビルドと Simulator スモークテストを同じ macOS ランナーで順番に実行する。別ランナーの起動と成果物の到着待ちをなくし、ビルドしたアプリを直接検査してから公開用成果物を作る。

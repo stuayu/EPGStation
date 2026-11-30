@@ -66,6 +66,8 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/ios-derived-data" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Simulator smoke test
+        run: scripts/ci/ios-smoke.sh "$RUNNER_TEMP/ios-derived-data/Build/Products/Debug-iphonesimulator/App.app"
       - name: Package iOS apps
         run: |
           products="$RUNNER_TEMP/ios-derived-data/Build/Products"
@@ -90,26 +92,3 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
             ${{ runner.temp }}/SourcePackages
           key: ${{ steps.swift-cache.outputs.cache-primary-key }}
-
-  # Simulator の初回起動は数分かかり、同じ runner でビルドと並べると CPU を取り合って双方が遅くなる。
-  # 別の runner で起動を進め、ios job が登録したアプリを受け取って検査する。
-  smoke:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    env:
-      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-      - name: Boot the simulator
-        run: scripts/ci/ios-smoke.sh --boot
-      - name: Wait for the app built in this run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: scripts/ci/ios-wait-app.sh "$RUNNER_TEMP/ios-apps"
-      - name: Simulator smoke test
-        run: |
-          ditto -x -k "$RUNNER_TEMP/ios-apps/EPGStation-ios-simulator.zip" "$RUNNER_TEMP/app"
-          scripts/ci/ios-smoke.sh "$RUNNER_TEMP/app/App.app"

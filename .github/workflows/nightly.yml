@@ -44,7 +44,6 @@ jobs:
   ios:
     needs: web
     uses: ./.github/workflows/_ios.yml
-    # actions: read は、smoke test が同じ run の成果物を受け取るため
     permissions:
       contents: read
       actions: read
