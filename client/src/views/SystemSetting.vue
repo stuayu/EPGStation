@@ -1,11 +1,11 @@
 <template>
     <v-main>
         <TitleBar title="サーバー設定"></TitleBar>
-        <v-container fluid>
+        <v-container fluid class="system-settings">
             <v-alert v-if="requiresRestartKeys.length > 0" type="warning" closable class="mb-4" @click:close="requiresRestartKeys = []">
                 再起動が必要です ({{ requiresRestartKeys.join('、') }})。変更を反映するには Operator プロセスの再起動が必要です。
             </v-alert>
-            <v-card>
+            <v-card variant="flat" color="transparent">
                 <v-tabs v-model="tab" show-arrows>
                     <v-tab value="basic">基本</v-tab>
                     <v-tab value="preset">録画プリセット</v-tab>
@@ -18,121 +18,118 @@
                     <v-tab v-if="isUpdateEnabled === true" value="update">更新</v-tab>
                     <v-tab v-if="isAuthEnabled === true" value="account">アカウント</v-tab>
                 </v-tabs>
-                <v-card-text>
+                <v-card-text class="px-0">
                     <v-window v-model="tab" :touch="false">
                         <!-- 基本タブ: 変更履歴・ロールバック -->
                         <v-window-item value="basic">
-                            <div class="text-subtitle-1 mb-2">変更履歴・ロールバック</div>
-                            <v-select v-model="historyKey" :items="historyKeyItems" item-title="title" label="対象キー" v-on:update:model-value="loadHistory"></v-select>
-                            <v-alert v-if="historyItems.length === 0" type="info" class="mb-2">変更履歴はありません</v-alert>
-                            <v-table v-else density="compact" class="mb-2">
-                                <thead>
-                                    <tr>
-                                        <th>日時</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr v-for="h in historyItems" :key="h.id">
-                                        <td>{{ formatDate(h.updatedAt) }}</td>
-                                    </tr>
-                                </tbody>
-                            </v-table>
-                            <v-btn variant="outlined" color="error" :disabled="historyItems.length === 0" :loading="rollbacking" @click="rollback">直前の状態へロールバック</v-btn>
-                            <v-divider class="my-4"></v-divider>
-                            <div class="text-subtitle-1 mb-2">ログレベル</div>
-                            <div class="text-caption mb-2">
-                                config/*LogConfig.yml の設定を上書きします。保存すると再起動なしで即座に反映されます (指定しなかったカテゴリはファイルの設定のまま)
-                            </div>
-                            <div class="d-flex ga-2 flex-wrap">
-                                <v-select
-                                    v-for="c in logCategories"
-                                    :key="c.value"
-                                    v-model="settings.logging.levels[c.value]"
-                                    :items="logLevelItems"
-                                    item-title="title"
-                                    item-value="value"
-                                    :label="c.title"
-                                    density="compact"
-                                    hide-details
-                                    clearable
-                                    style="flex: 1 1 190px; max-width: 240px"
-                                ></v-select>
-                            </div>
-
-                            <v-divider class="my-4"></v-divider>
-                            <div class="text-subtitle-1 mb-2">録画ファイルのメタデータ</div>
-                            <div class="text-caption mb-2">
-                                ffprobe で録画ファイルの実尺・開始位置・コーデック・解像度を取得して DB
-                                に保存します。シークバーの全体長表示とニコニコ実況コメントの時刻合わせに利用されます (サーバー起動時にもバックグラウンドで実行されます)。
-                            </div>
-                            <div class="text-body-2 mb-2">
-                                総数 {{ videoMetadataStatus.total }} 件 / 解析済み {{ videoMetadataStatus.analyzed }} 件 / 未解析 {{ videoMetadataStatus.unanalyzed }} 件
-                            </div>
-                            <div class="d-flex ga-2 flex-wrap">
-                                <v-btn variant="outlined" :loading="videoMetadataLoading" @click="loadVideoMetadataStatus">再読み込み</v-btn>
-                                <v-btn
-                                    color="primary"
-                                    :disabled="isAnalyzeJobRunning === true || videoMetadataStatus.unanalyzed === 0"
-                                    @click="startAnalyzeJob('metadata', 'unanalyzed')"
-                                >
-                                    未解析ファイルを一括取得
-                                </v-btn>
-                                <v-btn color="secondary" variant="outlined" :disabled="isAnalyzeJobRunning === true" @click="startAnalyzeJob('metadata', 'all')">
-                                    全件を強制再解析
-                                </v-btn>
-                            </div>
-                            <div class="text-caption text-medium-emphasis mt-1">
-                                「全件を強制再解析」は解析済みのファイルも含めてすべて取得し直します (件数が多いと時間がかかります)。
-                            </div>
-                            <div v-if="analyzeJobOf('metadata') !== null" class="mt-2">
-                                <v-progress-linear :model-value="analyzeJobPercent" color="primary" height="6" rounded class="mb-1"></v-progress-linear>
-                                <div class="d-flex align-center ga-2 flex-wrap">
-                                    <span class="text-body-2">{{ analyzeJobText }}</span>
-                                    <v-btn v-if="isAnalyzeJobRunning === true" size="small" variant="text" color="error" @click="cancelAnalyzeJob">中断</v-btn>
+                            <SettingsSection title="変更履歴・ロールバック" caution>
+                                <v-select v-model="historyKey" :items="historyKeyItems" item-title="title" label="対象キー" v-on:update:model-value="loadHistory"></v-select>
+                                <v-alert v-if="historyItems.length === 0" type="info" class="mb-2">変更履歴はありません</v-alert>
+                                <v-table v-else density="compact" class="mb-2">
+                                    <thead>
+                                        <tr>
+                                            <th>日時</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr v-for="h in historyItems" :key="h.id">
+                                            <td>{{ formatDate(h.updatedAt) }}</td>
+                                        </tr>
+                                    </tbody>
+                                </v-table>
+                                <v-btn variant="outlined" color="error" :disabled="historyItems.length === 0" :loading="rollbacking" @click="rollback">直前の状態へロールバック</v-btn>
+                            </SettingsSection>
+                            <SettingsSection title="ログレベル">
+                                <div class="text-caption mb-2">
+                                    config/*LogConfig.yml の設定を上書きします。保存すると再起動なしで即座に反映されます (指定しなかったカテゴリはファイルの設定のまま)
                                 </div>
-                            </div>
-
-                            <v-divider class="my-4"></v-divider>
-                            <div class="text-subtitle-1 mb-2">録画ファイルの TS 解析</div>
-                            <div class="text-caption mb-2">
-                                TS の PSI/SI (SDT / EIT / TDT) から放送局名・番組名・概要・ジャンル・映像音声情報・録画開始時刻を取得して DB
-                                に保存します。取り込んだ外部ファイルの放送局特定や、ニコニコ実況コメントの時刻合わせに利用されます (取り込み時には自動で実行されます)。
-                                過去に取り込んだ録画で番組情報が空のままのものは「未解析ファイルを一括解析」で埋められます (すでに値がある項目は上書きしません)。録画 1
-                                件だけなら録画詳細のメニューから再解析できます。
-                            </div>
-                            <div class="text-body-2 mb-2">
-                                TS ファイル {{ tsInfoStatus.total }} 件 / 解析済み {{ tsInfoStatus.analyzed }} 件 / 未解析 {{ tsInfoStatus.unanalyzed }} 件
-                            </div>
-                            <div class="d-flex ga-2 flex-wrap align-center">
-                                <v-btn variant="outlined" :loading="tsInfoLoading" @click="loadTsInfoStatus">再読み込み</v-btn>
-                                <v-btn color="primary" :disabled="isAnalyzeJobRunning === true || tsInfoStatus.unanalyzed === 0" @click="startAnalyzeJob('tsInfo', 'unanalyzed')">
-                                    未解析ファイルを一括解析
-                                </v-btn>
-                                <v-btn color="secondary" variant="outlined" :disabled="isAnalyzeJobRunning === true" @click="startAnalyzeJob('tsInfo', 'all')">
-                                    全件を強制再解析
-                                </v-btn>
-                                <v-btn variant="outlined" :disabled="isAnalyzeJobRunning === true" @click="startAnalyzeJob('channel', 'all')">解析結果から放送局を反映</v-btn>
-                            </div>
-                            <div class="text-caption text-medium-emphasis mt-1">
-                                「全件を強制再解析」は解析済みのファイルも含めてすべて解析し直し、
-                                <strong>番組の概要・詳細・ジャンル・映像音声情報を TS の内容で上書きします</strong>
-                                (番組名は上書きしません)。誤った番組情報が入ってしまった録画を直したい場合や、TS 解析ロジックの更新を既存ファイルへ反映したい場合に使ってください
-                                (件数が多いと時間がかかります)。録画詳細のメニューからの 1 件だけの再解析も同じく上書きします。
-                            </div>
-                            <div class="text-caption text-medium-emphasis mt-1">
-                                「解析結果から放送局を反映」は、保存済みの TS 解析結果 (SDT)
-                                から放送局が不明な録画の局名を埋め直します。ファイルは読み直さないため短時間で終わります。
-                            </div>
-                            <div v-if="analyzeJobOf('tsInfo') !== null || analyzeJobOf('channel') !== null" class="mt-2">
-                                <v-progress-linear :model-value="analyzeJobPercent" color="primary" height="6" rounded class="mb-1"></v-progress-linear>
-                                <div class="d-flex align-center ga-2 flex-wrap">
-                                    <span class="text-body-2">{{ analyzeJobText }}</span>
-                                    <v-btn v-if="isAnalyzeJobRunning === true" size="small" variant="text" color="error" @click="cancelAnalyzeJob">中断</v-btn>
+                                <div class="d-flex ga-2 flex-wrap">
+                                    <v-select
+                                        v-for="c in logCategories"
+                                        :key="c.value"
+                                        v-model="settings.logging.levels[c.value]"
+                                        :items="logLevelItems"
+                                        item-title="title"
+                                        item-value="value"
+                                        :label="c.title"
+                                        density="compact"
+                                        hide-details
+                                        clearable
+                                        style="flex: 1 1 190px; max-width: 240px"
+                                    ></v-select>
                                 </div>
-                            </div>
-                            <div class="text-caption text-medium-emphasis mt-1">解析はサーバー側で進みます。この画面を閉じても処理は続き、開き直せば進捗の続きが表示されます。</div>
-
-                            <v-divider class="my-4"></v-divider>
+                            </SettingsSection>
+                            <SettingsSection title="録画ファイルのメタデータ">
+                                <div class="text-caption mb-2">
+                                    ffprobe で録画ファイルの実尺・開始位置・コーデック・解像度を取得して DB
+                                    に保存します。シークバーの全体長表示とニコニコ実況コメントの時刻合わせに利用されます (サーバー起動時にもバックグラウンドで実行されます)。
+                                </div>
+                                <div class="text-body-2 mb-2">
+                                    総数 {{ videoMetadataStatus.total }} 件 / 解析済み {{ videoMetadataStatus.analyzed }} 件 / 未解析 {{ videoMetadataStatus.unanalyzed }} 件
+                                </div>
+                                <div class="d-flex ga-2 flex-wrap">
+                                    <v-btn variant="outlined" :loading="videoMetadataLoading" @click="loadVideoMetadataStatus">再読み込み</v-btn>
+                                    <v-btn
+                                        color="primary"
+                                        :disabled="isAnalyzeJobRunning === true || videoMetadataStatus.unanalyzed === 0"
+                                        @click="startAnalyzeJob('metadata', 'unanalyzed')"
+                                    >
+                                        未解析ファイルを一括取得
+                                    </v-btn>
+                                    <v-btn color="secondary" variant="outlined" :disabled="isAnalyzeJobRunning === true" @click="startAnalyzeJob('metadata', 'all')">
+                                        全件を強制再解析
+                                    </v-btn>
+                                </div>
+                                <div class="text-caption text-medium-emphasis mt-1">
+                                    「全件を強制再解析」は解析済みのファイルも含めてすべて取得し直します (件数が多いと時間がかかります)。
+                                </div>
+                                <div v-if="analyzeJobOf('metadata') !== null" class="mt-2">
+                                    <v-progress-linear :model-value="analyzeJobPercent" color="primary" height="6" rounded class="mb-1"></v-progress-linear>
+                                    <div class="d-flex align-center ga-2 flex-wrap">
+                                        <span class="text-body-2">{{ analyzeJobText }}</span>
+                                        <v-btn v-if="isAnalyzeJobRunning === true" size="small" variant="text" color="error" @click="cancelAnalyzeJob">中断</v-btn>
+                                    </div>
+                                </div>
+                            </SettingsSection>
+                            <SettingsSection title="録画ファイルの TS 解析">
+                                <div class="text-caption mb-2">
+                                    TS の PSI/SI (SDT / EIT / TDT) から放送局名・番組名・概要・ジャンル・映像音声情報・録画開始時刻を取得して DB
+                                    に保存します。取り込んだ外部ファイルの放送局特定や、ニコニコ実況コメントの時刻合わせに利用されます (取り込み時には自動で実行されます)。
+                                    過去に取り込んだ録画で番組情報が空のままのものは「未解析ファイルを一括解析」で埋められます (すでに値がある項目は上書きしません)。録画 1
+                                    件だけなら録画詳細のメニューから再解析できます。
+                                </div>
+                                <div class="text-body-2 mb-2">
+                                    TS ファイル {{ tsInfoStatus.total }} 件 / 解析済み {{ tsInfoStatus.analyzed }} 件 / 未解析 {{ tsInfoStatus.unanalyzed }} 件
+                                </div>
+                                <div class="d-flex ga-2 flex-wrap align-center">
+                                    <v-btn variant="outlined" :loading="tsInfoLoading" @click="loadTsInfoStatus">再読み込み</v-btn>
+                                    <v-btn color="primary" :disabled="isAnalyzeJobRunning === true || tsInfoStatus.unanalyzed === 0" @click="startAnalyzeJob('tsInfo', 'unanalyzed')">
+                                        未解析ファイルを一括解析
+                                    </v-btn>
+                                    <v-btn color="secondary" variant="outlined" :disabled="isAnalyzeJobRunning === true" @click="startAnalyzeJob('tsInfo', 'all')">
+                                        全件を強制再解析
+                                    </v-btn>
+                                    <v-btn variant="outlined" :disabled="isAnalyzeJobRunning === true" @click="startAnalyzeJob('channel', 'all')">解析結果から放送局を反映</v-btn>
+                                </div>
+                                <div class="text-caption text-medium-emphasis mt-1">
+                                    「全件を強制再解析」は解析済みのファイルも含めてすべて解析し直し、
+                                    <strong>番組の概要・詳細・ジャンル・映像音声情報を TS の内容で上書きします</strong>
+                                    (番組名は上書きしません)。誤った番組情報が入ってしまった録画を直したい場合や、TS 解析ロジックの更新を既存ファイルへ反映したい場合に使ってください
+                                    (件数が多いと時間がかかります)。録画詳細のメニューからの 1 件だけの再解析も同じく上書きします。
+                                </div>
+                                <div class="text-caption text-medium-emphasis mt-1">
+                                    「解析結果から放送局を反映」は、保存済みの TS 解析結果 (SDT)
+                                    から放送局が不明な録画の局名を埋め直します。ファイルは読み直さないため短時間で終わります。
+                                </div>
+                                <div v-if="analyzeJobOf('tsInfo') !== null || analyzeJobOf('channel') !== null" class="mt-2">
+                                    <v-progress-linear :model-value="analyzeJobPercent" color="primary" height="6" rounded class="mb-1"></v-progress-linear>
+                                    <div class="d-flex align-center ga-2 flex-wrap">
+                                        <span class="text-body-2">{{ analyzeJobText }}</span>
+                                        <v-btn v-if="isAnalyzeJobRunning === true" size="small" variant="text" color="error" @click="cancelAnalyzeJob">中断</v-btn>
+                                    </div>
+                                </div>
+                                <div class="text-caption text-medium-emphasis mt-1">解析はサーバー側で進みます。この画面を閉じても処理は続き、開き直せば進捗の続きが表示されます。</div>
+                            </SettingsSection>
                             <v-alert type="info">
                                 現在、再起動 (Operator 再初期化) が必須の設定項目はありません。今後追加された場合、このタブと画面上部のバナーで通知されます。
                             </v-alert>
@@ -141,840 +138,878 @@
                         <!-- 連携タブ -->
                         <!-- 録画プリセットタブ: 予約・ルールへ読み込む録画設定の組を管理する (保存は各操作で即時に行われる) -->
                         <v-window-item value="preset">
-                            <RecordingPresetManager></RecordingPresetManager>
+                            <SettingsSection title="予約に使う設定">
+                                <RecordingPresetManager></RecordingPresetManager>
+                            </SettingsSection>
                         </v-window-item>
 
                         <v-window-item value="dtcp">
-                            <DtcpCredentialManager v-if="tab === 'dtcp'" :auth-enabled="isAuthEnabled"></DtcpCredentialManager>
+                            <SettingsSection title="認証と保護">
+                                <DtcpCredentialManager v-if="tab === 'dtcp'" :auth-enabled="isAuthEnabled"></DtcpCredentialManager>
+                            </SettingsSection>
                         </v-window-item>
 
                         <v-window-item value="integration">
-                            <div class="text-subtitle-1 mb-2">Annict 連携</div>
-                            <v-switch v-model="settings.metadata.annict.enabled" label="Annict連携を有効化"></v-switch>
-                            <v-text-field
-                                v-model="settings.metadata.annict.token"
-                                label="Annictアクセストークン"
-                                type="password"
-                                autocomplete="new-password"
-                                hint="サーバーに保存済みの値はマスクして表示されます。変更する場合のみ新しい値を入力してください"
-                                persistent-hint
-                            ></v-text-field>
-                            <div class="d-flex align-center ga-2 my-2">
-                                <v-btn variant="outlined" :loading="annictTesting" @click="testAnnictConnection">接続テスト</v-btn>
-                                <span v-if="annictTestResult" class="text-body-2">{{ annictTestResult }}</span>
-                            </div>
-                            <v-alert type="info" density="compact" class="mb-2">
-                                接続テストは
-                                <b>保存済みの設定</b>
-                                に対して行われます。スイッチやトークンを変更したら、先に画面下部の「保存」を押してください。
-                            </v-alert>
-
-                            <v-switch v-model="settings.metadata.annict.syncEnabled" label="視聴記録の自動同期" :disabled="isEnabledAnnictSyncFeature === false"></v-switch>
-                            <div class="text-subtitle-2 mt-2 mb-2">作品辞書</div>
-                            <v-alert type="info" density="compact" class="mb-2">
-                                Annict から全作品を取得し、しょぼいカレンダー辞書と統合してシリーズ照合に使います。英題・ローマ字・かな表記を照合キーに加えられるほか、Annict が持つ
-                                <code>syobocalTid</code>
-                                でしょぼいカレンダー作品と厳密に結び付けられます。Annict 連携が有効かつトークンが設定されている場合のみ動作します。
-                            </v-alert>
-                            <div class="text-body-2 mb-2">
-                                登録作品数: {{ annictWorkStatus === null ? '未取得' : annictWorkStatus.workCount.toLocaleString() }}
-                                <span v-if="annictWorkStatus !== null">/ しょぼいカレンダーと結合済: {{ annictWorkStatus.linkedToSyobocalCount.toLocaleString() }}</span>
-                            </div>
-                            <div class="d-flex align-center ga-2 mb-2 flex-wrap">
-                                <v-btn variant="outlined" :loading="annictWorkSyncing" @click="syncAnnictWorks">作品辞書を同期</v-btn>
-                                <span v-if="annictWorkSyncResult" class="text-body-2">{{ annictWorkSyncResult }}</span>
-                            </div>
-                            <v-text-field
-                                v-model.number="settings.metadata.annict.workSyncIntervalMs"
-                                type="number"
-                                label="作品辞書の自動同期間隔 (ms, 0 で自動同期しない)"
-                                density="compact"
-                            ></v-text-field>
-
-                            <v-alert type="info" density="compact" class="mb-4">
-                                視聴記録の自動同期には二重のゲートがあります。(1) サーバー設定 (featureFlags.annictSync, config.yml): 現在
-                                {{ isEnabledAnnictSyncFeature ? '有効' : '無効 (WebUI からは変更できません)' }}。(2) 上記のスイッチ
-                                (この画面から変更可能)。両方が有効な場合のみ同期が動作します。
-                            </v-alert>
-
-                            <v-divider class="my-4"></v-divider>
-                            <div class="text-subtitle-1 mb-2">しょぼいカレンダー連携</div>
-                            <v-switch v-model="settings.metadata.syobocal.enabled" label="しょぼいカレンダー連携を有効化"></v-switch>
-
-                            <div class="text-subtitle-2 mt-2 mb-2">アニメ作品タイトル辞書</div>
-                            <v-alert type="info" density="compact" class="mb-2">
-                                しょぼいカレンダーからアニメ作品タイトルを一括取得し、シリーズ自動マッピングの照合辞書として使います。放送局ごとの表記ゆれ
-                                (「第壱話」「break1」「TVアニメ『◯◯』」「水曜アニメ・」など) があっても同じ作品としてまとめられます。
-                            </v-alert>
-                            <div class="text-body-2 mb-2">
-                                登録作品数: {{ syobocalTitleStatus === null ? '取得中…' : syobocalTitleStatus.titleCount.toLocaleString() }}
-                                <span v-if="syobocalTitleStatus !== null && syobocalTitleStatus.lastUpdate !== null">/ 最終更新: {{ syobocalTitleStatus.lastUpdate }}</span>
-                            </div>
-                            <div class="d-flex align-center ga-2 mb-2 flex-wrap">
-                                <v-btn variant="outlined" :loading="syobocalTitleSyncing" @click="syncSyobocalTitles(false)">差分同期</v-btn>
-                                <v-btn variant="outlined" :loading="syobocalTitleSyncing" @click="syncSyobocalTitles(true)">全件取り直し</v-btn>
-                                <span v-if="syobocalTitleSyncResult" class="text-body-2">{{ syobocalTitleSyncResult }}</span>
-                            </div>
-                            <v-text-field
-                                v-model.number="settings.metadata.syobocal.titleSyncIntervalMs"
-                                type="number"
-                                label="辞書の自動同期間隔 (ms, 0 で自動同期しない)"
-                                density="compact"
-                            ></v-text-field>
-
-                            <div class="d-flex align-center mb-2 mt-2">
-                                <div class="text-subtitle-2">チャンネルマッピング表 (未登録局フラグ含む)</div>
-                                <v-spacer></v-spacer>
-                                <v-btn size="small" variant="outlined" color="primary" @click="addChannelMapEntry">追加</v-btn>
-                            </div>
-                            <v-alert type="info" density="compact" class="mb-2">
-                                同梱データ・共有静的データ・
-                                <code>metadataChannelMappingPath</code>
-                                より、この一覧の設定が優先されます。
-                            </v-alert>
-                            <v-alert v-if="channelMapEntries.length === 0" type="info" class="mb-2">追加登録されたマッピングはありません</v-alert>
-                            <v-card v-for="(entry, index) in channelMapEntries" :key="entry.__key" variant="outlined" class="mb-2 pa-2">
-                                <div class="d-flex align-center ga-2 flex-wrap">
-                                    <v-select
-                                        v-model="entry.__channelId"
-                                        :items="channelSelectItems"
-                                        item-title="title"
-                                        label="チャンネルから選択"
-                                        density="compact"
-                                        hide-details
-                                        style="min-width: 220px"
-                                        v-on:update:model-value="onChannelSelected(entry, $event)"
-                                    ></v-select>
-                                    <v-text-field
-                                        v-model.number="entry.chId"
-                                        type="number"
-                                        label="しょぼいカレンダー ChID"
-                                        density="compact"
-                                        hide-details
-                                        style="max-width: 160px"
-                                    ></v-text-field>
-                                    <v-text-field
-                                        v-model.number="entry.networkId"
-                                        type="number"
-                                        label="networkId"
-                                        density="compact"
-                                        hide-details
-                                        style="max-width: 140px"
-                                    ></v-text-field>
-                                    <v-text-field
-                                        v-model.number="entry.serviceId"
-                                        type="number"
-                                        label="serviceId"
-                                        density="compact"
-                                        hide-details
-                                        style="max-width: 140px"
-                                    ></v-text-field>
-                                    <v-switch v-model="entry.syobocal" label="しょぼいカレンダー登録局" density="compact" hide-details></v-switch>
-                                    <v-btn icon variant="text" color="error" @click="removeChannelMapEntry(index)"><v-icon>mdi-delete</v-icon></v-btn>
+                            <SettingsSection title="Annict 連携">
+                                <v-switch v-model="settings.metadata.annict.enabled" label="Annict連携を有効化"></v-switch>
+                                <v-text-field
+                                    v-model="settings.metadata.annict.token"
+                                    label="Annictアクセストークン"
+                                    type="password"
+                                    autocomplete="new-password"
+                                    hint="サーバーに保存済みの値はマスクして表示されます。変更する場合のみ新しい値を入力してください"
+                                    persistent-hint
+                                ></v-text-field>
+                                <div class="d-flex align-center ga-2 my-2">
+                                    <v-btn variant="outlined" :loading="annictTesting" @click="testAnnictConnection">接続テスト</v-btn>
+                                    <span v-if="annictTestResult" class="text-body-2">{{ annictTestResult }}</span>
                                 </div>
-                            </v-card>
-                            <v-btn size="small" variant="outlined" color="primary" :loading="channelMapSaving" @click="saveChannelMap">マッピング表を保存</v-btn>
+                                <v-alert type="info" density="compact" class="mb-2">
+                                    接続テストは
+                                    <b>保存済みの設定</b>
+                                    に対して行われます。スイッチやトークンを変更したら、先に画面下部の「保存」を押してください。
+                                </v-alert>
 
-                            <v-divider class="my-4"></v-divider>
-                            <div class="text-subtitle-1 mb-2">共有静的データ</div>
-                            <v-switch v-model="settings.metadata.sharedData.autoUpdate" label="共有静的データの自動更新"></v-switch>
-                            <div class="d-flex align-center ga-2 mb-2">
-                                <v-btn variant="outlined" :loading="sharedDataSyncing" @click="syncSharedDataNow">今すぐ同期</v-btn>
-                                <span v-if="sharedDataSyncResult" class="text-body-2">{{ sharedDataSyncResult }}</span>
-                            </div>
+                                <v-switch v-model="settings.metadata.annict.syncEnabled" label="視聴記録の自動同期" :disabled="isEnabledAnnictSyncFeature === false"></v-switch>
+                                <div class="text-subtitle-2 mt-2 mb-2">作品辞書</div>
+                                <v-alert type="info" density="compact" class="mb-2">
+                                    Annict から全作品を取得し、しょぼいカレンダー辞書と統合してシリーズ照合に使います。英題・ローマ字・かな表記を照合キーに加えられるほか、Annict が持つ
+                                    <code>syobocalTid</code>
+                                    でしょぼいカレンダー作品と厳密に結び付けられます。Annict 連携が有効かつトークンが設定されている場合のみ動作します。
+                                </v-alert>
+                                <div class="text-body-2 mb-2">
+                                    登録作品数: {{ annictWorkStatus === null ? '未取得' : annictWorkStatus.workCount.toLocaleString() }}
+                                    <span v-if="annictWorkStatus !== null">/ しょぼいカレンダーと結合済: {{ annictWorkStatus.linkedToSyobocalCount.toLocaleString() }}</span>
+                                </div>
+                                <div class="d-flex align-center ga-2 mb-2 flex-wrap">
+                                    <v-btn variant="outlined" :loading="annictWorkSyncing" @click="syncAnnictWorks">作品辞書を同期</v-btn>
+                                    <span v-if="annictWorkSyncResult" class="text-body-2">{{ annictWorkSyncResult }}</span>
+                                </div>
+                                <v-text-field
+                                    v-model.number="settings.metadata.annict.workSyncIntervalMs"
+                                    type="number"
+                                    label="作品辞書の自動同期間隔 (ms, 0 で自動同期しない)"
+                                    density="compact"
+                                ></v-text-field>
 
-                            <v-divider class="my-4"></v-divider>
-                            <div class="text-subtitle-1 mb-2">外部サービスのエンドポイント</div>
-                            <v-alert type="info" density="compact" class="mb-2">
-                                Cloudflare Workers などのキャッシュ/プロキシを手前に置く場合に差し替えます。空欄のままなら括弧内の既定値を使います。
-                                <b>プロキシは元サービスと同じパス・クエリ・レスポンス形式をそのまま返す必要があります。</b>
-                                http / https 以外の URL は無視され既定値にフォールバックします。
-                            </v-alert>
-                            <v-text-field
-                                v-model="settings.metadata.endpoints.syobocal"
-                                label="しょぼいカレンダー DB API"
-                                placeholder="https://cal.syoboi.jp/db.php"
-                                persistent-placeholder
-                                density="compact"
-                            ></v-text-field>
-                            <v-text-field
-                                v-model="settings.metadata.endpoints.annict"
-                                label="Annict GraphQL API"
-                                placeholder="https://api.annict.com/graphql"
-                                persistent-placeholder
-                                density="compact"
-                            ></v-text-field>
-                            <v-text-field
-                                v-model="settings.metadata.endpoints.fxtwitter"
-                                label="fxtwitter JSON API (Twitter アバター解決用)"
-                                placeholder="https://api.fxtwitter.com/"
-                                persistent-placeholder
-                                density="compact"
-                            ></v-text-field>
-                            <v-text-field
-                                v-model="settings.metadata.endpoints.sharedData"
-                                label="共有静的データ URL (チャンネルマッピング表等)"
-                                placeholder="未設定 (config.yml の metadataSharedDataUrl を使用)"
-                                persistent-placeholder
-                                density="compact"
-                            ></v-text-field>
+                                <v-alert type="info" density="compact" class="mb-4">
+                                    視聴記録の自動同期には二重のゲートがあります。(1) サーバー設定 (featureFlags.annictSync, config.yml): 現在
+                                    {{ isEnabledAnnictSyncFeature ? '有効' : '無効 (WebUI からは変更できません)' }}。(2) 上記のスイッチ
+                                    (この画面から変更可能)。両方が有効な場合のみ同期が動作します。
+                                </v-alert>
+                            </SettingsSection>
+                            <SettingsSection title="しょぼいカレンダー連携">
+                                <v-switch v-model="settings.metadata.syobocal.enabled" label="しょぼいカレンダー連携を有効化"></v-switch>
 
-                            <v-divider class="my-4"></v-divider>
-                            <div class="text-subtitle-1 mb-2">メタデータキャッシュ</div>
-                            <v-text-field
-                                v-model.number="settings.metadata.cacheTtlMs"
-                                type="number"
-                                label="キャッシュ有効期間 (ms)"
-                                hint="外部メタデータ検索結果のキャッシュ有効期間"
-                                persistent-hint
-                            ></v-text-field>
+                                <div class="text-subtitle-2 mt-2 mb-2">アニメ作品タイトル辞書</div>
+                                <v-alert type="info" density="compact" class="mb-2">
+                                    しょぼいカレンダーからアニメ作品タイトルを一括取得し、シリーズ自動マッピングの照合辞書として使います。放送局ごとの表記ゆれ
+                                    (「第壱話」「break1」「TVアニメ『◯◯』」「水曜アニメ・」など) があっても同じ作品としてまとめられます。
+                                </v-alert>
+                                <div class="text-body-2 mb-2">
+                                    登録作品数: {{ syobocalTitleStatus === null ? '取得中…' : syobocalTitleStatus.titleCount.toLocaleString() }}
+                                    <span v-if="syobocalTitleStatus !== null && syobocalTitleStatus.lastUpdate !== null">/ 最終更新: {{ syobocalTitleStatus.lastUpdate }}</span>
+                                </div>
+                                <div class="d-flex align-center ga-2 mb-2 flex-wrap">
+                                    <v-btn variant="outlined" :loading="syobocalTitleSyncing" @click="syncSyobocalTitles(false)">差分同期</v-btn>
+                                    <v-btn variant="outlined" :loading="syobocalTitleSyncing" @click="syncSyobocalTitles(true)">全件取り直し</v-btn>
+                                    <span v-if="syobocalTitleSyncResult" class="text-body-2">{{ syobocalTitleSyncResult }}</span>
+                                </div>
+                                <v-text-field
+                                    v-model.number="settings.metadata.syobocal.titleSyncIntervalMs"
+                                    type="number"
+                                    label="辞書の自動同期間隔 (ms, 0 で自動同期しない)"
+                                    density="compact"
+                                ></v-text-field>
+
+                                <div class="d-flex align-center mb-2 mt-2">
+                                    <div class="text-subtitle-2">チャンネルマッピング表 (未登録局フラグ含む)</div>
+                                    <v-spacer></v-spacer>
+                                    <v-btn size="small" variant="outlined" color="primary" @click="addChannelMapEntry">追加</v-btn>
+                                </div>
+                                <v-alert type="info" density="compact" class="mb-2">
+                                    同梱データ・共有静的データ・
+                                    <code>metadataChannelMappingPath</code>
+                                    より、この一覧の設定が優先されます。
+                                </v-alert>
+                                <v-alert v-if="channelMapEntries.length === 0" type="info" class="mb-2">追加登録されたマッピングはありません</v-alert>
+                                <v-card v-for="(entry, index) in channelMapEntries" :key="entry.__key" variant="outlined" class="mb-2 pa-2">
+                                    <div class="d-flex align-center ga-2 flex-wrap">
+                                        <v-select
+                                            v-model="entry.__channelId"
+                                            :items="channelSelectItems"
+                                            item-title="title"
+                                            label="チャンネルから選択"
+                                            density="compact"
+                                            hide-details
+                                            style="min-width: 220px"
+                                            v-on:update:model-value="onChannelSelected(entry, $event)"
+                                        ></v-select>
+                                        <v-text-field
+                                            v-model.number="entry.chId"
+                                            type="number"
+                                            label="しょぼいカレンダー ChID"
+                                            density="compact"
+                                            hide-details
+                                            style="max-width: 160px"
+                                        ></v-text-field>
+                                        <v-text-field
+                                            v-model.number="entry.networkId"
+                                            type="number"
+                                            label="networkId"
+                                            density="compact"
+                                            hide-details
+                                            style="max-width: 140px"
+                                        ></v-text-field>
+                                        <v-text-field
+                                            v-model.number="entry.serviceId"
+                                            type="number"
+                                            label="serviceId"
+                                            density="compact"
+                                            hide-details
+                                            style="max-width: 140px"
+                                        ></v-text-field>
+                                        <v-switch v-model="entry.syobocal" label="しょぼいカレンダー登録局" density="compact" hide-details></v-switch>
+                                        <v-btn icon variant="text" color="error" @click="removeChannelMapEntry(index)"><v-icon>mdi-delete</v-icon></v-btn>
+                                    </div>
+                                </v-card>
+                                <v-btn size="small" variant="outlined" color="primary" :loading="channelMapSaving" @click="saveChannelMap">マッピング表を保存</v-btn>
+                            </SettingsSection>
+                            <SettingsSection title="共有静的データ">
+                                <v-switch v-model="settings.metadata.sharedData.autoUpdate" label="共有静的データの自動更新"></v-switch>
+                                <div class="d-flex align-center ga-2 mb-2">
+                                    <v-btn variant="outlined" :loading="sharedDataSyncing" @click="syncSharedDataNow">今すぐ同期</v-btn>
+                                    <span v-if="sharedDataSyncResult" class="text-body-2">{{ sharedDataSyncResult }}</span>
+                                </div>
+                            </SettingsSection>
+                            <SettingsSection title="外部サービスのエンドポイント">
+                                <v-alert type="info" density="compact" class="mb-2">
+                                    Cloudflare Workers などのキャッシュ/プロキシを手前に置く場合に差し替えます。空欄のままなら括弧内の既定値を使います。
+                                    <b>プロキシは元サービスと同じパス・クエリ・レスポンス形式をそのまま返す必要があります。</b>
+                                    http / https 以外の URL は無視され既定値にフォールバックします。
+                                </v-alert>
+                                <v-text-field
+                                    v-model="settings.metadata.endpoints.syobocal"
+                                    label="しょぼいカレンダー DB API"
+                                    placeholder="https://cal.syoboi.jp/db.php"
+                                    persistent-placeholder
+                                    density="compact"
+                                ></v-text-field>
+                                <v-text-field
+                                    v-model="settings.metadata.endpoints.annict"
+                                    label="Annict GraphQL API"
+                                    placeholder="https://api.annict.com/graphql"
+                                    persistent-placeholder
+                                    density="compact"
+                                ></v-text-field>
+                                <v-text-field
+                                    v-model="settings.metadata.endpoints.fxtwitter"
+                                    label="fxtwitter JSON API (Twitter アバター解決用)"
+                                    placeholder="https://api.fxtwitter.com/"
+                                    persistent-placeholder
+                                    density="compact"
+                                ></v-text-field>
+                                <v-text-field
+                                    v-model="settings.metadata.endpoints.sharedData"
+                                    label="共有静的データ URL (チャンネルマッピング表等)"
+                                    placeholder="未設定 (config.yml の metadataSharedDataUrl を使用)"
+                                    persistent-placeholder
+                                    density="compact"
+                                ></v-text-field>
+                            </SettingsSection>
+                            <SettingsSection title="メタデータキャッシュ">
+                                <v-text-field
+                                    v-model.number="settings.metadata.cacheTtlMs"
+                                    type="number"
+                                    label="キャッシュ有効期間 (ms)"
+                                    hint="外部メタデータ検索結果のキャッシュ有効期間"
+                                    persistent-hint
+                                ></v-text-field>
+                            </SettingsSection>
                         </v-window-item>
 
                         <!-- 通知タブ -->
                         <v-window-item value="notification">
-                            <v-switch v-model="settings.notifications.enabled" label="通知を有効化"></v-switch>
-                            <v-row>
-                                <v-col cols="12" sm="4">
-                                    <v-text-field v-model.number="settings.notifications.maxAttempts" type="number" label="最大リトライ回数"></v-text-field>
-                                </v-col>
-                                <v-col cols="12" sm="4">
-                                    <v-text-field v-model.number="settings.notifications.baseDelayMs" type="number" label="リトライ基準遅延 (ms)"></v-text-field>
-                                </v-col>
-                                <v-col cols="12" sm="4">
-                                    <v-text-field v-model.number="settings.notifications.timeoutMs" type="number" label="タイムアウト (ms)"></v-text-field>
-                                </v-col>
-                            </v-row>
+                            <SettingsSection title="通知設定と配信状況">
+                                <v-switch v-model="settings.notifications.enabled" label="通知を有効化"></v-switch>
+                                <v-row>
+                                    <v-col cols="12" sm="4">
+                                        <v-text-field v-model.number="settings.notifications.maxAttempts" type="number" label="最大リトライ回数"></v-text-field>
+                                    </v-col>
+                                    <v-col cols="12" sm="4">
+                                        <v-text-field v-model.number="settings.notifications.baseDelayMs" type="number" label="リトライ基準遅延 (ms)"></v-text-field>
+                                    </v-col>
+                                    <v-col cols="12" sm="4">
+                                        <v-text-field v-model.number="settings.notifications.timeoutMs" type="number" label="タイムアウト (ms)"></v-text-field>
+                                    </v-col>
+                                </v-row>
 
-                            <div class="d-flex align-center mb-2">
-                                <div class="text-subtitle-1">配信先一覧</div>
-                                <v-spacer></v-spacer>
-                                <v-btn size="small" variant="outlined" color="primary" @click="addNotificationTarget">配信先を追加</v-btn>
-                            </div>
-                            <v-alert v-if="settings.notifications.targets.length === 0" type="info" class="mb-2">配信先がありません。「配信先を追加」から追加してください</v-alert>
-                            <v-card v-for="(target, index) in settings.notifications.targets" :key="target.__key" variant="outlined" class="mb-3 pa-3">
-                                <div class="d-flex align-center ga-2">
+                                <div class="d-flex align-center mb-2">
+                                    <div class="text-subtitle-1">配信先一覧</div>
+                                    <v-spacer></v-spacer>
+                                    <v-btn size="small" variant="outlined" color="primary" @click="addNotificationTarget">配信先を追加</v-btn>
+                                </div>
+                                <v-alert v-if="settings.notifications.targets.length === 0" type="info" class="mb-2">配信先がありません。「配信先を追加」から追加してください</v-alert>
+                                <v-card v-for="(target, index) in settings.notifications.targets" :key="target.__key" variant="outlined" class="mb-3 pa-3">
+                                    <div class="d-flex align-center ga-2">
+                                        <v-text-field
+                                            v-model="target.name"
+                                            label="配信先名"
+                                            density="compact"
+                                            hide-details
+                                            class="flex-grow-1"
+                                            v-on:blur="onTargetNameChanged(target)"
+                                        ></v-text-field>
+                                        <v-btn icon variant="text" color="error" @click="removeNotificationTarget(index)"><v-icon>mdi-delete</v-icon></v-btn>
+                                    </div>
+                                    <v-alert v-if="target.__renamed === true" type="warning" density="compact" class="my-2">
+                                        配信先名を変更すると、保存済みのシークレット (URL・署名シークレット) は引き継がれません。URL・シークレットを再入力してください
+                                    </v-alert>
+                                    <v-select v-model="target.type" :items="['discord', 'webhook']" label="種別" density="compact"></v-select>
+                                    <v-text-field v-model="target.url" label="Webhook URL" density="compact"></v-text-field>
                                     <v-text-field
-                                        v-model="target.name"
-                                        label="配信先名"
+                                        v-if="target.type === 'webhook'"
+                                        v-model="target.secret"
+                                        type="password"
+                                        label="署名シークレット（汎用Webhook）"
                                         density="compact"
-                                        hide-details
-                                        class="flex-grow-1"
-                                        v-on:blur="onTargetNameChanged(target)"
+                                        autocomplete="new-password"
                                     ></v-text-field>
-                                    <v-btn icon variant="text" color="error" @click="removeNotificationTarget(index)"><v-icon>mdi-delete</v-icon></v-btn>
-                                </div>
-                                <v-alert v-if="target.__renamed === true" type="warning" density="compact" class="my-2">
-                                    配信先名を変更すると、保存済みのシークレット (URL・署名シークレット) は引き継がれません。URL・シークレットを再入力してください
-                                </v-alert>
-                                <v-select v-model="target.type" :items="['discord', 'webhook']" label="種別" density="compact"></v-select>
-                                <v-text-field v-model="target.url" label="Webhook URL" density="compact"></v-text-field>
-                                <v-text-field
-                                    v-if="target.type === 'webhook'"
-                                    v-model="target.secret"
-                                    type="password"
-                                    label="署名シークレット（汎用Webhook）"
-                                    density="compact"
-                                    autocomplete="new-password"
-                                ></v-text-field>
-                                <v-select v-model="target.events" :items="notificationEventItems" label="通知イベント" multiple chips density="compact"></v-select>
-                                <v-btn size="small" variant="outlined" :loading="testingTargetName === target.name" @click="testNotification(target.name)">
-                                    この配信先へテスト通知
-                                </v-btn>
-                            </v-card>
+                                    <v-select v-model="target.events" :items="notificationEventItems" label="通知イベント" multiple chips density="compact"></v-select>
+                                    <v-btn size="small" variant="outlined" :loading="testingTargetName === target.name" @click="testNotification(target.name)">
+                                        この配信先へテスト通知
+                                    </v-btn>
+                                </v-card>
 
-                            <v-divider class="my-4"></v-divider>
-                            <div class="text-subtitle-1 mb-2">通知の失敗履歴 (リトライ上限到達)</div>
-                            <v-btn size="small" variant="text" @click="loadNotificationFailures">再読み込み</v-btn>
-                            <v-alert v-if="notificationFailures.length === 0" type="info" class="mt-2">失敗履歴はありません</v-alert>
-                            <template v-else>
-                                <v-table v-if="isMobile === false" density="compact">
-                                    <thead>
-                                        <tr>
-                                            <th>配信先</th>
-                                            <th>イベント</th>
-                                            <th>試行回数</th>
-                                            <th>最終エラー</th>
-                                            <th>日時</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        <tr v-for="f in notificationFailures" :key="f.id">
-                                            <td>{{ f.targetName }}</td>
-                                            <td>{{ f.eventType }}</td>
-                                            <td>{{ f.attempts }}</td>
-                                            <td>{{ f.lastError ?? '-' }}</td>
-                                            <td>{{ formatDate(f.updatedAt) }}</td>
-                                        </tr>
-                                    </tbody>
-                                </v-table>
-                                <!-- スマホ・タブレット向け: 表の代わりにカード一覧で表示する -->
-                                <div v-else>
-                                    <v-card v-for="f in notificationFailures" :key="f.id" variant="outlined" class="mb-2 pa-2">
-                                        <div class="d-flex align-center flex-wrap ga-2">
-                                            <span class="text-body-2 font-weight-bold">{{ f.targetName }}</span>
-                                            <v-chip size="x-small">{{ f.eventType }}</v-chip>
-                                            <span class="text-caption">試行 {{ f.attempts }} 回</span>
-                                        </div>
-                                        <div class="text-caption text-error mt-1">{{ f.lastError ?? '-' }}</div>
-                                        <div class="text-caption text-medium-emphasis">{{ formatDate(f.updatedAt) }}</div>
-                                    </v-card>
-                                </div>
-                            </template>
+                                <v-divider class="my-4"></v-divider>
+                                <div class="text-subtitle-1 mb-2">通知の失敗履歴 (リトライ上限到達)</div>
+                                <v-btn size="small" variant="text" @click="loadNotificationFailures">再読み込み</v-btn>
+                                <v-alert v-if="notificationFailures.length === 0" type="info" class="mt-2">失敗履歴はありません</v-alert>
+                                <template v-else>
+                                    <v-table v-if="isMobile === false" density="compact">
+                                        <thead>
+                                            <tr>
+                                                <th>配信先</th>
+                                                <th>イベント</th>
+                                                <th>試行回数</th>
+                                                <th>最終エラー</th>
+                                                <th>日時</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr v-for="f in notificationFailures" :key="f.id">
+                                                <td>{{ f.targetName }}</td>
+                                                <td>{{ f.eventType }}</td>
+                                                <td>{{ f.attempts }}</td>
+                                                <td>{{ f.lastError ?? '-' }}</td>
+                                                <td>{{ formatDate(f.updatedAt) }}</td>
+                                            </tr>
+                                        </tbody>
+                                    </v-table>
+                                    <!-- スマホ・タブレット向け: 表の代わりにカード一覧で表示する -->
+                                    <div v-else>
+                                        <v-card v-for="f in notificationFailures" :key="f.id" variant="outlined" class="mb-2 pa-2">
+                                            <div class="d-flex align-center flex-wrap ga-2">
+                                                <span class="text-body-2 font-weight-bold">{{ f.targetName }}</span>
+                                                <v-chip size="x-small">{{ f.eventType }}</v-chip>
+                                                <span class="text-caption">試行 {{ f.attempts }} 回</span>
+                                            </div>
+                                            <div class="text-caption text-error mt-1">{{ f.lastError ?? '-' }}</div>
+                                            <div class="text-caption text-medium-emphasis">{{ formatDate(f.updatedAt) }}</div>
+                                        </v-card>
+                                    </div>
+                                </template>
+                            </SettingsSection>
                         </v-window-item>
 
                         <!-- シリーズ管理タブ -->
                         <v-window-item value="series">
-                            <div class="text-subtitle-1">自動マッチしきい値</div>
-                            <div class="text-caption text-medium-emphasis mb-1">確信度がこの値以上の候補だけを自動でシリーズへ割り当てます。下回った録画は未確定キューに入ります。</div>
-                            <v-slider v-model="settings.series.matchThreshold" :min="0" :max="1" :step="0.05" thumb-label="always" hide-details class="mt-6"></v-slider>
+                            <SettingsSection title="シリーズ設定とメンテナンス">
+                                <div class="text-subtitle-1">自動マッチしきい値</div>
+                                <div class="text-caption text-medium-emphasis mb-1">確信度がこの値以上の候補だけを自動でシリーズへ割り当てます。下回った録画は未確定キューに入ります。</div>
+                                <v-slider v-model="settings.series.matchThreshold" :min="0" :max="1" :step="0.05" thumb-label="always" hide-details class="mt-6"></v-slider>
 
-                            <template v-if="isEnabledSeriesLibrary === true">
-                                <v-divider class="my-4"></v-divider>
-                                <div class="text-subtitle-1 mb-2">精度メトリクス</div>
-                                <v-btn size="small" variant="text" @click="loadMetrics">再読み込み</v-btn>
-                                <div v-if="metrics !== null" class="mt-2">
-                                    <div>対象番組数: {{ metrics.totalPrograms }} / マッチ済み: {{ metrics.matchedPrograms }}</div>
-                                    <div>未マッチ番組率: {{ (metrics.unmatchedRate * 100).toFixed(1) }}%</div>
-                                    <div class="mt-2">confidence 分布 (0-0.2 / 0.2-0.4 / 0.4-0.6 / 0.6-0.8 / 0.8-1.0)</div>
-                                    <div class="d-flex flex-wrap ga-2">
-                                                                            <v-chip v-for="(c, i) in metrics.confidenceHistogram" :key="i" size="small">{{ c }}</v-chip>
-                                    </div>
-                                    <div v-if="metrics.updatedAt !== null" class="text-caption mt-1">最終更新: {{ formatDate(metrics.updatedAt) }}</div>
-                                </div>
-                                <v-alert v-else type="info" class="mt-2">メトリクスは未取得です</v-alert>
-
-                                <v-divider class="my-4"></v-divider>
-                                <div class="text-subtitle-1 mb-2">既存録画の一括シリーズ化 (バックフィル)</div>
-                                <div v-if="backfillStatus" class="mb-2">
-                                    <div>状態: {{ backfillStateText }}</div>
-                                    <v-progress-linear v-if="backfillStatus.state === 'running'" :model-value="backfillProgressPercent" height="20" color="primary" striped>
-                                        <template #default>{{ backfillStatus.processed }} / {{ backfillStatus.total }}</template>
-                                    </v-progress-linear>
-                                    <div v-if="backfillStatus.state !== 'idle'" class="mt-1">
-                                        確定: {{ backfillStatus.linked }} / 未確定: {{ backfillStatus.pending }} / スキップ: {{ backfillStatus.skipped }} / 失敗:
-                                        {{ backfillStatus.failed }}
-                                    </div>
-                                    <!-- シリーズ一覧・シリーズ詳細から起動した再解析もこの進捗に出る -->
-                                    <div v-if="backfillStatus.seriesCount" class="mt-1 text-caption text-grey">シリーズ {{ backfillStatus.seriesCount }} 件を対象にした再解析</div>
-                                    <v-alert v-if="backfillStatus.error" type="error" class="mt-2">{{ backfillStatus.error }}</v-alert>
-                                </div>
-                                <div class="d-flex flex-wrap align-center ga-4 mb-2">
-                                    <v-checkbox v-model="backfillOnlyUnlinked" label="まだシリーズ化されていない録画だけを対象にする" density="compact" hide-details></v-checkbox>
-                                    <v-text-field
-                                        v-model="backfillLatest"
-                                        label="直近の件数だけ実行"
-                                        placeholder="空欄で全件"
-                                        persistent-placeholder
-                                        type="number"
-                                        min="1"
-                                        density="compact"
-                                        hide-details
-                                        style="min-width: 200px; max-width: 260px"
-                                    ></v-text-field>
-                                </div>
-                                <div class="text-caption mb-2">直近の件数を指定した実行は一時的な部分実行として扱い、全件バックフィルの再開位置には影響しない</div>
-                                <div class="d-flex flex-wrap ga-2 mb-3">
-                                    <v-btn variant="outlined" :loading="backfillStarting" :disabled="backfillStatus?.state === 'running'" @click="startBackfill(true)">
-                                        ドライラン実行
-                                    </v-btn>
-                                    <v-btn
-                                        color="primary"
-                                        variant="outlined"
-                                        :loading="backfillStarting"
-                                        :disabled="backfillStatus?.state === 'running'"
-                                        @click="startBackfill(false)"
-                                    >
-                                        本実行 (確定適用)
-                                    </v-btn>
-                                    <v-btn color="error" variant="outlined" :disabled="backfillStatus?.state !== 'running'" @click="cancelBackfill">キャンセル</v-btn>
-                                </div>
-
-                                <v-card v-if="backfillStatus?.previewItems && backfillStatus.previewItems.length > 0" variant="outlined" class="mb-4">
-                                    <v-card-title class="text-subtitle-1">
-                                        ドライラン結果プレビュー
-                                        <span v-if="backfillStatus.previewTruncated === true">(一部のみ表示)</span>
-                                    </v-card-title>
-                                    <v-table density="compact">
-                                        <thead>
-                                            <tr>
-                                                <th>録画</th>
-                                                <th>判定</th>
-                                                <th>候補</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            <tr v-for="p in backfillStatus.previewItems" :key="p.recordedId">
-                                                <td>{{ p.title }}</td>
-                                                <td>
-                                                    <v-chip v-if="p.matched === true" :color="p.seriesId === null ? 'info' : 'success'" size="small">
-                                                        {{ p.seriesId === null ? '新規: ' : '' }}{{ p.seriesTitle }} ({{ Math.round((p.confidence ?? 0) * 100) }}%)
-                                                    </v-chip>
-                                                    <v-chip v-else color="warning" size="small">未確定</v-chip>
-                                                </td>
-                                                <td>{{ p.candidates.map(c => c.seriesTitle).join('、') }}</td>
-                                            </tr>
-                                        </tbody>
-                                    </v-table>
-                                </v-card>
-
-                                <!-- 管理者だけに出す保守ジョブ (認証が解決してから出す) -->
-                                <template v-if="isMaintenanceVisible === true">
+                                <template v-if="isEnabledSeriesLibrary === true">
                                     <v-divider class="my-4"></v-divider>
-                                    <SeriesMaintenanceJobPanel
-                                        title="不足情報の自動修復"
-                                        description="話数・サブタイトル・放送回が欠けた録画だけを、しょぼいカレンダーと作品辞書で補完します。手動で確定した録画は変更しません。"
-                                        kind="repair"
-                                        start-label="未確定情報だけ一括修復"
-                                        :status="repairStatus"
-                                        :disabled="repairDisabled"
-                                        :starting="repairStarting"
-                                        :other-busy="repairOtherBusy"
-                                        @start="startMaintenance('repair')"
-                                        @cancel="cancelMaintenance('repair')"
-                                    ></SeriesMaintenanceJobPanel>
-
-                                    <v-divider class="my-4"></v-divider>
-                                    <SeriesMaintenanceJobPanel
-                                        title="録画品質の自動検査"
-                                        description="動画ファイルの存在・形式・再生時間を軽く確認します。全編のデコードはしません。録画中の録画は対象外です。"
-                                        kind="quality"
-                                        start-label="録画品質を一括検査"
-                                        :status="qualityStatus"
-                                        :disabled="qualityDisabled"
-                                        :starting="qualityStarting"
-                                        :other-busy="qualityOtherBusy"
-                                        @start="startMaintenance('quality')"
-                                        @cancel="cancelMaintenance('quality')"
-                                    ></SeriesMaintenanceJobPanel>
-                                </template>
-
-                                <v-divider class="my-4"></v-divider>
-                                <div class="text-subtitle-1 mb-2">放送回コメントの修復 (旧データの移し替え)</div>
-                                <div class="text-caption mb-2">
-                                    旧版は話数へ最初に解決した局の放送回コメントを書いていたため、同じ話数の全録画に同じコメントが出ていました。
-                                    修復は録画ごとに放送局と放送時刻で放送予定を引き直し、放送回へ移し替えます。手動で編集した話数コメントは変更しません。
-                                    先にドライランで変更内容を確認してください。
-                                </div>
-                                <div v-if="commentRepairStatus?.running === true" class="mb-2">
-                                    <v-progress-linear :model-value="commentRepairProgressPercent" height="20" color="primary" striped>
-                                        <template #default>{{ commentRepairProgressPercent }}%</template>
-                                    </v-progress-linear>
-                                </div>
-                                <v-alert v-if="commentRepairResumable" type="info" density="compact" class="mb-2">
-                                    中断した修復があります。「中断した続きから再開」で残りの作品を処理できます。
-                                </v-alert>
-                                <div class="d-flex flex-wrap ga-2 mb-2">
-                                    <v-btn variant="outlined" :loading="commentRepairStarting" :disabled="commentRepairBusy" @click="startCommentRepair(true)">
-                                        ドライラン実行
-                                    </v-btn>
-                                    <v-btn
-                                        color="primary"
-                                        variant="outlined"
-                                        :loading="commentRepairStarting"
-                                        :disabled="commentRepairBusy"
-                                        @click="startCommentRepair(false)"
-                                    >
-                                        {{ commentRepairResumable ? '中断した続きから再開' : '本実行 (放送回へ移し替え)' }}
-                                    </v-btn>
-                                    <v-btn
-                                        v-if="commentRepairResumable"
-                                        variant="text"
-                                        :disabled="commentRepairBusy"
-                                        @click="startCommentRepair(false, true)"
-                                    >
-                                        先頭からやり直す
-                                    </v-btn>
-                                    <v-btn color="error" variant="outlined" :disabled="commentRepairStatus?.running !== true" @click="cancelCommentRepair">中断</v-btn>
-                                </div>
-
-                                <v-card v-if="commentRepairStatus?.dryRun" variant="outlined" class="mb-3">
-                                    <div class="text-subtitle-1 px-3 pt-3">
-                                        ドライラン結果
-                                        <span class="text-caption">
-                                            （{{ commentRepairStateText(commentRepairStatus.dryRun.state) }} / 作品 {{ commentRepairStatus.dryRun.seriesProcessed }} / {{ commentRepairStatus.dryRun.seriesTotal }}）
-                                        </span>
-                                    </div>
-                                    <div class="d-flex flex-wrap ga-1 px-3 py-2">
-                                        <v-chip v-for="row in commentRepairCountRows(commentRepairStatus.dryRun.counts)" :key="row.label" size="small" variant="tonal">
-                                            {{ row.label }}: {{ row.value }}
-                                        </v-chip>
-                                    </div>
-                                    <v-alert v-if="commentRepairStatus.dryRun.error" type="error" density="compact" class="mx-3 mb-2">
-                                        {{ commentRepairStatus.dryRun.error }}
-                                    </v-alert>
-                                    <template v-if="commentRepairStatus.dryRun.items.length > 0">
-                                        <div class="text-caption px-3 pb-1">
-                                            明細 {{ commentRepairStatus.dryRun.items.length }} 件
-                                            <span v-if="commentRepairStatus.dryRun.itemsTruncated === true">（上限のため一部のみ表示。件数は全件を数えています）</span>
+                                    <div class="text-subtitle-1 mb-2">精度メトリクス</div>
+                                    <v-btn size="small" variant="text" @click="loadMetrics">再読み込み</v-btn>
+                                    <div v-if="metrics !== null" class="mt-2">
+                                        <div>対象番組数: {{ metrics.totalPrograms }} / マッチ済み: {{ metrics.matchedPrograms }}</div>
+                                        <div>未マッチ番組率: {{ (metrics.unmatchedRate * 100).toFixed(1) }}%</div>
+                                        <div class="mt-2">confidence 分布 (0-0.2 / 0.2-0.4 / 0.4-0.6 / 0.6-0.8 / 0.8-1.0)</div>
+                                        <div class="d-flex flex-wrap ga-2">
+                                                                                <v-chip v-for="(c, i) in metrics.confidenceHistogram" :key="i" size="small">{{ c }}</v-chip>
                                         </div>
+                                        <div v-if="metrics.updatedAt !== null" class="text-caption mt-1">最終更新: {{ formatDate(metrics.updatedAt) }}</div>
+                                    </div>
+                                    <v-alert v-else type="info" class="mt-2">メトリクスは未取得です</v-alert>
+
+                                    <v-divider class="my-4"></v-divider>
+                                    <div class="text-subtitle-1 mb-2">既存録画の一括シリーズ化 (バックフィル)</div>
+                                    <div v-if="backfillStatus" class="mb-2">
+                                        <div>状態: {{ backfillStateText }}</div>
+                                        <v-progress-linear v-if="backfillStatus.state === 'running'" :model-value="backfillProgressPercent" height="20" color="primary" striped>
+                                            <template #default>{{ backfillStatus.processed }} / {{ backfillStatus.total }}</template>
+                                        </v-progress-linear>
+                                        <div v-if="backfillStatus.state !== 'idle'" class="mt-1">
+                                            確定: {{ backfillStatus.linked }} / 未確定: {{ backfillStatus.pending }} / スキップ: {{ backfillStatus.skipped }} / 失敗:
+                                            {{ backfillStatus.failed }}
+                                        </div>
+                                        <!-- シリーズ一覧・シリーズ詳細から起動した再解析もこの進捗に出る -->
+                                        <div v-if="backfillStatus.seriesCount" class="mt-1 text-caption text-grey">シリーズ {{ backfillStatus.seriesCount }} 件を対象にした再解析</div>
+                                        <v-alert v-if="backfillStatus.error" type="error" class="mt-2">{{ backfillStatus.error }}</v-alert>
+                                    </div>
+                                    <div class="d-flex flex-wrap align-center ga-4 mb-2">
+                                        <v-checkbox v-model="backfillOnlyUnlinked" label="まだシリーズ化されていない録画だけを対象にする" density="compact" hide-details></v-checkbox>
+                                        <v-text-field
+                                            v-model="backfillLatest"
+                                            label="直近の件数だけ実行"
+                                            placeholder="空欄で全件"
+                                            persistent-placeholder
+                                            type="number"
+                                            min="1"
+                                            density="compact"
+                                            hide-details
+                                            style="min-width: 200px; max-width: 260px"
+                                        ></v-text-field>
+                                    </div>
+                                    <div class="text-caption mb-2">直近の件数を指定した実行は一時的な部分実行として扱い、全件バックフィルの再開位置には影響しない</div>
+                                    <div class="d-flex flex-wrap ga-2 mb-3">
+                                        <v-btn variant="outlined" :loading="backfillStarting" :disabled="backfillStatus?.state === 'running'" @click="startBackfill(true)">
+                                            ドライラン実行
+                                        </v-btn>
+                                        <v-btn
+                                            color="primary"
+                                            variant="outlined"
+                                            :loading="backfillStarting"
+                                            :disabled="backfillStatus?.state === 'running'"
+                                            @click="startBackfill(false)"
+                                        >
+                                            本実行 (確定適用)
+                                        </v-btn>
+                                        <v-btn color="error" variant="outlined" :disabled="backfillStatus?.state !== 'running'" @click="cancelBackfill">キャンセル</v-btn>
+                                    </div>
+
+                                    <v-card v-if="backfillStatus?.previewItems && backfillStatus.previewItems.length > 0" variant="outlined" class="mb-4">
+                                        <v-card-title class="text-subtitle-1">
+                                            ドライラン結果プレビュー
+                                            <span v-if="backfillStatus.previewTruncated === true">(一部のみ表示)</span>
+                                        </v-card-title>
                                         <v-table density="compact">
                                             <thead>
                                                 <tr>
-                                                    <th>種別</th>
+                                                    <th>録画</th>
                                                     <th>判定</th>
-                                                    <th>内容</th>
+                                                    <th>候補</th>
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                <tr v-for="(item, i) in commentRepairStatus.dryRun.items" :key="i">
-                                                    <td class="text-no-wrap">{{ item.kind === 'episode' ? '話数' : '録画' }}</td>
-                                                    <td class="text-no-wrap">{{ commentRepairOutcomeText(item.kind, item.outcome) }}</td>
+                                                <tr v-for="p in backfillStatus.previewItems" :key="p.recordedId">
+                                                    <td>{{ p.title }}</td>
                                                     <td>
-                                                        {{ item.detail }}
-                                                        <div v-if="item.programComment" class="text-caption text-medium-emphasis">放送回コメント: {{ item.programComment }}</div>
+                                                        <v-chip v-if="p.matched === true" :color="p.seriesId === null ? 'info' : 'success'" size="small">
+                                                            {{ p.seriesId === null ? '新規: ' : '' }}{{ p.seriesTitle }} ({{ Math.round((p.confidence ?? 0) * 100) }}%)
+                                                        </v-chip>
+                                                        <v-chip v-else color="warning" size="small">未確定</v-chip>
                                                     </td>
+                                                    <td>{{ p.candidates.map(c => c.seriesTitle).join('、') }}</td>
                                                 </tr>
                                             </tbody>
                                         </v-table>
+                                    </v-card>
+
+                                    <!-- 管理者だけに出す保守ジョブ (認証が解決してから出す) -->
+                                    <template v-if="isMaintenanceVisible === true">
+                                        <v-divider class="my-4"></v-divider>
+                                        <SeriesMaintenanceJobPanel
+                                            title="不足情報の自動修復"
+                                            description="話数・サブタイトル・放送回が欠けた録画だけを、しょぼいカレンダーと作品辞書で補完します。手動で確定した録画は変更しません。"
+                                            kind="repair"
+                                            start-label="未確定情報だけ一括修復"
+                                            :status="repairStatus"
+                                            :disabled="repairDisabled"
+                                            :starting="repairStarting"
+                                            :other-busy="repairOtherBusy"
+                                            @start="startMaintenance('repair')"
+                                            @cancel="cancelMaintenance('repair')"
+                                        ></SeriesMaintenanceJobPanel>
+
+                                        <v-divider class="my-4"></v-divider>
+                                        <SeriesMaintenanceJobPanel
+                                            title="録画品質の自動検査"
+                                            description="動画ファイルの存在・形式・再生時間を軽く確認します。全編のデコードはしません。録画中の録画は対象外です。"
+                                            kind="quality"
+                                            start-label="録画品質を一括検査"
+                                            :status="qualityStatus"
+                                            :disabled="qualityDisabled"
+                                            :starting="qualityStarting"
+                                            :other-busy="qualityOtherBusy"
+                                            @start="startMaintenance('quality')"
+                                            @cancel="cancelMaintenance('quality')"
+                                        ></SeriesMaintenanceJobPanel>
                                     </template>
-                                </v-card>
 
-                                <v-card v-if="commentRepairLatestRun" variant="outlined" class="mb-3">
-                                    <div class="text-subtitle-1 px-3 pt-3">
-                                        最新の実行
-                                        <v-chip size="small" class="ml-1">{{ commentRepairStateText(commentRepairLatestRun.state) }}</v-chip>
-                                        <v-chip v-if="commentRepairLatestRun.rolledBackAt !== null" size="small" color="warning" class="ml-1">取り消し済み</v-chip>
+                                    <v-divider class="my-4"></v-divider>
+                                    <div class="text-subtitle-1 mb-2">放送回コメントの修復 (旧データの移し替え)</div>
+                                    <div class="text-caption mb-2">
+                                        旧版は話数へ最初に解決した局の放送回コメントを書いていたため、同じ話数の全録画に同じコメントが出ていました。
+                                        修復は録画ごとに放送局と放送時刻で放送予定を引き直し、放送回へ移し替えます。手動で編集した話数コメントは変更しません。
+                                        先にドライランで変更内容を確認してください。
                                     </div>
-                                    <div class="text-caption px-3">
-                                        開始: {{ formatDate(commentRepairLatestRun.startedAt) }} / 作品 {{ commentRepairLatestRun.seriesProcessed }} / {{ commentRepairLatestRun.seriesTotal }}
+                                    <div v-if="commentRepairStatus?.running === true" class="mb-2">
+                                        <v-progress-linear :model-value="commentRepairProgressPercent" height="20" color="primary" striped>
+                                            <template #default>{{ commentRepairProgressPercent }}%</template>
+                                        </v-progress-linear>
                                     </div>
-                                    <div class="d-flex flex-wrap ga-1 px-3 py-2">
-                                        <v-chip v-for="row in commentRepairCountRows(commentRepairLatestRun.counts)" :key="row.label" size="small" variant="tonal">
-                                            {{ row.label }}: {{ row.value }}
-                                        </v-chip>
-                                    </div>
-                                    <v-alert v-if="commentRepairLatestRun.error" type="error" density="compact" class="mx-3 mb-2">
-                                        {{ commentRepairLatestRun.error }}
+                                    <v-alert v-if="commentRepairResumable" type="info" density="compact" class="mb-2">
+                                        中断した修復があります。「中断した続きから再開」で残りの作品を処理できます。
                                     </v-alert>
-                                    <div v-if="commentRepairLatestRun.rollback" class="text-caption px-3 pb-2">
-                                        取り消し結果: 戻した {{ commentRepairLatestRun.rollback.restored }} 件 / 既に元の状態 {{ commentRepairLatestRun.rollback.alreadyRestored }} 件 /
-                                        作成した放送回の削除 {{ commentRepairLatestRun.rollback.deletedBroadcasts }} 件 / 手動変更のため戻さなかった {{ commentRepairLatestRun.rollback.conflicts.length }} 件
-                                        <div v-for="(c, i) in commentRepairLatestRun.rollback.conflicts" :key="i">・{{ c }}</div>
-                                    </div>
-                                    <div class="px-3 pb-3">
-                                        <v-btn
-                                            color="warning"
-                                            variant="outlined"
-                                            size="small"
-                                            :disabled="commentRepairBusy || commentRepairLatestRun.rolledBackAt !== null"
-                                            @click="rollbackCommentRepair(commentRepairLatestRun)"
-                                        >
-                                            この修復を取り消す
+                                    <div class="d-flex flex-wrap ga-2 mb-2">
+                                        <v-btn variant="outlined" :loading="commentRepairStarting" :disabled="commentRepairBusy" @click="startCommentRepair(true)">
+                                            ドライラン実行
                                         </v-btn>
+                                        <v-btn
+                                            color="primary"
+                                            variant="outlined"
+                                            :loading="commentRepairStarting"
+                                            :disabled="commentRepairBusy"
+                                            @click="startCommentRepair(false)"
+                                        >
+                                            {{ commentRepairResumable ? '中断した続きから再開' : '本実行 (放送回へ移し替え)' }}
+                                        </v-btn>
+                                        <v-btn
+                                            v-if="commentRepairResumable"
+                                            variant="text"
+                                            :disabled="commentRepairBusy"
+                                            @click="startCommentRepair(false, true)"
+                                        >
+                                            先頭からやり直す
+                                        </v-btn>
+                                        <v-btn color="error" variant="outlined" :disabled="commentRepairStatus?.running !== true" @click="cancelCommentRepair">中断</v-btn>
                                     </div>
-                                </v-card>
 
-                                <div v-if="commentRepairStatus && commentRepairStatus.runs.length > 1" class="text-caption mb-3">
-                                    <div class="mb-1">過去の実行</div>
-                                    <div v-for="r in commentRepairStatus.runs.slice(1)" :key="r.runId">
-                                        {{ formatDate(r.startedAt) }} ・ {{ commentRepairStateText(r.state) }}{{ r.rolledBackAt !== null ? ' ・取り消し済み' : '' }}
-                                    </div>
-                                </div>
-
-                                <v-divider class="my-4"></v-divider>
-                                <div class="text-subtitle-1 mb-2">エイリアス辞書 (マッチングルール)</div>
-                                <div class="text-caption mb-2">
-                                    「正規化タイトル → シリーズ」の対応表。手動修正のほか、LLM が抽出した番組名を検証できたものを自動学習する。 ここに載っている表記は以後 LLM
-                                    を引かずに確定する
-                                </div>
-                                <div class="d-flex align-center ga-2 flex-wrap mb-2">
-                                    <v-btn-toggle v-model="aliasSourceFilter" density="compact" mandatory>
-                                        <v-btn value="all" size="small">すべて ({{ aliases.length }})</v-btn>
-                                        <v-btn value="llm" size="small">LLM 学習 ({{ llmAliasCount }})</v-btn>
-                                        <v-btn value="manual" size="small">手動 ({{ aliases.length - llmAliasCount }})</v-btn>
-                                    </v-btn-toggle>
-                                    <v-text-field
-                                        v-model="aliasKeyword"
-                                        label="絞り込み"
-                                        placeholder="正規化タイトル / シリーズ"
-                                        density="compact"
-                                        hide-details
-                                        clearable
-                                        prepend-inner-icon="mdi-magnify"
-                                        style="min-width: 220px; max-width: 320px"
-                                    ></v-text-field>
-                                </div>
-
-                                <!-- 誤学習の一括修正バー。選択した行をまとめて同じシリーズへ付け替える / 削除する -->
-                                <v-card v-if="selectedAliasIds.length > 0" variant="tonal" class="mb-2">
-                                    <v-card-text class="py-2">
-                                        <div class="d-flex align-center ga-2 flex-wrap">
-                                            <span class="text-body-2">{{ selectedAliasIds.length }} 件選択中</span>
-                                            <v-autocomplete
-                                                v-model="bulkAliasSeriesId"
-                                                v-model:search="bulkAliasKeyword"
-                                                :items="seriesCandidateItems"
-                                                item-title="title"
-                                                item-value="value"
-                                                label="まとめて付け替える先"
-                                                density="compact"
-                                                hide-details
-                                                hide-no-data
-                                                :loading="seriesSearching"
-                                                style="min-width: 260px"
-                                            ></v-autocomplete>
-                                            <v-btn size="small" variant="flat" color="primary" :disabled="bulkAliasSeriesId === null" @click="applyBulkAliasSeries">
-                                                選択に適用
-                                            </v-btn>
-                                            <v-btn size="small" variant="text" color="error" @click="markAliasRemove">選択を削除対象にする</v-btn>
-                                            <v-btn size="small" variant="text" @click="selectedAliasIds = []">選択解除</v-btn>
+                                    <v-card v-if="commentRepairStatus?.dryRun" variant="outlined" class="mb-3">
+                                        <div class="text-subtitle-1 px-3 pt-3">
+                                            ドライラン結果
+                                            <span class="text-caption">
+                                                （{{ commentRepairStateText(commentRepairStatus.dryRun.state) }} / 作品 {{ commentRepairStatus.dryRun.seriesProcessed }} / {{ commentRepairStatus.dryRun.seriesTotal }}）
+                                            </span>
                                         </div>
-                                    </v-card-text>
-                                </v-card>
+                                        <div class="d-flex flex-wrap ga-1 px-3 py-2">
+                                            <v-chip v-for="row in commentRepairCountRows(commentRepairStatus.dryRun.counts)" :key="row.label" size="small" variant="tonal">
+                                                {{ row.label }}: {{ row.value }}
+                                            </v-chip>
+                                        </div>
+                                        <v-alert v-if="commentRepairStatus.dryRun.error" type="error" density="compact" class="mx-3 mb-2">
+                                            {{ commentRepairStatus.dryRun.error }}
+                                        </v-alert>
+                                        <template v-if="commentRepairStatus.dryRun.items.length > 0">
+                                            <div class="text-caption px-3 pb-1">
+                                                明細 {{ commentRepairStatus.dryRun.items.length }} 件
+                                                <span v-if="commentRepairStatus.dryRun.itemsTruncated === true">（上限のため一部のみ表示。件数は全件を数えています）</span>
+                                            </div>
+                                            <v-table density="compact">
+                                                <thead>
+                                                    <tr>
+                                                        <th>種別</th>
+                                                        <th>判定</th>
+                                                        <th>内容</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    <tr v-for="(item, i) in commentRepairStatus.dryRun.items" :key="i">
+                                                        <td class="text-no-wrap">{{ item.kind === 'episode' ? '話数' : '録画' }}</td>
+                                                        <td class="text-no-wrap">{{ commentRepairOutcomeText(item.kind, item.outcome) }}</td>
+                                                        <td>
+                                                            {{ item.detail }}
+                                                            <div v-if="item.programComment" class="text-caption text-medium-emphasis">放送回コメント: {{ item.programComment }}</div>
+                                                        </td>
+                                                    </tr>
+                                                </tbody>
+                                            </v-table>
+                                        </template>
+                                    </v-card>
 
-                                <v-table density="compact" class="alias-table">
-                                    <!-- 列幅はビューポートに対する割合 (%) で指定し、正規化タイトルとシリーズを同程度の幅に保つ -->
-                                    <colgroup>
-                                        <col class="alias-col-check" />
-                                        <col class="alias-col-normalized" />
-                                        <col class="alias-col-series" />
-                                        <col v-if="isMobile === false" class="alias-col-source" />
-                                        <col v-if="isMobile === false" class="alias-col-date" />
-                                        <col class="alias-col-action" />
-                                    </colgroup>
-                                    <thead>
-                                        <tr>
-                                            <th>
-                                                <v-checkbox-btn :model-value="isAllAliasSelected" @update:model-value="toggleAllAlias"></v-checkbox-btn>
-                                            </th>
-                                            <th>正規化タイトル</th>
-                                            <th>シリーズ</th>
-                                            <th v-if="isMobile === false">学習元</th>
-                                            <th v-if="isMobile === false" class="alias-date-cell">登録日時</th>
-                                            <th></th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        <tr v-for="a in filteredAliases" :key="a.id" :class="{ 'alias-removed': aliasEdits[a.id]?.remove === true }">
-                                            <td>
-                                                <v-checkbox-btn v-model="selectedAliasIds" :value="a.id"></v-checkbox-btn>
-                                            </td>
-                                            <td class="alias-normalized-cell">{{ a.normalizedTitle }}</td>
-                                            <td>
-                                                <span v-if="aliasEdits[a.id]?.remove === true" class="text-error text-body-2">削除します</span>
+                                    <v-card v-if="commentRepairLatestRun" variant="outlined" class="mb-3">
+                                        <div class="text-subtitle-1 px-3 pt-3">
+                                            最新の実行
+                                            <v-chip size="small" class="ml-1">{{ commentRepairStateText(commentRepairLatestRun.state) }}</v-chip>
+                                            <v-chip v-if="commentRepairLatestRun.rolledBackAt !== null" size="small" color="warning" class="ml-1">取り消し済み</v-chip>
+                                        </div>
+                                        <div class="text-caption px-3">
+                                            開始: {{ formatDate(commentRepairLatestRun.startedAt) }} / 作品 {{ commentRepairLatestRun.seriesProcessed }} / {{ commentRepairLatestRun.seriesTotal }}
+                                        </div>
+                                        <div class="d-flex flex-wrap ga-1 px-3 py-2">
+                                            <v-chip v-for="row in commentRepairCountRows(commentRepairLatestRun.counts)" :key="row.label" size="small" variant="tonal">
+                                                {{ row.label }}: {{ row.value }}
+                                            </v-chip>
+                                        </div>
+                                        <v-alert v-if="commentRepairLatestRun.error" type="error" density="compact" class="mx-3 mb-2">
+                                            {{ commentRepairLatestRun.error }}
+                                        </v-alert>
+                                        <div v-if="commentRepairLatestRun.rollback" class="text-caption px-3 pb-2">
+                                            取り消し結果: 戻した {{ commentRepairLatestRun.rollback.restored }} 件 / 既に元の状態 {{ commentRepairLatestRun.rollback.alreadyRestored }} 件 /
+                                            作成した放送回の削除 {{ commentRepairLatestRun.rollback.deletedBroadcasts }} 件 / 手動変更のため戻さなかった {{ commentRepairLatestRun.rollback.conflicts.length }} 件
+                                            <div v-for="(c, i) in commentRepairLatestRun.rollback.conflicts" :key="i">・{{ c }}</div>
+                                        </div>
+                                        <div class="px-3 pb-3">
+                                            <v-btn
+                                                color="warning"
+                                                variant="outlined"
+                                                size="small"
+                                                :disabled="commentRepairBusy || commentRepairLatestRun.rolledBackAt !== null"
+                                                @click="rollbackCommentRepair(commentRepairLatestRun)"
+                                            >
+                                                この修復を取り消す
+                                            </v-btn>
+                                        </div>
+                                    </v-card>
+
+                                    <div v-if="commentRepairStatus && commentRepairStatus.runs.length > 1" class="text-caption mb-3">
+                                        <div class="mb-1">過去の実行</div>
+                                        <div v-for="r in commentRepairStatus.runs.slice(1)" :key="r.runId">
+                                            {{ formatDate(r.startedAt) }} ・ {{ commentRepairStateText(r.state) }}{{ r.rolledBackAt !== null ? ' ・取り消し済み' : '' }}
+                                        </div>
+                                    </div>
+
+                                    <v-divider class="my-4"></v-divider>
+                                    <div class="text-subtitle-1 mb-2">エイリアス辞書 (マッチングルール)</div>
+                                    <div class="text-caption mb-2">
+                                        「正規化タイトル → シリーズ」の対応表。手動修正のほか、LLM が抽出した番組名を検証できたものを自動学習する。 ここに載っている表記は以後 LLM
+                                        を引かずに確定する
+                                    </div>
+                                    <div class="d-flex align-center ga-2 flex-wrap mb-2">
+                                        <v-btn-toggle v-model="aliasSourceFilter" density="compact" mandatory>
+                                            <v-btn value="all" size="small">すべて ({{ aliases.length }})</v-btn>
+                                            <v-btn value="llm" size="small">LLM 学習 ({{ llmAliasCount }})</v-btn>
+                                            <v-btn value="manual" size="small">手動 ({{ aliases.length - llmAliasCount }})</v-btn>
+                                        </v-btn-toggle>
+                                        <v-text-field
+                                            v-model="aliasKeyword"
+                                            label="絞り込み"
+                                            placeholder="正規化タイトル / シリーズ"
+                                            density="compact"
+                                            hide-details
+                                            clearable
+                                            prepend-inner-icon="mdi-magnify"
+                                            style="min-width: 220px; max-width: 320px"
+                                        ></v-text-field>
+                                    </div>
+
+                                    <!-- 誤学習の一括修正バー。選択した行をまとめて同じシリーズへ付け替える / 削除する -->
+                                    <v-card v-if="selectedAliasIds.length > 0" variant="tonal" class="mb-2">
+                                        <v-card-text class="py-2">
+                                            <div class="d-flex align-center ga-2 flex-wrap">
+                                                <span class="text-body-2">{{ selectedAliasIds.length }} 件選択中</span>
                                                 <v-autocomplete
-                                                    v-else
-                                                    :model-value="aliasEdits[a.id]?.seriesId ?? a.seriesId"
-                                                    :items="aliasSeriesItems(a)"
+                                                    v-model="bulkAliasSeriesId"
+                                                    v-model:search="bulkAliasKeyword"
+                                                    :items="seriesCandidateItems"
                                                     item-title="title"
                                                     item-value="value"
-                                                    v-model:search="aliasSearchKeyword"
+                                                    label="まとめて付け替える先"
                                                     density="compact"
-                                                    variant="outlined"
                                                     hide-details
                                                     hide-no-data
                                                     :loading="seriesSearching"
-                                                    @update:model-value="value => setAliasSeries(a, value)"
+                                                    style="min-width: 260px"
                                                 ></v-autocomplete>
-                                            </td>
-                                            <td v-if="isMobile === false">
-                                                <v-chip size="x-small" :color="aliasSourceOf(a) === 'llm' ? 'primary' : undefined">
-                                                    {{ aliasSourceOf(a) === 'llm' ? 'LLM 学習' : '手動' }}
-                                                </v-chip>
-                                            </td>
-                                            <td v-if="isMobile === false" class="text-caption alias-date-cell">{{ formatDate(a.createdAt) }}</td>
-                                            <td>
-                                                <v-btn v-if="isAliasEdited(a.id)" size="small" variant="text" @click="resetAliasEdit(a.id)">戻す</v-btn>
-                                                <v-btn v-else size="small" variant="text" color="error" @click="markAliasRemove(a.id)">削除</v-btn>
-                                            </td>
-                                        </tr>
-                                    </tbody>
-                                </v-table>
-                                <v-alert v-if="filteredAliases.length === 0" type="info" class="mt-2">エイリアスはありません</v-alert>
-                                <div class="d-flex align-center flex-wrap ga-2 mt-3">
-                                    <v-btn color="primary" :loading="aliasSaving" :disabled="changedAliasItems.length === 0" @click="saveAliases">
-                                        辞書の変更を保存 ({{ changedAliasItems.length }} 件)
-                                    </v-btn>
-                                    <v-btn variant="text" :disabled="changedAliasItems.length === 0" @click="aliasEdits = {}">変更を破棄</v-btn>
-                                    </div>
-                                    <div class="text-caption text-grey mt-1">保存した辞書は手動修正扱いになり、以後の自動学習で上書きされません</div>
-
-                                <v-divider class="my-4"></v-divider>
-                                <div class="text-subtitle-1 mb-2">作品辞書から探して登録</div>
-                                <div class="text-caption mb-2">
-                                    付け替え先のシリーズがまだ無いときは、同期済みのマスタ (しょぼいカレンダー / Annict / Wikidata) を直接検索してシリーズを作れる。
-                                    作成したシリーズには辞書の外部 ID・読み仮名・クール・総話数がそのまま入る
-                                </div>
-                                <div class="d-flex align-center ga-2 flex-wrap mb-2">
-                                    <v-text-field
-                                        v-model="dictionaryKeyword"
-                                        label="作品名で辞書を検索"
-                                        density="compact"
-                                        hide-details
-                                        clearable
-                                        style="max-width: 360px"
-                                        @keyup.enter="searchDictionary"
-                                    ></v-text-field>
-                                    <v-btn
-                                        color="primary"
-                                        size="small"
-                                        :loading="dictionarySearching"
-                                        :disabled="(dictionaryKeyword || '').trim().length < 2"
-                                        @click="searchDictionary"
-                                    >
-                                        検索
-                                    </v-btn>
-                                </div>
-                                <v-table v-if="dictionaryWorks.length > 0" density="compact">
-                                    <thead>
-                                        <tr>
-                                            <th>作品</th>
-                                            <th>辞書</th>
-                                            <th v-if="isMobile === false">クール</th>
-                                            <th v-if="isMobile === false">話数</th>
-                                            <th v-if="isMobile === false">外部 ID</th>
-                                            <th></th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        <tr v-for="w in dictionaryWorks" :key="dictionaryWorkKey(w)">
-                                            <td>
-                                                <div>{{ w.title }}</div>
-                                                <div v-if="w.titleKana" class="text-caption text-grey">{{ w.titleKana }}</div>
-                                                <div v-if="isMobile === true" class="text-caption text-medium-emphasis">
-                                                    {{ dictionarySeasonLabel(w) }} / 話数: {{ w.totalEpisodes || '-' }} / {{ dictionaryIdsLabel(w) }}
-                                                </div>
-                                            </td>
-                                            <td>{{ dictionarySourceLabel(w.source) }}</td>
-                                            <td v-if="isMobile === false">{{ dictionarySeasonLabel(w) }}</td>
-                                            <td v-if="isMobile === false">{{ w.totalEpisodes || '-' }}</td>
-                                            <td v-if="isMobile === false" class="text-caption">{{ dictionaryIdsLabel(w) }}</td>
-                                            <td class="text-right">
-                                                <v-chip v-if="w.seriesId" size="small" color="success" variant="tonal">登録済み</v-chip>
-                                                <v-btn
-                                                    v-else
-                                                    size="small"
-                                                    variant="outlined"
-                                                    :loading="dictionaryCreatingKey === dictionaryWorkKey(w)"
-                                                    @click="createSeriesFromDictionary(w)"
-                                                >
-                                                    シリーズを作成
+                                                <v-btn size="small" variant="flat" color="primary" :disabled="bulkAliasSeriesId === null" @click="applyBulkAliasSeries">
+                                                    選択に適用
                                                 </v-btn>
-                                            </td>
-                                        </tr>
-                                    </tbody>
-                                </v-table>
-                                <v-alert v-else-if="dictionarySearched" type="info" class="mt-2">辞書に一致する作品がありません</v-alert>
+                                                <v-btn size="small" variant="text" color="error" @click="markAliasRemove">選択を削除対象にする</v-btn>
+                                                <v-btn size="small" variant="text" @click="selectedAliasIds = []">選択解除</v-btn>
+                                            </div>
+                                        </v-card-text>
+                                    </v-card>
 
-                                <v-divider class="my-4"></v-divider>
-                                <div class="text-subtitle-1 mb-2">録画 0 件のシリーズの掃除</div>
-                                <div class="text-caption mb-2">
-                                    マージ・分割・録画削除の結果、録画が 1 件も紐づいていないシリーズ (自動生成の抜け殻) が残ることがある。
-                                    削除すると、そのシリーズを指しているエイリアス辞書・エピソード・予約ヒントも一緒に消える (録画ファイルは削除されない)
-                                </div>
-                                <div class="d-flex align-center ga-2 flex-wrap mb-2">
-                                    <v-btn size="small" variant="text" :loading="emptySeriesLoading" @click="loadEmptySeries">再読み込み</v-btn>
-                                    <v-btn
-                                        size="small"
-                                        color="error"
-                                        variant="outlined"
-                                        :loading="emptySeriesDeleting"
-                                        :disabled="selectedEmptySeriesIds.length === 0"
-                                        @click="deleteEmptySeries(false)"
-                                    >
-                                        選択した {{ selectedEmptySeriesIds.length }} 件を削除
-                                    </v-btn>
-                                    <v-btn
-                                        size="small"
-                                        color="error"
-                                        variant="text"
-                                        :loading="emptySeriesDeleting"
-                                        :disabled="emptySeries.length === 0"
-                                        @click="deleteEmptySeries(true)"
-                                    >
-                                        すべて削除 ({{ emptySeries.length }} 件)
-                                    </v-btn>
-                                </div>
-                                <v-table v-if="emptySeries.length > 0" density="compact" class="empty-series-table">
-                                    <thead>
-                                        <tr>
-                                            <th style="width: 48px">
-                                                <v-checkbox-btn
-                                                    :model-value="isAllEmptySeriesSelected"
-                                                    :indeterminate="selectedEmptySeriesIds.length > 0 && isAllEmptySeriesSelected === false"
-                                                    @update:model-value="toggleAllEmptySeries"
-                                                ></v-checkbox-btn>
-                                            </th>
-                                            <th>シリーズ</th>
-                                            <th style="width: 110px">出所</th>
-                                            <th style="width: 90px">辞書</th>
-                                            <th style="width: 90px">話数</th>
-                                            <th style="width: 150px">作成日時</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        <tr v-for="s in emptySeries" :key="s.seriesId">
-                                            <td><v-checkbox-btn v-model="selectedEmptySeriesIds" :value="s.seriesId"></v-checkbox-btn></td>
-                                            <td>
-                                                {{ s.title }}
-                                                <div class="text-caption text-grey">{{ s.normalizedTitle }}</div>
-                                            </td>
-                                            <td>
-                                                <v-chip size="x-small" :color="s.origin === 'dictionary' ? 'primary' : undefined">
-                                                    {{ s.origin === 'dictionary' ? '辞書' : '自動生成' }}
-                                                </v-chip>
-                                            </td>
-                                            <td>{{ s.aliasCount }}</td>
-                                            <td>{{ s.episodeCount }}</td>
-                                            <td class="text-caption">{{ formatDate(s.createdAt) }}</td>
-                                        </tr>
-                                    </tbody>
-                                </v-table>
-                                <v-alert v-else type="info" class="mt-2">録画 0 件のシリーズはありません</v-alert>
-                            </template>
-                            <v-alert v-else type="info" class="mt-4">
-                                シリーズライブラリ機能 (featureFlags.seriesLibrary) が無効なため、バックフィルとエイリアス管理は利用できません
-                            </v-alert>
+                                    <v-table density="compact" class="alias-table">
+                                        <!-- 列幅はビューポートに対する割合 (%) で指定し、正規化タイトルとシリーズを同程度の幅に保つ -->
+                                        <colgroup>
+                                            <col class="alias-col-check" />
+                                            <col class="alias-col-normalized" />
+                                            <col class="alias-col-series" />
+                                            <col v-if="isMobile === false" class="alias-col-source" />
+                                            <col v-if="isMobile === false" class="alias-col-date" />
+                                            <col class="alias-col-action" />
+                                        </colgroup>
+                                        <thead>
+                                            <tr>
+                                                <th>
+                                                    <v-checkbox-btn :model-value="isAllAliasSelected" @update:model-value="toggleAllAlias"></v-checkbox-btn>
+                                                </th>
+                                                <th>正規化タイトル</th>
+                                                <th>シリーズ</th>
+                                                <th v-if="isMobile === false">学習元</th>
+                                                <th v-if="isMobile === false" class="alias-date-cell">登録日時</th>
+                                                <th></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr v-for="a in filteredAliases" :key="a.id" :class="{ 'alias-removed': aliasEdits[a.id]?.remove === true }">
+                                                <td>
+                                                    <v-checkbox-btn v-model="selectedAliasIds" :value="a.id"></v-checkbox-btn>
+                                                </td>
+                                                <td class="alias-normalized-cell">{{ a.normalizedTitle }}</td>
+                                                <td>
+                                                    <span v-if="aliasEdits[a.id]?.remove === true" class="text-error text-body-2">削除します</span>
+                                                    <v-autocomplete
+                                                        v-else
+                                                        :model-value="aliasEdits[a.id]?.seriesId ?? a.seriesId"
+                                                        :items="aliasSeriesItems(a)"
+                                                        item-title="title"
+                                                        item-value="value"
+                                                        v-model:search="aliasSearchKeyword"
+                                                        density="compact"
+                                                        variant="outlined"
+                                                        hide-details
+                                                        hide-no-data
+                                                        :loading="seriesSearching"
+                                                        @update:model-value="value => setAliasSeries(a, value)"
+                                                    ></v-autocomplete>
+                                                </td>
+                                                <td v-if="isMobile === false">
+                                                    <v-chip size="x-small" :color="aliasSourceOf(a) === 'llm' ? 'primary' : undefined">
+                                                        {{ aliasSourceOf(a) === 'llm' ? 'LLM 学習' : '手動' }}
+                                                    </v-chip>
+                                                </td>
+                                                <td v-if="isMobile === false" class="text-caption alias-date-cell">{{ formatDate(a.createdAt) }}</td>
+                                                <td>
+                                                    <v-btn v-if="isAliasEdited(a.id)" size="small" variant="text" @click="resetAliasEdit(a.id)">戻す</v-btn>
+                                                    <v-btn v-else size="small" variant="text" color="error" @click="markAliasRemove(a.id)">削除</v-btn>
+                                                </td>
+                                            </tr>
+                                        </tbody>
+                                    </v-table>
+                                    <v-alert v-if="filteredAliases.length === 0" type="info" class="mt-2">エイリアスはありません</v-alert>
+                                    <div class="d-flex align-center flex-wrap ga-2 mt-3">
+                                        <v-btn color="primary" :loading="aliasSaving" :disabled="changedAliasItems.length === 0" @click="saveAliases">
+                                            辞書の変更を保存 ({{ changedAliasItems.length }} 件)
+                                        </v-btn>
+                                        <v-btn variant="text" :disabled="changedAliasItems.length === 0" @click="aliasEdits = {}">変更を破棄</v-btn>
+                                        </div>
+                                        <div class="text-caption text-grey mt-1">保存した辞書は手動修正扱いになり、以後の自動学習で上書きされません</div>
+
+                                    <v-divider class="my-4"></v-divider>
+                                    <div class="text-subtitle-1 mb-2">作品辞書から探して登録</div>
+                                    <div class="text-caption mb-2">
+                                        付け替え先のシリーズがまだ無いときは、同期済みのマスタ (しょぼいカレンダー / Annict / Wikidata) を直接検索してシリーズを作れる。
+                                        作成したシリーズには辞書の外部 ID・読み仮名・クール・総話数がそのまま入る
+                                    </div>
+                                    <div class="d-flex align-center ga-2 flex-wrap mb-2">
+                                        <v-text-field
+                                            v-model="dictionaryKeyword"
+                                            label="作品名で辞書を検索"
+                                            density="compact"
+                                            hide-details
+                                            clearable
+                                            style="max-width: 360px"
+                                            @keyup.enter="searchDictionary"
+                                        ></v-text-field>
+                                        <v-btn
+                                            color="primary"
+                                            size="small"
+                                            :loading="dictionarySearching"
+                                            :disabled="(dictionaryKeyword || '').trim().length < 2"
+                                            @click="searchDictionary"
+                                        >
+                                            検索
+                                        </v-btn>
+                                    </div>
+                                    <v-table v-if="dictionaryWorks.length > 0" density="compact">
+                                        <thead>
+                                            <tr>
+                                                <th>作品</th>
+                                                <th>辞書</th>
+                                                <th v-if="isMobile === false">クール</th>
+                                                <th v-if="isMobile === false">話数</th>
+                                                <th v-if="isMobile === false">外部 ID</th>
+                                                <th></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr v-for="w in dictionaryWorks" :key="dictionaryWorkKey(w)">
+                                                <td>
+                                                    <div>{{ w.title }}</div>
+                                                    <div v-if="w.titleKana" class="text-caption text-grey">{{ w.titleKana }}</div>
+                                                    <div v-if="isMobile === true" class="text-caption text-medium-emphasis">
+                                                        {{ dictionarySeasonLabel(w) }} / 話数: {{ w.totalEpisodes || '-' }} / {{ dictionaryIdsLabel(w) }}
+                                                    </div>
+                                                </td>
+                                                <td>{{ dictionarySourceLabel(w.source) }}</td>
+                                                <td v-if="isMobile === false">{{ dictionarySeasonLabel(w) }}</td>
+                                                <td v-if="isMobile === false">{{ w.totalEpisodes || '-' }}</td>
+                                                <td v-if="isMobile === false" class="text-caption">{{ dictionaryIdsLabel(w) }}</td>
+                                                <td class="text-right">
+                                                    <v-chip v-if="w.seriesId" size="small" color="success" variant="tonal">登録済み</v-chip>
+                                                    <v-btn
+                                                        v-else
+                                                        size="small"
+                                                        variant="outlined"
+                                                        :loading="dictionaryCreatingKey === dictionaryWorkKey(w)"
+                                                        @click="createSeriesFromDictionary(w)"
+                                                    >
+                                                        シリーズを作成
+                                                    </v-btn>
+                                                </td>
+                                            </tr>
+                                        </tbody>
+                                    </v-table>
+                                    <v-alert v-else-if="dictionarySearched" type="info" class="mt-2">辞書に一致する作品がありません</v-alert>
+
+                                    <v-divider class="my-4"></v-divider>
+                                    <div class="text-subtitle-1 mb-2">録画 0 件のシリーズの掃除</div>
+                                    <div class="text-caption mb-2">
+                                        マージ・分割・録画削除の結果、録画が 1 件も紐づいていないシリーズ (自動生成の抜け殻) が残ることがある。
+                                        削除すると、そのシリーズを指しているエイリアス辞書・エピソード・予約ヒントも一緒に消える (録画ファイルは削除されない)
+                                    </div>
+                                    <div class="d-flex align-center ga-2 flex-wrap mb-2">
+                                        <v-btn size="small" variant="text" :loading="emptySeriesLoading" @click="loadEmptySeries">再読み込み</v-btn>
+                                        <v-btn
+                                            size="small"
+                                            color="error"
+                                            variant="outlined"
+                                            :loading="emptySeriesDeleting"
+                                            :disabled="selectedEmptySeriesIds.length === 0"
+                                            @click="deleteEmptySeries(false)"
+                                        >
+                                            選択した {{ selectedEmptySeriesIds.length }} 件を削除
+                                        </v-btn>
+                                        <v-btn
+                                            size="small"
+                                            color="error"
+                                            variant="text"
+                                            :loading="emptySeriesDeleting"
+                                            :disabled="emptySeries.length === 0"
+                                            @click="deleteEmptySeries(true)"
+                                        >
+                                            すべて削除 ({{ emptySeries.length }} 件)
+                                        </v-btn>
+                                    </div>
+                                    <v-table v-if="emptySeries.length > 0" density="compact" class="empty-series-table">
+                                        <thead>
+                                            <tr>
+                                                <th style="width: 48px">
+                                                    <v-checkbox-btn
+                                                        :model-value="isAllEmptySeriesSelected"
+                                                        :indeterminate="selectedEmptySeriesIds.length > 0 && isAllEmptySeriesSelected === false"
+                                                        @update:model-value="toggleAllEmptySeries"
+                                                    ></v-checkbox-btn>
+                                                </th>
+                                                <th>シリーズ</th>
+                                                <th style="width: 110px">出所</th>
+                                                <th style="width: 90px">辞書</th>
+                                                <th style="width: 90px">話数</th>
+                                                <th style="width: 150px">作成日時</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr v-for="s in emptySeries" :key="s.seriesId">
+                                                <td><v-checkbox-btn v-model="selectedEmptySeriesIds" :value="s.seriesId"></v-checkbox-btn></td>
+                                                <td>
+                                                    {{ s.title }}
+                                                    <div class="text-caption text-grey">{{ s.normalizedTitle }}</div>
+                                                </td>
+                                                <td>
+                                                    <v-chip size="x-small" :color="s.origin === 'dictionary' ? 'primary' : undefined">
+                                                        {{ s.origin === 'dictionary' ? '辞書' : '自動生成' }}
+                                                    </v-chip>
+                                                </td>
+                                                <td>{{ s.aliasCount }}</td>
+                                                <td>{{ s.episodeCount }}</td>
+                                                <td class="text-caption">{{ formatDate(s.createdAt) }}</td>
+                                            </tr>
+                                        </tbody>
+                                    </v-table>
+                                    <v-alert v-else type="info" class="mt-2">録画 0 件のシリーズはありません</v-alert>
+                                </template>
+                                <v-alert v-else type="info" class="mt-4">
+                                    シリーズライブラリ機能 (featureFlags.seriesLibrary) が無効なため、バックフィルとエイリアス管理は利用できません
+                                </v-alert>
+                            </SettingsSection>
                         </v-window-item>
 
                         <!-- 設定ファイルタブ: config.yml をフォームから編集する -->
                         <!-- ホーム画面の標準レイアウト (管理者限定。下書きと公開を分け、公開履歴から復元できる) -->
                         <v-window-item value="dashboard">
-                            <DashboardSystemDefaults v-if="tab === 'dashboard'"></DashboardSystemDefaults>
+                            <SettingsSection title="共通のホーム配置">
+                                <DashboardSystemDefaults v-if="tab === 'dashboard'"></DashboardSystemDefaults>
+                            </SettingsSection>
                         </v-window-item>
 
                         <v-window-item value="config">
-                            <ConfigFormPanel :initial-keyword="configInitialKeyword"></ConfigFormPanel>
+                            <SettingsSection title="構成ファイルの項目">
+                                <ConfigFormPanel :initial-keyword="configInitialKeyword"></ConfigFormPanel>
+                            </SettingsSection>
                         </v-window-item>
 
                         <!-- 更新タブ: リリース版 / main ブランチの最新へのワンクリック更新 -->
                         <v-window-item v-if="isUpdateEnabled === true" value="update">
-                            <UpdatePanel></UpdatePanel>
+                            <SettingsSection title="アップデート管理">
+                                <UpdatePanel></UpdatePanel>
+                            </SettingsSection>
                         </v-window-item>
 
                         <!-- アカウントタブ: ログインユーザーの管理 (config.yml の auth.enabled が有効なときのみ) -->
                         <v-window-item v-if="isAuthEnabled === true" value="account">
-                            <div class="text-subtitle-1 mb-2">ログインユーザー</div>
-                            <div class="text-caption mb-2">
-                                システム管理者は設定変更・ユーザー管理・バージョン更新ができます。最初にサインアップした人が自動でシステム管理者になり、以降は一般権限です。
-                                パスワードを変更すると、そのユーザーのログイン状態 (発行済みセッション) はすべて無効になります
-                            </div>
-                            <v-table v-if="isMobile === false" density="compact">
-                                <thead>
-                                    <tr>
-                                        <th>ユーザー名</th>
-                                        <th style="width: 130px">権限</th>
-                                        <th style="width: 150px">作成日時</th>
-                                        <th style="width: 260px"></th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr v-for="u in authUsers" :key="u.id">
-                                        <td>
-                                            {{ u.name }}
-                                            <v-chip v-if="u.name === currentUserName" size="x-small" color="primary" class="ml-1">ログイン中</v-chip>
-                                            <div class="d-flex ga-1 mt-1">
-                                                <v-chip v-for="p in u.providers" :key="p" size="x-small" variant="outlined">{{ p }}</v-chip>
-                                                <v-chip v-if="u.hasPassword === true" size="x-small" variant="outlined">パスワード</v-chip>
-                                            </div>
-                                        </td>
-                                        <td>
+                            <SettingsSection title="ログインユーザー">
+                                <div class="text-caption mb-2">
+                                    システム管理者は設定変更・ユーザー管理・バージョン更新ができます。最初にサインアップした人が自動でシステム管理者になり、以降は一般権限です。
+                                    パスワードを変更すると、そのユーザーのログイン状態 (発行済みセッション) はすべて無効になります
+                                </div>
+                                <v-table v-if="isMobile === false" density="compact">
+                                    <thead>
+                                        <tr>
+                                            <th>ユーザー名</th>
+                                            <th style="width: 130px">権限</th>
+                                            <th style="width: 150px">作成日時</th>
+                                            <th style="width: 260px"></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr v-for="u in authUsers" :key="u.id">
+                                            <td>
+                                                {{ u.name }}
+                                                <v-chip v-if="u.name === currentUserName" size="x-small" color="primary" class="ml-1">ログイン中</v-chip>
+                                                <div class="d-flex ga-1 mt-1">
+                                                    <v-chip v-for="p in u.providers" :key="p" size="x-small" variant="outlined">{{ p }}</v-chip>
+                                                    <v-chip v-if="u.hasPassword === true" size="x-small" variant="outlined">パスワード</v-chip>
+                                                </div>
+                                            </td>
+                                            <td>
+                                                <v-chip size="x-small" :color="u.role === 'admin' ? 'deep-purple' : undefined" variant="flat">
+                                                    {{ u.role === 'admin' ? 'システム管理者' : '一般' }}
+                                                </v-chip>
+                                            </td>
+                                            <td class="text-caption">{{ formatDate(u.createdAt) }}</td>
+                                            <td>
+                                                <v-btn size="small" variant="text" @click="toggleRole(u)">
+                                                    {{ u.role === 'admin' ? '一般にする' : '管理者にする' }}
+                                                </v-btn>
+                                                <v-btn v-if="u.hasPassword === true || u.name === currentUserName" size="small" variant="text" @click="openPasswordDialog(u)">
+                                                    パスワード
+                                                </v-btn>
+                                                <v-btn size="small" variant="text" color="error" :disabled="authUsers.length <= 1" @click="removeAuthUser(u)">削除</v-btn>
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                </v-table>
+                                <!-- スマホ・タブレット向け: 表の代わりにカード一覧で表示する -->
+                                <div v-else>
+                                    <v-card v-for="u in authUsers" :key="u.id" variant="outlined" class="mb-2 pa-2">
+                                        <div class="d-flex align-center flex-wrap ga-1 mb-1">
+                                            <span class="text-body-1">{{ u.name }}</span>
+                                            <v-chip v-if="u.name === currentUserName" size="x-small" color="primary">ログイン中</v-chip>
                                             <v-chip size="x-small" :color="u.role === 'admin' ? 'deep-purple' : undefined" variant="flat">
                                                 {{ u.role === 'admin' ? 'システム管理者' : '一般' }}
                                             </v-chip>
-                                        </td>
-                                        <td class="text-caption">{{ formatDate(u.createdAt) }}</td>
-                                        <td>
+                                        </div>
+                                        <div class="d-flex ga-1 flex-wrap mb-1">
+                                            <v-chip v-for="p in u.providers" :key="p" size="x-small" variant="outlined">{{ p }}</v-chip>
+                                            <v-chip v-if="u.hasPassword === true" size="x-small" variant="outlined">パスワード</v-chip>
+                                        </div>
+                                        <div class="text-caption text-medium-emphasis mb-2">作成日時: {{ formatDate(u.createdAt) }}</div>
+                                        <div class="d-flex flex-wrap ga-1">
                                             <v-btn size="small" variant="text" @click="toggleRole(u)">
                                                 {{ u.role === 'admin' ? '一般にする' : '管理者にする' }}
                                             </v-btn>
@@ -982,52 +1017,25 @@
                                                 パスワード
                                             </v-btn>
                                             <v-btn size="small" variant="text" color="error" :disabled="authUsers.length <= 1" @click="removeAuthUser(u)">削除</v-btn>
-                                        </td>
-                                    </tr>
-                                </tbody>
-                            </v-table>
-                            <!-- スマホ・タブレット向け: 表の代わりにカード一覧で表示する -->
-                            <div v-else>
-                                <v-card v-for="u in authUsers" :key="u.id" variant="outlined" class="mb-2 pa-2">
-                                    <div class="d-flex align-center flex-wrap ga-1 mb-1">
-                                        <span class="text-body-1">{{ u.name }}</span>
-                                        <v-chip v-if="u.name === currentUserName" size="x-small" color="primary">ログイン中</v-chip>
-                                        <v-chip size="x-small" :color="u.role === 'admin' ? 'deep-purple' : undefined" variant="flat">
-                                            {{ u.role === 'admin' ? 'システム管理者' : '一般' }}
-                                        </v-chip>
-                                    </div>
-                                    <div class="d-flex ga-1 flex-wrap mb-1">
-                                        <v-chip v-for="p in u.providers" :key="p" size="x-small" variant="outlined">{{ p }}</v-chip>
-                                        <v-chip v-if="u.hasPassword === true" size="x-small" variant="outlined">パスワード</v-chip>
-                                    </div>
-                                    <div class="text-caption text-medium-emphasis mb-2">作成日時: {{ formatDate(u.createdAt) }}</div>
-                                    <div class="d-flex flex-wrap ga-1">
-                                        <v-btn size="small" variant="text" @click="toggleRole(u)">
-                                            {{ u.role === 'admin' ? '一般にする' : '管理者にする' }}
-                                        </v-btn>
-                                        <v-btn v-if="u.hasPassword === true || u.name === currentUserName" size="small" variant="text" @click="openPasswordDialog(u)">
-                                            パスワード
-                                        </v-btn>
-                                        <v-btn size="small" variant="text" color="error" :disabled="authUsers.length <= 1" @click="removeAuthUser(u)">削除</v-btn>
-                                    </div>
-                                </v-card>
-                            </div>
-
-                            <v-divider class="my-4"></v-divider>
-                            <div class="text-subtitle-1 mb-2">ユーザーの追加</div>
-                            <div class="d-flex ga-2 flex-wrap align-start">
-                                <v-text-field v-model="newUserName" label="ユーザー名" density="compact" hide-details style="max-width: 220px"></v-text-field>
-                                <v-text-field
-                                    v-model="newUserPassword"
-                                    label="パスワード (8 文字以上)"
-                                    type="password"
-                                    autocomplete="new-password"
-                                    density="compact"
-                                    hide-details
-                                    style="max-width: 240px"
-                                ></v-text-field>
-                                <v-btn color="primary" :loading="authSaving" :disabled="newUserName.trim() === '' || newUserPassword === ''" @click="addAuthUser">追加</v-btn>
-                            </div>
+                                        </div>
+                                    </v-card>
+                                </div>
+                            </SettingsSection>
+                            <SettingsSection title="ユーザーの追加">
+                                <div class="d-flex ga-2 flex-wrap align-start">
+                                    <v-text-field v-model="newUserName" label="ユーザー名" density="compact" hide-details style="max-width: 220px"></v-text-field>
+                                    <v-text-field
+                                        v-model="newUserPassword"
+                                        label="パスワード (8 文字以上)"
+                                        type="password"
+                                        autocomplete="new-password"
+                                        density="compact"
+                                        hide-details
+                                        style="max-width: 240px"
+                                    ></v-text-field>
+                                    <v-btn color="primary" :loading="authSaving" :disabled="newUserName.trim() === '' || newUserPassword === ''" @click="addAuthUser">追加</v-btn>
+                                </div>
+                            </SettingsSection>
                         </v-window-item>
                     </v-window>
                     <div v-if="tab !== 'update' && tab !== 'account' && tab !== 'config' && tab !== 'preset' && tab !== 'dtcp'" class="mt-6">
@@ -1066,6 +1074,7 @@
     </v-main>
 </template>
 <script lang="ts">
+import SettingsSection from '@/components/settings/SettingsSection.vue';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
 import UpdatePanel from '@/components/update/UpdatePanel.vue';
 import ConfigFormPanel from '@/components/settings/ConfigFormPanel.vue';
@@ -1126,7 +1135,7 @@ interface ChannelMapEntryForm {
     syobocal: boolean;
 }
 
-@Component({ components: { TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager, SeriesMaintenanceJobPanel, DashboardSystemDefaults } })
+@Component({ components: { SettingsSection, TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager, SeriesMaintenanceJobPanel, DashboardSystemDefaults } })
 class SystemSetting extends Vue {
     // 一括解析ジョブの進捗ポーリング間隔
     private static readonly ANALYZE_JOB_POLLING_INTERVAL = 2000;
@@ -2720,6 +2729,14 @@ export default toNative(SystemSetting);
 </script>
 
 <style lang="sass" scoped>
+.system-settings
+    max-width: 1120px
+    min-width: 0
+
+.system-settings :deep(.v-btn)
+    max-width: 100%
+
+
 // 録画 0 件のシリーズの表
 // 狭い画面では列を潰さず、表の中で横スクロールさせる
 .empty-series-table

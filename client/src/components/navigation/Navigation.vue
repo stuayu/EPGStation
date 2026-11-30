@@ -1,5 +1,7 @@
 <template>
     <v-navigation-drawer
+        id="main-navigation"
+        aria-label="メインメニュー"
         v-model="navigationState.openState"
         :clipped="navigationState.isClipped"
         :permanent="navigationState.type === 'permanent'"

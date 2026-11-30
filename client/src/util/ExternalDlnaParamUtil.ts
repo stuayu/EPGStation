@@ -9,9 +9,13 @@ import type { BaseVideoParam, ExternalDlnaParam } from '../components/video/Vied
 export interface ExternalDlnaTarget {
     deviceId: number;
     itemId: number;
-    resource: number;
+    /** 未指定なら再生可否応答から既定リソースを選ぶ */
+    resource: number | null;
     title: string;
 }
+
+export type ExternalDlnaPlaybackTarget = Omit<ExternalDlnaTarget, 'resource'> & { resource: number };
+export type ExternalDlnaWebPlaybackType = 'normal' | 'mpegts';
 
 /** 表示用の録画名の上限 (URL が長くなりすぎないように切る) */
 const TITLE_MAX_LENGTH = 200;
@@ -24,8 +28,9 @@ const TITLE_MAX_LENGTH = 200;
 export const parseExternalDlnaQuery = (query: Record<string, unknown>): ExternalDlnaTarget | null => {
     const deviceId = parsePositiveInteger(query.deviceId);
     const itemId = parsePositiveInteger(query.itemId);
-    const resource = parsePositiveInteger(query.resource);
-    if (deviceId === null || itemId === null || resource === null) {
+    const hasResource = Object.hasOwn(query, 'resource');
+    const resource = hasResource === true ? parsePositiveInteger(query.resource) : null;
+    if (deviceId === null || itemId === null || (hasResource === true && resource === null)) {
         return null;
     }
 
@@ -37,11 +42,15 @@ export const parseExternalDlnaQuery = (query: Record<string, unknown>): External
 
 /**
  * 外部録画の VideoParam を作る。通常録画の識別子 (videoFileId / recordedId) は含めない
- * @param target: ExternalDlnaTarget
+ * @param target: ExternalDlnaPlaybackTarget
  * @param src: string 配信 URL (buildDlnaStreamPath の結果)
  * @return ExternalDlnaParam
  */
-export const buildExternalDlnaParam = (target: ExternalDlnaTarget, src: string): ExternalDlnaParam => {
+export const buildExternalDlnaParam = (
+    target: ExternalDlnaPlaybackTarget,
+    src: string,
+    mimeType: string | null = null,
+): ExternalDlnaParam => {
     return {
         type: 'ExternalDlna',
         deviceId: String(target.deviceId),
@@ -49,7 +58,28 @@ export const buildExternalDlnaParam = (target: ExternalDlnaTarget, src: string):
         resource: target.resource,
         src: src,
         title: target.title,
+        mimeType,
     };
+};
+
+/** MPEG-TS と明示された DLNA MIME 型だけを mpegts.js へ渡す。 */
+export const getExternalDlnaWebPlaybackType = (mimeType: string | null): ExternalDlnaWebPlaybackType => {
+    const normalized = typeof mimeType === 'string' ? mimeType.split(';', 1)[0].trim().toLowerCase() : '';
+    return ['video/mp2t', 'video/mpeg-ts', 'video/vnd.dlna.mpeg-tts'].includes(normalized) ? 'mpegts' : 'normal';
+};
+
+/** Android ネイティブプレイヤーへ渡す、認証ゲートウェイ配下の外部録画 URL を作る。 */
+export const buildExternalDlnaGatewayPath = (src: string, pageUrl: string): string | null => {
+    try {
+        const page = new URL(pageUrl);
+        const target = new URL(src, page);
+        if (target.origin !== page.origin || !/^\/(?:[^/]+\/)*api\/dlna\/devices\/[1-9]\d*\/items\/[1-9]\d*\/stream$/.test(target.pathname)) {
+            return null;
+        }
+        return `${target.pathname}${target.search}`;
+    } catch {
+        return null;
+    }
 };
 
 /**

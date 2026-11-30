@@ -17,10 +17,11 @@ export const DEFAULT_RANKING_FILTER = Object.freeze({
     range: 'week',
     groupId: null,
     regionId: null,
-    sort: 'popularity',
+    sort: 'toruCount',
     genre: null,
     isFree: null,
     includeOnAir: true,
+    groupBroadcasts: true,
     reservations: Object.freeze([...RANKING_RESERVATION_FILTERS]),
 });
 
@@ -64,6 +65,7 @@ export function normalizeRankingFilter(filter) {
     if (Number.isInteger(filter.genre) && filter.genre >= 0 && filter.genre <= 15) result.genre = filter.genre;
     if (filter.isFree === true || filter.isFree === false) result.isFree = filter.isFree;
     if (typeof filter.includeOnAir === 'boolean') result.includeOnAir = filter.includeOnAir;
+    if (typeof filter.groupBroadcasts === 'boolean') result.groupBroadcasts = filter.groupBroadcasts;
     if (Array.isArray(filter.reservations)) {
         result.reservations = RANKING_RESERVATION_FILTERS.filter(v => filter.reservations.includes(v));
     }
@@ -87,6 +89,7 @@ export function buildRankingQuery(filter, now, offset, limit = RANKING_PAGE_SIZE
         sort: f.sort,
         includeOnAir: f.includeOnAir,
         reservation: f.reservations.join(','),
+        groupBroadcasts: f.groupBroadcasts,
         offset: Math.max(0, Math.min(RANKING_MAX_ITEMS - 1, Math.trunc(offset))),
         limit: Math.max(1, Math.min(RANKING_PAGE_SIZE, Math.trunc(limit))),
     };

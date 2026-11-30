@@ -95,6 +95,9 @@ describe('dashboard widget settings', async () => {
         const ranking = settings.normalizeWidgetSettings('toruRanking', { period: 'tomorrow', sort: 'toru' });
         assert.equal(ranking.period, 'tomorrow');
         assert.equal(ranking.sort, 'toru');
+        assert.equal(settings.normalizeWidgetSettings('toruRanking', {}).sort, 'toru');
+        assert.equal(settings.normalizeWidgetSettings('toruRanking', { sort: 'popularity' }).sort, 'popularity');
+        assert.equal(settings.normalizeWidgetSettings('toruRanking', { sort: 'startAt' }).sort, 'startAt');
         assert.deepEqual(
             settings.normalizeWidgetSettings('followedSeries', { seriesIds: [4, '5', 4, -1, 0, 6.5, 9] }).seriesIds,
             [4, 9],

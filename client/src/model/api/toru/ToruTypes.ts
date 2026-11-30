@@ -7,6 +7,7 @@ import * as apid from '../../../../../api';
 export type ToruCountItem = apid.ToruCountItem;
 export type ToruCountsResponse = apid.ToruCountsResponse;
 export type ToruRankingItem = apid.ToruRankingItem;
+export type ToruRankingBroadcast = apid.ToruRankingBroadcast;
 export type ToruRankingResponse = apid.ToruRankingResponse;
 export type ToruStatusResponse = apid.ToruStatusResponse;
 export type ToruRefreshResponse = apid.ToruRefreshResponse;
@@ -32,6 +33,7 @@ export interface ToruRankingQuery {
     reservation: string;
     offset: number;
     limit: number;
+    groupBroadcasts?: boolean;
     groupId?: number;
     regionId?: number;
     genre?: number;

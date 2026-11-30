@@ -13,14 +13,18 @@
 <script lang="ts">
 import WidgetStatus from '@/components/dashboard/widgets/WidgetStatus.vue';
 import { matchesChannelType } from '@/components/dashboard/widgets/widgetScheduleFlags';
+import { isNonProgramTitle, isDisplayableScheduleService } from '@/components/dashboard/widgets/widgetScheduleFilter';
 import container from '@/model/ModelContainer';
 import IScheduleApiModel from '@/model/api/schedule/IScheduleApiModel';
+import ISocketIOModel from '@/model/socketio/ISocketIOModel';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import DateUtil from '@/util/DateUtil';
 import Util from '@/util/Util';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../../api';
 import { OnAirProgramsSettings } from './widgetSettings';
+
+const REFRESH_INTERVAL_MS = 60 * 1000;
 
 interface OnAirRow {
     key: string;
@@ -48,9 +52,49 @@ class OnAirProgramsWidget extends Vue {
 
     private scheduleApiModel: IScheduleApiModel = container.get<IScheduleApiModel>('IScheduleApiModel');
     private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
+    private socketIoModel: ISocketIOModel = container.get<ISocketIOModel>('ISocketIOModel');
+    private refreshTimer: number | null = null;
+    private requestGeneration: number = 0;
+    private isFetching: boolean = false;
+    private refreshRequested: boolean = false;
+    private isDestroyed: boolean = false;
 
     public created(): void {
+        this.isDestroyed = false;
+        this.socketIoModel.onUpdateOnAirProgram(this.onScheduleUpdated);
+        this.socketIoModel.onUpdateProgram(this.onScheduleUpdated);
+        document.addEventListener('visibilitychange', this.onVisibilityChanged);
+        this.refreshTimer = window.setInterval(this.onRefreshTimer, REFRESH_INTERVAL_MS);
         void this.fetchData();
+    }
+
+    public beforeUnmount(): void {
+        this.isDestroyed = true;
+        this.refreshRequested = false;
+        this.requestGeneration += 1;
+        this.socketIoModel.offUpdateOnAirProgram(this.onScheduleUpdated);
+        this.socketIoModel.offUpdateProgram(this.onScheduleUpdated);
+        document.removeEventListener('visibilitychange', this.onVisibilityChanged);
+        if (this.refreshTimer !== null) {
+            window.clearInterval(this.refreshTimer);
+            this.refreshTimer = null;
+        }
+    }
+
+    public onScheduleUpdated(): void {
+        void this.fetchData();
+    }
+
+    public onVisibilityChanged(): void {
+        if (document.visibilityState === 'visible') {
+            void this.fetchData();
+        }
+    }
+
+    public onRefreshTimer(): void {
+        if (document.visibilityState === 'visible') {
+            void this.fetchData();
+        }
     }
 
     @Watch('settings', { deep: true })
@@ -62,16 +106,29 @@ class OnAirProgramsWidget extends Vue {
      * 放送中の番組を取得し、放送波とジャンルで絞る
      */
     public async fetchData(): Promise<void> {
+        const requestGeneration = ++this.requestGeneration;
+        if (this.isFetching === true) {
+            this.refreshRequested = true;
+            return;
+        }
+
+        this.isFetching = true;
         this.status = 'loading';
-        const isHalfWidth = this.setting.getSavedValue().isHalfWidthDisplayed;
         try {
+            const isHalfWidth = this.setting.getSavedValue().isHalfWidthDisplayed;
             const schedules = await this.scheduleApiModel.getScheduleOnAir({ isHalfWidth });
+            if (this.isDestroyed || requestGeneration !== this.requestGeneration) {
+                return;
+            }
             const rows: OnAirRow[] = [];
             for (const schedule of schedules) {
-                if (matchesChannelType(this.settings.channelType, schedule.channel) === false) {
+                if (
+                    isDisplayableScheduleService(schedule.channel) === false ||
+                    matchesChannelType(this.settings.channelType, schedule.channel) === false
+                ) {
                     continue;
                 }
-                const program = schedule.programs.find(p => this.matchesGenre(p));
+                const program = schedule.programs.find(p => isNonProgramTitle(p.name) === false && this.matchesGenre(p));
                 if (program === undefined) {
                     continue;
                 }
@@ -81,14 +138,26 @@ class OnAirProgramsWidget extends Vue {
                 }
             }
 
+            if (this.isDestroyed || requestGeneration !== this.requestGeneration) {
+                return;
+            }
             this.rows = rows;
             this.status = rows.length === 0 ? 'empty' : 'ready';
             this.message = rows.length === 0 ? '条件に合う放送中の番組はありません' : '';
         } catch (err) {
+            if (this.isDestroyed || requestGeneration !== this.requestGeneration) {
+                return;
+            }
             console.error(err);
             this.rows = [];
             this.status = 'error';
             this.message = '放送中の番組を取得できませんでした';
+        } finally {
+            this.isFetching = false;
+            if (this.refreshRequested === true && this.isDestroyed === false) {
+                this.refreshRequested = false;
+                void this.fetchData();
+            }
         }
     }
 

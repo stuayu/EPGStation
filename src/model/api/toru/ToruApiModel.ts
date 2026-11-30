@@ -127,7 +127,7 @@ export default class ToruApiModel implements IToruApiModel {
         }
         // 並べ替え・絞り込み・ページングは番組エンティティとトル数だけで行い、
         // 番組詳細 (getSchedule) はページに載る分だけ取得する。期間内の全番組に取得を掛けると 1 週間分で約 50 秒かかる
-        let rows = programs.map(program => ({
+        let rows: RankingRow[] = programs.map(program => ({
             program,
             toru: this.toItem(
                 program,
@@ -140,8 +140,14 @@ export default class ToruApiModel implements IToruApiModel {
                 recordedByProgram.get(program.id) ?? [],
             ),
         }));
+        if (query.groupBroadcasts === true) rows = groupRankingBroadcasts(rows);
         if (reservationFilter !== null)
-            rows = rows.filter(row => reservationFilter.includes(reservationCategory(row.reservation.status)));
+            rows = rows.filter(row => {
+                const reservations = row.broadcasts?.map(broadcast => broadcast.reservation) ?? [row.reservation];
+                return reservations.some(reservation =>
+                    reservationFilter.includes(reservationCategory(reservation.status)),
+                );
+            });
         const sort = query.sort === 'toruCount' || query.sort === 'startAt' ? query.sort : 'popularity';
         rows.sort((a, b) => {
             if (sort === 'toruCount')
@@ -163,15 +169,32 @@ export default class ToruApiModel implements IToruApiModel {
         const limit = Math.max(1, Math.min(100, Number(query.limit) || 20));
         const page = rows.slice(offset, offset + limit);
         const items = await Promise.all(
-            page.map(async row => ({
-                program: await this.schedules.getSchedule(row.program.id, false),
-                toru: row.toru,
-                reservation: row.reservation,
-            })),
+            page.map(async row => {
+                const program = await this.schedules.getSchedule(row.program.id, false);
+                if (program === null) return null;
+                const broadcasts =
+                    row.broadcasts === undefined
+                        ? undefined
+                        : await Promise.all(
+                              row.broadcasts.map(async broadcast => ({
+                                  program: await this.schedules.getSchedule(broadcast.program.id, false),
+                                  toru: broadcast.toru,
+                                  reservation: broadcast.reservation,
+                              })),
+                          );
+                return {
+                    program,
+                    toru: row.toru,
+                    reservation: row.reservation,
+                    ...(broadcasts !== undefined
+                        ? { broadcasts: broadcasts.filter(item => item.program !== null) }
+                        : {}),
+                };
+            }),
         );
         return {
             total,
-            items: items.filter(item => item.program !== null) as apid.ToruRankingItem[],
+            items: items.filter((item): item is NonNullable<typeof item> => item !== null) as apid.ToruRankingItem[],
         };
     }
 
@@ -280,4 +303,56 @@ function reservationSummary(reserves: any[], recorded: any[]): apid.ToruReservat
 function reservationCategory(status: apid.ToruReservationStatus): string {
     if (status === 'manual' || status === 'rule' || status === 'recorded' || status === 'recording') return 'reserved';
     return status;
+}
+
+type RankingRow = {
+    program: Program;
+    toru: apid.ToruCountItem | null;
+    reservation: apid.ToruReservationSummary;
+    broadcasts?: RankingRow[];
+};
+
+function groupRankingBroadcasts(rows: RankingRow[]): RankingRow[] {
+    const groups = new Map<string, RankingRow[]>();
+    for (const row of rows) {
+        const key = rankingBroadcastKey(row.program);
+        const group = groups.get(key);
+        if (group === undefined) groups.set(key, [row]);
+        else group.push(row);
+    }
+
+    const result: RankingRow[] = [];
+    for (const group of groups.values()) {
+        const channelIds = new Set(group.map(row => row.program.channelId));
+        if (group.length < 2 || channelIds.size < 2) {
+            result.push(...group);
+            continue;
+        }
+        const ordered = [...group].sort(compareRankingCount);
+        const representative = ordered[0];
+        result.push({
+            ...representative,
+            toru: representative.toru,
+            broadcasts: [...group].sort(
+                (a, b) => a.program.startAt - b.program.startAt || a.program.channelId - b.program.channelId,
+            ),
+        });
+    }
+    return result;
+}
+
+function rankingBroadcastKey(program: Program): string {
+    const name = normalizeBroadcastText(program.name);
+    const description = normalizeBroadcastText(program.description ?? '');
+    const extended = normalizeBroadcastText(program.extended ?? '');
+    if (description === '' && extended === '') return JSON.stringify([program.id]);
+    return JSON.stringify([name, description, extended, program.genre1, program.startAt, program.endAt]);
+}
+
+function normalizeBroadcastText(value: string): string {
+    return value.normalize('NFKC').replace(/\s+/g, ' ').trim();
+}
+
+function compareRankingCount(a: RankingRow, b: RankingRow): number {
+    return (b.toru?.count ?? -1) - (a.toru?.count ?? -1) || a.program.channelId - b.program.channelId;
 }

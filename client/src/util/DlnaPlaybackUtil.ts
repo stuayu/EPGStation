@@ -144,15 +144,17 @@ export const DLNA_WATCH_PATH = '/dlna/watch';
  * @param resource: number 再生するリソース番号
  * @return { path: string; query: Record<string, string> }
  */
-export const buildDlnaWatchLocation = (item: DlnaItemView, resource: number): { path: string; query: Record<string, string> } => {
+export const buildDlnaWatchLocation = (item: DlnaItemView, resource?: number): { path: string; query: Record<string, string> } => {
+    const query: Record<string, string> = {
+        deviceId: String(item.deviceId),
+        itemId: String(item.id),
+        title: item.title,
+    };
+    if (resource !== undefined) query.resource = String(resource);
+
     return {
         path: DLNA_WATCH_PATH,
-        query: {
-            deviceId: String(item.deviceId),
-            itemId: String(item.id),
-            resource: String(resource),
-            title: item.title,
-        },
+        query,
     };
 };
 

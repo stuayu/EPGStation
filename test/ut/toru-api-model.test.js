@@ -34,6 +34,20 @@ function createModel(recordedRows = [], reserveRows = [{ id: 8, programId: 1, ru
     return { model: new ToruApiModel(toru, manager, programDB, channelDB, reserveDB, recordedDB, schedules), reserveCalls };
 }
 
+test('説明の無い同時刻の同名番組は局間で集約しない', async () => {
+    const { model } = createModel();
+    model['programs'] = {
+        findAll: async () => [program(1, 101, 0x7880), program(2, 202, 0x0004)].map(row => ({
+            ...row, name: 'ニュース', description: null, extended: null,
+            startAt: NOW + 1_000, endAt: NOW + 1_801_000,
+        })),
+    };
+    model['channels'] = { findAll: async () => [{ id: 101, channelType: 'GR' }, { id: 202, channelType: 'BS' }] };
+    const result = await model.ranking({ startAt: NOW, endAt: NOW + 86_400_000, groupBroadcasts: true });
+    assert.equal(result.total, 2);
+    assert.ok(result.items.every(item => item.broadcasts === undefined));
+});
+
 test('トル数一覧は地域・放送グループで絞り、0を有効値として返す', async () => {
     const { model } = createModel();
     const result = await model.counts(undefined, 23, 1);
@@ -50,6 +64,63 @@ test('ランキングは予約情報を一括取得し、人気度順で絞り�
     assert.equal(result.items[0].program.id, 1);
     assert.equal(result.items[0].reservation.status, 'manual');
     assert.deepEqual(reserveCalls, [[1]]);
+});
+
+
+test('同一時刻・番組名・説明の局間放送は最大トル数を代表にし、全局の予約状態を保ってページングする', async () => {
+    const { model } = createModel();
+    const rows = [
+        Object.assign(program(1, 101, 0x7880), {
+            name: '同時放送の番組',
+            description: '第1話の説明',
+            startAt: NOW + 1_000,
+            endAt: NOW + 1_801_000,
+        }),
+        Object.assign(program(2, 202, 0x0004), {
+            name: '同時放送の番組',
+            description: '第1話の説明',
+            startAt: NOW + 1_000,
+            endAt: NOW + 1_801_000,
+        }),
+    ];
+    model['programs'] = { findAll: async () => rows };
+    model['channels'] = {
+        findAll: async () => [{ id: 101, channelType: 'GR' }, { id: 202, channelType: 'BS' }],
+    };
+    model['schedules'] = {
+        getSchedule: async id => {
+            const row = rows.find(item => item.id === id);
+            return { id, channelId: row.channelId, startAt: row.startAt, endAt: row.endAt, name: row.name };
+        },
+    };
+
+    const result = await model.ranking({
+        startAt: NOW,
+        endAt: NOW + 86_400_000,
+        groupBroadcasts: true,
+        reservation: 'reserved',
+        limit: 1,
+    });
+    assert.equal(result.total, 1);
+    assert.equal(result.items.length, 1);
+    assert.equal(result.items[0].toru.count, 100);
+    assert.deepEqual(
+        result.items[0].broadcasts.map(broadcast => [broadcast.program.channelId, broadcast.toru.count, broadcast.reservation.status]),
+        [[101, 100, 'manual'], [202, 30, 'unreserved']],
+    );
+});
+
+test('別話・再放送候補は説明または放送時刻が異なれば集約しない', async () => {
+    const { model } = createModel();
+    const rows = [
+        Object.assign(program(1, 101, 0x7880), { name: '同じ番組名', description: '第1話', startAt: NOW + 1_000, endAt: NOW + 1_801_000 }),
+        Object.assign(program(2, 202, 0x0004), { name: '同じ番組名', description: '第2話', startAt: NOW + 1_000, endAt: NOW + 1_801_000 }),
+    ];
+    model['programs'] = { findAll: async () => rows };
+    model['channels'] = { findAll: async () => [{ id: 101, channelType: 'GR' }, { id: 202, channelType: 'BS' }] };
+    const result = await model.ranking({ startAt: NOW, endAt: NOW + 86_400_000, groupBroadcasts: true });
+    assert.equal(result.total, 2);
+    assert.ok(result.items.every(item => item.broadcasts === undefined));
 });
 
 test('トル数一覧は指定番組 ID に限定して返す', async () => {

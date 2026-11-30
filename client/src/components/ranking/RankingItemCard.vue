@@ -9,6 +9,13 @@
                     <ReserveStatusChip :summary="item.reservation"></ReserveStatusChip>
                     <span v-if="onAirNow" class="text-caption text-success">放送中</span>
                 </div>
+                <div v-if="item.broadcasts && item.broadcasts.length > 1" class="broadcast-details mt-2">
+                    <div v-for="broadcast in item.broadcasts" :key="broadcast.program.id" class="broadcast-row text-caption">
+                        <span>{{ broadcastChannelName(broadcast.program.channelId) }}・{{ broadcastTimeText(broadcast.program.startAt, broadcast.program.endAt) }}</span>
+                        <ToruBadge :item="broadcast.toru" :compact="true"></ToruBadge>
+                        <ReserveStatusChip :summary="broadcast.reservation"></ReserveStatusChip>
+                    </div>
+                </div>
             </div>
         </div>
         <v-divider></v-divider>
@@ -25,6 +32,9 @@
 import ReserveStatusChip from '@/components/toru/ReserveStatusChip.vue';
 import ToruBadge from '@/components/toru/ToruBadge.vue';
 import { ToruRankingItem } from '@/model/api/toru/ToruTypes';
+import container from '@/model/ModelContainer';
+import IChannelModel from '@/model/channels/IChannelModel';
+import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import DateUtil from '@/util/DateUtil';
 import Util from '@/util/Util';
 import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
@@ -37,11 +47,24 @@ import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
 })
 class RankingItemCard extends Vue {
     @Prop({ type: Object, required: true }) public item!: ToruRankingItem;
+    private channelModel = container.get<IChannelModel>('IChannelModel');
+    private settingModel = container.get<ISettingStorageModel>('ISettingStorageModel');
     @Prop({ type: String, default: '' }) public channelName!: string;
 
     get timeText(): string {
         const start = DateUtil.getJaDate(new Date(this.item.program.startAt));
         const end = DateUtil.getJaDate(new Date(this.item.program.endAt));
+        return `${DateUtil.format(start, 'MM/dd hh:mm')} ～ ${DateUtil.format(end, 'hh:mm')}`;
+    }
+
+    public broadcastChannelName(channelId: number): string {
+        const isHalfWidth = this.settingModel.getSavedValue().isHalfWidthDisplayed;
+        return this.channelModel.findChannel(channelId, isHalfWidth)?.name ?? String(channelId);
+    }
+
+    public broadcastTimeText(startAt: number, endAt: number): string {
+        const start = DateUtil.getJaDate(new Date(startAt));
+        const end = DateUtil.getJaDate(new Date(endAt));
         return `${DateUtil.format(start, 'MM/dd hh:mm')} ～ ${DateUtil.format(end, 'hh:mm')}`;
     }
 
@@ -98,4 +121,13 @@ export default toNative(RankingItemCard);
         overflow: hidden
 .min-w-0
     min-width: 0
+.broadcast-details
+    display: grid
+    gap: 4px
+.broadcast-row
+    display: flex
+    flex-wrap: wrap
+    align-items: center
+    gap: 6px
+    overflow-wrap: anywhere
 </style>

@@ -14,6 +14,6 @@
 | 表示状態 | 読み込みでは最終配置に近い Skeleton や進捗、空では意味と次の操作、失敗では原因や再試行、成功では保存済み状態を表示する。更新で残せる情報は維持する。 |
 | アクセシビリティ | WCAG 2.2 AA を目標に、両テーマのコントラスト、意味的な見出し、フォーカス可視化、キーボード順序、ダイアログ終了時の復帰、状態通知を確認する。 |
 
-既存の [Vuetify テーマ登録](../../client/src/plugins/vuetify.ts)、[設定画面](../../client/src/views/Settings.vue)、[設定フォーム](../../client/src/components/settings/ConfigFormPanel.vue)、[ウィジェット状態](../../client/src/components/dashboard/widgets/WidgetStatus.vue) を調べ、すでに使える部品を優先する。設定行の分割が必要なら `SettingsSection` と `SettingsRow` 相当の責務を設計候補とし、見出し・面・余白・入力・状態を一貫させる。文字サイズ、罫線、余白の単独変更で階層の問題を処理しない。
+既存の [Vuetify テーマ登録](../../client/src/plugins/vuetify.ts)、[設定画面](../../client/src/views/Settings.vue)、[設定フォーム](../../client/src/components/settings/ConfigFormPanel.vue)、[ウィジェット状態](../../client/src/components/dashboard/widgets/WidgetStatus.vue) を調べ、すでに使える部品を優先する。設定ページは [SettingsSection](../../client/src/components/settings/SettingsSection.vue) で見出しの付いた領域を作り、項目と操作の組は [SettingsRow](../../client/src/components/settings/SettingsRow.vue) を使う。設定行の操作にはラベルを関連付け、長文の折り返しを確認する。文字サイズ、罫線、余白の単独変更で階層の問題を処理しない。
 
 移行は設定画面の状態と構造、再利用する行やセクションの契約、録画・予約・外部機器の表示、ホーム・番組詳細・管理、視聴画面の順に影響範囲を小さく進める。各段階で [レスポンシブ規約](RESPONSIVE_UI.md) と [テスト規約](TESTING_POLICY.md) を適用する。既存のテーマ設定、保存形式、画面ごとの操作は移行時の受入条件に含める。

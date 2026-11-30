@@ -7,10 +7,11 @@ export declare const DEFAULT_RANKING_FILTER: {
     readonly range: 'week';
     readonly groupId: null;
     readonly regionId: null;
-    readonly sort: 'popularity';
+    readonly sort: 'toruCount';
     readonly genre: null;
     readonly isFree: null;
     readonly includeOnAir: true;
+    readonly groupBroadcasts: true;
     readonly reservations: readonly ['reserved', 'unreserved', 'conflict', 'skipped', 'duplicate'];
 };
 
@@ -22,6 +23,7 @@ export interface RankingFilter {
     genre: number | null;
     isFree: boolean | null;
     includeOnAir: boolean;
+    groupBroadcasts: boolean;
     reservations: readonly string[];
 }
 
@@ -31,6 +33,7 @@ export interface RankingQuery {
     sort: string;
     includeOnAir: boolean;
     reservation: string;
+    groupBroadcasts: boolean;
     offset: number;
     limit: number;
     groupId?: number;

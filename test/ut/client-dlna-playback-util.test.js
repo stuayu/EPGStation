@@ -16,6 +16,7 @@ const resource = (overrides = {}) => ({
     isConverted: true,
     isMoveOnly: false,
     isDtcp: false,
+    mimeType: 'video/mp2t',
     durationMs: 1800000,
     resolution: '1920x1080',
     supportsTimeSeek: false,
@@ -147,6 +148,12 @@ test('buildDlnaWatchLocation: 外部録画の視聴画面へ向け、通常録�
     assert.equal('videoFileId' in location.query, false);
 });
 
+test('buildDlnaWatchLocation: resource を指定しないと再生画質の選択を視聴画面へ委ねる', () => {
+    const location = playback.buildDlnaWatchLocation({ deviceId: 2, id: 15, title: '番組 A' });
+    assert.equal(location.path, '/dlna/watch');
+    assert.deepEqual(location.query, { deviceId: '2', itemId: '15', title: '番組 A' });
+});
+
 test('describeDlnaStreamFailure: 失敗ステータスを理由にする。機器 URL・トークンは含めない', () => {
     for (const status of [400, 404, 409, 416, 502, 503, 500]) {
         const text = playback.describeDlnaStreamFailure(status);
@@ -168,7 +175,13 @@ test('parseExternalDlnaQuery: 正の整数だけ通し、title は省略可', ()
     assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15', resource: '1' }).title, '外部録画');
     assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '0', itemId: '15', resource: '1' }), null);
     assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: 'abc', resource: '1' }), null);
-    assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15' }), null);
+    assert.deepEqual(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15' }), {
+        deviceId: 2,
+        itemId: 15,
+        resource: null,
+        title: '外部録画',
+    });
+    assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15', resource: '' }), null);
     assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15', resource: '-1' }), null);
     assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15', resource: '1.5' }), null);
     assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: ['2', '9'], itemId: '15', resource: '1' }).deviceId, 2);
@@ -188,6 +201,24 @@ test('ExternalDlna の VideoParam は通常録画の識別子を持たず、履�
     assert.equal('videoFileId' in param, false);
     assert.equal('recordedId' in param, false);
     assert.equal(externalUtil.getHistoryVideoFileId(param), null);
+});
+
+test('外部録画の Web transport は MPEG-TS と明示された MIME だけ mpegts.js へ渡す', () => {
+    for (const mimeType of ['video/mp2t', 'video/mpeg-ts', 'video/vnd.dlna.mpeg-tts', 'video/vnd.dlna.mpeg-tts; profile=DLNA']) {
+        assert.equal(externalUtil.getExternalDlnaWebPlaybackType(mimeType), 'mpegts', mimeType);
+    }
+    for (const mimeType of [null, 'application/octet-stream', 'video/mpeg', 'audio/mp2t']) {
+        assert.equal(externalUtil.getExternalDlnaWebPlaybackType(mimeType), 'normal', String(mimeType));
+    }
+});
+
+test('ネイティブ外部録画 URL は同一ゲートウェイ配下の stream path だけ許可する', () => {
+    assert.equal(
+        externalUtil.buildExternalDlnaGatewayPath('./api/dlna/devices/2/items/15/stream?resource=1', 'http://127.0.0.1:8100/epg/'),
+        '/epg/api/dlna/devices/2/items/15/stream?resource=1',
+    );
+    assert.equal(externalUtil.buildExternalDlnaGatewayPath('https://example.com/stream', 'http://127.0.0.1:8100/'), null);
+    assert.equal(externalUtil.buildExternalDlnaGatewayPath('./api/videos/1', 'http://127.0.0.1:8100/'), null);
 });
 
 test('getHistoryVideoFileId: 通常録画は videoFileId を返し、外部録画の値は混ざらない', () => {

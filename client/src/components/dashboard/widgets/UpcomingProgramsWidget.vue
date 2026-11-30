@@ -19,8 +19,10 @@
 <script lang="ts">
 import WidgetStatus from '@/components/dashboard/widgets/WidgetStatus.vue';
 import { createBroadcastWaveFlags, matchesChannelType } from '@/components/dashboard/widgets/widgetScheduleFlags';
+import { isNonProgramTitle, isDisplayableScheduleService, isUpcomingProgramInRange } from '@/components/dashboard/widgets/widgetScheduleFilter';
 import container from '@/model/ModelContainer';
 import IScheduleApiModel from '@/model/api/schedule/IScheduleApiModel';
+import ISocketIOModel from '@/model/socketio/ISocketIOModel';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import DateUtil from '@/util/DateUtil';
 import Util from '@/util/Util';
@@ -38,6 +40,7 @@ interface ScheduleRow {
 }
 
 const HOUR_MS = 60 * 60 * 1000;
+const REFRESH_INTERVAL_MS = 60 * 1000;
 
 /**
  * 放送予定の番組ウィジェット: これから放送される番組を期間・放送波・ジャンルで絞って時刻順に出す
@@ -57,9 +60,47 @@ class UpcomingProgramsWidget extends Vue {
 
     private scheduleApiModel: IScheduleApiModel = container.get<IScheduleApiModel>('IScheduleApiModel');
     private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
+    private socketIoModel: ISocketIOModel = container.get<ISocketIOModel>('ISocketIOModel');
+    private refreshTimer: number | null = null;
+    private requestGeneration: number = 0;
+    private isFetching: boolean = false;
+    private refreshRequested: boolean = false;
+    private isDestroyed: boolean = false;
 
     public created(): void {
+        this.isDestroyed = false;
+        this.socketIoModel.onUpdateProgram(this.onScheduleUpdated);
+        document.addEventListener('visibilitychange', this.onVisibilityChanged);
+        this.refreshTimer = window.setInterval(this.onRefreshTimer, REFRESH_INTERVAL_MS);
         void this.fetchData();
+    }
+
+    public beforeUnmount(): void {
+        this.isDestroyed = true;
+        this.refreshRequested = false;
+        this.requestGeneration += 1;
+        this.socketIoModel.offUpdateProgram(this.onScheduleUpdated);
+        document.removeEventListener('visibilitychange', this.onVisibilityChanged);
+        if (this.refreshTimer !== null) {
+            window.clearInterval(this.refreshTimer);
+            this.refreshTimer = null;
+        }
+    }
+
+    public onScheduleUpdated(): void {
+        void this.fetchData();
+    }
+
+    public onVisibilityChanged(): void {
+        if (document.visibilityState === 'visible') {
+            void this.fetchData();
+        }
+    }
+
+    public onRefreshTimer(): void {
+        if (document.visibilityState === 'visible') {
+            void this.fetchData();
+        }
     }
 
     @Watch('settings', { deep: true })
@@ -71,24 +112,44 @@ class UpcomingProgramsWidget extends Vue {
      * 今から期間内の番組表を取得し、放送波・ジャンルで絞って時刻順に並べる
      */
     public async fetchData(): Promise<void> {
+        const requestGeneration = ++this.requestGeneration;
+        if (this.isFetching === true) {
+            this.refreshRequested = true;
+            return;
+        }
+
+        this.isFetching = true;
         this.status = 'loading';
-        const isHalfWidth = this.setting.getSavedValue().isHalfWidthDisplayed;
-        const now = Date.now();
         try {
+            const isHalfWidth = this.setting.getSavedValue().isHalfWidthDisplayed;
+            const now = Date.now();
+            const rangeEnd = now + this.settings.hours * HOUR_MS;
             const schedules = await this.scheduleApiModel.getSchedules({
                 ...createBroadcastWaveFlags(this.settings.channelType),
                 startAt: now,
-                endAt: now + this.settings.hours * HOUR_MS,
+                endAt: rangeEnd,
                 isHalfWidth,
             } as apid.ScheduleOption);
 
+            if (this.isDestroyed || requestGeneration !== this.requestGeneration) {
+                return;
+            }
+
+            const receivedAt = Date.now();
             const rows: ScheduleRow[] = [];
             for (const schedule of schedules) {
+                if (isDisplayableScheduleService(schedule.channel) === false) {
+                    continue;
+                }
                 if (matchesChannelType(this.settings.channelType, schedule.channel) === false) {
                     continue;
                 }
                 for (const program of schedule.programs) {
-                    if (program.endAt <= now || this.matchesGenre(program) === false) {
+                    if (
+                        isUpcomingProgramInRange(program, receivedAt, rangeEnd) === false ||
+                        isNonProgramTitle(program.name) === true ||
+                        this.matchesGenre(program) === false
+                    ) {
                         continue;
                     }
                     rows.push({
@@ -103,14 +164,26 @@ class UpcomingProgramsWidget extends Vue {
             }
 
             rows.sort((a, b) => a.startAt - b.startAt);
+            if (this.isDestroyed || requestGeneration !== this.requestGeneration) {
+                return;
+            }
             this.rows = rows.slice(0, this.settings.limit);
             this.status = this.rows.length === 0 ? 'empty' : 'ready';
             this.message = this.rows.length === 0 ? '条件に合う放送予定の番組はありません' : '';
         } catch (err) {
+            if (this.isDestroyed || requestGeneration !== this.requestGeneration) {
+                return;
+            }
             console.error(err);
             this.rows = [];
             this.status = 'error';
             this.message = '放送予定の番組を取得できませんでした';
+        } finally {
+            this.isFetching = false;
+            if (this.refreshRequested === true && this.isDestroyed === false) {
+                this.refreshRequested = false;
+                void this.fetchData();
+            }
         }
     }
 

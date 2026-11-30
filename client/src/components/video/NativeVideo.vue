@@ -11,14 +11,15 @@
         <canvas ref="danmakuCanvas" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"></canvas>
         <div v-show="controlsVisible" class="native-video-mobile-controls" role="group" aria-label="タッチ再生操作"
             @focusin="onInteractionStart" @focusout="onInteractionEnd">
-            <v-btn v-if="!isLive" icon="mdi-rewind-10" aria-label="10秒戻る" variant="text" color="white" :disabled="!ready" @click="seekBy(-10)"></v-btn>
+            <v-btn v-if="!isLive && !isExternalSource" icon="mdi-rewind-10" aria-label="10秒戻る" variant="text" color="white" :disabled="!ready" @click="seekBy(-10)"></v-btn>
             <v-btn :icon="showPauseIcon ? 'mdi-pause' : 'mdi-play'" :aria-label="showPauseIcon ? '一時停止' : '再生'"
                 variant="text" color="white" :disabled="!ready || ended" @click="togglePlay"></v-btn>
-            <v-btn v-if="!isLive" icon="mdi-fast-forward-10" aria-label="10秒進む" variant="text" color="white" :disabled="!ready" @click="seekBy(10)"></v-btn>
+            <v-btn v-if="!isLive && !isExternalSource" icon="mdi-fast-forward-10" aria-label="10秒進む" variant="text" color="white" :disabled="!ready" @click="seekBy(10)"></v-btn>
         </div>
         <NativeVideoControls
             ref="controls"
             :is-live="isLive"
+            :is-external="isExternalSource"
             :ready="ready"
             :is-playing="showPauseIcon"
             :ended="ended"
@@ -169,6 +170,12 @@ class NativeVideo extends Vue {
     public videoFileId!: number;
 
     @Prop({ default: null })
+    public externalPath!: string | null;
+
+    @Prop({ default: false })
+    public isExternalSource!: boolean;
+
+    @Prop({ default: null })
     public recordedId!: number | null;
 
     @Prop({ default: 0 })
@@ -294,6 +301,7 @@ class NativeVideo extends Vue {
         if (event.key === ' ' && target?.closest?.('button, a, input, select, textarea, [role="button"]') != null) return;
         const action = resolveNativeHotkey(event, this.isLive);
         if (action === null) return;
+        if (this.isExternalSource && ['seek', 'frameStep', 'capture', 'comments', 'chapter', 'rate'].includes(action.kind)) return;
         event.preventDefault();
         event.stopPropagation();
         this.runHotkey(action);
@@ -819,6 +827,16 @@ class NativeVideo extends Vue {
             // 映像を載せる矩形を読み込みの前に確定させる。矩形が古いまま再生を始めると、映像が本来の位置に出ない (黒く残る)
             await this.syncRect();
             if (this.isStale(generation) === true) return;
+
+            if (this.externalPath !== null) {
+                if (os !== 'android') {
+                    this.$emit('nativeFallback');
+                    return;
+                }
+                this.currentContainer = 'original';
+                await loadNativePlayer({ path: this.externalPath, autoplay });
+                return;
+            }
 
             if (!this.isLive) {
                 if (os === 'ios' && this.hlsMode === null) { this.$emit('nativeFallback'); return; }

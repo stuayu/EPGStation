@@ -9,7 +9,7 @@
                 <v-btn size="small" variant="tonal" color="primary" class="toru-retry" @click="retry">再試行</v-btn>
             </div>
         </div>
-        <ToruRankingRows v-else :items="items" :show-rank="true"></ToruRankingRows>
+        <ToruRankingRows v-else :items="items" :show-rank="true" :sort="settings.sort"></ToruRankingRows>
     </div>
 </template>
 
@@ -73,7 +73,7 @@ class ToruRankingWidget extends Vue {
             const now = Date.now();
             const range = resolveRankingRange(this.settings.period === 'threeDays' ? '3days' : this.settings.period, now);
             const result = await withTimeout(
-                this.api.getRanking({ ...range, sort: this.settings.sort === 'toru' ? 'toruCount' : this.settings.sort, includeOnAir: true, reservation: 'reserved,unreserved,conflict,skipped,duplicate', offset: 0, limit: this.settings.limit }),
+                this.api.getRanking({ ...range, sort: this.settings.sort === 'toru' ? 'toruCount' : this.settings.sort, includeOnAir: true, reservation: 'reserved,unreserved,conflict,skipped,duplicate', groupBroadcasts: this.settings.aggregateBroadcasts, offset: 0, limit: this.settings.limit }),
                 WIDGET_REQUEST_TIMEOUT_MS,
             );
             if (requestId !== this.requestId) return;

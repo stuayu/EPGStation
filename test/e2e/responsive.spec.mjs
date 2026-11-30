@@ -31,22 +31,39 @@ test('設定取得に失敗すると理由が表示され、再取得で復旧�
     await expect(retry).toHaveCount(0);
 });
 
-test(
-    '既知の失敗 UI-SETTINGS-DARK-DIRTY: 設定の初回表示で未保存表示が 1 件出る',
-    {
-        annotation: {
-            type: 'known-failure',
-            description: 'OS がダークテーマの場合、設定を変更する前に未保存の通知が 1 件表示される。期待は 0 件。',
-        },
-    },
-    async ({ page, mockApi }) => {
-        await page.emulateMedia({ colorScheme: 'dark' });
-        await page.goto('/#/settings');
-        await expect(page.getByRole('link', { name: 'サーバー設定を開く' })).toBeVisible();
-        await expect(page.locator('.v-application')).toHaveClass(/v-theme--dark/);
+test('UI-SETTINGS-DARK-DIRTY: ダークテーマで初回表示しても設定は未変更', async ({ page, mockApi }) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto('/#/settings');
+    await expect(page.getByRole('link', { name: 'サーバー設定を開く' })).toBeVisible();
+    await expect(page.locator('.v-application')).toHaveClass(/v-theme--dark/);
+    const warning = page.getByText('未保存の変更があります', { exact: false });
+    await expect(warning).toHaveCount(0);
+    await page.getByLabel('OSカラーテーマ', { exact: true }).click();
+    await expect(warning).toHaveCount(1);
+    await page.locator('.unsaved-bar').getByRole('button', { name: '保存', exact: true }).click();
+    await expect(warning).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByLabel('OSカラーテーマ', { exact: true })).not.toBeChecked();
+    await expect(warning).toHaveCount(0);
+});
 
-        const warning = page.getByText('未保存の変更があります (保存せずに移動すると破棄されます)', { exact: true });
-        await expect(warning).toHaveCount(1);
-        await expect(warning).toBeVisible();
-    },
-);
+test('狭い画面で端末設定をセクション単位で読める', async ({ page, mockApi }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto('/#/settings');
+    const general = page.getByRole('region', { name: '全般', exact: true });
+    await expect(general.getByRole('heading', { name: '全般', exact: true })).toBeVisible();
+    await expect(general.getByText('オフライン用に番組表などを保存する')).toBeVisible();
+    await expect(page.getByRole('region', { name: '再生', exact: true })).toBeVisible();
+    await expectNoPageOverflow(page);
+});
+
+
+test('端末のオフラインデータ消去は確認画面から取り消せる', async ({ page, mockApi }) => {
+    await page.goto('/#/settings');
+    const section = page.getByRole('region', { name: '端末に保存した番組データ' });
+    await section.getByRole('button', { name: '消去', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'オフライン用データを消去' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'キャンセル' }).click();
+    await expect(dialog).not.toBeVisible();
+});

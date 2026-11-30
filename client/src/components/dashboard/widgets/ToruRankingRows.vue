@@ -1,4 +1,5 @@
 <template>
+    <div v-if="sort !== null" class="ranking-sort-label text-caption text-medium-emphasis">{{ sortLabel }}</div>
     <v-list density="compact" class="py-0 toru-ranking-rows">
         <v-list-item
             v-for="(row, index) in rows"
@@ -19,6 +20,12 @@
                 <div class="min-w-0 flex-grow-1">
                     <div class="text-body-2 font-weight-medium toru-row-title">{{ row.item.program.name }}</div>
                     <div class="text-caption text-medium-emphasis toru-row-meta">{{ row.channelName }}・{{ row.timeText }}</div>
+                    <div v-if="row.broadcasts.length > 1" class="toru-broadcasts text-caption">
+                        <div v-for="broadcast in row.broadcasts" :key="broadcast.item.program.id" class="toru-broadcast">
+                            <span>{{ broadcast.channelName }}・{{ broadcast.timeText }}・{{ broadcast.countText }}</span>
+                            <ReserveStatusChip :summary="broadcast.item.reservation" size="x-small"></ReserveStatusChip>
+                        </div>
+                    </div>
                     <div class="d-flex flex-wrap align-center ga-1 mt-1">
                         <div v-if="row.barRatio !== null" class="toru-bar flex-grow-1" aria-hidden="true">
                             <v-progress-linear :model-value="row.barRatio * 100" height="4" rounded color="primary"></v-progress-linear>
@@ -69,6 +76,7 @@ interface RankingRow {
     genreText: string | null;
     logoSrc: string | null;
     ariaLabel: string;
+    broadcasts: { item: ToruRankingItem; channelName: string; timeText: string; countText: string }[];
 }
 
 /**
@@ -82,25 +90,46 @@ interface RankingRow {
 class ToruRankingRows extends Vue {
     @Prop({ type: Array, required: true }) public items!: ToruRankingItem[];
     @Prop({ type: Boolean, default: false }) public showRank!: boolean;
+    @Prop({ type: String, default: null }) public sort!: 'popularity' | 'toru' | 'startAt' | null;
+
+    get sortLabel(): string {
+        if (this.sort === 'startAt') return '放送開始順';
+        if (this.sort === 'toru') return 'トル数順';
+        return '人気度順';
+    }
 
     /** ロゴの読み込みに失敗した局 ID (失敗した局は文字の代わりにアイコンを出す) */
     public failedLogoIds: number[] = [];
+    public now = Date.now();
+    private clockTimer: ReturnType<typeof setInterval> | null = null;
 
     private channelModel: IChannelModel = container.get<IChannelModel>('IChannelModel');
     private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
     private dialog: IGuideProgramDialogState = container.get<IGuideProgramDialogState>('IGuideProgramDialogState');
 
-    /** 表示行。描画のたびに現在時刻で放送中を判定する */
+    public created(): void {
+        this.clockTimer = setInterval(() => {
+            this.now = Date.now();
+        }, 30_000);
+    }
+
+    public beforeUnmount(): void {
+        if (this.clockTimer !== null) clearInterval(this.clockTimer);
+    }
+
+    /** 表示行。30 秒ごとの時計更新を使い放送中と進捗を再描画する */
     get rows(): RankingRow[] {
         const items = dedupeRankingItems(this.items);
-        const max = maxToruCount(items);
-        const now = Date.now();
+        const max = this.sort === 'popularity' ? Math.max(0, ...items.map(item => item.toru?.ratio ?? 0)) : maxToruCount(items);
+        const now = this.now;
         const isHalfWidth = this.setting.getSavedValue().isHalfWidthDisplayed;
         return items.map(item => {
             const channel = this.channelModel.findChannel(item.program.channelId, isHalfWidth);
             const channelName = resolveRankingChannelLabel(item.program.channelId, channel?.name ?? null);
             const timeText = formatRankingTimeText(item.program, now);
-            const countText = item.toru === null || item.toru === undefined ? '未取得' : `${formatToruCount(item.toru.count)} トル`;
+            const countText = this.sort === 'popularity'
+                ? (typeof item.toru?.ratio === 'number' ? `人気度 ${item.toru.ratio.toFixed(1)} 倍` : '人気度未取得')
+                : (item.toru === null || item.toru === undefined ? '未取得' : `${formatToruCount(item.toru.count)} トル`);
             const genre = item.program.genre1 === undefined || item.program.genre1 === null ? null : GenreUtil.getGenre(item.program.genre1);
             const isOnAir = isRankingProgramOnAir(item.program, now);
             const logoSrc = channel?.hasLogoData === true && !this.failedLogoIds.includes(channel.id) ? `./api/channels/${channel.id}/logo` : null;
@@ -109,12 +138,26 @@ class ToruRankingRows extends Vue {
                 channelName,
                 timeText,
                 countText,
-                barRatio: resolveToruBarRatio(item.toru?.count ?? null, max),
+                barRatio: this.sort === 'startAt' ? null : resolveToruBarRatio(this.sort === 'popularity' ? item.toru?.ratio ?? null : item.toru?.count ?? null, max),
                 isOnAir,
                 progressPercent: resolveProgramProgressPercent(item.program, now),
                 genreText: genre,
                 logoSrc,
                 ariaLabel: `${item.program.name}、${channelName}、${timeText}、${countText}${isOnAir ? '、放送中' : ''}`,
+                broadcasts: (item.broadcasts ?? []).map(broadcast => {
+                    const broadcastChannel = this.channelModel.findChannel(broadcast.program.channelId, isHalfWidth);
+                    const broadcastName = resolveRankingChannelLabel(broadcast.program.channelId, broadcastChannel?.name ?? null);
+                    const broadcastCount =
+                        typeof broadcast.toru?.count === 'number'
+                            ? `${formatToruCount(broadcast.toru.count)} トル`
+                            : '未取得';
+                    return {
+                        item: broadcast,
+                        channelName: broadcastName,
+                        timeText: formatRankingTimeText(broadcast.program, now),
+                        countText: broadcastCount,
+                    };
+                }),
             };
         });
     }
@@ -189,6 +232,16 @@ export default toNative(ToruRankingRows);
     overflow: hidden
     overflow-wrap: anywhere
     line-height: 1.35
+.toru-broadcasts
+    display: grid
+    gap: 2px
+    margin-top: 3px
+    overflow-wrap: anywhere
+.toru-broadcast
+    display: flex
+    flex-wrap: wrap
+    align-items: center
+    gap: 4px
 .toru-row-meta
     white-space: normal
     overflow-wrap: anywhere
@@ -207,6 +260,8 @@ export default toNative(ToruRankingRows);
         height: 100%
         background: rgb(var(--v-theme-success))
         transition: width 0.3s ease
+.ranking-sort-label
+    padding: 4px 8px 0
 .ranking-number
     width: 28px
     color: rgb(var(--v-theme-primary))

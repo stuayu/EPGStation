@@ -9,7 +9,7 @@
                 <v-btn size="small" variant="tonal" color="primary" class="featured-retry" @click="retry">再試行</v-btn>
             </div>
         </div>
-        <ToruRankingRows v-else :items="items" :show-rank="false"></ToruRankingRows>
+        <ToruRankingRows v-else :items="items" :show-rank="false" sort="popularity"></ToruRankingRows>
     </div>
 </template>
 

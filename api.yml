@@ -821,6 +821,7 @@ paths:
                 - { name: includeOnAir, in: query, schema: { type: boolean, default: true } }
                 - { name: genre, in: query, schema: { type: integer, minimum: 0, maximum: 15 } }
                 - { name: reservation, in: query, description: カンマ区切りの予約状態カテゴリ, schema: { type: string } }
+                - { name: groupBroadcasts, in: query, description: 時刻・番組名・説明・詳細・ジャンルが一致する複数局の放送を最大トル数の放送で代表する, schema: { type: boolean, default: false } }
             responses:
                 '200': { description: 人気番組, content: { application/json: { schema: { $ref: '#/components/schemas/ToruRankingResponse' } } } }
                 '400': { description: 期間または予約フィルターが不正 }
@@ -884,6 +885,17 @@ components:
                 total: { type: integer }
                 items: { type: array, items: { $ref: '#/components/schemas/ToruRankingItem' } }
         ToruRankingItem:
+            type: object
+            required: [program, toru, reservation]
+            properties:
+                program: { $ref: '#/components/schemas/ScheduleProgramItem' }
+                toru: { allOf: [{ $ref: '#/components/schemas/ToruCountItem' }], nullable: true }
+                reservation: { $ref: '#/components/schemas/ToruReservationSummary' }
+                broadcasts:
+                    type: array
+                    description: 複数局集約時の放送局別トル数・予約状態・番組情報
+                    items: { $ref: '#/components/schemas/ToruRankingBroadcast' }
+        ToruRankingBroadcast:
             type: object
             required: [program, toru, reservation]
             properties:
@@ -1028,7 +1040,7 @@ components:
                     items: { $ref: '#/components/schemas/DlnaPlaybackResourceInfo' }
         DlnaPlaybackResourceInfo:
             type: object
-            required: [index, label, isOriginal, isConverted, isMoveOnly, isDtcp, durationMs, resolution, supportsTimeSeek]
+            required: [index, label, isOriginal, isConverted, isMoveOnly, isDtcp, mimeType, durationMs, resolution, supportsTimeSeek]
             properties:
                 index: { type: integer, minimum: 1, description: 録画内の番号 (1 始まり)。stream の resource に渡す }
                 label: { type: string }
@@ -1036,6 +1048,7 @@ components:
                 isConverted: { type: boolean, nullable: true, description: 変換版か。null は不明 }
                 isMoveOnly: { type: boolean, enum: [false], description: 候補には移動専用の版を含めないため常に false }
                 isDtcp: { type: boolean }
+                mimeType: { type: string, nullable: true, description: 機器が広告した動画 MIME 型。無効値や未指定は null }
                 durationMs: { type: integer, nullable: true }
                 resolution: { type: string, nullable: true }
                 supportsTimeSeek: { type: boolean, description: 機器が時間シークを広告したときだけ true }

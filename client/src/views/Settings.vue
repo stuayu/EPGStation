@@ -76,723 +76,512 @@
                         </v-card>
                     </v-dialog>
 
-                    <v-card class="mx-auto" max-width="800">
-                        <v-list-item three-line>
-                            <div class="v-list-item-content">
-                                <div class="title">全般</div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">オフライン用に番組表などを保存する</v-list-item-title>
-                                        <v-list-item-subtitle>通信失敗時に番組表・予約・ルールを表示します (端末内、最大30MB)</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isEnableOfflineApiCache"></v-switch>
+                    <div class="settings-sections mx-auto">
+                        <SettingsSection title="全般">
+                            <SettingsRow title="オフライン用に番組表などを保存する" description="通信失敗時に番組表・予約・ルールを表示します (端末内、最大30MB)" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isEnableOfflineApiCache"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="PWA" description="PWAを有効化する(※再読込後有効になります)" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isEnablePWA"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="OSカラーテーマ" description="OSのカラーテーマに連動させる" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="shouldUseOSColorTheme"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="ダークテーマ" description="ダークテーマを有効化する" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="isForceDarkTheme" :disabled="shouldUseOSColorTheme"></v-switch>
+                            </SettingsRow>
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">テーマカラー</v-list-item-title>
+                                    <v-list-item-subtitle>ヘッダー・メニュー・スイッチ・進捗バーの色</v-list-item-subtitle>
                                 </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <v-btn size="small" variant="outlined" @click="clearOfflineApiCache">保存したデータを消去</v-btn>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">PWA</v-list-item-title>
-                                        <v-list-item-subtitle>PWAを有効化する(※再読込後有効になります)</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isEnablePWA"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">OSカラーテーマ</v-list-item-title>
-                                        <v-list-item-subtitle>OSのカラーテーマに連動させる</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="shouldUseOSColorTheme"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">ダークテーマ</v-list-item-title>
-                                        <v-list-item-subtitle>ダークテーマを有効化する</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="isForceDarkTheme" :disabled="shouldUseOSColorTheme"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">テーマカラー</v-list-item-title>
-                                        <v-list-item-subtitle>ヘッダー・メニュー・スイッチ・進捗バーの色</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-select v-model="themeColor" :items="themeColorItems" class="theme-color"></v-select>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">半角表示</v-list-item-title>
-                                        <v-list-item-subtitle>強制的に半角表示にする</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isHalfWidthDisplayed"></v-switch>
-                                </div>
+                                <v-spacer></v-spacer>
+                                <v-select v-model="themeColor" :items="themeColorItems" class="theme-color"></v-select>
                             </div>
-                        </v-list-item>
+                            <SettingsRow title="半角表示" description="強制的に半角表示にする" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isHalfWidthDisplayed"></v-switch>
+                            </SettingsRow>
+                        </SettingsSection>
 
-                        <v-divider></v-divider>
+                        <SettingsSection title="端末に保存した番組データ" caution>
+                            <SettingsRow title="オフライン用データを消去" description="保存した番組表・予約・ルールのコピーを端末から削除します。">
+                                <v-btn size="small" variant="outlined" color="error" @click="showClearOfflineDialog = true">消去</v-btn>
+                            </SettingsRow>
+                        </SettingsSection>
+                        <v-dialog v-model="showClearOfflineDialog" aria-label="オフライン用データを消去" max-width="440">
+                            <v-card>
+                                <v-card-title>オフライン用データを消去</v-card-title>
+                                <v-card-text>この端末に保存した番組表・予約・ルールのコピーを削除します。続けますか？</v-card-text>
+                                <v-card-actions class="flex-wrap">
+                                    <v-spacer />
+                                    <v-btn @click="showClearOfflineDialog = false">キャンセル</v-btn>
+                                    <v-btn color="error" :loading="clearingOfflineCache" @click="clearOfflineApiCache">消去</v-btn>
+                                </v-card-actions>
+                            </v-card>
+                        </v-dialog>
 
-                        <v-list-item three-line>
-                            <div class="v-list-item-content">
-                                <div class="title">再生</div>
-                                <div class="my-2">
-                                    <v-select
-                                        v-model="storageModel.tmp.liveBufferProfile"
-                                        :items="liveBufferProfileItems"
-                                        label="ライブのバッファ"
-                                        hint="低遅延は放送に近く、安定性は追従するまでの余裕を広げます。自動は次回の接続から調整します。ネイティブ HLS と MPEG-2 直接再生には適用されません。"
-                                        persistent-hint
-                                    ></v-select>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">既定の画質</v-list-item-title>
-                                        <v-list-item-subtitle>再生開始時に優先する画質です</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-select v-model="preferredQuality" :items="playbackQualityItems" class="playback-quality-setting"></v-select>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">映像補正</v-list-item-title>
-                                        <v-list-item-subtitle>古い映像の明るさや走査線を自動調整します</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-select v-model="videoCorrection" :items="videoCorrectionItems" class="playback-small-setting"></v-select>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">HDR</v-list-item-title>
-                                        <v-list-item-subtitle>対応端末では明るさの情報を保ったまま再生します</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-select v-model="hdrMode" :items="hdrModeItems" class="playback-small-setting"></v-select>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">再生前に画質を選ぶ</v-list-item-title>
-                                        <v-list-item-subtitle>毎回、再生画質を確認します</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="chooseQualityBeforePlay"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">モバイル回線では画質を下げる</v-list-item-title>
-                                        <v-list-item-subtitle>通信量を抑えるため自動選択を調整します</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="lowerQualityOnMobile"></v-switch>
-                                </div>
-                                <div class="mt-4 text-subtitle-2">この端末の再生能力</div>
-                                <div
-                                    v-if="clientCapabilities !== null"
-                                    data-testid="client-capability-report"
-                                    :data-capabilities="JSON.stringify(clientCapabilities)"
-                                    class="text-body-2 mt-1"
-                                >
-                                    HEVC {{ capabilityLabel(clientCapabilities.hevc) }} / HEVC Main10 (10bit SDR) {{ capabilityLabel(clientCapabilities.hevcMain10) }} / HDR
-                                    {{ capabilityLabel(clientCapabilities.hdr) }} / MPEG-2端末変換 {{ capabilityLabel(clientCapabilities.mpeg2toh264) }}
-                                </div>
-                                <div v-else class="text-body-2 mt-1">判定中…</div>
-                                <v-btn size="small" variant="outlined" class="mt-2" :loading="clientCapabilitiesLoading" @click="refreshClientCapabilities">能力を再判定</v-btn>
-                                <template v-if="isNativeAppPlatform === true">
-                                    <div class="mt-4 text-subtitle-2">アプリの設定</div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div style="flex: 1 1 auto; min-width: 0">
-                                            <v-list-item-title class="text-subtitle-1 setting-wrap-title">バックグラウンドで音声のみ再生する</v-list-item-title>
-                                            <v-list-item-subtitle>アプリを閉じたあとも音声だけ再生を続けます</v-list-item-subtitle>
-                                        </div>
-                                        <v-switch v-model="backgroundAudioEnabled" hide-details></v-switch>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div style="flex: 1 1 auto; min-width: 0">
-                                            <v-list-item-title class="text-subtitle-1 setting-wrap-title">音質</v-list-item-title>
-                                            <v-list-item-subtitle>音声のみ再生するときの音質です</v-list-item-subtitle>
-                                        </div>
-                                        <v-select
-                                            v-model="backgroundAudioBitrate"
-                                            :items="backgroundAudioBitrateItems"
-                                            :disabled="backgroundAudioEnabled === false"
-                                            hide-details
-                                            class="playback-small-setting"
-                                        ></v-select>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div style="flex: 1 1 auto; min-width: 0">
-                                            <v-list-item-title class="text-subtitle-1 setting-wrap-title">ネイティブプレイヤーを使う (実験的)</v-list-item-title>
-                                            <v-list-item-subtitle>ライブ視聴を端末の映像プレイヤーで再生します。実況・字幕は未対応です</v-list-item-subtitle>
-                                        </div>
-                                        <v-switch v-model="nativePlayerEnabled" hide-details></v-switch>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center flex-wrap" style="gap: 8px">
-                                        <div style="flex: 1 1 auto; min-width: 0">
-                                            <v-list-item-title class="text-subtitle-1 setting-wrap-title">録画の再生先</v-list-item-title>
-                                            <v-list-item-subtitle>録画を開いたときの行き先です。外部アプリは録画 URL を外部へ渡します</v-list-item-subtitle>
-                                        </div>
-                                        <v-select
-                                            v-model="nativePlayerDirectTarget"
-                                            :items="nativePlayerDirectTargetItems"
-                                            hide-details
-                                            class="playback-small-setting"
-                                            style="flex: 0 0 auto"
-                                        ></v-select>
-                                    </div>
-                                    <v-btn size="small" variant="outlined" class="mt-2" @click="openConnectionSettingsScreen">接続先の設定を開く</v-btn>
-                                    <v-btn size="small" variant="outlined" class="mt-2 ml-2" @click="showAppDiagnosticsDialog = true">アプリ診断</v-btn>
-                                    <AppDiagnosticsDialog v-model="showAppDiagnosticsDialog"></AppDiagnosticsDialog>
-                                </template>
+                        <SettingsSection title="再生">
+                            <div class="my-2">
+                                <v-select
+                                    v-model="storageModel.tmp.liveBufferProfile"
+                                    :items="liveBufferProfileItems"
+                                    label="ライブのバッファ"
+                                    hint="低遅延は放送に近く、安定性は追従するまでの余裕を広げます。自動は次回の接続から調整します。ネイティブ HLS と MPEG-2 直接再生には適用されません。"
+                                    persistent-hint
+                                ></v-select>
                             </div>
-                        </v-list-item>
-
-                        <v-divider></v-divider>
-
-                        <v-list-item three-line>
-                            <div class="v-list-item-content">
-                                <v-expansion-panels variant="accordion">
-                                    <v-expansion-panel title="カスタムプリセット">
-                                        <v-expansion-panel-text>
-                                            <CustomStreamPresetEditor :items="customPresetItems" @save="saveCustomPreset" @remove="removeCustomPreset" />
-                                        </v-expansion-panel-text>
-                                    </v-expansion-panel>
-                                </v-expansion-panels>
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">既定の画質</v-list-item-title>
+                                    <v-list-item-subtitle>再生開始時に優先する画質です</v-list-item-subtitle>
+                                </div>
+                                <v-spacer></v-spacer>
+                                <v-select v-model="preferredQuality" :items="playbackQualityItems" class="playback-quality-setting"></v-select>
                             </div>
-                        </v-list-item>
-
-                        <v-divider></v-divider>
-
-                        <v-list-item three-line>
-                            <div class="v-list-item-content">
-                                <div class="title">放映中</div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">放送波種別表示</v-list-item-title>
-                                        <v-list-item-subtitle>放送波毎にタブで分ける</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isOnAirTabListView"></v-switch>
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">映像補正</v-list-item-title>
+                                    <v-list-item-subtitle>古い映像の明るさや走査線を自動調整します</v-list-item-subtitle>
                                 </div>
-                                <div v-if="isSupportedMpegts" class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">web での再生を優先する</v-list-item-title>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isPreferredPlayingLiveM2TSOnWeb"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-column">
-                                    <div class="d-flex">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">視聴 URL Scheme</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                    </div>
-                                    <v-text-field v-model="storageModel.tmp.onAirM2TSViewURLScheme" label="URL" clearable></v-text-field>
-                                </div>
+                                <v-spacer></v-spacer>
+                                <v-select v-model="videoCorrection" :items="videoCorrectionItems" class="playback-small-setting"></v-select>
                             </div>
-                        </v-list-item>
-
-                        <v-divider></v-divider>
-
-                        <v-list-item three-line>
-                            <div class="v-list-item-content">
-                                <div class="title">番組表</div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">描画設定</v-list-item-title>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-select :items="guideModeItems" v-model="storageModel.tmp.guideMode" class="guide-mode"></v-select>
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">HDR</v-list-item-title>
+                                    <v-list-item-subtitle>対応端末では明るさの情報を保ったまま再生します</v-list-item-subtitle>
                                 </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">表示時間</v-list-item-title>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-select :items="guideLengthItems" v-model="storageModel.tmp.guideLength" class="guide-time"></v-select>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">ダークテーマの配色を無効化する</v-list-item-title>
-                                        <v-list-item-subtitle>ダークテーマ使用時でも通常時と同じ配色設定になります</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isForceDisableDarkThemeForGuide" :disabled="$vuetify.theme.global.current.dark === false"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">無料放送だけ表示する</v-list-item-title>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isShowOnlyFreePrograms"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">放送波種別表示</v-list-item-title>
-                                        <v-list-item-subtitle>ナビゲーションの表示を放送波別に分ける</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isEnableDisplayForEachBroadcastWave"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">検索時に放送局情報を含むか</v-list-item-title>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isIncludeChannelIdWhenSearching"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">検索時にジャンル情報を含むか</v-list-item-title>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isIncludeGenreWhenSearching"></v-switch>
-                                </div>
-                                <div v-if="isShowFollowingIndicatorSetting === true" class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">追いかけ中インジケータ</v-list-item-title>
-                                        <v-list-item-subtitle>録画済みシリーズにつながる番組に印を表示する (簡易判定)</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isShowFollowingIndicatorInGuide"></v-switch>
-                                </div>
+                                <v-spacer></v-spacer>
+                                <v-select v-model="hdrMode" :items="hdrModeItems" class="playback-small-setting"></v-select>
                             </div>
-                        </v-list-item>
-
-                        <v-divider></v-divider>
-
-                        <v-list-item three-line>
-                            <div class="v-list-item-content">
-                                <div class="title">データ放送</div>
-                                <div class="my-2">
-                                    <v-list-item-title class="text-subtitle-1">受信機設定</v-list-item-title>
-                                    <v-list-item-subtitle>この端末のブラウザーだけに保存されます</v-list-item-subtitle>
-                                </div>
-                                <div class="d-flex flex-wrap ga-3">
-                                    <v-text-field
-                                        v-model="receiverZipcode"
-                                        label="郵便番号"
-                                        hint="ハイフンなし 7 桁"
-                                        maxlength="7"
-                                        inputmode="numeric"
-                                        class="flex-grow-1"
-                                        @change="saveReceiverInfo"
-                                    ></v-text-field>
-                                    <v-select
-                                        v-model="receiverPrefecture"
-                                        :items="prefectureItems"
-                                        label="都道府県"
-                                        class="flex-grow-1"
-                                        @update:model-value="saveReceiverInfo"
-                                    ></v-select>
-                                    <v-text-field
-                                        v-model="receiverRegionCode"
-                                        label="地域コード"
-                                        hint="16 進数 4 桁"
-                                        maxlength="4"
-                                        class="flex-grow-1"
-                                        @change="saveReceiverInfo"
-                                    ></v-text-field>
-                                </div>
-                                <v-btn variant="text" color="error" @click="showClearNvramDialog = true">データ放送の保存データを消去</v-btn>
-                                <v-dialog v-model="showClearNvramDialog" max-width="420" scrollable>
-                                    <v-card>
-                                        <v-card-title>保存データを消去</v-card-title>
-                                        <v-card-text>この端末に保存されたデータ放送のデータを消去します。受信機設定も初期化されます。</v-card-text>
-                                        <v-card-actions class="flex-wrap">
-                                            <v-spacer></v-spacer>
-                                            <v-btn variant="text" @click="showClearNvramDialog = false">キャンセル</v-btn>
-                                            <v-btn color="error" @click="clearNvram">消去</v-btn>
-                                        </v-card-actions>
-                                    </v-card>
-                                </v-dialog>
+                            <SettingsRow title="再生前に画質を選ぶ" description="毎回、再生画質を確認します" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="chooseQualityBeforePlay"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="モバイル回線では画質を下げる" description="通信量を抑えるため自動選択を調整します" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="lowerQualityOnMobile"></v-switch>
+                            </SettingsRow>
+                            <div class="mt-4 text-subtitle-2">この端末の再生能力</div>
+                            <div
+                                v-if="clientCapabilities !== null"
+                                data-testid="client-capability-report"
+                                :data-capabilities="JSON.stringify(clientCapabilities)"
+                                class="text-body-2 mt-1"
+                            >
+                                HEVC {{ capabilityLabel(clientCapabilities.hevc) }} / HEVC Main10 (10bit SDR) {{ capabilityLabel(clientCapabilities.hevcMain10) }} / HDR
+                                {{ capabilityLabel(clientCapabilities.hdr) }} / MPEG-2端末変換 {{ capabilityLabel(clientCapabilities.mpeg2toh264) }}
                             </div>
-                        </v-list-item>
-
-                        <v-divider></v-divider>
-
-                        <v-list-item three-line>
-                            <div class="v-list-item-content">
-                                <div class="title">予約</div>
+                            <div v-else class="text-body-2 mt-1">判定中…</div>
+                            <v-btn size="small" variant="outlined" class="mt-2" :loading="clientCapabilitiesLoading" @click="refreshClientCapabilities">能力を再判定</v-btn>
+                            <template v-if="isNativeAppPlatform === true">
+                                <div class="mt-4 text-subtitle-2">アプリの設定</div>
                                 <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">表示件数</v-list-item-title>
+                                    <div style="flex: 1 1 auto; min-width: 0">
+                                        <v-list-item-title class="text-subtitle-1 setting-wrap-title">バックグラウンドで音声のみ再生する</v-list-item-title>
+                                        <v-list-item-subtitle>アプリを閉じたあとも音声だけ再生を続けます</v-list-item-subtitle>
                                     </div>
-                                    <v-spacer></v-spacer>
-                                    <v-select :items="reservesLengthItems" v-model="storageModel.tmp.reservesLength" class="guide-time"></v-select>
-                                </div>
-                            </div>
-                        </v-list-item>
-
-                        <v-divider></v-divider>
-                        <v-list-item three-line>
-                            <div class="v-list-item-content">
-                                <div class="title">録画中</div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">表示件数</v-list-item-title>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-select :items="recordingLengthItems" v-model="storageModel.tmp.recordingLength" class="guide-time"></v-select>
-                                </div>
-                            </div>
-                        </v-list-item>
-
-                        <v-divider></v-divider>
-
-                        <v-list-item three-line>
-                            <div class="v-list-item-content">
-                                <div class="title">録画</div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">表示件数</v-list-item-title>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-select :items="recordedLengthItems" v-model="storageModel.tmp.recordedLength" class="guide-time"></v-select>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">テーブル表示</v-list-item-title>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isShowTableMode"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">ドロップ情報を表示する</v-list-item-title>
-                                        <v-list-item-subtitle>概要の代わりにドロップとファイルサイズ情報を表示する</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isShowDropInfoInsteadOfDescription"></v-switch>
-                                </div>
-                                <div v-if="isShowSeriesLibrarySetting === true" class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">既定でシリーズ表示にする</v-list-item-title>
-                                        <v-list-item-subtitle>録画済み一覧を開いたときにシリーズ単位表示を初期表示にする</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isShowRecordedAsSeries"></v-switch>
-                                </div>
-
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">削除時のチェックを入れるか</v-list-item-title>
-                                        <v-list-item-subtitle>有効にするとファイル削除のチェックが入れられた状態で録画削除ダイアログが開かれます</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.deleteRecordedDefaultValue"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">web での再生を優先する</v-list-item-title>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isPreferredPlayingOnWeb"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-column">
-                                    <div class="d-flex">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">視聴 URL Scheme</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-switch v-model="storageModel.tmp.shouldUseRecordedViewURLScheme"></v-switch>
-                                    </div>
-                                    <v-text-field v-model="storageModel.tmp.recordedViewURLScheme" label="URL" clearable></v-text-field>
-                                </div>
-                                <div class="my-2 d-flex flex-column">
-                                    <div class="d-flex">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">ダウンロード URL Scheme</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-switch v-model="storageModel.tmp.shouldUseRecordedDownloadURLScheme"></v-switch>
-                                    </div>
-                                    <v-text-field v-model="storageModel.tmp.recordedDownloadURLScheme" label="URL" clearable></v-text-field>
-                                </div>
-                            </div>
-                        </v-list-item>
-
-                        <v-divider></v-divider>
-
-                        <v-list-item three-line>
-                            <div class="v-list-item-content">
-                                <div class="title">検索</div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">最大表示件数</v-list-item-title>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-select :items="searchLengthItems" v-model="storageModel.tmp.searchLength" class="guide-time"></v-select>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">自動スクロール</v-list-item-title>
-                                        <v-list-item-subtitle>ルール編集時に検索結果へ自動スクロールする</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isEnableAutoScrollWhenEditingRule"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">自動サブディレクトリ設定</v-list-item-title>
-                                        <v-list-item-subtitle>ルール作成時にキーワードをサブディレクトリにコピーする</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isEnableCopyKeywordToDirectory"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">録画済み番組を排除</v-list-item-title>
-                                        <v-list-item-subtitle>ルール作成時に録画済み番組を排除をチェックする</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isCheckAvoidDuplicate"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">エンコードの自動設定</v-list-item-title>
-                                        <v-list-item-subtitle>ルール作成時にエンコード設定を自動で行う</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isEnableEncodingSettingWhenCreateRule"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">元ファイルの自動削除</v-list-item-title>
-                                        <v-list-item-subtitle>ルール作成時に元ファイルの自動削除をチェックする</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isCheckDeleteOriginalAfterEncode"></v-switch>
-                                </div>
-                            </div>
-                        </v-list-item>
-
-                        <v-divider></v-divider>
-
-                        <v-list-item three-line>
-                            <div class="v-list-item-content">
-                                <div class="title">ルール</div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">表示件数</v-list-item-title>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-select :items="rulesLengthItems" v-model="storageModel.tmp.rulesLength" class="guide-time"></v-select>
-                                </div>
-                            </div>
-                        </v-list-item>
-
-                        <v-divider></v-divider>
-
-                        <v-list-item three-line>
-                            <div class="v-list-item-content">
-                                <div class="title">ビデオプレーヤ</div>
-                                <div class="my-2">
-                                    <v-list-item-title class="text-subtitle-1">キャプチャに合成する内容</v-list-item-title>
-                                    <v-select
-                                        v-model="storageModel.tmp.captureCaptionMode"
-                                        :items="[
-                                            { title: '映像のみ', value: 'video' },
-                                            { title: '字幕を合成', value: 'caption' },
-                                            { title: '字幕と実況コメントを合成', value: 'caption-comment' },
-                                        ]"
-                                    ></v-select>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div><v-list-item-title class="text-subtitle-1">キャプチャ画像をクリップボードにもコピー</v-list-item-title></div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.captureCopyToClipboard"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div class="flex-grow-1" style="flex: 1 1 auto; min-width: 0">
-                                        <v-list-item-title class="text-subtitle-1">キャプチャをサーバのライブラリにも保存</v-list-item-title>
-                                        <v-list-item-subtitle>この端末の設定です。保存されると「キャプチャ」画面から見られます</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.captureSaveToServer" hide-details></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div><v-list-item-title class="text-subtitle-1">キャプチャに番組情報を埋め込む</v-list-item-title></div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.captureEmbedMetadata"></v-switch>
-                                </div>
-                                <div class="my-2">
-                                    <v-list-item-title class="text-subtitle-1">保存形式</v-list-item-title>
-                                    <v-select v-model="storageModel.tmp.captureFormat" :items="[{ title: 'JPEG', value: 'jpeg' }, { title: 'PNG', value: 'png' }]" hint="PNG には番組情報 (EXIF) を埋め込みません" persistent-hint></v-select>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">字幕の縁取りを強制する</v-list-item-title>
-                                        <v-list-item-subtitle>aribb24.js 使用時に有効になります</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isForceEnableSubtitleStroke"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">CM を自動でスキップする</v-list-item-title>
-                                        <v-list-item-subtitle>録画再生で CM チャプターの開始を跨ぐと自動で飛ばします</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isEnableCmAutoSkip"></v-switch>
+                                    <v-switch v-model="backgroundAudioEnabled" hide-details></v-switch>
                                 </div>
                                 <div class="my-2 d-flex flex-row align-center">
                                     <div style="flex: 1 1 auto; min-width: 0">
-                                        <v-list-item-title class="text-subtitle-1" style="white-space: normal">PiP で映像と字幕・実況を出す</v-list-item-title>
-                                        <v-list-item-subtitle style="white-space: normal">対応ブラウザでは PiP ボタンが専用の小窓を開きます。データ放送の表示中と非対応のブラウザは従来の PiP になります</v-list-item-subtitle>
+                                        <v-list-item-title class="text-subtitle-1 setting-wrap-title">音質</v-list-item-title>
+                                        <v-list-item-subtitle>音声のみ再生するときの音質です</v-list-item-subtitle>
                                     </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isUseDocumentPictureInPicture"></v-switch>
+                                    <v-select
+                                        v-model="backgroundAudioBitrate"
+                                        :items="backgroundAudioBitrateItems"
+                                        :disabled="backgroundAudioEnabled === false"
+                                        hide-details
+                                        class="playback-small-setting"
+                                    ></v-select>
                                 </div>
                                 <div class="my-2 d-flex flex-row align-center">
                                     <div style="flex: 1 1 auto; min-width: 0">
-                                        <v-list-item-title class="text-subtitle-1" style="white-space: normal">キーボードショートカットを使う</v-list-item-title>
-                                        <v-list-item-subtitle style="white-space: normal">視聴画面で K・M・P キー、録画視聴では N キーも使えます。入力欄にフォーカスがあるときは無効です</v-list-item-subtitle>
+                                        <v-list-item-title class="text-subtitle-1 setting-wrap-title">ネイティブプレイヤーを使う (実験的)</v-list-item-title>
+                                        <v-list-item-subtitle>ライブ視聴を端末の映像プレイヤーで再生します。実況・字幕は未対応です</v-list-item-subtitle>
                                     </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isEnableKeyboardShortcut"></v-switch>
+                                    <v-switch v-model="nativePlayerEnabled" hide-details></v-switch>
                                 </div>
-                                <v-btn variant="text" @click="showKeyboardShortcutList = !showKeyboardShortcutList">ショートカット一覧を{{ showKeyboardShortcutList ? '閉じる' : '表示' }}</v-btn>
-                                <v-table v-if="showKeyboardShortcutList" density="compact" class="mb-2">
-                                    <tbody>
-                                        <tr v-for="row in keyboardShortcutRows" :key="row.keys">
-                                            <th class="text-no-wrap" style="width: 40%">{{ row.keys }}</th>
-                                            <td>{{ row.description }}</td>
-                                        </tr>
-                                    </tbody>
-                                </v-table>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">ニコニコ実況コメントを表示する</v-list-item-title>
-                                        <v-list-item-subtitle>ライブ視聴時に NX-Jikkyo のコメントを弾幕表示します</v-list-item-subtitle>
+                                <div class="my-2 d-flex flex-row align-center flex-wrap" style="gap: 8px">
+                                    <div style="flex: 1 1 auto; min-width: 0">
+                                        <v-list-item-title class="text-subtitle-1 setting-wrap-title">録画の再生先</v-list-item-title>
+                                        <v-list-item-subtitle>録画を開いたときの行き先です。外部アプリは録画 URL を外部へ渡します</v-list-item-subtitle>
                                     </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isEnableJikkyoComment"></v-switch>
+                                    <v-select
+                                        v-model="nativePlayerDirectTarget"
+                                        :items="nativePlayerDirectTargetItems"
+                                        hide-details
+                                        class="playback-small-setting"
+                                        style="flex: 0 0 auto"
+                                    ></v-select>
                                 </div>
-                                <v-btn variant="text" @click="showJikkyoMuteDialog = true">実況コメントのミュート設定</v-btn>
-                                <JikkyoCommentMuteDialog v-model="showJikkyoMuteDialog"></JikkyoCommentMuteDialog>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">実況コメントを投稿する</v-list-item-title>
-                                        <v-list-item-subtitle>NX-Jikkyo のライブ実況へ匿名で投稿します</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isEnableJikkyoCommentPost"></v-switch>
+                                <v-btn size="small" variant="outlined" class="mt-2" @click="openConnectionSettingsScreen">接続先の設定を開く</v-btn>
+                                <v-btn size="small" variant="outlined" class="mt-2 ml-2" @click="showAppDiagnosticsDialog = true">アプリ診断</v-btn>
+                                <AppDiagnosticsDialog v-model="showAppDiagnosticsDialog"></AppDiagnosticsDialog>
+                            </template>
+                        </SettingsSection>
+
+                        <SettingsSection title="カスタムプリセット">
+                            <v-expansion-panels variant="accordion">
+                                <v-expansion-panel title="プリセットを編集">
+                                    <v-expansion-panel-text>
+                                        <CustomStreamPresetEditor :items="customPresetItems" @save="saveCustomPreset" @remove="removeCustomPreset" />
+                                    </v-expansion-panel-text>
+                                </v-expansion-panel>
+                            </v-expansion-panels>
+                        </SettingsSection>
+
+                        <SettingsSection title="放映中">
+                            <SettingsRow title="放送波種別表示" description="放送波毎にタブで分ける" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isOnAirTabListView"></v-switch>
+                            </SettingsRow>
+                            <div v-if="isSupportedMpegts" class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">web での再生を優先する</v-list-item-title>
                                 </div>
-                                <div class="my-2">
-                                    <v-list-item-title class="text-subtitle-1">実況コメントサーバー (NX-Jikkyo)</v-list-item-title>
-                                    <v-text-field v-model="storageModel.tmp.jikkyoServerUrl" label="URL"></v-text-field>
-                                </div>
-                                <div class="my-2">
-                                    <v-list-item-title class="text-subtitle-1">実況コメントの表示タイミング微調整</v-list-item-title>
-                                    <v-list-item-subtitle>
-                                        ライブ視聴時のコメントは、放送波の時刻 (TDT/TOT) と再生バッファから配信遅延を自動で補正します。それでもずれる場合に秒数で微調整します
-                                        (正の値でコメントを遅らせ、負の値で早めます)
-                                    </v-list-item-subtitle>
-                                    <v-text-field
-                                        v-model.number="storageModel.tmp.jikkyoLiveOffsetSec"
-                                        type="number"
-                                        step="0.5"
-                                        label="オフセット (秒)"
-                                        style="max-width: 200px"
-                                    ></v-text-field>
-                                </div>
+                                <v-spacer></v-spacer>
+                                <v-switch v-model="storageModel.tmp.isPreferredPlayingLiveM2TSOnWeb"></v-switch>
                             </div>
-                        </v-list-item>
+                            <div class="my-2 d-flex flex-column">
+                                <div class="d-flex">
+                                    <div>
+                                        <v-list-item-title class="text-subtitle-1">視聴 URL Scheme</v-list-item-title>
+                                    </div>
+                                    <v-spacer></v-spacer>
+                                </div>
+                                <v-text-field v-model="storageModel.tmp.onAirM2TSViewURLScheme" label="URL" clearable></v-text-field>
+                            </div>
+                        </SettingsSection>
+
+                        <SettingsSection title="番組表">
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">描画設定</v-list-item-title>
+                                </div>
+                                <v-spacer></v-spacer>
+                                <v-select :items="guideModeItems" v-model="storageModel.tmp.guideMode" class="guide-mode"></v-select>
+                            </div>
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">表示時間</v-list-item-title>
+                                </div>
+                                <v-spacer></v-spacer>
+                                <v-select :items="guideLengthItems" v-model="storageModel.tmp.guideLength" class="guide-time"></v-select>
+                            </div>
+                            <SettingsRow title="ダークテーマの配色を無効化する" description="ダークテーマ使用時でも通常時と同じ配色設定になります" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isForceDisableDarkThemeForGuide" :disabled="$vuetify.theme.global.current.dark === false"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="無料放送だけ表示する" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isShowOnlyFreePrograms"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="放送波種別表示" description="ナビゲーションの表示を放送波別に分ける" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isEnableDisplayForEachBroadcastWave"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="検索時に放送局情報を含むか" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isIncludeChannelIdWhenSearching"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="検索時にジャンル情報を含むか" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isIncludeGenreWhenSearching"></v-switch>
+                            </SettingsRow>
+                            <div v-if="isShowFollowingIndicatorSetting === true" class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">追いかけ中インジケータ</v-list-item-title>
+                                    <v-list-item-subtitle>録画済みシリーズにつながる番組に印を表示する (簡易判定)</v-list-item-subtitle>
+                                </div>
+                                <v-spacer></v-spacer>
+                                <v-switch v-model="storageModel.tmp.isShowFollowingIndicatorInGuide"></v-switch>
+                            </div>
+                        </SettingsSection>
+
+                        <SettingsSection title="データ放送">
+                            <div class="my-2">
+                                <v-list-item-title class="text-subtitle-1">受信機設定</v-list-item-title>
+                                <v-list-item-subtitle>この端末のブラウザーだけに保存されます</v-list-item-subtitle>
+                            </div>
+                            <div class="d-flex flex-wrap ga-3">
+                                <v-text-field
+                                    v-model="receiverZipcode"
+                                    label="郵便番号"
+                                    hint="ハイフンなし 7 桁"
+                                    maxlength="7"
+                                    inputmode="numeric"
+                                    class="flex-grow-1"
+                                    @change="saveReceiverInfo"
+                                ></v-text-field>
+                                <v-select
+                                    v-model="receiverPrefecture"
+                                    :items="prefectureItems"
+                                    label="都道府県"
+                                    class="flex-grow-1"
+                                    @update:model-value="saveReceiverInfo"
+                                ></v-select>
+                                <v-text-field
+                                    v-model="receiverRegionCode"
+                                    label="地域コード"
+                                    hint="16 進数 4 桁"
+                                    maxlength="4"
+                                    class="flex-grow-1"
+                                    @change="saveReceiverInfo"
+                                ></v-text-field>
+                            </div>
+                            <v-btn variant="text" color="error" @click="showClearNvramDialog = true">データ放送の保存データを消去</v-btn>
+                            <v-dialog v-model="showClearNvramDialog" max-width="420" scrollable>
+                                <v-card>
+                                    <v-card-title>保存データを消去</v-card-title>
+                                    <v-card-text>この端末に保存されたデータ放送のデータを消去します。受信機設定も初期化されます。</v-card-text>
+                                    <v-card-actions class="flex-wrap">
+                                        <v-spacer></v-spacer>
+                                        <v-btn variant="text" @click="showClearNvramDialog = false">キャンセル</v-btn>
+                                        <v-btn color="error" @click="clearNvram">消去</v-btn>
+                                    </v-card-actions>
+                                </v-card>
+                            </v-dialog>
+                        </SettingsSection>
+
+                        <SettingsSection title="予約">
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">表示件数</v-list-item-title>
+                                </div>
+                                <v-spacer></v-spacer>
+                                <v-select :items="reservesLengthItems" v-model="storageModel.tmp.reservesLength" class="guide-time"></v-select>
+                            </div>
+                        </SettingsSection>
+
+                        <SettingsSection title="録画中">
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">表示件数</v-list-item-title>
+                                </div>
+                                <v-spacer></v-spacer>
+                                <v-select :items="recordingLengthItems" v-model="storageModel.tmp.recordingLength" class="guide-time"></v-select>
+                            </div>
+                        </SettingsSection>
+
+                        <SettingsSection title="録画">
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">表示件数</v-list-item-title>
+                                </div>
+                                <v-spacer></v-spacer>
+                                <v-select :items="recordedLengthItems" v-model="storageModel.tmp.recordedLength" class="guide-time"></v-select>
+                            </div>
+                            <SettingsRow title="テーブル表示" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isShowTableMode"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="ドロップ情報を表示する" description="概要の代わりにドロップとファイルサイズ情報を表示する" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isShowDropInfoInsteadOfDescription"></v-switch>
+                            </SettingsRow>
+                            <div v-if="isShowSeriesLibrarySetting === true" class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">既定でシリーズ表示にする</v-list-item-title>
+                                    <v-list-item-subtitle>録画済み一覧を開いたときにシリーズ単位表示を初期表示にする</v-list-item-subtitle>
+                                </div>
+                                <v-spacer></v-spacer>
+                                <v-switch v-model="storageModel.tmp.isShowRecordedAsSeries"></v-switch>
+                            </div>
+
+                            <SettingsRow title="削除時のチェックを入れるか" description="有効にするとファイル削除のチェックが入れられた状態で録画削除ダイアログが開かれます" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.deleteRecordedDefaultValue"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="web での再生を優先する" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isPreferredPlayingOnWeb"></v-switch>
+                            </SettingsRow>
+                            <div class="my-2 d-flex flex-column">
+                                <div class="d-flex">
+                                    <div>
+                                        <v-list-item-title class="text-subtitle-1">視聴 URL Scheme</v-list-item-title>
+                                    </div>
+                                    <v-spacer></v-spacer>
+                                    <v-switch v-model="storageModel.tmp.shouldUseRecordedViewURLScheme"></v-switch>
+                                </div>
+                                <v-text-field v-model="storageModel.tmp.recordedViewURLScheme" label="URL" clearable></v-text-field>
+                            </div>
+                            <div class="my-2 d-flex flex-column">
+                                <div class="d-flex">
+                                    <div>
+                                        <v-list-item-title class="text-subtitle-1">ダウンロード URL Scheme</v-list-item-title>
+                                    </div>
+                                    <v-spacer></v-spacer>
+                                    <v-switch v-model="storageModel.tmp.shouldUseRecordedDownloadURLScheme"></v-switch>
+                                </div>
+                                <v-text-field v-model="storageModel.tmp.recordedDownloadURLScheme" label="URL" clearable></v-text-field>
+                            </div>
+                        </SettingsSection>
+
+                        <SettingsSection title="検索">
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">最大表示件数</v-list-item-title>
+                                </div>
+                                <v-spacer></v-spacer>
+                                <v-select :items="searchLengthItems" v-model="storageModel.tmp.searchLength" class="guide-time"></v-select>
+                            </div>
+                            <SettingsRow title="自動スクロール" description="ルール編集時に検索結果へ自動スクロールする" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isEnableAutoScrollWhenEditingRule"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="自動サブディレクトリ設定" description="ルール作成時にキーワードをサブディレクトリにコピーする" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isEnableCopyKeywordToDirectory"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="録画済み番組を排除" description="ルール作成時に録画済み番組を排除をチェックする" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isCheckAvoidDuplicate"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="エンコードの自動設定" description="ルール作成時にエンコード設定を自動で行う" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isEnableEncodingSettingWhenCreateRule"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="元ファイルの自動削除" description="ルール作成時に元ファイルの自動削除をチェックする" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isCheckDeleteOriginalAfterEncode"></v-switch>
+                            </SettingsRow>
+                        </SettingsSection>
+
+                        <SettingsSection title="ルール">
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">表示件数</v-list-item-title>
+                                </div>
+                                <v-spacer></v-spacer>
+                                <v-select :items="rulesLengthItems" v-model="storageModel.tmp.rulesLength" class="guide-time"></v-select>
+                            </div>
+                        </SettingsSection>
+
+                        <SettingsSection title="ビデオプレーヤ">
+                            <div class="my-2">
+                                <v-list-item-title class="text-subtitle-1">キャプチャに合成する内容</v-list-item-title>
+                                <v-select
+                                    v-model="storageModel.tmp.captureCaptionMode"
+                                    :items="[
+                                        { title: '映像のみ', value: 'video' },
+                                        { title: '字幕を合成', value: 'caption' },
+                                        { title: '字幕と実況コメントを合成', value: 'caption-comment' },
+                                    ]"
+                                ></v-select>
+                            </div>
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div><v-list-item-title class="text-subtitle-1">キャプチャ画像をクリップボードにもコピー</v-list-item-title></div>
+                                <v-spacer></v-spacer>
+                                <v-switch v-model="storageModel.tmp.captureCopyToClipboard"></v-switch>
+                            </div>
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div class="flex-grow-1" style="flex: 1 1 auto; min-width: 0">
+                                    <v-list-item-title class="text-subtitle-1">キャプチャをサーバのライブラリにも保存</v-list-item-title>
+                                    <v-list-item-subtitle>この端末の設定です。保存されると「キャプチャ」画面から見られます</v-list-item-subtitle>
+                                </div>
+                                <v-spacer></v-spacer>
+                                <v-switch v-model="storageModel.tmp.captureSaveToServer" hide-details></v-switch>
+                            </div>
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div><v-list-item-title class="text-subtitle-1">キャプチャに番組情報を埋め込む</v-list-item-title></div>
+                                <v-spacer></v-spacer>
+                                <v-switch v-model="storageModel.tmp.captureEmbedMetadata"></v-switch>
+                            </div>
+                            <div class="my-2">
+                                <v-list-item-title class="text-subtitle-1">保存形式</v-list-item-title>
+                                <v-select v-model="storageModel.tmp.captureFormat" :items="[{ title: 'JPEG', value: 'jpeg' }, { title: 'PNG', value: 'png' }]" hint="PNG には番組情報 (EXIF) を埋め込みません" persistent-hint></v-select>
+                            </div>
+                            <SettingsRow title="字幕の縁取りを強制する" description="aribb24.js 使用時に有効になります" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isForceEnableSubtitleStroke"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="CM を自動でスキップする" description="録画再生で CM チャプターの開始を跨ぐと自動で飛ばします" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isEnableCmAutoSkip"></v-switch>
+                            </SettingsRow>
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div style="flex: 1 1 auto; min-width: 0">
+                                    <v-list-item-title class="text-subtitle-1" style="white-space: normal">PiP で映像と字幕・実況を出す</v-list-item-title>
+                                    <v-list-item-subtitle style="white-space: normal">対応ブラウザでは PiP ボタンが専用の小窓を開きます。データ放送の表示中と非対応のブラウザは従来の PiP になります</v-list-item-subtitle>
+                                </div>
+                                <v-spacer></v-spacer>
+                                <v-switch v-model="storageModel.tmp.isUseDocumentPictureInPicture"></v-switch>
+                            </div>
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div style="flex: 1 1 auto; min-width: 0">
+                                    <v-list-item-title class="text-subtitle-1" style="white-space: normal">キーボードショートカットを使う</v-list-item-title>
+                                    <v-list-item-subtitle style="white-space: normal">視聴画面で K・M・P キー、録画視聴では N キーも使えます。入力欄にフォーカスがあるときは無効です</v-list-item-subtitle>
+                                </div>
+                                <v-spacer></v-spacer>
+                                <v-switch v-model="storageModel.tmp.isEnableKeyboardShortcut"></v-switch>
+                            </div>
+                            <v-btn variant="text" @click="showKeyboardShortcutList = !showKeyboardShortcutList">ショートカット一覧を{{ showKeyboardShortcutList ? '閉じる' : '表示' }}</v-btn>
+                            <v-table v-if="showKeyboardShortcutList" density="compact" class="mb-2">
+                                <tbody>
+                                    <tr v-for="row in keyboardShortcutRows" :key="row.keys">
+                                        <th class="text-no-wrap" style="width: 40%">{{ row.keys }}</th>
+                                        <td>{{ row.description }}</td>
+                                    </tr>
+                                </tbody>
+                            </v-table>
+                            <SettingsRow title="ニコニコ実況コメントを表示する" description="ライブ視聴時に NX-Jikkyo のコメントを弾幕表示します" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isEnableJikkyoComment"></v-switch>
+                            </SettingsRow>
+                            <v-btn variant="text" @click="showJikkyoMuteDialog = true">実況コメントのミュート設定</v-btn>
+                            <JikkyoCommentMuteDialog v-model="showJikkyoMuteDialog"></JikkyoCommentMuteDialog>
+                            <SettingsRow title="実況コメントを投稿する" description="NX-Jikkyo のライブ実況へ匿名で投稿します" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isEnableJikkyoCommentPost"></v-switch>
+                            </SettingsRow>
+                            <div class="my-2">
+                                <v-list-item-title class="text-subtitle-1">実況コメントサーバー (NX-Jikkyo)</v-list-item-title>
+                                <v-text-field v-model="storageModel.tmp.jikkyoServerUrl" label="URL"></v-text-field>
+                            </div>
+                            <div class="my-2">
+                                <v-list-item-title class="text-subtitle-1">実況コメントの表示タイミング微調整</v-list-item-title>
+                                <v-list-item-subtitle>
+                                    ライブ視聴時のコメントは、放送波の時刻 (TDT/TOT) と再生バッファから配信遅延を自動で補正します。それでもずれる場合に秒数で微調整します
+                                    (正の値でコメントを遅らせ、負の値で早めます)
+                                </v-list-item-subtitle>
+                                <v-text-field
+                                    v-model.number="storageModel.tmp.jikkyoLiveOffsetSec"
+                                    type="number"
+                                    step="0.5"
+                                    label="オフセット (秒)"
+                                    style="max-width: 200px"
+                                ></v-text-field>
+                            </div>
+                        </SettingsSection>
 
                         <template v-if="isShowNextUpPanelSetting">
-                            <v-divider></v-divider>
-
-                            <v-list-item three-line>
-                                <div class="v-list-item-content">
-                                    <div class="title">Next Up パネル</div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">新着タブの連続再生</v-list-item-title>
-                                            <v-list-item-subtitle>
-                                                有効にすると新着タブ選択時も再生終了前にカウントダウンして自動で次を再生します (シリーズタブは常時有効)
-                                            </v-list-item-subtitle>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-switch v-model="storageModel.tmp.isEnableNextUpAutoPlayForLatestTab"></v-switch>
+                            <SettingsSection title="Next Up パネル">
+                                <div class="my-2 d-flex flex-row align-center">
+                                    <div>
+                                        <v-list-item-title class="text-subtitle-1">新着タブの連続再生</v-list-item-title>
+                                        <v-list-item-subtitle>
+                                            有効にすると新着タブ選択時も再生終了前にカウントダウンして自動で次を再生します (シリーズタブは常時有効)
+                                        </v-list-item-subtitle>
                                     </div>
+                                    <v-spacer></v-spacer>
+                                    <v-switch v-model="storageModel.tmp.isEnableNextUpAutoPlayForLatestTab"></v-switch>
                                 </div>
-                            </v-list-item>
+                            </SettingsSection>
                         </template>
 
-                        <v-divider></v-divider>
-
-                        <v-list-item three-line>
-                            <div class="v-list-item-content">
-                                <div class="title">SNS 投稿</div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">視聴画面に SNS 投稿パネルを表示する</v-list-item-title>
-                                        <v-list-item-subtitle>連携アカウントが 1 件もない場合はタブ自体を表示しません</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.isEnableSnsPanel"></v-switch>
+                        <SettingsSection title="SNS 投稿">
+                            <SettingsRow title="視聴画面に SNS 投稿パネルを表示する" description="連携アカウントが 1 件もない場合はタブ自体を表示しません" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isEnableSnsPanel"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="投稿とタイムラインを同時表示する" description="狭い画面ではこの設定に関わらずタブ切り替えになります" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.snsUseSplitPanelView"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="本文のライブプレビューを表示する" description="入力中の本文をカスタム絵文字・MFM 装飾込みで下に表示します" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.snsEnableComposePreview"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="局タグを自動追加" description="放送局名から解決したハッシュタグを自動で合成します" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.snsAutoAddChannelHashtag"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="番組タグを自動追加" description="番組概要・詳細から抽出したハッシュタグを自動で合成します" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.snsAutoAddProgramHashtag"></v-switch>
+                            </SettingsRow>
+                            <div class="my-2 d-flex flex-row align-center">
+                                <div>
+                                    <v-list-item-title class="text-subtitle-1">ハッシュタグの挿入位置</v-list-item-title>
                                 </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">投稿とタイムラインを同時表示する</v-list-item-title>
-                                        <v-list-item-subtitle>狭い画面ではこの設定に関わらずタブ切り替えになります</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.snsUseSplitPanelView"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">本文のライブプレビューを表示する</v-list-item-title>
-                                        <v-list-item-subtitle>入力中の本文をカスタム絵文字・MFM 装飾込みで下に表示します</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.snsEnableComposePreview"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">局タグを自動追加</v-list-item-title>
-                                        <v-list-item-subtitle>放送局名から解決したハッシュタグを自動で合成します</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.snsAutoAddChannelHashtag"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">番組タグを自動追加</v-list-item-title>
-                                        <v-list-item-subtitle>番組概要・詳細から抽出したハッシュタグを自動で合成します</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.snsAutoAddProgramHashtag"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">ハッシュタグの挿入位置</v-list-item-title>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-select :items="snsHashtagPositionItems" v-model="storageModel.tmp.snsHashtagPosition" class="sns-hashtag-position"></v-select>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">番組切り替え時にハッシュタグをリセット</v-list-item-title>
-                                        <v-list-item-subtitle>無効にすると手で編集したハッシュタグを次の番組でも保持します</v-list-item-subtitle>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.snsResetHashtagOnProgramSwitch"></v-switch>
-                                </div>
-                                <div class="my-2 d-flex flex-row align-center">
-                                    <div>
-                                        <v-list-item-title class="text-subtitle-1">投稿後にパネルを畳む</v-list-item-title>
-                                    </div>
-                                    <v-spacer></v-spacer>
-                                    <v-switch v-model="storageModel.tmp.snsFoldPanelAfterPost"></v-switch>
-                                </div>
-                                <v-btn block variant="outlined" class="mt-2" to="/settings/sns">SNS 連携アカウントを管理</v-btn>
+                                <v-spacer></v-spacer>
+                                <v-select :items="snsHashtagPositionItems" v-model="storageModel.tmp.snsHashtagPosition" class="sns-hashtag-position"></v-select>
                             </div>
-                        </v-list-item>
+                            <SettingsRow title="番組切り替え時にハッシュタグをリセット" description="無効にすると手で編集したハッシュタグを次の番組でも保持します" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.snsResetHashtagOnProgramSwitch"></v-switch>
+                            </SettingsRow>
+                            <SettingsRow title="投稿後にパネルを畳む" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.snsFoldPanelAfterPost"></v-switch>
+                            </SettingsRow>
+                            <v-btn block variant="outlined" class="mt-2" to="/settings/sns">SNS 連携アカウントを管理</v-btn>
+                        </SettingsSection>
 
                         <v-card-actions class="flex-wrap">
                             <!-- 未保存であることは最上部の追従バーが担うため、ここは保存済みの表示だけ -->
@@ -801,8 +590,7 @@
                             <v-btn variant="text" v-on:click="reset">リセット</v-btn>
                             <v-btn variant="text" color="primary" v-on:click="save">保存</v-btn>
                         </v-card-actions>
-                    </v-card>
-                    <div style="visibility: hidden">dummy</div>
+                    </div>
                 </v-container>
             </div>
         </transition>
@@ -810,6 +598,8 @@
 </template>
 
 <script lang="ts">
+import SettingsRow from '@/components/settings/SettingsRow.vue';
+import SettingsSection from '@/components/settings/SettingsSection.vue';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
 import JikkyoCommentMuteDialog from '@/components/watch/JikkyoCommentMuteDialog.vue';
 import container from '@/model/ModelContainer';
@@ -857,6 +647,8 @@ interface SelectItem {
 
 @Component({
     components: {
+        SettingsRow,
+        SettingsSection,
         TitleBar,
         CustomStreamPresetEditor,
         JikkyoCommentMuteDialog,
@@ -887,9 +679,23 @@ class Settings extends Vue {
     public receiverRegionCode = '0000';
     public showClearNvramDialog = false;
     public showAppDiagnosticsDialog = false;
+    public showClearOfflineDialog = false;
+    public clearingOfflineCache = false;
+
     public async clearOfflineApiCache(): Promise<void> {
-        await OfflineApiCache.clear().catch(() => undefined);
-        window.dispatchEvent(new CustomEvent('offline-api-cache-cleared'));
+        if (this.clearingOfflineCache) return;
+        this.clearingOfflineCache = true;
+        try {
+            await OfflineApiCache.clear();
+            this.showClearOfflineDialog = false;
+            window.dispatchEvent(new CustomEvent('offline-api-cache-cleared'));
+            this.snackbarState.open({ text: '端末のオフライン用データを消去しました', color: 'success' });
+        } catch (error) {
+            console.error(error);
+            this.snackbarState.open({ text: '端末のオフライン用データを消去できませんでした', color: 'error' });
+        } finally {
+            this.clearingOfflineCache = false;
+        }
     }
     public prefectureItems = [
         '北海道',
@@ -1203,18 +1009,20 @@ class Settings extends Vue {
 
     set shouldUseOSColorTheme(value: boolean) {
         this.storageModel.tmp.shouldUseOSColorTheme = value;
-        if (value) {
-            this.isForceDarkTheme = this.colorThemeState.isTmpDarkTheme();
-        }
+        this.applyDraftColorMode();
     }
 
     get isForceDarkTheme(): boolean {
-        return this.storageModel.tmp.isForceDarkTheme;
+        return this.colorThemeState.isTmpDarkTheme();
     }
 
     set isForceDarkTheme(value: boolean) {
         this.storageModel.tmp.isForceDarkTheme = value;
-        this.$vuetify.theme.change(value ? 'dark' : 'light');
+        this.applyDraftColorMode();
+    }
+
+    private applyDraftColorMode(): void {
+        this.$vuetify.theme.change(this.colorThemeState.isTmpDarkTheme() ? 'dark' : 'light');
     }
 
     get themeColor(): ThemeColorUtil.ThemeColorType {
@@ -1233,7 +1041,7 @@ class Settings extends Vue {
 
     public created(): void {
         this.loadReceiverInfo();
-        this.isForceDarkTheme = this.colorThemeState.isTmpDarkTheme();
+        this.applyDraftColorMode();
 
         for (let i = 1; i <= 24; i++) {
             this.guideLengthItems.push({
@@ -1261,8 +1069,6 @@ class Settings extends Vue {
             this.searchLengthItems.push(item);
         }
 
-        // 上の isForceDarkTheme の代入で tmp が動くため、その後に控える
-        // (OS テーマ連動時は保存値と実際のテーマが食い違い、常に未保存扱いになってしまう)
         this.updateSavedSnapshot();
     }
 
@@ -1498,7 +1304,7 @@ class Settings extends Vue {
     public reset(): void {
         this.storageModel.tmp = this.storageModel.getDefaultValue();
         ThemeColorUtil.apply(this.$vuetify.theme, this.colorThemeState.getTmpThemeColor());
-        this.$vuetify.theme.change(this.colorThemeState.isDarkTheme() ? 'dark' : 'light');
+        this.applyDraftColorMode();
     }
 
     /**
@@ -1552,6 +1358,16 @@ export default toNative(Settings);
 </script>
 
 <style lang="sass" scoped>
+.settings-sections
+    max-width: 800px
+    padding-block-end: 16px
+
+.settings-sections :deep(.v-list-item-subtitle)
+    white-space: normal
+    overflow-wrap: anywhere
+    -webkit-line-clamp: unset
+
+
 // スクロールしても画面上端に留まる。
 // top を 0 にすると固定表示のヘッダー (v-app-bar) の裏へ潜って見えなくなるため、
 // Vuetify がレイアウトから算出しているヘッダーの高さ (--v-layout-top) だけ下げる

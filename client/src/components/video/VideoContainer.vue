@@ -10,11 +10,12 @@
             </div>
             <div class="video-wrap">
                 <NormalVideo
-                    v-if="(videoParam.type == 'Normal' || videoParam.type == 'ExternalDlna') && nativeRecordedWanted === false"
+                    v-if="(videoParam.type == 'Normal' || videoParam.type == 'ExternalDlna') && nativeRecordedWanted === false && nativeExternalSource === null"
                     ref="video"
                     v-bind:programName="programName"
                     v-model:videoSrc="videoParam.src"
                     v-bind:videoFileId="videoParam.videoFileId ?? null"
+                    v-bind:playbackType="externalDlnaPlaybackType"
                     v-bind:jikkyoChannelId="videoParam.jikkyoChannelId"
                     v-bind:jikkyoStartAt="videoParam.jikkyoStartAt"
                     v-bind:jikkyoEndAt="videoParam.jikkyoEndAt"
@@ -118,13 +119,15 @@
                     v-on:screenshotRequest="onScreenshotRequest"
                 ></OfflineHevcVideo>
                 <NativeVideo
-                    v-if="nativeLiveSource !== null || (nativeRecordedSource !== null && nativeResumeLoaded)"
+                    v-if="nativeLiveSource !== null || (nativeRecordedSource !== null && nativeResumeLoaded) || nativeExternalSource !== null"
                     ref="nativeVideo"
                     v-bind:channelId="nativeLiveSource?.channelId ?? 0"
                     v-bind:mode="nativeLiveSource?.mode ?? nativeRecordedSource?.mode ?? 0"
-                    v-bind:isLive="nativeRecordedSource === null"
+                    v-bind:isLive="nativeExternalSource === null && nativeRecordedSource === null"
                     v-bind:videoFileId="nativeRecordedSource?.videoFileId ?? 0"
                     v-bind:recordedId="nativeRecordedSource !== null ? ('recordedId' in videoParam ? videoParam.recordedId : mediaRecordedId) : null"
+                    v-bind:externalPath="nativeExternalSource"
+                    v-bind:isExternalSource="nativeExternalSource !== null"
                     v-bind:initialPosition="nativeInitialPosition"
                     v-bind:durationSeconds="nativeRecordedDuration"
                     v-bind:hlsMode="nativeRecordedHlsMode"
@@ -366,6 +369,7 @@ import IPlaybackOptionsState from '@/model/state/video/IPlaybackOptionsState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import StreamSupportUtil from '@/util/StreamSupportUtil';
 import { isOriginalHevcPlayback } from '@/util/PlaybackProfileSelectUtil';
+import { buildExternalDlnaGatewayPath, getExternalDlnaWebPlaybackType } from '@/util/ExternalDlnaParamUtil';
 import {
     canRecoverPlaybackFreeze,
     createPlaybackFreezeRecoveryState,
@@ -440,11 +444,20 @@ class VideoContainer extends Vue {
         return this.$vuetify.display.smAndDown;
     }
     /**
-     * 外部録画 (DLNA) か。Range 非対応の直接配信のためシークを止め、通常録画の保存先が無いためキャプチャも出さない
+     * 外部録画 (DLNA) か。Range 非対応のためシークを止め、通常録画の保存先が無いためキャプチャも出さない
      * @return boolean
      */
     public get isExternalDlnaPlayback(): boolean {
         return this.videoParam.type === 'ExternalDlna';
+    }
+    public get externalDlnaPlaybackType(): 'normal' | 'mpegts' {
+        return this.videoParam.type === 'ExternalDlna' ? getExternalDlnaWebPlaybackType(this.videoParam.mimeType) : 'normal';
+    }
+    public get nativeExternalSource(): string | null {
+        const param = this.videoParam;
+        if (param.type !== 'ExternalDlna' || this.nativeFallback || getNativeOs() !== 'android') return null;
+        if (shouldUseNativePlayer({ isNativeApp: isNativeApp(), enabled: readNativePlayerSettings().enabled, isLive: false }) === false) return null;
+        return buildExternalDlnaGatewayPath(param.src, window.location.href);
     }
     /** シークを止めている理由 (ツールチップ) */
     public get seekLockedTitle(): string {

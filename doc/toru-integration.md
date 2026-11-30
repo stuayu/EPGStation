@@ -35,7 +35,9 @@ EPGSTATION_TORNE_VERSION=...
 
 ## API
 
-`GET /api/schedules/toru-counts` は任意の `programIds` (カンマ区切り、最大500件) と `regionId` を受け付ける。未取得番組は items に含めず、0 は count=0 で返す。対応放送波は GR / NW1〜NW40、BS、CS に限り、BS4K や SKY などを BS / CS へ読み替えない。ランキング API は `startAt` / `endAt`、放送グループ、地域、genre、無料放送、放送中の除外、予約カテゴリ (`reserved` / `unreserved` / `conflict` / `skipped` / `duplicate`)、sort、offset、limit を受け付け、フィルターとソート後にページングする。期間は express-openapi が数値へ変換しないため、サーバが数字の文字列を数値に直してから判定する (数字として読めない値は 400)。並べ替えと絞り込みは番組エンティティとトル数だけで行い、番組詳細 (`getSchedule`) はページに載る番組だけ取得する (期間内の全番組へ取得を掛けると 1 週間分で約 50 秒かかっていた)。予約と録画状態は番組IDをまとめて検索し、N+1 の状態照会はしない。`recordingStatus=completed` の録画だけを `recorded` とし、失敗・部分録画・中止・状態不明は `unknown` にする。ランキングの未取得値は `toru: null`。
+`GET /api/schedules/toru-counts` は任意の `programIds` (カンマ区切り、最大500件) と `regionId` を受け付ける。未取得番組は items に含めず、0 は count=0 で返す。対応放送波は GR / NW1〜NW40、BS、CS に限り、BS4K や SKY などを BS / CS へ読み替えない。ランキングウィジェットの既定ソートはトル数順。保存済みの人気度順・放送開始順は維持し、画面に現在の順位指標を表示する。
+
+ランキング API は `startAt` / `endAt`、放送グループ、地域、genre、無料放送、放送中の除外、予約カテゴリ (`reserved` / `unreserved` / `conflict` / `skipped` / `duplicate`)、sort、offset、limit を受け付け、フィルターとソート後にページングする。 `groupBroadcasts=true` は番組名・説明・放送開始・終了が一致する異なる局の同時放送をページング前に集約する。代表値は最大トル数の局とし、応答の `broadcasts` に局別の番組時刻・トル数・予約状態を残す。説明または時刻が異なる番組は集約しない。期間は express-openapi が数値へ変換しないため、サーバが数字の文字列を数値に直してから判定する (数字として読めない値は 400)。並べ替えと絞り込みは番組エンティティとトル数だけで行い、番組詳細 (`getSchedule`) はページに載る番組だけ取得する (期間内の全番組へ取得を掛けると 1 週間分で約 50 秒かかっていた)。予約と録画状態は番組IDをまとめて検索し、N+1 の状態照会はしない。`recordingStatus=completed` の録画だけを `recorded` とし、失敗・部分録画・中止・状態不明は `unknown` にする。ランキングの未取得値は `toru: null`。
 
 手動更新は管理者のみ。認証情報不足・機能無効は 503、15 分内の再要求は 429、上流取得失敗は資格情報や応答内容を含めず 502 とする。更新中の同時要求は同じ更新 Promise を共有する。
 

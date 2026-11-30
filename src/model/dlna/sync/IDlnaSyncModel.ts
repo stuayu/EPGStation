@@ -39,6 +39,8 @@ export interface DlnaPlaybackResourceInfo {
     /** 候補には移動専用の版は含めないため常に false (項目の形を揃えるため残す) */
     isMoveOnly: false;
     isDtcp: boolean;
+    /** 機器が広告した MIME 型。未指定・不正な値は null */
+    mimeType: string | null;
     durationMs: number | null;
     resolution: string | null;
     /** DLNA.ORG_OP の時間シーク対応を機器が広告しているか。確認できなければ false */

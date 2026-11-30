@@ -4,13 +4,14 @@ const test = require('node:test');
 
 const DAY = 24 * 60 * 60 * 1000;
 
-test('ランキングの初期条件は今後1週間・総合・人気度順・全予約状態・放送中を含む', async () => {
+test('ランキングの初期条件は今後1週間・総合・トル数順・同時放送集約・全予約状態・放送中を含む', async () => {
     const q = await import('../../client/src/util/RankingQueryUtil.mjs');
     const now = new Date(2026, 10, 29, 12, 0, 0).getTime();
     const query = q.buildRankingQuery(q.DEFAULT_RANKING_FILTER, now, 0);
     assert.equal(query.startAt, now);
     assert.equal(query.endAt, now + 7 * DAY);
-    assert.equal(query.sort, 'popularity');
+    assert.equal(query.sort, 'toruCount');
+    assert.equal(query.groupBroadcasts, true);
     assert.equal(query.includeOnAir, true);
     assert.equal(query.reservation, 'reserved,unreserved,conflict,skipped,duplicate');
     assert.equal(query.offset, 0);
@@ -44,7 +45,7 @@ test('不正な条件は既定値へ戻し、放送波・地域・ジャンル�
     assert.equal(f.range, 'week');
     assert.equal(f.groupId, null);
     assert.equal(f.regionId, null);
-    assert.equal(f.sort, 'popularity');
+    assert.equal(f.sort, 'toruCount');
     assert.equal(f.genre, null);
     assert.deepEqual([...f.reservations], ['reserved']);
     const g = q.normalizeRankingFilter({ groupId: 5, regionId: 23, genre: 7, isFree: true, includeOnAir: false });
@@ -54,6 +55,8 @@ test('不正な条件は既定値へ戻し、放送波・地域・ジャンル�
     assert.equal(query.genre, 7);
     assert.equal(query.isFree, true);
     assert.equal(query.includeOnAir, false);
+    assert.equal(query.groupBroadcasts, true);
+    assert.equal(q.buildRankingQuery({ groupBroadcasts: false }, 0, 0).groupBroadcasts, false);
 });
 
 test('ページングは20件・最大100件、offset と limit を範囲に収める', async () => {

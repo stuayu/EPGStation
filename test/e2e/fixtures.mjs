@@ -92,10 +92,11 @@ const folder = {
     stale: false,
 };
 
-const api = {
+export const api = {
     'GET /api/auth': { enabled: false, initialized: true, user: null, allowAnonymous: false },
     'GET /api/auth/media-token': { token: null },
     'GET /api/config': {
+        broadcast: { GR: true },
         socketIOPort: 0,
         useDedicatedSocketIOPort: false,
         encode: [],
@@ -146,6 +147,7 @@ export const test = base.extend({
             if (url.pathname.startsWith('/socket.io/')) return route.abort();
             if (!url.pathname.startsWith('/api/')) return route.continue();
             const key = `${request.method()} ${url.pathname}`;
+            if (/^GET \/api\/dlna\/devices\/\d+\/items\/\d+\/stream$/.test(key)) return route.abort();
             if (responses.has(key)) return route.fulfill(responses.get(key));
             if (key === 'GET /api/dlna/devices/1/items') {
                 const items = url.searchParams.get('parentId') === '0' ? [folder] : [];

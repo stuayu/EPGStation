@@ -52,6 +52,12 @@ const hasVideoMime = (protocolInfo: string): boolean => {
     return /^video\/[^\s;]+/i.test(mime.trim());
 };
 
+/** API へ返す動画 MIME 型。DLNA protocolInfo から有効な type/subtype だけを公開する。 */
+const videoMimeFromProtocolInfo = (protocolInfo: string): string | null => {
+    const mime = protocolInfo.split(':')[2]?.trim() ?? '';
+    return /^video\/[a-z0-9.+-]+$/i.test(mime) ? mime.toLowerCase() : null;
+};
+
 /**
  * DLNA.ORG_OP の先頭 1 文字 (time seek) が 1 のときだけ時間シークを対応とみなす。
  * 機器が広告しない・読めないときは false (HTTP の Byte Range とは区別する)。
@@ -76,6 +82,7 @@ const toResourceInfo = (resource: DlnaResource): DlnaPlaybackResourceInfo => ({
     isConverted: resource.isConverted ?? null,
     isMoveOnly: false,
     isDtcp: resource.isDtcp === true,
+    mimeType: videoMimeFromProtocolInfo(resource.protocolInfo ?? ''),
     durationMs: resource.durationMs ?? null,
     resolution: resource.resolution ?? null,
     supportsTimeSeek: supportsTimeSeekFromProtocolInfo(resource.protocolInfo ?? ''),

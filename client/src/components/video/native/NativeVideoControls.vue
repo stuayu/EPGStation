@@ -2,6 +2,7 @@
     <div class="native-video-bar" :class="{ 'is-hidden': isBarHidden }" @pointerdown="onBarPointerDown" @focusin="onBarFocusIn" @focusout="onBarFocusOut">
         <NativeSeekBar
             :is-live="isLive"
+            :is-external="isExternal"
             :ready="ready"
             :display-position="displayPosition"
             :total-duration="totalDuration"
@@ -30,14 +31,14 @@
                     <input class="native-video-volume-slider" type="range" min="0" max="1" step="0.01" :value="volume"
                         aria-label="音量" @input="onVolumeInput" />
                 </div>
-                <span v-if="isLive === false" class="native-video-time">{{ timeText }}</span>
-                <button v-else type="button" class="native-video-live" aria-label="ライブの最新位置へ移動" :disabled="!ready" @click="$emit('syncLive')">LIVE</button>
+                <span v-if="isLive === false && isExternal === false" class="native-video-time">{{ timeText }}</span>
+                <button v-else-if="isLive" type="button" class="native-video-live" aria-label="ライブの最新位置へ移動" :disabled="!ready" @click="$emit('syncLive')">LIVE</button>
             </div>
             <div class="native-video-group native-video-group-right">
                 <v-btn class="native-video-btn" :class="{ 'is-spinning': reloading }" icon="mdi-reload"
                     aria-label="再読み込み" title="再読み込み" variant="text" color="white"
                     :disabled="reloading" @click="$emit('reload')"></v-btn>
-                <v-btn class="native-video-btn" icon="mdi-camera" aria-label="キャプチャ" title="キャプチャ"
+                <v-btn v-if="!isExternal" class="native-video-btn" icon="mdi-camera" aria-label="キャプチャ" title="キャプチャ"
                     variant="text" color="white" :disabled="capturing || !ready" @click="$emit('capture')"></v-btn>
                 <v-menu :model-value="menuActive" location="top end" :close-on-content-click="false" @update:model-value="onMenuUpdate">
                     <template #activator="{ props: activatorProps }">
@@ -52,15 +53,15 @@
                                         append-icon="mdi-chevron-right" @click="settingsPage = 'quality'"></v-list-item>
                                     <v-list-item v-if="audioTracks > 1" title="音声" :subtitle="audioTrack === null ? '' : audioLabel(audioTrack)"
                                         append-icon="mdi-chevron-right" @click="settingsPage = 'audio'"></v-list-item>
-                                    <v-list-item v-if="!isLive" title="再生速度" :subtitle="formatRate(playbackRate)"
+                                    <v-list-item v-if="!isLive && !isExternal" title="再生速度" :subtitle="formatRate(playbackRate)"
                                         append-icon="mdi-chevron-right" @click="settingsPage = 'speed'"></v-list-item>
-                                    <v-list-item v-if="!isLive" :title="loop ? 'ループ再生：オン' : 'ループ再生：オフ'"
+                                    <v-list-item v-if="!isLive && !isExternal" :title="loop ? 'ループ再生：オン' : 'ループ再生：オフ'"
                                         @click="$emit('toggleLoop')"></v-list-item>
                                     <v-list-item v-if="hasComments" :title="commentsVisible ? '実況表示：オン' : '実況表示：オフ'"
                                         @click="$emit('toggleComments')"></v-list-item>
-                                    <v-list-item v-if="!isLive" :title="cmAutoSkip ? 'CM 自動スキップ：オン' : 'CM 自動スキップ：オフ'"
+                                    <v-list-item v-if="!isLive && !isExternal" :title="cmAutoSkip ? 'CM 自動スキップ：オン' : 'CM 自動スキップ：オフ'"
                                         @click="$emit('toggleCmSkip')"></v-list-item>
-                                    <v-list-item title="詳細統計" @click="onOpenStatistics"></v-list-item>
+                                    <v-list-item v-if="!isExternal" title="詳細統計" @click="onOpenStatistics"></v-list-item>
                                 </template>
                                 <template v-else>
                                     <v-list-item title="設定へ戻る" prepend-icon="mdi-chevron-left" @click="settingsPage = 'main'"></v-list-item>
@@ -114,6 +115,9 @@ import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
 class NativeVideoControls extends Vue {
     @Prop({ default: true })
     public isLive!: boolean;
+
+    @Prop({ default: false })
+    public isExternal!: boolean;
 
     @Prop({ default: false })
     public ready!: boolean;

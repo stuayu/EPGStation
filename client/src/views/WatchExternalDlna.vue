@@ -59,7 +59,7 @@ import { describeDlnaResource } from '@/util/DlnaItemUtil';
 import type { DlnaPlaybackView } from '@/util/DlnaPlaybackUtil';
 import {
     buildDlnaStreamPath,
-    describeDlnaStreamFailure,
+    getDefaultPlaybackResource,
     getPlaybackAvailability,
     playbackResourceToSummary,
 } from '@/util/DlnaPlaybackUtil';
@@ -117,8 +117,13 @@ class WatchExternalDlna extends Vue {
         await this.load();
     }
 
+    public beforeUnmount(): void {
+        // 画面離脱後に完了した再生可否要求が表示を更新しないようにする。
+        this.loadSeq++;
+    }
+
     /**
-     * 再生可否を確認し、配信 URL の先頭だけを試してから映像を組み立てる。
+     * 再生可否を確認してから映像を組み立てる。
      * 失敗時は理由を表示し、映像コンポーネントは作らない
      */
     public async load(): Promise<void> {
@@ -142,20 +147,18 @@ class WatchExternalDlna extends Vue {
                 this.errorText = view.detail === null ? view.message : `${view.message} (${view.detail})`;
                 return;
             }
-            if (view.resources.some(resource => resource.index === target.resource) === false) {
+            const selectedResource = target.resource === null
+                ? getDefaultPlaybackResource(view.resources)
+                : view.resources.find(resource => resource.index === target.resource) ?? null;
+            if (selectedResource === null) {
                 this.errorText = '指定された画質は、この録画の再生候補にありません。録画の詳細から選び直してください';
                 return;
             }
 
-            const src = buildDlnaStreamPath(target.deviceId, target.itemId, target.resource);
-            const status = await this.probeStream(src);
-            if (seq !== this.loadSeq) return;
-            if (status !== null) {
-                this.errorText = describeDlnaStreamFailure(status);
-                return;
-            }
-
-            this.videoParam = buildExternalDlnaParam(target, src);
+            const selectedTarget = { ...target, resource: selectedResource.index };
+            this.target = selectedTarget;
+            const src = buildDlnaStreamPath(selectedTarget.deviceId, selectedTarget.itemId, selectedTarget.resource);
+            this.videoParam = buildExternalDlnaParam(selectedTarget, src, selectedResource.mimeType);
             this.videoKey++;
         } catch (err) {
             console.error(err);
@@ -167,18 +170,6 @@ class WatchExternalDlna extends Vue {
         }
     }
 
-    /**
-     * 配信 URL へ GET して応答の状態だけを見る。本文は読まずに打ち切る (機器から全体を取り込まないため)。
-     * @param src: string 配信 URL (相対)
-     * @return number | null 成功なら null、失敗なら HTTP ステータス
-     */
-    private async probeStream(src: string): Promise<number | null> {
-        const controller = new AbortController();
-        const response = await fetch(src, { method: 'GET', cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
-        controller.abort();
-
-        return response.ok === true ? null : response.status;
-    }
 }
 
 export default toNative(WatchExternalDlna);

@@ -88,6 +88,7 @@ export interface ToruRankingSettings extends WidgetCommonSettings {
     limit: number;
     period: 'today' | 'tomorrow' | 'threeDays' | 'week';
     sort: 'popularity' | 'toru' | 'startAt';
+    aggregateBroadcasts: boolean;
 }
 
 export interface FollowedSeriesSettings extends WidgetCommonSettings {
@@ -315,6 +316,7 @@ export const WIDGET_SETTINGS_SCHEMA: { [K in DashboardWidgetKind]: readonly Widg
         { key: 'sort', label: '並び順', type: 'select', options: [
             { value: 'popularity', title: '人気度' }, { value: 'toru', title: 'トル数' }, { value: 'startAt', title: '放送開始' },
         ] },
+        { key: 'aggregateBroadcasts', label: '同じ番組を放送局ごとに集約', type: 'boolean' },
     ],
     followedSeries: [LIMIT_FIELD],
     recording: [
@@ -377,7 +379,7 @@ export function defaultWidgetSettings(kind: DashboardWidgetKind): WidgetSettings
         case 'featuredPrograms':
             return { kind, customTitle: '', limit: 5, hours: 24 };
         case 'toruRanking':
-            return { kind, customTitle: '', limit: 10, period: 'today', sort: 'popularity' };
+            return { kind, customTitle: '', limit: 10, period: 'today', sort: 'toru', aggregateBroadcasts: true };
         case 'recording':
             return { kind, customTitle: '', limit: 5, showProgress: true };
         case 'recentRecordings':
@@ -471,6 +473,7 @@ export function normalizeWidgetSettings(kind: DashboardWidgetKind, raw: unknown)
                 sort: pickOption(src.sort, [
                     { value: 'popularity', title: '人気度' }, { value: 'toru', title: 'トル数' }, { value: 'startAt', title: '放送開始' },
                 ], base.sort),
+                aggregateBroadcasts: pickBool(src.aggregateBroadcasts, base.aggregateBroadcasts),
             };
         case 'recording':
             return { kind: base.kind, customTitle, limit: clampInt(src.limit, 1, 20, base.limit), showProgress: pickBool(src.showProgress, base.showProgress) };

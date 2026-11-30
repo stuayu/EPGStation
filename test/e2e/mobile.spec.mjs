@@ -22,6 +22,13 @@ test('長い外部機器名とフォルダを表示し、タッチ端末でも�
     const folder = page.getByRole('button', { name: longFolder, exact: true });
     await expectInViewport(folder);
     await expectNoPageOverflow(page);
+    const dimensions = await folder.evaluate(button => {
+        const bounds = button.getBoundingClientRect();
+        const title = button.querySelector('.folder-title').getBoundingClientRect();
+        return { height: bounds.height, top: title.top - bounds.top, bottom: bounds.bottom - title.bottom };
+    });
+    expect(dimensions.top).toBeGreaterThanOrEqual(0);
+    expect(dimensions.bottom).toBeGreaterThanOrEqual(0);
     await folder.click();
     await expect(page.getByText('この階層に録画・フォルダがありません')).toBeVisible();
     await page.getByRole('button', { name: '機器一覧へ戻る' }).click();

@@ -71,8 +71,19 @@ describe('dashboard builtin layout', async () => {
             assert.equal(saved.revision, 0);
             for (const w of saved.widgets) {
                 assert.equal(w.settingsSchemaVersion, 1);
-                assert.deepEqual(w.settings, {});
+                if (w.type !== 'recentRecordings') assert.deepEqual(w.settings, {});
             }
+        }
+    });
+
+    it('最近の録画の既定件数は端末別で、サーバーとクライアントが一致する', () => {
+        const server = require('../../dist/shared/dashboard/BuiltinDashboardLayout.js');
+        const expected = { desktop: 5, tablet: 4, mobile: 3 };
+        for (const device of DEVICES) {
+            const recent = layout.createBuiltinDashboardLayout(device).widgets.find(w => w.type === 'recentRecordings');
+            const sharedRecent = server.createBuiltinDashboardLayout(device).widgets.find(w => w.type === 'recentRecordings');
+            assert.equal(recent.settings.limit, expected[device]);
+            assert.deepEqual(recent.settings, sharedRecent.settings);
         }
     });
 

@@ -1589,10 +1589,15 @@ export interface ToruReservationSummary {
     ruleId?: RuleId;
 }
 
-export interface ToruRankingItem {
+export interface ToruRankingBroadcast {
     program: ScheduleProgramItem;
     toru: ToruCountItem | null;
     reservation: ToruReservationSummary | 'unknown';
+}
+
+export interface ToruRankingItem extends ToruRankingBroadcast {
+    /** 局間集約が有効で複数局が一致したとき、代表項目と各局の詳細を返す */
+    broadcasts?: ToruRankingBroadcast[];
 }
 
 export interface ToruRankingResponse {

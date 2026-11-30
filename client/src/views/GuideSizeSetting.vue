@@ -4,180 +4,118 @@
         <transition name="page">
             <div v-if="isShow" ref="appContent" class="app-content">
                 <v-container>
-                    <v-card class="mx-auto" max-width="800">
+                    <div class="guide-size-page mx-auto">
                         <div class="guide-size-setting">
-                            <v-list-item three-line>
-                                <div class="v-list-item-content">
-                                    <div class="title">通常表示</div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">チャンネル高さ</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-select
-                                            :items="channelHeightItems"
-                                            v-model="storageModel.tmp.tablet.channelHeight"
-                                            class="size-selector"
-                                        ></v-select>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">チャンネル横幅</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-select
-                                            :items="channelWidthItems"
-                                            v-model="storageModel.tmp.tablet.channelWidth"
-                                            class="size-selector"
-                                        ></v-select>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">チャンネルフォント</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-select
-                                            :items="fontSizeItems"
-                                            v-model="storageModel.tmp.tablet.channelFontsize"
-                                            class="size-selector"
-                                        ></v-select>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">時刻高さ</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-select
-                                            :items="timeHeightItems"
-                                            v-model="storageModel.tmp.tablet.timescaleHeight"
-                                            class="size-selector"
-                                        ></v-select>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">時刻横幅</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-select
-                                            :items="timeWidthItems"
-                                            v-model="storageModel.tmp.tablet.timescaleWidth"
-                                            class="size-selector"
-                                        ></v-select>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">時刻フォント</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-select
-                                            :items="fontSizeItems"
-                                            v-model="storageModel.tmp.tablet.timescaleFontsize"
-                                            class="size-selector"
-                                        ></v-select>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">番組フォント</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-select
-                                            :items="fontSizeItems"
-                                            v-model="storageModel.tmp.tablet.programFontSize"
-                                            class="size-selector"
-                                        ></v-select>
-                                    </div>
-                                </div>
-                            </v-list-item>
+                            <SettingsSection title="通常表示">
+                                <SettingsRow title="チャンネル高さ" v-slot="{ label }">
+                                    <v-select :aria-label="label" hide-details
+                                        :items="channelHeightItems"
+                                        v-model="storageModel.tmp.tablet.channelHeight"
+                                        class="size-selector"
+                                    ></v-select>
+                                </SettingsRow>
+                                <SettingsRow title="チャンネル横幅" v-slot="{ label }">
+                                    <v-select :aria-label="label" hide-details
+                                        :items="channelWidthItems"
+                                        v-model="storageModel.tmp.tablet.channelWidth"
+                                        class="size-selector"
+                                    ></v-select>
+                                </SettingsRow>
+                                <SettingsRow title="チャンネルフォント" v-slot="{ label }">
+                                    <v-select :aria-label="label" hide-details
+                                        :items="fontSizeItems"
+                                        v-model="storageModel.tmp.tablet.channelFontsize"
+                                        class="size-selector"
+                                    ></v-select>
+                                </SettingsRow>
+                                <SettingsRow title="時刻高さ" v-slot="{ label }">
+                                    <v-select :aria-label="label" hide-details
+                                        :items="timeHeightItems"
+                                        v-model="storageModel.tmp.tablet.timescaleHeight"
+                                        class="size-selector"
+                                    ></v-select>
+                                </SettingsRow>
+                                <SettingsRow title="時刻横幅" v-slot="{ label }">
+                                    <v-select :aria-label="label" hide-details
+                                        :items="timeWidthItems"
+                                        v-model="storageModel.tmp.tablet.timescaleWidth"
+                                        class="size-selector"
+                                    ></v-select>
+                                </SettingsRow>
+                                <SettingsRow title="時刻フォント" v-slot="{ label }">
+                                    <v-select :aria-label="label" hide-details
+                                        :items="fontSizeItems"
+                                        v-model="storageModel.tmp.tablet.timescaleFontsize"
+                                        class="size-selector"
+                                    ></v-select>
+                                </SettingsRow>
+                                <SettingsRow title="番組フォント" v-slot="{ label }">
+                                    <v-select :aria-label="label" hide-details
+                                        :items="fontSizeItems"
+                                        v-model="storageModel.tmp.tablet.programFontSize"
+                                        class="size-selector"
+                                    ></v-select>
+                                </SettingsRow>
+                            </SettingsSection>
 
-                            <v-list-item three-line>
-                                <div class="v-list-item-content">
-                                    <div class="title">モバイル表示</div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">チャンネル高さ</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-select
-                                            :items="channelHeightItems"
-                                            v-model="storageModel.tmp.mobile.channelHeight"
-                                            class="size-selector"
-                                        ></v-select>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">チャンネル横幅</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-select
-                                            :items="channelWidthItems"
-                                            v-model="storageModel.tmp.mobile.channelWidth"
-                                            class="size-selector"
-                                        ></v-select>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">チャンネルフォント</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-select
-                                            :items="fontSizeItems"
-                                            v-model="storageModel.tmp.mobile.channelFontsize"
-                                            class="size-selector"
-                                        ></v-select>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">時刻高さ</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-select
-                                            :items="timeHeightItems"
-                                            v-model="storageModel.tmp.mobile.timescaleHeight"
-                                            class="size-selector"
-                                        ></v-select>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">時刻横幅</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-select
-                                            :items="timeWidthItems"
-                                            v-model="storageModel.tmp.mobile.timescaleWidth"
-                                            class="size-selector"
-                                        ></v-select>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">時刻フォント</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-select
-                                            :items="fontSizeItems"
-                                            v-model="storageModel.tmp.mobile.timescaleFontsize"
-                                            class="size-selector"
-                                        ></v-select>
-                                    </div>
-                                    <div class="my-2 d-flex flex-row align-center">
-                                        <div>
-                                            <v-list-item-title class="text-subtitle-1">番組フォント</v-list-item-title>
-                                        </div>
-                                        <v-spacer></v-spacer>
-                                        <v-select
-                                            :items="fontSizeItems"
-                                            v-model="storageModel.tmp.mobile.programFontSize"
-                                            class="size-selector"
-                                        ></v-select>
-                                    </div>
-                                </div>
-                            </v-list-item>
+                            <SettingsSection title="モバイル表示">
+                                <SettingsRow title="チャンネル高さ" v-slot="{ label }">
+                                    <v-select :aria-label="label" hide-details
+                                        :items="channelHeightItems"
+                                        v-model="storageModel.tmp.mobile.channelHeight"
+                                        class="size-selector"
+                                    ></v-select>
+                                </SettingsRow>
+                                <SettingsRow title="チャンネル横幅" v-slot="{ label }">
+                                    <v-select :aria-label="label" hide-details
+                                        :items="channelWidthItems"
+                                        v-model="storageModel.tmp.mobile.channelWidth"
+                                        class="size-selector"
+                                    ></v-select>
+                                </SettingsRow>
+                                <SettingsRow title="チャンネルフォント" v-slot="{ label }">
+                                    <v-select :aria-label="label" hide-details
+                                        :items="fontSizeItems"
+                                        v-model="storageModel.tmp.mobile.channelFontsize"
+                                        class="size-selector"
+                                    ></v-select>
+                                </SettingsRow>
+                                <SettingsRow title="時刻高さ" v-slot="{ label }">
+                                    <v-select :aria-label="label" hide-details
+                                        :items="timeHeightItems"
+                                        v-model="storageModel.tmp.mobile.timescaleHeight"
+                                        class="size-selector"
+                                    ></v-select>
+                                </SettingsRow>
+                                <SettingsRow title="時刻横幅" v-slot="{ label }">
+                                    <v-select :aria-label="label" hide-details
+                                        :items="timeWidthItems"
+                                        v-model="storageModel.tmp.mobile.timescaleWidth"
+                                        class="size-selector"
+                                    ></v-select>
+                                </SettingsRow>
+                                <SettingsRow title="時刻フォント" v-slot="{ label }">
+                                    <v-select :aria-label="label" hide-details
+                                        :items="fontSizeItems"
+                                        v-model="storageModel.tmp.mobile.timescaleFontsize"
+                                        class="size-selector"
+                                    ></v-select>
+                                </SettingsRow>
+                                <SettingsRow title="番組フォント" v-slot="{ label }">
+                                    <v-select :aria-label="label" hide-details
+                                        :items="fontSizeItems"
+                                        v-model="storageModel.tmp.mobile.programFontSize"
+                                        class="size-selector"
+                                    ></v-select>
+                                </SettingsRow>
+                            </SettingsSection>
                         </div>
                         <v-card-actions>
                             <v-spacer></v-spacer>
                             <v-btn variant="text" v-on:click="reset">リセット</v-btn>
                             <v-btn variant="text" color="primary" v-on:click="save">保存</v-btn>
                         </v-card-actions>
-                    </v-card>
+                    </div>
                 </v-container>
             </div>
         </transition>
@@ -185,6 +123,8 @@
 </template>
 
 <script lang="ts">
+import SettingsRow from '@/components/settings/SettingsRow.vue';
+import SettingsSection from '@/components/settings/SettingsSection.vue';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
 import container from '@/model/ModelContainer';
 import IScrollPositionState from '@/model/state/IScrollPositionState';
@@ -202,6 +142,8 @@ interface SelectItem {
 
 @Component({
     components: {
+        SettingsRow,
+        SettingsSection,
         TitleBar,
     },
 })
@@ -276,32 +218,20 @@ export default toNative(GuideSizeSetting);
 </script>
 
 <style lang="sass" scoped>
-.dummy
-    visibility: hidden
-
-.text
-    max-width: 180px
-
-.text-subtitle-1
-    padding-right: 16px
+.guide-size-page
+    max-width: 800px
+    padding-block-end: 16px
 
 .size-selector
-    max-width: 100px
+    width: 108px
+    max-width: 100%
 
-// 設定行 (項目名 + v-spacer + セレクト)。
-// .v-input は既定が flex: 1 1 auto なので、項目名が長い行ではセレクトだけが縮み、
-// 狭い端末で選択値が「14...」のように読めなくなる
-.my-2.d-flex.flex-row.align-center
-    > div:first-child
-        flex: 1 1 auto
-        min-width: 0
-
-        .v-list-item-title
-            white-space: normal
-
-    > .v-input
-        flex: 0 0 auto
-@media screen and (min-width: 600px)
+@media (min-width: 600px)
     .guide-size-setting
-        display: flex
+        display: grid
+        grid-template-columns: repeat(2, minmax(0, 1fr))
+        gap: 16px
+
+        > .settings-section
+            margin-block-start: 0
 </style>

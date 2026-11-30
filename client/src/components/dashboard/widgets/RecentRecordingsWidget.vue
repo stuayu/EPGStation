@@ -32,6 +32,7 @@ import Util from '@/util/Util';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../../api';
 import { RecentRecordingsSettings } from './widgetSettings';
+import { filterRecentRecordings, limitRecentRecordings } from './recentRecordingsUtil';
 
 /**
  * 最近の録画ウィジェット: 録画済み番組を新しい順に、ジャンル・放送局の絞り込みで出す
@@ -54,6 +55,7 @@ class RecentRecordingsWidget extends Vue {
     public items: RecordedDisplayData[] = [];
     public total: number = 0;
 
+    private requestId = 0;
     private recordedApiModel: IRecordedApiModel = container.get<IRecordedApiModel>('IRecordedApiModel');
     private recordedUtil: IRecordedUtil = container.get<IRecordedUtil>('IRecordedUtil');
     private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
@@ -66,6 +68,7 @@ class RecentRecordingsWidget extends Vue {
     }
 
     public beforeUnmount(): void {
+        this.requestId++;
         this.socketIoModel.offUpdateState(this.onUpdateState);
     }
 
@@ -83,16 +86,17 @@ class RecentRecordingsWidget extends Vue {
 
     @Watch('dashboardData', { deep: true })
     public onDashboardDataChanged(): void {
-        if (this.dashboardData !== null) this.applyDashboardData();
+        void this.fetchData();
     }
 
     /**
      * 設定に従って録画済みを取得する (絞り込みは API の条件に渡す)
      */
     public async fetchData(): Promise<void> {
+        const requestId = ++this.requestId;
         this.status = 'loading';
         const isHalfWidth = this.setting.getSavedValue().isHalfWidthDisplayed;
-        if (this.dashboardData !== null) {
+        if (this.dashboardData !== null && !this.hasFilters()) {
             this.applyDashboardData();
             return;
         }
@@ -111,11 +115,13 @@ class RecentRecordingsWidget extends Vue {
 
         try {
             const records = await this.recordedApiModel.gets(option);
+            if (requestId !== this.requestId) return;
             this.total = records.total;
             this.items = records.records.map(r => this.recordedUtil.convertRecordedItemToDisplayData(r, isHalfWidth));
             this.status = this.items.length === 0 ? 'empty' : 'ready';
             this.message = this.items.length === 0 ? '録画済みの番組はありません' : '';
         } catch (err) {
+            if (requestId !== this.requestId) return;
             console.error(err);
             this.items = [];
             this.total = 0;
@@ -127,15 +133,15 @@ class RecentRecordingsWidget extends Vue {
     private applyDashboardData(): void {
         const isHalfWidth = this.setting.getSavedValue().isHalfWidthDisplayed;
         const all = this.dashboardData?.recentlyRecorded.records ?? [];
-        const filtered = all.filter(record => {
-            const item = record as apid.RecordedItem;
-            return (this.settings.genre < 0 || item.genre1 === this.settings.genre || item.genre2 === this.settings.genre) &&
-                (this.settings.channelId <= 0 || item.channelId === this.settings.channelId);
-        });
-        this.total = filtered.length;
-        this.items = filtered.slice(0, this.settings.limit).map(r => this.recordedUtil.convertRecordedItemToDisplayData(r, isHalfWidth));
+        const filtered = filterRecentRecordings(all, this.settings);
+        this.total = this.dashboardData?.recentlyRecorded.total ?? filtered.length;
+        this.items = limitRecentRecordings(filtered, this.settings.limit).map(r => this.recordedUtil.convertRecordedItemToDisplayData(r, isHalfWidth));
         this.status = this.items.length === 0 ? 'empty' : 'ready';
         this.message = this.items.length === 0 ? '録画済みの番組はありません' : '';
+    }
+
+    private hasFilters(): boolean {
+        return this.settings.genre >= 0 || this.settings.channelId > 0;
     }
 
     public gotoRecordedDetail(recordedId: apid.RecordedId): void {
@@ -143,7 +149,10 @@ class RecentRecordingsWidget extends Vue {
     }
 
     public gotoRecordedList(): void {
-        Util.move(this.$router, { path: '/recorded' });
+        const query: Record<string, string> = {};
+        if (this.settings.genre >= 0) query.genre = String(this.settings.genre);
+        if (this.settings.channelId > 0) query.channelId = String(this.settings.channelId);
+        Util.move(this.$router, { path: '/recorded', query });
     }
 
     public async stopEncode(recordedId: apid.RecordedId): Promise<void> {

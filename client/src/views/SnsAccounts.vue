@@ -2,8 +2,7 @@
     <v-main>
         <TitleBar title="SNS 連携"></TitleBar>
         <v-container>
-            <v-card class="mx-auto mb-4" max-width="800">
-                <v-card-text>
+            <SettingsSection title="アカウントを追加" class="settings-surface mx-auto">
                     <div class="text-caption text-medium-emphasis mb-2">
                         視聴画面から Bluesky / Misskey へ投稿できるようにアカウントを連携します。認証情報はサーバー側で暗号化して保存され、クライアントへは返りません。
                     </div>
@@ -11,11 +10,9 @@
                         <v-btn color="primary" variant="flat" prepend-icon="mdi-butterfly-outline" @click="openBlueskyDialog()">Bluesky を連携</v-btn>
                         <v-btn color="primary" variant="flat" prepend-icon="mdi-account-multiple-plus-outline" @click="openMisskeyDialog()">Misskey を連携</v-btn>
                     </div>
-                </v-card-text>
-            </v-card>
+            </SettingsSection>
 
-            <v-card class="mx-auto" max-width="800">
-                <v-card-title class="text-subtitle-1">連携済みアカウント</v-card-title>
+            <SettingsSection title="連携済みアカウント" class="settings-surface mx-auto">
                 <v-card-text v-if="isLoading === true" class="d-flex justify-center pa-6">
                     <v-progress-circular indeterminate color="primary"></v-progress-circular>
                 </v-card-text>
@@ -47,7 +44,7 @@
                         </template>
                     </v-list-item>
                 </template>
-            </v-card>
+            </SettingsSection>
         </v-container>
 
         <!-- Bluesky 連携ダイアログ -->
@@ -172,6 +169,7 @@
 </template>
 
 <script lang="ts">
+import SettingsSection from '@/components/settings/SettingsSection.vue';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
 import container from '@/model/ModelContainer';
 import ISnsAccountsState from '@/model/state/sns/ISnsAccountsState';
@@ -184,7 +182,7 @@ interface SelectItem<T> {
     value: T;
 }
 
-@Component({ components: { TitleBar } })
+@Component({ components: { SettingsSection, TitleBar } })
 class SnsAccounts extends Vue {
     public isLoading: boolean = false;
 
@@ -422,6 +420,9 @@ export default toNative(SnsAccounts);
 </script>
 
 <style lang="sass" scoped>
+.settings-surface
+    max-width: 800px
+
 .account-item
     border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity))
 

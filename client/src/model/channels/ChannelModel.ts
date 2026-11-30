@@ -2,6 +2,7 @@ import { inject, injectable } from 'inversify';
 import * as apid from '../../../../api';
 import IChannelsApiModel from '../api/channels/IChannelsApiModel';
 import IChannelModel, { Channel } from './IChannelModel';
+import ChannelServiceUtil from './ChannelServiceUtil';
 
 @injectable()
 export default class ChannelModel implements IChannelModel {
@@ -34,20 +35,7 @@ export default class ChannelModel implements IChannelModel {
      * @see https://github.com/DBCTRADO/LibISDB/blob/master/LibISDB/LibISDBConsts.hpp#L122
      */
     public static isAudioVideoService(serviceType?: number): boolean {
-        switch (serviceType) {
-            case 0x01:
-            case 0x02:
-            case 0xa1:
-            case 0xa2:
-            case 0xa5:
-            case 0xa6:
-            case 0xad:
-            case null:
-            case undefined:
-                return true;
-            default:
-                return false;
-        }
+        return ChannelServiceUtil.isAudioVideoService(serviceType);
     }
 
     /**

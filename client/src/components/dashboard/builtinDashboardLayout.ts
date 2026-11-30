@@ -5,7 +5,7 @@ import type { DashboardGridDevice, DashboardWidgetPlacement } from './dashboardG
  * 組み込み初期レイアウト (EPGStation 標準のホーム画面)
  * 既存の Dashboard.vue の配置 (視聴を続ける・録画中・録画済み・予約・ストレージ・録り逃し) を基礎にする。
  * 利用者の保存レイアウトが無い・読めないときだけ使う。保存値の解決は共通デフォルト・個人設定の層で行う。
- * 設定の値は既定値で良いため省略し、描画時に種別の既定値で補う。
+ * 配置に固有の設定だけを指定し、残りは描画時に種別の既定値で補う。
  */
 const BUILTIN_PLACEMENTS: { [D in DashboardGridDevice]: readonly DashboardWidgetPlacement[] } = {
     // 12 列: 上段に視聴を再開、中段に放送予定と録画予約、下段に録画済み・録画中、最下段にストレージ・録り逃し・競合
@@ -13,7 +13,7 @@ const BUILTIN_PLACEMENTS: { [D in DashboardGridDevice]: readonly DashboardWidget
         { id: 'builtin-continue', type: 'continueWatching', x: 0, y: 0, w: 12, h: 2, settings: {} },
         { id: 'builtin-upcoming', type: 'upcomingPrograms', x: 0, y: 2, w: 6, h: 4, settings: {} },
         { id: 'builtin-reserves', type: 'reserves', x: 6, y: 2, w: 6, h: 4, settings: {} },
-        { id: 'builtin-recent', type: 'recentRecordings', x: 0, y: 6, w: 6, h: 4, settings: {} },
+        { id: 'builtin-recent', type: 'recentRecordings', x: 0, y: 6, w: 6, h: 4, settings: { limit: 5 } },
         { id: 'builtin-recording', type: 'recording', x: 6, y: 6, w: 6, h: 4, settings: {} },
         { id: 'builtin-storage', type: 'storage', x: 0, y: 10, w: 4, h: 2, settings: {} },
         { id: 'builtin-missing', type: 'missingEpisodes', x: 4, y: 10, w: 4, h: 2, settings: {} },
@@ -25,7 +25,7 @@ const BUILTIN_PLACEMENTS: { [D in DashboardGridDevice]: readonly DashboardWidget
         { id: 'builtin-reserves', type: 'reserves', x: 0, y: 2, w: 4, h: 4, settings: {} },
         { id: 'builtin-upcoming', type: 'upcomingPrograms', x: 4, y: 2, w: 4, h: 4, settings: {} },
         { id: 'builtin-recording', type: 'recording', x: 0, y: 6, w: 4, h: 3, settings: {} },
-        { id: 'builtin-recent', type: 'recentRecordings', x: 4, y: 6, w: 4, h: 3, settings: {} },
+        { id: 'builtin-recent', type: 'recentRecordings', x: 4, y: 6, w: 4, h: 3, settings: { limit: 4 } },
         { id: 'builtin-storage', type: 'storage', x: 0, y: 9, w: 4, h: 2, settings: {} },
         { id: 'builtin-missing', type: 'missingEpisodes', x: 4, y: 9, w: 4, h: 2, settings: {} },
         { id: 'builtin-conflicts', type: 'reserveConflicts', x: 0, y: 11, w: 8, h: 2, settings: {} },
@@ -36,7 +36,7 @@ const BUILTIN_PLACEMENTS: { [D in DashboardGridDevice]: readonly DashboardWidget
         { id: 'builtin-upcoming', type: 'upcomingPrograms', x: 0, y: 2, w: 4, h: 3, settings: {} },
         { id: 'builtin-recording', type: 'recording', x: 0, y: 5, w: 4, h: 2, settings: {} },
         { id: 'builtin-reserves', type: 'reserves', x: 0, y: 7, w: 4, h: 3, settings: {} },
-        { id: 'builtin-recent', type: 'recentRecordings', x: 0, y: 10, w: 4, h: 3, settings: {} },
+        { id: 'builtin-recent', type: 'recentRecordings', x: 0, y: 10, w: 4, h: 3, settings: { limit: 3 } },
         { id: 'builtin-storage', type: 'storage', x: 0, y: 13, w: 4, h: 2, settings: {} },
         { id: 'builtin-missing', type: 'missingEpisodes', x: 0, y: 15, w: 4, h: 2, settings: {} },
         { id: 'builtin-conflicts', type: 'reserveConflicts', x: 0, y: 17, w: 4, h: 2, settings: {} },
@@ -69,7 +69,7 @@ export function createBuiltinDashboardLayout(device: DashboardGridDevice): Dashb
             y: p.y,
             w: p.w,
             h: p.h,
-            settings: {},
+            settings: p.settings as Record<string, unknown>,
             settingsSchemaVersion: 1,
         })),
     };

@@ -13,7 +13,7 @@
         </div>
         <div v-on:click="gotoDetail" class="content pa-2 my-auto">
             <div class="d-flex align-center">
-                <div class="text mt-1 text-subtitle-2 font-weight-bold">{{ item.display.name }}</div>
+                <div class="recorded-title mt-1 text-subtitle-2 font-weight-bold">{{ item.display.name }}</div>
                 <RecordedQualityOverlay v-if="noThumbnail" :recordedItem="item.recordedItem"></RecordedQualityOverlay>
                 <v-chip
                     v-if="item.recordedItem.recordingStatus === 'partial' || item.recordedItem.recordingStatus === 'failed'"
@@ -62,13 +62,9 @@
                 {{ item.display.dropSimple }}
             </div>
 
-            <div
-                v-else-if="typeof item.display.description === 'undefined' || item.display.description.replace(/\s+/g, '').length === 0"
-                class="text text-caption font-weight-light dummy"
-            >
-                dummy
+            <div v-else-if="typeof item.display.description !== 'undefined' && item.display.description.replace(/\s+/g, '').length > 0" class="text text-caption font-regular description">
+                {{ item.display.description }}
             </div>
-            <div v-else class="text text-caption font-regular">{{ item.display.description }}</div>
         </div>
     </v-card>
 </template>
@@ -163,7 +159,7 @@ export default toNative(RecordedSmallCard);
         border-top-right-radius: unset !important
 
     .content
-        flex-basis: 100%
+        flex: 1 1 0
         min-width: 0
         overflow-wrap: break-word
         word-wrap: break-word
@@ -172,10 +168,23 @@ export default toNative(RecordedSmallCard);
             text-overflow: ellipsis
             white-space: nowrap
             min-width: 0
-        .text-subtitle-2
-            padding-right: 30px
-        .dummy
-            visibility: hidden
+        .recorded-title
+            flex: 1 1 auto
+            min-width: 0
+            overflow-wrap: anywhere
+            display: -webkit-box
+            -webkit-box-orient: vertical
+            -webkit-line-clamp: 2
+            white-space: normal
+            overflow: hidden
+            line-height: 1.35
+        .description
+            white-space: normal
+            overflow-wrap: anywhere
+            display: -webkit-box
+            -webkit-box-orient: vertical
+            -webkit-line-clamp: 2
+            line-height: 1.35
 
         .channel-line
             span
@@ -187,6 +196,9 @@ export default toNative(RecordedSmallCard);
         .channel-logo
             border-radius: 2px
             flex-shrink: 0
+        .recorded-title + .v-chip,
+        .recorded-title + .quality-overlay
+            flex: 0 0 auto
 
         .droped
             color: red

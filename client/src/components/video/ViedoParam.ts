@@ -32,7 +32,7 @@ export interface NormalVideoParam extends VideoParamBase {
 /**
  * 外部機器 (DLNA) の録画を直接再生する。通常録画の識別子 (videoFileId / recordedId) は持たない。
  * videoFileId / recordedId は never で宣言し、値を入れると型エラーになる (履歴・録画 API へ流れ込ませない)。
- * 再生は Range 非対応の直接配信 (DPlayer の normal) で、シーク・チャプター・実況・データ放送などは対象外。
+ * 配信形式は機器が広告した MIME 型で選ぶ。シーク・チャプター・実況・データ放送などは対象外。
  */
 export interface ExternalDlnaParam extends VideoParamBase {
     type: 'ExternalDlna';
@@ -41,6 +41,7 @@ export interface ExternalDlnaParam extends VideoParamBase {
     resource: number; // 再生するリソース番号 (1 始まり)
     src: string; // ./api/dlna/devices/{deviceId}/items/{itemId}/stream?resource={n}
     title: string; // 表示用の録画名
+    mimeType: string | null; // 機器が広告した動画 MIME 型。未知は null
     videoFileId?: never;
     recordedId?: never;
 }

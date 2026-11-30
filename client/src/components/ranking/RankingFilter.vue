@@ -76,6 +76,14 @@
                 @update:model-value="(v: boolean | null) => emitChange({ isFree: v === true ? true : null })"
             ></v-switch>
             <v-switch
+                label="同時放送を局間で集約"
+                density="compact"
+                hide-details
+                color="primary"
+                :model-value="filter.groupBroadcasts"
+                @update:model-value="(v: boolean | null) => emitChange({ groupBroadcasts: v === true })"
+            ></v-switch>
+            <v-switch
                 label="放送中を含む"
                 density="compact"
                 hide-details

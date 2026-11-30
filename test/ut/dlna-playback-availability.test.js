@@ -55,11 +55,26 @@ test('非保護の動画 MIME の版があれば available で、候補の版を
             isConverted: false,
             isMoveOnly: false,
             isDtcp: false,
+            mimeType: 'video/mpeg',
             durationMs: 1800000,
             resolution: '1920x1080',
             supportsTimeSeek: false,
         },
     ]);
+});
+
+test('再生候補の MIME 型は有効な動画 type/subtype だけを返し、不明値は null にする', () => {
+    const result = resolvePlaybackAvailability(base({
+        metadata: {
+            isItem: true,
+            resources: [
+                http({ protocolInfo: 'http-get:*:video/vnd.dlna.mpeg-tts:*' }),
+                http({ index: 2, protocolInfo: 'http-get:*:application/octet-stream:*' }),
+                http({ index: 3, protocolInfo: 'http-get:*:video/mp2t; charset=utf-8:*' }),
+            ],
+        },
+    }));
+    assert.deepEqual(result.resources.map(resource => resource.mimeType), ['video/vnd.dlna.mpeg-tts', null, null]);
 });
 
 test('各状態を返す (権限・項目・機器・sidecar・版・保護の順)', () => {

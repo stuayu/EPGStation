@@ -1,5 +1,5 @@
 <template>
-    <div v-if="!isLive" class="native-video-seek">
+    <div v-if="!isLive && !isExternal" class="native-video-seek">
         <div class="native-video-range">
             <div class="native-video-track" aria-hidden="true">
                 <span v-for="(segment, index) in cmSegments" :key="`cm-${index}`" class="native-video-cm" :style="{ left: `${segment.left}%`, width: `${segment.width}%` }"></span>
@@ -51,6 +51,9 @@ import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 class NativeSeekBar extends Vue {
     @Prop({ default: true })
     public isLive!: boolean;
+
+    @Prop({ default: false })
+    public isExternal!: boolean;
 
     @Prop({ default: false })
     public ready!: boolean;

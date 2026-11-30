@@ -45,7 +45,7 @@ const withStore = async <T>(mode: IDBTransactionMode, run: (store: IDBObjectStor
         const tx = db.transaction(STORE_NAME, mode);
         run(tx.objectStore(STORE_NAME), resolve, reject);
         tx.oncomplete = () => db.close();
-        tx.onerror = () => {
+        tx.onerror = tx.onabort = () => {
             db.close();
             reject(tx.error);
         };
@@ -117,7 +117,7 @@ export default class OfflineApiCache {
     public static async clear(): Promise<void> {
         await withStore<void>('readwrite', (store, done) => {
             store.clear();
-            done(undefined);
+            store.transaction.addEventListener('complete', () => done(undefined), { once: true });
         });
     }
 }

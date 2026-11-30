@@ -7,6 +7,10 @@ import BaseVideo from '@/components/video/BaseVideo';
 import container from '@/model/ModelContainer';
 import IVideoApiModel from '@/model/api/video/IVideoApiModel';
 import DPlayerUtil from '@/util/DPlayerUtil';
+import StreamSupportUtil from '@/util/StreamSupportUtil';
+import UaUtil from '@/util/UaUtil';
+import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
+import { shouldAutoplayPlayback } from '../../../../src/util/PlaybackAutoplayUtil';
 import { DPlayerType } from 'dplayer';
 import { Component, Prop, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../api';
@@ -23,6 +27,9 @@ class NormalVideo extends BaseVideo {
     @Prop({ default: null })
     public videoFileId!: apid.VideoFileId | null;
 
+    @Prop({ default: 'normal' })
+    public playbackType!: 'normal' | 'mpegts';
+
     @Prop({ default: null })
     public jikkyoChannelId!: string | null;
 
@@ -33,6 +40,7 @@ class NormalVideo extends BaseVideo {
     public jikkyoEndAt!: number | null;
 
     private videoApiModel: IVideoApiModel = container.get<IVideoApiModel>('IVideoApiModel');
+    private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
 
     public mounted(): void {
         this.containerElement = this.$refs.container as HTMLElement;
@@ -114,17 +122,26 @@ class NormalVideo extends BaseVideo {
             return;
         }
 
+        if (this.playbackType === 'mpegts') {
+            const support = StreamSupportUtil.checkM2TSLLSupport();
+            if (support.isSupported === false) {
+                this.snackbarState.open({ color: 'error', text: support.reason ?? 'MPEG-TS 再生に対応していないブラウザーです。' });
+                return;
+            }
+        }
+
         DPlayerUtil.setupGlobals();
 
         const options: DPlayerType.Options = {
             container: this.containerElement,
-            autoplay: true,
+            autoplay: this.playbackType === 'mpegts' ? shouldAutoplayPlayback(UaUtil.isSafari(), UaUtil.isiOS()) : true,
             live: false,
             hotkey: true,
             video: {
                 url: this.videoSrc,
-                type: 'normal',
+                type: this.playbackType,
             },
+            ...(this.playbackType === 'mpegts' ? { pluginOptions: { mpegts: {} } } : {}),
         };
 
         this.createPlayer(options);
@@ -134,7 +151,7 @@ class NormalVideo extends BaseVideo {
         this.applyChapterMarkersAfterLoad();
 
         // 複数音声トラックを持つファイルはブラウザ側で切り替えられる (サーバー再エンコード不要)
-        void this.setupNativeAudioTrackSwitch();
+        if (this.playbackType === 'normal') void this.setupNativeAudioTrackSwitch();
     }
 
     /**

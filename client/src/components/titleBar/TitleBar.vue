@@ -1,6 +1,11 @@
 <template>
     <v-app-bar :color="appBarColor">
-        <v-app-bar-nav-icon @click.stop="toggle"></v-app-bar-nav-icon>
+        <v-app-bar-nav-icon
+            :aria-label="navigationState.openState === true ? 'メニューを閉じる' : 'メニューを開く'"
+            :aria-expanded="navigationState.openState === true"
+            aria-controls="main-navigation"
+            @click.stop="toggle"
+        ></v-app-bar-nav-icon>
         <v-toolbar-title class="title-content app-bar-title" v-bind:class="{ clickable: !!needsTitleClickEvent === true }" v-on:click="onTitle">
             {{ title }}
         </v-toolbar-title>
