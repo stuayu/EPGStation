@@ -214,7 +214,8 @@ class EpgsNativePlayerPlugin : Plugin() {
     @PluginMethod
     fun enterPip(call: PluginCall) {
         runOnMain(call) {
-            if (PipController.enterManually(activity)) call.resolve() else call.reject("PiP is not available")
+            if (PipController.enterManually(activity)) call.resolve()
+            else call.reject("PiP is not available")
         }
     }
 

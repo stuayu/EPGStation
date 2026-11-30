@@ -219,7 +219,8 @@ class NativePlayerEngine(
 
     /** selectAudioTrack と同じ順序で数えた音声トラック数。 */
     fun audioTrackCount(): Int =
-        player?.currentTracks?.groups?.filter { it.type == C.TRACK_TYPE_AUDIO }?.sumOf { it.length } ?: 0
+        player?.currentTracks?.groups?.filter { it.type == C.TRACK_TYPE_AUDIO }?.sumOf { it.length }
+            ?: 0
 
     /** 現在の再生時計を返す。 */
     fun clock(): JSObject {
