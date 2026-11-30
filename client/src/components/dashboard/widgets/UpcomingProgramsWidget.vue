@@ -2,7 +2,13 @@
     <div class="schedule-widget px-2 pb-2">
         <WidgetStatus v-if="status !== 'ready'" :state="status" :message="message"></WidgetStatus>
         <v-list v-else lines="two" density="compact" class="py-0">
-            <v-list-item v-for="row in rows" :key="row.key" class="px-2" v-on:click="gotoGuide">
+            <v-list-item v-for="row in rows" :key="row.key" class="px-2 schedule-row" v-on:click="gotoGuide">
+                <template #prepend>
+                    <span class="schedule-logo" aria-hidden="true">
+                        <img v-if="row.logoSrc !== null" :src="row.logoSrc" loading="lazy" decoding="async" alt="" class="schedule-logo__img">
+                        <v-icon v-else size="18" class="schedule-logo__fallback">mdi-television</v-icon>
+                    </span>
+                </template>
                 <v-list-item-title class="text-body-2 schedule-name">{{ row.programName }}</v-list-item-title>
                 <v-list-item-subtitle class="text-caption">{{ row.channelName }} ・ {{ row.timeText }}</v-list-item-subtitle>
             </v-list-item>
@@ -24,6 +30,7 @@ import { UpcomingProgramsSettings } from './widgetSettings';
 
 interface ScheduleRow {
     key: string;
+    logoSrc: string | null;
     channelName: string;
     programName: string;
     startAt: number;
@@ -86,6 +93,7 @@ class UpcomingProgramsWidget extends Vue {
                     }
                     rows.push({
                         key: `${schedule.channel.id}-${program.id}`,
+                        logoSrc: schedule.channel.hasLogoData === true ? `./api/channels/${schedule.channel.id}/logo` : null,
                         channelName: schedule.channel.name,
                         programName: program.name,
                         startAt: program.startAt,
@@ -124,3 +132,38 @@ class UpcomingProgramsWidget extends Vue {
 
 export default toNative(UpcomingProgramsWidget);
 </script>
+
+<style lang="sass" scoped>
+// 局ロゴを左に置く。ロゴが無い局は汎用アイコンで同じ幅を保つ (行の文字位置をそろえる)
+.schedule-row
+    min-height: 56px
+    border-radius: 10px
+    margin-bottom: 2px
+    @media (hover: none)
+        &:hover
+            background: transparent
+.schedule-logo
+    display: inline-flex
+    align-items: center
+    justify-content: center
+    flex: 0 0 auto
+    width: 36px
+    height: 36px
+    margin-right: 8px
+    border-radius: 8px
+    background: rgb(var(--v-theme-surface-variant))
+    overflow: hidden
+    &__img
+        width: 100%
+        height: 100%
+        object-fit: contain
+    &__fallback
+        opacity: 0.6
+.schedule-name
+    white-space: normal
+    display: -webkit-box
+    -webkit-line-clamp: 2
+    -webkit-box-orient: vertical
+    overflow: hidden
+    overflow-wrap: anywhere
+</style>

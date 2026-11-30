@@ -52,6 +52,8 @@
                 <v-card-actions><v-spacer></v-spacer><v-btn variant="text" @click="resetOpen = false">キャンセル</v-btn><v-btn color="primary" @click="resetCurrentDevice">戻す</v-btn></v-card-actions>
             </v-card>
         </v-dialog>
+        <!-- 人気番組・注目の番組の行をタップしたときの番組詳細 (ランキング画面と同じ部品を置く) -->
+        <ProgramDialog></ProgramDialog>
         <v-dialog v-model="conflictOpen" max-width="480">
             <v-card>
                 <v-card-title>この端末の設定が別の場所で更新されました</v-card-title>
@@ -77,6 +79,7 @@ import WidgetSettingsForm from '@/components/dashboard/widgets/WidgetSettingsFor
 import FollowedSeriesSettingsForm from '@/components/dashboard/widgets/FollowedSeriesSettingsForm.vue';
 import { isDashboardWidgetKind } from '@/components/dashboard/widgets/widgetSettings';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
+import ProgramDialog from '@/components/guide/ProgramDialog.vue';
 import container from '@/model/ModelContainer';
 import IDashboardState from '@/model/state/dashboard/IDashboardState';
 import IDashboardContinueWatchingState from '@/model/state/dashboard/IDashboardContinueWatchingState';
@@ -108,6 +111,7 @@ const DASHBOARD_FLAG_WIDGETS: readonly string[] = ['storage', 'missingEpisodes']
 @Component({
     components: {
         TitleBar,
+        ProgramDialog,
         DashboardWidgetRenderer,
         DashboardBuilder,
         DashboardWidgetItem,

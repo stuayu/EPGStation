@@ -1,5 +1,5 @@
 <template>
-    <div class="storage-widget px-3 pb-3">
+    <div class="storage-widget px-4 pb-3">
         <WidgetStatus v-if="status !== 'ready'" :state="status" :message="message"></WidgetStatus>
         <template v-else>
             <div v-for="item in items" :key="item.name" class="py-2">

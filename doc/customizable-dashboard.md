@@ -396,6 +396,7 @@ interface SystemDashboardDefaults { schemaVersion: number; revision: number; lay
 
 - **GridStack** (`gridstack@14.1.1`、MIT) を固定版で使う。GridStack 固有の API はアダプター (`builder/GridStackAdapter.vue`) に閉じ込め、他から直接 import しない。通常の表示は CSS Grid で行い、編集時だけ遅延読み込みする。
 - **KonomiTV 由来のコード** (トル数の通信仕様とバイナリ解析、人気度の計算) は MIT ライセンスに基づく。`ToruCountParser.ts` のヘッダーに著作権表示を残している (`Copyright (c) 2021-2026 tsukumijima. MIT License.`)。移植した箇所には同じ表示を残すこと。
+- **KonomiTV のホーム画面の見せ方** (参考。MIT ライセンス。コードはコピーしていない): 局ごとの行に局ロゴ・現在番組・時刻を置き、放送中は下端の細い進捗帯で示す。タイトルを太字、局名と時刻を小さい灰色、補足を 3 行目に置いて情報の階層を作る。読み込み中は回転ではなくスケルトン、空状態はアイコンと説明文の組で示す。タッチ端末では hover の色変化を出さない。取り入れた点・見送った点は changelog の DASH-KONOMI 節を参照。
 - **外部 API の利用条件**: 公式の利用条件でのサービス利用は、ユーザーの利用契約に依存する。認証情報を別の目的で流用しない。第三者の認証情報をリポジトリに含めない。
 
 ### 20. 残っている確認 (開発者向け)

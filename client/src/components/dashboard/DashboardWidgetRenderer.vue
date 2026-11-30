@@ -70,7 +70,8 @@ export default toNative(DashboardWidgetRenderer);
 .dashboard-grid
     display: grid
     grid-template-columns: repeat(var(--dashboard-columns), minmax(0, 1fr))
-    grid-auto-rows: 72px
+    // 行は最低高さを持ち、内容が多いウィジェットに合わせて伸びる (固定だと内容が切れて内側スクロールになる)
+    grid-auto-rows: minmax(72px, auto)
     gap: 8px
     padding: 8px
 
@@ -81,5 +82,5 @@ export default toNative(DashboardWidgetRenderer);
 
 // 狭い端末では行を少し高くして、カードの本文が潰れないようにする
 .device-mobile .dashboard-grid
-    grid-auto-rows: 88px
+    grid-auto-rows: minmax(88px, auto)
 </style>

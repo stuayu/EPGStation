@@ -9,23 +9,17 @@
                 <v-btn size="small" variant="tonal" color="primary" class="featured-retry" @click="retry">再試行</v-btn>
             </div>
         </div>
-        <v-list v-else density="compact" class="py-0">
-            <v-list-item v-for="item in items" :key="item.program.id" class="px-2" @click="open(item.program)">
-                <v-list-item-title class="text-body-2 text-truncate">{{ item.program.name }}</v-list-item-title>
-                <v-list-item-subtitle class="text-caption text-truncate">
-                    放送局 {{ item.program.channelId }} ・ {{ item.toru?.count ?? '未取得' }} トル
-                </v-list-item-subtitle>
-            </v-list-item>
-        </v-list>
+        <ToruRankingRows v-else :items="items" :show-rank="false"></ToruRankingRows>
     </div>
 </template>
 
 <script lang="ts">
+import ToruRankingRows from '@/components/dashboard/widgets/ToruRankingRows.vue';
 import WidgetStatus from '@/components/dashboard/widgets/WidgetStatus.vue';
 import container from '@/model/ModelContainer';
+import IChannelModel from '@/model/channels/IChannelModel';
 import IToruApiModel from '@/model/api/toru/IToruApiModel';
 import IToruState from '@/model/state/toru/IToruState';
-import IGuideProgramDialogState from '@/model/state/guide/IGuideProgramDialogState';
 import { FeaturedProgramsSettings } from './widgetSettings';
 import { resolveToruErrorLink, resolveToruSetupGuide } from '@/util/ToruSetupUtil.mjs';
 import { canOpenServerSettings } from '@/util/ServerSettingsAccessUtil';
@@ -36,7 +30,7 @@ import type { ToruRankingItem } from '@/model/api/toru/ToruTypes';
 /** 応答が返らないときに読み込み中のまま止めないための制限時間 (ms) */
 const WIDGET_REQUEST_TIMEOUT_MS = 15000;
 
-@Component({ components: { WidgetStatus } })
+@Component({ components: { WidgetStatus, ToruRankingRows } })
 class FeaturedProgramsWidget extends Vue {
     @Prop({ required: true }) public settings!: FeaturedProgramsSettings;
     public status: 'loading' | 'ready' | 'empty' | 'disabled' | 'error' = 'loading';
@@ -46,14 +40,14 @@ class FeaturedProgramsWidget extends Vue {
     public settingsLink: { linkText: string; linkTo: object } | null = null;
     private api = container.get<IToruApiModel>('IToruApiModel');
     private toruState = container.get<IToruState>('IToruState');
-    private dialog = container.get<IGuideProgramDialogState>('IGuideProgramDialogState');
+    private channelModel = container.get<IChannelModel>('IChannelModel');
     /** 取得の世代。古い取得の応答で新しい表示を上書きしないために使う */
     private requestId = 0;
     public created(): void { void this.fetchData(); }
     @Watch('settings', { deep: true }) public onSettingsChanged(): void { void this.fetchData(); }
 
     /**
-     * 注目番組を取得する。制限時間を過ぎたら error にして再試行できるようにする
+     * 注目番組を取得する。局一覧を先に読み、局名を引けるようにする。制限時間を過ぎたら error にして再試行できるようにする
      */
     public async fetchData(): Promise<void> {
         const requestId = ++this.requestId;
@@ -73,6 +67,8 @@ class FeaturedProgramsWidget extends Vue {
                 this.settingsLink = guide?.linkText && guide.linkTo ? { linkText: guide.linkText, linkTo: guide.linkTo } : null;
                 return;
             }
+            // 局名の解決に使う。局一覧が取れなくても番組は出す (局名は NID / SID 表記になる)
+            await withTimeout(this.channelModel.fetchChannels(), WIDGET_REQUEST_TIMEOUT_MS).catch(err => console.error(err));
             const now = Date.now();
             const result = await withTimeout(
                 this.api.getRanking({ startAt: now, endAt: now + this.settings.hours * 3600000, sort: 'popularity', includeOnAir: true, reservation: 'reserved,unreserved,conflict,skipped,duplicate', offset: 0, limit: this.settings.limit }),
@@ -95,10 +91,6 @@ class FeaturedProgramsWidget extends Vue {
     /** 取得失敗・タイムアウト後に取り直す */
     public retry(): void {
         void this.fetchData();
-    }
-
-    public open(program: ToruRankingItem['program']): void {
-        this.dialog.open({ channel: null, program });
     }
 }
 export default toNative(FeaturedProgramsWidget);

@@ -9,22 +9,17 @@
                 <v-btn size="small" variant="tonal" color="primary" class="toru-retry" @click="retry">再試行</v-btn>
             </div>
         </div>
-        <v-list v-else density="compact" class="py-0">
-            <v-list-item v-for="(item, index) in items" :key="item.program.id" class="px-2" @click="open(item.program)">
-                <template #prepend><span class="ranking-number">{{ index + 1 }}</span></template>
-                <v-list-item-title class="text-body-2 text-truncate">{{ item.program.name }}</v-list-item-title>
-                <v-list-item-subtitle class="text-caption text-truncate">放送局 {{ item.program.channelId }} ・ {{ item.toru?.count ?? '未取得' }} トル ・ {{ reservationText(item) }}</v-list-item-subtitle>
-            </v-list-item>
-        </v-list>
+        <ToruRankingRows v-else :items="items" :show-rank="true"></ToruRankingRows>
     </div>
 </template>
 
 <script lang="ts">
+import ToruRankingRows from '@/components/dashboard/widgets/ToruRankingRows.vue';
 import WidgetStatus from '@/components/dashboard/widgets/WidgetStatus.vue';
 import container from '@/model/ModelContainer';
+import IChannelModel from '@/model/channels/IChannelModel';
 import IToruApiModel from '@/model/api/toru/IToruApiModel';
 import IToruState from '@/model/state/toru/IToruState';
-import IGuideProgramDialogState from '@/model/state/guide/IGuideProgramDialogState';
 import type { ToruRankingItem } from '@/model/api/toru/ToruTypes';
 import { ToruRankingSettings } from './widgetSettings';
 import { resolveRankingRange } from '@/util/RankingQueryUtil.mjs';
@@ -36,7 +31,7 @@ import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 /** 応答が返らないときに読み込み中のまま止めないための制限時間 (ms) */
 const WIDGET_REQUEST_TIMEOUT_MS = 15000;
 
-@Component({ components: { WidgetStatus } })
+@Component({ components: { WidgetStatus, ToruRankingRows } })
 class ToruRankingWidget extends Vue {
     @Prop({ required: true }) public settings!: ToruRankingSettings;
     public status: 'loading' | 'ready' | 'empty' | 'disabled' | 'error' = 'loading';
@@ -46,14 +41,14 @@ class ToruRankingWidget extends Vue {
     public settingsLink: { linkText: string; linkTo: object } | null = null;
     private api = container.get<IToruApiModel>('IToruApiModel');
     private toruState = container.get<IToruState>('IToruState');
-    private dialog = container.get<IGuideProgramDialogState>('IGuideProgramDialogState');
+    private channelModel = container.get<IChannelModel>('IChannelModel');
     /** 取得の世代。古い取得の応答で新しい表示を上書きしないために使う */
     private requestId = 0;
     public created(): void { void this.fetchData(); }
     @Watch('settings', { deep: true }) public onSettingsChanged(): void { void this.fetchData(); }
 
     /**
-     * 人気番組を取得する。制限時間を過ぎたら error にして再試行できるようにする
+     * 人気番組を取得する。局一覧を先に読み、局名を引けるようにする。制限時間を過ぎたら error にして再試行できるようにする
      */
     public async fetchData(): Promise<void> {
         const requestId = ++this.requestId;
@@ -73,6 +68,8 @@ class ToruRankingWidget extends Vue {
                 this.settingsLink = guide?.linkText && guide.linkTo ? { linkText: guide.linkText, linkTo: guide.linkTo } : null;
                 return;
             }
+            // 局名の解決に使う。局一覧が取れなくても番組は出す (局名は NID / SID 表記になる)
+            await withTimeout(this.channelModel.fetchChannels(), WIDGET_REQUEST_TIMEOUT_MS).catch(err => console.error(err));
             const now = Date.now();
             const range = resolveRankingRange(this.settings.period === 'threeDays' ? '3days' : this.settings.period, now);
             const result = await withTimeout(
@@ -97,20 +94,6 @@ class ToruRankingWidget extends Vue {
     public retry(): void {
         void this.fetchData();
     }
-
-    public reservationText(item: ToruRankingItem): string {
-        const state = typeof item.reservation === 'string' ? item.reservation : item.reservation.status;
-        return ({ unreserved: '未予約', manual: '手動予約', rule: '自動予約', conflict: '競合', skipped: 'スキップ', duplicate: '重複', recording: '録画中', recorded: '録画済み', unknown: '状態未確認' } as Record<string, string>)[state] ?? '状態未確認';
-    }
-    public open(program: ToruRankingItem['program']): void { this.dialog.open({ channel: null, program }); }
 }
 export default toNative(ToruRankingWidget);
 </script>
-
-<style lang="sass" scoped>
-.ranking-number
-    width: 30px
-    color: rgb(var(--v-theme-primary))
-    font-weight: 700
-    text-align: center
-</style>

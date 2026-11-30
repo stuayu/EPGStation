@@ -18,6 +18,8 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - 録画の再生先設定・ネイティブ録画経路・説明文リンクの安全化 (PLAYER-04/06) → 2026-11-29
 - ネイティブ操作バー・再読み込み・画質メニューと視聴画面の操作 UI 同期 (PLAYER-01/02/03/05/07/08) → 2026-11-29
 - ネイティブ視聴で左上の詳細統計ボタンが自動非表示されない不具合 (AUTOHIDE-01) → 2026-11-30
+- ダッシュボードのホームを KonomiTV の見せ方に寄せた (局ロゴ・放送中の進捗帯・スケルトン・空状態) (DASH-KONOMI) → 2026-11-30
+- ダッシュボードの注目番組・人気番組の行 (局名・時刻・トル数バー・放送中・予約・番組詳細) と、枠の見切れ・サムネイルのずれ (DASH-LAYOUT) → 2026-11-30
 - ダッシュボードの放送予定が BS4K / CS4K 未送信で 400、人気番組・注目番組ウィジェットが応答待ちで止まる不具合 (DASH-FOLLOWUP) → 2026-11-30
 - 人気番組ランキングの期間指定の無視と遅延 (TORU-RANKING) → 2026-11-30
 - ネイティブ録画のシーク不能 (Android の直接再生・変換 HLS の時計基準) (NATIVE-SEEK) → 2026-11-30
@@ -157,6 +159,55 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
 ## 2026-11-30
+
+### ダッシュボードを KonomiTV のホームの見せ方に寄せる (DASH-KONOMI)
+
+**参考**: KonomiTV (MIT License、`Copyright (c) 2021-2026 tsukumijima`) のホーム画面 (`client/src/views/TV/Home.vue`)。**設計思想と見た目の方針だけを取り入れ、コードはコピーしていない**。
+
+**取り入れた点 (6 項目)**:
+1. 局ロゴを行の左に置く (KonomiTV は局ごとのカードの先頭にロゴ)。既存の `hasLogoData` と `./api/channels/{id}/logo` を使い、ロゴが無い・読めない局は汎用アイコンで同じ幅を保つ。`ToruRankingRows.vue` と `UpcomingProgramsWidget.vue`。
+2. 放送中の進捗帯 (KonomiTV は下端の細い帯で放送の進み具合を示す)。3px の帯を行の下端に置く。進捗は `resolveProgramProgressPercent()` (純粋関数、`client/src/util/ToruRankingRowUtil.ts`)。
+3. 情報の階層: 太字の番組名、小さい灰色の局名・時刻、補足 (ジャンル) を 3 行目。
+4. スケルトン: 読み込み中は回転表示ではなく `v-skeleton-loader` (Vuetify の標準部品、新規依存なし)。`WidgetStatus.vue`。
+5. 空状態・取得失敗・機能無効・権限なし: 状態ごとのアイコンと説明文の組。`WidgetStatus.vue`。
+6. タッチ端末では hover の色変化を出さない (`@media (hover: none)`)。角丸は 10px。
+
+**見送った点と理由**:
+- 局ごとのピン留め: 利用者の要望に無く、ホームの設定とピン留めの保存先を別に増やすため見送り。
+- Swiper による局種別タブ: 新規依存が要るため見送り。既存のダッシュボードは種別をウィジェットの設定 (放送波) で選ぶ。
+- 勢い (実況コメント数) と視聴数: EPGStation にはその値が無く、トル数で代替している。
+- 番組説明の HTML 装飾 (`v-html`): 外部入力の安全性のため採らない。説明文はテキストのまま出す。
+- 色・余白の大きな作り替え: 既存テーマ (`appTheme` と `ThemeColorUtil`) と Vuetify 4 を維持するため、トークン (`--v-theme-surface-variant`、`--v-theme-success`) だけを使う。
+
+**実測 (fuku-epgs、ガード経由 GET、Playwright)**: 393 / 768 / 1280px × ライト / ダーク の 6 条件を撮影。修正前 `scratchpad/kt/before-*.png`、修正後 `scratchpad/kt/after-*.png` (数値は `before.json` / `after.json`)。全条件で、タイトルの見切れ 0 件、画面外へのはみ出し 0 件、本体の内側スクロール 0 件、コンソールエラー 0 件。注目の番組・人気番組は 10 行ずつ描画された。
+
+**注意点**: スケルトンは全ウィジェットの読み込み中表示 (`WidgetStatus`) に効く。行の高さは内容で伸びる。ダッシュボードの画像は fullPage で撮影。
+
+**未検証**: 320px の撮影 (この回は 393 / 768 / 1280 のみ)。タッチ操作での hover 無効化の実機確認。ダーク表示の細部 (コントラスト比) の数値測定。Android アプリでの見た目。
+
+**実装場所**: `client/src/components/dashboard/widgets/{ToruRankingRows.vue,WidgetStatus.vue,UpcomingProgramsWidget.vue}`、`client/src/util/ToruRankingRowUtil.ts`、テスト `test/ut/client-toru-ranking-row-util.test.js` (8 件)、ドキュメント `doc/customizable-dashboard.md` (第 2 部 19 節)。
+
+### ダッシュボードの注目番組・人気番組の行と枠の見切れ (DASH-LAYOUT)
+
+**症状 (注目の番組)**: 局が数字 (`放送局 3239123608`) で出る、同名の別局が同じ見た目で 2 行並ぶ、時刻・ジャンル・放送中・予約が出ない、タップしても番組詳細へ行けない。`ProgramDialog` はランキング・番組表など一部の画面にしかマウントされておらず、ダッシュボードでは開けなかった。
+
+**症状 (レイアウト)**: 「最近の録画」「ストレージ」のタイトルが上下で見切れる。録画のサムネイルが本文の左端より 8px 左にずれる。行高が固定 (モバイル 88px) のため、録画 780px・ストレージ 572px の内容が 252px・157px の枠に収まり、内側スクロールでも 3 本目以降が途中で切れて見えた。
+
+**原因 (レイアウト)**: (a) タイトルが枠内で縮む (flex の既定の縮み + `overflow: hidden`) → 実測で `titleH 26.6px` に対し内容 44px。(b) 録画 `px-2` とストレージ `px-3` が、タイトルの `px-4` (本文の左端 24px) と揃っていない。(c) グリッド行を `72px` / `88px` で固定していた。
+
+**修正**:
+- 行: `ToruRankingRows.vue` を新設 (注目の番組・人気番組で共通)。番組 ID で重複を除き、局名 (局一覧で解決、引けなければ `不明な放送局 (NID / SID)`)、「今日 HH:mm〜HH:mm」の時刻、トル数バー (一覧内の最大値を基準)、放送中チップ、予約チップ (`ReserveStatusChip`)、ジャンルを出す。タップで番組詳細を開く。順位は人気番組のみ。計算は `client/src/util/ToruRankingRowUtil.ts` (純粋関数)。
+- 番組詳細: `views/Dashboard.vue` に `ProgramDialog` を置く (ランキング画面と同じ部品)。
+- 局一覧 (`IChannelModel.fetchChannels`) を番組取得の前に読む。局一覧が取れなくても番組は出す。
+- レイアウト: 枠のタイトルは `flex: 0 0 auto` と `line-height: 28px` (`DashboardWidgetFrame.vue`)。グリッドの行は `minmax(72px, auto)` / モバイル `minmax(88px, auto)` (内容に合わせて伸びる、`DashboardWidgetRenderer.vue`)。録画は `px-4`、ストレージは `px-4` (タイトルと同じ左端)。
+
+**実測 (fuku-epgs、ガード経由 GET、Playwright)**: 修正前後の枠の寸法 (`scratchpad/dash/before.json` / `after.json`)。タイトル `titleH` 26.6 / 27.8px → 48px (内容 48px と一致)。本体の内容 `bodyScroll` と `clientHeight` が一致 (録画 780/780、ストレージ 572/572、放送予定 568/568)。サムネイル左端 16px → 24px (タイトル文字の左端 24px と一致)、iPad 396 → 404px (タイトル 404px と一致)。注目番組・人気番組は 393 / 320 / 768px すべてで `outside` 0 件、コンソールエラー 0 件、先頭行のタップで番組詳細が開く。
+
+**注意点**: 行の高さは内容に合わせて伸びるため、同じ行にある他の枠も高くなる。ダッシュボードが縦長になる。注目番組・人気番組の修正前の Web 版は撮影していない (利用者の Android スクリーンショットが修正前の基準)。
+
+**テスト**: `test/ut/client-toru-ranking-row-util.test.js` (7 件)。
+
+**実装場所**: `client/src/components/dashboard/widgets/{ToruRankingRows.vue,FeaturedProgramsWidget.vue,ToruRankingWidget.vue,RecentRecordingsWidget.vue,StorageWidget.vue}`、`client/src/components/dashboard/{DashboardWidgetFrame.vue,DashboardWidgetRenderer.vue}`、`client/src/views/Dashboard.vue`、`client/src/util/ToruRankingRowUtil.ts`。
 
 ### ダッシュボードの放送予定 400・人気番組ウィジェットの応答待ち (DASH-FOLLOWUP)
 

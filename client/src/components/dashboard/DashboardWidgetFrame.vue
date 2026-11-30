@@ -46,7 +46,11 @@ export default toNative(DashboardWidgetFrame);
     width: 100%
     height: 100%
     min-height: 0
+    // タイトルは枠の高さが足りなくても縮ませない (縮むと上下が見切れる)。行高は明示して文字の上下を確保する
     .widget-title
+        flex: 0 0 auto
+        line-height: 28px
+        min-height: 28px
         cursor: default
         user-select: none
         overflow: hidden

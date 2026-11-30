@@ -1,5 +1,5 @@
 <template>
-    <div class="recorded-widget px-2 pb-2">
+    <div class="recorded-widget px-4 pb-2">
         <WidgetStatus v-if="status !== 'ready'" :state="status" :message="message"></WidgetStatus>
         <template v-else>
             <div v-for="r in items" :key="r.recordedItem.id" class="mb-2">
