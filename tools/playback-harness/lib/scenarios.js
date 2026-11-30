@@ -23,6 +23,7 @@ const offlineUx = require('./offline-ux');
 const uiFlows = require('./ui-flows');
 const iosHevcAudio = require('./ios-hevc-audio');
 const failover = require('./failover');
+const nativePlayer = require('./native-player');
 const {
     evaluatePlaybackStability,
     evaluatePlaybackFrames,
@@ -535,5 +536,6 @@ module.exports = {
     'offline-hevc': uiFlows.offlineHevc,
     'offline-audio-switch': iosHevcAudio.offlineAudioSwitch,
     'capability-report': iosHevcAudio.capabilityReport,
+    'native-player': nativePlayer.nativePlayer,
     ...offlineUx,
 };

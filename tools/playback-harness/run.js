@@ -37,6 +37,7 @@ const scenarios = [
     ['offline-jikkyo', 'オンラインのオフライン視聴で実況表示と回線断後の再生継続を測定'],
     ['offline-audio-switch', 'オフライン保存した複数音声 HLS の主音声・副音声切替を測定'],
     ['capability-report', 'ブラウザーの HEVC/HDR/MPEG-2 再生能力を JSON で採取'],
+    ['native-player', 'ネイティブ視聴 (NativeVideo) の初回矩形ずれ・DPlayer との配置差・キー操作をモックで測定 (サーバ不要)'],
 ];
 
 const usage = () => {
@@ -146,7 +147,8 @@ const defaults = options => ({
         parsed.scenario !== 'emsg' &&
         parsed.scenario !== 'offline-records' &&
         parsed.scenario !== 'original-hevc' &&
-        parsed.scenario !== 'audio-es-compare'
+        parsed.scenario !== 'audio-es-compare' &&
+        parsed.scenario !== 'native-player'
     )
         throw new Error('--base-url または EPGSTATION_BASE_URL が必要');
     const implementation = require('./lib/scenarios')[parsed.scenario];

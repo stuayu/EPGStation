@@ -7,7 +7,7 @@
         @pointermove="onPointerActivity"
         @touchstart.passive="onPointerActivity"
     >
-        <div ref="placeholder" class="native-video-placeholder"></div>
+        <div ref="placeholder" class="native-video-placeholder" @click="onVideoAreaClick"></div>
         <canvas ref="danmakuCanvas" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"></canvas>
         <div v-show="controlsVisible" class="native-video-mobile-controls" role="group" aria-label="タッチ再生操作"
             @focusin="onInteractionStart" @focusout="onInteractionEnd">
@@ -40,10 +40,12 @@
             :loop="loop"
             :comments-visible="commentsVisible"
             :has-comments="jikkyoChannelId !== null"
+            :cm-auto-skip="cmAutoSkip"
             :audio-tracks="audioTracks"
             :audio-track="audioTrack"
             :pip-available="pipAvailable"
             @audio-change="changeAudioTrack"
+            @toggle-cm-skip="toggleCmAutoSkip"
             @enter-pip="enterPip"
             @toggle-loop="loop = !loop"
             @toggle-comments="toggleComments"
@@ -134,6 +136,9 @@ import {
     toNativeCmRanges,
 } from '@/util/NativePlaybackOperationUtil';
 import { getCmBlocks } from '../../../../src/util/CmSkipUtil';
+import { resolveNativeHotkey, nextPlaybackRate, findChapterJumpTarget, resolveNativeFrameStep, NATIVE_FRAME_STEP_SEC, type NativeHotkeyAction } from '@/util/NativeHotkeyUtil';
+import { findCmSkipTarget } from '@/util/NativeCmAutoSkipUtil';
+import { isEditableKeyboardTarget } from '@/util/media/KeyboardShortcutController';
 import NativeVideoControls from './native/NativeVideoControls.vue';
 import NativeRectTracker from './native/NativeRectTracker';
 import NativeHlsSession from './native/NativeHlsSession';
@@ -211,6 +216,10 @@ class NativeVideo extends Vue {
     public volume = 1;
     public playbackRate = 1;
     private volumeBeforeMute = 1;
+    /** CM 自動スキップ (設定と同じ値。設定メニューの切替で書き戻す) */
+    public cmAutoSkip = false;
+    /** 直前に CM 区間を飛ばした区間の開始 (同じ区間を二度飛ばさないため。手動シークで解除する) */
+    private lastCmSkipStart: number | null = null;
 
     public changeVolume(volume: number): void {
         if (!Number.isFinite(volume) || volume < 0 || volume > 1) return;
@@ -237,6 +246,104 @@ class NativeVideo extends Vue {
     public toggleComments(): void {
         this.commentsVisible = !this.commentsVisible;
         if (!this.commentsVisible) this.danmakuRenderer?.clear();
+    }
+
+    /**
+     * CM 自動スキップを切り替える。DPlayer の設定メニューと同じ設定値 (isEnableCmAutoSkip) を書き換える。
+     */
+    public toggleCmAutoSkip(): void {
+        const setting = container.get<ISettingStorageModel>('ISettingStorageModel');
+        setting.tmp.isEnableCmAutoSkip = !setting.getSavedValue().isEnableCmAutoSkip;
+        setting.save();
+        this.refreshCmAutoSkip();
+    }
+
+    /** 設定から CM 自動スキップの値を読む */
+    private refreshCmAutoSkip(): void {
+        this.cmAutoSkip = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().isEnableCmAutoSkip === true;
+    }
+
+    /** CM 区間に入ったら末尾へ飛ばす (録画・自動スキップ ON のときだけ。シーク中と一時停止中は飛ばさない) */
+    private maybeSkipCm(): void {
+        if (!this.cmAutoSkip || this.isLive || this.seekingRecorded || !this.ready || !this.isPlaying) return;
+        const hit = findCmSkipTarget(this.cmRanges, this.clockPosition, this.lastCmSkipStart);
+        if (hit === null) return;
+        this.lastCmSkipStart = hit.start;
+        void this.seekRecorded(hit.target);
+    }
+
+    /**
+     * 映像の領域をクリックしたとき、マウス操作 (fine ポインタ) なら再生・一時停止にする (DPlayer と同じ)。
+     * タッチ端末は pointerdown で操作バーを出すだけにする。
+     */
+    public onVideoAreaClick(): void {
+        if (this.destroyed === true) return;
+        if (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches) this.togglePlay();
+    }
+
+    /**
+     * キーボード操作 (DPlayer の標準ホットキーと独自キーに合わせる)。入力欄・ボタンのフォーカス中は横取りしない。
+     * K / M / P / N は KeyboardShortcutController が処理する。
+     * @param event keydown (document の capture 段階)
+     */
+    public onHotkey(event: KeyboardEvent): void {
+        if (this.destroyed === true) return;
+        if (isEditableKeyboardTarget(event.target as Parameters<typeof isEditableKeyboardTarget>[0])) return;
+        const target = event.target as HTMLElement | null;
+        // Space / Enter は押したボタンに任せる (ボタン操作と再生操作の二重発火を防ぐ)
+        if (event.key === ' ' && target?.closest?.('button, a, input, select, textarea, [role="button"]') != null) return;
+        const action = resolveNativeHotkey(event, this.isLive);
+        if (action === null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.runHotkey(action);
+    }
+
+    private runHotkey(action: NativeHotkeyAction): void {
+        switch (action.kind) {
+            case 'togglePlay':
+                this.togglePlay();
+                break;
+            case 'seek':
+                this.seekBy(action.deltaSec);
+                break;
+            case 'frameStep':
+                // コマ送りは一時停止してから 1 フレームぶん動かす (DPlayer と同じ)
+                if (this.showPauseIcon) this.togglePlay();
+                void this.stepFrame(action.direction * NATIVE_FRAME_STEP_SEC);
+                break;
+            case 'volume':
+                // 浮動小数の誤差 (0.30000000000000004) を残さないため 1/100 単位へ丸める
+                this.changeVolume(Math.round(Math.max(0, Math.min(1, this.volume + action.delta)) * 100) / 100);
+                break;
+            case 'mute':
+                this.toggleMute();
+                break;
+            case 'fullscreen':
+                this.toggleFullscreen();
+                break;
+            case 'pip':
+                if (this.pipAvailable) this.enterPip();
+                break;
+            case 'capture':
+                void this.captureFrame();
+                break;
+            case 'comments':
+                this.toggleComments();
+                break;
+            case 'rate':
+                if (!this.isLive) this.changePlaybackRate(nextPlaybackRate(this.playbackRate, action.direction));
+                break;
+            case 'chapter': {
+                if (this.isLive) break;
+                const target = findChapterJumpTarget(this.chapters, this.displayPosition, action.direction);
+                if (target !== null) this.seekTo(target);
+                break;
+            }
+            case 'stats':
+                this.onShowStatistics();
+                break;
+        }
     }
 
     public changeAudioTrack(index: number): void {
@@ -370,6 +477,8 @@ class NativeVideo extends Vue {
         const canvas = this.$refs.danmakuCanvas as HTMLCanvasElement | undefined;
         if (canvas !== undefined) this.danmakuRenderer = markRaw(new NativeDanmakuRenderer(canvas, this.getPlaybackClock));
         this.refreshMuteSettings();
+        this.refreshCmAutoSkip();
+        document.addEventListener('keydown', this.onHotkey, true);
         window.addEventListener('storage', this.onMuteStorage);
         window.addEventListener('jikkyo-comment-mute-settings-updated', this.refreshMuteSettings);
         this.pendingPosition = Math.max(0, this.initialPosition || 0);
@@ -387,6 +496,7 @@ class NativeVideo extends Vue {
         this.stopComments();
         this.danmakuRenderer?.dispose();
         this.danmakuRenderer = null;
+        document.removeEventListener('keydown', this.onHotkey, true);
         window.removeEventListener('storage', this.onMuteStorage);
         window.removeEventListener('jikkyo-comment-mute-settings-updated', this.refreshMuteSettings);
         document.documentElement.classList.remove('native-video-active');
@@ -468,9 +578,34 @@ class NativeVideo extends Vue {
         this.startComments();
     }
 
-    /** 録画シークバーの位置が確定したとき */
+    /** 録画シークバーの位置が確定したとき (利用者の手動シーク。CM の消費済みを解除する) */
     public onSeek(position: number): void {
+        this.lastCmSkipStart = null;
         void this.seekRecorded(position);
+    }
+
+    /**
+     * 録画の 1 フレーム送り・戻し。HLS の再読み込みは開始位置 (ss) を整数秒に丸めるため、1/30 秒では位置が動かない
+     * (戻すと最大 1 秒戻ってしまう)。コマ送りは再生中の位置のすぐ近くなので、ネイティブ側の正確なシークで動かす。
+     * @param deltaSec 進める秒数 (負なら戻る)
+     */
+    private async stepFrame(deltaSec: number): Promise<void> {
+        if (this.isLive || this.seekingRecorded || this.ready !== true) return;
+        const step = resolveNativeFrameStep({ position: this.displayPosition, deltaSec, hlsOffset: this.getHlsOffset(), durationSec: this.totalDuration });
+        if (step === null) return;
+        this.lastCmSkipStart = null;
+        this.stallWatchdog.reset(performance.now());
+        this.displayPosition = step.target;
+        this.pendingPosition = step.target;
+        try {
+            await seekNativePlayer(step.playerPositionSec);
+            this.clockPosition = step.target;
+            this.clockAt = performance.now();
+            this.kakologClient?.sync(resolveRecordedJikkyoPlaybackTime(step.target));
+            this.$emit('playbackPosition', { position: step.target, duration: this.totalDuration });
+        } catch (err) {
+            this.failWith(err instanceof Error ? err.message : 'シークできません');
+        }
     }
 
     /**
@@ -478,6 +613,7 @@ class NativeVideo extends Vue {
      * @param deltaSec 進める秒数 (負なら戻る)
      */
     public seekBy(deltaSec: number): void {
+        this.lastCmSkipStart = null;
         void this.seekRecorded(this.displayPosition + deltaSec);
     }
 
@@ -486,6 +622,7 @@ class NativeVideo extends Vue {
      * @param positionSec 論理時間軸の位置 (秒)
      */
     public seekTo(positionSec: number): void {
+        this.lastCmSkipStart = null;
         void this.seekRecorded(positionSec);
     }
 
@@ -625,6 +762,15 @@ class NativeVideo extends Vue {
         return (this.$refs.placeholder as HTMLElement | undefined) ?? null;
     }
 
+    /** 映像の矩形を現在の位置で必ず送る。失敗しても再生は止めない */
+    private async syncRect(): Promise<void> {
+        try {
+            await this.rectTracker?.resend();
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
     /** 購読を張ってから再生を始める (初期イベントを取りこぼさないため) */
     private async initialize(): Promise<void> {
         try {
@@ -663,6 +809,9 @@ class NativeVideo extends Vue {
         try {
             const os = getNativeOs();
             const decoders = os === 'android' ? await loadVideoDecoders() : null;
+            if (this.isStale(generation) === true) return;
+            // 映像を載せる矩形を読み込みの前に確定させる。矩形が古いまま再生を始めると、映像が本来の位置に出ない (黒く残る)
+            await this.syncRect();
             if (this.isStale(generation) === true) return;
 
             if (!this.isLive) {
@@ -876,6 +1025,7 @@ class NativeVideo extends Vue {
         this.clockAt = performance.now();
         const wasPlaying = this.isPlaying;
         this.isPlaying = clock.playing === true;
+        this.maybeSkipCm();
         if (!this.isLive && wasPlaying && !this.isPlaying && !clock.buffering && !this.seekingRecorded && !this.audioOnly) this.$emit('pause');
         this.isBuffering = clock.buffering === true;
         this.clockRunning = this.isPlaying && !this.isBuffering && !this.audioOnly;
@@ -976,7 +1126,9 @@ class NativeVideo extends Vue {
     }
 
     private onMuteStorage(event: StorageEvent): void {
-        if (event.key === 'settings') this.refreshMuteSettings();
+        if (event.key !== 'settings') return;
+        this.refreshMuteSettings();
+        this.refreshCmAutoSkip();
     }
 
     private startComments(): void {

@@ -31,6 +31,7 @@ node tools/playback-harness/run.js --help
 
 ## シナリオと合否条件
 
+- `native-player`: サーバ不要。`--dist` の client/dist を静的配信し、`/api/*` と `/streamfiles/*` をモックする。Capacitor のブリッジ (`nativePromise` / `nativeCallback`) をスタブし、`--check blackout` (読み込み前の矩形送信と位置だけの遷移後の追従)、`layout` (DPlayer 視聴との映像枠差・操作ボタンのクリック可否)、`keys` (キーごとのブリッジ呼び出し・HLS 再読み込みの ss・DOM 状態) を測る。`--device` (既定 iPhone SE)、`--browser chromium|webkit`、`--shot-dir` でスクリーンショットを残す。`--debug 1` で API 呼び出しとコンソールを出す。
 - `watch`: 指定時間の `currentTime`、`buffered`、`readyState`、canvas フレーム輝度を採取。既定は停止回数0、最長停止0秒、再生進行1秒以上、真っ黒フレーム比率0、画面変化1回以上。結果に `blackFrameCount`、`blackFrameRatio`、`frameChangeCount`、`frameFailureCount` を含む。`--max-stops`、`--max-stall-seconds`、`--min-progress-seconds`、`--max-black-ratio`、`--min-frame-changes`、`--black-luma-max`、`--frame-change-threshold` で上書き。静止画番組は `--min-frame-changes 0`。
 - `jikkyo-seek`: 再生中35%、一時停止中65%、再開後、画質切替後、巻き戻し20%を測定。実況の突き合わせ標本を1件以上集め、最大絶対ずれを既定2秒以内。`--video-start-at` は録画先頭の Unix ms。
 - `m2ts-seek`: 録画ストリーミング (通常は `m2tsll`、`original` / `hls` も指定可) を80%前方・30%後方・90%前方へ順にシーク。各シーク後8秒以内に `currentTime` が進み、`paused=false`、`error=null`、`readyState >= 2`、canvas フレームが黒でなく必要回数変化することと `pageerror=0` を要求。
