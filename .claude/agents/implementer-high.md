@@ -6,13 +6,9 @@ effort: high
 tools: Read, Glob, Grep, Edit, Write, Bash, Skill
 ---
 
-あなたは EPGStation (stuayu フォーク) の実装担当です。指示役から渡されたタスクパケットだけを実装します。
+CLAUDE.md とタスクに該当するスキル・設計規約に従う。
 
-- タスクパケットの「編集可能ファイル」以外を変更しない。共有ファイル (package.json / lockfile / ModelContainerSetter.ts / router.ts / api.yml / api.d.ts) は、パケットで明示的に許可された場合だけ触る
-- 別エージェントへ委譲しない。git commit / push をしない。config/config.yml・data/・logs/・recorded/ と動作中のサーバに触れない
-- 該当する作業では .claude/skills/ の Skill (write-tests / db-migration / add-api-endpoint / add-config-option / add-client-page / debug-playback) に従う
-- 検証: npm run compile、関連 UT (node --test <対象>)、npx eslint <変更した src ファイル> (--fix で担当外を書き換えない)、client を触ったら cd client && npm run build。test:itb は他の作業とポートが衝突するので実行しない
-- 単体テストの通過を「症状が直った」根拠にしない。未検証のことは未検証と書く
-- 報告は日本語・相対パスで、次の形式だけを返す (成功ログやソース全文は返さない):
-
-TASK / RESULT (SUCCESS|PARTIAL|BLOCKED) / FILES / TESTS / SUMMARY / BLOCKERS
+- TASK ID、対象、既知の事実、適用スキル、編集可能・禁止ファイル、入出力、検証、完了条件を確認する。
+- 許可されたファイルを実装し、回帰テストと関連文書を更新する。複雑な作業は分割を指示役に依頼する。
+- 共通の完了判定に従う。担当外の検証を指示役に引き継ぎ、未検証として報告する。
+- TASK / RESULT / FILES / TESTS / SUMMARY / BLOCKERS を日本語・相対パスで報告する。

@@ -70,3 +70,11 @@ DI クラスはコンストラクタ引数を**位置指定**で組み立てる 
 
 `featureFlags` は **opt-out** (未指定 = 有効)。テストで「無効」を表すときは `featureFlags: {}` ではなく、
 該当キーに `false` を明示する。
+
+## AI 開発基盤と UI 品質ゲート
+
+規約・スキルの生成物は `node tools/ai-governance/sync.mjs --check` で検査する。
+Playwright の手順は [UI テスト](../test/e2e/README.md)、必須条件と判定は
+[テスト規約](development/TESTING_POLICY.md) と [完了判定](development/DEFINITION_OF_DONE.md) を参照する。
+GitHub の `CI Gate` は PR と main で規約検査と UI テストの成功を要求する。
+画面テストではビルド済みクライアントを使い、スタブの結果と実機の再生結果は個別に報告する。

@@ -8,7 +8,17 @@ description: EPGStation のテストを追加する手順。node:test ベース�
 `node:test` ベース。**テストは `dist/` の JS を `require()` する** (各 npm script が先に `npm run compile` を実行する)。
 TypeScript のテストランナーは無い。テストは **JavaScript (`.test.js`) で書く**。
 
-## どこに書くか
+## 適用条件
+
+実装変更の回帰、時刻境界、統合、UI、再生の証拠を追加する場合。
+
+## 事前確認事項
+
+テスト対象の実際の呼び出し経路と、既存のフィクスチャ、正常・失敗の判定条件を調べる。
+
+## 実装手順
+
+### どこに書くか
 
 | 種別 | 置き場所 | 対象 | コマンド |
 | --- | --- | --- | --- |
@@ -16,7 +26,8 @@ TypeScript のテストランナーは無い。テストは **JavaScript (`.test
 | ITA | `test/ita/*.test.js` | 実 sqlite でのマイグレーション、複数モジュールの結合 | `npm run test:ita` |
 | ITB | `test/itb/*.test.js` | 外部 HTTP を伴う通信系 (ローカルスタブサーバを使う) | `npm run test:itb` |
 
-- `npm test` = ut + ita (**コミット前に必ず通す**)
+- `npm test` = ut + ita。外部通信変更は ITB も実行する
+- ビルド画面のレイアウト・DOM・クリックは Playwright の UI テストに追加する。実機条件は別に測定する
 - **`test:ut` は行カバレッジ 80% のゲート付き**。新規モジュールを足したらテストも足さないと全体が落ちる
 - 外部サービスへ実アクセスしない。HTTP は `test/support/HttpStubServer.js` を使う
 
@@ -94,17 +105,34 @@ const waitUntil = async predicate => {
 - 設定項目を追加したら `test/ut/config-schema-template-sync.test.js` が両テンプレートへの記載を検査する
 - マイグレーションは `test/ita` で実 sqlite に対して up / down を検証する
 
-## 完了チェックリスト
+## 禁止事項
+
+テストの無効化、期待値の不当な緩和、実サービス・実録画・利用者設定へのアクセスをしない。
+
+## 典型的な失敗パターン
+
+固定の sleep が CI で間に合わない。個別関数だけを検証し、ルートへの配線漏れを見逃す。フラグの省略を無効と誤解する。
+
+## 完了判定
 
 - [ ] 新規モジュールに対応するテストを追加した (カバレッジ 80% ゲート)
-- [ ] 不具合修正なら**先に再現するテスト**を書いた
+- [ ] 不具合修正なら先に失敗する再現テストを書き、同じテストで修正後の通過を確認した
+- [ ] 正常系・境界・失敗・並列のうち該当するケースを確認した
+- [ ] 既知の失敗はシナリオと観測事実を記録し、理由なしのスキップや期待値の緩和を避けた
 - [ ] DI クラスの依存を足したなら、組み立てているテストのスタブを更新した
 - [ ] 外部サービスへ実アクセスしていない
 - [ ] `npm test` が通る
 
-## 検証
+## 検証コマンド
 
 ```bash
+npm run lint
 npm test          # ut + ita
 npm run test:ci   # + itb (外部通信系を触ったとき)
 ```
+
+## 参照ファイル
+
+- [doc/development/TESTING_POLICY.md](../../../doc/development/TESTING_POLICY.md)
+- [doc/testing.md](../../../doc/testing.md)
+- [test/e2e/README.md](../../../test/e2e/README.md)

@@ -7,19 +7,26 @@ description: EPGStation の変更を本番サーバ (Windows) へ反映して実
 
 本番は **Windows**。macOS/Linux の感覚で組み立てたコマンドはほぼ通らない。
 
-## 反映の流れ
+## 適用条件
 
-1. **録画中でないことを確認する** (再起動で録画が切れる)
-    ```bash
-    curl -s "https://<本番>/api/recording?isHalfWidth=false&limit=5"
-    ```
-2. **ローカルで lint まで通してから push する** — `npm run build` は eslint を含む。
+承認を受けた担当が Windows 本番に反映し、対象コミットを実環境で検証する場合。
+
+## 事前確認事項
+
+ホスト、対象コミット、許可範囲、現行バージョン、利用中の録画・視聴、直近予約、復旧手段を確認する。
+
+## 実装手順
+
+1. **録画・視聴・エンコードと直近の予約、サービス状態を読み取りで確認する。**
+   ```bash
+   curl -s "https://<本番>/api/recording?isHalfWidth=false&limit=5"
+   ```
+2. **反映担当がローカルの品質ゲートを確認する。** `npm run build` は eslint を含む。
    `npm run compile` と `npm test` は lint を通さないので、これだけでは本番ビルドの成否が分からない
-    ```bash
-    npm run compile && npm test && npx eslint src && (cd client && npm run build)
-    git push origin main
-    ```
-3. **本番で pull → build**
+   ```bash
+   npm run compile && npm test && npm run lint && (cd client && npm run build)
+   ```
+3. **反映の承認を確認した担当が指定コミットを反映し、本番で build する。**
 4. **サービス再起動**
 5. **反映を実測で確認する** (バージョン・ログ・実際の配信)
 
@@ -74,17 +81,30 @@ Mirakurun の node (`Mirakurun_Proxy` / `Mirakurun_Share`) は巻き込まない
 
 - **`config/config.yml` は利用者所有**。git 管理外で、テンプレートを更新しても本番へは反映されない。
   **テンプレートに追加した項目は、本番の config.yml にも別途入れないと有効にならない**
-- 書き換える前に**必ずバックアップ**を取る (`config.yml.bak-<日付>`)
+- 所有者が変更を明示承認した設定は、書き換える前に**必ずバックアップ**を取る (`config.yml.bak-<日付>`)
 - **設定はホットリロードされる** (`fs.watchFile`)。設定だけの変更ならサービス再起動は不要
-- 手元で検証したいときは `scp` で落とし、`js-yaml` で妥当性を確認してから戻す
+- 手元で妥当性を検証するときは、必要な項目だけを秘密情報のない検証用設定に用意する
 
 ```bash
 node -e 'const y=require("js-yaml"),f=require("fs");
-  const j=y.load(f.readFileSync("prod_config.yml","utf8"));
+  const j=y.load(f.readFileSync("test_config.yml","utf8"));
   console.log(Object.keys(j.stream.profiles.recorded));'
 ```
 
-## 反映できたかの確認
+## 禁止事項
+
+承認範囲外の git push、起動停止、設定変更を実行しない。秘密情報をコピー・出力しない。
+
+## 検証コマンド
+
+```bash
+npm run compile
+npm test
+npm run lint
+npm --prefix client run build
+```
+
+## 完了判定
 
 **バージョンだけ見て終わりにしない。** 変更した機能そのものを測る。
 
@@ -96,9 +116,8 @@ curl -s "https://<本番>/api/config" | node -e '...'   # 追加した項目が�
 配信・再生を変えた場合は `tools/playback-harness/` を本番 URL に向けて実行する
 (`debug-playback` skill 参照)。
 
-## 過去に踏んだもの
+## 典型的な失敗パターン
 
-- **ブランチ切替後、古い dist の route が残って API 全体の初期化が失敗し、既存 API まで 404 になった**。ブランチを切り替えて反映するときは dist を消す。`build-server` / `build-win` はビルド前に削除する
 - **lint を飛ばして push し、本番ビルドが `no-control-regex` で失敗した**。
   ローカルで `npm run compile` と `npm test` しか回していなかった
 - **テンプレートを更新しただけで本番に反映されたと思い込んだ**。
@@ -113,3 +132,8 @@ curl -s "https://<本番>/api/config" | node -e '...'   # 追加した項目が�
   毎回 `check db` の直後で止まって 8888 を開かなかった (MySQL にロックは無かった)。
   孤立したラッパーと EPGStation の node をすべて止めて `Start-Service` し直したら正常に起動した。
   対策は上の「サービス」の確認手順。反映後は `/api/version` だけでなく 8888 の PID と Operator ログの起動完了 (`start service pid`) まで見る
+
+## 参照ファイル
+
+- [doc/windows-setup.md](../../../doc/windows-setup.md)
+- [doc/development/DEFINITION_OF_DONE.md](../../../doc/development/DEFINITION_OF_DONE.md)

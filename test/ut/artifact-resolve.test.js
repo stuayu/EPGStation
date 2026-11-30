@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { resolveRun, matchesManifest, nodeMajorOf, REQUIRED_ARTIFACTS } = require('../../scripts/ci/artifact-resolve');
 const run = { id: 1, head_sha: 'abc', event: 'push', head_branch: 'main', status: 'completed', conclusion: 'success', head_repository: { full_name: 'owner/repo' }, path: '.github/workflows/ci.yml@refs/heads/main' };
-const jobs = { jobs: [{ name: 'CI Gate', conclusion: 'success' }] };
+const jobs = { jobs: [{ name: 'CI Gate', conclusion: 'success', steps: [{ name: 'Check required jobs including governance and UI', conclusion: 'success' }] }] };
 const artifacts = { artifacts: REQUIRED_ARTIFACTS.map(name => ({ name, expired: false })) };
 const decide = (overrides = {}) => resolveRun({ run, jobs, artifacts, sha: 'abc', repository: 'owner/repo', ...overrides });
 
@@ -17,6 +17,7 @@ test('異なる SHA・fork・失敗・ci.yml 以外の workflow・gate 欠損・
         { run: { ...run, conclusion: 'failure' } },
         { run: { ...run, path: '.github/workflows/release.yml' } },
         { jobs: { jobs: [] } },
+        { jobs: { jobs: [{ name: 'CI Gate', conclusion: 'success' }] } },
         { artifacts: expired },
         { artifacts: missingDigest },
     ]) assert.equal(decide(bad).reusable, false, JSON.stringify(Object.keys(bad)));

@@ -11,7 +11,15 @@ express-openapi の**ファイルベースルーティング**を使っている
 **先に読む実例**: `src/model/service/api/series/reanalyze.ts` (POST + エラー分岐) と
 `src/model/api/series/SeriesMaintenanceApiModel.ts` (ビジネスロジック)。
 
-## 手順
+## 適用条件
+
+OpenAPI の追加・変更、リクエストやレスポンス型、管理権限を変更する場合。
+
+## 事前確認事項
+
+同種の既存ハンドラの認証・エラー処理、呼び出し側、Service と Operator の境界を確認する。
+
+## 実装手順
 
 ### 1. `api.yml` に仕様を定義する (リポジトリルート)
 
@@ -83,7 +91,15 @@ container.bind<INewApiModel>('INewApiModel').to(NewApiModel).inSingletonScope();
 `auth.enabled` が有効な環境では管理者限定の API がある (`/api/settings`・`/api/auth/users`・`/api/update`・`/api/logs`)。
 同種の管理系 API を足すときは既存ハンドラの権限チェックの書き方に合わせる。
 
-## 完了チェックリスト
+## 禁止事項
+
+`$ref` の横にキーを書かない。管理系の認可を省略したり、Service から Operator を直接操作したりしない。
+
+## 典型的な失敗パターン
+
+無効な inline apiDoc で express-openapi 初期化が中断し、既存 API まで 404 になる。クエリが数値に変換されているのに文字列比較すると経路を誤る。
+
+## 完了判定
 
 - [ ] `api.yml` に `paths` と `components/schemas` を追加した
 - [ ] ハンドラのファイルパスが URL パスと一致している
@@ -94,7 +110,7 @@ container.bind<INewApiModel>('INewApiModel').to(NewApiModel).inSingletonScope();
 - [ ] Operator 側の操作は IPC 経由にした
 - [ ] テストを追加した (`npm run test:ut` は行カバレッジ 80% ゲートつき)
 
-## 検証
+## 検証コマンド
 
 ```bash
 npm run compile   # サーバ型チェック
@@ -102,11 +118,17 @@ npm run lint
 npm test          # ut + ita
 ```
 
-実際に叩いて確認する場合:
+隔離したテスト用インスタンスの URL を使って確認する場合:
 
 ```bash
-npm start
-curl -s 'http://localhost:8888/api/<path>' | head
+curl -fsS "$epgstation_test_url/api/<path>"
 ```
 
-Swagger UI は `http://localhost:8888/api/debug`。
+Swagger UI はテスト用インスタンスの `/api/debug`。
+
+## 参照ファイル
+
+- [doc/development/API_DESIGN_POLICY.md](../../../doc/development/API_DESIGN_POLICY.md)
+- [doc/development/SECURITY_POLICY.md](../../../doc/development/SECURITY_POLICY.md)
+- [api.yml](../../../api.yml)
+- [api.d.ts](../../../api.d.ts)

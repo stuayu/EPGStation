@@ -80,6 +80,19 @@ jobs:
     with:
       ref: ${{ github.sha }}
 
+  governance:
+    uses: ./.github/workflows/_ai-governance.yml
+    with:
+      ref: ${{ github.sha }}
+
+  ui-test:
+    needs: [changes, web]
+    if: needs.changes.outputs.duplicate != 'true' && (github.event_name == 'pull_request' || needs.changes.outputs.full == 'true' || needs.changes.outputs.web == 'true')
+    uses: ./.github/workflows/_ui-test.yml
+    with:
+      ref: ${{ github.sha }}
+      web-artifact: web-dist
+
   build:
     needs: [changes, web]
     if: needs.changes.outputs.duplicate != 'true' && (github.event_name == 'pull_request' || needs.changes.outputs.full == 'true')
@@ -133,7 +146,7 @@ jobs:
     # 作業ブランチの push は検査を省くため、同じコミットに同名の成功を付けると PR の失敗を隠す。
     name: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && 'CI Gate' || 'CI Gate (branch)' }}
     if: always()
-    needs: [changes, test, web, build, android, ios, sidecar, docker]
+    needs: [changes, governance, test, web, ui-test, build, android, ios, sidecar, docker]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -141,7 +154,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Check required jobs
+      - name: Check required jobs including governance and UI
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}

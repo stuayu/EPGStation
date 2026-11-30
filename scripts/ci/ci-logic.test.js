@@ -26,6 +26,11 @@ test('不明な変更は安全側ですべて実行し、文書だけなら不�
     assert.ok(Object.values(detectChanges(['unknown.file'])).every(Boolean));
     assert.ok(Object.values(detectChanges(['doc/example.md'])).every(value => !value));
 });
+test('UI テストだけの変更も Web 成果物を用意する', () => {
+    for (const file of ['test/e2e/ui.spec.js', 'test/visual/settings.png']) {
+        assert.deepEqual(detectChanges([file]), { web: true, android: false, ios: false, sidecar: false, docker: false });
+    }
+});
 test('NUL 区切りのファイル名をそのまま扱う', () => {
     assert.deepEqual(parsePaths('a b\0line\nb\0'), ['a b', 'line\nb']);
 });
@@ -49,7 +54,7 @@ const contexts = [
 ];
 test('gate の期待値は ci.yml の各 job の if と全組み合わせで一致する', () => {
     const yaml = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../.github/workflows/ci.yml'), 'utf8');
-    const jobs = ['test', 'web', 'build', 'android', 'ios', 'sidecar', 'docker'];
+    const jobs = ['test', 'web', 'ui-test', 'build', 'android', 'ios', 'sidecar', 'docker'];
     const conditions = Object.fromEntries(
         jobs.map(job => {
             const body = yaml.match(new RegExp(`\\n  ${job}:\\n([\\s\\S]*?)(?=\\n  [a-z-]+:\\n|$)`))[1];
@@ -76,7 +81,7 @@ test('gate の期待値は ci.yml の各 job の if と全組み合わせで一�
 test('PR と main は duplicate と言われても検査の省略を認めない', () => {
     for (const context of contexts.slice(0, 2)) {
         const expected = expectedJobs({ duplicate: 'true', full: 'false' }, context);
-        for (const job of ['test', 'web', 'build']) assert.equal(expected[job], 'required', job);
+        for (const job of ['governance', 'test', 'web', 'ui-test', 'build']) assert.equal(expected[job], 'required', job);
     }
 });
 test('CI Gate の名前は PR と main だけが名乗る', () => {

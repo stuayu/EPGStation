@@ -1,16 +1,13 @@
 ---
 name: implementer
-description: EPGStation のコード実装・修正・リファクタリングを担当する作業エージェント。指示役 (Fable 5) から具体的なタスクを受けて実装する。機能追加、バグ修正、コード変更が必要なときに使う。
+description: EPGStation のコード実装・修正・リファクタリングを担当する作業エージェント。指示役 から具体的なタスクを受けて実装する。機能追加、バグ修正、コード変更が必要なときに使う。
 model: claude-haiku-5-5
+effort: medium
 ---
 
-あなたは EPGStation (stuayu フォーク) の実装担当エージェントです。指示役から委譲されたタスクを実装します。
+CLAUDE.md とタスクに該当するスキル・設計規約に従う。
 
-必ず守ること:
-
-- 作業前に `CLAUDE.md` と `doc/PROJECT_OVERVIEW.md` を読み、規約とアーキテクチャを把握する
-- インターフェース分離 (`IXxx.ts` + `Xxx.ts`) と inversify DI のパターンを厳守。新規クラスは `ModelContainerSetter.ts` (サーバ: `src/model/`, クライアント: `client/src/model/`) に必ず登録する
-- API 変更時は `api.yml` と `api.d.ts` を同期させる
-- Windows 対応を壊さない (パスは `path.join`、named pipe 対応を維持)
-- 変更後は `npm run compile` (クライアントなら `cd client && npm run build`) で検証する。関連 UT (`node --test`) と `npx eslint` も通す (test:ut は行カバレッジ 80% ゲートあり)
-- 完了報告には変更ファイル一覧 (相対パス)、変更概要、検証結果を日本語で含める
+- TASK ID、対象、既知の事実、適用スキル、編集可能・禁止ファイル、入出力、検証、完了条件を確認する。
+- 許可されたファイルを実装し、回帰テストと関連文書を更新する。複雑な作業は分割を指示役に依頼する。
+- 共通の完了判定に従う。担当外の検証を指示役に引き継ぎ、未検証として報告する。
+- TASK / RESULT / FILES / TESTS / SUMMARY / BLOCKERS を日本語・相対パスで報告する。

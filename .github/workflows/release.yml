@@ -56,6 +56,10 @@ jobs:
           git show-ref --verify --quiet "refs/tags/$TAG" || { echo 'Tag not found' >&2; exit 1; }
           sha=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
           git merge-base --is-ancestor "$sha" refs/remotes/origin/main || { echo 'Tag is not in main history' >&2; exit 1; }
+          if ! git cat-file -e "$sha:tools/ai-governance/sync.mjs" || ! git cat-file -e "$sha:test/e2e/package-lock.json"; then
+            echo 'The release tag predates the required AI governance and UI checks.' >&2
+            exit 1
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Find eligible main CI run
         id: resolve
@@ -111,6 +115,21 @@ jobs:
     with:
       ref: ${{ needs.validate.outputs.sha }}
 
+  governance:
+    needs: validate
+    if: needs.validate.outputs.reusable != 'true'
+    uses: ./.github/workflows/_ai-governance.yml
+    with:
+      ref: ${{ needs.validate.outputs.sha }}
+
+  ui-test:
+    needs: [validate, web]
+    if: needs.validate.outputs.reusable != 'true'
+    uses: ./.github/workflows/_ui-test.yml
+    with:
+      ref: ${{ needs.validate.outputs.sha }}
+      web-artifact: web-dist
+
   test:
     needs: validate
     if: needs.validate.outputs.reusable != 'true'
@@ -155,8 +174,8 @@ jobs:
       digest-run-id: ${{ needs.validate.outputs.artifact_run_id }}
 
   verify:
-    needs: [validate, build, test]
-    if: always() && needs.validate.result == 'success' && (needs.validate.outputs.reusable == 'true' || (needs.build.result == 'success' && needs.test.result == 'success'))
+    needs: [validate, build, test, governance, ui-test]
+    if: always() && needs.validate.result == 'success' && (needs.validate.outputs.reusable == 'true' || (needs.build.result == 'success' && needs.test.result == 'success' && needs.governance.result == 'success' && needs.ui-test.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

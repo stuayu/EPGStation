@@ -15,6 +15,8 @@ function detectChanges(paths) {
             enable(...targets);
         } else if (/^(?:doc\/|img\/|Readme\.md$|LICENSE$)/i.test(path)) {
             continue;
+        } else if (/^test\/(?:e2e|visual)\//.test(path)) {
+            enable('web');
         } else if (path.startsWith('client/')) {
             enable('web', 'android', 'ios', 'docker');
         } else if (path.startsWith('mobile/android/')) {

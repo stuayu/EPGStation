@@ -13,7 +13,9 @@ const REQUIRED_FIELDS = ['commit', 'mirakurun', 'os', 'arch', 'nodeMajor', 'lock
 function resolveRun({ run, jobs, artifacts, sha, repository, now = 0, names = REQUIRED_ARTIFACTS }) {
     const workflowPath = typeof run?.path === 'string' ? run.path.split('@')[0] : '';
     if (!run || run.head_sha !== sha || run.event !== 'push' || run.head_branch !== 'main' || run.status !== 'completed' || run.conclusion !== 'success' || run.head_repository?.full_name !== repository || workflowPath !== CI_WORKFLOW_PATH) return { reusable: false, reason: 'run' };
-    if (!Array.isArray(jobs?.jobs) || !jobs.jobs.some(job => job.name === 'CI Gate' && job.conclusion === 'success')) return { reusable: false, reason: 'gate' };
+    const gate = jobs?.jobs?.find?.(job => job.name === 'CI Gate' && job.conclusion === 'success');
+    // 新しい必須ジョブが含まれる Gate の証拠を要求する。以前の CI 結果はそのまま再利用しない。
+    if (!gate?.steps?.some(step => step.name === 'Check required jobs including governance and UI' && step.conclusion === 'success')) return { reusable: false, reason: 'gate' };
     if (!Array.isArray(artifacts?.artifacts) || names.some(name => !artifacts.artifacts.some(a => a.name === name && a.expired === false && (!a.expires_at || Date.parse(a.expires_at) > now)))) return { reusable: false, reason: 'artifacts' };
     return { reusable: true, runId: run.id };
 }

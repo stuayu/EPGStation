@@ -1,5 +1,7 @@
 # EPGStation (stuayu フォーク) プロジェクト概要
 
+開発規約・AI エージェントの運用・自動検証は [AI 開発方針](development/AI_DEVELOPMENT_POLICY.md) を参照。
+
 ## 再生セッションの診断
 
 追加の Mirakurun / mirakc は `backends` に登録し、ライブ開始時に優先順で選ぶ。死活監視と切替状態は Service 内に保持し、録画とデータ放送は従来どおり default を使う。
@@ -85,7 +87,7 @@ flowchart TB
 | --- | --- |
 | `src/index.ts` | エントリポイント (Operator)。init → runOperator → runService → cleanup → runEPGUpdater |
 | `src/db/entities/` | TypeORM エンティティ |
-| `src/db/migrations/{mysql,sqlite}/` | DB 種別ごとのマイグレーション (postgres は空 = 未対応) |
+| `src/db/migrations/{mysql,sqlite}/` | DB 種別ごとのマイグレーション |
 | `src/lib/` `src/util/` | 汎用ライブラリ / 純粋関数ユーティリティ |
 | `src/model/ModelContainerSetter.ts` | **DI バインディングの中心。新規クラスは必ずここに登録** |
 | `src/model/backend/` | 受信バックエンドの Provider・Registry・Router (段階 1 は既定の Mirakurun 互換接続のみ) |
@@ -306,7 +308,7 @@ duration 10 秒未満は中央候補1点とし、候補0件でも既存の thumb
 - **config.yml は「ファイルがベース + DB の差分」**: GUI での変更は `app_setting` の `config` キーに差分として入り、`ConfigOverlay.ts` が重ねて実効値を作る。**yml へは書き戻さない**。差分は各プロセスで **DB 接続直後・モデル構築前**に適用する (多くのモデルがコンストラクタで config を読むため)
 - **項目の定義元は `ConfigSchema.ts` の `CONFIG_SCHEMA` に一本化**されている (キー・型・GUI 編集可否・再起動要否・秘密情報フラグ)。追加時は両テンプレートへの記載が必須 (`test/ut/config-schema-template-sync.test.js` が検知)
 - `ormconfig.js` (CLI マイグレーション用) は `Configuration.ts` と別に config.yml を読む二重管理
-- 対応 DB は sqlite / mysql のみ (postgres のマイグレーションディレクトリは空)
+- 対応 DB は sqlite / mysql のみ
 - TypeORM 1.x は criteria が空の `delete()` を禁止しているため、全件削除は `createQueryBuilder().delete()` を使う
 - **番組表の全件更新は「残した過去番組」と主キーが衝突しうる**: `epgRetentionTime` で過去の番組を残すと、Mirakurun が終了直後の番組も返し続けるため同じ id を再挿入してしまい、`ER_DUP_ENTRY` で `updateAll()` が丸ごとロールバックされる。`ProgramDB.insert()` が削除の直後に「これから挿入する番組のうち終了済み (`endAt < now`) のもの」の id を消して衝突を防いでいる
 - **機能フラグ (`featureFlags`) は opt-out**。未指定は**有効**扱い (`featureFlags: {}` は「全部有効」)

@@ -1,0 +1,59 @@
+name: UI tests
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ''
+      web-artifact:
+        type: string
+        default: web-dist
+
+permissions:
+  contents: read
+
+jobs:
+  ui:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/playwright
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/node-install
+        with:
+          directory: test/e2e
+      - name: Record browser runner OS
+        run: sw_vers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.web-artifact }}
+          path: client/dist
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: browser-cache
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: playwright-xcode-27-${{ runner.arch }}-${{ hashFiles('test/e2e/package-lock.json') }}
+      - name: Install browsers
+        working-directory: test/e2e
+        run: npx --no-install playwright install chromium webkit
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.browser-cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: ${{ steps.browser-cache.outputs.cache-primary-key }}
+      - name: Browser checks
+        run: npm --prefix test/e2e test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: ui-test-results
+          path: |
+            test/e2e/test-results
+            test/e2e/playwright-report
+          if-no-files-found: ignore
+          retention-days: 7

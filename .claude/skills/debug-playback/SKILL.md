@@ -7,7 +7,17 @@ description: EPGStation のライブ・録画の再生不具合 (再生が始ま
 
 この領域は**コードを読んだだけでは原因を外す**。実際にそうなった例が多いので、必ず実測で切り分ける。
 
-## 最初にやること: どの層で壊れているかを決める
+## 適用条件
+
+映像・音声・字幕が出ない、再生停止、シークや画質切り替えで復帰しない場合。
+
+## 事前確認事項
+
+対象のソース、OS、プレイヤー、コンテナ、コーデック、認可、症状が出る位置と対照条件を揃える。
+
+## 実装手順
+
+### どの層で壊れているかを決める
 
 上から順に、**壊れていない層を確定させながら**下りる。
 
@@ -18,7 +28,7 @@ description: EPGStation のライブ・録画の再生不具合 (再生が始ま
 | 3 | 配信 (HTTP) | 応答コードと受信バイト数 | 200 で、実時間ぶんのデータが届く |
 | 4 | プレイヤー | ブラウザで `video.currentTime` / `buffered` / `readyState` を見る | currentTime が進む |
 
-**ブラウザから始めない。** 1 と 2 は `curl` + `ffprobe` だけで確定でき、そのほうが速く確実。
+隔離した通常配信では `curl` + `ffprobe` で上流を切り分ける。外部録画では探索と再生可否を先に確認し、本再生の直前に別の GET を投げない。実際のプレイヤーが使う要求を測る。
 
 ```bash
 # 例: 録画 m2tsll が本当に配信できているか (フレーム数を数える)
@@ -27,7 +37,7 @@ ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_
 ffprobe -v error -show_entries stream=index,codec_type,codec_name -of csv=p=0 /tmp/s.ts
 ```
 
-## 既製のシナリオを使う
+## 検証コマンド
 
 `tools/playback-harness/` に実機計測シナリオがある。**書き捨てのスクリプトを新規に作る前にここを見る。**
 
@@ -38,7 +48,7 @@ node tools/playback-harness/run.js watch --base-url URL --video-file-id ID --rec
 
 新しい測り方が必要になったら、**シナリオとして追加する** (次に同じ症状を追う人が再利用できる)。
 
-## 実際に踏んだ地雷
+## 典型的な失敗パターン
 
 いずれも**実測して初めて分かった**もの。同じ罠を踏まないこと。
 
@@ -54,30 +64,21 @@ node tools/playback-harness/run.js watch --base-url URL --video-file-id ID --rec
 - **「字幕が出ない」→ 文字スーパーを字幕 ES と取り違えていた**
   ARIB 字幕は `component_tag=0x30`〜`0x37`。`0x38` は文字スーパー。
   切り分け: PMT を解析して `stream_type` と `component_tag` を実際に見る
-- **「副音声に切り替えられない」→ ffmpeg の probe が小さく 2 本目の音声 ES を見つけていなかった**
-  放送の副音声 ES は番組の途中から現れることがある (実測: 主音声の 20,183,492 byte あと)。
-  パイプ入力の ffmpeg は**probe が終わった時点の PMT で map を確定する**ため、
-  `-probesize 5000000` では 2 本目が「入力に存在しない」扱いになり、
-  `-map "0:a:1?"` は optional なので**黙って無視されて主音声だけが配信される**
-  (エラーも警告も出ない)。切り分けは次の 3 点:
-  1. `ps ax -o args | grep [f]fmpeg` で**実際に起動している cmd** を見る (`-map 0:a:1?` が入っているか)
-  2. `logs/Service/stream.log` の `Stream #0:N -> #0:M (aac` を数える (出力音声の本数)
-  3. in-memory HLS なら `grep "role=" logs/Service/stream.log`。
-     `role=single` は音声 1 本、`role=video` / `audio0` / `audio1` なら複数レンディション
-  同じ TS を probesize だけ変えてパイプへ流せば一発で切り分く:
-  `cat 素材.ts | ffmpeg -probesize <値> -i pipe:0 -t 3 -map 0:v:0 -map "0:a:0?" -map "0:a:1?" ... -f mp4 out.mp4`
+- **「副音声に切り替えられない」→ ffmpeg の probe が 2 本目の音声 ES を見つけていなかった**
+  主音声から 20,183,492 byte 後に副音声が現れた実測がある。
+  パイプ入力の ffmpeg は probe 終了時に stream map を確定する。probe が 5,000,000 byte で
+  `-map "0:a:1?"` を指定すると、2 本目が見つからない場合もエラーなしで主音声だけを配信する。
+  実際の cmd、stream ログの音声マッピング、in-memory HLS の `role=single` または
+  `role=audio0` / `role=audio1` を確認し、検証素材と probe 量だけを変えて再現する。
 - **「エンコードが遅い」→ プログレッシブ素材に `yadif` をかけていた**
   `field_order=unknown` でも 59.94fps の HEVC は tsreplace 出力のプログレッシブ。
   外すと 3.59 倍速 → 5.28 倍速 (実測)
 
 ### 計測そのものを間違えた例
 
-- **サーバを再起動したのに古いコードで計測していた**: `pkill -f "node dist/index.js"` は
-  親 (Operator) しか殺さない。子の `ServiceExecutor.js` / `EPGUpdateExecutor.js` が生き残って
-  port 8888 を握り続けるため、新しく起動した方は何も配信せず、**修正前のコードの結果を測ってしまう**
-  (デバッグログを仕込んでも出ないので「コードが効いていない」と誤診する)。
-  `ps ax -o pid,lstart,args | grep "[E]PGStation/dist"` で起動時刻を確認し、
-  `pkill -9 -f "EPGStation/dist"` まで落としてから起動し直す
+- **古い子プロセスがポートを占有し、修正前の実装を測っていた**。Operator の終了後も
+  `ServiceExecutor.js` や `EPGUpdateExecutor.js` が残る。確認先 URL の待受 PID、
+  そのプロセスの起動時刻と実行経路を読み取りで照合する。
 
 - **`currentTime` が進むことは「映像が出ている」証拠にならない**。真っ黒でも進む。
   利用者から「映像が流れていない」と報告された状態を PASS と報告した。
@@ -103,7 +104,16 @@ node tools/playback-harness/run.js watch --base-url URL --video-file-id ID --rec
 - `doc/streaming-refresh.md` — 配信経路・エンコード・プレイヤー UI
 - `doc/PROJECT_OVERVIEW.md` の「ストリーミング・データ放送」節 — 踏むと壊れる箇所
 
-## 直したあと
+## 禁止事項
 
-**単体テストが通ったことは「症状が直った」根拠にならない。** 必ず上の 1〜4 のどれかで
-修正前後の数値を出す。出せない場合は「未検証」と報告する。
+本番や録画・視聴に影響する操作を独断で実行しない。外部録画を事前確認の GET で開始・切断しない。
+
+## 完了判定
+
+同じソース・プレイヤーによる修正前後の値を示す。再生変更は最初の映像、音声、再生位置の進行、復帰、継続、再読み込み、離脱後の解放を確かめる。Web / Android / iOS、コンテナとコーデック、ライブ / 録画 / 外部 / オフラインを区別し、対象の組み合わせを実測できなければ「未検証」と報告する。
+
+## 参照ファイル
+
+- [doc/development/PLAYBACK_POLICY.md](../../../doc/development/PLAYBACK_POLICY.md)
+- [doc/streaming-refresh.md](../../../doc/streaming-refresh.md)
+- [tools/playback-harness/README.md](../../../tools/playback-harness/README.md)

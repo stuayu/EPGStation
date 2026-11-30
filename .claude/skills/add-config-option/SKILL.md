@@ -10,6 +10,14 @@ description: EPGStation に config.yml の設定項目を追加・変更する�
 
 **先に読む実例**: `ConfigSchema.ts` の `key: 'epgRealtime'` の項目 (複数フィールドを持つオブジェクト設定の手本)。
 
+## 適用条件
+
+利用者が設定する値の項目・型・既定値・適用タイミングを追加・変更する場合。
+
+## 事前確認事項
+
+既定値と GUI オーバーレイ、未指定時の互換性、ホットリロードと再起動の要否を調べる。
+
 ## 実効値の決まり方
 
 ```
@@ -18,7 +26,7 @@ description: EPGStation に config.yml の設定項目を追加・変更する�
 
 画面で変更した値は `app_setting` の `config` キーに差分として入り、**yml へは書き戻さない**。
 
-## 手順
+## 実装手順
 
 ### 1. 型定義: `src/model/IConfigFile.ts`
 
@@ -75,7 +83,15 @@ on/off だけなら `featureFlags` に足す方が簡単 (`src/model/FeatureFlag
 - **opt-out**。未指定は**有効**として扱う (`isFeatureEnabled` は `!== false` 判定)
 - テストで「無効」を表すときは `featureFlags: {}` ではなく**該当キーに `false` を明示**する
 
-## 完了チェックリスト
+## 禁止事項
+
+利用者所有の実 config.yml を編集しない。秘密項目のマスクを省略しない。
+
+## 典型的な失敗パターン
+
+片方のテンプレートだけに項目がある。旧設定に項目がないと起動できない。GUI 上の値が実装経路に渡らない。
+
+## 完了判定
 
 - [ ] `IConfigFile.ts` に型を追加した
 - [ ] 既定値が要るなら `Configuration.ts` の `DEFAULT_VALUE` に追加した (丸めは解決関数へ集約)
@@ -85,9 +101,17 @@ on/off だけなら `featureFlags` に足す方が簡単 (`src/model/FeatureFlag
 - [ ] 値の丸め・既定値の解決にテストを追加した
 - [ ] `npm test` が通る (テンプレート同期テストを含む)
 
-## 検証
+## 検証コマンド
 
 ```bash
 npm run compile
+npm run lint
 npm test          # config-schema-template-sync.test.js が両テンプレートを検査する
 ```
+
+## 参照ファイル
+
+- [doc/conf-manual.md](../../../doc/conf-manual.md)
+- [src/model/config/ConfigSchema.ts](../../../src/model/config/ConfigSchema.ts)
+- [config/config.yml.template](../../../config/config.yml.template)
+- [config/config-win.yml.template](../../../config/config-win.yml.template)

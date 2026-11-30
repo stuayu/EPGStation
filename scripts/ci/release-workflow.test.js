@@ -30,7 +30,7 @@ test('書き込み権限を持つ job は dry_run のとき起動しない', () 
 });
 test('検証 job は書き込み権限を持たない', () => {
     const all = jobs();
-    for (const name of ['validate', 'web', 'test', 'build', 'verify']) {
+    for (const name of ['validate', 'web', 'test', 'governance', 'ui-test', 'build', 'verify']) {
         assert.doesNotMatch(all[name], /: write$/m, name);
     }
 });
@@ -42,4 +42,10 @@ test('公開 job は contents: write だけで、タグの公開は draft 検証
 });
 test('Release の action はリポジトリ内の gh CLI に統一する (softprops を使わない)', () => {
     assert.doesNotMatch(text, /softprops/);
+});
+
+test('再ビルド時は AI 規約と UI の成功をリリース検証で要求する', () => {
+    const { verify } = jobs();
+    assert.match(verify, /needs: \[validate, build, test, governance, ui-test\]/);
+    assert.match(verify, /needs\.governance\.result == 'success' && needs\.ui-test\.result == 'success'/);
 });

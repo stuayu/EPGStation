@@ -11,7 +11,15 @@ description: EPGStation の Web UI (Vue 3 + Vuetify 4 + vue-facing-decorator) �
 **先に読む実例**: `client/src/views/WatchHistory.vue` (ページ) と `client/src/model/state/storage/StorageState.ts` (State)。
 迷ったらこの 2 つの書き方に合わせる。
 
-## 手順
+## 適用条件
+
+Web UI のページ、コンポーネント、接続先 State・ルーティングや購読を追加する場合。
+
+## 事前確認事項
+
+既存の経路、利用可能な共通部品、認証・featureFlags と、読み込み・空・エラー・成功の条件を調べる。
+
+## 実装手順
 
 ### 1. ページコンポーネント: `client/src/views/NewPage.vue`
 
@@ -110,56 +118,63 @@ container.bind<INewFeatureApiModel>('INewFeatureApiModel').to(NewFeatureApiModel
 
 ### 6. ナビゲーション: `client/src/components/navigation/` にメニュー項目を追加
 
-## リアルタイム更新 (socket.io)
+### リアルタイム更新 (socket.io)
 
 ```ts
-private onUpdateStatusCallback = ((): void => {
-    this.onUpdateStatus();          // ← メソッドを呼ぶだけにする
-}).bind(this);
-
-public created(): void {
-    this.socketIoModel.onUpdateState(this.onUpdateStatusCallback);
+public mounted(): void {
+    this.socketIoModel.onUpdateState(this.onUpdateStatus);
 }
 
 public beforeUnmount(): void {
-    this.socketIoModel.offUpdateState(this.onUpdateStatusCallback);
+    this.socketIoModel.offUpdateState(this.onUpdateStatus);
 }
 
 public onUpdateStatus(): void {
-    // ここでは this が Vue インスタンスなのでデータを読んでよい
     if (this.targetId === null) return;
     void this.fetchData();
 }
 ```
 
-購読できるイベント: `onUpdateState` (全体) / `onUpdateEncodeState` / `onUpdateOnAirProgram` (EIT[p/f]、`{ channelIds }`) / `onUpdateProgram` (`{ channelIds, startAt, endAt }`)。
-**登録したものは `beforeUnmount` で必ず解除する。**
+購読できるイベントは `onUpdateState` (全体)、`onUpdateEncodeState`、
+`onUpdateOnAirProgram` (EIT[p/f]、`{ channelIds }`)、`onUpdateProgram` (`{ channelIds, startAt, endAt }`)。
+Vue に束縛されたメソッドをそのまま渡し、`beforeUnmount` で同じメソッドを解除する。
 
-## この画面まわりで実際に踏んだ落とし穴
+## 典型的な失敗パターン
 
 - **クラスフィールドに書いたコールバックの `this` は Vue インスタンスではない**
   `vue-facing-decorator` はクラスフィールドの初期値を data 用の一時インスタンスから集めるため、
   `private cb = ((): void => { ... }).bind(this)` の `this` は一時インスタンスになる (**メソッドだけが Vue インスタンスへ束縛される**)。
   フィールドのコールバックから `this.watchParam` のようなデータを読むと**初期値しか見えず、条件判定が黙って壊れる**。
-  → 判定・処理はメソッドに書き、フィールドのコールバックはそれを呼ぶだけにする。
+  フィールド経由でメソッドを呼ぶ場合も一時インスタンスが使われる。メソッドを購読 API に直接渡す。
 - **番組表 (`Guide.vue`) のセルは手組み DOM**。データを取り直したら `GuideState.createProgramDoms()` と `Guide.renderProgramDoms()` の**両方**を呼ぶ。
 - **`DataBroadcastingManager` など外部ライブラリのインスタンスは `markRaw()` で包む** (Vue のプロキシに入ると内部が壊れる)。
 - 画面をまたぐ永続設定は `client/src/model/storage/` (localStorage) に置く。
 - 機能フラグで出し分けるときは `isFeatureEnabled` (`@/util/FeatureFlags`)。**opt-out なので未指定は有効**。
 
-## 完了チェックリスト
+## 禁止事項
+
+クラスフィールドを経由して Vue のメソッドを購読させない。画面幅の出し分けを UA に依存させない。
+
+## 完了判定
 
 - [ ] `export default toNative(...)` を書いた
 - [ ] `client/src/model/ModelContainerSetter.ts` に State / ApiModel を登録した
 - [ ] socket.io を購読したなら `beforeUnmount` で解除した
-- [ ] コールバックの中でデータを直接読んでいない (メソッド経由にした)
+- [ ] 受信後に現在のルート・状態で表示が更新され、離脱後に購読と古い応答が残らない
 - [ ] エラー処理を `ISnackbarState.open({ color: 'error', ... })` + `console.error` で書いた
 - [ ] `cd client && npm run build` が通る (vue-tsc の型チェック込み)
 
-## 検証
+## 検証コマンド
 
 ```bash
 cd client && npm run build   # 型チェック + ビルド。クライアントに lint は無い
 ```
 
-画面の実挙動を確認する場合はサーバを起動し、`/#/<path>` を開く。
+ビルド済み画面の対象ルートを実ブラウザで開く。初期・読み込み・空・エラー・成功と、狭い幅での操作を確認する。隔離した検証環境または既存の UI テストを利用する。
+
+## 参照ファイル
+
+- [doc/development/UI_DESIGN_SYSTEM.md](../../../doc/development/UI_DESIGN_SYSTEM.md)
+- [doc/development/RESPONSIVE_UI.md](../../../doc/development/RESPONSIVE_UI.md)
+- [client/src/views/Guide.vue](../../../client/src/views/Guide.vue)
+- [test/e2e/README.md](../../../test/e2e/README.md)

@@ -32,6 +32,8 @@ function expectedJobs(outputs = {}, { eventName, ref }) {
     const onPr = target => full || (pr && outputs[target] === 'true');
     return {
         changes: 'required',
+        governance: 'required',
+        'ui-test': required(pr || full || outputs.web === 'true'),
         test: required(true),
         web: required(pr || full || ['web', 'android', 'ios'].some(target => outputs[target] === 'true')),
         build: required(pr || full),
