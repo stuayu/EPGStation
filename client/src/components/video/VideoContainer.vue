@@ -339,6 +339,7 @@ import { buildPlaybackStatRows, PlaybackStatRow, PlaybackStatsInput, speedKbPerS
 import { buildClientHealthDetail, ClientHealthReporter, createClientHealthReporter } from '@/util/PlaybackClientHealthUtil';
 import { buildPlaybackDiagnosticCopyText, formatPlaybackDiagnosticLine } from '@/util/PlaybackDiagnosticCopyUtil';
 import { isNativeApp } from '@/platform/nativeApp';
+import { getNativeOs } from '@/platform/NativePlayer';
 import MediaSessionController, { getBrowserMediaSession } from '@/util/media/MediaSessionController';
 import WakeLockController, { getBrowserWakeLock } from '@/util/media/WakeLockController';
 import DocumentPipController, { getBrowserDocumentPictureInPicture } from '@/util/media/DocumentPipController';
@@ -1515,7 +1516,9 @@ class VideoContainer extends Vue {
 
     /** ネイティブで選べる画質 (配信の mode と表示名)。NativeVideo の qualityOptions へ渡す */
     public get nativeQualityOptions(): PlayerQualityOption[] {
-        return buildNativeQualityOptions(this.playbackProfiles, this.playbackOptions?.source, this.playbackOptions?.recommended);
+        // ライブの Android は m2tsll を読むため、mode は m2tsll の番号で揃える (hls の番号を渡すと別の画質を読んでしまう)
+        const container = this.isLivePlayback() && getNativeOs() === 'android' ? 'm2tsll' : 'hls';
+        return buildNativeQualityOptions(this.playbackProfiles, this.playbackOptions?.source, this.playbackOptions?.recommended, container);
     }
 
     /** ネイティブで現在配信している mode */
@@ -2422,6 +2425,10 @@ class VideoContainer extends Vue {
             },
             // M: ミュート (Q と同じ)
             toggleMute: (): void => {
+                if (this.isWebPlayer() === false) {
+                    (this.$refs.nativeVideo as { toggleMute?: () => void } | undefined)?.toggleMute?.();
+                    return;
+                }
                 const el = this.getHtmlVideo();
                 if (el !== null) el.muted = !el.muted;
             },
@@ -2446,6 +2453,11 @@ class VideoContainer extends Vue {
      * P キー: Document PiP を開いていれば閉じ、設定が有効なら専用窓を開く。それ以外は DPlayer の PiP ボタンに任せる
      */
     private toggleKeyboardPip(): void {
+        // ネイティブは Document PiP を使えない。端末の PiP (操作バーと同じ) へ回す
+        if (this.isWebPlayer() === false) {
+            (this.$refs.nativeVideo as { enterPip?: () => void } | undefined)?.enterPip?.();
+            return;
+        }
         const pip = this.documentPipController;
         if (pip !== null && pip.isOpen() === true) {
             pip.close();

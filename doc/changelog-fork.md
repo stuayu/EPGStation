@@ -17,6 +17,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 - 録画の再生先設定・ネイティブ録画経路・説明文リンクの安全化 (PLAYER-04/06) → 2026-11-29
 - ネイティブ操作バー・再読み込み・画質メニューと視聴画面の操作 UI 同期 (PLAYER-01/02/03/05/07/08) → 2026-11-29
+- ネイティブ再生の初回ブラックアウト (矩形の追従不足)・キーボード操作・CM 自動スキップ・Android の画質番号 (NATIVE-PARITY) → 2026-11-30
 - シリーズ話数一覧の誤結合修正と品質判定・自動修復・自動検査 (SERIES-01〜06) → 2026-11-29
 - DLNA: Move 対応の三値化・再生可否 API・DTCP-IP 録画の再生・外部録画の再生 UI (DLNA-01〜05) → 2026-11-29
 - ページ送りが狭い・中程度の幅で画面外へはみ出す不具合を直した → 2026-11-29
@@ -151,7 +152,36 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - iOS / iPadOS のオフライン original-hevc fMP4 保存 → 2026-09-17
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
-## 2026-11-29
+## 2026-11-30
+
+### ネイティブ再生の初回ブラックアウト・映像位置ずれと DPlayer 同等の操作 (NATIVE-PARITY)
+
+**ブラックアウト・位置ずれの原因**: 映像は WebView の背面に置くため、`NativeRectTracker` が渡す矩形 (placeholder の `getBoundingClientRect()`) が映像の位置そのものになる。従来の追従は placeholder の大きさの変化 (ResizeObserver)・scroll・resize・orientationchange だけで、**位置だけが動く変化** (祖先の移動・CSS transition の完了) を拾えなかった。視聴画面は読み込み中にレイアウトが動くため、最初に送った矩形が古いまま残り、映像が本来の位置から外れて placeholder の背景 (黒) だけが見えた。操作バーの再読み込みで矩形と読み込みを一度やり直すと直ったのは、この古い矩形を捨てられたから。読み込み直前に矩形を確定させる経路も無かった。
+
+**修正**: `NativeRectTracker` は `transitionend` / `animationend` を見て、250ms ごとに矩形を測り、前回送った値と 0.5px 以上違うときだけ送る。`NativeVideo.startPlayback()` は読み込みの前に `resend()` で矩形を必ず送る。
+
+**DPlayer 同等の操作** (正は DPlayer):
+- キーボード: 矢印キー (録画 5 秒 / Ctrl 15 秒 / Shift 30 秒)、Ctrl + 上下の音量、`,` `.` のコマ送り (録画・一時停止して 1/30 秒)、`[` `]` のチャプター移動、`+` `-` の速度、`Q` ミュート、`F` 全画面、`E` PiP、`D` 実況表示、`i` 統計、`Shift + C` キャプチャ、`Space` 再生。判定は `client/src/util/NativeHotkeyUtil.ts` (純粋関数)。K / M / P / N は既存の全プレイヤー共通処理を使う
+- 映像領域のクリックで再生・一時停止 (マウスのみ。タッチは操作バーを出すだけ)
+- 設定メニューに CM 自動スキップ (録画・設定値 `isEnableCmAutoSkip` と共通)。判定は `client/src/util/NativeCmAutoSkipUtil.ts`
+- 既存の不具合: M キーが native で何もしない、P キーが native の PiP に届かない → `VideoContainer.vue` の handler を native へ回した
+
+**画質一覧の不具合**: 画質一覧は `modes.hls` だけを見ていたが、Android のライブは m2tsll を読むため、画質を選ぶと hls の番号を m2tsll に渡して別の画質を読んでいた。`buildNativeQualityOptions(..., container)` を追加し、ライブの Android は `modes.m2tsll` で組み立てる。
+
+**移植しないもの** (ネイティブ制約): データ放送 (BML)、ARIB 字幕 (`c` キー・字幕切替)、Document PiP (`P` の別窓)、AirPlay、DPlayer の `dplayer-speed` 保存 (ネイティブは端末側で持たない)。
+
+実装場所: `client/src/components/video/NativeVideo.vue`、`native/NativeRectTracker.ts`、`native/NativeVideoControls.vue`、`VideoContainer.vue`、`client/src/util/{NativeHotkeyUtil,NativeCmAutoSkipUtil,PlayerQualityOptionsUtil}.ts`。テスト: `test/ut/client-native-player-parity.test.js`、`test/ut/client-native-frame-step.test.js`。検証: `node tools/playback-harness/run.js native-player --check all --device "iPhone SE"` (`--dist` で比較対象の client/dist を指定)。
+
+注意点: 矩形は「送った値」と「現在の値」を比べるので、placeholder が動かないのに映像だけ動く変化を追うには定期確認が必要。`resend()` は前回と同じ値でも送る (読み込み直前の確定用)。
+
+**Playwright による実測 (`tools/playback-harness` の `native-player`、サーバ不要・ブリッジはスタブ)**:
+- 位置だけの遷移 (視聴画面の映像枠の直前に高さ 0 の余白を置き、後から 60px 広げる): 修正前は 118 フレーム・約 1.97 秒のあいだ映像が古い位置に残り、最後まで 45〜60px ずれたまま (Chromium iPhone SE / WebKit iPhone SE・iPhone 14 Pro・iPad Mini)。修正後は 18〜19 フレーム・約 300ms で追従し、最終ずれは 0px。
+- 読み込み直前の矩形送信: 修正前は 4 回中 2 回で `load` 時点に矩形が未送信だった。修正後は 4 回とも送信済みで、`load` 時点の矩形と映像枠の差は 0px。
+- 映像枠 (`.video-area` / 映像領域) は DPlayer と差 0px。操作ボタン 6 個は全端末でビューポート内にあり、中心点でクリックできる。シークバーの線はネイティブが約 6px 高い (操作バーを上下 2 段にした設計の差で、映像や操作の妨げにはならないため未修正)。
+- キー操作 (修正後は 19 キーのうち `d` を除く 18 キーを確認): Space (一時停止・再開)、矢印 (5 秒、Ctrl 15 秒、Shift 30 秒、HLS 再読み込みの開始位置が一致)、`,` `.`、`+` `-` (速度 1.0 → 1.1 → 1.0)、Ctrl + 上下 (音量)、`[` `]` (チャプターへ 300 秒 / 0 秒)、`m` `q` (ミュートと復元)、`f` (全画面の状態)、`i` (統計を開く)、Shift + C (キャプチャ)。修正前はネイティブ経路にキー操作の処理が無く、確認対象の 18 キーは呼び出しが出なかった。
+- **コマ送りの不具合を直した (iOS の録画 HLS)**: 録画 HLS の開始位置 (ss) は API で整数秒へ切り捨てられるため、1/30 秒のコマ送りを `seekBy` で再読み込みすると位置が動かなかった (実測: 145 秒の位置で `.` も `,` も再読み込みの ss が 145 のまま)。`resolveNativeFrameStep()` (純粋関数) で移動先を決め、読み込み済みの映像の中はネイティブのシーク (`seekNativePlayer`) で動かす。iOS の時計は開始位置からの相対値なので `target - hlsOffset` を渡す。開始位置の手前へは行かず、その位置で止める (読み直すと 1 秒ぶん戻るため)。Android (開始位置 0) は従来どおり絶対位置。
+
+未検証: ライブ視聴 (モックのライブ fixture が未作成のため、ネイティブ視聴画面が描画されなかった)、Android (EpgsCodecs のスタブ未作成)、PiP (`e`)、`d` (実況の fixture が無く判定不能)、実機の描画 (ブラウザ上の映像プレイヤーは描画されないため、映像の出力そのものは見ていない)。
 
 ### 録画の再生先設定・ネイティブ録画経路・説明文リンクの安全化 (PLAYER-04/06)
 
@@ -3899,3 +3929,13 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
 
 - 「設定ファイル → トル数 (Torne)」で有効／無効と認証情報6項目を設定できる。認証情報は暗号化して保存し、取得・更新応答では伏せ字にする。同じ伏せ字を含む別項目の保存でも認証情報は保持する。
 - Operator・Service の起動時に設定を読み、認証情報を利用する直前に復号する。既存の環境変数を優先し、管理画面の変更は再起動後に反映する。
+
+## 2026-11-30 トル数の未設定を「無効」と区別し、設定画面への導線を出す
+
+- 利用者から「トル数の設定箇所がない」と報告があった。設定項目 (`torne`) は一覧に出ていたが、(1) 認証情報が未入力の状態が「機能無効」と同じ表示になり、ランキング・ウィジェット・番組表のどこからも設定画面へ行けなかった、(2) 設定ファイルの検索で「トル数」と入力すると有効切替の 1 行だけが出て認証情報の欄が隠れた、ことが原因だった。
+- `GET /api/schedules/toru-status` に `setupState` (`ready` / `disabled` / `unconfigured`) を追加した。`enabled` は従来どおり `setupState === 'ready'` と同じ意味で残す。`getTorneSetupState()` が有効フラグと認証情報を分けて判定する。
+- 人気番組ランキング (`/ranking`)、ホームの「人気番組」「注目番組」ウィジェットは、未設定・無効のときに文言を分けて設定画面への導線を出す。取得失敗時も同じ導線を出す。番組表の「トル数の表示」ダイアログも未設定を案内する。導線は管理者かつ `systemSettings` 有効のときだけ出し、一般ユーザーには管理者への案内だけを出す。
+- 導線は `/settings/system?tab=config&keyword=トル数` で、設定ファイルタブを開いてトル数の項目だけに絞る。`?tab=config` と `keyword` を受けられるようにした (従来は `?tab=series` のみ)。
+- 設定ファイルの検索はセクション名・キーに一致したとき、そのセクションの入力欄をすべて出すようにした。欄単体の一致は従来どおり欄ごとに絞る。
+- 保存直後は起動時の状態を表示するため、再起動まで「未設定」のまま見える。保存時の「再起動が必要」表示で案内する (未対応の課題)。
+- 検証: `npm run compile`、`npm run lint`、`npm test` (UT 3575 件・ITA 260 件、UT 行カバレッジ 83.23%)、`cd client && npm run build` は成功。新規の単体テストは `test/ut/client-toru-setup-util.test.js`、`torne-environment.test.js`、`toru-count-manage-model.test.js`、`app-setting-api-model.test.js`。実ブラウザでの導線表示・狭い端末での折り返しは未検証。

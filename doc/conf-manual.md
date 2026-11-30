@@ -2498,6 +2498,6 @@ kodiHosts:
 
 ### トル数連携（`torne`）
 
-サーバー設定の「設定ファイル → トル数 (Torne)」から、管理者が認証情報を入力できます。GUIで入力した認証情報はサーバーのDBに暗号化して保存され、表示時には伏せ字になります。変更の反映にはEPGStationの再起動が必要です。
+サーバー設定の「設定ファイル → トル数 (Torne)」から、管理者が認証情報を入力できます (設定ファイルタブの検索欄で「トル数」と入力すると該当項目だけに絞れます)。GUIで入力した認証情報はサーバーのDBに暗号化して保存され、表示時には伏せ字になります。変更の反映にはEPGStationの再起動が必要です。
 
 `enabled` の既定値は `true` です。連携には `username`、`password`、`mobileIdAuth`、`userId`、`deviceId`、`version` の6項目が必要です。既存の `EPGSTATION_TORU_ENABLED` と `EPGSTATION_TORNE_*` 環境変数は対応項目ごとに優先します。[設定方法と環境変数一覧](toru-integration.md#有効化と認証情報)

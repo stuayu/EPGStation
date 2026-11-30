@@ -58,6 +58,8 @@
                                         @click="$emit('toggleLoop')"></v-list-item>
                                     <v-list-item v-if="hasComments" :title="commentsVisible ? '実況表示：オン' : '実況表示：オフ'"
                                         @click="$emit('toggleComments')"></v-list-item>
+                                    <v-list-item v-if="!isLive" :title="cmAutoSkip ? 'CM 自動スキップ：オン' : 'CM 自動スキップ：オフ'"
+                                        @click="$emit('toggleCmSkip')"></v-list-item>
                                     <v-list-item title="詳細統計" @click="onOpenStatistics"></v-list-item>
                                 </template>
                                 <template v-else>
@@ -182,6 +184,10 @@ class NativeVideoControls extends Vue {
 
     @Prop({ default: false })
     public hasComments!: boolean;
+
+    /** CM 自動スキップの設定値 (設定メニューの表示に使う) */
+    @Prop({ default: false })
+    public cmAutoSkip!: boolean;
 
     @Prop({ default: 0 })
     public audioTracks!: number;
