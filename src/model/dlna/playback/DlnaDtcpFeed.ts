@@ -2,6 +2,7 @@ import * as crypto from 'node:crypto';
 import * as http from 'node:http';
 import * as net from 'node:net';
 import { inject, injectable } from 'inversify';
+import ILoggerModel from '../../ILoggerModel';
 import IIPCClient from '../../ipc/IIPCClient';
 import IDlnaDtcpFeed, { DlnaDtcpFeedTarget } from './IDlnaDtcpFeed';
 
@@ -20,7 +21,19 @@ export default class DlnaDtcpFeed implements IDlnaDtcpFeed {
     /** データが来ないまま止まってよい時間 (ミリ秒)。視聴側が読まないための停止は含めない */
     public static readonly IDLE_TIMEOUT_MS = 30000;
 
-    constructor(@inject('IIPCClient') private readonly ipc: IIPCClient) {}
+    constructor(
+        @inject('IIPCClient') private readonly ipc: IIPCClient,
+        @inject('ILoggerModel') private readonly logger: ILoggerModel | null = null,
+    ) {}
+
+    /**
+     * 開始に失敗した理由を Service のログへ残す。ID・URL・機器の文言は含めず、固定の理由だけを出す。
+     * @param reason 固定の理由
+     * @param status 利用者へ返す HTTP ステータス
+     */
+    private logFailure(reason: string, status: number): void {
+        this.logger?.getLogger().system.warn(`DLNA の DTCP 再生を開始できなかった (${reason}, HTTP ${status})`);
+    }
 
     /**
      * 再生を開始して応答へ流す。
@@ -62,6 +75,7 @@ export default class DlnaDtcpFeed implements IDlnaDtcpFeed {
         const address = server.address();
         if (address === null || typeof address === 'string') {
             server.close();
+            this.logFailure('FEED_LISTEN_FAILED', 502);
             this.fail(res, 502);
             return;
         }
@@ -91,7 +105,9 @@ export default class DlnaDtcpFeed implements IDlnaDtcpFeed {
             closeServer();
             res.off('close', onClientClosed);
             finished = true;
-            this.fail(res, DlnaDtcpFeed.statusOf(error));
+            const status = DlnaDtcpFeed.statusOf(error);
+            this.logFailure(DlnaDtcpFeed.reasonOf(error), status);
+            this.fail(res, status);
             return;
         }
 
@@ -116,6 +132,7 @@ export default class DlnaDtcpFeed implements IDlnaDtcpFeed {
             finished = true;
             res.off('close', onClientClosed);
             void this.stop(playbackId);
+            this.logFailure('FEED_NOT_CONNECTED', 502);
             this.fail(res, 502);
             return;
         }
@@ -153,7 +170,11 @@ export default class DlnaDtcpFeed implements IDlnaDtcpFeed {
             done = true;
             clearTimer();
             if (abort) socket.destroy();
-            if (!headersSent) this.fail(res, 502);
+            if (!headersSent) {
+                // 復号データが 1 バイトも来ないまま終わった (トークン不一致・無通信・機器側の切断)
+                this.logFailure(verified ? 'NO_DATA' : abort ? 'FEED_REJECTED' : 'FEED_CLOSED_EARLY', 502);
+                this.fail(res, 502);
+            }
             else if (!res.destroyed) res.end();
             onDone();
         };
@@ -218,6 +239,18 @@ export default class DlnaDtcpFeed implements IDlnaDtcpFeed {
         }
         res.statusCode = status;
         res.end();
+    }
+
+    /**
+     * IPC の失敗を、ログへ残してよい固定の理由へ対応させる。未知の文言は出さない。
+     * @param error 例外
+     * @return string
+     */
+    private static reasonOf(error: unknown): string {
+        const message = error instanceof Error ? error.message : '';
+        const known = ['DlnaPlaybackBusy', 'DlnaPlaybackDuplicate', 'DlnaDisabled', 'DlnaPlaybackUnavailable'];
+        if (known.includes(message)) return message;
+        return /timeout/i.test(message) ? 'IPC_TIMEOUT' : 'IPC_ERROR';
     }
 
     /**

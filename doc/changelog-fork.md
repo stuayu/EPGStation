@@ -16,6 +16,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 ### 索引
 
 - DTCP-IP の外部録画を Web 画面で再生できない不具合 (動画 MIME 型の取り出し漏れ) → 2026-12-02
+- DTCP-IP 再生の開始失敗の理由を Service のログへ残す → 2026-12-02
 
 - 確認待ちの転送を再開できるようにした (resume) → 2026-12-02
 
@@ -173,6 +174,12 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
 ## 2026-12-02
+
+### DTCP-IP 再生の開始失敗の理由を Service のログへ残す
+
+- 福島サーバの実機で、BS の無料局を連続して開いたときに最初の 1 回だけ 502 や無応答になることがあった。`stream` API は 502 しか返さず、Service のログにも理由が無く、原因を切り分けられなかった。
+- `DlnaDtcpFeed` が開始に失敗したとき、`DLNA の DTCP 再生を開始できなかった (理由, HTTP ステータス)` を Service の system ログへ出す。理由は固定の語だけ (`FEED_NOT_CONNECTED`・`FEED_REJECTED`・`NO_DATA`・`FEED_CLOSED_EARLY`・`FEED_LISTEN_FAILED`・`IPC_TIMEOUT`・`IPC_ERROR` と、Operator の既知のエラー名)。機器 URL・再生 ID・トークン・機器の文言は出さない。
+- 利用者への応答 (HTTP ステータス) は変えない。`test/itb/dlna-dtcp-feed.test.js` に理由ごとのログと、成功時にログを出さないことの検証を追加した。
 
 ### DTCP-IP の外部録画を Web 画面で再生できない不具合
 

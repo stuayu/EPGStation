@@ -48,11 +48,13 @@ function setup(behavior, { payload = Buffer.from('payload'), rejectWith = null, 
             },
         },
     };
-    const feed = new DlnaDtcpFeed(ipc);
+    const logs = [];
+    const logger = { getLogger: () => ({ system: { warn: message => logs.push(message) } }) };
+    const feed = new DlnaDtcpFeed(ipc, logger);
     const server = http.createServer((req, res) =>
         feed.serve(req, res, { deviceId: 1, itemId: 2, resourceIndex: 1, mimeType: 'video/mpeg', timeRange }),
     );
-    return { feed, server, starts, stops, sidecarSockets };
+    return { feed, server, starts, stops, sidecarSockets, logs };
 }
 
 function listen(server) {
@@ -216,4 +218,35 @@ test('大きな本文でも欠けず・順序を保って届く (背圧で読み
         assert.equal(result.body.length, data.length);
         assert.equal(crypto.createHash('sha256').update(result.body).digest('hex'), crypto.createHash('sha256').update(data).digest('hex'));
     });
+});
+
+test('開始に失敗した理由を固定の語だけでログへ残し、URL・トークンは出さない', async () => {
+    const cases = [
+        ['wrongToken', {}, 'FEED_REJECTED', 502],
+        ['nothing', {}, 'FEED_NOT_CONNECTED', 502],
+        ['silent', {}, 'NO_DATA', 502],
+        ['send', { rejectWith: 'DlnaPlaybackBusy' }, 'DlnaPlaybackBusy', 503],
+        ['send', { rejectWith: 'IPC request timeout' }, 'IPC_TIMEOUT', 502],
+        ['send', { rejectWith: 'http://10.0.0.1/secret' }, 'IPC_ERROR', 502],
+    ];
+    for (const [behavior, options, reason, status] of cases) {
+        DlnaDtcpFeed.TOKEN_TIMEOUT_MS = 200;
+        DlnaDtcpFeed.IDLE_TIMEOUT_MS = 200;
+        const s = setup(behavior, options);
+        await withServer(s, async port => {
+            const result = await request(port);
+            assert.equal(result.status, status, reason);
+        });
+        assert.equal(s.logs.length, 1, reason);
+        assert.equal(s.logs[0], `DLNA の DTCP 再生を開始できなかった (${reason}, HTTP ${status})`);
+        assert.doesNotMatch(s.logs[0], /secret|10\.0\.0\.1|[0-9a-f]{32}/);
+    }
+});
+
+test('成功した再生では失敗のログを出さない', async () => {
+    const s = setup('send');
+    await withServer(s, async port => {
+        assert.equal((await request(port)).status, 200);
+    });
+    assert.deepEqual(s.logs, []);
 });
