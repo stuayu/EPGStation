@@ -135,7 +135,7 @@ class Search extends Vue {
      * Title の高さを取得する
      */
     private getTitleHeight(): number {
-        if (typeof this.$refs.title === 'undefined') {
+        if (!this.$refs.title) {
             throw new Error('TitleElementIsUndefined');
         }
 

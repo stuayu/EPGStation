@@ -47,3 +47,37 @@ export function matchesChannelType(channelType: ChannelTypeFilter, channel: apid
 
     return String(channel.channelType) === channelType;
 }
+
+/** 放送波タブの表示名 (設定画面の放送波の選択肢と同じ表記) */
+export const BROADCAST_WAVE_LABELS: Readonly<Record<Exclude<ChannelTypeFilter, 'all'>, string>> = Object.freeze({
+    GR: '地上波',
+    BS: 'BS',
+    CS: 'CS',
+    SKY: 'スカパー',
+    NW: '地上波',
+    BS4K: 'BS4K',
+    CS4K: 'CS4K',
+});
+
+/** 放送波タブの並び順 (すべて は常に先頭) */
+export const BROADCAST_WAVE_TAB_ORDER: readonly Exclude<ChannelTypeFilter, 'all'>[] = Object.freeze([
+    'GR',
+    'BS',
+    'CS',
+    'SKY',
+    'BS4K',
+    'CS4K',
+] as const);
+
+/**
+ * 放送局の放送波を、タブの区分へ寄せる。NW1〜NW40 (県外地上波) は 'GR' (地上波) にまとめる。未知の放送波は null
+ * @param channel: 番組表の放送局
+ */
+export function getBroadcastWaveGroup(channel: apid.ScheduleChannleItem): Exclude<ChannelTypeFilter, 'all'> | null {
+    const type = String(channel.channelType);
+    if (/^NW\d+$/.test(type)) {
+        return 'GR';
+    }
+
+    return (BROADCAST_WAVE_TAB_ORDER as readonly string[]).includes(type) ? (type as Exclude<ChannelTypeFilter, 'all'>) : null;
+}

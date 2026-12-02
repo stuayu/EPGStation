@@ -371,7 +371,7 @@ class RecordedSearchMenu extends Vue {
 
             // キーワードにフォーカスを当てる
             this.$nextTick(() => {
-                if (typeof this.$refs.keyword !== 'undefined') {
+                if (this.$refs.keyword) {
                     VuetifyUtil.focusTextFiled(this.$refs.keyword as ComponentPublicInstance);
                 }
             });

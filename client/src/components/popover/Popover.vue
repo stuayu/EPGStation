@@ -92,7 +92,7 @@ class Popover extends Vue {
         this.popoverStyle.height = 'auto';
 
         this.$nextTick(() => {
-            if (this.event === null || typeof this.$refs.popover === 'undefined') {
+            if (this.event === null || !this.$refs.popover) {
                 return;
             }
 

@@ -259,12 +259,13 @@ class WatchPanelChannels extends Vue {
     }
 
     /**
-     * 番組のトル数 (未取得・番組なしは undefined)
-     * @param program: apid.ScheduleProgramItem | null
+     * 番組のトル数 (未取得・番組なしは undefined)。
+     * 番組が 1 件もない局では `programs[0]` が undefined になるため、null と undefined のどちらも番組なしとして扱う
+     * @param program: apid.ScheduleProgramItem | null | undefined
      * @return ToruCountItem | undefined
      */
-    public getToruItem(program: apid.ScheduleProgramItem | null): ToruCountItem | undefined {
-        return program === null ? undefined : this.toruState.getCount(program.id);
+    public getToruItem(program: apid.ScheduleProgramItem | null | undefined): ToruCountItem | undefined {
+        return program === null || program === undefined ? undefined : this.toruState.getCount(program.id);
     }
 
     /**

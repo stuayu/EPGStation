@@ -111,6 +111,7 @@ import {
     playNativePlayer,
     releaseNativePlayer,
     seekNativePlayer,
+    setNativeFullscreen,
     setNativeRect,
     setNativeRate,
     setNativeVolume,
@@ -384,7 +385,12 @@ class NativeVideo extends Vue {
 
     public toggleFullscreen(): void {
         this.fullscreen = !this.fullscreen;
+        // 端末の向きとシステムバーも切り替える。回転後の寸法は少し遅れて確定するため、矩形は遅れても取り直す
+        void setNativeFullscreen(this.fullscreen);
         void this.$nextTick(() => this.rectTracker?.schedule());
+        window.setTimeout(() => {
+            if (this.destroyed === false) this.rectTracker?.schedule();
+        }, 400);
     }
 
     public exitFullscreen(): void {
@@ -510,6 +516,8 @@ class NativeVideo extends Vue {
         window.removeEventListener('storage', this.onMuteStorage);
         window.removeEventListener('jikkyo-comment-mute-settings-updated', this.refreshMuteSettings);
         document.documentElement.classList.remove('native-video-active');
+        // 全画面のまま離れても、向きの固定とバーの非表示を残さない
+        if (this.fullscreen) void setNativeFullscreen(false);
         this.rectTracker?.stop();
         this.rectTracker = null;
         this.clearTimers();

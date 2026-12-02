@@ -18,6 +18,9 @@ class SocketIOModel implements ISocketIOModel {
     private candidates: string[] = [];
     private candidateIndex: number = 0;
     private connectErrorCount: number = 0;
+    // 候補を切り替えた回数 (接続できたら 0 へ戻す)。切り替えを繰り返すほど次の接続までの待ちを延ばす
+    private switchCount: number = 0;
+    private switchTimer: ReturnType<typeof setTimeout> | null = null;
 
     // 接続先を切り替えても購読が失われないように、購読中のコールバックを自前で持つ
     private listeners: { [event: string]: SocketCallback[] } = {};
@@ -92,6 +95,7 @@ class SocketIOModel implements ISocketIOModel {
 
         this.io.on('connect', () => {
             this.connectErrorCount = 0;
+            this.switchCount = 0;
         });
     }
 
@@ -107,14 +111,40 @@ class SocketIOModel implements ISocketIOModel {
         this.candidateIndex = (this.candidateIndex + 1) % this.candidates.length;
 
         if (this.io !== null) {
-            // 古い接続が再接続を試み続けないように、こちらから閉じる
+            // 古い接続が再接続を試み続けないように、こちらから閉じる。
+            // 次の接続までの間も購読 (addListener) が失敗しないよう、閉じた接続は残しておく
             this.io.removeAllListeners();
             this.io.close();
-            this.io = null;
         }
 
-        console.warn(`socket.io: switch endpoint to ${this.candidates[this.candidateIndex]}`);
-        this.connect();
+        // 回線が落ちているときに候補を高速で往復して、通信を撃ち続けないよう待ちを延ばす
+        const delay = SocketIOModel.getSwitchDelay(this.switchCount, this.candidates.length);
+        this.switchCount++;
+        console.warn(`socket.io: switch endpoint to ${this.candidates[this.candidateIndex]} (after ${delay} ms)`);
+        if (this.switchTimer !== null) {
+            clearTimeout(this.switchTimer);
+        }
+        this.switchTimer = setTimeout(() => {
+            this.switchTimer = null;
+            this.connect();
+        }, delay);
+    }
+
+    /**
+     * 候補を切り替えてから次の接続を始めるまでの待ち時間 (ms) を返す。
+     * 全候補を一巡するまでは待たず (経路の違いで繋がるかを素早く確かめる)、
+     * 一巡しても繋がらないときは 1 秒から倍々で最大 30 秒まで延ばす
+     * @param switchCount: number これまでの切り替え回数 (0 始まり)
+     * @param candidateCount: number 候補の数
+     * @return number
+     */
+    public static getSwitchDelay(switchCount: number, candidateCount: number): number {
+        const round = Math.floor((switchCount + 1) / Math.max(candidateCount, 1));
+        if (round <= 0) {
+            return 0;
+        }
+
+        return Math.min(SocketIOModel.SWITCH_DELAY_MAX, SocketIOModel.SWITCH_DELAY_BASE * 2 ** (round - 1));
     }
 
     /**
@@ -390,6 +420,9 @@ namespace SocketIOModel {
     export const LOCAL_NOTIFY_DELAY = 300;
     // 接続先を切り替えるまでに許容する連続失敗回数
     export const SWITCH_THRESHOLD = 2;
+    // 候補を一巡しても繋がらないときの、切り替え後の待ち時間の初期値と上限 (ms)
+    export const SWITCH_DELAY_BASE = 1000;
+    export const SWITCH_DELAY_MAX = 30000;
 }
 
 export default SocketIOModel;

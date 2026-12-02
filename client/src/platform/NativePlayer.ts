@@ -73,6 +73,8 @@ export interface NativePlayerPlugin {
     selectAudioTrack(options: { index: number }): Promise<void>;
     getControls(): Promise<{ audioTracks: number; pip: boolean }>;
     enterPip(): Promise<void>;
+    /** 全画面の出入り (横向きへの回転とシステムバーの表示切替)。古いアプリには無い */
+    setFullscreen(options: { enabled: boolean }): Promise<void>;
     syncLive(): Promise<void>;
     getClock(): Promise<NativePlayerClock>;
     getStats(): Promise<NativePlayerStats>;
@@ -94,6 +96,7 @@ const noop: NativePlayerPlugin = {
         return { audioTracks: 0, pip: false };
     },
     async enterPip() {},
+    async setFullscreen() {},
     async syncLive() {},
     async getClock() {
         return { positionSec: 0, playing: false, buffering: false, durationSec: null };
@@ -179,6 +182,19 @@ export function selectNativeAudioTrack(index: number): Promise<void> {
 /** ネイティブの PiP を開始する。 */
 export function enterNativePip(): Promise<void> {
     return EpgsNativePlayer.enterPip();
+}
+
+/**
+ * ネイティブの全画面の出入りを端末へ反映する (横向きへの回転・システムバーの表示切替)。
+ * 古いアプリなど、ネイティブ側が対応しない場合は何もしない (CSS の全画面表示だけが効く)。
+ * @param enabled true で全画面に入る
+ */
+export async function setNativeFullscreen(enabled: boolean): Promise<void> {
+    try {
+        await EpgsNativePlayer.setFullscreen({ enabled });
+    } catch {
+        // 未対応の版では端末の向きとバーはそのまま。画面いっぱいの表示は CSS 側で行う。
+    }
 }
 
 /** ネイティブライブの最新位置へ移動する。 */

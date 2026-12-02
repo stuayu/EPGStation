@@ -50,7 +50,10 @@ export default class PWAConfigModel implements IPWAConfigModel {
                 .register('./serviceWorker.js')
                 .then(function (registration) {
                     if (typeof registration.update == 'function') {
-                        registration.update();
+                        // 更新の確認は戻り値の Promise が失敗しうる (配信元が読めないときなど)。未処理の例外にしない
+                        registration.update().catch(function (error) {
+                            console.log('Service worker update failed: ' + error);
+                        });
                     }
                 })
                 .catch(function (error) {

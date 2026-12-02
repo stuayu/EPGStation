@@ -1,11 +1,11 @@
 import ChannelServiceUtil from '../../../model/channels/ChannelServiceUtil';
-import { isNonProgramTitle, isUpcomingProgramInRange } from '../../../model/channels/ProgramScheduleUtil';
+import { isNonProgramTitle, isUpcomingProgramInRange, mergeSameProgramRows } from '../../../model/channels/ProgramScheduleUtil';
 
 interface ScheduleChannelService {
     type?: number;
 }
 
-export { isNonProgramTitle, isUpcomingProgramInRange };
+export { isNonProgramTitle, isUpcomingProgramInRange, mergeSameProgramRows };
 
 /**
  * 映像・音声サービスを放送予定ウィジェットへ表示するかを判定する。

@@ -1,6 +1,6 @@
 <template>
     <div class="search-option mx-auto">
-        <v-switch :model-value="searchState.isTimeSpecification" label="時刻指定" class="my-3" @update:model-value="searchState.setTimeSpecification"></v-switch>
+        <v-switch :model-value="searchState.isTimeSpecification" label="時刻指定" class="my-3" @update:model-value="(value: boolean | null) => searchState.setTimeSpecification(value)"></v-switch>
         <v-select
             v-if="searchState.isTimeSpecification === false"
             class="toru-sort-select my-2"
@@ -574,7 +574,7 @@ class SearchOption extends Vue {
     }
 
     public mounted(): void {
-        if (typeof this.$refs.keyword !== 'undefined') {
+        if (this.$refs.keyword) {
             VuetifyUtil.focusTextFiled(this.$refs.keyword as ComponentPublicInstance);
         }
     }

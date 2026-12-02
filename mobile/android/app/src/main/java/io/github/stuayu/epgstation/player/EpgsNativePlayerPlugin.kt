@@ -1,6 +1,10 @@
 package io.github.stuayu.epgstation.player
 
+import android.content.pm.ActivityInfo
 import android.webkit.WebView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -268,6 +272,39 @@ class EpgsNativePlayerPlugin : Plugin() {
         runOnMain(call) { call.resolve(engine?.stats() ?: NativePlayerEngine.idleStats()) }
     }
 
+    /**
+     * 全画面表示の出入り。入るときは横向きへ回し、システムバーを隠す (端から内側へのスワイプで一時表示)。出るときは向きの固定を外してバーを戻す。
+     *
+     * @param call `enabled` (true で全画面)
+     */
+    @PluginMethod
+    fun setFullscreen(call: PluginCall) {
+        val enabled = call.getBoolean("enabled")
+        if (enabled == null) {
+            call.reject("enabled is required")
+            return
+        }
+        runOnMain(call) {
+            applyFullscreen(enabled)
+            call.resolve()
+        }
+    }
+
+    /** 全画面の状態を端末へ反映する。Activity が無いときは何もしない。 */
+    private fun applyFullscreen(enabled: Boolean) {
+        val act = activity ?: return
+        val window = act.window
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (enabled) {
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     /** プレイヤーを解放し、映像の描画先を WebView から外す。 */
     @PluginMethod
     fun release(call: PluginCall) {
@@ -284,6 +321,8 @@ class EpgsNativePlayerPlugin : Plugin() {
     }
 
     private fun releaseAll() {
+        // 全画面のまま離れても、向きの固定とバーの非表示を残さない
+        applyFullscreen(false)
         engine?.release()
         engine = null
         surface?.detach()

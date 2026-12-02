@@ -82,7 +82,7 @@ class SearchGenreOption extends Vue {
      * ジャンル絞り込み状態変更
      */
     public onChangeGenreSelector(): void {
-        if (typeof this.$refs.card === 'undefined') {
+        if (!this.$refs.card) {
             return;
         }
         (this.$refs.card as any).$el.scrollTop = 0;

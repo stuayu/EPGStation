@@ -19,3 +19,33 @@ const nonProgramTitle = /^(?:放送休止(?:中)?|試験放送(?:中)?|試験電
 export function isNonProgramTitle(name: string): boolean {
     return nonProgramTitle.test(name.trim());
 }
+
+interface MergeableProgramRow {
+    wave: string | null;
+    programName: string;
+    startAt: number;
+    endAt: number;
+    channelCount: number;
+}
+
+/**
+ * 同じ放送波で、番組名・開始・終了が同じ行を 1 行にまとめる (県域別の同時放送や、同名の別サービスで同じ番組が並ぶため)。
+ * 先頭の行を残して channelCount を数え、時刻順を保つ。放送波が違う行はまとめない
+ * @param rows: 時刻順の行
+ */
+export function mergeSameProgramRows<T extends MergeableProgramRow>(rows: T[]): T[] {
+    const merged: T[] = [];
+    const indexByKey = new Map<string, number>();
+    for (const row of rows) {
+        const key = `${row.wave ?? ''}\u0000${row.programName}\u0000${row.startAt}\u0000${row.endAt}`;
+        const index = indexByKey.get(key);
+        if (typeof index === 'undefined') {
+            indexByKey.set(key, merged.length);
+            merged.push({ ...row });
+            continue;
+        }
+        merged[index].channelCount += 1;
+    }
+
+    return merged;
+}

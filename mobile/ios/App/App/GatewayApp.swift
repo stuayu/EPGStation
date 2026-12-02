@@ -118,6 +118,26 @@ final class GatewayViewController: CAPBridgeViewController {
   /// 接続先の一覧を開くときに呼ぶ (3 本指の長押しと EpgsApp.openConnectionSettings の両方から使う)
   var onSettings: (() -> Void)?
 
+  /// プレイヤーが全画面か。ステータスバーを隠し、向きを横へ固定する
+  private var playerFullscreen = false
+
+  override var prefersStatusBarHidden: Bool { playerFullscreen }
+  override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+    playerFullscreen ? .landscape : .allButUpsideDown
+  }
+
+  /// 全画面の出入り。入るときは横向きへ回し、出るときは向きの固定を外して縦へ戻す
+  func setPlayerFullscreen(_ enabled: Bool) {
+    guard playerFullscreen != enabled else { return }
+    playerFullscreen = enabled
+    setNeedsStatusBarAppearanceUpdate()
+    // 向きの変更は iOS 16 以降。それ未満では端末の向きに任せる (バーだけ隠す)
+    guard #available(iOS 16.0, *), let scene = view.window?.windowScene else { return }
+    setNeedsUpdateOfSupportedInterfaceOrientations()
+    let mask: UIInterfaceOrientationMask = enabled ? .landscape : .portrait
+    scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+  }
+
   init(gateway: Gateway, port: UInt16) {
     self.gateway = gateway
     origin = "http://127.0.0.1:\(port)"

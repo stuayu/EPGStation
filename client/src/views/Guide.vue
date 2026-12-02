@@ -338,8 +338,8 @@ class Guide extends Vue {
             return;
         }
 
-        const scroller = (this.$refs.programs as InstanceType<typeof GuideScroller> | undefined)?.$el as HTMLElement | undefined;
-        if (typeof scroller === 'undefined') return;
+        const scroller = this.getScrollerElement();
+        if (scroller === null) return;
         const elapsedMinutes = (now - startAt) / 60 / 1000;
         const top = Math.max(0, (elapsedMinutes - 30) * (this.programBaseHeight / 60));
         scroller.scrollTo({ top, behavior: 'smooth' });
@@ -360,7 +360,7 @@ class Guide extends Vue {
      * 番組表スクロールイベント
      */
     public onProgramScroll(e: Event): void {
-        if (typeof this.$refs.channels === 'undefined' || typeof this.$refs.times === 'undefined') {
+        if (!this.$refs.channels || !this.$refs.times) {
             return;
         }
 
@@ -409,14 +409,15 @@ class Guide extends Vue {
      * スクロール位置を記録する
      */
     private saveScrollPosition(): void {
-        if (typeof this.$refs.programs === 'undefined') {
+        const scroller = this.getScrollerElement();
+        if (scroller === null) {
             return;
         }
 
         try {
             this.scrollState.saveScrollData({
-                x: (this.$refs.programs as InstanceType<typeof GuideScroller>).$el.scrollLeft,
-                y: (this.$refs.programs as InstanceType<typeof GuideScroller>).$el.scrollTop,
+                x: scroller.scrollLeft,
+                y: scroller.scrollTop,
             });
         } catch (err) {
             console.error(err);
@@ -493,22 +494,22 @@ class Guide extends Vue {
         this.lastOnAirRefreshAt = now;
 
         // 取り直しでスクロール位置が飛ばないように退避しておく
-        const scroller = this.$refs.programs as InstanceType<typeof GuideScroller> | undefined;
-        const left = scroller?.$el.scrollLeft ?? 0;
-        const top = scroller?.$el.scrollTop ?? 0;
+        const scroller = this.getScrollerElement();
+        const left = scroller?.scrollLeft ?? 0;
+        const top = scroller?.scrollTop ?? 0;
         try {
             await this.guideState.fetchGuide(this.createFetchGuideOption());
-            if (typeof this.$refs.programs === 'undefined') return;
+            if (!this.$refs.programs) return;
             this.setDisplayRange();
             this.guideState.createProgramDoms(typeof this.$route.query.channelId !== 'undefined');
             // 生成し直した番組 DOM を描画領域へ流し込む。
             // これを呼ばないとデータだけ新しくなり画面は古いままになる
             await this.renderProgramDoms();
             this.$nextTick(() => {
-                const target = this.$refs.programs as InstanceType<typeof GuideScroller> | undefined;
-                if (typeof target === 'undefined') return;
-                target.$el.scrollLeft = left;
-                target.$el.scrollTop = top;
+                const target = this.getScrollerElement();
+                if (target === null) return;
+                target.scrollLeft = left;
+                target.scrollTop = top;
             });
         } catch (err) {
             // 番組表の自動更新に失敗しても、表示中の内容はそのまま使えるので黙って諦める
@@ -543,24 +544,25 @@ class Guide extends Vue {
             // データ取得完了を通知
             await this.scrollState.emitDoneGetData();
 
-            if (typeof this.$refs.programs !== 'undefined') {
+            const scroller = this.getScrollerElement();
+            if (scroller !== null) {
                 this.setDisplayRange();
                 this.guideState.createProgramDoms(typeof this.$route.query.channelId !== 'undefined');
 
-                if (typeof this.$refs.content !== 'undefined') {
+                if (this.$refs.content) {
                     // スクロール位置復元
                     if (this.scrollState.isNeedRestoreHistory === true) {
                         const position = this.scrollState.getScrollData<{ x: number; y: number }>();
                         if (position !== null) {
-                            (this.$refs.programs as InstanceType<typeof GuideScroller>).$el.scrollLeft = position.x;
-                            (this.$refs.programs as InstanceType<typeof GuideScroller>).$el.scrollTop = position.y;
+                            scroller.scrollLeft = position.x;
+                            scroller.scrollTop = position.y;
                         }
                         this.scrollState.isNeedRestoreHistory = false;
                     } else {
                         // スクロール位置初期化
-                        (this.$refs.programs as InstanceType<typeof GuideScroller>).$el.scrollLeft = 0;
-                        (this.$refs.programs as InstanceType<typeof GuideScroller>).$el.scrollTop = 0;
-                        if (typeof this.$refs.channels !== 'undefined' && typeof this.$refs.times !== 'undefined') {
+                        scroller.scrollLeft = 0;
+                        scroller.scrollTop = 0;
+                        if (this.$refs.channels && this.$refs.times) {
                             (this.$refs.channels as HTMLElement).scrollLeft = 0;
                             (this.$refs.times as HTMLElement).scrollTop = 0;
                         }
@@ -569,8 +571,9 @@ class Guide extends Vue {
                     await this.renderProgramDoms(100);
 
                     // 番組表を矢印キーで操作できるようにフォーカスする
-                    if (UaUtil.isAndroid() === false && typeof this.$refs.programs !== 'undefined') {
-                        const el = (this.$refs.programs as InstanceType<typeof GuideScroller>).$el as HTMLElement;
+                    const focusTarget = this.getScrollerElement();
+                    if (UaUtil.isAndroid() === false && focusTarget !== null) {
+                        const el = focusTarget;
                         el.tabIndex = -1; //tabIndex を設定することで forcus() が効くようにする
                         el.focus();
                         el.style.outline = 'none'; // tabIndex 設定時に forcus されると outline が表示されるので削除
@@ -589,7 +592,7 @@ class Guide extends Vue {
      * @param waitTime: number 描画開始前の待ち時間 (ms)
      */
     private async renderProgramDoms(waitTime: number = 0): Promise<void> {
-        if (typeof this.$refs.content === 'undefined') {
+        if (!this.$refs.content) {
             return;
         }
 
@@ -625,12 +628,16 @@ class Guide extends Vue {
      */
     public async loadMore(): Promise<void> {
         // 単局表示 (週間番組表) は 8 日分固定なので追加読み込みしない
-        if (this.isLoadingMore === true || typeof this.$refs.programs === 'undefined') {
+        if (this.isLoadingMore === true || !this.$refs.programs) {
             return;
         }
 
         this.isLoadingMore = true;
-        const scroller = (this.$refs.programs as InstanceType<typeof GuideScroller>).$el as HTMLElement;
+        const scroller = this.getScrollerElement();
+        if (scroller === null) {
+            this.isLoadingMore = false;
+            return;
+        }
         const left = scroller.scrollLeft;
         const top = scroller.scrollTop;
 
@@ -752,14 +759,31 @@ class Guide extends Vue {
         return result;
     }
 
+    /**
+     * 番組表のスクローラー要素を返す。
+     * 読み込み中や画面の破棄後は ref が undefined または null (Vue は破棄時に null へ戻す) になるため、無いときは null を返す
+     * @return HTMLElement | null
+     */
+    private getScrollerElement(): HTMLElement | null {
+        const component = this.$refs.programs as InstanceType<typeof GuideScroller> | null | undefined;
+
+        return (component?.$el as HTMLElement | null | undefined) ?? null;
+    }
+
     private setDisplayRange(): void {
+        // 読み込み中や画面の破棄後など、スクローラーの DOM が無い間に非同期の処理から呼ばれることがある
+        const scroller = this.getScrollerElement();
+        if (scroller === null) {
+            return;
+        }
+
         this.guideState.setDisplayRange({
             baseWidth: this.programBaseWidth,
             baseHeight: this.programBaseHeight,
-            maxWidth: ((this.$refs.programs as InstanceType<typeof GuideScroller>).$el as HTMLElement).offsetWidth,
-            maxHeight: ((this.$refs.programs as InstanceType<typeof GuideScroller>).$el as HTMLElement).offsetHeight,
-            offsetWidth: (this.$refs.programs as InstanceType<typeof GuideScroller>).$el.scrollLeft,
-            offsetHeight: (this.$refs.programs as InstanceType<typeof GuideScroller>).$el.scrollTop,
+            maxWidth: scroller.offsetWidth,
+            maxHeight: scroller.offsetHeight,
+            offsetWidth: scroller.scrollLeft,
+            offsetHeight: scroller.scrollTop,
         });
     }
 
@@ -779,7 +803,7 @@ class Guide extends Vue {
      * 可視領域周辺の番組DOMだけを描画領域へ接続する
      */
     private updateVisibleProgramDoms(): void {
-        if (typeof this.$refs.content === 'undefined') return;
+        if (!this.$refs.content) return;
         this.guideState.updateVisible(this.$refs.content as HTMLElement);
     }
 }

@@ -149,6 +149,8 @@ export default toNative(RecordedSmallCard);
     .thumbnail
         position: relative
         flex-shrink: 0
+        // 説明文などで本文が高くなっても、サムネイルを上端に寄せず縦中央に置く
+        align-self: center
         .quality-overlay
             position: absolute
             top: 0

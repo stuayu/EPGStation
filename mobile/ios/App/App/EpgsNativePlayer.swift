@@ -42,6 +42,7 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     CAPPluginMethod(name: "selectAudioTrack", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "getControls", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "enterPip", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "setFullscreen", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "syncLive", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "getClock", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "getStats", returnType: CAPPluginReturnPromise),
@@ -263,6 +264,23 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     }
   }
 
+  /// 全画面の出入り。入るときは横向きへ回し、ステータスバーを隠す。
+  @objc func setFullscreen(_ call: CAPPluginCall) {
+    guard let enabled = call.getBool("enabled") else {
+      call.reject("enabled is required")
+      return
+    }
+    DispatchQueue.main.async {
+      self.applyFullscreen(enabled)
+      call.resolve()
+    }
+  }
+
+  /// 全画面の状態を端末へ反映する (main スレッド)。
+  private func applyFullscreen(_ enabled: Bool) {
+    (bridge?.viewController as? GatewayViewController)?.setPlayerFullscreen(enabled)
+  }
+
   /// 現在の再生時計 `{ positionSec, playing, buffering, durationSec }` を返す
   @objc func getClock(_ call: CAPPluginCall) {
     DispatchQueue.main.async {
@@ -380,6 +398,8 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
 
   /// 映像とプレイヤーを解放し、描画先を superview から外す
   private func releaseAll() {
+    // 全画面のまま離れても、向きの固定とバーの非表示を残さない
+    applyFullscreen(false)
     if pip?.isPictureInPictureActive == true {
       pip?.stopPictureInPicture()
     }

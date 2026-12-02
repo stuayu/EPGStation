@@ -4,11 +4,11 @@ Python 3.13 以上が必要です。仮想環境を作成し、インストー�
 
 ```sh
 python3.13 -m venv dlna-sidecar/.venv
-dlna-sidecar/.venv/bin/pip install -e 'dlna-sidecar[test]'
+dlna-sidecar/.venv/bin/pip install -c dlna-sidecar/constraints.txt -e 'dlna-sidecar[test]'
 dlna-sidecar/.venv/bin/python -m epgstation_dlna_sidecar
 ```
 
-Windows では `py -3.13 -m venv dlna-sidecar\.venv` の後、`dlna-sidecar\.venv\Scripts\python.exe -m pip install -e "dlna-sidecar[test]"` と `dlna-sidecar\.venv\Scripts\python.exe -m epgstation_dlna_sidecar` を使います。Operator はこの Python の絶対パスを指定して子プロセスとして起動します。`py -3.13` が無い環境では Python 3.13 の `python.exe` を直接指定してください (3.12 以前では依存の pydtcpip が入りません)。
+Windows では `py -3.13 -m venv dlna-sidecar\.venv` の後、`dlna-sidecar\.venv\Scripts\python.exe -m pip install -c dlna-sidecar\constraints.txt -e "dlna-sidecar[test]"` と `dlna-sidecar\.venv\Scripts\python.exe -m epgstation_dlna_sidecar` を使います。依存の版は `constraints.txt` で固定しており (CI と同じ)、`-c` を付けないと新しい版が入って CI や配布先と食い違います。Operator はこの Python の絶対パスを指定して子プロセスとして起動します。`py -3.13` が無い環境では Python 3.13 の `python.exe` を直接指定してください (3.12 以前では依存の pydtcpip が入りません)。
 
 標準入出力は JSON Lines RPC 専用です。仕様は [PROTOCOL.md](PROTOCOL.md) を参照してください (型の正は `src/model/dlna/sidecar/DlnaSidecarProtocol.ts`)。ログは標準エラーへ出力します。DTCP 認証情報は環境変数 `PYDTCPIP_CERTIFICATE` と `PYDTCPIP_PRIVATE_KEY` から渡します (16 進文字列)。機器の検索・閲覧には不要です。
 
