@@ -19,7 +19,7 @@ from typing import Any
 from pydtcpip.dlna.client import MediaServer
 from pydtcpip.dtcp.crypto import DeviceCredentials
 from pydtcpip.errors import DLNAError, PyDTCPIPError
-from pydtcpip.models import Recording
+from pydtcpip.models import Recording, TimeRange
 from pydtcpip.operations import (
     ResourceSelectionError,
     load_resume_state,
@@ -843,7 +843,8 @@ class RPCServer:
 
         Args:
             request_id (int): 要求 id
-            params (dict[str, Any]): {playbackId, location, objectId, resourceIndex, feedPort, feedToken}
+            params (dict[str, Any]): {playbackId, location, objectId, resourceIndex, feedPort, feedToken, timeRange}
+                timeRange ({startMs, endMs}、null 可) は機器が時間シークを広告する resource だけに指定できる
 
         Returns:
             dict[str, Any]: {playbackId}
@@ -854,6 +855,7 @@ class RPCServer:
         resource_index = p.get_int(params, 'resourceIndex', minimum=1, maximum=1000)
         feed_port = p.get_int(params, 'feedPort', minimum=1, maximum=65535)
         feed_token = p.get_str(params, 'feedToken', max_length=64)
+        time_range = dto.time_range(params.get('timeRange'))
         # get_int は欠落を None で返すため、必須項目は明示的に確かめる
         if resource_index is None or feed_port is None or feed_token is None:
             raise RPCError('INVALID_PARAMS', 'a required playback parameter is missing')
@@ -868,6 +870,9 @@ class RPCServer:
             resource = select_resource(recording, for_move=False, resource_index=resource_index)
         except ResourceSelectionError:
             raise RPCError('RESOURCE_UNAVAILABLE', 'The requested resource cannot be streamed') from None
+        # 時間シークは機器が広告した resource だけ。HTTP の Range とは別の仕組みなので、広告が無ければ拒否する
+        if time_range is not None and dto.supports_time_seek(resource) is False:
+            raise RPCError('RESOURCE_UNAVAILABLE', 'The requested resource does not support time seek')
         # 受け口は loopback だけ。接続先は params の port のみで、ホストは固定する
         try:
             _reader, writer = await asyncio.wait_for(
@@ -884,13 +889,20 @@ class RPCServer:
         if playback_id in self.playbacks:
             writer.close()
             raise RPCError('DUPLICATE_TRANSFER', 'playbackId is already active')
-        task = asyncio.create_task(self._run_playback(playback_id, resource, credential, writer))
+        task = asyncio.create_task(self._run_playback(playback_id, resource, credential, writer, time_range))
         self.playbacks[playback_id] = task
         # 開始直後に取り消されても後始末 (finally) が走るよう、本体の try へ入るまで一度譲る
         await asyncio.sleep(0)
         return {'playbackId': playback_id}
 
-    async def _run_playback(self, playback_id: str, resource: Any, credential: DeviceCredentials, writer: Any) -> None:
+    async def _run_playback(
+        self,
+        playback_id: str,
+        resource: Any,
+        credential: DeviceCredentials,
+        writer: Any,
+        time_range: TimeRange | None = None,
+    ) -> None:
         """
         DTCP-IP の復号を受け口へ流し、終わりを playback 通知で知らせる。
         通知とログには値 (URL・鍵・トークン) を含めない。
@@ -900,6 +912,7 @@ class RPCServer:
             resource (Any): 選択済みの resource
             credential (DeviceCredentials): 認証情報
             writer (Any): 受け口への接続
+            time_range (TimeRange | None): 再生する時間範囲。None なら先頭から全体
         """
         total = 0
         state = 'COMPLETED'
@@ -914,7 +927,7 @@ class RPCServer:
             total += len(chunk)
 
         try:
-            await SafeDTCPClient(credential, http_session=session).stream(resource, on_data)
+            await SafeDTCPClient(credential, http_session=session).stream(resource, on_data, time_range=time_range)
         except asyncio.CancelledError:
             state = 'CANCELLED'
             raise

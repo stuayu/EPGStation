@@ -1,3 +1,5 @@
+import type { DlnaTimeRange } from '../sidecar/DlnaSidecarProtocol';
+
 /**
  * DTCP-IP の録画を再生するための開始要求 (Service → Operator の IPC)。
  * 機器 URL は含めない。Operator が deviceId・itemId・resourceIndex から DB と sidecar で解決する。
@@ -13,6 +15,8 @@ export interface DlnaDtcpPlaybackStartOption {
     feedPort: number;
     /** 受け口へ 1 回だけ送る 64 文字の 16 進トークン */
     feedToken: string;
+    /** 再生する時間範囲 (ミリ秒)。省略・null は先頭から全体。機器が時間シークを広告する版だけに指定できる */
+    timeRange?: DlnaTimeRange | null;
 }
 
 /**

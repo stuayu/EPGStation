@@ -76,7 +76,36 @@ test('開始は sidecar の startPlayback だけを呼び、Move 系は呼ばな
         resourceIndex: 1,
         feedPort: 50123,
         feedToken: TOKEN,
+        timeRange: null,
     });
+});
+
+test('時間範囲は sidecar の startPlayback へそのまま渡す', async () => {
+    const s = setup();
+    await s.model.start(option({ timeRange: { startMs: 60000, endMs: 120000 } }));
+    assert.deepEqual(s.calls[0].params.timeRange, { startMs: 60000, endMs: 120000 });
+    const open = setup();
+    await open.model.start(option({ timeRange: { startMs: 0, endMs: null } }));
+    assert.deepEqual(open.calls[0].params.timeRange, { startMs: 0, endMs: null });
+});
+
+test('不正な時間範囲は sidecar に触れず拒否し、枠も残さない', async () => {
+    const s = setup();
+    const bad = [
+        { startMs: -1, endMs: null },
+        { startMs: 1.5, endMs: null },
+        { startMs: 5, endMs: 5 },
+        { startMs: 10, endMs: 5 },
+        { startMs: 0 },
+        { startMs: '0', endMs: null },
+        'x',
+    ];
+    for (const timeRange of bad) {
+        await assert.rejects(s.model.start(option({ timeRange })), { message: 'DlnaPlaybackInvalid' });
+    }
+    assert.deepEqual(s.calls, []);
+    // 拒否した要求が同じ再生 ID の枠を占めていない
+    await s.model.start(option());
 });
 
 test('不正な開始要求は sidecar に触れず拒否する', async () => {

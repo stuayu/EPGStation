@@ -43,4 +43,11 @@ export default interface IDlnaApiModel {
      * @return Promise<apid.DlnaSyncResult>
      */
     sync(deviceId: number): Promise<apid.DlnaSyncResult>;
+    /**
+     * 機器記述 URL を指定して機器を登録する (SSDP で見つからない機器用)。
+     * 400 = URL が不正、502 = 機器記述を取得できない、503 = 通信用プロセスが利用できない
+     * @param location: string 機器記述の URL
+     * @return Promise<apid.DlnaRegisterDeviceResult>
+     */
+    registerDevice(location: string): Promise<apid.DlnaRegisterDeviceResult>;
 }

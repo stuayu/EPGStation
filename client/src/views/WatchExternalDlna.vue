@@ -31,8 +31,33 @@
                             <dt>画質</dt>
                             <dd>{{ resourceLabel }}</dd>
                             <dt>再読み込み</dt>
-                            <dd>先頭から再生し直します。再生位置は復元できません</dd>
+                            <dd>{{ reloadNote }}</dd>
                         </dl>
+                        <div v-if="canStartAtPosition === true" class="start-position mt-3">
+                            <div class="text-subtitle-2 mb-1">開始位置を指定して再生</div>
+                            <div class="start-position-row">
+                                <v-text-field
+                                    v-model="startPositionText"
+                                    label="開始位置"
+                                    placeholder="例: 12:30"
+                                    density="compact"
+                                    hide-details="auto"
+                                    variant="outlined"
+                                    inputmode="numeric"
+                                    v-bind:error-messages="startPositionError === null ? [] : [startPositionError]"
+                                    v-bind:hint="`録画の長さ ${durationText}`"
+                                    persistent-hint
+                                    v-on:keydown.enter="startAtPosition"
+                                ></v-text-field>
+                                <v-btn color="primary" variant="tonal" v-on:click="startAtPosition">再生</v-btn>
+                            </div>
+                            <div class="text-caption mt-1 start-position-note">
+                                指定した位置から再生し直します。画面の時間表示は開始位置を 0:00 として数えます
+                            </div>
+                        </div>
+                        <div v-else-if="startPositionUnavailableReason !== null" class="text-caption mt-3 start-position-note">
+                            {{ startPositionUnavailableReason }}
+                        </div>
                         <div class="text-subtitle-2 mt-3 mb-1">この視聴画面で使えない機能</div>
                         <ul class="disabled-list text-body-2">
                             <li v-for="feature in disabledFeatures" v-bind:key="feature.feature">
@@ -49,6 +74,7 @@
 <script lang="ts">
 import VideoContainer from '@/components/video/VideoContainer.vue';
 import type { ExternalDlnaParam } from '@/components/video/ViedoParam';
+import type { DlnaPlaybackResourceInfo } from '@/model/api/dlna/DlnaTypes';
 import WatchLayout from '@/components/watch/WatchLayout.vue';
 import WatchSidePanel from '@/components/watch/WatchSidePanel.vue';
 import WatchTopBar from '@/components/watch/WatchTopBar.vue';
@@ -59,8 +85,11 @@ import { describeDlnaResource } from '@/util/DlnaItemUtil';
 import type { DlnaPlaybackView } from '@/util/DlnaPlaybackUtil';
 import {
     buildDlnaStreamPath,
+    canStartAtPosition,
+    formatStartPosition,
     getDefaultPlaybackResource,
     getPlaybackAvailability,
+    parseStartPosition,
     playbackResourceToSummary,
 } from '@/util/DlnaPlaybackUtil';
 import type { ExternalDlnaDisabledFeature, ExternalDlnaTarget } from '@/util/ExternalDlnaParamUtil';
@@ -88,6 +117,9 @@ class WatchExternalDlna extends Vue {
     public videoKey: number = 0;
     public panelTabs: WatchSidePanelTab[] = ['program'];
     public disabledFeatures: ExternalDlnaDisabledFeature[] = getExternalDlnaDisabledFeatures();
+    /** 開始位置の入力欄 (mm:ss など) */
+    public startPositionText: string = '';
+    public startPositionError: string | null = null;
 
     private dlnaApiModel: IDlnaApiModel = container.get<IDlnaApiModel>('IDlnaApiModel');
     /** 古い確認結果で新しい表示を上書きしないための連番 */
@@ -107,9 +139,80 @@ class WatchExternalDlna extends Vue {
         return resource === undefined ? `${this.target.resource}` : describeDlnaResource(playbackResourceToSummary(resource));
     }
 
+    /** 再生中の版の再生候補 (再生可否の応答から) */
+    get selectedResource(): DlnaPlaybackResourceInfo | null {
+        return this.playback?.resources.find(candidate => candidate.index === this.target?.resource) ?? null;
+    }
+
+    /** 開始位置を指定して再生できるか (DTCP-IP かつ機器が時間シークを広告した版) */
+    get canStartAtPosition(): boolean {
+        return canStartAtPosition(this.selectedResource);
+    }
+
+    /** 開始位置を指定できない理由 (再生できる録画で、版が時間シークに対応しないとき) */
+    get startPositionUnavailableReason(): string | null {
+        const resource = this.selectedResource;
+        if (resource === null || this.videoParam === null || this.canStartAtPosition === true) {
+            return null;
+        }
+
+        return resource.isDtcp === true
+            ? 'この版は機器が時間シークに対応していないため、開始位置を指定できません'
+            : '開始位置の指定は保護された録画 (DTCP-IP) だけです';
+    }
+
+    get durationText(): string {
+        const durationMs = this.selectedResource?.durationMs;
+
+        return typeof durationMs === 'number' ? formatStartPosition(durationMs) : '—';
+    }
+
+    /** 再読み込みの説明。開始位置を指定していればその位置から */
+    get reloadNote(): string {
+        const startMs = this.videoParam?.startMs ?? null;
+
+        return startMs === null || startMs <= 0
+            ? '先頭から再生し直します。再生位置は復元できません'
+            : `開始位置 ${formatStartPosition(startMs)} から再生し直します`;
+    }
+
     /** 対応状況が未確認のときだけ出す注意 (再生は試せるが成功は保証されない) */
     get unconfirmedNotice(): string | null {
         return this.playback !== null && this.playback.status === 'unconfirmed' ? this.playback.message : null;
+    }
+
+    /**
+     * 入力した開始位置から再生し直す。入力が不正なら理由を出し、再生は変えない。
+     * 旧い再生は VideoContainer の作り直し (videoKey) で終わり、サーバ側は接続の切断で止まる
+     */
+    public startAtPosition(): void {
+        const resource = this.selectedResource;
+        const target = this.target;
+        if (resource === null || target === null || this.canStartAtPosition === false) {
+            return;
+        }
+        const parsed = parseStartPosition(this.startPositionText, resource.durationMs ?? 0);
+        if (parsed.ok === false) {
+            this.startPositionError = parsed.message;
+            return;
+        }
+        this.startPositionError = null;
+        this.buildVideo(target, resource, parsed.startMs);
+    }
+
+    /**
+     * 映像の VideoParam を組み立て、VideoContainer を作り直す。
+     * @param target: 再生する録画 (resource は確定済み)
+     * @param resource: 再生する版
+     * @param startMs: 開始位置 (ミリ秒)。0 は先頭から
+     */
+    private buildVideo(target: ExternalDlnaTarget, resource: DlnaPlaybackResourceInfo, startMs: number): void {
+        const selectedTarget = { ...target, resource: resource.index };
+        this.target = selectedTarget;
+        const start = startMs > 0 ? startMs : null;
+        const src = buildDlnaStreamPath(selectedTarget.deviceId, selectedTarget.itemId, selectedTarget.resource, start);
+        this.videoParam = buildExternalDlnaParam(selectedTarget, src, resource.mimeType, start);
+        this.videoKey++;
     }
 
     @Watch('$route', { immediate: true, deep: true })
@@ -155,11 +258,9 @@ class WatchExternalDlna extends Vue {
                 return;
             }
 
-            const selectedTarget = { ...target, resource: selectedResource.index };
-            this.target = selectedTarget;
-            const src = buildDlnaStreamPath(selectedTarget.deviceId, selectedTarget.itemId, selectedTarget.resource);
-            this.videoParam = buildExternalDlnaParam(selectedTarget, src, selectedResource.mimeType);
-            this.videoKey++;
+            this.startPositionText = '';
+            this.startPositionError = null;
+            this.buildVideo(target, selectedResource, 0);
         } catch (err) {
             console.error(err);
             if (seq === this.loadSeq) {
@@ -199,6 +300,19 @@ export default toNative(WatchExternalDlna);
     dd
         margin: 0
         overflow-wrap: anywhere
+
+.start-position-row
+    display: flex
+    align-items: flex-start
+    gap: 8px
+    min-width: 0
+
+    .v-text-field
+        min-width: 0
+
+.start-position-note
+    color: rgba(var(--v-theme-on-surface), 0.7)
+    overflow-wrap: anywhere
 
 .disabled-list
     padding-left: 18px

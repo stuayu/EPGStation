@@ -142,6 +142,13 @@ class DlnaBrowseState implements IDlnaBrowseState {
         return result;
     }
 
+    public async registerDevice(location: string): Promise<apid.DlnaRegisterDeviceResult> {
+        const result = await this.apiModel.registerDevice(location);
+        await this.fetchDevices();
+
+        return result;
+    }
+
     public async syncDevice(deviceId: number): Promise<apid.DlnaSyncResult> {
         const result = await this.apiModel.sync(deviceId);
         if (this.deviceId === deviceId) {

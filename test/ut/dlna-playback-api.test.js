@@ -81,7 +81,7 @@ test('DLNA 配信エラーは URL を漏らさず状態に対応する', async (
             assert.doesNotMatch(JSON.stringify(res.body ?? {}), /10\.0\.0\.1|secret/);
             assert.notEqual(res.statusCode, 403, '保護の有無で 403 にしない');
         }
-        assert.deepEqual(feedCalls, [{ deviceId: 1, itemId: 2, resourceIndex: 3, mimeType: 'video/mpeg' }]);
+        assert.deepEqual(feedCalls, [{ deviceId: 1, itemId: 2, resourceIndex: 3, mimeType: 'video/mpeg', timeRange: null }]);
         // HEAD も同じ判定を通る
         status = 'conflict';
         const headRes = { headers: {}, setHeader() {}, status(code) { this.statusCode = code; return this; }, json() { return this; }, end() {} };
@@ -90,6 +90,81 @@ test('DLNA 配信エラーは URL を漏らさず状態に対応する', async (
     } finally {
         container.unbind('IDlnaApiModel');
         container.unbind('IDlnaDtcpFeed');
+    }
+});
+
+test('配信 API の時間指定は DTCP-IP だけに渡し、不正な値と非保護への指定は 400 にする', async () => {
+    const container = require('../../dist/model/ModelContainer').default;
+    const { get } = require('../../dist/model/service/api/dlna/devices/{deviceId}/items/{itemId}/stream');
+    let kind = 'dtcp';
+    const feedCalls = [];
+    const proxyCalls = [];
+    container.bind('IDlnaApiModel').toConstantValue({
+        getPlaybackResource: async () =>
+            kind === 'dtcp'
+                ? { status: 'dtcp', isDtcp: true, resourceIndex: 3, mimeType: 'video/mpeg', sizeBytes: 9 }
+                : { status: 'ok', url: 'http://10.0.0.1/a', location: 'http://10.0.0.1/d.xml' },
+    });
+    container.bind('IDlnaDtcpFeed').toConstantValue({
+        serve: async (req, res, target) => {
+            feedCalls.push(target.timeRange);
+            res.statusCode = 200;
+            res.end();
+        },
+    });
+    container.bind('IDlnaPlaybackProxy').toConstantValue({
+        stream: async (req, res) => {
+            proxyCalls.push(true);
+            res.statusCode = 200;
+            res.end();
+        },
+    });
+    const call = async query => {
+        const res = {
+            headers: {},
+            setHeader() {},
+            status(code) {
+                this.statusCode = code;
+                return this;
+            },
+            json() {
+                return this;
+            },
+            end() {},
+        };
+        await get({ params: { deviceId: '1', itemId: '2' }, query: { resource: 3, ...query } }, res);
+        return res.statusCode;
+    };
+    try {
+        assert.equal(await call({ startMs: '60000', endMs: '120000' }), 200);
+        assert.equal(await call({ startMs: '0' }), 200);
+        assert.equal(await call({}), 200);
+        assert.deepEqual(feedCalls, [{ startMs: 60000, endMs: 120000 }, { startMs: 0, endMs: null }, null]);
+        // 形が不正、または終了が開始以前なら機器へ触れず 400
+        const before = feedCalls.length;
+        for (const query of [
+            { startMs: '-1' },
+            { startMs: '1.5' },
+            { startMs: 'abc' },
+            { endMs: '100' },
+            { startMs: '100', endMs: '100' },
+            { startMs: '100', endMs: '50' },
+            { startMs: '1', endMs: 'x' },
+            { startMs: '1234567890123456' },
+        ]) {
+            assert.equal(await call(query), 400, JSON.stringify(query));
+        }
+        assert.equal(feedCalls.length, before);
+        // 非保護の中継は時間指定を扱えない。黙って全体を返さず 400
+        kind = 'ok';
+        assert.equal(await call({ startMs: '1000' }), 400);
+        assert.deepEqual(proxyCalls, []);
+        assert.equal(await call({}), 200);
+        assert.deepEqual(proxyCalls, [true]);
+    } finally {
+        container.unbind('IDlnaApiModel');
+        container.unbind('IDlnaDtcpFeed');
+        container.unbind('IDlnaPlaybackProxy');
     }
 });
 

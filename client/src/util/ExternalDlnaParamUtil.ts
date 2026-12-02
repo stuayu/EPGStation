@@ -50,6 +50,7 @@ export const buildExternalDlnaParam = (
     target: ExternalDlnaPlaybackTarget,
     src: string,
     mimeType: string | null = null,
+    startMs: number | null = null,
 ): ExternalDlnaParam => {
     return {
         type: 'ExternalDlna',
@@ -59,6 +60,7 @@ export const buildExternalDlnaParam = (
         src: src,
         title: target.title,
         mimeType,
+        startMs,
     };
 };
 
@@ -109,7 +111,7 @@ export interface ExternalDlnaDisabledFeature {
  */
 export const getExternalDlnaDisabledFeatures = (): ExternalDlnaDisabledFeature[] => {
     return [
-        { feature: 'シーク (時間の移動)', reason: '機器の配信は範囲指定 (Range) に非対応のため、先頭からの再生のみです' },
+        { feature: 'シーク (時間の移動)', reason: 'シークバーは使えません (機器の配信は範囲指定 (Range) に非対応)。時間シークに対応した保護録画は、右の「開始位置」を指定して再生し直せます' },
         { feature: '再生位置の保存・レジューム', reason: '外部録画は通常録画の視聴履歴と混ぜないため保存しません' },
         { feature: '画質の切替', reason: '画質は録画一覧の詳細から選び直してください' },
         { feature: '音声の切替', reason: '外部録画の音声切替には対応していません' },

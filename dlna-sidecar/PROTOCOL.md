@@ -29,7 +29,7 @@ sidecar (`python -m epgstation_dlna_sidecar`) と EPGStation (Node) の JSON Lin
 | `cancel` | `{targetId}` | `{accepted, reason}` |
 | `startReceive` | `{receiveId, interface, port, name, allowedSources, outputDir}` | `{receiveId, baseUrl}` |
 | `stopReceive` | `{receiveId}` | `{stopped}` |
-| `startPlayback` | `{playbackId, location, objectId, resourceIndex, feedPort, feedToken}` | `{playbackId}` |
+| `startPlayback` | `{playbackId, location, objectId, resourceIndex, feedPort, feedToken, timeRange}` | `{playbackId}` |
 | `stopPlayback` | `{playbackId}` | `{stopped}` |
 
 ### 引数の詳細
@@ -40,7 +40,7 @@ sidecar (`python -m epgstation_dlna_sidecar`) と EPGStation (Node) の JSON Lin
 - `getMetadata.withChapters`: 録画のとき章を取る。フォルダでは `chapters: null`。
 - `objectId` は ContentDirectory の objectId (文字列)。
 - `resourceIndex`: **1 始まり** (pydtcpip の resource 番号と同じ。`DlnaResource.index` も 1 始まり)。`null` で既定 (原本)。
-- `timeRange`: `{startMs, endMs | null}` (ミリ秒、`startMs` ≥ 0、`endMs` ≥ `startMs`)。
+- `timeRange`: `{startMs, endMs | null}` (ミリ秒、`startMs` ≥ 0、`endMs` > `startMs`。終了が開始以前の空の範囲は `INVALID_PARAMS`)。`probe` と `startPlayback` が受ける。
 - `startMove.transferId`: クライアントが採番する文字列 (128 文字以内)。進捗通知の `transferId` と同じ値。同時に 1 件だけ有効。
 - `startMove.outputPath`: 絶対パス。親ディレクトリが存在し、`..` を含まないこと。既に保存先・`.part`・再開情報がある場合は `OUTPUT_IN_USE`。
 - `startMove.reconnectWithoutAuthentication`: 機器の既定を上書きする真偽値。`finalizeDelaySec`: 0〜60 秒。
@@ -53,7 +53,7 @@ sidecar (`python -m epgstation_dlna_sidecar`) と EPGStation (Node) の JSON Lin
 
 - `protocolVersion` は 1 のまま。今回の変更 (`moveSupport` / `transactionMoveSupport` / resource の `isMoveOnly` / `variantKind`、`isConverted` の null 保持) は**追加のみ**で、既存フィールドの削除・意味変更はしていない。
 - 旧 sidecar の応答には新フィールドが無い。TypeScript 側はこれらを optional として扱い、無いときは `unknown` とする。
-- `resource.supportsTimeSeek` (追加): DLNA.ORG_OP の先頭桁が 1 のときだけ true (機器の広告に基づく。HTTP の Byte Range とは別)。旧 sidecar は省略。`startPlayback` に時間範囲は無い (時間シークは未実装)。
+- `resource.supportsTimeSeek` (追加): DLNA.ORG_OP の先頭桁が 1 のときだけ true (機器の広告に基づく。HTTP の Byte Range とは別)。旧 sidecar は省略。`startPlayback` の `timeRange` は、この値が true の resource にだけ指定できる (追加。省略・null は先頭から全体)。
 - `startPlayback` / `stopPlayback` / `playback` 通知 (追加)。既存メソッドの意味は変えていない。
 - `isConverted` は `false` への読み替えをやめ、不明なら `null` を返す (旧 sidecar は常に bool)。
 
@@ -82,6 +82,7 @@ sidecar (`python -m epgstation_dlna_sidecar`) と EPGStation (Node) の JSON Lin
 - `feedPort` は EPGStation が `127.0.0.1` で開いた受け口のポート。sidecar はそこへ 1 回だけ接続し、**先頭に `feedToken` (64 文字の 16 進) を送り、続けて復号データを流す**。接続先のホストは `127.0.0.1` に固定し、params からは変えられない。
 - `startPlayback` の応答は、受け口への接続とトークンの送信が済んだ時点で返す。以後の終了は通知で知らせる。
 - `resourceIndex` は 1 始まりで、`DTCP-IP` の resource だけを受理する (`select_resource(for_move=False)` で、move-only は除外)。
+- `timeRange` (省略・null 可) は pydtcpip の `stream(time_range=...)` へ渡す (DLNA の TimeSeekRange)。resource が時間シークを広告しない (`supportsTimeSeek` が false) のに指定すると、受け口へ接続せず `RESOURCE_UNAVAILABLE`。形が不正なら `INVALID_PARAMS`。HTTP の Byte Range とは別の仕組みで、sidecar は Range を扱わない。
 - `playbackId` の重複は `DUPLICATE_TRANSFER`。受け口への接続に失敗すると `IO_ERROR`。
 - 復号データはディスクへ書かない。受け口が読まないあいだは `drain` で止める (メモリに溜めない)。
 - `stopPlayback` は取り消しを依頼する (結果は通知で届く)。`{stopped: false}` は対象が無いこと。sidecar 終了時は全件取り消す。

@@ -52,6 +52,14 @@
                     <v-btn
                         variant="outlined"
                         size="small"
+                        color="primary"
+                        :disabled="resumeAvailability.available === false || acting"
+                        :title="resumeAvailability.reason ?? ''"
+                        v-on:click="onResume"
+                    >再開 (最終化をやり直す)</v-btn>
+                    <v-btn
+                        variant="outlined"
+                        size="small"
                         color="warning"
                         :disabled="resolveAvailability.available === false || acting"
                         :title="resolveAvailability.reason ?? ''"
@@ -69,6 +77,7 @@
                 <div v-if="job !== null" class="text-caption text-medium-emphasis mb-3">
                     <div v-if="cancelAvailability.reason !== null">取り消し: {{ cancelAvailability.reason }}</div>
                     <div v-if="retryAvailability.reason !== null">再試行: {{ retryAvailability.reason }}</div>
+                    <div v-if="resumeAvailability.reason !== null">再開: {{ resumeAvailability.reason }}</div>
                     <div v-if="resolveAvailability.reason !== null">手動で解決: {{ resolveAvailability.reason }}</div>
                 </div>
 
@@ -100,8 +109,10 @@ import { formatDlnaTimestamp } from '@/util/DlnaItemUtil';
 import {
     calcTransferPercent,
     formatTransferBytes,
+    describeResumeFailure,
     getCancelAvailability,
     getResolveAvailability,
+    getResumeAvailability,
     getRetryAvailability,
     JobActionAvailability,
     TRANSFER_MODE_LABELS,
@@ -192,6 +203,10 @@ class TransferJobDetailDialog extends Vue {
         return this.job === null ? { available: false, reason: null } : getRetryAvailability(this.job);
     }
 
+    get resumeAvailability(): JobActionAvailability {
+        return this.job === null ? { available: false, reason: null } : getResumeAvailability(this.job);
+    }
+
     get resolveAvailability(): JobActionAvailability {
         return this.job === null ? { available: false, reason: null } : getResolveAvailability(this.job);
     }
@@ -263,6 +278,31 @@ class TransferJobDetailDialog extends Vue {
     }
 
     /**
+     * 要確認の Move を再開する。受信済みのデータは再取得せず、最終化だけを機器へやり直す。
+     * 機器が受け付けなければ要確認のままなので、続けて手動で解決できる
+     */
+    public async onResume(): Promise<void> {
+        if (this.jobId === null || this.resumeAvailability.available === false) {
+            return;
+        }
+        const confirmed = window.confirm(
+            '受信済みのデータの最終化を機器へやり直します (データは再取得しません)。機器が受け付けない場合は要確認のまま残ります。再開しますか？',
+        );
+        if (confirmed === false) {
+            return;
+        }
+        await this.act(
+            () => this.transferApi.resume(this.jobId as number),
+            '再開を開始しました。結果は状態の変化で表示されます',
+            err => {
+                const response = (err as { response?: { status?: number; data?: { message?: string } } } | null)?.response;
+
+                return describeResumeFailure(response?.status ?? null, response?.data?.message ?? null);
+            },
+        );
+    }
+
+    /**
      * 要確認のジョブを手動で解決する。complete は保存済みファイルを取り込み、fail は失敗として閉じる
      * @param action: 'complete' | 'fail'
      */
@@ -286,8 +326,13 @@ class TransferJobDetailDialog extends Vue {
      * 操作を実行し、結果を通知して詳細を取り直す
      * @param action: () => Promise<unknown>
      * @param successText: string
+     * @param describeFailure: (err: unknown) => string 失敗の通知の文言 (既定は一般的な文言)
      */
-    private async act(action: () => Promise<unknown>, successText: string): Promise<void> {
+    private async act(
+        action: () => Promise<unknown>,
+        successText: string,
+        describeFailure: (err: unknown) => string = () => '操作に失敗しました',
+    ): Promise<void> {
         this.acting = true;
         try {
             await action();
@@ -296,7 +341,7 @@ class TransferJobDetailDialog extends Vue {
             await this.load();
         } catch (err) {
             console.error(err);
-            this.snackbarState.open({ color: 'error', text: '操作に失敗しました' });
+            this.snackbarState.open({ color: 'error', text: describeFailure(err) });
         } finally {
             this.acting = false;
         }

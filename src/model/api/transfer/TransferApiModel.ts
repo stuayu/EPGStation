@@ -62,6 +62,12 @@ export default class TransferApiModel implements ITransferApiModel {
         return toTransferJobView(await this.requireJob(jobId));
     }
 
+    public async resume(jobId: number): Promise<TransferJobView> {
+        await this.ipc.transfer.resume(jobId);
+
+        return toTransferJobView(await this.requireJob(jobId));
+    }
+
     public async resolve(jobId: number, action: 'complete' | 'fail'): Promise<TransferJobView> {
         await this.ipc.transfer.resolve(jobId, action);
 

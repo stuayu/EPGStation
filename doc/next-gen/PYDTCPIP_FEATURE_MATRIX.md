@@ -491,3 +491,64 @@ A 節の各行について、WebGUI での対応先を実装したか、未対�
 - 実機の録画機・実 sidecar・実転送は未検証 (モックの応答で画面の描画と操作の流れだけを確認)
 - 管理者以外・認証有効時の転送管理の出し分けは未検証
 - 受信 (ダビング) の開始・停止、転送の取り消し・再試行・手動解決の実通信は未検証
+
+---
+
+## J. 現行実装との差分判定 (W00、2026-12-02)
+
+I 節 (2026-11-28 時点) 以降に実装が進んだため、コードを読み直して判定し直した。根拠はファイル:関数。実機・実通信は未検証 (静的に確認した範囲)。判定: **済** / **部分** / **未** / **対象外**。
+
+### J-1. Sidecar RPC (`dlna-sidecar/epgstation_dlna_sidecar/server.py:149-161`)
+
+現行の RPC は `ping` `discover` `describe` `browse` `getMetadata` `probe` `startMove` `resumeMove` `cancel` `startReceive` `stopReceive` `startPlayback` `stopPlayback` の 13 個。
+
+| pydtcpip の機能 | 判定 | 現状と差分 |
+| --- | --- | --- |
+| `discover` (SSDP 検索) | 済 | `_discover`。定期実行は `DlnaSyncModel` |
+| `listen_for_servers` (告知の継続監視) | 未 | RPC なし。定期探索のみ |
+| `get_server(location)` (URL 手動登録) | 済 (実機未) | `describe` RPC を使い、`DlnaSyncModel.registerDevice` と `POST /api/dlna/devices`、機器一覧の「URL で機器を追加」(2026-12-02)。登録の解除 (DELETE) は未対応: 手動登録を示す印と、転送ジョブ・シリーズ紐付けなどの後始末の設計が要る |
+| `browse` / `get_metadata` | 済 | `_browse` `_get_metadata` |
+| `get_chapters` | 部分 | `getMetadata` の `withChapters` 経由で取得可。独立 RPC・API・GUI は無い (I-12) |
+| `collect_metadata` (additional=True) | 未 | RPC なし。移動前の追加メタデータ保存が無い |
+| `query_copy_count` (移動後の残数再確認) | 済 (実機未) | 専用 RPC は作らず、既存の `getMetadata` で 1 件を取り直す (`DlnaSyncModel.refreshItem`)。転送の完了後に `TransferJobManageModel` が 10 秒間隔・最大 12 回、残数が変わるまで呼ぶ (2026-12-02、TUI と同じ間隔) |
+| `probe` | 済 | `_probe` は `timeRange` を受ける (`dto.time_range`) |
+| `stream` + `time_range` | 部分 | 2026-12-02 に `startPlayback` へ `timeRange` を通し、stream API に `startMs` / `endMs` を追加し、視聴画面の「開始位置を指定して再生」から使えるようにした。シークバーの操作との統合と実機は未 |
+| `move` / `resume_move` | 済 | `_start_move` `_resume_move`。再開は `TransferJobManageModel` の `executeResume` と起動時 `recoverOnStartup` が使う |
+| `save_stream` (移動拒否時のストリーム保存) | 未 | RPC・契約なし (I-29) |
+| 受信 (`DubbingReceiver`) | 済 | `_start_receive` `_stop_receive` と `receive/{start,status,stop}.ts`。I-1 の「状態 API 無し」は解消済み |
+| `dump --mask-private` (診断出力) | 未 | RPC・API なし |
+| `DeviceStore` / SRM 永続化 | 部分 | 認証情報は `src/model/dlna/credentials/` と `api/dtcp/credentials*` で管理。SRM の永続化は未確認 |
+
+### J-2. 転送 (`src/model/transfer/`)
+
+| 項目 (I 節の番号) | 判定 | 現状と差分 |
+| --- | --- | --- |
+| 26 中断 Move の再開 | 済 (実機未) | 2026-12-02 に `POST /api/transfers/{id}/resume` と詳細ダイアログの「再開」を追加。`RECOVERY_REQUIRED` の Move が対象で、保存済みの再開情報 (転送 ID・保存先) を使って `resumeMove` で最終化だけをやり直す。`retry` (最終化前の失敗を新しい試行で再転送) とは別 |
+| 14 画質選択 | 部分 | `ITransferJobManageModel.ts:9` の `resourceIndex` は 1 つ。録画ごとの指定は未 |
+| 38 保存先の指定 | 未 | `chooseOutputDir` は設定から自動選択。指定引数なし |
+| 34 完了後のコピー残数再取得 | 済 (実機未) | `completeMove` 後の登録完了で `scheduleCopyCountRefresh` が `refreshItem` を呼ぶ。受信ジョブと取り込み失敗では呼ばない |
+| 29 ストリーム保存 | 未 | 上記 `save_stream` と同じ |
+
+### J-3. 機器・メタデータ・再生・診断
+
+| 項目 | 判定 | 現状と差分 |
+| --- | --- | --- |
+| 機器の手動登録 API (`POST /api/dlna/devices`) | 済 (実機未) | 2026-12-02 に追加。`DELETE /api/dlna/devices/{deviceId}` は未 |
+| 録画の追加メタデータ・チャプターの API/GUI | 未 | `api.yml` に `.../items/{itemId}/metadata` `chapters` 無し |
+| 時間指定再生 (TimeSeekRange) の API パラメータ | 済 (実機未) | `stream` に `startMs` / `endMs` を追加済み。再生可否 API は版ごとの `supportsTimeSeek` を元から返す (先に「返していない」と書いたのは誤り)。視聴画面は開始位置の指定で使う |
+| 診断データ出力 | 未 | RPC・API・GUI なし |
+| 探索設定 (interface・port) の GUI 化 | 未 | `config.yml` のみ (I-39) |
+
+### J-4. 追加で確認したい点 (未検証)
+
+- `ProtectionValue` の 4 状態 (known / not_observed / omitted / unsupported) が `dto.protection_value` (`dto.py:39`) から欠落なく API・DB・GUI に届くか
+- 時間指定再生と HTTP Range の区別 (`DlnaPlaybackProxy` 側)
+- 計画書 (W01〜W08) の行番号は現行とずれがある。実装時は関数名で探す
+- 作業ツリーに `TransferJobManageModel.ts` などの未コミット差分があり、転送系の作業はこの差分を前提にする
+
+### J-5. 次の作業の候補 (小さい順)
+
+1. 時間指定再生 (2026-12-02 に Sidecar〜API〜視聴画面の開始位置指定まで完了)。残り: シークバー操作との統合 (表示時間の補正を含む) と実機確認
+2. (完了) 機器の手動登録。残り: 登録の解除 (DELETE)
+3. (完了) 移動後のコピー残数再取得
+4. (完了) 再開 API: 実装した。`retry` は最終化前の再転送、`resume` は確認待ちの最終化のやり直し

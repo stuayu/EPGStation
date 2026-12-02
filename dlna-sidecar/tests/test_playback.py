@@ -24,6 +24,7 @@ class Harness:
     def __init__(self) -> None:
         self.behavior = None
         self.calls: list[str] = []
+        self.time_ranges: list = []
 
 
 @pytest.fixture
@@ -36,6 +37,7 @@ def playback(monkeypatch):
 
         async def stream(self, target, on_data, *, time_range=None, on_event=None):
             harness.calls.append('stream')
+            harness.time_ranges.append(time_range)
             return await harness.behavior(on_data)
 
         async def move(self, *args, **kwargs):
@@ -49,6 +51,9 @@ def playback(monkeypatch):
     monkeypatch.setattr(server_module, 'SafeDTCPClient', FakeDTCPClient)
     monkeypatch.setattr(server_module, 'credentials', lambda: object())
     monkeypatch.setattr(server_module, 'select_resource', lambda *args, **kwargs: object())
+    # 既定は時間シークを広告する版。広告しない版のテストは harness.time_seek を False にする
+    harness.time_seek = True
+    monkeypatch.setattr(server_module.dto, 'supports_time_seek', lambda resource: harness.time_seek)
 
     async def recording_at(self, location, object_id):
         return make_recording()
@@ -287,4 +292,54 @@ async def test_close_cancels_running_playbacks(playback):
     await server.handle({'id': 1, 'method': 'startPlayback', 'params': params(feed.port)})
     await server.close()
     assert server.playbacks == {}
+    feed.server.close()
+
+
+async def test_playback_passes_time_range_to_stream(playback):
+    feed = await start_feed()
+    server, messages = make_server()
+    playback.behavior = writes([b'a' * 10])
+    value = params(feed.port, timeRange={'startMs': 60000, 'endMs': 120000})
+    await server.handle({'id': 1, 'method': 'startPlayback', 'params': value})
+    assert response_for(messages, 1) == {'id': 1, 'result': {'playbackId': PLAYBACK_ID}}
+    await wait_until(lambda: playback_events(messages))
+    assert [(t.start_ms, t.end_ms) for t in playback.time_ranges] == [(60000, 120000)]
+    feed.server.close()
+
+
+async def test_playback_without_time_range_streams_whole_recording(playback):
+    feed = await start_feed()
+    server, messages = make_server()
+    playback.behavior = writes([b'a' * 10])
+    await server.handle({'id': 1, 'method': 'startPlayback', 'params': params(feed.port)})
+    await wait_until(lambda: playback_events(messages))
+    assert playback.time_ranges == [None]
+    feed.server.close()
+
+
+async def test_playback_rejects_time_range_when_device_does_not_advertise_time_seek(playback):
+    feed = await start_feed()
+    server, messages = make_server()
+    playback.time_seek = False
+    value = params(feed.port, timeRange={'startMs': 1000, 'endMs': None})
+    await server.handle({'id': 1, 'method': 'startPlayback', 'params': value})
+    assert response_for(messages, 1)['error']['code'] == 'RESOURCE_UNAVAILABLE'
+    # 受け口へは接続せず、再生も始めない
+    assert playback.calls == []
+    assert server.playbacks == {}
+    assert not feed.connected.is_set()
+    feed.server.close()
+
+
+@pytest.mark.parametrize(
+    'time_range',
+    [{'startMs': -1}, {'startMs': 5, 'endMs': 5}, {'startMs': 'x'}, {'endMs': 10}, 'bad', [], {'startMs': 1.5}],
+)
+async def test_playback_rejects_invalid_time_range(playback, time_range):
+    feed = await start_feed()
+    server, messages = make_server()
+    await server.handle({'id': 1, 'method': 'startPlayback', 'params': params(feed.port, timeRange=time_range)})
+    assert response_for(messages, 1)['error']['code'] == 'INVALID_PARAMS'
+    assert playback.calls == []
+    assert not feed.connected.is_set()
     feed.server.close()

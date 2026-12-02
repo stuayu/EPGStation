@@ -2,8 +2,37 @@
     <v-container class="dlna-device-list">
         <div class="d-flex flex-wrap align-center ga-2 mb-3">
             <v-btn color="primary" variant="flat" :loading="discovering" prepend-icon="mdi-radar" v-on:click="onDiscover">機器を探索</v-btn>
+            <v-btn variant="outlined" prepend-icon="mdi-link-plus" v-on:click="openRegister">URL で機器を追加</v-btn>
             <span class="text-caption text-medium-emphasis">最終探索: {{ lastDiscoverText }}</span>
         </div>
+        <v-dialog v-model="registerOpen" max-width="520" v-bind:persistent="registering">
+            <v-card>
+                <v-card-title class="register-title">URL で機器を追加</v-card-title>
+                <v-card-text>
+                    <p class="text-body-2 mb-3">
+                        自動で見つからない機器を、機器記述 (device description) の URL を指定して登録します。
+                        機器と同じネットワークの URL だけ指定できます。
+                    </p>
+                    <v-text-field
+                        v-model="registerLocation"
+                        label="機器記述の URL"
+                        placeholder="http://192.168.0.20:8080/description.xml"
+                        variant="outlined"
+                        density="comfortable"
+                        autofocus
+                        hide-details="auto"
+                        v-bind:disabled="registering"
+                        v-bind:error-messages="registerError === null ? [] : [registerError]"
+                        v-on:keydown.enter="onRegister"
+                    ></v-text-field>
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer></v-spacer>
+                    <v-btn variant="text" v-bind:disabled="registering" v-on:click="registerOpen = false">キャンセル</v-btn>
+                    <v-btn color="primary" variant="flat" v-bind:loading="registering" v-on:click="onRegister">追加</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
         <v-alert v-if="devices.length === 0 && loading === false" type="info" class="mb-3">
             機器が見つかりません。録画機の電源と同じネットワークにあるかを確認し、「機器を探索」を押してください。
         </v-alert>
@@ -54,7 +83,13 @@ import container from '@/model/ModelContainer';
 import IDlnaBrowseState from '@/model/state/dlna/IDlnaBrowseState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { formatDlnaTimestamp, isProfileUnverified } from '@/util/DlnaItemUtil';
-import { describeDlnaDiscoverResult, describeDlnaSyncResult } from '@/util/DlnaStatusView';
+import {
+    describeDlnaDiscoverResult,
+    describeDlnaRegisterFailure,
+    describeDlnaRegisterResult,
+    describeDlnaSyncResult,
+    parseDlnaDeviceLocation,
+} from '@/util/DlnaStatusView';
 import { Component, Vue, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../api';
 
@@ -67,6 +102,10 @@ class DlnaDeviceList extends Vue {
     public discovering: boolean = false;
     public syncingId: number | null = null;
     public detailId: number | null = null;
+    public registerOpen: boolean = false;
+    public registerLocation: string = '';
+    public registerError: string | null = null;
+    public registering: boolean = false;
     private lastDiscoverAt: number | null = null;
 
     get devices(): apid.DlnaDevice[] {
@@ -136,6 +175,39 @@ class DlnaDeviceList extends Vue {
         }
     }
 
+    public openRegister(): void {
+        this.registerLocation = '';
+        this.registerError = null;
+        this.registerOpen = true;
+    }
+
+    /**
+     * 入力した機器記述 URL で機器を登録する。失敗したら理由を入力欄の下に出し、ダイアログを閉じない
+     */
+    public async onRegister(): Promise<void> {
+        if (this.registering === true) {
+            return;
+        }
+        const parsed = parseDlnaDeviceLocation(this.registerLocation);
+        if (parsed.ok === false) {
+            this.registerError = parsed.message;
+            return;
+        }
+        this.registerError = null;
+        this.registering = true;
+        try {
+            const result = await this.dlnaBrowseState.registerDevice(parsed.location);
+            this.registerOpen = false;
+            this.snackbarState.open({ color: 'success', text: describeDlnaRegisterResult(result) });
+        } catch (err) {
+            console.error(err);
+            const status = (err as { response?: { status?: number } } | null)?.response?.status;
+            this.registerError = describeDlnaRegisterFailure(typeof status === 'number' ? status : null);
+        } finally {
+            this.registering = false;
+        }
+    }
+
     public async onSync(device: apid.DlnaDevice): Promise<void> {
         this.syncingId = device.id;
         try {
@@ -155,7 +227,7 @@ export default toNative(DlnaDeviceList);
 </script>
 
 <style lang="sass" scoped>
-.device-name, .device-maker
+.device-name, .device-maker, .register-title
     white-space: normal
     overflow-wrap: anywhere
 </style>

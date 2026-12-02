@@ -207,6 +207,45 @@ export const getRetryAvailability = (job: { state: TransferState; finalizeSent: 
 };
 
 /**
+ * 要確認 (RECOVERY_REQUIRED) の Move の再開の可否。受信済みのデータの最終化をやり直す。
+ * 再開情報が残っているかはサーバが判断する (残っていなければ 409 で理由を返す)。受信ジョブは対象外
+ * @param job: { state: TransferState; mode: TransferMode }
+ * @return JobActionAvailability
+ */
+export const getResumeAvailability = (job: { state: TransferState; mode: apid.TransferMode }): JobActionAvailability => {
+    if (job.state !== 'RECOVERY_REQUIRED') {
+        return { available: false, reason: '要確認の状態のジョブだけ再開できます' };
+    }
+    if (job.mode === 'receive') {
+        return { available: false, reason: 'ダビング受信は再開できません (手動で解決してください)' };
+    }
+
+    return { available: true, reason: null };
+};
+
+/**
+ * 再開の失敗を利用者向けの文言にする (サーバの 409 / 503 のコード別)
+ * @param status: number | null HTTP ステータス
+ * @param code: string | null 応答の message (NOT_RESUMABLE / RESUME_UNAVAILABLE / DEVICE_BUSY など)
+ * @return string
+ */
+export const describeResumeFailure = (status: number | null, code: string | null): string => {
+    if (status === 503) {
+        return 'DLNA の通信用プロセスが利用できないため、再開できません';
+    }
+    switch (code) {
+        case 'RESUME_UNAVAILABLE':
+            return '再開に必要な情報が残っていません。機器のコピー回数を確認して、手動で解決してください';
+        case 'DEVICE_BUSY':
+            return '同じ機器で別の転送が動いています。終わってから再開してください';
+        case 'NOT_RESUMABLE':
+            return 'このジョブは再開できません (すでに再開中か、状態が変わりました)';
+        default:
+            return '再開を開始できませんでした';
+    }
+};
+
+/**
  * 要確認 (RECOVERY_REQUIRED) の手動解決の可否
  * @param job: { state: TransferState }
  * @return JobActionAvailability

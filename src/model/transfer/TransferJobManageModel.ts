@@ -17,6 +17,7 @@ import {
 import DiskSpaceUtil from '../../util/DiskSpaceUtil';
 import { DlnaConfig } from '../dlna/DlnaConfig';
 import IDlnaSidecarClient from '../dlna/sidecar/IDlnaSidecarClient';
+import IDlnaSyncModel from '../dlna/sync/IDlnaSyncModel';
 import {
     DLNA_SIDECAR_ERROR_CODE,
     DlnaMoveResult,
@@ -100,6 +101,9 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
     public static readonly PUSH_PROGRESS_INTERVAL_MS = 1000;
     // 1 回の作成で受け付ける最大件数
     public static readonly MAX_OBJECTS_PER_REQUEST = 200;
+    // 完了後に機器のコピー残数を取り直す間隔 (ms) と回数。機器の更新は遅れるため、変わるまで取り直す (約 2 分)
+    public static readonly COPY_COUNT_REFRESH_INTERVAL_MS = 10 * 1000;
+    public static readonly COPY_COUNT_REFRESH_MAX_ATTEMPTS = 12;
 
     private log: ILogger;
     private started = false;
@@ -114,6 +118,8 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
     private readonly queues = new Map<number, Promise<unknown>>();
     private receive: ReceiveSession | null = null;
     private readonly receiveJobs = new Map<string, number>();
+    /** 完了後のコピー残数の取り直しの待ちタイマー。停止時に解除する。 */
+    private readonly copyCountTimers = new Set<ReturnType<typeof setTimeout>>();
 
     constructor(
         @inject('ILoggerModel') logger: ILoggerModel,
@@ -124,6 +130,7 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
         @inject('IRecordingManageModel') private readonly recording: IRecordingManageModel,
         @inject('ITransferRegistrar') private readonly registrar: ITransferRegistrar,
         @inject('IIPCServer') private readonly ipc: IIPCServer,
+        @inject('IDlnaSyncModel') private readonly dlnaSync: IDlnaSyncModel | null = null,
     ) {
         this.log = logger.getLogger();
     }
@@ -153,6 +160,8 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
         this.stopped = true;
         if (this.timer !== null) clearInterval(this.timer);
         this.timer = null;
+        for (const timer of this.copyCountTimers) clearTimeout(timer);
+        this.copyCountTimers.clear();
         if (this.started === true) this.sidecar.off('event', this.onSidecarEvent);
         this.started = false;
     }
@@ -436,6 +445,31 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
             }),
         );
         this.kick();
+    }
+
+    public async resume(jobId: number): Promise<void> {
+        const job = await this.requireJob(jobId);
+        if (job.mode === 'receive') throw new TransferError('NOT_RESUMABLE', 409);
+        if (job.state !== 'RECOVERY_REQUIRED' || this.running.has(jobId) === true) {
+            throw new TransferError('NOT_RESUMABLE', 409);
+        }
+        // 再開は保存済みの再開情報 (転送 ID と保存先) で最終化をやり直す。無ければ機器へ何も送らない
+        if (job.sidecarTransferId === null || job.outputPath === null || job.deviceId === null) {
+            throw new TransferError('RESUME_UNAVAILABLE', 409);
+        }
+        if (this.sidecar.isRunning() === false) throw new TransferError('SIDECAR_UNAVAILABLE', 503);
+        // 同じ機器への転送と重ねない (最終化の応答が取り違えられないように)
+        for (const ctx of this.running.values()) {
+            if (ctx.deviceId === job.deviceId) throw new TransferError('DEVICE_BUSY', 409);
+        }
+
+        await this.jobDB.addEvent(jobId, {
+            state: 'RECOVERY_REQUIRED',
+            message: '利用者の指示で再開する (受信済みのデータの最終化をやり直す)',
+            at: Date.now(),
+        });
+        // 結果は状態の変化で知らせる。runMove の失敗は内部で状態へ反映する
+        void this.runMove(jobId, 'resume');
     }
 
     public async resolve(jobId: number, action: 'complete' | 'fail'): Promise<void> {
@@ -808,6 +842,52 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
                 },
             }),
         );
+        // 機器のコピー残数は完了直後には変わらないことがある。完了後に取り直して一覧へ反映する
+        this.scheduleCopyCountRefresh(job);
+    }
+
+    private isStopped(): boolean {
+        return this.stopped;
+    }
+
+    /**
+     * 完了した Move の元録画について、機器のコピー残数が変わるまで取り直す (TUI の完了後の再確認と同じ考え方)。
+     * 機器が更新を遅らせても、最後の Move で録画が消えても、失敗は握り潰さず取り直しの打ち切りとしてログに残す。
+     * @param job: MediaTransferJob 完了したジョブ
+     */
+    private scheduleCopyCountRefresh(job: MediaTransferJob): void {
+        const sync = this.dlnaSync;
+        const deviceId = job.deviceId;
+        const objectId = job.objectId;
+        if (sync === null || this.stopped === true || deviceId === null || objectId === null || job.mode === 'receive') return;
+
+        const wait = (attempt: number): void => {
+            const timer = setTimeout(() => {
+                this.copyCountTimers.delete(timer);
+                void run(attempt);
+            }, TransferJobManageModel.COPY_COUNT_REFRESH_INTERVAL_MS);
+            timer.unref?.();
+            this.copyCountTimers.add(timer);
+        };
+        const run = async (attempt: number): Promise<void> => {
+            if (this.stopped === true) return;
+            let changed = false;
+            try {
+                changed = (await sync.refreshItem(deviceId, objectId)).changed;
+            } catch (err: unknown) {
+                this.log.system.warn(`transfer copy count refresh failed: job: ${job.id} ${errorCodeOf(err)}`);
+            }
+            // await の間に stop() された場合は、取り直しを続けない (型の絞り込みを避けるためメソッドで読む)
+            if (this.isStopped() === true) return;
+            if (changed === true) {
+                this.log.system.info(`transfer copy count updated: job: ${job.id} attempts: ${attempt}`);
+            } else if (attempt >= TransferJobManageModel.COPY_COUNT_REFRESH_MAX_ATTEMPTS) {
+                this.log.system.info(`transfer copy count unchanged: job: ${job.id} attempts: ${attempt}`);
+            } else {
+                wait(attempt + 1);
+            }
+        };
+        wait(1);
     }
 
     /**
@@ -836,6 +916,14 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
                     message: `完了を確認できない (FINALIZE 送信後に中断: ${code})。機器のコピー回数を確認してから手動解決する`,
                     patch: { finalizeSent: true, error: code },
                 });
+                // 確認待ちからの再開が失敗した場合は状態が変わらないため、遷移のイベントが残らない。失敗を記録する
+                if (state === 'RECOVERY_REQUIRED') {
+                    await this.jobDB.addEvent(jobId, {
+                        state,
+                        message: `再開に失敗した (${code})。機器のコピー回数を確認してから手動解決する`,
+                        at: Date.now(),
+                    });
+                }
             } else if (cancelled === true) {
                 await this.transitionJob(jobId, 'CANCELLED', { message: '取り消した', patch: { error: null } });
             } else {

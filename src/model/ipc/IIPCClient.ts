@@ -2,6 +2,7 @@ import {
     DlnaStatus,
     DlnaDiscoverResult,
     DlnaSyncResult,
+    DlnaRegisterDeviceResult,
     DlnaPlaybackResource,
     DlnaPlaybackAvailability,
 } from '../dlna/sync/IDlnaSyncModel';
@@ -141,6 +142,7 @@ export interface IPCTransferModel {
     create(option: unknown): Promise<number[]>;
     cancel(jobId: number): Promise<void>;
     retry(jobId: number): Promise<void>;
+    resume(jobId: number): Promise<void>;
     resolve(jobId: number, action: 'complete' | 'fail'): Promise<void>;
     startReceive(interfaceAddress: string): Promise<unknown>;
     stopReceive(): Promise<{ stopped: boolean }>;
@@ -155,6 +157,7 @@ export interface IPCDlnaModel {
     getStatus(): Promise<DlnaStatus>;
     discoverNow(): Promise<DlnaDiscoverResult>;
     syncDevice(deviceId: number): Promise<DlnaSyncResult>;
+    registerDevice(location: string): Promise<DlnaRegisterDeviceResult>;
 }
 
 export default interface IIPCClient {

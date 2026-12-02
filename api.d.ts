@@ -3791,6 +3791,8 @@ export interface DlnaDevice {
     capabilities: Record<string, unknown>; online: boolean; lastSeenAt: number | null; lastSyncedAt: number | null;
     createdAt: number; updatedAt: number;
 }
+/** 機器の手動登録の結果。created が false なら UDN が同じ既存の機器を更新した */
+export interface DlnaRegisterDeviceResult { device: DlnaDevice; created: boolean; }
 export interface DlnaItem {
     id: number; deviceId: number; objectId: string; parentId: string; kind: 'container' | 'item'; title: string;
     upnpClass: string | null; metadata: Record<string, unknown>; protection: Record<string, unknown> | null;

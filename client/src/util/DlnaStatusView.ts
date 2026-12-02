@@ -153,3 +153,69 @@ export const describeDlnaSyncResult = (result: apid.DlnaSyncResult): DlnaSyncMes
 
     return { color: 'error', text: `同期に失敗しました${reason}` };
 };
+
+/** 機器記述 URL の入力の検証結果。ok なら送る値 (前後の空白を除いたもの) を返す */
+export type DlnaDeviceLocationResult = { ok: true; location: string } | { ok: false; message: string };
+
+/**
+ * 手動登録する機器記述 URL の入力を検証する (サーバの検証の前の、入力ミスを早く知らせるための確認)。
+ * 私的アドレスかどうかはサーバが DNS の解決結果で判断する。
+ * @param text: string 入力
+ * @return DlnaDeviceLocationResult
+ */
+export const parseDlnaDeviceLocation = (text: string): DlnaDeviceLocationResult => {
+    const location = text.trim();
+    if (location === '') {
+        return { ok: false, message: '機器記述の URL を入力してください' };
+    }
+    if (location.length > 2048) {
+        return { ok: false, message: 'URL が長すぎます' };
+    }
+    try {
+        const url = new URL(location);
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+            return { ok: false, message: 'URL は http:// または https:// で始めてください' };
+        }
+        if (url.hostname === '') {
+            return { ok: false, message: 'URL にホスト名または IP アドレスがありません' };
+        }
+        if (url.username !== '' || url.password !== '') {
+            return { ok: false, message: 'URL にユーザー名・パスワードを含めないでください' };
+        }
+    } catch {
+        return { ok: false, message: 'URL の形式が正しくありません (例: http://192.168.0.20:8080/description.xml)' };
+    }
+
+    return { ok: true, location };
+};
+
+/**
+ * 機器の手動登録の結果を通知の文言にする
+ * @param result: apid.DlnaRegisterDeviceResult
+ * @return string
+ */
+export const describeDlnaRegisterResult = (result: apid.DlnaRegisterDeviceResult): string => {
+    return result.created === true
+        ? `機器「${result.device.friendlyName}」を登録しました`
+        : `機器「${result.device.friendlyName}」は登録済みのため、情報を更新しました`;
+};
+
+/**
+ * 機器の手動登録の失敗を利用者向けの文言にする。機器の URL・サーバの詳細は含めない
+ * @param status: number | null HTTP ステータス (応答が無ければ null)
+ * @return string
+ */
+export const describeDlnaRegisterFailure = (status: number | null): string => {
+    switch (status) {
+        case 400:
+            return 'この URL は登録できません。機器と同じネットワーク (私的アドレス) の機器記述 URL を指定してください';
+        case 409:
+            return 'DLNA 機能が無効です';
+        case 502:
+            return '機器記述を取得できませんでした。URL と機器の電源・ネットワークを確認してください';
+        case 503:
+            return 'DLNA の通信用プロセスが利用できません';
+        default:
+            return '機器を登録できませんでした';
+    }
+};

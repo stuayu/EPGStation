@@ -124,6 +124,9 @@ def time_range(value: Any) -> TimeRange | None:
     end = value.get('endMs')
     if end is not None and type(end) is not int:
         raise RPCError('INVALID_PARAMS', 'timeRange is invalid')
+    # 終了が開始以前の範囲は空で、機器へ送る意味がない
+    if end is not None and end <= value['startMs']:
+        raise RPCError('INVALID_PARAMS', 'timeRange is invalid')
     try:
         return TimeRange(start_ms=value['startMs'], end_ms=end)
     except ValueError:

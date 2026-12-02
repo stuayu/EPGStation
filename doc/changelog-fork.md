@@ -15,6 +15,14 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- 確認待ちの転送を再開できるようにした (resume) → 2026-12-02
+
+- DLNA 機器を機器記述 URL で手動登録できるようにした → 2026-12-02
+
+- 転送完了後に元録画のコピー残数を取り直す → 2026-12-02
+
+- DTCP-IP の外部録画再生に時間範囲 (TimeSeekRange) を通した → 2026-12-02
+
 - 放送予定、ランキング、外部録画と設定画面の検証・改善 → 2026-12-01
 
 - 共通開発規約の同期と Playwright 品質ゲート → 2026-11-30
@@ -161,6 +169,44 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - オフライン original-hevc の offset 再生成シーク・位置復元 → 2026-09-17
 - iOS / iPadOS のオフライン original-hevc fMP4 保存 → 2026-09-17
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
+
+## 2026-12-02
+
+### 確認待ちの転送を再開できるようにした (resume)
+
+- 背景: FINALIZE を送った後に中断した Move (`RECOVERY_REQUIRED`) は、「取り込む (完了扱い)」「失敗として閉じる」の手動解決しか選べなかった。pydtcpip の `resume_move` は受信済みのデータを再取得せず、最終化だけをやり直す想定された復旧経路である (TUI の「Resume now」)。
+- `POST /api/transfers/{id}/resume` (管理者限定) と、転送の詳細ダイアログの「再開 (最終化をやり直す)」を追加。確認のあと、保存済みの再開情報 (sidecar の転送 ID と保存先) で `resumeMove` を呼ぶ。成功すれば `VERIFYING` → `COMPLETED` と進み、取り込みまで行う。結果は状態の変化で知る。
+- 断る場合: 確認待ち以外の状態・受信ジョブ・すでに再開中は `NOT_RESUMABLE`、再開情報が無いものは `RESUME_UNAVAILABLE`、同じ機器で別の転送が動いている間は `DEVICE_BUSY` (いずれも 409)、sidecar 停止は 503。いずれも機器へ何も送らない。
+- 機器が最終化を受け付けない場合は確認待ちのまま残し、イベントに「再開に失敗した (コード)」を記録する。あとで再度の再開や手動解決ができる。コピー回数の二重消費を起こさない (同じ取引の最終化を再送するだけ) が、機器によっては切断後の再開を受け付けない (DBR-Z620 など。対応表 F-4)。
+- 自動復旧 (`recoverOnStartup`) は変えていない: FINALIZE 後のジョブは従来どおり確認待ちにし、利用者の判断で再開する。
+- 実装: `TransferJobManageModel.resume`、IPC `resume`、`TransferApiModel.resume`、`transfers/{id}/resume.ts`、`api.yml`、クライアントの `getResumeAvailability` / `describeResumeFailure` と `TransferJobDetailDialog.vue`。実機での再開は未検証。
+
+### DLNA 機器を機器記述 URL で手動登録できるようにした
+
+- 背景: SSDP で見つからない機器 (別セグメント・応答しない機器) は、画面から追加する手段が無かった (pydtcpip の TUI は `+` で URL 追加できる)。
+- `POST /api/dlna/devices` (`{location}`、管理者限定) を追加。新規は 201、同じ UDN の既存機器の更新は 200。機器記述を取得できたときだけ保存し、保存済みの録画やキャッシュには触れない。URL は http / https、ホストあり、認証情報なし (`isValidDeviceLocation`)。私的アドレスかどうかは sidecar が全解決結果で判断する。エラーは 400 (形式・私的アドレス以外)・409 (DLNA 無効)・502 (機器記述を取得できない・UDN 不正)・503 (sidecar 停止) で、機器 URL を応答に含めない。
+- 定期探索は、SSDP に応答しなかったオンラインの機器に機器記述で到達確認をし、届く機器 (同じ UDN) はオフラインにしない (`findReachableMissingDevices`)。手動登録した機器が次の探索でオフラインになるのを防ぐ。一時的な SSDP の応答欠落にも効く。届かない機器、別の機器に入れ替わった場所はこれまでどおりオフライン。確認は並行して行い 4 秒で打ち切る (`REACHABILITY_TIMEOUT_MS`)。
+- 画面: 外部機器タブの機器一覧に「URL で機器を追加」(`DlnaDeviceList.vue`)。入力の形式エラーは送信前に表示し、サーバの失敗は理由を入力欄の下に出してダイアログを閉じない。
+- 実装: `DlnaSyncModel.registerDevice` / `upsertDevice` (探索と保存を共通化)、IPC `registerDevice`、`DlnaApiModel.registerDevice`、`devices/index.ts`、`api.yml`、`api.d.ts` (`DlnaRegisterDeviceResult`)。
+- 注意: 登録の解除 (`DELETE`) は未対応。手動登録を示す印の列 (DB マイグレーション) と、転送ジョブ・シリーズ紐付けの後始末の設計が要るため見送った。DB の列は追加していない。実機 (レコーダー) での確認は未検証。
+
+### 転送完了後に元録画のコピー残数を取り直す
+
+- 背景: Move の完了後も、一覧のコピー残数は次の機器同期まで古いままだった (pydtcpip の TUI は完了後に 10 秒間隔で最大 12 回取り直す)。
+- `DlnaSyncModel.refreshItem(deviceId, objectId)` を追加。専用の RPC は作らず、既存の `getMetadata` で 1 件だけ取り直し、残数などの変化を保存する (同期 id は変えず、stale にもしない)。機器の失敗・録画の消失・DLNA 無効・sidecar 停止は例外にせず `unavailable` を返し、保存内容は書き換えない。機器から消えた録画 (最後の Move) の stale 化は次の機器同期に任せる。
+- `TransferJobManageModel` は Move が COMPLETED になった後、残数が変わるまで `refreshItem` を呼ぶ (間隔 `COPY_COUNT_REFRESH_INTERVAL_MS` = 10 秒、上限 `COPY_COUNT_REFRESH_MAX_ATTEMPTS` = 12 回)。受信ジョブと取り込み失敗では呼ばない。待機中のタイマーは `stop()` で解除し、`unref` する。不明 (known=false) は 0 と区別して比べる。
+- 注意: `TransferJobManageModel` のコンストラクタに `IDlnaSyncModel` を末尾引数として追加した (省略時は何もしない)。画面は次の一覧取得で新しい残数を表示する (プッシュ通知はしない)。実機での更新遅延は未検証。
+
+### DTCP-IP の外部録画再生に時間範囲 (TimeSeekRange) を通した
+
+(`client/src/util/DlnaPlaybackUtil.ts`、`ExternalDlnaParamUtil.ts`、`ViedoParam.ts` も変更。ブラウザ試験は `test/e2e/external-playback.spec.mjs`)
+
+- 背景: sidecar の `probe` は `timeRange` を受けていたが、再生 (`startPlayback`) には通っておらず、DTCP-IP の録画は常に先頭からの全体再生だった (pydtcpip の `stream(time_range=...)` は対応済み)。
+- `GET /api/dlna/devices/{deviceId}/items/{itemId}/stream` に任意の `startMs` / `endMs` (ミリ秒、`endMs` > `startMs`) を追加。DTCP-IP の録画だけが対象で、sidecar の `startPlayback` まで伝える。HTTP の Range とは別で、応答は従来どおり `Accept-Ranges: none`。
+- 拒否する場合: 形が不正・終了が開始以前は 400。非保護の中継に時間指定をしたときは、黙って全体を返さず 400。機器が時間シークを広告しない版 (`supportsTimeSeek` が false) への指定は、受け口へ接続せず 409。
+- 実装: `dlna-sidecar/epgstation_dlna_sidecar/server.py` (`_start_playback` / `_run_playback`)、`dto.time_range` (空の範囲を拒否)、`DlnaSidecarProtocol.ts`、`DlnaDtcpPlaybackModel.ts` (形の検証)、`DlnaDtcpFeed.ts`、`.../items/{itemId}/stream.ts`、`api.yml`。
+- 画面: 外部録画の視聴画面 (`WatchExternalDlna.vue`) のサイドパネルに「開始位置を指定して再生」を追加。DTCP-IP かつ機器が時間シークを広告し、長さが分かる版だけに入力欄を出す (`canStartAtPosition`)。「分:秒」「時:分:秒」「秒数」を受け、長さ以上や不正な値は理由を表示して再生し直さない (`parseStartPosition`)。それ以外の版は入力欄の代わりに理由を出す。指定すると `startMs` 付きの URL で `VideoContainer` を作り直す。
+- 注意: シークバーは従来どおりロックしたまま。時間シークの再生は先頭を 0:00 として数えるため、画面の時間表示は開始位置ぶんずれる (パネルに明記)。シークバー操作との統合 (表示時間の補正) と、実機 (DMR-BRW560 など) の時間シークは未検証。再生可否 API は元から版ごとの `supportsTimeSeek` を返しており、変更していない。
 
 ## 2026-12-01
 

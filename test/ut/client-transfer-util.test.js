@@ -105,6 +105,28 @@ test('要確認 (RECOVERY_REQUIRED) だけ手動解決できる', () => {
     assert.equal(transferUtil.getResolveAvailability({ state: 'FAILED' }).available, false);
 });
 
+test('要確認 (RECOVERY_REQUIRED) の Move だけ再開できる。受信ジョブと他の状態は理由つきで拒否する', () => {
+    assert.deepEqual(transferUtil.getResumeAvailability({ state: 'RECOVERY_REQUIRED', mode: 'move' }), { available: true, reason: null });
+    for (const state of ['QUEUED', 'PREPARING', 'TRANSFERRING', 'FINALIZING', 'VERIFYING', 'COMPLETED', 'FAILED', 'CANCELLED']) {
+        const result = transferUtil.getResumeAvailability({ state, mode: 'move' });
+        assert.equal(result.available, false, state);
+        assert.match(result.reason, /要確認/u, state);
+    }
+    const receive = transferUtil.getResumeAvailability({ state: 'RECOVERY_REQUIRED', mode: 'receive' });
+    assert.equal(receive.available, false);
+    assert.match(receive.reason, /ダビング受信/u);
+});
+
+test('再開の失敗は原因ごとの文言にし、内部の詳細を出さない', () => {
+    assert.match(transferUtil.describeResumeFailure(409, 'RESUME_UNAVAILABLE'), /再開に必要な情報/u);
+    assert.match(transferUtil.describeResumeFailure(409, 'DEVICE_BUSY'), /別の転送/u);
+    assert.match(transferUtil.describeResumeFailure(409, 'NOT_RESUMABLE'), /再開できません/u);
+    assert.match(transferUtil.describeResumeFailure(503, 'SIDECAR_UNAVAILABLE'), /通信用プロセス/u);
+    for (const [status, code] of [[500, 'TransferOperationFailed'], [null, null], [404, 'TRANSFER_NOT_FOUND']]) {
+        assert.equal(transferUtil.describeResumeFailure(status, code), '再開を開始できませんでした');
+    }
+});
+
 test('ダビング受信の開始は待受アドレスだけを検証し、サーバが受ける形にする (ポート・名前・送信元はサーバ側で決まる)', () => {
     const ok = transferUtil.buildReceiveStartBody({ address: ' 192.168.0.10 ' });
     assert.equal(ok.error, null);

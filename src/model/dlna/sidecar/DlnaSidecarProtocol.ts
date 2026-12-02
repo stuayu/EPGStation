@@ -320,6 +320,8 @@ export interface DlnaSidecarParams {
         feedPort: number;
         /** 受け口へ接続したときの先頭 64 文字の 16 進トークン (1 回限り) */
         feedToken: string;
+        /** 再生する時間範囲 (DLNA の TimeSeekRange)。null は先頭から全体。HTTP の Range とは別 */
+        timeRange: DlnaTimeRange | null;
     };
     stopPlayback: { playbackId: string };
 }

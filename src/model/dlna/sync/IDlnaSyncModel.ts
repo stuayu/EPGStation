@@ -128,6 +128,28 @@ export interface DlnaSyncResult {
 }
 
 /**
+ * 1 件の録画の再取得の結果。
+ * - refreshed: 機器から取り直して保存した (changed は残りコピー回数が変わったか)
+ * - unavailable: DLNA 無効・sidecar 停止・機器や項目が無い・機器が応答しない・録画でなくなった (機器から消えた場合を含む)。保存した内容は変えない
+ */
+export interface DlnaItemRefreshResult {
+    status: 'refreshed' | 'unavailable';
+    /** 残りコピー回数が変わったか。unavailable は false */
+    changed: boolean;
+    /** 取り直す前の残りコピー回数 (不明・保存なしは null。0 と区別する) */
+    copyCountBefore: number | null;
+    /** 取り直した後の残りコピー回数 (不明・取得できなかったときは null) */
+    copyCountAfter: number | null;
+}
+
+/** 機器の手動登録の結果 */
+export interface DlnaRegisterDeviceResult {
+    deviceId: number;
+    /** 新しく追加したか。false は UDN が同じ既存の機器を更新した */
+    created: boolean;
+}
+
+/**
  * DLNA 機器の探索・同期 (Operator 側)。sidecar の起動・停止と定期探索も担当する。
  * 機器・コンテンツの行は DlnaDB で保存し、Service は DB を読むだけにする。
  */
@@ -179,4 +201,22 @@ export default interface IDlnaSyncModel {
      * @return Promise<DlnaSyncResult>
      */
     syncDevice(deviceId: number): Promise<DlnaSyncResult>;
+
+    /**
+     * 1 件の録画だけを機器から取り直し、保存内容 (残りコピー回数など) を更新する。転送の完了後に残数を確かめる用途。
+     * 失敗しても例外にせず unavailable を返す。機器から消えた録画の stale 化は、次の機器同期に任せる。
+     * @param deviceId: number
+     * @param objectId: string ContentDirectory の objectId
+     * @return Promise<DlnaItemRefreshResult>
+     */
+    refreshItem(deviceId: number, objectId: string): Promise<DlnaItemRefreshResult>;
+
+    /**
+     * 機器記述 URL を指定して機器を登録する (SSDP で見つからない機器用)。UDN が同じ機器は更新する。
+     * 機器記述を取得できたときだけ保存し、保存済みの録画やキャッシュには触れない。
+     * @param location: string 機器記述 URL
+     * @return Promise<DlnaRegisterDeviceResult>
+     * @throws Error 'DLNA_DISABLED' / 'SIDECAR_UNAVAILABLE' / 'INVALID_LOCATION' / 'LOCATION_NOT_ALLOWED' / 'DEVICE_UNREACHABLE' / 'INVALID_UDN'
+     */
+    registerDevice(location: string): Promise<DlnaRegisterDeviceResult>;
 }

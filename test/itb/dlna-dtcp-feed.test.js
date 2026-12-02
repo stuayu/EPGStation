@@ -15,7 +15,7 @@ const originalIdleTimeout = DlnaDtcpFeed.IDLE_TIMEOUT_MS;
  * 偽の sidecar。IPC の startDtcpPlayback を受けたら、受け口へ接続してトークンと本文を送る。
  * @param {object} behavior 'send' | 'silent' | 'wrongToken' | 'nothing' | 'reject'
  */
-function setup(behavior, { payload = Buffer.from('payload'), rejectWith = null } = {}) {
+function setup(behavior, { payload = Buffer.from('payload'), rejectWith = null, timeRange } = {}) {
     const starts = [];
     const stops = [];
     const sidecarSockets = [];
@@ -50,7 +50,7 @@ function setup(behavior, { payload = Buffer.from('payload'), rejectWith = null }
     };
     const feed = new DlnaDtcpFeed(ipc);
     const server = http.createServer((req, res) =>
-        feed.serve(req, res, { deviceId: 1, itemId: 2, resourceIndex: 1, mimeType: 'video/mpeg' }),
+        feed.serve(req, res, { deviceId: 1, itemId: 2, resourceIndex: 1, mimeType: 'video/mpeg', timeRange }),
     );
     return { feed, server, starts, stops, sidecarSockets };
 }
@@ -104,6 +104,22 @@ test('トークンが一致した接続の本文を 200 で流し、機器 URL �
         // 受け口は 127.0.0.1 の 1 つだけ
         assert.equal(s.starts[0].deviceId, 1);
         assert.equal(s.starts[0].resourceIndex, 1);
+    });
+});
+
+test('時間範囲は IPC の startDtcpPlayback へ渡し、HTTP の Range とは別に扱う (指定なしは null)', async () => {
+    const ranged = setup('send', { timeRange: { startMs: 60000, endMs: 120000 } });
+    await withServer(ranged, async port => {
+        const result = await request(port);
+        assert.equal(result.status, 200);
+        assert.deepEqual(ranged.starts[0].timeRange, { startMs: 60000, endMs: 120000 });
+        // 応答は常に Range を扱わない
+        assert.equal(result.headers['accept-ranges'], 'none');
+    });
+    const whole = setup('send');
+    await withServer(whole, async port => {
+        await request(port);
+        assert.equal(whole.starts[0].timeRange, null);
     });
 });
 

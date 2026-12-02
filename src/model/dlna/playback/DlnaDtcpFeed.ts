@@ -85,6 +85,7 @@ export default class DlnaDtcpFeed implements IDlnaDtcpFeed {
                 resourceIndex: target.resourceIndex,
                 feedPort: address.port,
                 feedToken: token,
+                timeRange: target.timeRange ?? null,
             });
         } catch (error) {
             closeServer();

@@ -37,6 +37,10 @@ export default class TransferApiModel implements ITransferApiModel {
         return (await this.repository.post(`/transfers/${id}/cancel`)).data;
     }
 
+    public async resume(id: number): Promise<apid.TransferJob> {
+        return (await this.repository.post(`/transfers/${id}/resume`)).data;
+    }
+
     public async retry(id: number): Promise<apid.TransferJob> {
         return (await this.repository.post(`/transfers/${id}/retry`)).data;
     }

@@ -346,6 +346,8 @@ export default class IPCServer implements IIPCServer {
             discoverNow: async () => container.get<IDlnaSyncModel>('IDlnaSyncModel').discoverNow(),
             syncDevice: async msg =>
                 container.get<IDlnaSyncModel>('IDlnaSyncModel').syncDevice(this.getArgsValue<number>(msg, 'deviceId')),
+            registerDevice: async msg =>
+                container.get<IDlnaSyncModel>('IDlnaSyncModel').registerDevice(this.getArgsValue<string>(msg, 'location')),
         };
         this.functions[ModelName.power] = { cancel: async () => container.get<any>('IPowerManageModel').cancel() };
         this.functions[ModelName.transfer] = this.getTransferFunctions();
@@ -362,6 +364,7 @@ export default class IPCServer implements IIPCServer {
             create: async msg => await manage().create(this.getArgsValue<any>(msg, 'option')),
             cancel: async msg => await manage().cancel(this.getArgsValue<number>(msg, 'jobId')),
             retry: async msg => await manage().retry(this.getArgsValue<number>(msg, 'jobId')),
+            resume: async msg => await manage().resume(this.getArgsValue<number>(msg, 'jobId')),
             resolve: async msg =>
                 await manage().resolve(
                     this.getArgsValue<number>(msg, 'jobId'),

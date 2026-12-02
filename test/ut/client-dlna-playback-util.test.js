@@ -239,3 +239,59 @@ test('getExternalDlnaDisabledFeatures: 外部録画で無効にする機能を�
         assert.ok(item.reason.length > 0, item.feature);
     }
 });
+
+test('buildDlnaStreamPath: 開始位置は startMs で付け、0・null・不正値は付けない (HTTP の Range ではない)', () => {
+    assert.equal(playback.buildDlnaStreamPath(2, 15, 3, 90000), './api/dlna/devices/2/items/15/stream?resource=3&startMs=90000');
+    for (const value of [null, 0, -1, 1.5, Number.NaN]) {
+        assert.equal(playback.buildDlnaStreamPath(2, 15, 3, value), './api/dlna/devices/2/items/15/stream?resource=3', String(value));
+    }
+    assert.equal(playback.buildDlnaStreamPath(2, 15, 3), './api/dlna/devices/2/items/15/stream?resource=3');
+});
+
+test('canStartAtPosition: DTCP-IP・時間シーク広告・長さありの版だけ', () => {
+    const ok = resource({ isDtcp: true, supportsTimeSeek: true });
+    assert.equal(playback.canStartAtPosition(ok), true);
+    assert.equal(playback.canStartAtPosition(null), false);
+    // 非保護はサーバが時間指定を 400 にする
+    assert.equal(playback.canStartAtPosition({ ...ok, isDtcp: false }), false);
+    assert.equal(playback.canStartAtPosition({ ...ok, supportsTimeSeek: false }), false);
+    assert.equal(playback.canStartAtPosition({ ...ok, durationMs: null }), false);
+    assert.equal(playback.canStartAtPosition({ ...ok, durationMs: 0 }), false);
+});
+
+test('parseStartPosition: 秒数・分:秒・時:分:秒を受け、不正値と長さ以上は拒否する', () => {
+    const duration = 1800000; // 30 分
+    for (const [text, expected] of [
+        ['0', 0],
+        ['90', 90000],
+        ['12:30', 750000],
+        [' 5:00 ', 300000],
+        ['29:59', 1799000],
+    ]) {
+        assert.deepEqual(playback.parseStartPosition(text, duration), { ok: true, startMs: expected }, text);
+    }
+    // 1 時間を超える録画の時:分:秒 (1 時間 2 分 3 秒)
+    assert.deepEqual(playback.parseStartPosition('1:02:03', 4000000), { ok: true, startMs: 3723000 });
+    for (const text of ['', 'abc', '-1', '1.5', '1:60', '1:2:60', '1:60:00', '1:2:3:4', '12:', ':30', '9999999']) {
+        assert.equal(playback.parseStartPosition(text, duration).ok, false, `「${text}」は拒否`);
+    }
+    // 長さ以上の位置は拒否する (最後の 1 秒手前までは可)
+    assert.equal(playback.parseStartPosition('30:00', duration).ok, false);
+    assert.equal(playback.parseStartPosition('31:00', duration).ok, false);
+});
+
+test('formatStartPosition: 1 時間未満は m:ss、以上は h:mm:ss', () => {
+    assert.equal(playback.formatStartPosition(0), '0:00');
+    assert.equal(playback.formatStartPosition(750000), '12:30');
+    assert.equal(playback.formatStartPosition(3723000), '1:02:03');
+    assert.equal(playback.formatStartPosition(-5), '0:00');
+});
+
+test('buildExternalDlnaParam: 開始位置を持たせても通常録画の識別子は入れない', () => {
+    const target = { deviceId: 1, itemId: 2, resource: 3, title: 't' };
+    const param = externalUtil.buildExternalDlnaParam(target, './x?resource=3&startMs=1000', 'video/mpeg', 1000);
+    assert.equal(param.startMs, 1000);
+    assert.equal('videoFileId' in param, false);
+    assert.equal('recordedId' in param, false);
+    assert.equal(externalUtil.buildExternalDlnaParam(target, './x', null).startMs, null);
+});

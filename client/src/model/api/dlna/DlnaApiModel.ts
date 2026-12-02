@@ -33,6 +33,10 @@ export default class DlnaApiModel implements IDlnaApiModel {
         return (await this.repository.post('/dlna/discover')).data;
     }
 
+    public async registerDevice(location: string): Promise<apid.DlnaRegisterDeviceResult> {
+        return (await this.repository.post('/dlna/devices', { location })).data;
+    }
+
     public async sync(deviceId: number): Promise<apid.DlnaSyncResult> {
         return (await this.repository.post(`/dlna/devices/${deviceId}/sync`)).data;
     }

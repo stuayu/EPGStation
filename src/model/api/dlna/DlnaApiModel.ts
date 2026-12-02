@@ -66,6 +66,14 @@ export default class DlnaApiModel implements IDlnaApiModel {
         this.enabled();
         return await this.ipc.dlna.discoverNow();
     }
+    public async registerDevice(location: string): Promise<apid.DlnaRegisterDeviceResult> {
+        this.enabled();
+        const registered = await this.ipc.dlna.registerDevice(location);
+        const device = await this.db.findDeviceById(registered.deviceId);
+        if (device === null) throw new Error('DlnaDeviceNotFound');
+
+        return { device: { ...device, capabilities: JSON.parse(device.capabilities) }, created: registered.created };
+    }
     public async sync(deviceId: number): Promise<apid.DlnaSyncResult> {
         this.enabled();
         if ((await this.db.findDeviceById(deviceId)) === null) throw new Error('DlnaDeviceNotFound');

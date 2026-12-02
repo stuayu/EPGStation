@@ -3,7 +3,7 @@ import IConfiguration from '../../IConfiguration';
 import ILoggerModel from '../../ILoggerModel';
 import IDlnaSyncModel from '../sync/IDlnaSyncModel';
 import IDlnaSidecarClient from '../sidecar/IDlnaSidecarClient';
-import { DlnaSidecarError, DlnaSidecarPlaybackNotification } from '../sidecar/DlnaSidecarProtocol';
+import { DlnaSidecarError, DlnaSidecarPlaybackNotification, DlnaTimeRange } from '../sidecar/DlnaSidecarProtocol';
 import IDlnaDtcpPlaybackModel, { DlnaDtcpPlaybackStartOption } from './IDlnaDtcpPlaybackModel';
 
 /** 再生セッションの内部状態 (URL・トークンは持たない) */
@@ -65,6 +65,7 @@ export default class DlnaDtcpPlaybackModel implements IDlnaDtcpPlaybackModel {
                     resourceIndex: target.resourceIndex,
                     feedPort: option.feedPort,
                     feedToken: option.feedToken,
+                    timeRange: option.timeRange ?? null,
                 },
                 { timeoutMs: DlnaDtcpPlaybackModel.START_TIMEOUT_MS },
             );
@@ -117,8 +118,23 @@ export default class DlnaDtcpPlaybackModel implements IDlnaDtcpPlaybackModel {
             option.feedPort >= 1 &&
             option.feedPort <= 65535 &&
             typeof option.feedToken === 'string' &&
-            DlnaDtcpPlaybackModel.TOKEN_PATTERN.test(option.feedToken)
+            DlnaDtcpPlaybackModel.TOKEN_PATTERN.test(option.feedToken) &&
+            DlnaDtcpPlaybackModel.isValidTimeRange(option.timeRange)
         );
+    }
+
+    /**
+     * 時間範囲の形を検証する。省略・null は全体の再生で有効。
+     * @param range: DlnaTimeRange | null | undefined
+     * @return boolean
+     */
+    private static isValidTimeRange(range: DlnaTimeRange | null | undefined): boolean {
+        if (range === undefined || range === null) return true;
+        if (typeof range !== 'object') return false;
+        if (!Number.isSafeInteger(range.startMs) || range.startMs < 0) return false;
+        if (range.endMs === null) return true;
+
+        return Number.isSafeInteger(range.endMs) && range.endMs > range.startMs;
     }
 
     /**

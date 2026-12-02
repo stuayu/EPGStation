@@ -9,9 +9,14 @@ import IDtcpCredentialProvider from '../credentials/IDtcpCredentialProvider';
 import IExternalSeriesLinkModel from '../series/IExternalSeriesLinkModel';
 import { DlnaConfig, resolveDlnaConfig } from '../DlnaConfig';
 import IDlnaSidecarClient from '../sidecar/IDlnaSidecarClient';
-import { DLNA_SIDECAR_PROTOCOL_VERSION, DlnaResource, DlnaSidecarError } from '../sidecar/DlnaSidecarProtocol';
+import {
+    DLNA_SIDECAR_PROTOCOL_VERSION,
+    DlnaDevice,
+    DlnaResource,
+    DlnaSidecarError,
+} from '../sidecar/DlnaSidecarProtocol';
 import { resolveDlnaCapability } from '../capability/DlnaCapability';
-import { DlnaCacheMapper, toDeviceFields, toItemRow } from './DlnaCacheMapper';
+import { DlnaCacheMapper, readStoredCopyCount, toDeviceFields, toItemRow } from './DlnaCacheMapper';
 import {
     DlnaResourceRoute,
     isPlaybackExcluded,
@@ -20,6 +25,8 @@ import {
 } from '../playback/DlnaPlaybackAvailability';
 import { planDlnaItemUpserts } from './DlnaItemSyncPlanner';
 import IDlnaSyncModel, {
+    DlnaItemRefreshResult,
+    DlnaRegisterDeviceResult,
     DlnaDiscoverResult,
     DlnaLastError,
     DlnaStatus,
@@ -29,6 +36,31 @@ import IDlnaSyncModel, {
     DlnaPlaybackTarget,
 } from './IDlnaSyncModel';
 
+/** 機器記述 URL の長さの上限 (sidecar の LOCATION_MAX_LENGTH と同じ) */
+const DEVICE_LOCATION_MAX_LENGTH = 2048;
+
+/**
+ * 手動登録の機器記述 URL の形を確かめる。http / https で、ホストがあり、認証情報 (user:pass@) を含まないこと。
+ * 私的アドレスかどうかの判断は sidecar (URL_NOT_ALLOWED) が全解決結果を見て行う。
+ * @param location: unknown
+ * @return boolean
+ */
+export const isValidDeviceLocation = (location: unknown): location is string => {
+    if (typeof location !== 'string' || location.length === 0 || location.length > DEVICE_LOCATION_MAX_LENGTH) return false;
+    try {
+        const url = new URL(location);
+
+        return (
+            (url.protocol === 'http:' || url.protocol === 'https:') &&
+            url.hostname !== '' &&
+            url.username === '' &&
+            url.password === ''
+        );
+    } catch {
+        return false;
+    }
+};
+
 /** Operator が所有する DLNA sidecar とキャッシュの同期。 */
 @injectable()
 export default class DlnaSyncModel implements IDlnaSyncModel {
@@ -37,6 +69,8 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
     public static readonly MAX_CONTAINERS = 5000;
     public static readonly MAX_DEPTH = 32;
     public static readonly MAX_DURATION_MS = 5 * 60 * 1000;
+    /** SSDP で見つからなかった機器に、機器記述で到達確認する期限 (ms)。待ちが探索全体を遅らせないよう短くする */
+    public static readonly REACHABILITY_TIMEOUT_MS = 4000;
     private timer: ReturnType<typeof setInterval> | null = null;
     private discoverPromise: Promise<DlnaDiscoverResult> | null = null;
     private readonly syncs = new Map<number, Promise<DlnaSyncResult>>();
@@ -185,21 +219,12 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
                 if (this.abort.signal.aborted) throw new Error('STOPPED');
                 if (device.udn !== discovered.udn || device.udn.length > DlnaCacheMapper.UDN_MAX_LENGTH)
                     throw new Error('INVALID_UDN');
-                const fields = toDeviceFields(device);
-                const existing = await this.db.findDeviceByUdn(fields.udn);
-                const row = existing ?? new ExternalDevice();
-                if (
-                    !existing ||
-                    !existing.online ||
-                    Object.entries(fields).some(
-                        ([key, value]) => (existing as unknown as Record<string, unknown>)[key] !== value,
-                    )
-                )
-                    updatedCount++;
-                Object.assign(row, fields, { online: true, lastSeenAt: now, updatedAt: now });
-                if (!existing) Object.assign(row, { createdAt: now, lastSyncedAt: null, firmware: null });
-                foundIds.push((await this.db.saveDevice(row)).id);
+                const saved = await this.upsertDevice(device, now);
+                if (saved.changed) updatedCount++;
+                foundIds.push(saved.id);
             }
+            // SSDP に応答しなかっただけで、機器記述に届く機器 (手動登録・一時的な応答欠落) はオフラインにしない
+            foundIds.push(...(await this.findReachableMissingDevices(before, foundIds, now)));
             await this.db.markDevicesOfflineExcept(foundIds, now);
             this.lastDiscoverAt = now;
             this.lastError = null;
@@ -214,6 +239,89 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
             this.recordError(error);
             throw error;
         }
+    }
+
+    /**
+     * 機器の情報を保存する。UDN が同じ機器は更新し、無ければ追加する。オンラインとして記録する。
+     * @param device: DlnaDevice 機器記述から得た機器
+     * @param now: number
+     * @return Promise<{ id: number; created: boolean; changed: boolean }> changed は新規・オンライン復帰・内容変更
+     */
+    private async upsertDevice(
+        device: DlnaDevice,
+        now: number,
+    ): Promise<{ id: number; created: boolean; changed: boolean }> {
+        const fields = toDeviceFields(device);
+        const existing = await this.db.findDeviceByUdn(fields.udn);
+        const row = existing ?? new ExternalDevice();
+        const changed =
+            !existing ||
+            !existing.online ||
+            Object.entries(fields).some(([key, value]) => (existing as unknown as Record<string, unknown>)[key] !== value);
+        Object.assign(row, fields, { online: true, lastSeenAt: now, updatedAt: now });
+        if (!existing) Object.assign(row, { createdAt: now, lastSyncedAt: null, firmware: null });
+
+        return { id: (await this.db.saveDevice(row)).id, created: !existing, changed };
+    }
+
+    /**
+     * SSDP の探索で見つからなかったオンラインの機器のうち、機器記述に今も届くものを返す (最終応答時刻を更新する)。
+     * 届かない・UDN が違う・停止中の機器は含めない。機器ごとの確認は並行して行い、短い期限で打ち切る。
+     * @param before: ExternalDevice[] 探索前の機器
+     * @param foundIds: number[] 探索で見つかった機器の id
+     * @param now: number
+     * @return Promise<number[]>
+     */
+    private async findReachableMissingDevices(
+        before: ExternalDevice[],
+        foundIds: number[],
+        now: number,
+    ): Promise<number[]> {
+        const missing = before.filter(device => device.online && !foundIds.includes(device.id));
+        const reachable = await Promise.all(
+            missing.map(async device => {
+                try {
+                    const described = (
+                        await this.sidecar.call(
+                            'describe',
+                            { location: device.location },
+                            { timeoutMs: DlnaSyncModel.REACHABILITY_TIMEOUT_MS, signal: this.abort.signal },
+                        )
+                    ).device;
+                    // 別の機器が同じ場所に来た場合は、同じ機器とみなさない
+                    if (described.udn !== device.udn) return null;
+                    device.lastSeenAt = now;
+                    await this.db.saveDevice(device);
+
+                    return device.id;
+                } catch {
+                    // 届かない機器はオフラインにする。sidecar の例外文言 (URL を含みうる) は残さない
+                    return null;
+                }
+            }),
+        );
+
+        return reachable.filter((id): id is number => id !== null);
+    }
+
+    public async registerDevice(location: string): Promise<DlnaRegisterDeviceResult> {
+        if (!this.config.enabled) throw new Error('DLNA_DISABLED');
+        if (!this.isSidecarAvailable()) throw new Error('SIDECAR_UNAVAILABLE');
+        if (!isValidDeviceLocation(location)) throw new Error('INVALID_LOCATION');
+        let device: DlnaDevice;
+        try {
+            device = (
+                await this.sidecar.call('describe', { location }, { timeoutMs: 10000, signal: this.abort.signal })
+            ).device;
+        } catch (error) {
+            // 例外の文言には機器 URL が含まれうるため、コードだけを判断に使う
+            if (error instanceof DlnaSidecarError && error.code === 'URL_NOT_ALLOWED') throw new Error('LOCATION_NOT_ALLOWED');
+            throw new Error('DEVICE_UNREACHABLE');
+        }
+        if (!device.udn || device.udn.length > DlnaCacheMapper.UDN_MAX_LENGTH) throw new Error('INVALID_UDN');
+        const saved = await this.upsertDevice(device, Date.now());
+
+        return { deviceId: saved.id, created: saved.created };
     }
 
     /**
@@ -402,6 +510,53 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
         const pending = this.doSync(deviceId).finally(() => this.syncs.delete(deviceId));
         this.syncs.set(deviceId, pending);
         return pending;
+    }
+
+    public async refreshItem(deviceId: number, objectId: string): Promise<DlnaItemRefreshResult> {
+        const unavailable: DlnaItemRefreshResult = {
+            status: 'unavailable',
+            changed: false,
+            copyCountBefore: null,
+            copyCountAfter: null,
+        };
+        if (!this.config.enabled || !this.isSidecarAvailable()) return unavailable;
+        const device = await this.db.findDeviceById(deviceId);
+        const [existing] = await this.db.findItemsByObjectIds(deviceId, [objectId]);
+        if (!device || !existing || existing.kind !== 'item') return unavailable;
+        const copyCountBefore = readStoredCopyCount(existing.protection);
+        let row: ReturnType<typeof toItemRow>;
+        try {
+            const result = await this.sidecar.call(
+                'getMetadata',
+                { location: device.location, objectId, withChapters: false },
+                { timeoutMs: 30000, signal: this.abort.signal },
+            );
+            const object = result?.object;
+            // 機器から消えた・録画でなくなった場合は書き換えない (stale の判定は機器同期の責務)
+            if (!object || object.kind !== 'item') return { ...unavailable, copyCountBefore };
+            row = toItemRow(deviceId, existing.parentId, object);
+        } catch (error) {
+            // sidecar の例外には URL が含まれうるため、文言は残さず、状態にはコードだけを残す
+            this.recordError(error);
+            return { ...unavailable, copyCountBefore };
+        }
+        if (row === null) return { ...unavailable, copyCountBefore };
+        const copyCountAfter = readStoredCopyCount(row.protection);
+        const plan = planDlnaItemUpserts([existing], [row]);
+        if (plan.updates.length > 0) {
+            await this.db.updateItems(
+                plan.updates.map(({ id, row: updated }) =>
+                    Object.assign(new ExternalItem(), updated, {
+                        id,
+                        lastSeenSyncId: existing.lastSeenSyncId,
+                        stale: false,
+                        updatedAt: Date.now(),
+                    }),
+                ),
+            );
+        }
+
+        return { status: 'refreshed', changed: copyCountBefore !== copyCountAfter, copyCountBefore, copyCountAfter };
     }
 
     private async doSync(deviceId: number): Promise<DlnaSyncResult> {

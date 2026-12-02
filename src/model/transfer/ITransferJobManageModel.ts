@@ -69,6 +69,16 @@ export default interface ITransferJobManageModel {
     retry(jobId: number): Promise<void>;
 
     /**
+     * 確認待ち (RECOVERY_REQUIRED) の Move を再開する。受信済みのデータは再取得せず、最終化だけを機器へやり直す。
+     * 再開情報 (sidecar の転送 ID と保存先) が残っているジョブだけが対象で、結果は状態の変化 (VERIFYING → COMPLETED) で知る。
+     * 機器が最終化の結果を受け付けない場合は確認待ちのまま残り、イベントにその旨を記録する。受信ジョブは対象外。
+     * @param jobId: number
+     * @return Promise<void>
+     * @throws TransferError NOT_RESUMABLE (状態・種類・実行中) / RESUME_UNAVAILABLE (再開情報なし) / DEVICE_BUSY (同じ機器で転送中) / SIDECAR_UNAVAILABLE
+     */
+    resume(jobId: number): Promise<void>;
+
+    /**
      * 手動解決 (RECOVERY_REQUIRED のみ)。complete はファイルを取り込み、fail は失敗として閉じる
      * @param jobId: number
      * @param action: 'complete' | 'fail'

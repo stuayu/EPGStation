@@ -22,6 +22,8 @@ export default interface IDlnaBrowseState {
     /** 機器一覧を取り直す */
     fetchDevices(): Promise<void>;
     getDevices(): apid.DlnaDevice[];
+    /** 機器記述 URL で機器を登録し、機器一覧を取り直す */
+    registerDevice(location: string): Promise<apid.DlnaRegisterDeviceResult>;
     getDevice(deviceId: number): apid.DlnaDevice | null;
     /** 選んでいる機器 (null = 機器一覧を表示中) */
     getDeviceId(): number | null;

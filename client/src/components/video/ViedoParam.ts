@@ -42,6 +42,7 @@ export interface ExternalDlnaParam extends VideoParamBase {
     src: string; // ./api/dlna/devices/{deviceId}/items/{itemId}/stream?resource={n}
     title: string; // 表示用の録画名
     mimeType: string | null; // 機器が広告した動画 MIME 型。未知は null
+    startMs?: number | null; // 開始位置 (ミリ秒)。src の startMs と同じ値で、表示の根拠。未指定・null は先頭から
     videoFileId?: never;
     recordedId?: never;
 }

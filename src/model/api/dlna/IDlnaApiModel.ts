@@ -9,4 +9,5 @@ export default interface IDlnaApiModel {
     getPlaybackAvailability(deviceId: number, itemId: number): Promise<DlnaPlaybackAvailability>;
     discover(): Promise<apid.DlnaDiscoverResult>;
     sync(deviceId: number): Promise<apid.DlnaSyncResult>;
+    registerDevice(location: string): Promise<apid.DlnaRegisterDeviceResult>;
 }

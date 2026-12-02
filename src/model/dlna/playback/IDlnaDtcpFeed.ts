@@ -1,3 +1,4 @@
+import type { DlnaTimeRange } from '../sidecar/DlnaSidecarProtocol';
 import type * as http from 'node:http';
 
 /** DTCP-IP 再生の対象 (ブラウザから受けた ID をそのまま渡す。機器 URL は含めない) */
@@ -8,6 +9,8 @@ export interface DlnaDtcpFeedTarget {
     resourceIndex: number;
     /** 機器が広告した MIME 型 (video/* のときだけ応答に使う) */
     mimeType: string | null;
+    /** 再生する時間範囲。省略・null は先頭から全体 (HTTP の Range ではなく DLNA の TimeSeekRange) */
+    timeRange?: DlnaTimeRange | null;
 }
 
 /**

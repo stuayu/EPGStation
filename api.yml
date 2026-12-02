@@ -34,6 +34,25 @@ paths:
             responses:
                 '200': { description: 機器一覧, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DlnaDevice' } } } } }
                 '409': { description: DLNA 無効 }
+        post:
+            summary: 機器記述 URL を指定して DLNA 機器を登録 (SSDP で見つからない機器用、管理者限定)
+            description: |
+                機器記述を取得できたときだけ保存する。UDN が同じ機器は更新する (200)。録画やキャッシュは消さない。
+                URL は http / https で、認証情報 (user:pass@) を含まず、ホストが私的 IP またはリンクローカルに解決されること。
+                定期探索は、SSDP に応答しなくても機器記述に届く機器をオフラインにしない。登録の解除 (DELETE) は未対応。
+            tags: [dlna]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/DlnaRegisterDeviceOption' }
+            responses:
+                '200': { description: 既存の機器を更新した, content: { application/json: { schema: { $ref: '#/components/schemas/DlnaRegisterDeviceResult' } } } }
+                '201': { description: 新しく登録した, content: { application/json: { schema: { $ref: '#/components/schemas/DlnaRegisterDeviceResult' } } } }
+                '400': { description: URL が不正 (形式・私的アドレス以外・認証情報つき) }
+                '409': { description: DLNA 無効 }
+                '502': { description: 機器記述を取得できない }
+                '503': { description: DLNA の通信用プロセスが利用できない }
     /dlna/devices/{deviceId}/items:
         get:
             summary: 機器のコンテンツ一覧
@@ -52,12 +71,15 @@ paths:
             - { name: deviceId, in: path, required: true, schema: { type: integer, minimum: 1 } }
             - { name: itemId, in: path, required: true, schema: { type: integer, minimum: 1 } }
             - { name: resource, in: query, required: true, schema: { type: integer, minimum: 1 } }
+            - { name: startMs, in: query, required: false, description: DTCP-IP の録画の再生開始位置 (ミリ秒、DLNA の TimeSeekRange), schema: { type: integer, minimum: 0 } }
+            - { name: endMs, in: query, required: false, description: 再生終了位置 (ミリ秒)。startMs より大きい値。省略は最後まで, schema: { type: integer, minimum: 1 } }
         get:
             summary: DLNA 録画を再生 (非保護は HTTP 中継、DTCP-IP は復号して中継。保護の有無では拒否しない)
-            description: "応答は Range を扱わず全体を返す (Accept-Ranges: none)。DTCP-IP の録画は時間シークを行わない。機器の URL は返さない。"
+            description: "応答は HTTP の Range を扱わず全体を返す (Accept-Ranges: none)。DTCP-IP の録画だけ startMs / endMs で時間範囲を指定できる (機器が時間シークを広告する版に限る。未広告の版は 409)。非保護の録画に時間指定をすると 400。機器の URL は返さない。"
             tags: [dlna]
             responses:
                 '200': { description: 録画データ }
+                '400': { description: 引数が不正 }
                 '404': { description: 録画が存在しない }
                 '409': { description: 録画または機器が利用できない (未対応の保護方式・認証情報なしの DTCP-IP を含む) }
                 '502': { description: 上流エラー }
@@ -201,6 +223,21 @@ paths:
                 '200': { description: 更新後のジョブ, content: { application/json: { schema: { $ref: '#/components/schemas/TransferJob' } } } }
                 '404': { description: 存在しない }
                 '409': { description: 再試行できない状態 (FINALIZE 後の失敗は手動解決) }
+    /transfers/{id}/resume:
+        post:
+            summary: 確認待ちの転送を再開する (管理者のみ)
+            description: |
+                RECOVERY_REQUIRED の Move を、受信済みのデータを再取得せず最終化だけやり直して再開する (pydtcpip の resume)。
+                再開情報が残っているジョブだけが対象。機器が結果を受け付けない場合は確認待ちのまま残り、イベントに失敗を記録する。
+                応答は更新後のジョブで、結果は状態の変化 (VERIFYING → COMPLETED) で知る。受信ジョブと実行中のジョブは対象外。
+            tags: [transfers]
+            parameters:
+                - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            responses:
+                '200': { description: 更新後のジョブ, content: { application/json: { schema: { $ref: '#/components/schemas/TransferJob' } } } }
+                '404': { description: 存在しない }
+                '409': { description: 再開できない (NOT_RESUMABLE / RESUME_UNAVAILABLE / DEVICE_BUSY) }
+                '503': { description: DLNA の通信用プロセスが利用できない }
     /transfers/{id}/resolve:
         post:
             summary: 確認待ちの転送を手動で解決する (管理者のみ)
@@ -1009,6 +1046,18 @@ components:
                 friendlyName: { type: string }
                 capabilities: { type: object }
                 online: { type: boolean }
+        DlnaRegisterDeviceOption:
+            type: object
+            required: [location]
+            additionalProperties: false
+            properties:
+                location: { type: string, minLength: 1, maxLength: 2048, description: 機器記述 (device description) の URL }
+        DlnaRegisterDeviceResult:
+            type: object
+            required: [device, created]
+            properties:
+                device: { $ref: '#/components/schemas/DlnaDevice' }
+                created: { type: boolean, description: 新しく追加したか。false は同じ UDN の既存の機器を更新した }
         DlnaItem:
             type: object
             additionalProperties: true

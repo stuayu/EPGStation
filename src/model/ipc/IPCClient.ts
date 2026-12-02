@@ -116,6 +116,8 @@ export default class IPCClient implements IIPCClient {
             getStatus: () => this.send({ model: ModelName.dlna, func: 'getStatus' }),
             discoverNow: () => this.send({ model: ModelName.dlna, func: 'discoverNow' }, 0),
             syncDevice: deviceId => this.send({ model: ModelName.dlna, func: 'syncDevice', args: { deviceId } }, 0),
+            registerDevice: location =>
+                this.send({ model: ModelName.dlna, func: 'registerDevice', args: { location } }, 30000),
         };
         this.power = { cancel: () => this.send({ model: ModelName.power, func: 'cancel' }) };
         // 転送は sidecar の応答を待つ操作があるため、既定より長い応答時間を与える
@@ -126,6 +128,7 @@ export default class IPCClient implements IIPCClient {
             create: option => transferSend('create', { option }),
             cancel: jobId => transferSend('cancel', { jobId }, 10000),
             retry: jobId => transferSend('retry', { jobId }, 10000),
+            resume: jobId => transferSend('resume', { jobId }, 10000),
             resolve: (jobId, action) => transferSend('resolve', { jobId, action }, 10000),
             startReceive: interfaceAddress => transferSend('startReceive', { interfaceAddress }),
             stopReceive: () => transferSend('stopReceive'),

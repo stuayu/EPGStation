@@ -131,8 +131,72 @@ export const playbackResourceToSummary = (resource: DlnaPlaybackResourceInfo): D
  * @param resource: number 1 始まりのリソース番号
  * @return string
  */
-export const buildDlnaStreamPath = (deviceId: number, itemId: number, resource: number): string => {
-    return `./api/dlna/devices/${deviceId}/items/${itemId}/stream?resource=${resource}`;
+export const buildDlnaStreamPath = (deviceId: number, itemId: number, resource: number, startMs: number | null = null): string => {
+    const base = `./api/dlna/devices/${deviceId}/items/${itemId}/stream?resource=${resource}`;
+
+    // 開始位置は DLNA の TimeSeekRange (サーバが DTCP-IP の録画だけに渡す)。HTTP の Range ではない
+    return startMs !== null && Number.isSafeInteger(startMs) === true && startMs > 0 ? `${base}&startMs=${startMs}` : base;
+};
+
+/**
+ * 開始位置を指定して再生できる版か。サーバは DTCP-IP の録画だけが時間指定を受け、機器が時間シークを広告した版に限る。
+ * 長さが分からない版は範囲を確かめられないため対象外にする
+ * @param resource: DlnaPlaybackResourceInfo | null
+ * @return boolean
+ */
+export const canStartAtPosition = (resource: DlnaPlaybackResourceInfo | null): boolean => {
+    return (
+        resource !== null &&
+        resource.isDtcp === true &&
+        resource.supportsTimeSeek === true &&
+        typeof resource.durationMs === 'number' &&
+        Number.isSafeInteger(resource.durationMs) === true &&
+        resource.durationMs > 0
+    );
+};
+
+/** 開始位置の入力の検証結果 */
+export type DlnaStartPositionResult = { ok: true; startMs: number } | { ok: false; message: string };
+
+/**
+ * 開始位置の入力 (秒数、mm:ss、h:mm:ss) をミリ秒にする。0 は先頭からで、長さ以上の位置は受けない。
+ * @param text: string 入力
+ * @param durationMs: number 録画の長さ (ミリ秒)
+ * @return DlnaStartPositionResult
+ */
+export const parseStartPosition = (text: string, durationMs: number): DlnaStartPositionResult => {
+    const invalid = { ok: false, message: '開始位置は「分:秒」「時:分:秒」または秒数で入力してください' } as const;
+    const parts = text.trim().split(':');
+    if (parts.length < 1 || parts.length > 3 || parts.some(part => /^[0-9]{1,6}$/.test(part) === false)) {
+        return invalid;
+    }
+    const numbers = parts.map(Number);
+    // 2 桁目以降 (分・秒) は 60 未満。先頭の桁だけは秒数・分数をそのまま許す
+    if (numbers.slice(1).some(value => value >= 60) === true) {
+        return invalid;
+    }
+    const seconds = numbers.reduce((total, value) => total * 60 + value, 0);
+    const startMs = seconds * 1000;
+    if (Number.isSafeInteger(startMs) === false || startMs >= durationMs) {
+        return { ok: false, message: '開始位置が録画の長さを超えています' };
+    }
+
+    return { ok: true, startMs };
+};
+
+/**
+ * 開始位置の表示 (h:mm:ss、1 時間未満は m:ss)
+ * @param startMs: number
+ * @return string
+ */
+export const formatStartPosition = (startMs: number): string => {
+    const total = Math.floor(Math.max(0, startMs) / 1000);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    const two = (value: number): string => String(value).padStart(2, '0');
+
+    return hours > 0 ? `${hours}:${two(minutes)}:${two(seconds)}` : `${minutes}:${two(seconds)}`;
 };
 
 /** 外部録画の視聴画面のパス */

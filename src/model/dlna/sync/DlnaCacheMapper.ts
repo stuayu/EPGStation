@@ -105,6 +105,25 @@ export const toProtectionJson = (value: DlnaProtectionValue): string => {
 };
 
 /**
+ * 保存済みの残りコピー回数 (toProtectionJson の出力) から回数を読む。
+ * 不明 (known が false)・保存なし・形の崩れたものは null。0 とは区別する。
+ * @param json: string | null
+ * @return number | null
+ */
+export const readStoredCopyCount = (json: string | null): number | null => {
+    if (json === null) return null;
+    try {
+        const value: unknown = JSON.parse(json);
+        if (typeof value !== 'object' || value === null) return null;
+        const { known, copyCount } = value as { known?: unknown; copyCount?: unknown };
+
+        return known === true && typeof copyCount === 'number' && Number.isSafeInteger(copyCount) ? copyCount : null;
+    } catch {
+        return null;
+    }
+};
+
+/**
  * 配信リソースの要約を作る。機器が返した URL は含めない (認証情報を含みうるため)
  * @param resources: DlnaResource[]
  * @return string JSON 配列

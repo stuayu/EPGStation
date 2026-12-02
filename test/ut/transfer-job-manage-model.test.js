@@ -144,6 +144,7 @@ const make = (opts = {}) => {
         recording,
         registrar,
         ipc,
+        opts.dlnaSync ?? null,
     );
     return { model, jobDB, sidecar, registrar, progress, recordingCount, configuration };
 };
@@ -518,4 +519,209 @@ test('ダビング受信: 完了通知が受信中の通知より先に届いて
     assert.deepEqual(states, ['PREPARING', 'TRANSFERRING', 'VERIFYING', 'COMPLETED']);
     await model.stopReceive();
     model.stop();
+});
+
+// ---------------------------------------------------------------- 完了後のコピー残数の取り直し
+
+/** 取り直しの間隔・回数を短くして試し、終わったら戻す */
+const withCopyCountRefresh = async (interval, attempts, run) => {
+    const original = [TransferJobManageModel.COPY_COUNT_REFRESH_INTERVAL_MS, TransferJobManageModel.COPY_COUNT_REFRESH_MAX_ATTEMPTS];
+    TransferJobManageModel.COPY_COUNT_REFRESH_INTERVAL_MS = interval;
+    TransferJobManageModel.COPY_COUNT_REFRESH_MAX_ATTEMPTS = attempts;
+    try {
+        await run();
+    } finally {
+        [TransferJobManageModel.COPY_COUNT_REFRESH_INTERVAL_MS, TransferJobManageModel.COPY_COUNT_REFRESH_MAX_ATTEMPTS] = original;
+    }
+};
+
+const makeDlnaSync = results => {
+    const calls = [];
+    return {
+        calls,
+        async refreshItem(deviceId, objectId) {
+            calls.push({ deviceId, objectId });
+            const next = results[Math.min(calls.length - 1, results.length - 1)];
+            if (next instanceof Error) throw next;
+            return next;
+        },
+    };
+};
+
+const unchanged = { status: 'refreshed', changed: false, copyCountBefore: 3, copyCountAfter: 3 };
+const changed = { status: 'refreshed', changed: true, copyCountBefore: 3, copyCountAfter: 2 };
+
+const completeOneMove = async (ctx) => {
+    ctx.sidecar.handlers.startMove = async params => moveResult({ transferId: params.transferId });
+    ctx.model.start();
+    await ctx.model.create({ deviceId: 1, objectIds: ['obj-1'], mode: 'move', acknowledgeWarnings: true });
+    await waitUntil(() => ctx.jobDB.jobs.get(1).state === 'COMPLETED');
+};
+
+test('完了後は元録画のコピー残数を取り直し、変わったら止める', async () => {
+    await withCopyCountRefresh(5, 12, async () => {
+        const dlnaSync = makeDlnaSync([unchanged, unchanged, changed]);
+        const ctx = make({ dlnaSync });
+        await completeOneMove(ctx);
+        await waitUntil(() => dlnaSync.calls.length >= 3);
+        await new Promise(resolve => setTimeout(resolve, 60));
+        // 変わった 3 回目で止まり、それ以降は呼ばない
+        assert.equal(dlnaSync.calls.length, 3);
+        assert.deepEqual(dlnaSync.calls[0], { deviceId: 1, objectId: 'obj-1' });
+        ctx.model.stop();
+    });
+});
+
+test('コピー残数が変わらなくても上限の回数で打ち切る', async () => {
+    await withCopyCountRefresh(5, 3, async () => {
+        const dlnaSync = makeDlnaSync([unchanged]);
+        const ctx = make({ dlnaSync });
+        await completeOneMove(ctx);
+        await waitUntil(() => dlnaSync.calls.length >= 3);
+        await new Promise(resolve => setTimeout(resolve, 60));
+        assert.equal(dlnaSync.calls.length, 3);
+        ctx.model.stop();
+    });
+});
+
+test('取り直しが失敗しても転送は完了のままで、次の回で取り直す', async () => {
+    await withCopyCountRefresh(5, 12, async () => {
+        const dlnaSync = makeDlnaSync([new Error('http://192.168.0.20/secret'), changed]);
+        const ctx = make({ dlnaSync });
+        await completeOneMove(ctx);
+        await waitUntil(() => dlnaSync.calls.length >= 2);
+        await new Promise(resolve => setTimeout(resolve, 40));
+        assert.equal(dlnaSync.calls.length, 2);
+        assert.equal(ctx.jobDB.jobs.get(1).state, 'COMPLETED');
+        ctx.model.stop();
+    });
+});
+
+test('停止すると待機中の取り直しを取り消す', async () => {
+    await withCopyCountRefresh(40, 12, async () => {
+        const dlnaSync = makeDlnaSync([unchanged]);
+        const ctx = make({ dlnaSync });
+        await completeOneMove(ctx);
+        await ctx.model.stop();
+        await new Promise(resolve => setTimeout(resolve, 120));
+        assert.equal(dlnaSync.calls.length, 0);
+    });
+});
+
+test('取り込みに失敗した転送とダビング受信では、取り直さない', async () => {
+    await withCopyCountRefresh(5, 12, async () => {
+        const failing = makeDlnaSync([changed]);
+        const failedCtx = make({ dlnaSync: failing, registrar: makeRegistrar(new Error('REGISTER_FAILED')) });
+        failedCtx.sidecar.handlers.startMove = async params => moveResult({ transferId: params.transferId });
+        failedCtx.model.start();
+        await failedCtx.model.create({ deviceId: 1, objectIds: ['obj-1'], mode: 'move', acknowledgeWarnings: true });
+        await waitUntil(() => failedCtx.jobDB.jobs.get(1).state === 'FAILED');
+        await new Promise(resolve => setTimeout(resolve, 40));
+        assert.equal(failing.calls.length, 0);
+        failedCtx.model.stop();
+
+        const receiving = makeDlnaSync([changed]);
+        const receiveCtx = make({ dlnaSync: receiving });
+        receiveCtx.sidecar.handlers.startReceive = async params => ({ receiveId: params.receiveId, baseUrl: null });
+        receiveCtx.sidecar.handlers.stopReceive = async () => ({ stopped: true });
+        receiveCtx.model.start();
+        const status = await receiveCtx.model.startReceive('192.168.0.5');
+        await receiveCtx.model.applyReceiveEvent({ event: 'transfer', transferId: status.receiveId, state: 'COMPLETED', bytes: 1000, total: 1000, finalizeSent: true, path: path.join(TMP, 'refresh-rcv.ts'), sha256: SHA });
+        await waitUntil(() => receiveCtx.jobDB.jobs.get(1)?.state === 'COMPLETED');
+        await new Promise(resolve => setTimeout(resolve, 40));
+        assert.equal(receiving.calls.length, 0);
+        await receiveCtx.model.stopReceive();
+        receiveCtx.model.stop();
+    });
+});
+
+// ---------------------------------------------------------------- 確認待ちの再開 (resume)
+
+const recoveryJob = (id, over = {}) =>
+    Object.assign(new MediaTransferJob(), {
+        id, deviceId: 1, objectId: `o${id}`, state: 'RECOVERY_REQUIRED', mode: 'move', finalizeSent: true, attempts: 1, title: 't', meta: null,
+        createdAt: id, updatedAt: id, transferredBytes: 0, recordedId: null, sidecarTransferId: `job-${id}-a1-x`, error: 'IO_ERROR',
+        outputPath: path.join(TMP, `resume-${id}.ts`), sha256: null,
+    }, over);
+
+test('再開: 確認待ちの Move は resumeMove で最終化だけをやり直し、取り込みまで進んで COMPLETED になる', async () => {
+    const ctx = make();
+    ctx.jobDB.jobs.set(1, recoveryJob(1));
+    ctx.sidecar.handlers.resumeMove = async params => moveResult({ transferId: params.transferId, outputPath: params.outputPath });
+    await ctx.model.resume(1);
+    await waitUntil(() => ctx.jobDB.jobs.get(1).state === 'COMPLETED');
+    const resumes = ctx.sidecar.calls.filter(c => c.method === 'resumeMove');
+    assert.equal(resumes.length, 1);
+    assert.deepEqual(resumes[0].params, { transferId: 'job-1-a1-x', outputPath: path.join(TMP, 'resume-1.ts') });
+    // 受信し直さない (startMove は呼ばない)
+    assert.equal(ctx.sidecar.calls.filter(c => c.method === 'startMove').length, 0);
+    assert.equal(ctx.registrar.calls.length, 1);
+    assert.ok(ctx.jobDB.events.some(e => e.jobId === 1 && /利用者の指示で再開/.test(e.message)));
+    ctx.model.stop();
+});
+
+test('再開: 状態・種類・再開情報・sidecar が合わなければ、機器へ何も送らず拒否する', async () => {
+    const ctx = make();
+    for (const state of ['QUEUED', 'PREPARING', 'TRANSFERRING', 'FINALIZING', 'VERIFYING', 'COMPLETED', 'FAILED', 'CANCELLED']) {
+        ctx.jobDB.jobs.set(10, recoveryJob(10, { state }));
+        await assert.rejects(() => ctx.model.resume(10), { message: 'NOT_RESUMABLE' }, state);
+    }
+    ctx.jobDB.jobs.set(11, recoveryJob(11, { mode: 'receive', deviceId: null, objectId: null }));
+    await assert.rejects(() => ctx.model.resume(11), { message: 'NOT_RESUMABLE' });
+
+    ctx.jobDB.jobs.set(12, recoveryJob(12, { sidecarTransferId: null }));
+    await assert.rejects(() => ctx.model.resume(12), { message: 'RESUME_UNAVAILABLE' });
+    ctx.jobDB.jobs.set(13, recoveryJob(13, { outputPath: null }));
+    await assert.rejects(() => ctx.model.resume(13), { message: 'RESUME_UNAVAILABLE' });
+
+    await assert.rejects(() => ctx.model.resume(999), { message: 'TRANSFER_NOT_FOUND' });
+
+    ctx.jobDB.jobs.set(14, recoveryJob(14));
+    ctx.sidecar.running = false;
+    await assert.rejects(() => ctx.model.resume(14), { message: 'SIDECAR_UNAVAILABLE' });
+    assert.equal(ctx.sidecar.calls.filter(c => c.method === 'resumeMove').length, 0);
+    assert.equal(ctx.jobDB.jobs.get(14).state, 'RECOVERY_REQUIRED');
+    ctx.model.stop();
+});
+
+test('再開: 同じ機器で別の転送が動いている間と、再開中の二重指示は拒否する', async () => {
+    const ctx = make();
+    let releaseResume;
+    ctx.sidecar.handlers.resumeMove = params => new Promise(resolve => {
+        releaseResume = () => resolve(moveResult({ transferId: params.transferId, outputPath: params.outputPath }));
+    });
+    ctx.jobDB.jobs.set(1, recoveryJob(1));
+    ctx.jobDB.jobs.set(2, recoveryJob(2));
+    await ctx.model.resume(1);
+    await waitUntil(() => releaseResume !== undefined);
+    // 1 件目の再開中: 同じジョブの二重指示は NOT_RESUMABLE、同じ機器の別ジョブは DEVICE_BUSY
+    await assert.rejects(() => ctx.model.resume(1), { message: 'NOT_RESUMABLE' });
+    await assert.rejects(() => ctx.model.resume(2), { message: 'DEVICE_BUSY' });
+    assert.equal(ctx.sidecar.calls.filter(c => c.method === 'resumeMove').length, 1);
+    releaseResume();
+    await waitUntil(() => ctx.jobDB.jobs.get(1).state === 'COMPLETED');
+    ctx.model.stop();
+});
+
+test('再開が失敗しても確認待ちのまま残り、失敗をイベントに記録して、あとで再度試せる', async () => {
+    const ctx = make();
+    ctx.jobDB.jobs.set(1, recoveryJob(1));
+    let fail = true;
+    ctx.sidecar.handlers.resumeMove = async params => {
+        if (fail) throw new DlnaSidecarError('DTCP_ERROR', 'rejected');
+        return moveResult({ transferId: params.transferId, outputPath: params.outputPath });
+    };
+    await ctx.model.resume(1);
+    await waitUntil(() => ctx.jobDB.events.some(e => e.jobId === 1 && /再開に失敗した/.test(e.message)));
+    const job = ctx.jobDB.jobs.get(1);
+    assert.equal(job.state, 'RECOVERY_REQUIRED');
+    assert.equal(job.finalizeSent, true);
+    assert.equal(job.error, 'DTCP_ERROR');
+    assert.equal(ctx.registrar.calls.length, 0);
+    // 失敗の後は実行中ではないため、やり直せる
+    fail = false;
+    await waitUntil(() => ctx.model.running.has(1) === false);
+    await ctx.model.resume(1);
+    await waitUntil(() => ctx.jobDB.jobs.get(1).state === 'COMPLETED');
+    ctx.model.stop();
 });

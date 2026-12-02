@@ -43,6 +43,13 @@ export default interface ITransferApiModel {
      */
     retry(id: number): Promise<apid.TransferJob>;
     /**
+     * 確認待ち (RECOVERY_REQUIRED) の Move の最終化をやり直す。結果は状態の変化で知る。
+     * 409 = 再開できない (状態・再開情報なし・同じ機器で転送中)、503 = 通信用プロセスが利用できない
+     * @param id: number
+     * @return Promise<apid.TransferJob>
+     */
+    resume(id: number): Promise<apid.TransferJob>;
+    /**
      * 要確認 (RECOVERY_REQUIRED) のジョブを手動で解決する。complete は保存済みファイルを取り込み、fail は失敗として閉じる
      * @param id: number
      * @param action: 'complete' | 'fail'
