@@ -79,6 +79,10 @@ class ReserveDialog extends Vue {
         const query: any = {
             time: DateUtil.format(startAt, 'YYMMddhh'),
         };
+        if (typeof this.reserve.reserveItem.programId === 'number') {
+            // 番組表で該当の番組へ合わせる
+            query.programId = this.reserve.reserveItem.programId.toString(10);
+        }
 
         const setting = this.settingModel.getSavedValue();
         if (setting.isEnableDisplayForEachBroadcastWave === true) {

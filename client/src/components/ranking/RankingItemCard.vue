@@ -86,10 +86,18 @@ class RankingItemCard extends Vue {
      * 番組表の該当時刻を開く
      */
     public async gotoGuide(): Promise<void> {
-        await Util.move(this.$router, {
-            path: '/guide',
-            query: { time: DateUtil.format(DateUtil.getJaDate(new Date(this.item.program.startAt)), 'YYMMddhh') },
-        });
+        // 放送波別表示のときは、その番組の放送波の番組表を開く。programId で該当の番組へ合わせる
+        const query: { [key: string]: string } = {
+            time: DateUtil.format(DateUtil.getJaDate(new Date(this.item.program.startAt)), 'YYMMddhh'),
+            programId: this.item.program.id.toString(10),
+        };
+        if (this.settingModel.getSavedValue().isEnableDisplayForEachBroadcastWave === true) {
+            const channel = this.channelModel.findChannel(this.item.program.channelId, true);
+            if (channel !== null) {
+                query.type = channel.channelType;
+            }
+        }
+        await Util.move(this.$router, { path: '/guide', query });
     }
 
     /**

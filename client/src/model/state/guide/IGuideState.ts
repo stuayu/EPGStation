@@ -37,12 +37,26 @@ export interface ProgramDomItem {
     genreLv1?: apid.ProgramGenreLv1;
 }
 
+/**
+ * 番組表の中の番組の位置
+ */
+export interface ProgramPosition {
+    /** 列 (0 始まり) */
+    left: number;
+    /** 表示開始からの分 */
+    top: number;
+    /** 長さ (分) */
+    height: number;
+    element: HTMLElement;
+}
+
 export default interface IGuideState {
     clearDate(): void;
     setDisplayRange(baseSize: DisplayRange): void;
     fetchGuide(option: FetchGuideOption): Promise<void>;
     appendGuide(option: FetchGuideOption): Promise<boolean>;
     createProgramDoms(isSingleStation: boolean): void;
+    getProgramPosition(programId: apid.ProgramId): ProgramPosition | null;
     setReminderProgramIds(programIds: number[]): void;
     updateVisible(content: HTMLElement): void;
     updateGenre(): void;

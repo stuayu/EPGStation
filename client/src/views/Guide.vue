@@ -551,6 +551,7 @@ class Guide extends Vue {
 
                 if (this.$refs.content) {
                     // スクロール位置復元
+                    const wasHistoryRestored = this.scrollState.isNeedRestoreHistory === true;
                     if (this.scrollState.isNeedRestoreHistory === true) {
                         const position = this.scrollState.getScrollData<{ x: number; y: number }>();
                         if (position !== null) {
@@ -569,6 +570,11 @@ class Guide extends Vue {
                     }
 
                     await this.renderProgramDoms(100);
+
+                    // 番組を指定して開かれたときは、その番組の位置へ合わせる (スクロール位置の復元時は復元を優先する)
+                    if (wasHistoryRestored === false) {
+                        await this.focusRequestedProgram(scroller);
+                    }
 
                     // 番組表を矢印キーで操作できるようにフォーカスする
                     const focusTarget = this.getScrollerElement();
@@ -770,6 +776,35 @@ class Guide extends Vue {
         return (component?.$el as HTMLElement | null | undefined) ?? null;
     }
 
+    /**
+     * クエリの programId で指定された番組へスクロールし、目印を付ける。
+     * 番組が表示中の番組表に無い (放送波や時間帯が違う) ときは何もしない
+     * @param scroller: HTMLElement 番組表のスクローラー
+     */
+    private async focusRequestedProgram(scroller: HTMLElement): Promise<void> {
+        const rawProgramId = Util.getRouteString(this.$route.query.programId);
+        if (typeof rawProgramId === 'undefined' || /^\d+$/.test(rawProgramId) === false) {
+            return;
+        }
+        const position = this.guideState.getProgramPosition(parseInt(rawProgramId, 10));
+        if (position === null) {
+            return;
+        }
+
+        // 列は画面の中央へ、時間は上端から少し下げた位置へ置く
+        const left = position.left * this.programBaseWidth - (scroller.clientWidth - this.programBaseWidth) / 2;
+        const top = position.top * (this.programBaseHeight / 60) - this.programBaseHeight / 4;
+        scroller.scrollLeft = Math.max(0, left);
+        scroller.scrollTop = Math.max(0, top);
+        this.setDisplayRange();
+        await this.renderProgramDoms();
+
+        // 同じ番組に何度も目印が付かないよう、付け直す
+        position.element.classList.remove('requested-program');
+        void position.element.offsetWidth;
+        position.element.classList.add('requested-program');
+    }
+
     private setDisplayRange(): void {
         // 読み込み中や画面の破棄後など、スクローラーの DOM が無い間に非同期の処理から呼ばれることがある
         const scroller = this.getScrollerElement();
@@ -933,6 +968,12 @@ $window-width: 600px
             border: 1px solid #ccc
             color: black
 
+            &.requested-program
+                outline: 3px solid rgb(var(--v-theme-primary))
+                outline-offset: -3px
+                z-index: 3
+                animation: requested-program-blink 1.2s ease-in-out 3
+
             &:focus-visible
                 outline: 3px solid rgb(var(--v-theme-primary))
                 outline-offset: -3px
@@ -1090,4 +1131,10 @@ $window-width: 600px
         background-color: #445165 // ETC
     .ctg-empty
         background-color: #445165 // empty
+
+@keyframes requested-program-blink
+    0%, 100%
+        filter: brightness(1)
+    50%
+        filter: brightness(1.25)
 </style>

@@ -17,7 +17,7 @@ import IScheduleApiModel from '../../api/schedule/IScheduleApiModel';
 import { ISettingStorageModel } from '../../storage/setting/ISettingStorageModel';
 import IGuideProgramDialogState, { ProgramDialogOpenOption } from './IGuideProgramDialogState';
 import IGuideReserveUtil, { ReserveStateItemIndex } from './IGuideReserveUtil';
-import IGuideState, { DisplayRange, FetchGuideOption, ProgramDomItem } from './IGuideState';
+import IGuideState, { DisplayRange, FetchGuideOption, ProgramDomItem, ProgramPosition } from './IGuideState';
 
 interface CreateProgramDomOption {
     top: number;
@@ -42,12 +42,15 @@ class GuideState implements IGuideState {
     private followingTitleSet: Set<string> | null = null;
 
     private displayRange: DisplayRange | null = null;
+    private fetchGeneration = 0;
     private startAt: apid.UnixtimeMS = 0;
     private regionName: string | null = null; // 地域別・系列別番組表のグループ表示名
     private endAt: apid.UnixtimeMS = 0;
     private programDoms: ProgramDomItem[] = [];
     // 番組情報を programId 索引するための変数
     private programDomIndex: { [programId: number]: HTMLElement[] } = {};
+    // 番組の位置 (left は列、top と height は分) と要素を programId で引くための変数。番組表へ番組を指定して開くときに使う
+    private programPositionIndex: { [programId: number]: ProgramPosition } = {};
     private reminderProgramIds: Set<number> = new Set<number>();
 
     private startTime: string | null = null;
@@ -360,6 +363,7 @@ class GuideState implements IGuideState {
 
         this.programDoms = [];
         this.programDomIndex = {};
+        this.programPositionIndex = {};
         let baseStartAt = this.startAt;
         let baseEndAt = isSingleStation === true ? baseStartAt + 60 * 60 * GuideState.SINGLE_STATION_LENGTH * 1000 : this.endAt;
         for (let i = 0; i < this.schedules.length; i++) {
@@ -401,6 +405,9 @@ class GuideState implements IGuideState {
                     this.programDomIndex[program.id] = [];
                 }
                 this.programDomIndex[program.id].push(element);
+                if (typeof this.programPositionIndex[program.id] === 'undefined') {
+                    this.programPositionIndex[program.id] = { top, left: i, height, element };
+                }
             }
 
             if (isSingleStation === true) {
@@ -893,6 +900,15 @@ class GuideState implements IGuideState {
      */
     public getTimesLength(): number {
         return this.timeLength;
+    }
+
+    /**
+     * 番組の位置を返す。表示中の番組表に無ければ null
+     * @param programId: apid.ProgramId
+     * @return ProgramPosition | null
+     */
+    public getProgramPosition(programId: apid.ProgramId): ProgramPosition | null {
+        return this.programPositionIndex[programId] ?? null;
     }
 
     /**
