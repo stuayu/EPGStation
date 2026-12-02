@@ -7,6 +7,19 @@ import container from '../../../../../../../ModelContainer';
 import * as api from '../../../../../../api';
 
 /**
+ * クエリの値 (ミリ秒) を整数にする。express-openapi は apiDoc の integer に従ってクエリを数値へ型変換するため、
+ * 数値と文字列の両方を受ける。小数・負数・桁あふれ・空文字などは undefined。
+ * @param value: unknown
+ * @return number | undefined
+ */
+const parseMilliseconds = (value: unknown): number | undefined => {
+    if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+    if (typeof value === 'string' && /^\d{1,15}$/.test(value)) return Number(value);
+
+    return undefined;
+};
+
+/**
  * 時間範囲 (startMs / endMs、ミリ秒) を読む。どちらも無ければ null。
  * HTTP の Range ではなく DLNA の TimeSeekRange 用。形が不正なら undefined。
  * @param query: クエリ
@@ -14,13 +27,12 @@ import * as api from '../../../../../../api';
  */
 const parseTimeRange = (query: Record<string, unknown>): DlnaTimeRange | null | undefined => {
     if (query.startMs === undefined && query.endMs === undefined) return null;
-    if (typeof query.startMs !== 'string' || !/^\d{1,15}$/.test(query.startMs)) return undefined;
-    const startMs = Number(query.startMs);
+    const startMs = parseMilliseconds(query.startMs);
+    if (startMs === undefined) return undefined;
     if (query.endMs === undefined) return { startMs, endMs: null };
-    if (typeof query.endMs !== 'string' || !/^\d{1,15}$/.test(query.endMs)) return undefined;
-    const endMs = Number(query.endMs);
+    const endMs = parseMilliseconds(query.endMs);
 
-    return endMs > startMs ? { startMs, endMs } : undefined;
+    return endMs !== undefined && endMs > startMs ? { startMs, endMs } : undefined;
 };
 
 export const get: Operation = async (req, res) => {

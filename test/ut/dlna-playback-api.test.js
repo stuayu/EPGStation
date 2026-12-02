@@ -139,7 +139,16 @@ test('配信 API の時間指定は DTCP-IP だけに渡し、不正な値と非
         assert.equal(await call({ startMs: '60000', endMs: '120000' }), 200);
         assert.equal(await call({ startMs: '0' }), 200);
         assert.equal(await call({}), 200);
-        assert.deepEqual(feedCalls, [{ startMs: 60000, endMs: 120000 }, { startMs: 0, endMs: null }, null]);
+        // express-openapi は integer のクエリを数値へ型変換して渡す (実サーバの形)。文字列だけを想定すると、有効な指定が 400 になる
+        assert.equal(await call({ startMs: 1200000 }), 200);
+        assert.equal(await call({ startMs: 60000, endMs: 70000 }), 200);
+        assert.deepEqual(feedCalls, [
+            { startMs: 60000, endMs: 120000 },
+            { startMs: 0, endMs: null },
+            null,
+            { startMs: 1200000, endMs: null },
+            { startMs: 60000, endMs: 70000 },
+        ]);
         // 形が不正、または終了が開始以前なら機器へ触れず 400
         const before = feedCalls.length;
         for (const query of [
@@ -151,6 +160,13 @@ test('配信 API の時間指定は DTCP-IP だけに渡し、不正な値と非
             { startMs: '100', endMs: '50' },
             { startMs: '1', endMs: 'x' },
             { startMs: '1234567890123456' },
+            { startMs: -1 },
+            { startMs: 1.5 },
+            { startMs: 100, endMs: 100 },
+            { startMs: 100, endMs: 50 },
+            { startMs: Number.NaN },
+            { startMs: Number.MAX_SAFE_INTEGER + 2 },
+            { endMs: 100 },
         ]) {
             assert.equal(await call(query), 400, JSON.stringify(query));
         }

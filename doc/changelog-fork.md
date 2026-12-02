@@ -206,6 +206,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - 拒否する場合: 形が不正・終了が開始以前は 400。非保護の中継に時間指定をしたときは、黙って全体を返さず 400。機器が時間シークを広告しない版 (`supportsTimeSeek` が false) への指定は、受け口へ接続せず 409。
 - 実装: `dlna-sidecar/epgstation_dlna_sidecar/server.py` (`_start_playback` / `_run_playback`)、`dto.time_range` (空の範囲を拒否)、`DlnaSidecarProtocol.ts`、`DlnaDtcpPlaybackModel.ts` (形の検証)、`DlnaDtcpFeed.ts`、`.../items/{itemId}/stream.ts`、`api.yml`。
 - 画面: 外部録画の視聴画面 (`WatchExternalDlna.vue`) のサイドパネルに「開始位置を指定して再生」を追加。DTCP-IP かつ機器が時間シークを広告し、長さが分かる版だけに入力欄を出す (`canStartAtPosition`)。「分:秒」「時:分:秒」「秒数」を受け、長さ以上や不正な値は理由を表示して再生し直さない (`parseStartPosition`)。それ以外の版は入力欄の代わりに理由を出す。指定すると `startMs` 付きの URL で `VideoContainer` を作り直す。
+- 注意 (実機確認で判明): `express-openapi` は `startMs` / `endMs` (integer) を数値へ型変換して渡すため、`stream.ts` の解析は数値と文字列の両方を受ける。文字列だけを想定すると、有効な時間指定がすべて 400 になる (2026-12-02 に福島サーバの実機確認で見つけて修正)。
 - 注意: シークバーは従来どおりロックしたまま。時間シークの再生は先頭を 0:00 として数えるため、画面の時間表示は開始位置ぶんずれる (パネルに明記)。シークバー操作との統合 (表示時間の補正) と、実機 (DMR-BRW560 など) の時間シークは未検証。再生可否 API は元から版ごとの `supportsTimeSeek` を返しており、変更していない。
 
 ## 2026-12-01
