@@ -22,6 +22,7 @@ import {
     isPlaybackExcluded,
     resolvePlaybackAvailability,
     resolveResourceRoute,
+    videoMimeFromProtocolInfo,
 } from '../playback/DlnaPlaybackAvailability';
 import { planDlnaItemUpserts } from './DlnaItemSyncPlanner';
 import IDlnaSyncModel, {
@@ -341,7 +342,8 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
             const lookup = await this.lookupPlayback(deviceId, itemId, resourceIndex);
             if (lookup.status !== 'found') return { status: lookup.status };
             const { device, resource, route } = lookup;
-            const mimeType = resource.protocolInfo.split(':')[2] || null;
+            // DTCP-IP の動画の型は CONTENTFORMAT の中にある。無ければ従来どおり 3 番目の項目 (配信側は video/* だけを使う)
+            const mimeType = videoMimeFromProtocolInfo(resource.protocolInfo) ?? (resource.protocolInfo.split(':')[2] || null);
             if (route === 'dtcp') {
                 return {
                     status: 'dtcp',

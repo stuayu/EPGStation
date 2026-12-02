@@ -15,6 +15,8 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- DTCP-IP の外部録画を Web 画面で再生できない不具合 (動画 MIME 型の取り出し漏れ) → 2026-12-02
+
 - 確認待ちの転送を再開できるようにした (resume) → 2026-12-02
 
 - DLNA 機器を機器記述 URL で手動登録できるようにした → 2026-12-02
@@ -171,6 +173,12 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
 ## 2026-12-02
+
+### DTCP-IP の外部録画を Web 画面で再生できない不具合
+
+- 背景: 福島サーバの実機 (DMR-BRW/BCW560) で確認したところ、API では録画・放送波とも受信・デコードできるのに、Web 画面の `<video>` が `DEMUXER_ERROR_COULD_NOT_OPEN` で再生できなかった。機器の映像は 192 バイトの BDAV 形式 TS (`video/vnd.dlna.mpeg-tts`) で、DTCP-IP の `protocolInfo` では 3 番目の項目が `application/x-dtcp1;DTCP1HOST=...;CONTENTFORMAT="video/vnd.dlna.mpeg-tts"` の形になり、動画の型が `CONTENTFORMAT` の中にある。再生可否 API は `mimeType: null` を返し、画面は通常の動画として `<video>` に直接渡していた。
+- `videoMimeFromProtocolInfo` が `CONTENTFORMAT` の動画型を取り出すようにした (再生可否 API の `mimeType` と、配信 (`stream`) の `Content-Type` の両方)。画面は MPEG-TS と明示された型を `mpegts.js` で再生するため、これで 192 バイト TS をブラウザで再生できる。機器の IP・ポートは MIME 型に含めない。
+- 検証: 応答の `mimeType` を補った状態で、実機の録画を Chromium + `mpegts.js` で再生し、再生位置が進み映像が出ることを確認した (修正前の画面は再生できなかった)。UT は実機の `protocolInfo` の形で追加。
 
 ### 確認待ちの転送を再開できるようにした (resume)
 

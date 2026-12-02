@@ -77,6 +77,26 @@ test('再生候補の MIME 型は有効な動画 type/subtype だけを返し、
     assert.deepEqual(result.resources.map(resource => resource.mimeType), ['video/vnd.dlna.mpeg-tts', null, null]);
 });
 
+test('DTCP-IP の版は protocolInfo の CONTENTFORMAT から動画 MIME 型を取り出す (実機 DMR-BRW560 の形)', () => {
+    // 実機の protocolInfo。3 番目の項目は application/x-dtcp1 で、動画の型は CONTENTFORMAT の中にある
+    const dtcp = 'http-get:*:application/x-dtcp1;DTCP1HOST=192.168.0.97;DTCP1PORT=60010;CONTENTFORMAT="video/vnd.dlna.mpeg-tts":DLNA.ORG_PN=AVC_TS_JP_AAC_T;DLNA.ORG_OP=10';
+    const result = resolvePlaybackAvailability(base({
+        credentialsConfigured: true,
+        metadata: {
+            isItem: true,
+            resources: [
+                http({ protocolInfo: dtcp, isDtcp: true }),
+                http({ index: 2, protocolInfo: 'http-get:*:application/x-dtcp1;DTCP1HOST=192.168.0.97;DTCP1PORT=60010;CONTENTFORMAT="video/mp4":*', isDtcp: true }),
+                // 動画でない・不正な CONTENTFORMAT と、CONTENTFORMAT の無い DTCP-IP は null (画面は通常の動画として扱う)
+                http({ index: 3, protocolInfo: 'http-get:*:application/x-dtcp1;CONTENTFORMAT="audio/mpeg":*', isDtcp: true }),
+                http({ index: 4, protocolInfo: 'http-get:*:application/x-dtcp1:*', isDtcp: true }),
+                http({ index: 5, protocolInfo: 'http-get:*:application/x-dtcp1;CONTENTFORMAT="video/bad type":*', isDtcp: true }),
+            ],
+        },
+    }));
+    assert.deepEqual(result.resources.map(resource => resource.mimeType), ['video/vnd.dlna.mpeg-tts', 'video/mp4', null, null, null]);
+});
+
 test('各状態を返す (権限・項目・機器・sidecar・版・保護の順)', () => {
     assert.equal(resolvePlaybackAvailability(base({ accessAllowed: false })).status, 'not-authorized');
     assert.equal(resolvePlaybackAvailability(base({ itemStale: true })).status, 'stale');

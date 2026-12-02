@@ -63,6 +63,17 @@ test('DTCP-IP の版は保護を理由に拒否せず dtcp (sidecar 経由の復
     assert.equal(JSON.stringify(result).includes('dtcp-url'), false);
 });
 
+test('DTCP-IP の版の MIME 型は CONTENTFORMAT の動画型を返す (配信の Content-Type と画面の再生方式の根拠)', async () => {
+    const s = setup();
+    s.resource.isDtcp = true;
+    s.resource.protocolInfo = 'http-get:*:application/x-dtcp1;DTCP1HOST=192.168.0.97;DTCP1PORT=60010;CONTENTFORMAT="video/vnd.dlna.mpeg-tts":DLNA.ORG_OP=10';
+    const result = await s.model.getPlaybackResource(1, 2, 1);
+    assert.equal(result.status, 'dtcp');
+    assert.equal(result.mimeType, 'video/vnd.dlna.mpeg-tts');
+    // 機器の IP・ポートは MIME 型として返さない
+    assert.equal(JSON.stringify(result).includes('192.168'), false);
+});
+
 test('DTCP-IP でも認証情報が無ければ conflict (保護を理由にした拒否ではない)', async () => {
     const s = setup();
     s.model.credentialsConfigured = false;

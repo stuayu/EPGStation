@@ -52,10 +52,20 @@ const hasVideoMime = (protocolInfo: string): boolean => {
     return /^video\/[^\s;]+/i.test(mime.trim());
 };
 
-/** API へ返す動画 MIME 型。DLNA protocolInfo から有効な type/subtype だけを公開する。 */
-const videoMimeFromProtocolInfo = (protocolInfo: string): string | null => {
+/**
+ * API へ返す動画 MIME 型。DLNA protocolInfo から有効な type/subtype だけを公開する。
+ * DTCP-IP の版は 3 番目の項目が application/x-dtcp1;DTCP1HOST=...;CONTENTFORMAT="video/vnd.dlna.mpeg-tts" の形で、
+ * 動画の型は CONTENTFORMAT の中にある。取り出さないと画面が通常の動画として <video> へ渡し、MPEG-TS を再生できない
+ * (DMR-BRW560 の実機確認で判明)。機器の IP・ポートは含めない。
+ * @param protocolInfo: string
+ * @return string | null 動画でない・不正な値は null
+ */
+export const videoMimeFromProtocolInfo = (protocolInfo: string): string | null => {
     const mime = protocolInfo.split(':')[2]?.trim() ?? '';
-    return /^video\/[a-z0-9.+-]+$/i.test(mime) ? mime.toLowerCase() : null;
+    if (/^video\/[a-z0-9.+-]+$/i.test(mime)) return mime.toLowerCase();
+    const contentFormat = /(?:^|[;:])\s*CONTENTFORMAT\s*=\s*"?(video\/[a-z0-9.+-]+)"?\s*(?:[;:]|$)/i.exec(protocolInfo);
+
+    return contentFormat === null ? null : contentFormat[1].toLowerCase();
 };
 
 /**
