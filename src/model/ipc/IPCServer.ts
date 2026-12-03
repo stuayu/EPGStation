@@ -347,7 +347,9 @@ export default class IPCServer implements IIPCServer {
             syncDevice: async msg =>
                 container.get<IDlnaSyncModel>('IDlnaSyncModel').syncDevice(this.getArgsValue<number>(msg, 'deviceId')),
             registerDevice: async msg =>
-                container.get<IDlnaSyncModel>('IDlnaSyncModel').registerDevice(this.getArgsValue<string>(msg, 'location')),
+                container
+                    .get<IDlnaSyncModel>('IDlnaSyncModel')
+                    .registerDevice(this.getArgsValue<string>(msg, 'location')),
         };
         this.functions[ModelName.power] = { cancel: async () => container.get<any>('IPowerManageModel').cancel() };
         this.functions[ModelName.transfer] = this.getTransferFunctions();

@@ -174,8 +174,7 @@ export default class DlnaDtcpFeed implements IDlnaDtcpFeed {
                 // 復号データが 1 バイトも来ないまま終わった (トークン不一致・無通信・機器側の切断)
                 this.logFailure(verified ? 'NO_DATA' : abort ? 'FEED_REJECTED' : 'FEED_CLOSED_EARLY', 502);
                 this.fail(res, 502);
-            }
-            else if (!res.destroyed) res.end();
+            } else if (!res.destroyed) res.end();
             onDone();
         };
         const onDrain = (): void => {

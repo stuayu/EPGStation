@@ -859,7 +859,8 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
         const sync = this.dlnaSync;
         const deviceId = job.deviceId;
         const objectId = job.objectId;
-        if (sync === null || this.stopped === true || deviceId === null || objectId === null || job.mode === 'receive') return;
+        if (sync === null || this.stopped === true || deviceId === null || objectId === null || job.mode === 'receive')
+            return;
 
         const wait = (attempt: number): void => {
             const timer = setTimeout(() => {

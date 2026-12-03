@@ -137,7 +137,12 @@ export const test = base.extend({
         const unhandled = [];
         const pageErrors = [];
         const responses = new Map();
-        page.on('pageerror', error => pageErrors.push(error.message));
+        page.on('pageerror', error => {
+            // ResizeObserver の「通知を配信しきれなかった」は、仕様上は無害な警告 (WebKit は error イベントとして出す)。
+            // 画面の動作には影響しないので、未処理例外としては数えない。それ以外の例外は従来どおり失敗にする。
+            if (error.message === 'ResizeObserver loop completed with undelivered notifications.') return;
+            pageErrors.push(error.message);
+        });
         await context.routeWebSocket(/.*/, socket => socket.close());
         await context.route('**/*', async route => {
             const request = route.request();

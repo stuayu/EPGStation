@@ -47,7 +47,8 @@ const DEVICE_LOCATION_MAX_LENGTH = 2048;
  * @return boolean
  */
 export const isValidDeviceLocation = (location: unknown): location is string => {
-    if (typeof location !== 'string' || location.length === 0 || location.length > DEVICE_LOCATION_MAX_LENGTH) return false;
+    if (typeof location !== 'string' || location.length === 0 || location.length > DEVICE_LOCATION_MAX_LENGTH)
+        return false;
     try {
         const url = new URL(location);
 
@@ -258,7 +259,9 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
         const changed =
             !existing ||
             !existing.online ||
-            Object.entries(fields).some(([key, value]) => (existing as unknown as Record<string, unknown>)[key] !== value);
+            Object.entries(fields).some(
+                ([key, value]) => (existing as unknown as Record<string, unknown>)[key] !== value,
+            );
         Object.assign(row, fields, { online: true, lastSeenAt: now, updatedAt: now });
         if (!existing) Object.assign(row, { createdAt: now, lastSyncedAt: null, firmware: null });
 
@@ -316,7 +319,8 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
             ).device;
         } catch (error) {
             // 例外の文言には機器 URL が含まれうるため、コードだけを判断に使う
-            if (error instanceof DlnaSidecarError && error.code === 'URL_NOT_ALLOWED') throw new Error('LOCATION_NOT_ALLOWED');
+            if (error instanceof DlnaSidecarError && error.code === 'URL_NOT_ALLOWED')
+                throw new Error('LOCATION_NOT_ALLOWED');
             throw new Error('DEVICE_UNREACHABLE');
         }
         if (!device.udn || device.udn.length > DlnaCacheMapper.UDN_MAX_LENGTH) throw new Error('INVALID_UDN');
@@ -343,7 +347,8 @@ export default class DlnaSyncModel implements IDlnaSyncModel {
             if (lookup.status !== 'found') return { status: lookup.status };
             const { device, resource, route } = lookup;
             // DTCP-IP の動画の型は CONTENTFORMAT の中にある。無ければ従来どおり 3 番目の項目 (配信側は video/* だけを使う)
-            const mimeType = videoMimeFromProtocolInfo(resource.protocolInfo) ?? (resource.protocolInfo.split(':')[2] || null);
+            const mimeType =
+                videoMimeFromProtocolInfo(resource.protocolInfo) ?? (resource.protocolInfo.split(':')[2] || null);
             if (route === 'dtcp') {
                 return {
                     status: 'dtcp',
