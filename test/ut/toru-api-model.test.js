@@ -257,3 +257,39 @@ test('ランキングは並べ替え・ページングの後に、ページに�
         [49, 48, 47, 46, 45],
     );
 });
+
+test('同じ条件のランキング要求が重なっても、期間内の全番組の取得は 1 回だけにする', async () => {
+    const { model } = createModel();
+    let findAllCalls = 0;
+    const rows = [program(1, 101, 0x7880), program(2, 202, 0x0004)].map(row => ({ ...row, name: `番組${row.id}`, description: null, extended: null }));
+    model['programs'] = { findAll: async () => { findAllCalls++; await new Promise(r => setTimeout(r, 20)); return rows; } };
+    const query = { startAt: NOW, endAt: NOW + 86_400_000, groupBroadcasts: true, offset: 0, limit: 20 };
+    const results = await Promise.all([model.ranking({ ...query }), model.ranking({ ...query }), model.ranking({ ...query })]);
+    assert.equal(findAllCalls, 1);
+    assert.deepEqual(results[1], results[0]);
+});
+
+test('異なる条件のランキング計算は同時 2 件までに絞り、失敗は次の要求へ持ち越さない', async () => {
+    const { model } = createModel();
+    let running = 0;
+    let maxRunning = 0;
+    let fail = true;
+    const rows = [program(1, 101, 0x7880), program(2, 202, 0x0004)];
+    model['programs'] = {
+        findAll: async () => {
+            running++;
+            maxRunning = Math.max(maxRunning, running);
+            await new Promise(r => setTimeout(r, 20));
+            running--;
+            if (fail) throw new Error('db down');
+            return rows;
+        },
+    };
+    const base = { startAt: NOW, endAt: NOW + 86_400_000 };
+    const failed = await Promise.allSettled([1, 2, 3, 4].map(limit => model.ranking({ ...base, limit })));
+    assert.ok(failed.every(r => r.status === 'rejected'));
+    assert.ok(maxRunning <= 2, `同時実行 ${maxRunning}`);
+    fail = false;
+    const ok = await model.ranking({ ...base, limit: 1 });
+    assert.equal(ok.total, 2);
+});

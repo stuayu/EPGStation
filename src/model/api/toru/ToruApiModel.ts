@@ -13,7 +13,15 @@ import IToruApiModel from './IToruApiModel';
 
 @injectable()
 export default class ToruApiModel implements IToruApiModel {
+    private static readonly RANKING_CACHE_MS = 5_000;
+    private static readonly RANKING_MAX_CONCURRENCY = 2;
     private cacheMtime = 0;
+    private readonly rankingCache = new Map<
+        string,
+        { promise: Promise<apid.ToruRankingResponse>; expiresAt: number }
+    >();
+    private rankingRunning = 0;
+    private readonly rankingWaiters: (() => void)[] = [];
     public constructor(
         @inject('IToruCountModel') private readonly toru: IToruCountModel,
         @inject('IToruCountManageModel') private readonly manager: IToruCountManageModel,
@@ -59,7 +67,52 @@ export default class ToruApiModel implements IToruApiModel {
         };
     }
 
+    /**
+     * ランキングは期間内の全番組と予約・録画の照会を伴い、1 回で数万行を扱う。
+     * 同じ条件の要求が重なったときは 1 回の計算を共有し (同時に開いた複数の画面)、結果は短時間だけ再利用する。
+     * 異なる条件の計算は同時 RANKING_MAX_CONCURRENCY 件までに絞る (Service のメモリと CPU を使い切らないため)
+     */
     public async ranking(input: Record<string, unknown>): Promise<apid.ToruRankingResponse> {
+        const key = JSON.stringify(
+            Object.keys(input)
+                .sort()
+                .map(name => [name, input[name]]),
+        );
+        const now = Date.now();
+        const cached = this.rankingCache.get(key);
+        if (cached !== undefined && cached.expiresAt > now) return cached.promise;
+        for (const [cachedKey, entry] of this.rankingCache) {
+            if (entry.expiresAt <= now) this.rankingCache.delete(cachedKey);
+        }
+        const promise = this.runRankingLimited(input);
+        // 計算中は期限を持たせず、完了後に結果の再利用期間を数える。失敗は残さない
+        const entry = { promise, expiresAt: Number.MAX_SAFE_INTEGER };
+        this.rankingCache.set(key, entry);
+        promise.then(
+            () => {
+                entry.expiresAt = Date.now() + ToruApiModel.RANKING_CACHE_MS;
+            },
+            () => {
+                if (this.rankingCache.get(key) === entry) this.rankingCache.delete(key);
+            },
+        );
+        return promise;
+    }
+
+    private async runRankingLimited(input: Record<string, unknown>): Promise<apid.ToruRankingResponse> {
+        while (this.rankingRunning >= ToruApiModel.RANKING_MAX_CONCURRENCY) {
+            await new Promise<void>(resolve => this.rankingWaiters.push(resolve));
+        }
+        this.rankingRunning++;
+        try {
+            return await this.computeRanking(input);
+        } finally {
+            this.rankingRunning--;
+            this.rankingWaiters.shift()?.();
+        }
+    }
+
+    private async computeRanking(input: Record<string, unknown>): Promise<apid.ToruRankingResponse> {
         const query = normalizeRankingWindow(input);
         await this.ensureCache();
         const snapshot = this.toru.snapshot();
