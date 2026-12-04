@@ -59,7 +59,7 @@ export interface NativePlayerError {
 }
 
 /** `pip` は PiP の出入り (値は `{ active: boolean }`) */
-export type NativePlayerEventName = 'state' | 'clock' | 'error' | 'pip';
+export type NativePlayerEventName = 'state' | 'clock' | 'error' | 'pip' | 'timedMetadata';
 
 /** ネイティブ映像プレイヤーのプラグイン API (ネイティブ側の実装と対応する) */
 export interface NativePlayerPlugin {
@@ -266,6 +266,24 @@ export function onNativeClock(listener: (clock: NativePlayerClock) => void): Pro
  */
 export function onNativeError(listener: (error: NativePlayerError) => void): Promise<PluginListenerHandle> {
     return EpgsNativePlayer.addListener('error', data => listener(data as NativePlayerError));
+}
+
+/**
+ * `timedMetadata` イベント (HLS に埋め込まれた ID3 PRIV。ARIB 字幕など) の 1 件。
+ * time は再生時刻 (秒)、data は PRIV の中身 (owner + 0x00 + private data) または ID3 タグ全体の base64
+ */
+export interface NativeTimedMetadata {
+    time: number;
+    data: string;
+}
+
+/**
+ * `timedMetadata` イベントを購読する。字幕の描画に使う。
+ * @param listener: (metadata: NativeTimedMetadata) => void 受け取り関数
+ * @return Promise<PluginListenerHandle> 購読解除用のハンドル
+ */
+export function onNativeTimedMetadata(listener: (metadata: NativeTimedMetadata) => void): Promise<PluginListenerHandle> {
+    return EpgsNativePlayer.addListener('timedMetadata', data => listener(data as NativeTimedMetadata));
 }
 
 /**

@@ -7,8 +7,20 @@
         @pointermove="onPointerActivity"
         @touchstart.passive="onPointerActivity"
     >
-        <div ref="placeholder" class="native-video-placeholder" @click="onVideoAreaClick"></div>
-        <canvas ref="danmakuCanvas" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"></canvas>
+        <!-- データ放送 (BML) の置き場。BML ブラウザはここの先頭へ入り、下の映像枠 (media) を自分の映像領域へ移して縮小表示する -->
+        <div ref="bmlWrap" class="native-video-bml-wrap">
+            <!--
+                映像枠 (media) と中身の配置は、インラインスタイルで持つ。
+                BML は閉じた shadow DOM の中へ media を取り込み、そこにはページの CSS が効かないため、
+                クラスの CSS に頼ると placeholder が 0x0 になり、ネイティブ映像の矩形も 0 になる。
+                BML の既定スタイルは要素の幅・高さを 0 にするため、width / height も明示する。
+            -->
+            <div ref="media" class="native-video-media" style="position: absolute; inset: 0; width: 100%; height: 100%">
+                <div ref="placeholder" class="native-video-placeholder" style="position: absolute; inset: 0; width: 100%; height: 100%; background: transparent" @click="onVideoAreaClick"></div>
+                <canvas ref="subtitleCanvas" class="native-video-subtitle" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" aria-hidden="true"></canvas>
+                <canvas ref="danmakuCanvas" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"></canvas>
+            </div>
+        </div>
         <div v-show="controlsVisible" class="native-video-mobile-controls" role="group" aria-label="タッチ再生操作"
             @focusin="onInteractionStart" @focusout="onInteractionEnd">
             <v-btn v-if="!isLive && !isExternalSource" icon="mdi-rewind-10" aria-label="10秒戻る" variant="text" color="white" :disabled="!ready" @click="seekBy(-10)"></v-btn>
@@ -41,6 +53,10 @@
             :loop="loop"
             :comments-visible="commentsVisible"
             :has-comments="jikkyoChannelId !== null"
+            :has-subtitles="subtitleAvailable"
+            :subtitles-visible="subtitleVisible"
+            :data-broadcasting-available="dataBroadcastingAvailable && nativeDataBroadcastingEnabled"
+            :data-broadcasting-enabled="dataBroadcastingEnabled"
             :cm-auto-skip="cmAutoSkip"
             :audio-tracks="audioTracks"
             :audio-track="audioTrack"
@@ -50,6 +66,8 @@
             @enter-pip="enterPip"
             @toggle-loop="loop = !loop"
             @toggle-comments="toggleComments"
+            @toggle-subtitles="toggleSubtitles"
+            @toggle-data-broadcasting="$emit('dataBroadcastingToggle')"
             @volume-change="changeVolume"
             @toggle-mute="toggleMute"
             @sync-live="syncLive"
@@ -105,6 +123,7 @@ import {
     NativePlayerError,
     NativePlayerState,
     onNativeClock,
+    onNativeTimedMetadata,
     onNativeError,
     onNativeState,
     pauseNativePlayer,
@@ -145,6 +164,11 @@ import NativeVideoControls from './native/NativeVideoControls.vue';
 import NativeRectTracker from './native/NativeRectTracker';
 import NativeHlsSession from './native/NativeHlsSession';
 import NativeStallWatchdog from './native/NativeStallWatchdog';
+import NativeSubtitleRenderer from './native/NativeSubtitleRenderer';
+import NativeBmlHost, { isNativeDataBroadcastingEnabled } from './native/NativeBmlHost';
+import { resolveDataBroadcastingTime } from '../../../../src/model/service/dataBroadcasting/DataBroadcastingTime';
+import type { DataBroadcastingConnectParam } from '@/util/DataBroadcastingManager';
+import { createAribb24Options } from '@/util/Aribb24Options';
 import { composeNativeCapture } from './native/NativeCapture';
 import { markRaw } from 'vue';
 import type { PluginListenerHandle } from '@capacitor/core';
@@ -211,6 +235,14 @@ class NativeVideo extends Vue {
     @Prop({ default: null })
     public currentQualityMode!: number | null;
 
+    /** データ放送の機能が使えるか (サーバーの機能フラグ)。使えるときだけ操作バーへ切替ボタンを出す */
+    @Prop({ default: false })
+    public dataBroadcastingAvailable!: boolean;
+
+    /** データ放送を表示する設定か */
+    @Prop({ default: false })
+    public dataBroadcastingEnabled!: boolean;
+
     public ready = false;
     public isPlaying = false;
     public isBuffering = false;
@@ -218,6 +250,93 @@ class NativeVideo extends Vue {
     public fullscreen = false;
     public loop = false;
     public commentsVisible = true;
+    /** ARIB 字幕を重ねて描くか (端末ごとに記憶する) */
+    public subtitleVisible = NativeVideo.readSubtitleVisible();
+    /** この配信が字幕データ (ID3 PRIV) を持っているか。設定メニューの「字幕表示」を出すかの判断に使う */
+    public subtitleAvailable = false;
+    private subtitleRenderer: NativeSubtitleRenderer | null = null;
+    /** ネイティブプレイヤーのデータ放送 (実験的) を使う設定か。無効なら操作バーのボタンも、視聴画面への窓口も出さない */
+    public nativeDataBroadcastingEnabled = isNativeDataBroadcastingEnabled();
+    /** データ放送 (BML) が DOM に介入するための窓口 (DPlayer の代わり) */
+    private bmlHost: NativeBmlHost | null = null;
+    /** 録画のデータ放送のシーク位置 (byte) の概算と、録画ファイル先頭の放送時刻の計算に使う */
+    private dataBroadcastingFileSize: number | null = null;
+    private dataBroadcastingStartAt: number | null = null;
+    private subtitleTimerId: number | null = null;
+    private subtitleResizeObserver: ResizeObserver | null = null;
+    private static readonly SUBTITLE_STORAGE_KEY = 'epgstation.native.subtitleVisible';
+    private static readonly SUBTITLE_TICK_MS = 100;
+
+    private static readSubtitleVisible(): boolean {
+        try {
+            return localStorage.getItem(NativeVideo.SUBTITLE_STORAGE_KEY) !== 'false';
+        } catch (_err) {
+            return true;
+        }
+    }
+
+    /** 字幕の表示・非表示を切り替える (端末ごとに記憶する) */
+    public toggleSubtitles(): void {
+        this.subtitleVisible = !this.subtitleVisible;
+        try {
+            localStorage.setItem(NativeVideo.SUBTITLE_STORAGE_KEY, String(this.subtitleVisible));
+        } catch (_err) {
+            // 記憶できなくても切り替えは有効
+        }
+        this.updateSubtitles();
+    }
+
+    /**
+     * データ放送 (BML) の初期化に必要な窓口・接続パラメータ・放送時刻を返す。まだ使えない (映像の準備前・非対応) ときは null。
+     * 呼び出し側 (視聴画面) は、これで DataBroadcastingManager を作る。
+     */
+    public getDataBroadcastingContext(): { host: NativeBmlHost; param: DataBroadcastingConnectParam; getBroadcastTime: () => number | null } | null {
+        if (this.bmlHost === null || this.ready === false || this.nativeDataBroadcastingEnabled === false) return null;
+        if (this.isLive === true) {
+            if (this.channelId <= 0) return null;
+
+            return { host: this.bmlHost, param: { type: 'epgStationLive', channelId: this.channelId }, getBroadcastTime: () => null };
+        }
+        if (this.videoFileId <= 0) return null;
+        const size = this.dataBroadcastingFileSize;
+        const duration = this.totalDuration;
+        const seek = size !== null && duration > 0 ? Math.max(0, Math.floor(size * (this.displayPosition / duration))) : undefined;
+
+        return {
+            host: this.bmlHost,
+            param: seek === undefined ? { type: 'epgStationRecorded', videoFileId: this.videoFileId } : { type: 'epgStationRecorded', videoFileId: this.videoFileId, seek },
+            // 録画ファイル先頭の放送時刻 + 絶対再生位置。録画の開始時刻が無いときは null (サーバーの時刻を使う)
+            getBroadcastTime: () => resolveDataBroadcastingTime(this.dataBroadcastingStartAt, this.displayPosition),
+        };
+    }
+
+    /** ネイティブから届いた timed metadata (ID3 PRIV) を字幕として取り込む */
+    private onTimedMetadata(metadata: { time: number; data: string }): void {
+        if (this.destroyed === true || this.subtitleRenderer === null) return;
+        if (this.subtitleRenderer.push(metadata.time, metadata.data) === true) this.subtitleAvailable = true;
+    }
+
+    /** 再生時刻に合わせて字幕を描き直す。時刻はネイティブ映像の時刻 (録画 HLS の開始位置は含めない) */
+    private updateSubtitles(): void {
+        const renderer = this.subtitleRenderer;
+        if (renderer === null) return;
+        const time = this.getPlaybackClock() - this.getHlsOffset();
+        renderer.update(time, this.subtitleVisible === true && this.audioOnly === false);
+        renderer.prune(time);
+    }
+
+    /** 字幕の canvas を、表示の大きさに合わせた解像度にする */
+    private resizeSubtitleCanvas(): void {
+        const canvas = this.$refs.subtitleCanvas as HTMLCanvasElement | undefined;
+        if (canvas === undefined) return;
+        const ratio = window.devicePixelRatio || 1;
+        const width = Math.max(1, Math.round(canvas.clientWidth * ratio));
+        const height = Math.max(1, Math.round(canvas.clientHeight * ratio));
+        if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+        }
+    }
     public audioTracks = 0;
     public audioTrack: number | null = null;
     public pipAvailable = false;
@@ -492,6 +611,17 @@ class NativeVideo extends Vue {
         this.startStallWatch();
         const canvas = this.$refs.danmakuCanvas as HTMLCanvasElement | undefined;
         if (canvas !== undefined) this.danmakuRenderer = markRaw(new NativeDanmakuRenderer(canvas, this.getPlaybackClock));
+        const bmlWrap = this.$refs.bmlWrap as HTMLElement | undefined;
+        const media = this.$refs.media as HTMLElement | undefined;
+        if (bmlWrap !== undefined && media !== undefined) this.bmlHost = markRaw(new NativeBmlHost(bmlWrap, media));
+        const subtitleCanvas = this.$refs.subtitleCanvas as HTMLCanvasElement | undefined;
+        if (subtitleCanvas !== undefined) {
+            this.subtitleRenderer = markRaw(new NativeSubtitleRenderer(subtitleCanvas, createAribb24Options()));
+            this.resizeSubtitleCanvas();
+            this.subtitleResizeObserver = new ResizeObserver(() => this.resizeSubtitleCanvas());
+            this.subtitleResizeObserver.observe(subtitleCanvas);
+            this.subtitleTimerId = window.setInterval(() => this.updateSubtitles(), NativeVideo.SUBTITLE_TICK_MS);
+        }
         this.refreshMuteSettings();
         this.refreshCmAutoSkip();
         document.addEventListener('keydown', this.onHotkey, true);
@@ -512,6 +642,13 @@ class NativeVideo extends Vue {
         this.stopComments();
         this.danmakuRenderer?.dispose();
         this.danmakuRenderer = null;
+        if (this.subtitleTimerId !== null) window.clearInterval(this.subtitleTimerId);
+        this.subtitleTimerId = null;
+        this.subtitleResizeObserver?.disconnect();
+        this.subtitleResizeObserver = null;
+        this.subtitleRenderer = null;
+        this.bmlHost?.dispose();
+        this.bmlHost = null;
         document.removeEventListener('keydown', this.onHotkey, true);
         window.removeEventListener('storage', this.onMuteStorage);
         window.removeEventListener('jikkyo-comment-mute-settings-updated', this.refreshMuteSettings);
@@ -799,6 +936,7 @@ class NativeVideo extends Vue {
             const handles = await Promise.all([
                 onNativeState(this.onNativeState),
                 onNativeClock(this.onNativeClock),
+                onNativeTimedMetadata(this.onTimedMetadata),
                 onNativeError(this.onNativeError),
                 BackgroundAudio.addListener('audioOnlyStarted', this.onAudioOnlyStarted),
                 BackgroundAudio.addListener('resumeVideo', this.onResumeVideo),
@@ -828,6 +966,8 @@ class NativeVideo extends Vue {
     private async startPlayback(autoplay: boolean): Promise<void> {
         const generation = ++this.generation;
         this.stallWatchdog.arm(performance.now());
+        // 配信を作り直すと時刻の基準が変わるため、前の配信の字幕は捨てる
+        this.subtitleRenderer?.reset();
         try {
             const os = getNativeOs();
             const decoders = os === 'android' ? await loadVideoDecoders() : null;
@@ -854,6 +994,8 @@ class NativeVideo extends Vue {
                     const metadata = await videoApi.getMetadata(this.videoFileId);
                     videoCodec = metadata.videoCodec;
                     if (metadata.duration !== null && metadata.duration > 0) this.totalDuration = metadata.duration;
+                    this.dataBroadcastingFileSize = metadata.size > 0 ? metadata.size : null;
+                    this.dataBroadcastingStartAt = Number.isFinite(metadata.startAt) ? metadata.startAt : null;
                 } catch (err) { console.error(err); }
                 void videoApi.getChapters(this.videoFileId).then(chapters => {
                     if (!this.isStale(generation)) this.chapters = chapters;
@@ -1022,6 +1164,9 @@ class NativeVideo extends Vue {
             if (!this.isLive && this.playbackRate !== 1) void setNativeRate(this.playbackRate).catch(error => console.error(error));
             this.setClockRunning(this.isPlaying && !this.audioOnly && !this.awaitingResumeClock);
             this.$emit('loadeddata');
+            // 視聴画面がデータ放送を (再) 初期化するきっかけ (DPlayer の canplay と同じ)
+            this.$emit('canplay');
+            this.bmlHost?.emit('canplay');
             this.refreshStats().catch(err => console.error(err));
             this.syncControlsVisibility();
 
@@ -1050,6 +1195,7 @@ class NativeVideo extends Vue {
         if (this.destroyed === true) return;
         if (!this.audioOnly) this.awaitingResumeClock = false;
         this.lastClockPosition = clock.positionSec;
+        this.bmlHost?.emit('timeupdate');
         // 読み込み中の buffering 待ちは再生を求めている扱い。読み込み完了後の一時停止報告だけで停止と見なす
         // バッファリング中は意図を変えない (一時停止中に buffering が続いても再生希望に戻さない)
         this.wantsPlayback = resolveWantsPlaybackAfterClock({ wantsPlayback: this.wantsPlayback, ready: this.ready, playing: clock.playing === true, buffering: clock.buffering === true });

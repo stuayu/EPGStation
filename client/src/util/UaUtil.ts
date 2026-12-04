@@ -73,8 +73,26 @@ namespace UaUtil {
         return isSafari() === true && isiOS() === false;
     };
 
+    /**
+     * iOS アプリ (WKWebView) の中か判定する。
+     * WKWebView の UA は「Mozilla/5.0 (iPhone; CPU iPhone OS ... like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148」で、
+     * Safari・CriOS 等のブラウザ名を含まない。Safari と同じ WebKit なので、描画・再生は Safari と同じ扱いにする。
+     * @return boolean
+     */
+    export const isiOSWebView = (): boolean => {
+        const ua = navigator.userAgent;
+
+        return /iPhone|iPad|iPod/.test(ua) && /AppleWebKit/.test(ua) && !/Safari|CriOS|FxiOS|EdgiOS|OPiOS|GSA/.test(ua);
+    };
+
+    /**
+     * Safari 相当 (WebKit のブラウザ・iOS アプリの WebView) か判定する。
+     * iOS アプリ (WKWebView) を含めるのは、UA に Safari の語が無いために hls.js / MSE へ回り、
+     * 端末のハードウェア支援を受けられるネイティブ HLS 再生を使えなくなるのを防ぐため。
+     * @return boolean
+     */
     export const isSafari = (): boolean => {
-        return /safari|Safari/.test(navigator.userAgent) && !isChrome();
+        return (/safari|Safari/.test(navigator.userAgent) && !isChrome()) || isiOSWebView();
     };
 
     /**

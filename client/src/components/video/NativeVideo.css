@@ -371,3 +371,47 @@ html:has(.native-video-fullscreen) .v-overlay-container {
 .native-video-quality-card .v-list-item-title {
     white-space: normal;
 }
+
+/* ARIB 字幕。映像 (WebView の背面) と同じ矩形に重ね、操作は受けない */
+.native-video-subtitle {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+/* データ放送 (BML) の置き場と、映像枠。どちらも背景を持たない (背面のネイティブ映像を透かすため) */
+.native-video-bml-wrap {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    /* BML ブラウザは位置を指定せず、親の中央に置かれる (DPlayer の dplayer-video-wrap と同じ) */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.native-video-media {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+/*
+ * BML ブラウザ (DataBroadcastingManager が native-video-bml-wrap の先頭へ入れる)。
+ * 960x540 (または 720x480) の固定サイズを transform: scale で表示領域へ合わせる (DPlayer 版の定義 (App.vue) と同じ)。
+ * 背景色は指定しない。BML 文書側が背景を持つため、ここで塗ると映像を透かす領域が潰れる。
+ */
+.native-video-bml-wrap .dplayer-bml-browser {
+    display: block;
+    position: absolute;
+    width: var(--bml-browser-width, 960px);
+    height: var(--bml-browser-height, 540px);
+    color: #000;
+    overflow: hidden;
+    transform-origin: center;
+    transform: scale(var(--bml-browser-scale-factor-width, 1), var(--bml-browser-scale-factor-height, 1));
+    aspect-ratio: 16 / 9;
+}

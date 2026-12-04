@@ -136,6 +136,10 @@
                     v-on:playbackPosition="onNativePlaybackPosition"
                     v-on:playbackTransition="onPlaybackTransition"
                     v-on:nativeFallback="onNativeFallback"
+                    v-bind:dataBroadcastingAvailable="dataBroadcastingAvailable"
+                    v-bind:dataBroadcastingEnabled="dataBroadcastingEnabled"
+                    v-on:canplay="onNativeCanplay"
+                    v-on:dataBroadcastingToggle="$emit('dataBroadcastingToggle')"
                     v-on:pause="onPause"
                     v-on:ended="onEnded"
                     v-bind:programName="programName"
@@ -321,6 +325,7 @@ import OfflineHLSVideo from '@/components/video/OfflineHLSVideo.vue';
 import OfflineMpeg2Video from '@/components/video/OfflineMpeg2Video.vue';
 import OfflineHevcVideo from '@/components/video/OfflineHevcVideo.vue';
 import NativeVideo from '@/components/video/NativeVideo.vue';
+import type { DataBroadcastingPlayer } from '@/components/video/native/NativeBmlHost';
 import PlaybackDiagnosticOverlay from '@/components/video/PlaybackDiagnosticOverlay.vue';
 import PlaybackStatsPanel from '@/components/video/PlaybackStatsPanel.vue';
 import type { NativePlayerStats } from '@/platform/NativePlayer';
@@ -545,9 +550,16 @@ class VideoContainer extends Vue {
     public onNativePlaybackPosition(value: { position: number; duration: number }): void {
         if (!Number.isFinite(value.position) || !Number.isFinite(value.duration) || value.duration <= 0) return;
         this.nativePosition = value;
+        this.checkDataBroadcastingSeekAt(value.position);
         this.$emit('playbackPosition', value);
         this.$emit('remainingTime', Math.max(0, value.duration - value.position));
         if (Date.now() - this.lastSavedAt >= 10000) void this.savePlaybackPosition();
+    }
+
+    /** ネイティブの映像が再生可能になった。視聴画面がデータ放送を (再) 初期化するきっかけになる */
+    public onNativeCanplay(): void {
+        this.isLoading = false;
+        this.$emit('canplay');
     }
 
     public onNativeFallback(): void {
@@ -2211,7 +2223,11 @@ class VideoContainer extends Vue {
     private checkDataBroadcastingSeek(): void {
         const video = this.getVideo();
         if (video === null) return;
-        const current = video.getCurrentTime();
+        this.checkDataBroadcastingSeekAt(video.getCurrentTime());
+    }
+
+    /** 再生位置が大きく動いた (シーク・レジューム適用) ら、データ放送の再接続を親へ頼む */
+    private checkDataBroadcastingSeekAt(current: number): void {
         if (this.lastPlaybackTimeSec === null || Math.abs(current - this.lastPlaybackTimeSec) > this.dataBroadcastingSeekThresholdSec) {
             this.$emit('dataBroadcastingSeek', current);
         }
@@ -2323,7 +2339,15 @@ class VideoContainer extends Vue {
      * どちらも揃わない (video 未生成・当該 video が非対応) 場合は null
      * @return { dp: DPlayer; param: DataBroadcastingConnectParam } | null
      */
-    public getDataBroadcastingContext(): { dp: DPlayer; param: DataBroadcastingConnectParam; getBroadcastTime: () => number | null } | null {
+    public getDataBroadcastingContext(): { dp: DataBroadcastingPlayer; param: DataBroadcastingConnectParam; getBroadcastTime: () => number | null } | null {
+        // ネイティブプレイヤー (映像は WebView の背面) のときは、DPlayer の代わりに NativeVideo の窓口を渡す
+        const native = this.$refs.nativeVideo as InstanceType<typeof NativeVideo> | undefined;
+        if (native !== undefined && (this.nativeLiveSource !== null || this.nativeRecordedSource !== null)) {
+            const context = native.getDataBroadcastingContext();
+
+            return context === null ? null : { dp: context.host, param: context.param, getBroadcastTime: context.getBroadcastTime };
+        }
+
         const video = this.getVideo();
         if (video === null) return null;
 

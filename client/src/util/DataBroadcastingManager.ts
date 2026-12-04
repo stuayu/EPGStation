@@ -1,4 +1,4 @@
-import DPlayer from 'dplayer';
+import type { DataBroadcastingPlayer } from '@/components/video/native/NativeBmlHost';
 import { AribKeyCode, BMLBrowser, BMLBrowserFonts, ResponseMessage } from 'web-bml';
 import * as webBmlWorker from 'web-bml/worker';
 import router from '@/router';
@@ -6,6 +6,7 @@ import container from '@/model/ModelContainer';
 import IChannelModel from '@/model/channels/IChannelModel';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import Util from '@/util/Util';
+import { shouldDropStreamClock } from '@/util/DataBroadcastingClock';
 import * as apid from '../../../api';
 import { OfflineDataBroadcastingParam, splitOfflineMpeg2Ranges } from '../../../src/util/OfflineUxUtil';
 import { captureInlineStyles, InlineStyleSnapshot, restoreInlineStyles } from '../../../src/util/InlineStyleSnapshot';
@@ -77,7 +78,7 @@ export default class DataBroadcastingManager {
     private static readonly GREG_STORAGE_KEY = 'EPGStation-BMLBrowser-Greg';
     private static readonly GREG_SIZE = 64;
 
-    private readonly player: DPlayer;
+    private readonly player: DataBroadcastingPlayer;
     private readonly param: DataBroadcastingConnectParam;
     private readonly callbacks?: DataBroadcastingManagerCallbacks;
     private broadcastTimeTimerId: number | null = null;
@@ -105,11 +106,11 @@ export default class DataBroadcastingManager {
     private bmlBrowserHeight = 540;
 
     /**
-     * @param player DPlayer のインスタンス
+     * @param player DPlayer のインスタンス、またはネイティブプレイヤー用の窓口 (NativeBmlHost)
      * @param param データ放送 WebSocket へ渡す接続パラメータ
      * @param callbacks リモコン UI 等へ状態を伝えるためのコールバック
      */
-    constructor(player: DPlayer, param: DataBroadcastingConnectParam, callbacks?: DataBroadcastingManagerCallbacks) {
+    constructor(player: DataBroadcastingPlayer, param: DataBroadcastingConnectParam, callbacks?: DataBroadcastingManagerCallbacks) {
         this.player = player;
         this.param = param;
         this.callbacks = callbacks;
@@ -124,6 +125,10 @@ export default class DataBroadcastingManager {
         // スタイルは client/src/App.vue のグローバル CSS で定義する
         const container_ = document.createElement('div');
         container_.classList.add('dplayer-bml-browser');
+        // BML 文書が読み込まれて表示状態になる (invisible が false になる) まで隠す。
+        // DPlayer は本物の <video> が手前にあるので、読み込み前の BML 層は見えない。ネイティブ映像は WebView の背面にあるため、
+        // 隠さないと、BML 層 (黒い背景) が読み込み前から映像を覆ってしまう
+        container_.style.display = 'none';
         this.containerElement = this.player.template.videoWrap.insertAdjacentElement('afterbegin', container_) as HTMLElement;
 
         this.bmlBrowser = new BMLBrowser({
@@ -279,6 +284,8 @@ export default class DataBroadcastingManager {
             if (this.isDestroying === true || this.bmlBrowser === null) return;
             try {
                 const msg = JSON.parse(event.data) as ResponseMessage;
+                // 録画は再生位置から計算した時刻を別に送るため、サーバーが TS から読んだ時刻は捨てる (時計が崩れるのを防ぐ)
+                if (shouldDropStreamClock(msg.type, this.param.type, this.callbacks?.getBroadcastTime?.())) return;
                 this.bmlBrowser.emitMessage(msg);
             } catch (err) {
                 console.error(err);

@@ -59,6 +59,8 @@
                                         @click="$emit('toggleLoop')"></v-list-item>
                                     <v-list-item v-if="hasComments" :title="commentsVisible ? '実況表示：オン' : '実況表示：オフ'"
                                         @click="$emit('toggleComments')"></v-list-item>
+                                    <v-list-item v-if="hasSubtitles" :title="subtitlesVisible ? '字幕表示：オン' : '字幕表示：オフ'"
+                                        @click="$emit('toggleSubtitles')"></v-list-item>
                                     <v-list-item v-if="!isLive && !isExternal" :title="cmAutoSkip ? 'CM 自動スキップ：オン' : 'CM 自動スキップ：オフ'"
                                         @click="$emit('toggleCmSkip')"></v-list-item>
                                     <v-list-item v-if="!isExternal" title="詳細統計" @click="onOpenStatistics"></v-list-item>
@@ -85,6 +87,9 @@
                 </v-menu>
                 <v-btn v-if="pipAvailable" class="native-video-btn" icon="mdi-picture-in-picture-bottom-right"
                     aria-label="ピクチャーインピクチャー" variant="text" color="white" @click="$emit('enterPip')"></v-btn>
+                <v-btn v-if="dataBroadcastingAvailable" class="native-video-btn" icon="mdi-television-guide"
+                    :aria-label="dataBroadcastingEnabled ? 'データ放送を閉じる' : 'データ放送を表示'" :aria-pressed="dataBroadcastingEnabled"
+                    :color="dataBroadcastingEnabled ? 'primary' : 'white'" variant="text" @click="$emit('toggleDataBroadcasting')"></v-btn>
                 <v-btn class="native-video-btn" :icon="fullscreen ? 'mdi-fullscreen-exit' : 'mdi-fullscreen'"
                     :aria-label="fullscreen ? '全画面解除' : '全画面'" variant="text" color="white"
                     @click="$emit('toggleFullscreen')"></v-btn>
@@ -188,6 +193,18 @@ class NativeVideoControls extends Vue {
 
     @Prop({ default: false })
     public hasComments!: boolean;
+
+    @Prop({ default: false })
+    public hasSubtitles!: boolean;
+
+    @Prop({ default: false })
+    public dataBroadcastingAvailable!: boolean;
+
+    @Prop({ default: false })
+    public dataBroadcastingEnabled!: boolean;
+
+    @Prop({ default: false })
+    public subtitlesVisible!: boolean;
 
     /** CM 自動スキップの設定値 (設定メニューの表示に使う) */
     @Prop({ default: false })

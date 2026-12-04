@@ -4,15 +4,18 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Base64
 import android.view.SurfaceView
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Metadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -80,6 +83,20 @@ class NativePlayerEngine(
                         .put("code", PlaybackStateMapper.mapErrorCode(error.errorCode))
                         .put("message", error.errorCodeName),
                 )
+            }
+
+            override fun onMetadata(metadata: Metadata) {
+                // HLS (fMP4) の emsg に入った ARIB 字幕 (ID3 PRIV) を JS へ渡す。JS 側が aribb24.js で描く
+                val timeSec = metadataWindowSec(metadata.presentationTimeUs)
+                for (i in 0 until metadata.length()) {
+                    val payload = TimedMetadataPayload.fromEntry(metadata.get(i)) ?: continue
+                    emit(
+                        "timedMetadata",
+                        JSObject()
+                            .put("time", timeSec)
+                            .put("data", Base64.encodeToString(payload, Base64.NO_WRAP)),
+                    )
+                }
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -223,6 +240,20 @@ class NativePlayerEngine(
             ?: 0
 
     /** 現在の再生時計を返す。 */
+    /**
+     * metadata の表示時刻 (メディア時間、マイクロ秒) を、時計 ([clock] の positionSec) と同じ「ウィンドウ内の位置」の秒へ直す。
+     * 時刻が不明なとき、または現在のウィンドウが取れないときは、現在の再生位置を使う。
+     */
+    private fun metadataWindowSec(presentationTimeUs: Long): Double {
+        val p = player ?: return 0.0
+        if (presentationTimeUs == C.TIME_UNSET) return PlayerClockMath.toSeconds(p.currentPosition)
+        val timeline = p.currentTimeline
+        if (timeline.isEmpty) return presentationTimeUs / 1_000_000.0
+        val window = timeline.getWindow(p.currentMediaItemIndex, Timeline.Window())
+
+        return (presentationTimeUs - window.positionInFirstPeriodUs) / 1_000_000.0
+    }
+
     fun clock(): JSObject {
         val p = player ?: return emptyClock()
         return JSObject()

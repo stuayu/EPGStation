@@ -62,6 +62,9 @@ final class NativePlayerSession {
   private var released = false
   /// 映像フレームを取り出す出力 (load 時に item へ付け、release で外す)
   private let videoOutput: AVPlayerItemVideoOutput
+  /// 字幕 (ARIB 字幕) などの timed metadata (ID3 PRIV) を受け取る出力と、その受け口
+  private let metadataOutput = AVPlayerItemMetadataOutput(identifiers: nil)
+  private let metadataForwarder = TimedMetadataForwarder()
   /// 直近に取り出したフレームと、その再生位置。再生を止めた後の同じ位置の再取得に使う
   private var lastFrame: (buffer: CVPixelBuffer, sec: Double)?
   /// 画像化に使う CIContext (1 回作って使い回す)
@@ -82,6 +85,12 @@ final class NativePlayerSession {
     ])
     item.add(output)
     videoOutput = output
+    // HLS (fMP4) の emsg に入った ID3 PRIV (ARIB 字幕) を JS へ渡す。JS 側が aribb24.js で描く
+    metadataForwarder.onPriv = { [weak self] time, payload in
+      self?.onEvent?("timedMetadata", ["time": time, "data": payload.base64EncodedString()])
+    }
+    metadataOutput.setDelegate(metadataForwarder, queue: .main)
+    item.add(metadataOutput)
     observe()
     clockTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
       self?.emitClock()
@@ -277,6 +286,9 @@ final class NativePlayerSession {
     notificationTokens.removeAll()
     player.pause()
     item.remove(videoOutput)
+    metadataOutput.setDelegate(nil, queue: nil)
+    item.remove(metadataOutput)
+    metadataForwarder.onPriv = nil
     lastFrame = nil
     player.replaceCurrentItem(with: nil)
     onEvent = nil
@@ -449,5 +461,32 @@ final class NativePlayerSession {
     guard let track = item.asset.tracks(withMediaType: .video).first else { return nil }
     let rate = Double(track.nominalFrameRate)
     return rate > 0 ? rate : nil
+  }
+}
+
+
+/// AVPlayerItemMetadataOutput から ID3 PRIV (字幕など) を取り出して渡す。
+/// AVFoundation は PRIV の owner と private data を分けて持つため、JS が扱いやすい
+/// 「owner + 0x00 + private data」の形に連結して渡す (Android の ID3 タグ全体と同じく、JS 側で分解する)。
+final class TimedMetadataForwarder: NSObject, AVPlayerItemMetadataOutputPushDelegate {
+  /// - Parameters: (再生時刻の秒, PRIV の中身)
+  var onPriv: ((Double, Data) -> Void)?
+
+  func metadataOutput(
+    _ output: AVPlayerItemMetadataOutput, didOutputTimedMetadataGroups groups: [AVTimedMetadataGroup],
+    from track: AVPlayerItemTrack?
+  ) {
+    for group in groups {
+      let time = group.timeRange.start.seconds
+      guard time.isFinite else { continue }
+      for item in group.items where item.identifier == .id3MetadataPrivate {
+        guard let data = item.dataValue else { continue }
+        let owner = (item.extraAttributes?[.info] as? String) ?? ""
+        var payload = Data(owner.utf8)
+        payload.append(0)
+        payload.append(data)
+        onPriv?(time, payload)
+      }
+    }
   }
 }

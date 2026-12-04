@@ -181,6 +181,22 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ## 2026-12-04
 
+### 録画のデータ放送で時計が崩れる不具合を直した
+
+- **原因**: サーバーは録画ファイルを decodeTS へ全速で流し、TS 内の TDT/TOT から得た `currentTime` も WebSocket で送る (実測: 放送時刻 50 秒分を 6.9 秒、約 7 倍速)。クライアントも再生位置から計算した時刻を 250ms ごとに BML へ送るため、2 種類の時刻が交互に届き、時計が飛び跳ねていた。
+- **対応**: 録画で再生位置の放送時刻を送れるときは、サーバーの `currentTime` を捨てる (`DataBroadcastingClock.ts` の `shouldDropStreamClock`)。ライブ・録画の開始時刻が無い場合・オフライン再生は従来どおり。
+
+### ネイティブプレイヤーで ARIB 字幕を表示できるようにした (iOS で表示を確認、Android は実装とユニットテストまで)
+
+- HLS (fMP4) の emsg に入った ID3 PRIV (`aribb24.js`) を、iOS は `AVPlayerItemMetadataOutput`、Android は ExoPlayer の `onMetadata` で受け取り、`timedMetadata` イベントで JS へ渡す。JS は aribb24.js の `CanvasProvider` で canvas に描く (`NativeSubtitleCueStore` / `NativeSubtitleRenderer`)。AVFoundation は PRIV の owner と中身を分けて持つため、Swift で「owner + 0x00 + 中身」に連結して渡す。
+- 設定メニューに「字幕表示：オン/オフ」を追加 (端末ごとに記憶)。描画設定は DPlayer と共通 (`Aribb24Options.ts`)。
+- 注意: Android は実機・エミュレーターでの再生を未確認。
+
+### ネイティブプレイヤーのデータ放送 (実験的・既定はオフ)
+
+- `DataBroadcastingManager` を DPlayer 以外でも使えるようにし (`DataBroadcastingPlayer`)、ネイティブ用の窓口 (`NativeBmlHost`)・視聴画面との連携・操作バーのボタンを組み込んだ。BML は閉じた shadow DOM へ映像枠を取り込むため、映像枠の配置はインラインスタイルで持つ。
+- **未検証**: BML の表示と映像の切り抜きの重なりを、BML が確実に出る番組で確認できていない。映像が黒くなる場合があるため、`localStorage` の `epgstation.native.dataBroadcasting` が `true` の端末だけで有効にする (既定はオフ。オフのときは操作バーのボタンも出さない)。
+
 ### iOS ネイティブプレイヤーの録画再生・映像位置・再生ボタンの不具合を直した
 
 - **録画 HLS が 0:00 で止まる (「HLS の準備がタイムアウトしました」)**: 準備待ちが常に `stream{id}v.m3u8` を見ていたが、`v` 付きはライブだけ (映像と音声を別プレイリストに分ける)。録画は `stream{id}.m3u8` の 1 本だけで、`v` 付きは 404 のまま 30 秒でタイムアウトしていた。待つ先を配信の種類で切り替えた (`NativeHlsSession.ts` / `NativeVideo.vue`、UT 4 件)。
