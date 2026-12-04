@@ -155,7 +155,13 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
         call.reject("WebView is not available")
         return
       }
-      let origin = webView.frame.origin
+      // JS の座標 (getBoundingClientRect) は、WebView の「コンテンツ領域」の左上が基準になる。
+      // capacitor.config.ts の contentInset: 'always' で safe area の内側へ収めているため、
+      // コンテンツ領域の左上は WebView の frame 原点より adjustedContentInset だけ内側にある。
+      // これを足さないと、映像だけがノッチ・ステータスバーの分 (約 60pt) 上へずれる
+      let inset = webView.scrollView.adjustedContentInset
+      let origin = CGPoint(
+        x: webView.frame.origin.x + inset.left, y: webView.frame.origin.y + inset.top)
       host.frame = EpgsNativePlayerSupport.frame(
         origin: origin, x: x, y: y, width: width, height: height)
       host.isHidden = width <= 0 || height <= 0

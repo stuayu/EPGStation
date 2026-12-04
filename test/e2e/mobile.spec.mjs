@@ -34,3 +34,24 @@ test('長い外部機器名とフォルダを表示し、タッチ端末でも�
     await page.getByRole('button', { name: '機器一覧へ戻る' }).click();
     await expect(open).toBeVisible();
 });
+
+test('スマホ幅の外部録画一覧は、チェックボックスの横で本文が十分な幅で折り返される', async ({ page, mockApi }) => {
+    const now = Date.now();
+    const item = {
+        id: 1, deviceId: 1, objectId: 'item-1', parentId: 'folder-1', kind: 'item', title: '趣味の園芸 ダリア 猛暑を乗り切る新常識 字',
+        upnpClass: 'object.item.videoItem', metadata: {}, protection: null, resources: [], durationSec: 1337, startAt: now,
+        channelName: 'ＮＨＫＥテレ１福島', stale: false, updatedAt: now, lastSeenSyncId: 1,
+    };
+    mockApi.set('GET /api/dlna/devices/1/items', { json: { total: 1, items: [item] } });
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto('/#/recorded');
+    await page.getByRole('tab', { name: '外部機器' }).click();
+    await page.locator('.device-card').filter({ hasText: deviceName }).getByRole('button', { name: '開く', exact: true }).click();
+    const content = page.locator('.mobile-recording-content');
+    await expect(content).toBeVisible();
+    const box = await content.boundingBox();
+    const viewport = page.viewportSize();
+    // 本文は画面幅の半分以上を使う (grid の列が崩れると 44px 幅になり、1 文字ずつ改行される)
+    expect(box.width).toBeGreaterThan(viewport.width / 2);
+    await expectNoPageOverflow(page);
+});

@@ -20,6 +20,8 @@ const {
     saveNativePlayerSettings,
     resolveDirectPlaybackRoute,
     shouldUseNativePlayer,
+    resolveRecordedPlayButtonLayout,
+    pickPrimaryVideoFile,
     DEFAULT_NATIVE_PLAYER_SETTINGS,
     NATIVE_PLAYER_SETTINGS_KEY,
 } = loaded.exports;
@@ -160,4 +162,24 @@ test('録画を開く行き先: (4) 通常の Web ブラウザは設定に関係
     ]) {
         assert.equal(resolveDirectPlaybackRoute({ isNativeApp: false, settings, externalUrl: 'vlc://x' }), 'web-legacy');
     }
+});
+
+test('録画詳細の再生ボタンは、iOS のネイティブプレイヤー有効のときだけ 1 つにまとめる', () => {
+    const on = { enabled: true, directPlaybackTarget: 'internal' };
+    const off = { enabled: false, directPlaybackTarget: 'internal' };
+    assert.equal(resolveRecordedPlayButtonLayout({ isNativeApp: true, settings: on, os: 'ios' }), 'single');
+    assert.equal(resolveRecordedPlayButtonLayout({ isNativeApp: true, settings: off, os: 'ios' }), 'multiple');
+    assert.equal(resolveRecordedPlayButtonLayout({ isNativeApp: true, settings: on, os: 'android' }), 'multiple');
+    assert.equal(resolveRecordedPlayButtonLayout({ isNativeApp: false, settings: on, os: 'ios' }), 'multiple');
+    assert.equal(resolveRecordedPlayButtonLayout({ isNativeApp: true, settings: on, os: 'web' }), 'multiple');
+});
+
+test('「再生」1 つのときの録画ファイルは、エンコード済みを優先し、無ければ先頭、空なら null', () => {
+    const ts1 = { id: 1, type: 'ts' };
+    const enc = { id: 2, type: 'encoded' };
+    assert.equal(pickPrimaryVideoFile([ts1, enc]), enc);
+    assert.equal(pickPrimaryVideoFile([ts1]), ts1);
+    assert.equal(pickPrimaryVideoFile([]), null);
+    assert.equal(pickPrimaryVideoFile(undefined), null);
+    assert.equal(pickPrimaryVideoFile(null), null);
 });

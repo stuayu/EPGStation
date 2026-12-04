@@ -42,13 +42,15 @@ export default class NativeHlsSession {
      * iOS の AVPlayer は変種プレイリストに 2 本以上のセグメントが揃うまで読み込めないため待つ
      * @param streamId 配信 ID
      * @param isStale 世代が古くなったら true を返す関数。true になった時点で待ちを終える
+     * @param kind 配信の種類。ライブは映像と音声を別のプレイリスト (stream{id}v.m3u8) へ分けるが、
+     *             録画は映像と音声を 1 本にまとめた stream{id}.m3u8 だけを出す (v 付きは存在せず 404 になる)
      * @throws 制限時間内に準備できなかったとき
      */
-    public async waitForVariantPlaylist(streamId: number, isStale: () => boolean): Promise<void> {
+    public async waitForVariantPlaylist(streamId: number, isStale: () => boolean, kind: 'live' | 'recorded' = 'live'): Promise<void> {
         const deadline = Date.now() + NativeHlsSession.READY_TIMEOUT_MS;
         for (;;) {
             if (isStale() === true) return;
-            const count = await this.fetchSegmentCount(streamId);
+            const count = await this.fetchSegmentCount(streamId, kind);
             if (count >= 2) return;
             if (Date.now() >= deadline) throw new Error('HLS の準備がタイムアウトしました');
             await new Promise<void>(resolve => {
@@ -63,9 +65,10 @@ export default class NativeHlsSession {
         this.streamApi.keep(streamId).catch(err => console.error(err));
     }
 
-    private async fetchSegmentCount(streamId: number): Promise<number> {
+    private async fetchSegmentCount(streamId: number, kind: 'live' | 'recorded'): Promise<number> {
         try {
-            const response = await fetch(`./streamfiles/stream${streamId}v.m3u8`, { cache: 'no-store' });
+            const name = kind === 'live' ? `stream${streamId}v.m3u8` : `stream${streamId}.m3u8`;
+            const response = await fetch(`./streamfiles/${name}`, { cache: 'no-store' });
             if (response.ok === false) return 0;
 
             return countHlsSegments(await response.text());

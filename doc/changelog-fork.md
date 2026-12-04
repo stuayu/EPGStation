@@ -179,6 +179,16 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - iOS / iPadOS のオフライン original-hevc fMP4 保存 → 2026-09-17
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
+## 2026-12-04
+
+### iOS ネイティブプレイヤーの録画再生・映像位置・再生ボタンの不具合を直した
+
+- **録画 HLS が 0:00 で止まる (「HLS の準備がタイムアウトしました」)**: 準備待ちが常に `stream{id}v.m3u8` を見ていたが、`v` 付きはライブだけ (映像と音声を別プレイリストに分ける)。録画は `stream{id}.m3u8` の 1 本だけで、`v` 付きは 404 のまま 30 秒でタイムアウトしていた。待つ先を配信の種類で切り替えた (`NativeHlsSession.ts` / `NativeVideo.vue`、UT 4 件)。
+- **映像が 62pt 上へずれ、バーの下に黒い余白が出る**: `contentInset: 'always'` で WebView のコンテンツが safe area の内側に入るのに、映像の位置へ `adjustedContentInset` を足していなかった。足した (`EpgsNativePlayer.swift` の `setRect`)。映像が正しい位置に戻ると、透明化された祖先の背景で上部バーが黒地に暗い文字になるため、上部バーに自前の背景を持たせた (`WatchLayout.vue`)。
+- **外部録画一覧 (スマホ幅) のタイトルが 1 文字ずつ折り返される**: Vuetify のチェックボックスが grid-area を持つため、grid の列が 4 本に増えていた。flex に変えた (`DlnaItemList.vue`、e2e 1 件)。
+- **録画詳細の再生ボタン**: iOS のネイティブプレイヤーは変換 HLS の 1 種類だけなので、「play」「streaming」の 2 つを「再生」1 つにした (エンコード済み優先)。DPlayer・Web・Android は従来どおり (`nativePlayerSettingsUtils.ts` の `resolveRecordedPlayButtonLayout`、UT 2 件)。
+- 注意: iOS アプリ側 (Swift) の修正は、アプリの再ビルドと再インストールが必要。シリーズ・視聴履歴・次の話・キャプチャの再生が外部アプリ設定を無視する点は未対応 (方針待ち)。
+
 ## 2026-12-03
 
 ### CI Gate が、GitHub の macOS runner 容量不足によるキャンセルで毎回失敗するのを直した

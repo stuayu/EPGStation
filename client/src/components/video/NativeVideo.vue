@@ -928,7 +928,7 @@ class NativeVideo extends Vue {
         if (this.isStale(generation)) { await this.streamApi.stop(streamId).catch(err => console.error(err)); return; }
         this.streamId = streamId;
         this.hlsSession.startKeep(() => this.streamId);
-        await this.hlsSession.waitForVariantPlaylist(streamId, () => this.isStale(generation));
+        await this.hlsSession.waitForVariantPlaylist(streamId, () => this.isStale(generation), 'recorded');
         if (!this.isStale(generation)) await loadNativePlayer({ path: `/streamfiles/stream${streamId}.m3u8`, autoplay });
     }
 

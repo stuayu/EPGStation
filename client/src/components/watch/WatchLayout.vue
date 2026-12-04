@@ -219,6 +219,9 @@ export default toNative(WatchLayout);
         align-items: center
         min-width: 0
         overflow: hidden
+        // ネイティブプレイヤー中は、映像を覆う祖先の背景がすべて透明になる (NativeVideo.css)。
+        // 映像の外にある上部バーは祖先ではないので、自前の背景を持たせないと黒地に暗い文字になり読めない
+        background: var(--watch-bg)
 
         // 伸ばすのは番組情報バーだけ。:first-child だと戻るボタンに当たり、
         // バー本体が押し出されて戻る・映像サイズのボタンが潰れる

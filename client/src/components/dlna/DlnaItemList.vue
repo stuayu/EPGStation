@@ -544,11 +544,17 @@ export default toNative(DlnaItemList);
         border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity))
 
 .mobile-recording
-    display: grid
-    grid-template-columns: 44px minmax(0, 1fr)
+    // v-checkbox-btn (v-selection-control) は grid-area を持つため、grid の自動配置だと列が 4 本に増え、
+    // 本文が 44px 幅の列へ押し込まれて 1 文字ずつ改行される。flex で並べる
+    display: flex
+    align-items: flex-start
     padding-block: 8px
 
+    > :deep(.v-selection-control)
+        flex: 0 0 44px
+
 .mobile-recording-content
+    flex: 1 1 0
     min-width: 0
     overflow-wrap: anywhere
 

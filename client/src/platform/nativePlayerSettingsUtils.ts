@@ -94,3 +94,31 @@ export function resolveDirectPlaybackRoute(input: {
 
 /** 録画を開く行き先 (resolveDirectPlaybackRoute の結果) */
 export type DirectPlaybackRoute = 'native' | 'dplayer-internal' | 'external' | 'web-legacy';
+
+/** 録画詳細の再生ボタンの並べ方。single は「再生」1 つ、multiple は「再生」と「配信設定を選んで再生」 */
+export type RecordedPlayButtonLayout = 'single' | 'multiple';
+
+/**
+ * 録画詳細の再生ボタンを 1 つにまとめるかを決める。
+ * iOS のネイティブプレイヤーは、元ファイルを直接読めず (IOS_RECORDED_FILE_PLUGIN_SUPPORTED)、
+ * 配信の種類も変換 HLS の 1 種類だけなので、ファイルや配信方式を選ぶボタンは意味を持たない (画質は視聴画面で切り替える)。
+ * DPlayer (ネイティブ無効・Web・Android) は、元ファイル・エンコード済み・各配信方式を選べるため従来どおり複数のボタンを出す。
+ * @param input.isNativeApp: boolean ネイティブアプリの中か
+ * @param input.settings: NativePlayerSettings 端末設定
+ * @param input.os: string ネイティブ OS ('ios' / 'android' / それ以外は Web)
+ * @return RecordedPlayButtonLayout
+ */
+export function resolveRecordedPlayButtonLayout(input: { isNativeApp: boolean; settings: NativePlayerSettings; os: string }): RecordedPlayButtonLayout {
+    return input.isNativeApp === true && input.settings.enabled === true && input.os === 'ios' ? 'single' : 'multiple';
+}
+
+/**
+ * 「再生」1 つのときに再生する録画ファイルを選ぶ。エンコード済みがあればそれ (変換の負荷が小さい)、無ければ先頭。
+ * @param files: 録画ファイル。無い・空なら null
+ * @return 選んだファイル。無ければ null
+ */
+export function pickPrimaryVideoFile<T extends { type: string }>(files: readonly T[] | undefined | null): T | null {
+    if (files === undefined || files === null || files.length === 0) return null;
+
+    return files.find(file => file.type === 'encoded') ?? files[0];
+}

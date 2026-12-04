@@ -79,15 +79,26 @@
                                     </div>
                                     <div class="button-wrap mt-2 d-flex flex-wrap">
                                         <div class="d-flex flex-wrap">
+                                            <!-- iOS のネイティブプレイヤーは変換 HLS の 1 種類だけなので、選ぶ余地のあるボタンは出さず「再生」1 つにする -->
+                                            <v-btn
+                                                v-if="playButtonLayout === 'single' && primaryVideoFile !== null"
+                                                color="primary"
+                                                class="ma-1"
+                                                data-testid="play-primary"
+                                                v-on:click="playPrimary"
+                                            >
+                                                <v-icon start>mdi-play</v-icon>
+                                                再生
+                                            </v-btn>
                                             <RecordedDetailPlayButton
-                                                v-if="typeof recorded.display.videoFiles !== 'undefined'"
+                                                v-if="playButtonLayout === 'multiple' && typeof recorded.display.videoFiles !== 'undefined'"
                                                 title="play"
                                                 button="mdi-play"
                                                 :videoFiles="recorded.display.videoFiles"
                                                 v-on:play="play"
                                             ></RecordedDetailPlayButton>
                                             <RecordedDetailPlayButton
-                                                v-if="typeof recorded.display.canStremingVideoFiles !== 'undefined'"
+                                                v-if="playButtonLayout === 'multiple' && typeof recorded.display.canStremingVideoFiles !== 'undefined'"
                                                 title="streaming"
                                                 button="mdi-play-circle"
                                                 :videoFiles="recorded.display.canStremingVideoFiles"
@@ -200,7 +211,8 @@ import RecordingReasonUtil from '@/util/RecordingReasonUtil';
 import { linkifyText, LinkifySegment } from '@/util/LinkifyTextUtil';
 import { parsePositiveIdParam } from '@/util/RecordedWatchIdUtil';
 import { isNativeApp } from '@/platform/nativeApp';
-import { readNativePlayerSettings, resolveDirectPlaybackRoute } from '@/platform/nativePlayerSettingsUtils';
+import { pickPrimaryVideoFile, readNativePlayerSettings, resolveDirectPlaybackRoute, resolveRecordedPlayButtonLayout } from '@/platform/nativePlayerSettingsUtils';
+import { getNativeOs } from '@/platform/NativePlayer';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../api';
 import IRecordedDetailState from '../model/state/recorded/detail/IRecordedDetailState';
@@ -347,6 +359,27 @@ class RecordedDetail extends Vue {
         }
 
         location.href = externalUrl;
+    }
+
+    /** 再生ボタンの並べ方。iOS のネイティブプレイヤー有効なら「再生」1 つ、それ以外は従来どおり複数 */
+    public get playButtonLayout(): 'single' | 'multiple' {
+        return resolveRecordedPlayButtonLayout({ isNativeApp: isNativeApp(), settings: readNativePlayerSettings(), os: getNativeOs() });
+    }
+
+    /** 「再生」1 つのときに再生する録画ファイル (エンコード済み優先) */
+    public get primaryVideoFile(): apid.VideoFile | null {
+        return pickPrimaryVideoFile(this.recordedDetailState.getRecorded()?.display.videoFiles);
+    }
+
+    /** 「再生」1 つを押した。再生の行き先は従来の play と同じ (外部アプリ設定も反映する) */
+    public playPrimary(): void {
+        const video = this.primaryVideoFile;
+        if (video === null) {
+            this.snackbarState.open({ color: 'error', text: '再生できる録画ファイルが見つかりません' });
+
+            return;
+        }
+        this.play(video);
     }
 
     public streaming(video: apid.VideoFile): void {
