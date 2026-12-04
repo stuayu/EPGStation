@@ -571,6 +571,8 @@ class NativeVideo extends Vue {
     private clockAt = 0;
     private clockRunning = false;
     private audioOnly = false;
+    /** 音声専用の間に映像プレイヤーがエラーになった (復帰時に読み直す) */
+    private audioOnlyPlayerError = false;
     private awaitingResumeClock = false;
 
     // 再生が止まったままになったときの読み直し判定 (位置が進まない / buffering が続く)
@@ -1224,6 +1226,12 @@ class NativeVideo extends Vue {
 
     private onNativeError(error: NativePlayerError): void {
         if (this.destroyed === true) return;
+        // 音声専用の間は映像の配信が切られるため、映像プレイヤーのエラーは失敗にせず、復帰時の読み直しに回す
+        if (this.audioOnly === true) {
+            this.audioOnlyPlayerError = true;
+
+            return;
+        }
         if (!this.isLive && error.code === 'NO_DECODER') { this.$emit('nativeFallback'); return; }
         // 映像デコーダが無い端末では original を諦めて m2tsll へ 1 回だけ切り替える
         if (error.code === 'NO_DECODER' && this.currentContainer === 'original' && this.noDecoderSeen === false) {
@@ -1299,12 +1307,20 @@ class NativeVideo extends Vue {
 
     private onAudioOnlyStarted(): void {
         this.audioOnly = true;
+        this.audioOnlyPlayerError = false;
         this.setClockRunning(false);
     }
 
     private onResumeVideo(event: { positionSec?: number }): void {
         this.audioOnly = false;
         this.awaitingResumeClock = true;
+        // 音声専用の間に映像の配信が切られ、プレイヤーがエラーになっていたら、前面に戻ったところで読み直す (Android)
+        if (this.audioOnlyPlayerError === true) {
+            this.audioOnlyPlayerError = false;
+            void this.recoverStall(!this.isLive && typeof event.positionSec === 'number' ? event.positionSec : null);
+
+            return;
+        }
         if (!this.isLive && typeof event.positionSec === 'number') void this.seekRecorded(event.positionSec);
         // 復帰後の clock を受け取るまで、古い再生位置を使わない。
     }
@@ -1471,7 +1487,7 @@ class NativeVideo extends Vue {
      * 止まった再生を読み直す。ライブは配信を止めてから開始処理をもう一度行い、
      * 録画は現在位置から読み直す。回数の管理は NativeStallWatchdog が行う。
      */
-    private async recoverStall(): Promise<void> {
+    private async recoverStall(resumePosition: number | null = null): Promise<void> {
         this.recovering = true;
         try {
             // 一時停止していたなら復旧後も止めたままにする
@@ -1483,7 +1499,7 @@ class NativeVideo extends Vue {
             this.lastClockPosition = null;
             this.setClockRunning(false);
             this.syncControlsVisibility();
-            if (!this.isLive) this.pendingPosition = this.displayPosition;
+            if (!this.isLive) this.pendingPosition = resumePosition ?? this.displayPosition;
             await this.teardown(streamId, false);
             if (this.destroyed === true) return;
             await this.startPlayback(autoplay);

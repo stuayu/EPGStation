@@ -60,6 +60,10 @@ html.app-pip-active .watch-layout .dplayer-menu,
 html.app-pip-active .watch-layout .dplayer-setting-box,
 html.app-pip-active .watch-layout .dplayer-info-panel,
 html.app-pip-active .watch-layout .native-video-bar,
+html.app-pip-active .watch-layout .native-video-mobile-controls,
+html.app-pip-active .watch-layout .playback-status-tools,
+html.app-pip-active .watch-layout .playback-diagnostic,
+html.app-pip-active .watch-layout .playback-stats,
 html.app-pip-active .watch-layout .channel-switch {
     display: none !important;
 }
