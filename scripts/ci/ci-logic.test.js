@@ -90,3 +90,30 @@ test('CI Gate の名前は PR と main だけが名乗る', () => {
     const names = contexts.map(c => Function('github', `return ${name}`)({ event_name: c.eventName, ref: c.ref }));
     assert.deepEqual(names, ['CI Gate', 'CI Gate', 'CI Gate (branch)', 'CI Gate (branch)']);
 });
+
+const { applyCapacityTolerance } = require('./gate');
+const neverStarted = name => ({ name, conclusion: 'cancelled', runner_name: '', steps: [], labels: ['macos-latest'] });
+test('macOS runner が割り当てられず動かなかった job だけを、検査できなかったものとして許す', () => {
+    const needs = { ios: { result: 'cancelled' }, build: { result: 'cancelled' }, test: { result: 'success' } };
+    const jobs = [
+        neverStarted('ios / ios'),
+        { name: 'build / build (ubuntu-latest, X64)', conclusion: 'success', runner_name: 'GitHub Actions 1', steps: [{}], labels: ['ubuntu-latest'] },
+        neverStarted('build / build (macOS-latest, ARM64)'),
+    ];
+    const result = applyCapacityTolerance(needs, jobs);
+    assert.equal(result.needs.ios.result, 'success');
+    assert.equal(result.needs.build.result, 'success');
+    assert.equal(result.notes.length, 2);
+});
+test('実行が始まった job の失敗・停止、別の脚の失敗、macOS 以外のキャンセルは許さない', () => {
+    const cancelled = { ios: { result: 'cancelled' } };
+    const ran = { ...neverStarted('ios / ios'), steps: [{ name: 'Checkout' }] };
+    const assigned = { ...neverStarted('ios / ios'), runner_name: 'GitHub Actions 5' };
+    const linux = { ...neverStarted('ios / ios'), labels: ['ubuntu-latest'] };
+    for (const job of [ran, assigned, linux]) assert.equal(applyCapacityTolerance(cancelled, [job]).needs.ios.result, 'cancelled');
+    const failedLeg = [neverStarted('build / build (macOS-latest, ARM64)'), { name: 'build / build (windows-latest, X64)', conclusion: 'failure', steps: [{}], labels: ['windows-latest'] }];
+    assert.equal(applyCapacityTolerance({ build: { result: 'cancelled' } }, failedLeg).needs.build.result, 'cancelled');
+    assert.equal(applyCapacityTolerance({ ios: { result: 'failure' } }, [neverStarted('ios / ios')]).needs.ios.result, 'failure');
+    assert.equal(applyCapacityTolerance(cancelled, null).needs.ios.result, 'cancelled');
+    assert.equal(applyCapacityTolerance(cancelled, []).needs.ios.result, 'cancelled');
+});

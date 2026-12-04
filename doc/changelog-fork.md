@@ -181,6 +181,12 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ## 2026-12-03
 
+### CI Gate が、GitHub の macOS runner 容量不足によるキャンセルで毎回失敗するのを直した
+
+- 背景: `ios` と `build (macOS-latest)` が、runner を割り当てられないまま 15 分でキャンセルされる状態が続いた (annotation: "The job was not acquired by Runner of type hosted even after multiple attempts" / "capacity constraints, jobs targeting macOS arm64 runners")。コードの検査結果ではないのに、CI Gate が失敗していた。
+- 対応: gate が、この run の job 一覧 (Actions API) を読み、**ステップが 0 件・runner 未割り当て・macos ラベル・conclusion が cancelled** の job だけを「検査できなかった」ものとして許す (警告を残す)。同じ workflow の別の脚が success でなければ許さない。失敗した job、実行が始まってから止まった job、macOS 以外のキャンセル、API が使えない場合は従来どおり失敗にする (`scripts/ci/gate.js` の `applyCapacityTolerance`、`ci.yml` の gate に `actions: read` と `GH_TOKEN`)。
+- 注意: この間は iOS ビルドと macOS ビルドが**実行されていない**。gate の警告で気づけるので、容量が戻ったら再実行して確認する。
+
 ### 人気ランキング API の同時要求で Service が詰まるのを防ぐ (同条件の計算共有・短時間の再利用・同時 2 件まで)
 
 - 背景: 本番 (福島) への読み取り打鍵で、ランキング画面を複数クライアントが同時に開いた直後に Service が約 20 秒応答せず、Operator が再起動した。ランキングの 1 回の計算は期間内の全番組 (最大 8 日分) を読み込み、予約・録画を 500 件ずつ照会するため、重なるとメモリと CPU を使う。**ログに例外は無く、原因は未確定** (再現は未確認。ハング前に処理されていたランキング要求は 7 件)。

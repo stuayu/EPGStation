@@ -149,6 +149,9 @@ jobs:
     needs: [changes, governance, test, web, ui-test, build, android, ios, sidecar, docker]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -158,6 +161,8 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
+          # macOS runner が割り当てられずキャンセルされた job を見分けるため、この run の job 一覧を読む
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/ci/gate.js
 
   # main への push で、この run の digest (docker job が push 済み) を main タグへ付ける。

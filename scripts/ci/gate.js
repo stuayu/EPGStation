@@ -20,6 +20,56 @@ function evaluateGate(needs, expected) {
 }
 
 /**
+ * GitHub の macOS runner が容量不足で割り当てられず、ステップが 1 つも動かないままキャンセルされた job は、
+ * コードの検査結果ではない (job の annotation: "The job was not acquired by Runner of type hosted")。
+ * 次をすべて満たす job だけを「検査できなかった」ものとして許し、gate には警告として残す。
+ *   - 対象 workflow (needs の名前) の job で、conclusion が cancelled
+ *   - runner が割り当てられていない (runner_name が空) かつ steps が 0 件
+ *   - ラベルが macos 系
+ * 同じ workflow の ほかの job (matrix の別の脚) は success でなければならない。
+ * 失敗した job や、実行が始まってから止まった job は許さない。
+ */
+function applyCapacityTolerance(needs, jobs) {
+    const adjusted = { ...needs };
+    const notes = [];
+    if (!Array.isArray(jobs)) return { needs: adjusted, notes };
+    for (const [name, need] of Object.entries(needs)) {
+        if (need?.result !== 'cancelled') continue;
+        const related = jobs.filter(job => typeof job?.name === 'string' && job.name.startsWith(`${name} /`));
+        if (related.length === 0) continue;
+        const neverStarted = job =>
+            job.conclusion === 'cancelled' &&
+            !job.runner_name &&
+            Array.isArray(job.steps) &&
+            job.steps.length === 0 &&
+            Array.isArray(job.labels) &&
+            job.labels.some(label => /^macos/i.test(label));
+        const tolerated = related.filter(neverStarted);
+        const others = related.filter(job => !neverStarted(job));
+        if (tolerated.length === 0 || !others.every(job => job.conclusion === 'success')) continue;
+        adjusted[name] = { ...need, result: 'success' };
+        notes.push(`${name}: runner 未割り当てでキャンセルされた job は検査できていない (${tolerated.map(job => job.name).join(', ')})`);
+    }
+    return { needs: adjusted, notes };
+}
+
+async function fetchRunJobs(env = process.env) {
+    const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: runId, GH_TOKEN: token } = env;
+    if (!repo || !runId || !token) return null;
+    const jobs = [];
+    for (let page = 1; page <= 5; page++) {
+        const response = await fetch(`https://api.github.com/repos/${repo}/actions/runs/${runId}/jobs?per_page=100&filter=latest&page=${page}`, {
+            headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+        });
+        if (!response.ok) return null;
+        const body = await response.json();
+        jobs.push(...(body.jobs ?? []));
+        if ((body.jobs ?? []).length < 100) break;
+    }
+    return jobs;
+}
+
+/**
  * ci.yml の各 job の if と同じ条件で、必須か省略可かを決める。
  * 重複の省略は作業ブランチの push だけに認める (PR と main では duplicate を信用しない)。
  */
@@ -44,9 +94,15 @@ function expectedJobs(outputs = {}, { eventName, ref }) {
     };
 }
 
-if (require.main === module) {
+async function main() {
     try {
-        const needs = JSON.parse(process.env.NEEDS_JSON);
+        let needs = JSON.parse(process.env.NEEDS_JSON);
+        if (Object.values(needs).some(need => need?.result === 'cancelled')) {
+            // API が使えないときは許容せず、従来どおり失敗にする
+            const tolerance = applyCapacityTolerance(needs, await fetchRunJobs().catch(() => null));
+            needs = tolerance.needs;
+            for (const note of tolerance.notes) console.log(`::warning::${note}`);
+        }
         const expected = expectedJobs(needs.changes?.outputs, { eventName: process.env.EVENT_NAME, ref: process.env.GITHUB_REF });
         const errors = evaluateGate(needs, expected);
         if (errors.length) {
@@ -58,4 +114,5 @@ if (require.main === module) {
         process.exitCode = 1;
     }
 }
-module.exports = { evaluateGate, expectedJobs };
+if (require.main === module) main();
+module.exports = { evaluateGate, expectedJobs, applyCapacityTolerance };
