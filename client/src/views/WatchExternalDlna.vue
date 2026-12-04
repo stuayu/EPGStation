@@ -1,70 +1,63 @@
 <template>
-    <WatchLayout v-bind:panelTitle="displayTitle">
+    <WatchLayout panelTitle="外部録画">
         <template v-slot:topBar>
-            <WatchTopBar v-bind:programName="displayTitle"></WatchTopBar>
+            <WatchTopBar channelName="外部録画" v-bind:programName="displayTitle"></WatchTopBar>
         </template>
-        <div class="external-body">
+        <!-- 録画の視聴画面と同じく、映像をそのまま置く。確認中・エラーは同じ 16:9 の枠の中に出し、画面の構成を動かさない -->
+        <VideoContainer
+            v-if="videoParam !== null"
+            v-bind:key="videoKey"
+            v-bind:programName="displayTitle"
+            v-bind:hasNextEpisode="false"
+            ref="videoContainer"
+            v-bind:videoParam="videoParam"
+        ></VideoContainer>
+        <div v-else class="external-state" role="status">
             <v-alert v-if="errorText !== null" type="error" variant="tonal" density="comfortable" class="external-message">
                 {{ errorText }}
             </v-alert>
-            <v-progress-linear v-else-if="isChecking === true" indeterminate class="external-message"></v-progress-linear>
-            <v-alert v-if="unconfirmedNotice !== null && errorText === null" type="warning" variant="tonal" density="compact" class="external-message">
-                {{ unconfirmedNotice }}
-            </v-alert>
-            <VideoContainer
-                v-if="videoParam !== null"
-                v-bind:key="videoKey"
-                v-bind:programName="displayTitle"
-                v-bind:hasNextEpisode="false"
-                ref="videoContainer"
-                v-bind:videoParam="videoParam"
-            ></VideoContainer>
+            <v-progress-circular v-else-if="isChecking === true" indeterminate color="white"></v-progress-circular>
         </div>
         <template v-slot:panel>
             <WatchSidePanel v-bind:tabs="panelTabs">
                 <template v-slot:program>
-                    <div class="external-info">
-                        <div class="text-subtitle-1 info-title">{{ displayTitle }}</div>
-                        <dl class="text-body-2 info-list">
-                            <dt>再生元</dt>
-                            <dd>DLNA 機器 (外部録画)</dd>
-                            <dt>画質</dt>
-                            <dd>{{ resourceLabel }}</dd>
-                            <dt>再読み込み</dt>
-                            <dd>{{ reloadNote }}</dd>
-                        </dl>
-                        <div v-if="canStartAtPosition === true" class="start-position mt-3">
-                            <div class="text-subtitle-2 mb-1">開始位置を指定して再生</div>
-                            <div class="start-position-row">
-                                <v-text-field
-                                    v-model="startPositionText"
-                                    label="開始位置"
-                                    placeholder="例: 12:30"
-                                    density="compact"
-                                    hide-details="auto"
-                                    variant="outlined"
-                                    inputmode="numeric"
-                                    v-bind:error-messages="startPositionError === null ? [] : [startPositionError]"
-                                    v-bind:hint="`録画の長さ ${durationText}`"
-                                    persistent-hint
-                                    v-on:keydown.enter="startAtPosition"
-                                ></v-text-field>
-                                <v-btn color="primary" variant="tonal" v-on:click="startAtPosition">再生</v-btn>
+                    <WatchPanelProgram v-bind:info="programInfo">
+                        <template v-slot:actions>
+                            <div v-if="unconfirmedNotice !== null && errorText === null" class="text-caption external-note external-warning">
+                                {{ unconfirmedNotice }}
                             </div>
-                            <div class="text-caption mt-1 start-position-note">
-                                指定した位置から再生し直します。画面の時間表示は開始位置を 0:00 として数えます
+                            <div v-if="canStartAtPosition === true" class="start-position mt-3">
+                                <div class="start-position-row">
+                                    <v-text-field
+                                        v-model="startPositionText"
+                                        label="開始位置"
+                                        placeholder="例: 12:30"
+                                        density="compact"
+                                        hide-details="auto"
+                                        variant="outlined"
+                                        inputmode="numeric"
+                                        v-bind:error-messages="startPositionError === null ? [] : [startPositionError]"
+                                        v-bind:hint="`録画の長さ ${durationText}`"
+                                        persistent-hint
+                                        v-on:keydown.enter="startAtPosition"
+                                    ></v-text-field>
+                                    <v-btn color="primary" variant="tonal" v-on:click="startAtPosition">再生</v-btn>
+                                </div>
                             </div>
-                        </div>
-                        <div v-else-if="startPositionUnavailableReason !== null" class="text-caption mt-3 start-position-note">
-                            {{ startPositionUnavailableReason }}
-                        </div>
-                        <div class="text-subtitle-2 mt-3 mb-1">この視聴画面で使えない機能</div>
-                        <ul class="disabled-list text-body-2">
-                            <li v-for="feature in disabledFeatures" v-bind:key="feature.feature">
-                                <span class="font-weight-medium">{{ feature.feature }}</span>: {{ feature.reason }}
-                            </li>
-                        </ul>
-                    </div>
+                            <div v-else-if="startPositionUnavailableReason !== null" class="text-caption mt-3 external-note">
+                                {{ startPositionUnavailableReason }}
+                            </div>
+                            <div v-if="videoParam !== null" class="text-caption mt-2 external-note">{{ reloadNote }}</div>
+                            <details class="external-limits mt-3">
+                                <summary class="text-caption">この画面で使えない機能</summary>
+                                <ul class="text-caption">
+                                    <li v-for="feature in disabledFeatures" v-bind:key="feature.feature">
+                                        <span class="font-weight-medium">{{ feature.feature }}</span>: {{ feature.reason }}
+                                    </li>
+                                </ul>
+                            </details>
+                        </template>
+                    </WatchPanelProgram>
                 </template>
             </WatchSidePanel>
         </template>
@@ -76,6 +69,8 @@ import VideoContainer from '@/components/video/VideoContainer.vue';
 import type { ExternalDlnaParam } from '@/components/video/ViedoParam';
 import type { DlnaPlaybackResourceInfo } from '@/model/api/dlna/DlnaTypes';
 import WatchLayout from '@/components/watch/WatchLayout.vue';
+import WatchPanelProgram from '@/components/watch/WatchPanelProgram.vue';
+import type { WatchProgramInfo } from '@/components/watch/WatchPanelProgram.vue';
 import WatchSidePanel from '@/components/watch/WatchSidePanel.vue';
 import WatchTopBar from '@/components/watch/WatchTopBar.vue';
 import IDlnaApiModel from '@/model/api/dlna/IDlnaApiModel';
@@ -104,6 +99,7 @@ import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
     components: {
         VideoContainer,
         WatchLayout,
+        WatchPanelProgram,
         WatchSidePanel,
         WatchTopBar,
     },
@@ -137,6 +133,21 @@ class WatchExternalDlna extends Vue {
         const resource = this.playback?.resources.find(candidate => candidate.index === this.target?.resource);
 
         return resource === undefined ? `${this.target.resource}` : describeDlnaResource(playbackResourceToSummary(resource));
+    }
+
+    /** 右パネルの番組情報 (録画の視聴画面と同じ WatchPanelProgram に渡す)。画質と録画の長さが分かるときだけ出す */
+    get programInfo(): WatchProgramInfo | null {
+        if (this.target === null) {
+            return null;
+        }
+        const durationMs = this.selectedResource?.durationMs;
+
+        return {
+            channelName: 'DLNA 機器の録画',
+            name: this.displayTitle,
+            videoText: this.selectedResource === null ? undefined : this.resourceLabel,
+            durationText: typeof durationMs === 'number' ? formatStartPosition(durationMs) : undefined,
+        };
     }
 
     /** 再生中の版の再生候補 (再生可否の応答から) */
@@ -277,29 +288,18 @@ export default toNative(WatchExternalDlna);
 </script>
 
 <style lang="sass" scoped>
-.external-body
+// 映像と同じ 16:9 の枠。確認中・エラーの間も、画面の構成 (映像とパネルの位置) を録画の視聴画面と同じに保つ
+.external-state
     display: flex
-    flex-direction: column
-    min-width: 0
+    align-items: center
+    justify-content: center
+    width: 100%
+    aspect-ratio: 16 / 9
+    background: #000
 
 .external-message
     margin: 8px
-
-.info-title
-    white-space: normal
-    overflow-wrap: anywhere
-
-.info-list
-    display: grid
-    grid-template-columns: minmax(72px, auto) 1fr
-    row-gap: 6px
-    column-gap: 12px
-
-    dt
-        color: rgba(var(--v-theme-on-surface), 0.7)
-    dd
-        margin: 0
-        overflow-wrap: anywhere
+    max-width: calc(100% - 16px)
 
 .start-position-row
     display: flex
@@ -310,13 +310,24 @@ export default toNative(WatchExternalDlna);
     .v-text-field
         min-width: 0
 
-.start-position-note
-    color: rgba(var(--v-theme-on-surface), 0.7)
+.external-note
+    color: var(--watch-fg-muted)
     overflow-wrap: anywhere
 
-.disabled-list
-    padding-left: 18px
+.external-warning
+    color: rgb(var(--v-theme-warning))
+
+.external-limits
+    color: var(--watch-fg-muted)
+
+    summary
+        cursor: pointer
+
+    ul
+        padding-left: 18px
+        margin-top: 6px
+
     li
-        margin-bottom: 6px
+        margin-bottom: 4px
         overflow-wrap: anywhere
 </style>

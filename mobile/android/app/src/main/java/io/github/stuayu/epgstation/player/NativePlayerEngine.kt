@@ -347,7 +347,7 @@ class NativePlayerEngine(
 
     companion object {
         private const val TICK_INTERVAL_MS = 250L
-        private const val GATEWAY_SECRET_HEADER = "X-EPGS-Gateway-Secret"
+        internal const val GATEWAY_SECRET_HEADER = "X-EPGS-Gateway-Secret"
 
         /** プレイヤー未読み込み時の時計。 */
         fun emptyClock(): JSObject {

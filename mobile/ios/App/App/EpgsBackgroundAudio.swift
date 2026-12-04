@@ -226,6 +226,8 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
           self.audioOnly = true
           self.gateway.disconnectVideoStreams()
           self.updateNowPlaying()
+          NotificationCenter.default.post(
+            name: EpgsNativePlayer.audioOnlyDidStartNotification, object: nil)
           self.notifyListeners("audioOnlyStarted", data: [:])
         }
       }

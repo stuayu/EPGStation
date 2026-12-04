@@ -13,6 +13,22 @@ export interface NativeStallSample {
 /** 観測の結果。recover は読み直し、give-up は回数を使い切ってエラーにすること */
 export type NativeStallAction = { kind: 'none' } | { kind: 'recover'; attempt: number } | { kind: 'give-up' };
 
+/** 確認の間隔がこれより空いたら、JS が止まっていた (アプリが背景・PiP にいた等) とみなす (ms)。通常の確認間隔は 1 秒 */
+export const NATIVE_STALL_SUSPEND_GAP_MS = 3000;
+
+/**
+ * 前回の確認から時間が空きすぎたか。アプリが背景・PiP に回って JS のタイマーが止まっていた間は、
+ * ネイティブの再生が進んでいても JS が位置の更新を受け取れない。復帰した最初の確認で「何十秒も止まっていた」と数えて
+ * 配信を作り直すと、映像が出ない・音声が切れる状態になるため、空いた間は停止として数えない。
+ * @param previousAt 前回の確認時刻 (単調時計、ms)。まだ無ければ null
+ * @param now 今回の確認時刻 (ms)
+ * @param maxGapMs 空いてよい最大の間隔
+ * @return 空きすぎなら true
+ */
+export function isSuspendedGap(previousAt: number | null, now: number, maxGapMs: number = NATIVE_STALL_SUSPEND_GAP_MS): boolean {
+    return previousAt !== null && now - previousAt > maxGapMs;
+}
+
 /** 位置の変化とみなす最小量 (秒)。clock の丸め誤差で進行扱いにしないため */
 const POSITION_EPSILON_SEC = 0.05;
 

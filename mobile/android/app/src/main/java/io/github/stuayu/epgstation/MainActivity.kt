@@ -90,8 +90,13 @@ class MainActivity : BridgeActivity() {
     override fun onStop() {
         super.onStop()
         // PiP 中は映像を維持し、音声専用へは切り替えない (PiP を閉じたときの onStop だけ切り替える)
-        if (PipPolicy.shouldSwitchToAudioOnStop(isInPictureInPictureMode))
+        if (PipPolicy.shouldSwitchToAudioOnStop(isInPictureInPictureMode)) {
+            // 見えない映像の配信を保持し続けないよう、ネイティブの keep を止めてから音声専用へ切り替える
+            (bridge?.getPlugin("EpgsNativePlayer")?.instance
+                    as? io.github.stuayu.epgstation.player.EpgsNativePlayerPlugin)
+                ?.stopKeeper()
             gateway?.let { BackgroundAudio.background(this, it) }
+        }
     }
 
     override fun onUserLeaveHint() {

@@ -11,6 +11,7 @@ const { outputText } = ts.transpileModule(source, { compilerOptions: { module: t
 const loaded = { exports: {} };
 new Function('require', 'module', 'exports', outputText)(clientRequire, loaded, loaded.exports);
 const NativeStallWatchdog = loaded.exports.default;
+const { isSuspendedGap, NATIVE_STALL_SUSPEND_GAP_MS } = loaded.exports;
 
 /** 再生中で位置が止まっている観測値 */
 const stuck = (now, position = 5) => ({ now, position, buffering: false, watching: true });
@@ -124,4 +125,23 @@ test('読み直しの間隔は引数で差し替えられる', () => {
     dog.arm(0);
     assert.deepEqual(dog.observe(stuck(1000)), { kind: 'recover', attempt: 1 });
     assert.deepEqual(dog.observe(stuck(2000)), { kind: 'give-up' });
+});
+
+test('確認の間隔が空きすぎたとき (JS が止まっていた) だけ、仕切り直しの対象にする', () => {
+    assert.equal(isSuspendedGap(null, 100000), false);
+    assert.equal(isSuspendedGap(1000, 2000), false);
+    assert.equal(isSuspendedGap(1000, 1000 + NATIVE_STALL_SUSPEND_GAP_MS), false);
+    assert.equal(isSuspendedGap(1000, 1000 + NATIVE_STALL_SUSPEND_GAP_MS + 1), true);
+    assert.equal(isSuspendedGap(0, 60000), true);
+});
+
+test('復帰直後を仕切り直せば、止まっていた間の時間では読み直さない (arm で計測を戻す)', () => {
+    const dog = new NativeStallWatchdog();
+    dog.arm(0);
+    assert.deepEqual(dog.observe(stuck(1000, 5)), { kind: 'none' });
+    // 60 秒止まっていた (背景) → 復帰時に arm で仕切り直す。直後の確認で読み直さない
+    dog.arm(61000);
+    assert.deepEqual(dog.observe(stuck(61000, 5)), { kind: 'none' });
+    assert.deepEqual(dog.observe(stuck(62000, 6)), { kind: 'none' });
+    assert.equal(dog.attempts, 0);
 });

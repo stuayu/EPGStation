@@ -23,6 +23,8 @@ class EpgsNativePlayerPlugin : Plugin() {
     private var attachedWebView: WebView? = null
     private var surface: NativePlayerSurface? = null
     private var engine: NativePlayerEngine? = null
+    /** HLS 配信の停止タイマーを、JS が止まっていても更新し続ける (PiP・背景で映像と音声が切れないように) */
+    private var keeper: StreamKeeper? = null
 
     /**
      * ゲートウェイの待ち受けポートと secret を渡す。MainActivity から呼ぶ。
@@ -78,6 +80,11 @@ class EpgsNativePlayerPlugin : Plugin() {
                         }
                         .also { engine = it }
             e.load(url, secret, startSec, autoplay)
+            keeper?.stop()
+            keeper =
+                HlsStreamPath.streamId(path)?.let { id ->
+                    StreamKeeper(port, secret, id).also { it.start() }
+                }
             call.resolve()
         }
     }
@@ -321,9 +328,20 @@ class EpgsNativePlayerPlugin : Plugin() {
         super.handleOnDestroy()
     }
 
+    /**
+     * 配信の保持 (keep) を止める。背景音声 (音声専用再生) へ切り替えるとき、見えない映像の配信を保持し続けないために呼ぶ。 映像を再開するとき (JS が読み込み直すとき)
+     * は、`load` が新しい配信の保持を始める。
+     */
+    fun stopKeeper() {
+        keeper?.stop()
+        keeper = null
+    }
+
     private fun releaseAll() {
         // 全画面のまま離れても、向きの固定とバーの非表示を残さない
         applyFullscreen(false)
+        keeper?.stop()
+        keeper = null
         engine?.release()
         engine = null
         surface?.detach()

@@ -38,6 +38,23 @@ enum EpgsNativePlayerSupport {
       && pathOnly.lowercased().hasSuffix(".m3u8")
   }
 
+  /// HLS のプレイリストのパス (`/streamfiles/stream<streamId>.m3u8`、クエリは無視) から streamId を取り出す。
+  /// 変種プレイリスト (`stream<N>v.m3u8` など) や別のパスは nil。
+  ///
+  /// - Parameter path: ゲートウェイ相対パス
+  /// - Returns: streamId。該当しなければ nil
+  static func hlsStreamId(path: String) -> Int? {
+    let pathOnly =
+      path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+      .first.map(String.init) ?? ""
+    let prefix = "/streamfiles/stream"
+    let suffix = ".m3u8"
+    guard pathOnly.hasPrefix(prefix), pathOnly.hasSuffix(suffix) else { return nil }
+    let digits = pathOnly.dropFirst(prefix.count).dropLast(suffix.count)
+    guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+    return Int(digits)
+  }
+
   /// CSS ピクセルの矩形を、WebView の superview 上の矩形へ変換する。
   /// 負の値・NaN・無限大は 0 へ丸める。WebView の原点を足すため、WebView が画面の端からずれていても位置が合う。
   ///

@@ -490,3 +490,57 @@ final class TimedMetadataForwarder: NSObject, AVPlayerItemMetadataOutputPushDele
     }
   }
 }
+
+
+/// 再生中の HLS 配信へ、停止タイマーの更新 (keep) を一定間隔で送り続ける。
+/// サーバーは 15 秒間 keep が来ないと配信を止める。keep は JS (WebView) からも送るが、アプリが背景・PiP に回ると
+/// WebView の JS が止まるため、PiP の映像や音声が約 15 秒で切れる。ネイティブ側でも送り、JS が止まっても配信を保つ。
+final class NativeStreamKeeper {
+  /// keep の送信間隔 (秒)。サーバーの停止タイマー (15 秒) より十分短くする
+  static let interval: TimeInterval = 5
+
+  private let url: URL
+  private let cookieHeader: [String: String]
+  private let session: URLSession
+  private var timer: Timer?
+
+  /// - Parameters:
+  ///   - origin: ゲートウェイの origin (`http://127.0.0.1:<port>`)
+  ///   - streamId: 配信 ID
+  ///   - cookie: ゲートウェイの認証 Cookie
+  init?(origin: String, streamId: Int, cookie: HTTPCookie) {
+    guard let url = URL(string: origin + "/api/streams/\(streamId)/keep") else { return nil }
+    self.url = url
+    cookieHeader = HTTPCookie.requestHeaderFields(with: [cookie])
+    session = URLSession(configuration: .ephemeral)
+  }
+
+  /// 送信を始める (すぐに 1 回送り、以後は一定間隔)
+  func start() {
+    stop()
+    send()
+    timer = Timer.scheduledTimer(withTimeInterval: NativeStreamKeeper.interval, repeats: true) {
+      [weak self] _ in
+      self?.send()
+    }
+  }
+
+  /// 送信を止める。何度呼んでもよい
+  func stop() {
+    timer?.invalidate()
+    timer = nil
+  }
+
+  private func send() {
+    var request = URLRequest(url: url)
+    request.httpMethod = "PUT"
+    for (name, value) in cookieHeader { request.setValue(value, forHTTPHeaderField: name) }
+    // 失敗しても次の周期で再送する。応答は使わない
+    session.dataTask(with: request).resume()
+  }
+
+  deinit {
+    stop()
+    session.invalidateAndCancel()
+  }
+}

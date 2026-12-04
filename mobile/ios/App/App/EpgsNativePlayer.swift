@@ -55,6 +55,8 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
   private(set) static var isPictureInPictureActive = false
   /// PiP が終わったことを知らせる通知 (EpgsBackgroundAudio が背景に留まっている場合の切替に使う)
   static let pipDidStopNotification = Notification.Name("EpgsNativePlayerPipDidStop")
+  /// 背景音声 (音声専用再生) が始まった通知。見えない映像の配信を保持し続けないよう、keep を止める
+  static let audioOnlyDidStartNotification = Notification.Name("EpgsNativePlayerAudioOnlyDidStart")
   /// 生存中のプレイヤー。`EpgsBackgroundAudio` が背景移行時の判定に使う
   private static weak var current: EpgsNativePlayer?
 
@@ -67,6 +69,8 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
   /// ホームへ戻ったときに PiP へ自動で入るか (既定 true、`setPipEnabled` で変える)
   private var pipEnabled = true
   private var pip: AVPictureInPictureController?
+  /// HLS 配信の停止タイマーを、JS が止まっていても更新し続ける (PiP・背景で映像と音声が切れないように)
+  private var keeper: NativeStreamKeeper?
 
   /// - Parameters:
   ///   - gateway: 認証 secret を持つローカルゲートウェイ
@@ -78,9 +82,22 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     self.targetWebView = webView
     super.init()
     EpgsNativePlayer.current = self
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(audioOnlyDidStart(_:)),
+      name: EpgsNativePlayer.audioOnlyDidStartNotification, object: nil)
+  }
+
+  /// 音声専用再生へ切り替わった。映像の配信は見えないので、保持をやめてサーバー側の停止に任せる
+  @objc private func audioOnlyDidStart(_ notification: Notification) {
+    DispatchQueue.main.async {
+      self.keeper?.stop()
+      self.keeper = nil
+    }
   }
 
   deinit {
+    NotificationCenter.default.removeObserver(self)
+    keeper?.stop()
     session?.release()
   }
 
@@ -132,6 +149,14 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
         self?.notifyListeners(name, data: data)
       }
       self.session = next
+      self.keeper?.stop()
+      self.keeper = nil
+      if let streamId = EpgsNativePlayerSupport.hlsStreamId(path: path),
+        let keeper = NativeStreamKeeper(origin: self.origin, streamId: streamId, cookie: cookie)
+      {
+        keeper.start()
+        self.keeper = keeper
+      }
       host?.playerLayer.player = next.player
       if let host = host {
         self.ensurePictureInPicture(for: host)
@@ -412,6 +437,8 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     pip?.delegate = nil
     pip = nil
     setPictureInPictureActive(false)
+    keeper?.stop()
+    keeper = nil
     session?.release()
     session = nil
     hostView?.playerLayer.player = nil
@@ -441,6 +468,16 @@ extension EpgsNativePlayer: AVPictureInPictureControllerDelegate {
     _ pictureInPictureController: AVPictureInPictureController
   ) {
     setPictureInPictureActive(true)
+  }
+
+  /// PiP の「アプリへ戻る」操作。映像は背面の AVPlayerLayer のままアプリ側へ戻るので、すぐに完了を返す。
+  /// 実装しないと、戻る操作の後にシステムの復帰処理が完了せず、映像が出ない状態になることがある
+  func pictureInPictureController(
+    _ pictureInPictureController: AVPictureInPictureController,
+    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler:
+      @escaping (Bool) -> Void
+  ) {
+    completionHandler(true)
   }
 
   /// PiP が終わった (閉じた、または全画面へ戻した)

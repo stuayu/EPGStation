@@ -163,7 +163,7 @@ import { isEditableKeyboardTarget } from '@/util/media/KeyboardShortcutControlle
 import NativeVideoControls from './native/NativeVideoControls.vue';
 import NativeRectTracker from './native/NativeRectTracker';
 import NativeHlsSession from './native/NativeHlsSession';
-import NativeStallWatchdog from './native/NativeStallWatchdog';
+import NativeStallWatchdog, { isSuspendedGap } from './native/NativeStallWatchdog';
 import NativeSubtitleRenderer from './native/NativeSubtitleRenderer';
 import NativeBmlHost, { isNativeDataBroadcastingEnabled } from './native/NativeBmlHost';
 import { resolveDataBroadcastingTime } from '../../../../src/model/service/dataBroadcasting/DataBroadcastingTime';
@@ -576,6 +576,8 @@ class NativeVideo extends Vue {
     // 再生が止まったままになったときの読み直し判定 (位置が進まない / buffering が続く)
     private stallWatchdog: NativeStallWatchdog = markRaw(new NativeStallWatchdog());
     private stallTimerId: number | null = null;
+    /** 直前の停止確認の時刻。確認の間隔が空いたら (JS が止まっていた) 計測を仕切り直す */
+    private lastStallCheckAt: number | null = null;
     // clock が報告した生の再生位置 (補間前)。停止の判定に使う
     private lastClockPosition: number | null = null;
     // 利用者が一時停止していない (再生を求めている) か。clock の一時停止報告で false になる
@@ -625,6 +627,7 @@ class NativeVideo extends Vue {
         this.refreshMuteSettings();
         this.refreshCmAutoSkip();
         document.addEventListener('keydown', this.onHotkey, true);
+        document.addEventListener('visibilitychange', this.onVisibilityChange);
         window.addEventListener('storage', this.onMuteStorage);
         window.addEventListener('jikkyo-comment-mute-settings-updated', this.refreshMuteSettings);
         this.pendingPosition = Math.max(0, this.initialPosition || 0);
@@ -650,6 +653,7 @@ class NativeVideo extends Vue {
         this.bmlHost?.dispose();
         this.bmlHost = null;
         document.removeEventListener('keydown', this.onHotkey, true);
+        document.removeEventListener('visibilitychange', this.onVisibilityChange);
         window.removeEventListener('storage', this.onMuteStorage);
         window.removeEventListener('jikkyo-comment-mute-settings-updated', this.refreshMuteSettings);
         document.documentElement.classList.remove('native-video-active');
@@ -1424,8 +1428,17 @@ class NativeVideo extends Vue {
     /** 再生を求めている間だけ停止を見て、必要なら読み直す。回数を使い切ったらエラーにする */
     private checkStall(): void {
         if (this.destroyed === true) return;
+        const now = performance.now();
+        // 背景・PiP から戻った直後は、止まっていた間の空きを「再生が止まっていた」と数えず、計測を仕切り直す
+        const suspended = isSuspendedGap(this.lastStallCheckAt, now);
+        this.lastStallCheckAt = now;
+        if (suspended === true) {
+            this.stallWatchdog.arm(now);
+
+            return;
+        }
         const action = this.stallWatchdog.observe({
-            now: performance.now(),
+            now,
             position: this.lastClockPosition,
             buffering: this.isBuffering,
             watching: this.isStallWatchActive(),
@@ -1439,6 +1452,14 @@ class NativeVideo extends Vue {
     }
 
     /** 停止を監視してよい状態か。一時停止・背景音声・画面非表示・シーク中・終了・エラーでは監視しない */
+    /** 画面が見えるようになった (背景・PiP から戻った)。止まっていた間を停止と数えないよう、停止の計測を仕切り直す */
+    private onVisibilityChange(): void {
+        if (document.visibilityState === 'visible') {
+            this.stallWatchdog.arm(performance.now());
+            this.lastStallCheckAt = null;
+        }
+    }
+
     private isStallWatchActive(): boolean {
         if (this.wantsPlayback === false || this.audioOnly === true || this.seekingRecorded === true || this.recovering === true) return false;
         if (this.ended === true || this.errorMessage !== '') return false;
