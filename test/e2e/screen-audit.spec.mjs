@@ -65,6 +65,8 @@ const screens = [
 
 for (const width of [320, 768, 1280]) {
     test(`主要画面の起動と横幅を確認する (${width}px)`, async ({ page, mockApi }) => {
+        // 1 テストで全画面を順に開くため、既定の 30 秒では CI で上限ぎりぎり (29〜31 秒) になる。画面数に比例させる
+        test.setTimeout(10_000 + screens.length * 5_000);
         await page.setViewportSize({ width, height: 800 });
         for (const [path, heading] of screens) {
             await test.step(path, async () => {
