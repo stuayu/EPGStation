@@ -1233,7 +1233,8 @@ class VideoContainer extends Vue {
     }
 
     private requestLiveReconnect(trigger: LiveStreamRecoveryTrigger, event?: apid.PlaybackDiagnosticEvent, underrunDurationMs = 0): void {
-        logApp('warn', 'live', `reconnect request trigger=${trigger} active=${this.liveRetryActive} attempt=${this.liveRetryAttempt}`);
+        // 単体テストはこのメソッドだけを取り出して実行するため、import した logApp ではなく AppLog.ts が登録する関数を使う
+        (globalThis as { __epgsAppLog?: (l: string, c: string, m: string) => void }).__epgsAppLog?.('warn', 'live', `reconnect request trigger=${trigger} active=${this.liveRetryActive} attempt=${this.liveRetryAttempt}`);
         if (this.liveRetryActive) {
             // 新しい backend が失敗したら、試行終了後の指数間隔で次を予約する。
             const pluginError = trigger === 'hls-fatal' || trigger === 'mpegts-complete' || trigger === 'mpegts-fatal-network';

@@ -21,6 +21,12 @@ export interface VideoFileMetadata {
     size?: number;
 }
 
+/**
+ * 取り込みフォルダーの自動監視で見つけた外部ファイルの状態
+ * missing: 元ファイルが見つからない / detached: 取り込みフォルダーの設定から外れた
+ */
+export type ImportStatus = 'missing' | 'detached';
+
 export default interface IVideoFileDB {
     restore(items: VideoFile[]): Promise<void>;
     insertOnce(videoFile: VideoFile): Promise<apid.VideoFileId>;
@@ -30,6 +36,8 @@ export default interface IVideoFileDB {
     deleteRecordedId(recordedId: apid.RecordedId): Promise<void>;
     updateMetadata(videoFileId: apid.VideoFileId, metadata: VideoFileMetadata): Promise<void>;
     updateStartAt(videoFileId: apid.VideoFileId, startAt: number): Promise<void>;
+    updateImportStatus(videoFileId: apid.VideoFileId, status: ImportStatus | null, at: number | null): Promise<void>;
+    findExternal(): Promise<VideoFile[]>;
     findId(videoFileId: apid.VideoFileId): Promise<VideoFile | null>;
     findAll(): Promise<VideoFile[]>;
     findWithoutMetadata(limit: number, offset?: number): Promise<VideoFile[]>;

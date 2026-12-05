@@ -29,7 +29,7 @@ import {
     normalizeImportFilePath,
 } from '../../../util/ImportDuplicateMatcher';
 import { isImportTsFile } from '../../../util/ImportTsFileExtension';
-import IRecordedApiModel, { NextUpOption, NextUpResult } from './IRecordedApiModel';
+import IRecordedApiModel, { ImportedItemsOption, NextUpOption, NextUpResult } from './IRecordedApiModel';
 import { buildRecordedRecordingResultIndex } from './RecordingResultIndex';
 
 @injectable()
@@ -630,6 +630,99 @@ export default class RecordedApiModel implements IRecordedApiModel {
         const newJobId = await this.ipc.recorded.retryImportJob(jobId);
 
         return newJobId === null ? null : { jobId: newJobId };
+    }
+
+    /**
+     * 取り込みフォルダーの自動監視の状況を取得する (Operator のメモリ上の状態を IPC 経由で取る)
+     * @return Promise<apid.ImportWatchStatus>
+     */
+    public async getImportWatchStatus(): Promise<apid.ImportWatchStatus> {
+        if (!isFeatureEnabled(this.configuration.getConfig(), 'externalFileImport')) {
+            throw new Error('ExternalFileImportFeatureIsDisabled');
+        }
+
+        return this.ipc.recorded.getImportWatchStatus();
+    }
+
+    /**
+     * 取り込みフォルダーを今すぐ再走査する (Operator が走査する)
+     * @return Promise<apid.ImportWatchScanResult>
+     */
+    public async scanImportWatch(): Promise<apid.ImportWatchScanResult> {
+        if (!isFeatureEnabled(this.configuration.getConfig(), 'externalFileImport')) {
+            throw new Error('ExternalFileImportFeatureIsDisabled');
+        }
+
+        return { started: await this.ipc.recorded.scanImportWatch() };
+    }
+
+    /**
+     * 取り込み済みの外部ファイル (register モード) の一覧を取得する
+     * @param option: ImportedItemsOption
+     * @return Promise<apid.ImportedItems>
+     */
+    public async getImportedItems(option: ImportedItemsOption): Promise<apid.ImportedItems> {
+        if (!isFeatureEnabled(this.configuration.getConfig(), 'externalFileImport')) {
+            throw new Error('ExternalFileImportFeatureIsDisabled');
+        }
+        if (typeof this.videoFileDB === 'undefined') {
+            return { items: [], total: 0, counts: { all: 0, ok: 0, missing: 0, detached: 0 } };
+        }
+
+        const all = await this.videoFileDB.findExternal();
+        const counts = { all: all.length, ok: 0, missing: 0, detached: 0 };
+        for (const video of all) {
+            if (video.importStatus === 'missing') counts.missing++;
+            else if (video.importStatus === 'detached') counts.detached++;
+            else counts.ok++;
+        }
+
+        const status = option.status ?? 'all';
+        const keyword = (option.keyword ?? '').trim().toLowerCase();
+        const filtered = all.filter(video => {
+            if (status === 'ok' && video.importStatus !== null) return false;
+            if ((status === 'missing' || status === 'detached') && video.importStatus !== status) return false;
+            if (
+                typeof option.dirName === 'string' &&
+                option.dirName !== '' &&
+                video.parentDirectoryName !== option.dirName
+            ) {
+                return false;
+            }
+
+            return keyword === '' || `${video.name} ${video.filePath}`.toLowerCase().includes(keyword);
+        });
+        // 状態が悪いもの (ファイルなし・設定から外れた) を先に、あとは新しい取り込みから
+        filtered.sort((a, b) => {
+            const rank = (v: { importStatus: string | null }): number => (v.importStatus === null ? 1 : 0);
+
+            return rank(a) - rank(b) || b.id - a.id;
+        });
+
+        const limit = Math.min(Math.max(option.limit ?? 50, 1), 200);
+        const offset = Math.max(option.offset ?? 0, 0);
+        const page = filtered.slice(offset, offset + limit);
+
+        const items: apid.ImportedItem[] = [];
+        for (const video of page) {
+            const recorded = await this.recordedDB.findId(video.recordedId);
+            items.push({
+                videoFileId: video.id,
+                recordedId: video.recordedId,
+                dirName: video.parentDirectoryName,
+                filePath: video.filePath,
+                name: video.name,
+                size: Number(video.size),
+                status:
+                    video.importStatus === 'missing' || video.importStatus === 'detached' ? video.importStatus : null,
+                statusAt: video.importStatusAt === null ? null : Number(video.importStatusAt),
+                recordedName: recorded?.name,
+                channelId: recorded?.channelId ?? undefined,
+                startAt: recorded?.startAt,
+            });
+        }
+
+        return { items, total: filtered.length, counts };
     }
 
     private async attachWatchHistories(items: apid.RecordedItem[]): Promise<void> {

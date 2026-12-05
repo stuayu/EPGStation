@@ -634,9 +634,11 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
     {
         key: 'importDirs',
         label: '外部録画ファイルの取り込みディレクトリ',
-        requiresRestart: true,
-        editable: 'ymlOnly',
-        reason: 'notYetWired',
+        hint: '外部 (EDCB など) で録画したファイルがあるフォルダー。録画済み画面の「取り込み」タブで追加・削除でき、変更は再起動なしで反映されます',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [],
+        customEditor: true,
     },
     {
         key: 'importDefaultMode',
@@ -665,16 +667,70 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
     {
         key: 'importWatch',
         label: '取り込みディレクトリを自動監視する',
-        requiresRestart: true,
+        hint: '設定したフォルダー配下の新しい録画ファイルを自動で取り込み、消えたファイルにも追従します。変更は再起動なしで反映されます',
+        requiresRestart: false,
         editable: 'gui',
         fields: [{ path: 'importWatch', label: '取り込みディレクトリを自動監視する', type: 'boolean' }],
     },
     {
         key: 'importWatchIntervalSec',
         label: '自動監視の間隔 (秒)',
-        requiresRestart: true,
+        hint: '定期的にフォルダーを調べる間隔。30〜86400、既定 300。共有フォルダーでは変更通知が届かないことがあるため、この定期走査が頼りになります',
+        requiresRestart: false,
         editable: 'gui',
         fields: [{ path: 'importWatchIntervalSec', label: '自動監視の間隔 (秒)', type: 'number' }],
+    },
+    {
+        key: 'importWatchRealtime',
+        label: 'ファイルの変更通知でも監視する',
+        hint: 'フォルダー内の追加・削除を検知したらすぐ調べます (既定 ON)。共有フォルダー (NAS など) で通知が届かない場合も、定期走査が働くため問題ありません',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [{ path: 'importWatchRealtime', label: 'ファイルの変更通知でも監視する', type: 'boolean' }],
+    },
+    {
+        key: 'importWatchOnMissing',
+        label: '元ファイルが無くなったときの扱い',
+        hint: '録画の登録だけが対象で、実ファイルには一切触れません。フォルダーに接続できない間は何もしません',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [
+            {
+                path: 'importWatchOnMissing',
+                label: '元ファイルが無くなったときの扱い',
+                type: 'select',
+                items: [
+                    { title: '「ファイルなし」の印を付けて残す (既定)', value: 'mark' },
+                    { title: '猶予の後に登録を削除する', value: 'delete' },
+                ],
+            },
+        ],
+    },
+    {
+        key: 'importWatchMissingGraceSec',
+        label: '登録を削除するまでの猶予 (秒)',
+        hint: '「猶予の後に登録を削除する」を選んだときの待ち時間。0〜2592000、既定 3600。共有フォルダーの一時的な切断で登録を失わないための安全装置です',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [{ path: 'importWatchMissingGraceSec', label: '登録を削除するまでの猶予 (秒)', type: 'number' }],
+    },
+    {
+        key: 'importWatchOnDirRemoved',
+        label: '取り込みフォルダーを設定から外したときの扱い',
+        hint: '外したフォルダー由来の録画の登録の扱い。実ファイルには一切触れません。削除は、外してから「登録を削除するまでの猶予」が過ぎてから行います',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [
+            {
+                path: 'importWatchOnDirRemoved',
+                label: '取り込みフォルダーを設定から外したときの扱い',
+                type: 'select',
+                items: [
+                    { title: '「設定から外れた」の印を付けて残す (既定)', value: 'keep' },
+                    { title: '猶予の後に登録を削除する', value: 'delete' },
+                ],
+            },
+        ],
     },
     {
         key: 'thumbnail',

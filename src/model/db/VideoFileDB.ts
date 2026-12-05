@@ -5,7 +5,7 @@ import ILogger from '../ILogger';
 import ILoggerModel from '../ILoggerModel';
 import IPromiseRetry from '../IPromiseRetry';
 import IDBOperator from './IDBOperator';
-import IVideoFileDB, { UpdateFilePathOption, VideoFileMetadata } from './IVideoFileDB';
+import IVideoFileDB, { ImportStatus, UpdateFilePathOption, VideoFileMetadata } from './IVideoFileDB';
 
 @injectable()
 export default class VideoFileDB implements IVideoFileDB {
@@ -177,6 +177,50 @@ export default class VideoFileDB implements IVideoFileDB {
 
         await this.promieRetry.run(() => {
             return queryBuilder.execute();
+        });
+    }
+
+    /**
+     * 外部ファイルの取り込み状態を更新する。status が null のときは正常に戻す (時刻も消す)
+     * @param videoFileId: apid.VideoFileId
+     * @param status: ImportStatus | null
+     * @param at: number | null 状態になった時刻 (ミリ秒)
+     * @return Promise<void>
+     */
+    public async updateImportStatus(
+        videoFileId: apid.VideoFileId,
+        status: ImportStatus | null,
+        at: number | null,
+    ): Promise<void> {
+        const connection = await this.op.getConnection();
+        const queryBuilder = connection
+            .createQueryBuilder()
+            .update(VideoFile)
+            .set({
+                importStatus: status,
+                importStatusAt: status === null ? null : at,
+            })
+            .where({ id: videoFileId });
+
+        await this.promieRetry.run(() => {
+            return queryBuilder.execute();
+        });
+    }
+
+    /**
+     * 取り込みで追加された外部ファイル (isExternalFile) を全件取得する
+     * @return Promise<VideoFile[]>
+     */
+    public async findExternal(): Promise<VideoFile[]> {
+        const connection = await this.op.getConnection();
+        const queryBuilder = connection
+            .getRepository(VideoFile)
+            .createQueryBuilder('videoFile')
+            .where('videoFile.isExternalFile = :external', { external: this.op.convertBoolean(true) })
+            .orderBy('videoFile.id', 'ASC');
+
+        return await this.promieRetry.run(() => {
+            return queryBuilder.getMany();
         });
     }
 

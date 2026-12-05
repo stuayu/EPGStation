@@ -2055,6 +2055,91 @@ export interface ImportScanResultItem {
 export type ImportEstimatedSource = 'ts' | 'programTxt' | 'fileName';
 
 /**
+ * 取り込みフォルダー 1 件ぶんの監視状況
+ */
+export interface ImportWatchDirStatus {
+    name: string;
+    path: string;
+    accessible: boolean;
+    watching: boolean;
+    candidateCount: number | null;
+    trackedCount: number;
+    missingCount: number;
+}
+
+/**
+ * 取り込みフォルダーの自動監視の状況
+ */
+export interface ImportWatchStatus {
+    enabled: boolean;
+    intervalSec: number;
+    realtime: boolean;
+    onMissing: 'mark' | 'delete';
+    missingGraceSec: number;
+    onDirRemoved: 'keep' | 'delete';
+    scanning: boolean;
+    lastScanStartedAt: number | null;
+    lastScanFinishedAt: number | null;
+    lastScanDurationMs: number | null;
+    lastScanImported: number;
+    lastScanFailed: number;
+    lastScanMarkedMissing: number;
+    lastScanMarkedDetached: number;
+    lastScanRestored: number;
+    lastScanDeleted: number;
+    lastScanError: string | null;
+    nextScanAt: number | null;
+    dirs: ImportWatchDirStatus[];
+}
+
+/**
+ * 手動の再走査の結果
+ */
+export interface ImportWatchScanResult {
+    // 走査を始めたら true。すでに走査中なら false
+    started: boolean;
+}
+
+/**
+ * 取り込み済みの外部ファイルの状態 (null は正常)
+ */
+export type ImportedItemStatus = 'missing' | 'detached';
+
+/**
+ * 取り込み済みの外部ファイル 1 件
+ */
+export interface ImportedItem {
+    videoFileId: VideoFileId;
+    recordedId: RecordedId;
+    dirName: string;
+    filePath: string;
+    name: string;
+    size: number;
+    status: ImportedItemStatus | null;
+    statusAt: number | null;
+    // 録画の番組情報 (取得できたときだけ)
+    recordedName?: string;
+    channelId?: ChannelId;
+    startAt?: number;
+}
+
+/**
+ * 取り込み済みの外部ファイルの一覧
+ */
+export interface ImportedItems {
+    items: ImportedItem[];
+    // 絞り込み後の総数
+    total: number;
+    // 状態ごとの件数 (絞り込み前)
+    counts: {
+        all: number;
+        ok: number;
+        missing: number;
+        detached: number;
+    };
+}
+
+/**
  * 取り込みディレクトリスキャン結果
  */
 export interface ImportScanResult {

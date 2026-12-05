@@ -33,6 +33,7 @@ export default class VideoUtil implements IVideoUtil {
     };
 
     private config: IConfigFile;
+    private configuration: IConfiguration;
     private videoFileDB: IVideoFileDB;
     private readonly aacDualMonoCache = new Map<string, Promise<boolean | undefined>>();
     private readonly secondAudioStreamCache = new Map<string, Promise<boolean>>();
@@ -42,7 +43,18 @@ export default class VideoUtil implements IVideoUtil {
         @inject('IVideoFileDB') videoFileDB: IVideoFileDB,
     ) {
         this.config = configuration.getConfig();
+        this.configuration = configuration;
         this.videoFileDB = videoFileDB;
+    }
+
+    /**
+     * 取り込みフォルダーの現在の値。GUI で変えたとき再起動なしで反映するため、設定のコピーではなく都度読む
+     * (テストなどで getImportDirs を持たない設定は、構築時の値を使う)
+     */
+    private getImportDirs(): { name: string; path: string }[] {
+        return typeof this.configuration.getImportDirs === 'function'
+            ? this.configuration.getImportDirs()
+            : (this.config.importDirs ?? []);
     }
 
     public async getFullFilePathFromId(videoFileId: apid.VideoFileId): Promise<string | null> {
@@ -74,11 +86,9 @@ export default class VideoUtil implements IVideoUtil {
         }
 
         // register モードで取り込んだ外部ファイルの実体は importDirs 配下にある
-        if (typeof this.config.importDirs !== 'undefined') {
-            for (const d of this.config.importDirs) {
-                if (d.name === name) {
-                    return d.path;
-                }
+        for (const d of this.getImportDirs()) {
+            if (d.name === name) {
+                return d.path;
             }
         }
 

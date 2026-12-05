@@ -4504,6 +4504,238 @@ components:
                     items:
                         $ref: '#/components/schemas/ImportRegisterItem'
 
+        ImportWatchDirStatus:
+            description: 取り込みフォルダー 1 件ぶんの監視状況
+            type: object
+            required:
+                - name
+                - path
+                - accessible
+                - watching
+                - candidateCount
+                - trackedCount
+                - missingCount
+            properties:
+                name:
+                    description: 取り込みフォルダー名 (config.importDirs の name)
+                    type: string
+                path:
+                    description: 実ディレクトリのパス
+                    type: string
+                accessible:
+                    description: 直近の走査でアクセスできたか (共有フォルダーの切断などで false)
+                    type: boolean
+                watching:
+                    description: ファイルの変更通知で監視できているか (false のときは定期走査だけで追従する)
+                    type: boolean
+                candidateCount:
+                    description: 直近の走査で見つかった取り込み候補の数 (未走査なら null)
+                    type: integer
+                    nullable: true
+                trackedCount:
+                    description: 取り込み済みの外部ファイル数
+                    type: integer
+                missingCount:
+                    description: そのうち、元ファイルが見つからないもの
+                    type: integer
+
+        ImportWatchStatus:
+            description: 取り込みフォルダーの自動監視の状況
+            type: object
+            required:
+                - enabled
+                - intervalSec
+                - realtime
+                - onMissing
+                - missingGraceSec
+                - onDirRemoved
+                - scanning
+                - lastScanStartedAt
+                - lastScanFinishedAt
+                - lastScanDurationMs
+                - lastScanImported
+                - lastScanFailed
+                - lastScanMarkedMissing
+                - lastScanMarkedDetached
+                - lastScanRestored
+                - lastScanDeleted
+                - lastScanError
+                - nextScanAt
+                - dirs
+            properties:
+                enabled:
+                    description: 自動監視を行うか (config.importWatch)
+                    type: boolean
+                intervalSec:
+                    description: 定期走査の間隔 (秒)
+                    type: integer
+                realtime:
+                    description: ファイルの変更通知 (fs.watch) でも監視するか
+                    type: boolean
+                onMissing:
+                    description: 元ファイルが無くなったときの扱い。mark は印を付けて残す、delete は猶予の後に登録だけを削除する
+                    type: string
+                    enum:
+                        - mark
+                        - delete
+                missingGraceSec:
+                    description: delete のとき、無くなってから登録を削除するまでの猶予 (秒)
+                    type: integer
+                onDirRemoved:
+                    description: 取り込みフォルダーを設定から外したときの扱い。keep は印を付けて残す、delete は猶予の後に登録だけを削除する
+                    type: string
+                    enum:
+                        - keep
+                        - delete
+                scanning:
+                    description: いま走査中か
+                    type: boolean
+                lastScanStartedAt:
+                    description: 直近の走査の開始時刻 (UNIX 時刻・ミリ秒)。未走査なら null
+                    type: integer
+                    format: int64
+                    nullable: true
+                lastScanFinishedAt:
+                    description: 直近の走査の終了時刻 (UNIX 時刻・ミリ秒)。未走査なら null
+                    type: integer
+                    format: int64
+                    nullable: true
+                lastScanDurationMs:
+                    description: 直近の走査の所要時間 (ミリ秒)。未走査なら null
+                    type: integer
+                    nullable: true
+                lastScanImported:
+                    description: 直近の走査で取り込んだ件数
+                    type: integer
+                lastScanFailed:
+                    description: 直近の走査で取り込みに失敗した件数
+                    type: integer
+                lastScanMarkedMissing:
+                    description: 直近の走査で「ファイルなし」の印を付けた件数
+                    type: integer
+                lastScanMarkedDetached:
+                    description: 直近の走査で「設定から外れた」の印を付けた件数
+                    type: integer
+                lastScanRestored:
+                    description: 直近の走査で正常へ戻した件数
+                    type: integer
+                lastScanDeleted:
+                    description: 直近の走査で登録を削除した件数
+                    type: integer
+                lastScanError:
+                    description: 直近の走査の失敗の理由。無ければ null
+                    type: string
+                    nullable: true
+                nextScanAt:
+                    description: 次の定期走査の予定時刻 (UNIX 時刻・ミリ秒)。自動監視が無効なら null
+                    type: integer
+                    format: int64
+                    nullable: true
+                dirs:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ImportWatchDirStatus'
+
+        ImportWatchScanResult:
+            description: 手動の再走査の結果
+            type: object
+            required:
+                - started
+            properties:
+                started:
+                    description: 走査を始めたら true。すでに走査中なら false
+                    type: boolean
+
+        ImportedItemStatus:
+            description: 取り込み済みの外部ファイルの状態 (省略は正常)
+            type: string
+            enum:
+                - missing
+                - detached
+
+        ImportedItem:
+            description: 取り込み済みの外部ファイル 1 件
+            type: object
+            required:
+                - videoFileId
+                - recordedId
+                - dirName
+                - filePath
+                - name
+                - size
+                - status
+                - statusAt
+            properties:
+                videoFileId:
+                    $ref: '#/components/schemas/VideoFileId'
+                recordedId:
+                    $ref: '#/components/schemas/RecordedId'
+                dirName:
+                    description: 取り込みフォルダー名
+                    type: string
+                filePath:
+                    description: 取り込みフォルダーからの相対パス
+                    type: string
+                name:
+                    description: ファイル名
+                    type: string
+                size:
+                    description: ファイルサイズ (バイト)
+                    type: integer
+                    format: int64
+                status:
+                    description: 状態。null は正常
+                    allOf:
+                        - $ref: '#/components/schemas/ImportedItemStatus'
+                    nullable: true
+                statusAt:
+                    description: 状態になった時刻 (UNIX 時刻・ミリ秒)。正常なら null
+                    type: integer
+                    format: int64
+                    nullable: true
+                recordedName:
+                    description: 録画の番組名
+                    type: string
+                channelId:
+                    $ref: '#/components/schemas/ChannelId'
+                startAt:
+                    description: 録画の開始時刻 (UNIX 時刻・ミリ秒)
+                    type: integer
+                    format: int64
+
+        ImportedItems:
+            description: 取り込み済みの外部ファイルの一覧
+            type: object
+            required:
+                - items
+                - total
+                - counts
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ImportedItem'
+                total:
+                    description: 絞り込み後の総数
+                    type: integer
+                counts:
+                    description: 状態ごとの件数 (絞り込み前)
+                    type: object
+                    required:
+                        - all
+                        - ok
+                        - missing
+                        - detached
+                    properties:
+                        all:
+                            type: integer
+                        ok:
+                            type: integer
+                        missing:
+                            type: integer
+                        detached:
+                            type: integer
+
         ImportJobStartResult:
             description: 取り込みジョブ開始結果
             type: object

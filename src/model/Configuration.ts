@@ -5,7 +5,7 @@ import * as path from 'path';
 import urljoin from 'url-join';
 import EncodePresets from '../util/EncodePresets';
 import { mergeConfigOverlay, sanitizeConfigOverlay } from './config/ConfigOverlay';
-import IConfigFile from './IConfigFile';
+import IConfigFile, { ImportDirInfo } from './IConfigFile';
 import IConfiguration from './IConfiguration';
 import ILogger from './ILogger';
 import ILoggerModel from './ILoggerModel';
@@ -315,6 +315,14 @@ class Configuration implements IConfiguration {
     }
 
     /**
+     * 取り込みフォルダー (importDirs) の現在の値を、コピーせずに返す。書き換えないこと
+     * @return ImportDirInfo[]
+     */
+    public getImportDirs(): ImportDirInfo[] {
+        return this.config.importDirs ?? [];
+    }
+
+    /**
      * config.yml をそのまま読んだ値を返す (GUI で「ファイルの値」を見せるために使う)
      * @return IConfigFile
      */
@@ -435,6 +443,10 @@ namespace Configuration {
         importFileNamePatterns: [],
         importWatch: false,
         importWatchIntervalSec: 300,
+        importWatchRealtime: true,
+        importWatchOnMissing: 'mark',
+        importWatchMissingGraceSec: 3600,
+        importWatchOnDirRemoved: 'keep',
         recording: {
             resultRetentionDays: 90,
             programStreamMode: 'service',

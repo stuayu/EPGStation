@@ -1,4 +1,4 @@
-import IConfigFile from './IConfigFile';
+import IConfigFile, { ImportDirInfo } from './IConfigFile';
 
 export default interface IConfiguration {
     /**
@@ -15,6 +15,12 @@ export default interface IConfiguration {
      * 基準として使う (getFileConfig() は既定値補完後の値なので出自判定には使えない)。
      */
     getRawFileConfig(): Record<string, unknown>;
+    /**
+     * 取り込みフォルダー (importDirs) の現在の値。getConfig() のようなコピーを作らないため、
+     * 動画ファイルごとに呼ぶ経路でも軽い。返された配列は書き換えないこと。
+     * GUI で取り込みフォルダーを変えたとき、再起動なしで反映するために、設定のコピーを持たずここから読む
+     */
+    getImportDirs(): ImportDirInfo[];
     /**
      * 既定値 (Configuration.DEFAULT_VALUE) のコピー
      */

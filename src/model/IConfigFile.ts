@@ -424,6 +424,14 @@ export default interface IConfigFile {
     importWatch?: boolean;
     // 自動監視の実行間隔 (秒)
     importWatchIntervalSec?: number;
+    // ファイルの変更通知 (fs.watch) でも走査するか (既定 true)。通知が届かない共有フォルダーでは定期走査だけが頼り
+    importWatchRealtime?: boolean;
+    // 元ファイルが無くなったときの扱い (既定 mark)。mark: 「ファイルなし」の印を付けて残す / delete: 猶予の後に登録だけを削除する
+    importWatchOnMissing?: 'mark' | 'delete';
+    // importWatchOnMissing が delete のとき、無くなってから登録を削除するまでの猶予 (秒。既定 3600)
+    importWatchMissingGraceSec?: number;
+    // 取り込みフォルダーの設定から外れたときの扱い (既定 keep)。keep: 「設定から外れた」の印を付けて残す / delete: 猶予の後に登録だけを削除する
+    importWatchOnDirRemoved?: 'keep' | 'delete';
 
     // 録画開始のリトライ方針。
     // 前番組の延長 (放送時刻未定) で開始が遅れている場合と、チューナー異常とを分けて扱う

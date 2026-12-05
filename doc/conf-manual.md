@@ -144,7 +144,7 @@ config.yml 自体は変更されない。また、画面で編集した値を co
 
 `https` / `uid` / `gid` / `notifications` (config.yml 側) / `metadataChannelMappingPath` /
 `metadataSharedDataUrl` / `metadataSharedDataUpdateIntervalMs` / `seriesStartup` / `seriesRepair` / `seriesQualityInspection` /
-`dataBroadcasting` / `metadataDefaults` / `seriesDefaults` / `importDirs` / `encodePresets` /
+`dataBroadcasting` / `metadataDefaults` / `seriesDefaults` / `encodePresets` /
 `urlscheme` / `kodiHosts`。このうち `metadataDefaults` / `seriesDefaults` は画面 (システム設定)
 側に対応項目があり、そちらが未入力のときにのみ使われる既定値という位置づけである。
 
@@ -1270,6 +1270,40 @@ transfer:
 - `waitWhileRecordingCount`: 録画中の本数がこの値以上なら新規の転送を開始しない (既定 1、0 で録画を待たない)。実行中の転送は止めない。
 - `finalizeDelaySec`: FINALIZE の前に待つ秒数 (0〜60、既定 0)。機器によっては待ちが要る。
 - `receivePort`: ダビング受信の待受ポート (既定 57000)。
+
+### 取り込みフォルダーの監視 (importDirs / importWatch*)
+
+EDCB など EPGStation の外で録画したファイルを、フォルダーごと監視して取り込み、追加・削除に追従させる設定。画面は **録画済み > 「取り込み」タブ** の「監視設定」から編集できる (保存した値は GUI の差分として保存され、`config.yml` には書き戻さない)。**値は実行のたびに読み直すため、Operator の再起動は要らない**。`featureFlags.externalFileImport` が有効なときだけ使える。
+
+```yaml
+importDirs:
+    - name: edcb
+      path: '/mnt/edcb/recorded'
+importDefaultMode: register
+importWatch: true
+importWatchIntervalSec: 300
+importWatchRealtime: true
+importWatchOnMissing: mark
+importWatchMissingGraceSec: 3600
+importWatchOnDirRemoved: keep
+```
+
+- `importDirs`: 監視するフォルダーの一覧。`name` は英数字と `_ . -` の 64 文字まで (録画の登録に親ディレクトリ名として保存される。`tmp` と録画ディレクトリ名は使えない。名前を変えると、そのフォルダー由来の録画は「設定から外れた」扱いになる)、`path` は絶対パス。配下のサブフォルダーも対象。
+- `importDefaultMode`: `register` は元ファイルを動かさず登録だけを行う (既定)。`move` は録画ディレクトリへ移動する。**追加・削除への追従の対象は `register` で取り込んだファイルだけ** (`move` は録画ディレクトリへ移した時点で EPGStation の管理下になる)。
+- `importWatch`: `true` にすると、フォルダーを自動で監視する (既定 `false`)。画面の「今すぐ再走査」は、これが `false` でも使える。
+- `importWatchIntervalSec`: 定期走査の間隔 (秒、30〜86400、既定 300)。
+- `importWatchRealtime`: ファイルの変更通知 (`fs.watch`) でも監視し、追加・削除をすぐ検知する (既定 `true`)。**NAS などの共有フォルダーでは変更通知が届かないことがある**が、定期走査が働くので追従できる。通知が使えないフォルダーは、「取り込み」タブに「定期走査のみ」と表示する。
+- `importWatchOnMissing`: 取り込み済みの元ファイルが無くなったときの扱い。`mark` (既定) は「ファイルなし」の印を付けて残す。`delete` は印を付けてから猶予 (`importWatchMissingGraceSec`) が過ぎたとき、**登録だけ**を削除する。元ファイルが戻れば、印は自動で外れる。
+- `importWatchMissingGraceSec`: `delete` のとき、無くなってから登録を削除するまでの猶予 (秒、0〜2592000、既定 3600)。
+- `importWatchOnDirRemoved`: フォルダーを `importDirs` から外したときの扱い。`keep` (既定) は「設定から外れた」の印を付けて残す (フォルダーを設定へ戻せば再生できる)。`delete` は印を付けてから猶予が過ぎたとき、**登録だけ**を削除する。
+
+**安全装置** (実ファイルには一切触れず、登録だけを扱う):
+
+- フォルダーに触れない間 (共有フォルダーの切断・マウント解除) は、何も判断しない。
+- 1 つのフォルダーで一度に大半 (5 件以上かつ 80% 以上) のファイルが無いと判定されたときは、フォルダーの切断とみなし、削除しない (印だけを付ける)。
+- 削除は、印を付けてから猶予が過ぎたときだけ行う (config の一時的な読み違いでも、登録を失わない)。
+- プロテクトされた録画は削除せず、印のまま残す。
+- 書き込み中のファイル (最後の更新から 30 秒未満) は取り込まず、落ち着いてから取り込む。
 
 ### dlnaMediaServer
 

@@ -1,7 +1,7 @@
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../../../api';
 import IRepositoryModel from '../IRepositoryModel';
-import IRecordedApiModel, { NextUpRequestOption, NextUpResponse } from './IRecordedApiModel';
+import IRecordedApiModel, { ImportedItemsRequestOption, NextUpRequestOption, NextUpResponse } from './IRecordedApiModel';
 
 @injectable()
 export default class RecordedApiModel implements IRecordedApiModel {
@@ -172,6 +172,31 @@ export default class RecordedApiModel implements IRecordedApiModel {
             if (error?.response?.status === 404) return null;
             throw error;
         }
+    }
+
+    /**
+     * 取り込みフォルダーの自動監視の状況を取得する
+     * @return Promise<apid.ImportWatchStatus>
+     */
+    public async getImportWatchStatus(): Promise<apid.ImportWatchStatus> {
+        return (await this.repository.get('/recorded/import/watch')).data;
+    }
+
+    /**
+     * 取り込みフォルダーを今すぐ再走査する
+     * @return Promise<apid.ImportWatchScanResult>
+     */
+    public async scanImportWatch(): Promise<apid.ImportWatchScanResult> {
+        return (await this.repository.post('/recorded/import/watch/scan')).data;
+    }
+
+    /**
+     * 取り込み済みの外部ファイルの一覧を取得する
+     * @param option: ImportedItemsRequestOption
+     * @return Promise<apid.ImportedItems>
+     */
+    public async getImportedItems(option: ImportedItemsRequestOption = {}): Promise<apid.ImportedItems> {
+        return (await this.repository.get('/recorded/import/items', { params: option })).data;
     }
 
     /**

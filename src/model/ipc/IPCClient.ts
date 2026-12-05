@@ -5,6 +5,7 @@ import { OperatorFinishEncodeInfo } from '../event/IOperatorEncodeEvent';
 import ILogger from '../ILogger';
 import ILoggerModel from '../ILoggerModel';
 import { ImportJobId } from '../operator/recorded/IImportJobManageModel';
+import { ImportWatchStatus } from '../operator/recorded/IImportWatchManageModel';
 import {
     AddVideoFileOption,
     ImportedExternalRecordedFileOption,
@@ -479,6 +480,18 @@ export default class IPCClient implements IIPCClient {
                     args: {
                         jobId: jobId,
                     },
+                });
+            },
+            getImportWatchStatus: () => {
+                return this.send<ImportWatchStatus>({
+                    model: ModelName.recorded,
+                    func: RecordedFunctions.getImportWatchStatus,
+                });
+            },
+            scanImportWatch: () => {
+                return this.send<boolean>({
+                    model: ModelName.recorded,
+                    func: RecordedFunctions.scanImportWatch,
                 });
             },
         };

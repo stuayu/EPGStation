@@ -42,6 +42,22 @@ export default class VideoFile extends BaseEntity {
     })
     public isExternalFile: boolean = false;
 
+    // 取り込みフォルダーの自動監視で見つけた、外部ファイルの状態。
+    // null: 正常 / 'missing': 元ファイルが見つからない / 'detached': 取り込みフォルダーの設定から外れた
+    @Column({
+        type: 'varchar',
+        length: 16,
+        nullable: true,
+    })
+    public importStatus: string | null = null;
+
+    // importStatus になった時刻 (UNIX 時刻・ミリ秒)。null のときは null
+    @Column({
+        type: 'bigint',
+        nullable: true,
+    })
+    public importStatusAt: number | null = null;
+
     // --- ffprobe で実測した動画メタデータ (未解析なら null) ---
 
     // 実測の動画長 (秒)

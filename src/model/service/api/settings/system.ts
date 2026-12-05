@@ -10,6 +10,7 @@ const fail = (res: any, e: unknown) => {
         x.startsWith('UnknownAppSetting') ||
         x === 'AppSettingsMustBeObject' ||
         x.startsWith('AppSettingInvalid') ||
+        x.startsWith('ImportDirsInvalid') ||
         x === 'AppSettingSecretKeyIsNotConfigured'
     )
         api.responseError(res, { code: 400, message: x });

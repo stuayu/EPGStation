@@ -8,6 +8,7 @@ import * as apid from '../../../api';
 import IAppSettingChangeEvent from '../event/IAppSettingChangeEvent';
 import IOperatorEncodeEvent, { OperatorFinishEncodeInfo } from '../event/IOperatorEncodeEvent';
 import IImportJobManageModel, { ImportJobId } from '../operator/recorded/IImportJobManageModel';
+import IImportWatchManageModel from '../operator/recorded/IImportWatchManageModel';
 import IRecordedManageModel, {
     AddVideoFileOption,
     ImportedExternalRecordedFileOption,
@@ -69,6 +70,7 @@ export default class IPCServer implements IIPCServer {
     private reservationManage: IReservationManageModel;
     private recordedManage: IRecordedManageModel;
     private importJobManage: IImportJobManageModel;
+    private importWatchManage: IImportWatchManageModel;
     private recordedTagManage: IRecordedTagManadeModel;
     private recordingManage: IRecordingManageModel;
     private ruleManage: IRuleManageModel;
@@ -106,10 +108,12 @@ export default class IPCServer implements IIPCServer {
         @inject('ISeriesRepairManageModel') seriesRepairManage: ISeriesRepairManageModel,
         @inject('ISeriesQualityInspectionManageModel')
         seriesQualityInspectionManage: ISeriesQualityInspectionManageModel,
+        @inject('IImportWatchManageModel') importWatchManage: IImportWatchManageModel,
     ) {
         this.reservationManage = reservationManage;
         this.recordedManage = recordedManage;
         this.importJobManage = importJobManage;
+        this.importWatchManage = importWatchManage;
         this.recordedTagManage = recordedTagManage;
         this.recordingManage = recordingManage;
         this.ruleManage = ruleManage;
@@ -588,6 +592,16 @@ export default class IPCServer implements IIPCServer {
             const jobId = this.getArgsValue<ImportJobId>(msg, 'jobId');
 
             return this.importJobManage.retryFailed(jobId);
+        };
+
+        // getImportWatchStatus
+        index[RecordedFunctions.getImportWatchStatus] = async () => {
+            return this.importWatchManage.getStatus();
+        };
+
+        // scanImportWatch
+        index[RecordedFunctions.scanImportWatch] = async () => {
+            return this.importWatchManage.scanNow();
         };
 
         return index;

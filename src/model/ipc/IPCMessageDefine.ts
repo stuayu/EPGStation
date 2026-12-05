@@ -180,6 +180,8 @@ export enum RecordedFunctions {
     startImportJob = 'startImportJob',
     getImportJobStatus = 'getImportJobStatus',
     retryImportJob = 'retryImportJob',
+    getImportWatchStatus = 'getImportWatchStatus',
+    scanImportWatch = 'scanImportWatch',
 }
 
 /**

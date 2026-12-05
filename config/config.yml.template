@@ -212,7 +212,11 @@ recorded:
 # importDefaultMode: register # register: 元ファイルを移動せず登録のみ行う / move: 録画ディレクトリへ移動する
 # importFileNamePatterns: [] # EDCB ファイル名推定用のカスタム正規表現 (named capture group: year,month,day,hour,min,sec,name,channel)
 # importWatch: false # true にすると importDirs を定期的に監視し新規ファイルを自動取り込みする
-# importWatchIntervalSec: 300
+# importWatchIntervalSec: 300 # 定期走査の間隔 (秒、30〜86400)。共有フォルダー (NAS) は変更通知が届かないことがあるため、この走査が頼り
+# importWatchRealtime: true # ファイルの変更通知 (fs.watch) でも監視する。届かない環境でも定期走査が働く
+# importWatchOnMissing: mark # 元ファイルが無くなったとき。mark: 「ファイルなし」の印を付けて残す / delete: 猶予の後に登録だけを削除する (実ファイルには触れない)
+# importWatchMissingGraceSec: 3600 # delete のとき、無くなってから登録を削除するまでの猶予 (秒)。共有フォルダーの一時的な切断への安全装置
+# importWatchOnDirRemoved: keep # importDirs から外したとき。keep: 「設定から外れた」の印を付けて残す / delete: 猶予の後に登録だけを削除する
 
 # thumbnail: '%ROOT%/thumbnail'
 # thumbnailSize: 480x270

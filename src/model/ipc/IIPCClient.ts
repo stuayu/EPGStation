@@ -10,6 +10,7 @@ import { DlnaDtcpPlaybackStartOption } from '../dlna/playback/IDlnaDtcpPlaybackM
 import * as apid from '../../../api';
 import { OperatorFinishEncodeInfo } from '../event/IOperatorEncodeEvent';
 import { ImportJobId, ImportJobStatus } from '../operator/recorded/IImportJobManageModel';
+import { ImportWatchStatus } from '../operator/recorded/IImportWatchManageModel';
 import {
     AddVideoFileOption,
     ImportedExternalRecordedFileOption,
@@ -53,6 +54,8 @@ export interface IPCRecordedManageModel {
     startImportJob(items: ImportedExternalRecordedFileOption[]): Promise<ImportJobId>;
     getImportJobStatus(jobId: ImportJobId): Promise<ImportJobStatus | null>;
     retryImportJob(jobId: ImportJobId): Promise<ImportJobId | null>;
+    getImportWatchStatus(): Promise<ImportWatchStatus>;
+    scanImportWatch(): Promise<boolean>;
 }
 
 export interface IPCRecordedTagManageModel {

@@ -51,6 +51,7 @@ class RecordedManageModel implements IRecordedManageModel {
 
     private log: ILogger;
     private config: IConfigFile;
+    private configuration: IConfiguration;
     private recordedDB: IRecordedDB;
     private channelDB: IChannelDB;
     private videoFileDB: IVideoFileDB;
@@ -85,6 +86,7 @@ class RecordedManageModel implements IRecordedManageModel {
     ) {
         this.log = logger.getLogger();
         this.config = configuration.getConfig();
+        this.configuration = configuration;
         this.recordedDB = recordedDB;
         this.channelDB = channelDB;
         this.videoFileDB = videoFileDB;
@@ -664,7 +666,11 @@ class RecordedManageModel implements IRecordedManageModel {
         options: ImportedExternalRecordedFileOption[],
         context?: ImportedExternalRecordedFileContext,
     ): Promise<ImportedExternalRecordedFileResult[]> {
-        const importDirs = this.config.importDirs ?? [];
+        // 取り込みフォルダーは GUI で変えると再起動なしで変わるため、構築時のコピーではなく現在の値を読む
+        const importDirs =
+            typeof this.configuration.getImportDirs === 'function'
+                ? this.configuration.getImportDirs()
+                : (this.config.importDirs ?? []);
         const results: ImportedExternalRecordedFileResult[] = [];
         // 登録済みパスはバッチまたはジョブの先頭で 1 回だけ集める
         const importedPathSet =

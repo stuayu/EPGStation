@@ -179,6 +179,19 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - iOS / iPadOS のオフライン original-hevc fMP4 保存 → 2026-09-17
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
+## 2026-12-06
+
+### 取り込みフォルダーの監視を GUI で管理でき、追加・削除に追従するようにした
+
+- **録画済み画面に「取り込み」タブを追加**: 監視の状況 (自動監視の有効・無効、直近の走査の結果、次の走査)、フォルダーごとの状態 (アクセスできるか、変更通知で監視できているか、取り込み済み・ファイルなしの件数)、取り込み済みの外部ファイルの一覧 (状態・フォルダー・キーワードで絞り込み) を見られる。「今すぐ再走査」と「監視設定」(フォルダーの追加・削除、監視の設定) もここから行う。変更は再起動なしで反映される。
+- **追加・削除への追従**: 定期走査に加え、ファイルの変更通知 (`fs.watch`) でも走査する (`importWatchRealtime`、既定 ON)。通知が届かない NAS などの共有フォルダーは、定期走査だけで追従する (どちらのフォルダーでも使える)。元ファイルが無くなったとき (`importWatchOnMissing`: `mark` = 「ファイルなし」の印を付けて残す / `delete` = 猶予の後に登録だけを削除) と、フォルダーを設定から外したとき (`importWatchOnDirRemoved`: `keep` / `delete`) の扱いを設定で選べる。**実ファイルには一切触れない**。
+- **安全装置**: フォルダーに触れない間は何も判断しない。一度に大半のファイルが無いと判定されたときはフォルダーの切断とみなして削除しない。削除は印を付けてから猶予 (`importWatchMissingGraceSec`、既定 3600 秒) が過ぎたときだけ。プロテクトされた録画は削除しない。書き込み中のファイル (更新から 30 秒未満) は取り込まない。
+- **DB**: `video_file` に `importStatus` (`missing` / `detached` / null) と `importStatusAt` を追加 (sqlite / mysql のマイグレーション `AddVideoFileImportStatus`)。
+- **API**: `GET /api/recorded/import/watch` (状況)、`POST /api/recorded/import/watch/scan` (再走査)、`GET /api/recorded/import/items` (一覧)。状況は Operator のメモリ上の状態を IPC (`getImportWatchStatus` / `scanImportWatch`) で取る。`PUT /api/settings/system` の `config.importDirs` は、名前の形式・重複・録画ディレクトリ名との衝突・相対パスを保存前に検証する (`ImportDirsInvalid`)。
+- **不具合の修正**: 監視が複数の取り込みフォルダーの先頭の名前を、すべての新規ファイルの親ディレクトリ名にしていた (2 つ目以降のフォルダーのファイルが、1 つ目のフォルダーのものとして登録されていた)。見つけたフォルダーの名前を使う。`VideoUtil` と `RecordedManageModel` は取り込みフォルダーを構築時のコピーで持っていたため、画面で変えても反映されなかった。`IConfiguration.getImportDirs()` から都度読む。
+- 設定項目: `importWatchRealtime` / `importWatchOnMissing` / `importWatchMissingGraceSec` / `importWatchOnDirRemoved` を追加。`importDirs` / `importWatch` / `importWatchIntervalSec` は再起動不要になった (`importDirs` は GUI 編集可能 (`customEditor`) になった)。
+- 注意: 実機の NAS・SMB・NFS での変更通知の挙動は未確認 (定期走査で追従する設計)。実サーバーでの確認は未実施。
+
 ## 2026-12-05
 
 ### PiP・バックグラウンド移行で、音声が切れる・映像が出なくなる不具合を直した

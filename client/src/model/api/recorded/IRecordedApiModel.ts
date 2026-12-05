@@ -38,4 +38,16 @@ export default interface IRecordedApiModel {
     startImportJob(option: apid.ImportRegisterOption): Promise<apid.ImportJobStartResult>;
     getImportJobStatus(jobId: string): Promise<apid.ImportJobStatus | null>;
     retryImportJob(jobId: string): Promise<apid.ImportJobStartResult | null>;
+    getImportWatchStatus(): Promise<apid.ImportWatchStatus>;
+    scanImportWatch(): Promise<apid.ImportWatchScanResult>;
+    getImportedItems(option?: ImportedItemsRequestOption): Promise<apid.ImportedItems>;
+}
+
+/** 取り込み済みの外部ファイル一覧の絞り込み条件 */
+export interface ImportedItemsRequestOption {
+    status?: 'all' | 'ok' | 'missing' | 'detached';
+    dirName?: string;
+    keyword?: string;
+    limit?: number;
+    offset?: number;
 }

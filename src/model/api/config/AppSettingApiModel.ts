@@ -21,6 +21,7 @@ import IAppSettingApiModel, {
     EditableConfig,
 } from './IAppSettingApiModel';
 import IHardwareEncoderDetector from '../../encoder/IHardwareEncoderDetector';
+import { validateImportDirs } from '../../recorded/import/ImportDirsValidator';
 
 export function validateAppSettings(value: unknown): asserts value is Record<string, unknown> {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -243,6 +244,13 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
         // config.yml への重ね書きは編集を許可したキーだけに絞る
         if (typeof value.config !== 'undefined') {
             const overlay = sanitizeConfigOverlay(value.config);
+            // 取り込みフォルダーは DB の親ディレクトリ名として使うため、名前の衝突・重複・相対パスを保存前に拒否する
+            if (typeof overlay.importDirs !== 'undefined') {
+                overlay.importDirs = validateImportDirs(
+                    overlay.importDirs,
+                    (this.configuration.getConfig().recorded ?? []).map(dir => dir.name),
+                );
+            }
             // 伏せ字 (maskConfig() が返した値) のまま送り返された項目は「変更なし」とみなし、
             // 既存の秘密情報が伏せ字で上書きされる事故を防ぐため全て取り除く (§指摘6の汎用化)
             const withoutMaskedPlaceholders = AppSettingApiModel.stripMaskedPlaceholders(overlay) as Record<

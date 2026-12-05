@@ -45,16 +45,18 @@
             </template>
         </TitleBar>
         <v-tabs
-            v-if="isDlnaVisible === true"
+            v-if="isDlnaVisible === true || isImportWatchVisible === true"
             v-model="sourceMode"
             density="compact"
             class="source-tabs"
             color="primary"
         >
             <v-tab value="local">ローカル</v-tab>
-            <v-tab value="dlna">外部機器</v-tab>
+            <v-tab v-if="isDlnaVisible === true" value="dlna">外部機器</v-tab>
+            <v-tab v-if="isImportWatchVisible === true" value="import" data-testid="recorded-import-tab">取り込み</v-tab>
         </v-tabs>
         <DlnaBrowser v-if="sourceMode === 'dlna'"></DlnaBrowser>
+        <RecordedImportWatch v-else-if="sourceMode === 'import'"></RecordedImportWatch>
         <template v-else-if="isShowAsSeries === true">
             <v-container>
                 <v-alert type="info" class="mb-3">シリーズ表示 (試験的)。作品ごとにまとめて表示します。従来表示に戻すには右上のアイコンをクリックしてください。</v-alert>
@@ -122,6 +124,7 @@
 import Pagination from '@/components/pagination/Pagination.vue';
 import RecordedCleanupDialog from '@/components/recorded/RecordedCleanupDialog.vue';
 import RecordedImportDialog from '@/components/recorded/RecordedImportDialog.vue';
+import RecordedImportWatch from '@/components/recorded/import/RecordedImportWatch.vue';
 import RecordedItems from '@/components/recorded/RecordedItems.vue';
 import RecordedMainMenu from '@/components/recorded/RecordedMainMenu.vue';
 import RecordedMultipleDeletionDialog from '@/components/recorded/RecordedMultipleDeletionDialog.vue';
@@ -161,6 +164,7 @@ import { getOfflineVideoKey } from '../../../src/util/OfflineUxUtil';
         RecordedMultipleEncodeDialog,
         RecordedCleanupDialog,
         RecordedImportDialog,
+        RecordedImportWatch,
     },
 })
 class Recorded extends Vue {
@@ -171,7 +175,7 @@ class Recorded extends Vue {
     public isOpenImportDialog: boolean = false;
 
     // 表示元。既定はローカルの録画 (外部機器は DLNA が有効なときだけ選べる)
-    public sourceMode: 'local' | 'dlna' = 'local';
+    public sourceMode: 'local' | 'dlna' | 'import' = 'local';
     private dlnaBrowseState: IDlnaBrowseState = container.get<IDlnaBrowseState>('IDlnaBrowseState');
 
     private isVisibilityHidden: boolean = false;
@@ -196,6 +200,13 @@ class Recorded extends Vue {
     /**
      * 外部機器 (DLNA) のタブを出すか。DLNA が無効 (または状態が取れない) ときは出さない
      */
+    /**
+     * 取り込みフォルダーの監視 (「取り込み」タブ) を出すか。外部録画ファイルの取り込み機能が有効なときだけ出す
+     */
+    get isImportWatchVisible(): boolean {
+        return isFeatureEnabled(this.serverConfigModel.getConfig(), 'externalFileImport');
+    }
+
     get isDlnaVisible(): boolean {
         return this.dlnaBrowseState.isFeatureAvailable();
     }
@@ -261,7 +272,7 @@ class Recorded extends Vue {
         } catch (err) {
             console.error(err);
         }
-        if (this.isDlnaVisible === false) {
+        if (this.sourceMode === 'dlna' && this.isDlnaVisible === false) {
             this.sourceMode = 'local';
         }
     }
