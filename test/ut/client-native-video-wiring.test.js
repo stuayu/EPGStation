@@ -175,3 +175,11 @@ test('録画 HLS の読み直し (シーク) は、読み込みの前に映像�
     const load = body.indexOf('loadNativePlayer(');
     assert.ok(sync !== -1 && load !== -1 && sync < load, 'loadNativePlayer の前に syncRect を呼ぶ');
 });
+
+test('字幕が使えるときは、操作バーに字幕の切り替えボタンが出る (設定メニューの中だけにしない)', () => {
+    const button = controls.match(/<v-btn v-if="hasSubtitles"[^>]*native-video-subtitle-toggle[\s\S]*?<\/v-btn>/);
+    assert.notEqual(button, null, '字幕ボタンが無い');
+    assert.match(button[0], /@click="\$emit\('toggleSubtitles'\)"/);
+    assert.match(button[0], /aria-pressed="subtitlesVisible"/);
+    assert.match(nativeVideo, /@toggle-subtitles="toggleSubtitles"/);
+});

@@ -35,6 +35,9 @@
                 <button v-else-if="isLive" type="button" class="native-video-live" aria-label="ライブの最新位置へ移動" :disabled="!ready" @click="$emit('syncLive')">LIVE</button>
             </div>
             <div class="native-video-group native-video-group-right">
+                <v-btn v-if="hasSubtitles" class="native-video-btn native-video-subtitle-toggle" :icon="subtitlesVisible ? 'mdi-subtitles' : 'mdi-subtitles-outline'"
+                    :aria-label="subtitlesVisible ? '字幕を隠す' : '字幕を表示'" :title="subtitlesVisible ? '字幕を隠す' : '字幕を表示'" :aria-pressed="subtitlesVisible"
+                    variant="text" color="white" @click="$emit('toggleSubtitles')"></v-btn>
                 <v-btn class="native-video-btn" :class="{ 'is-spinning': reloading }" icon="mdi-reload"
                     aria-label="再読み込み" title="再読み込み" variant="text" color="white"
                     :disabled="reloading" @click="$emit('reload')"></v-btn>

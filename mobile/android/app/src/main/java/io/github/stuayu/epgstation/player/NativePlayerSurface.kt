@@ -16,9 +16,15 @@ class NativePlayerSurface(context: Context) {
     /** 映像を描画する SurfaceView。ExoPlayer へ渡す。 */
     val view: SurfaceView = SurfaceView(context)
 
+    /** 映像の縦横比が矩形と違うときの余白を黒で塗るため、SurfaceView の背面へ置く。 */
+    private val backdrop: View = View(context).apply { setBackgroundColor(Color.BLACK) }
+
     private val density: Float = context.resources.displayMetrics.density
     private var target: WebView? = null
     private var pixels: PixelRect? = null
+
+    /** 映像の表示上の縦横比 (幅 / 高さ)。0 のときは矩形いっぱいへ広げる。 */
+    private var videoAspect: Double = 0.0
 
     /** WebView のレイアウトが変わったら、保持している矩形を置き直す。 */
     private val relayout =
@@ -34,7 +40,8 @@ class NativePlayerSurface(context: Context) {
         detach()
         val parent = webView.parent as? ViewGroup ?: return
         webView.setBackgroundColor(Color.TRANSPARENT)
-        parent.addView(view, 0, ViewGroup.LayoutParams(0, 0))
+        parent.addView(backdrop, 0, ViewGroup.LayoutParams(0, 0))
+        parent.addView(view, 1, ViewGroup.LayoutParams(0, 0))
         webView.addOnLayoutChangeListener(relayout)
         target = webView
         applyLayout()
@@ -44,6 +51,7 @@ class NativePlayerSurface(context: Context) {
     fun detach() {
         target?.removeOnLayoutChangeListener(relayout)
         (view.parent as? ViewGroup)?.removeView(view)
+        (backdrop.parent as? ViewGroup)?.removeView(backdrop)
         target = null
     }
 
@@ -60,18 +68,33 @@ class NativePlayerSurface(context: Context) {
         applyLayout()
     }
 
+    /**
+     * 映像の縦横比を知らせる。矩形の比率と違うときは、映像を引き伸ばさず矩形の中へ収める。
+     *
+     * @param aspect 幅 / 高さ (画素の縦横比を含む)。0 以下は矩形いっぱいへ広げる
+     */
+    fun setVideoAspect(aspect: Double) {
+        videoAspect = if (aspect.isFinite() && aspect > 0.0) aspect else 0.0
+        applyLayout()
+    }
+
     /** 保持している矩形を、WebView の現在位置を基準に SurfaceView へ反映する。 */
     private fun applyLayout() {
         val p = pixels ?: return
         val webView = target ?: return
-        val lp = view.layoutParams ?: return
+        place(backdrop, p, webView)
+        place(view, fitRectToAspect(p, videoAspect), webView)
+    }
+
+    private fun place(v: View, p: PixelRect, webView: WebView) {
+        val lp = v.layoutParams ?: return
         lp.width = p.width
         lp.height = p.height
         (lp as? ViewGroup.MarginLayoutParams)?.let {
             it.leftMargin = webView.left + p.x
             it.topMargin = webView.top + p.y
         }
-        view.layoutParams = lp
-        view.visibility = if (p.visible) View.VISIBLE else View.INVISIBLE
+        v.layoutParams = lp
+        v.visibility = if (p.visible) View.VISIBLE else View.INVISIBLE
     }
 }

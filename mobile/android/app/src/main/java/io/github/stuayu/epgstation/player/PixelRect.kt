@@ -37,3 +37,24 @@ private fun toPixel(value: Double, density: Float): Int {
     if (scaled.isNaN()) return 0
     return Math.round(scaled.coerceAtMost(Int.MAX_VALUE.toDouble())).toInt()
 }
+
+/**
+ * 映像の縦横比を保ったまま、矩形の中へ収める (中央寄せ、余白は上下か左右)。
+ * SurfaceView は与えられた大きさへ映像を引き伸ばすため、全画面など矩形の比率が映像と違うときは、ここで収めた矩形を渡す。
+ *
+ * @param rect 映像を置ける矩形
+ * @param aspect 映像の表示上の縦横比 (幅 / 高さ、画素の縦横比を含む)。0 以下・NaN・無限大のときは矩形をそのまま返す
+ * @return 収めた矩形
+ */
+fun fitRectToAspect(rect: PixelRect, aspect: Double): PixelRect {
+    if (!rect.visible || !aspect.isFinite() || aspect <= 0.0) return rect
+    val rectAspect = rect.width.toDouble() / rect.height.toDouble()
+    if (Math.abs(rectAspect - aspect) < 0.001) return rect
+    return if (rectAspect > aspect) {
+        val w = Math.round(rect.height * aspect).toInt().coerceIn(1, rect.width)
+        PixelRect(rect.x + (rect.width - w) / 2, rect.y, w, rect.height)
+    } else {
+        val h = Math.round(rect.width / aspect).toInt().coerceIn(1, rect.height)
+        PixelRect(rect.x, rect.y + (rect.height - h) / 2, rect.width, h)
+    }
+}

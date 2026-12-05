@@ -181,6 +181,13 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ## 2026-12-07
 
+### Android のネイティブプレイヤーで、全画面の映像が引き伸ばされる不具合と、字幕ボタンが無い不具合を直す
+
+- **映像の縦横比**: SurfaceView は与えられた大きさへ映像を引き伸ばすだけで、縦横比を保たなかった。全画面で映像の枠が端末の比率 (例 2.16:1) になると、16:9 の映像が横へ伸びていた。映像の表示上の縦横比 (`videoSize` の幅 × 画素の縦横比 / 高さ) を `NativePlayerEngine` から `NativePlayerSurface.setVideoAspect` へ渡し、`fitRectToAspect` (`PixelRect.kt`) で矩形の中へ収めて中央に置く。余白は SurfaceView の背面に置いた黒い View で塗る (窓の背景が白く、余白が白く見えるため)。縦横比が分からないとき・矩形と一致するときは従来どおり矩形いっぱい。
+- **字幕ボタン**: 字幕の切り替えは設定メニュー (歯車) の中にしか無かった。字幕が使えるとき (`hasSubtitles`) に、操作バーの右側へ切り替えボタン (`native-video-subtitle-toggle`) を出す。設定メニューの項目も残す。
+- 検証: Android 単体テスト `PixelRectTest` (収め方 3 件を追加)、UT `client-native-video-wiring` (字幕ボタンの配線)。**実機 (Xiaomi 2602EPTC0R) での全画面の見た目は未確認** (アプリの再ビルドが必要)。
+- 未対応: 全画面の画面左端に見えた白い帯 (切り欠き側の余白とみられる) は、原因を確かめていない。
+
 ### CM 検出に Amatsukaze の CM 解析を使えるようにし、外部録画の取り込み時にも実行する
 
 - **方式の追加 (`cmDetection.engine`)**: 既存の「主音声の無音だけ」の方式 (`silence`、既定) に加えて、Amatsukaze の CM 解析 (`amatsukaze`) を選べる。`AmatsukazeCLI --mode cm` (エンコードをしない CM 解析だけのモード) を、EPGStation から子プロセスとして起動し、無音・シーンチェンジの解析 (`chapter_exe`)、ロゴ (あれば)、`join_logo_scp` のコマンドファイル (`jlsCommand`、既定 `JL_標準.txt`) の結果から、Amatsukaze が「カットする」と判断した区間 (Trim AVS の補集合) を CM とする。番組の先頭・末尾の短い切り落とし (10 秒未満) は CM にしない。

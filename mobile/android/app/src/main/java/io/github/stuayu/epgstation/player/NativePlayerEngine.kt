@@ -36,12 +36,14 @@ import org.json.JSONObject
  *
  * @param context ExoPlayer を作るためのコンテキスト (applicationContext を使う)
  * @param surfaceView 映像の描画先
+ * @param onVideoAspect 映像の縦横比 (幅 / 高さ) が分かったときの通知。SurfaceView の矩形へ収めるのに使う
  * @param emit JS へ送るイベント名とデータ (`state` / `clock` / `error`)
  */
 @OptIn(markerClass = [UnstableApi::class])
 class NativePlayerEngine(
     context: Context,
     private val surfaceView: SurfaceView,
+    private val onVideoAspect: (Double) -> Unit = {},
     private val emit: (String, JSObject) -> Unit,
 ) {
     private val appContext = context.applicationContext
@@ -134,7 +136,10 @@ class NativePlayerEngine(
                 eventTime: AnalyticsListener.EventTime,
                 videoSize: androidx.media3.common.VideoSize,
             ) {
-                AppLog.i("player", "videoSize=${videoSize.width}x${videoSize.height}")
+                AppLog.i("player", "videoSize=${videoSize.width}x${videoSize.height} par=${videoSize.pixelWidthHeightRatio}")
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    onVideoAspect(videoSize.width * videoSize.pixelWidthHeightRatio.toDouble() / videoSize.height)
+                }
             }
 
             override fun onRenderedFirstFrame(
