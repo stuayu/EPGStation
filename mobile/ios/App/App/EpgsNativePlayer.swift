@@ -176,22 +176,32 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
       return
     }
     DispatchQueue.main.async {
-      guard let host = self.attachHostView(), let webView = self.targetWebView else {
+      guard let host = self.attachHostView(), self.targetWebView != nil else {
         call.reject("WebView is not available")
         return
       }
-      // JS の座標 (getBoundingClientRect) は、WebView の「コンテンツ領域」の左上が基準になる。
-      // capacitor.config.ts の contentInset: 'always' で safe area の内側へ収めているため、
-      // コンテンツ領域の左上は WebView の frame 原点より adjustedContentInset だけ内側にある。
-      // これを足さないと、映像だけがノッチ・ステータスバーの分 (約 60pt) 上へずれる
-      let inset = webView.scrollView.adjustedContentInset
-      let origin = CGPoint(
-        x: webView.frame.origin.x + inset.left, y: webView.frame.origin.y + inset.top)
-      host.frame = EpgsNativePlayerSupport.frame(
-        origin: origin, x: x, y: y, width: width, height: height)
-      host.isHidden = width <= 0 || height <= 0
+      self.lastRect = (x, y, width, height)
+      self.applyRect(to: host)
       call.resolve()
     }
+  }
+
+  /// 最後に JS から受け取った映像の矩形。描画先 (`hostView`) を作り直したときに、送り直しを待たずに適用する
+  private var lastRect: (x: Double, y: Double, width: Double, height: Double)?
+
+  /// 保持している矩形を描画先へ適用する
+  private func applyRect(to host: PlayerHostView) {
+    guard let rect = lastRect, let webView = targetWebView else { return }
+    // JS の座標 (getBoundingClientRect) は、WebView の「コンテンツ領域」の左上が基準になる。
+    // capacitor.config.ts の contentInset: 'always' で safe area の内側へ収めているため、
+    // コンテンツ領域の左上は WebView の frame 原点より adjustedContentInset だけ内側にある。
+    // これを足さないと、映像だけがノッチ・ステータスバーの分 (約 60pt) 上へずれる
+    let inset = webView.scrollView.adjustedContentInset
+    let origin = CGPoint(
+      x: webView.frame.origin.x + inset.left, y: webView.frame.origin.y + inset.top)
+    host.frame = EpgsNativePlayerSupport.frame(
+      origin: origin, x: rect.x, y: rect.y, width: rect.width, height: rect.height)
+    host.isHidden = rect.width <= 0 || rect.height <= 0
   }
 
   /// 再生を始める
@@ -342,11 +352,14 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     webView.isOpaque = false
     webView.backgroundColor = .clear
     webView.scrollView.backgroundColor = .clear
+    let created = hostView == nil
     let host = hostView ?? PlayerHostView(frame: .zero)
     hostView = host
     if host.superview !== superview {
       superview.insertSubview(host, belowSubview: webView)
     }
+    // 解放後に作り直した描画先は、前回の矩形を引き継ぐ (frame が空のままだと映像が出ない)
+    if created { applyRect(to: host) }
     return host
   }
 

@@ -88,3 +88,12 @@ test('ID3 タグ全体からは PRIV フレームの中身だけを取り出し�
     assert.deepEqual([...extractPrivPayloads(priv1)[0]], [...priv1]);
     assert.deepEqual(extractPrivPayloads(Uint8Array.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0])), []);
 });
+
+test('字幕の枠は、映像枠の中に 16:9 で収まる範囲へ中央寄せする', () => {
+    const { fitSubtitleBox } = loaded.exports;
+    const portrait = fitSubtitleBox(1000, 2000);
+    assert.deepEqual([portrait.left, portrait.width, Math.round(portrait.height)], [0, 1000, 563]);
+    assert.equal(Math.round(portrait.top), 719);
+    const landscape = fitSubtitleBox(2000, 1000);
+    assert.deepEqual([landscape.top, Math.round(landscape.width), landscape.height], [0, 1778, 1000]);
+});

@@ -131,3 +131,19 @@ export class NativeSubtitleCueStore {
         this.cues = [];
     }
 }
+
+/** 放送の映像面の縦横比 */
+const SUBTITLE_ASPECT = 16 / 9;
+
+/**
+ * 映像枠の中で 16:9 の映像が表示される範囲 (中央寄せ、枠に収まる最大) を求める。
+ * @param width 映像枠の幅 (CSS px)
+ * @param height 映像枠の高さ (CSS px)
+ * @return 表示範囲の左上と大きさ (CSS px)
+ */
+export function fitSubtitleBox(width: number, height: number): { left: number; top: number; width: number; height: number } {
+    const boxWidth = Math.min(width, height * SUBTITLE_ASPECT);
+    const boxHeight = boxWidth / SUBTITLE_ASPECT;
+
+    return { left: (width - boxWidth) / 2, top: (height - boxHeight) / 2, width: boxWidth, height: boxHeight };
+}

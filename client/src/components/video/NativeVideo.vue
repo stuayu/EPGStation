@@ -165,6 +165,7 @@ import NativeRectTracker from './native/NativeRectTracker';
 import NativeHlsSession from './native/NativeHlsSession';
 import NativeStallWatchdog, { isSuspendedGap } from './native/NativeStallWatchdog';
 import NativeSubtitleRenderer from './native/NativeSubtitleRenderer';
+import { fitSubtitleBox } from './native/NativeSubtitleCueStore';
 import NativeBmlHost, { isNativeDataBroadcastingEnabled } from './native/NativeBmlHost';
 import { resolveDataBroadcastingTime } from '../../../../src/model/service/dataBroadcasting/DataBroadcastingTime';
 import type { DataBroadcastingConnectParam } from '@/util/DataBroadcastingManager';
@@ -329,6 +330,17 @@ class NativeVideo extends Vue {
     private resizeSubtitleCanvas(): void {
         const canvas = this.$refs.subtitleCanvas as HTMLCanvasElement | undefined;
         if (canvas === undefined) return;
+        // ネイティブの映像は枠の中に 16:9 で収まる (余白は黒)。字幕もその範囲へ置く
+        // (枠いっぱいに描くと、縦長の画面で字幕が映像の外へはみ出し、文字も大きくなりすぎる)
+        const parent = canvas.parentElement;
+        if (parent !== null && parent.clientWidth > 0 && parent.clientHeight > 0) {
+            const box = fitSubtitleBox(parent.clientWidth, parent.clientHeight);
+            canvas.style.inset = 'auto';
+            canvas.style.left = `${box.left}px`;
+            canvas.style.top = `${box.top}px`;
+            canvas.style.width = `${box.width}px`;
+            canvas.style.height = `${box.height}px`;
+        }
         const ratio = window.devicePixelRatio || 1;
         const width = Math.max(1, Math.round(canvas.clientWidth * ratio));
         const height = Math.max(1, Math.round(canvas.clientHeight * ratio));
@@ -624,6 +636,8 @@ class NativeVideo extends Vue {
             this.resizeSubtitleCanvas();
             this.subtitleResizeObserver = new ResizeObserver(() => this.resizeSubtitleCanvas());
             this.subtitleResizeObserver.observe(subtitleCanvas);
+            // 映像枠の大きさが変わったとき (全画面・回転) も、字幕の枠を映像の表示範囲へ合わせ直す
+            if (subtitleCanvas.parentElement !== null) this.subtitleResizeObserver.observe(subtitleCanvas.parentElement);
             this.subtitleTimerId = window.setInterval(() => this.updateSubtitles(), NativeVideo.SUBTITLE_TICK_MS);
         }
         this.refreshMuteSettings();
@@ -1077,6 +1091,8 @@ class NativeVideo extends Vue {
         this.streamId = streamId;
         this.hlsSession.startKeep(() => this.streamId);
         await this.hlsSession.waitForVariantPlaylist(streamId, () => this.isStale(generation), 'recorded');
+        // 読み直しでネイティブの描画先が作り直されるため、映像の矩形を送り直してから読み込む (送らないと映像が出ない)
+        if (!this.isStale(generation)) await this.syncRect();
         if (!this.isStale(generation)) await loadNativePlayer({ path: `/streamfiles/stream${streamId}.m3u8`, autoplay });
     }
 

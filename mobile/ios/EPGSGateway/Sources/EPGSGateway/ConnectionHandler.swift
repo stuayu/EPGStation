@@ -9,6 +9,8 @@ final class ConnectionHandler: NSObject {
   var task: URLSessionDataTask?
   var trafficCategory = TrafficCategory.other
   var finished = false
+  /// HLS の診断対象として記録中か (`HLSDiagnostics`)
+  var diagnosed = false
   var responseReplaced = false
   var responseStarted = false
   var pending = 0
@@ -179,6 +181,10 @@ final class ConnectionHandler: NSObject {
   func close() {
     guard !finished else { return }
     finished = true
+    if diagnosed {
+      HLSDiagnostics.shared.end(id: id, outcome: "closed-by-client")
+      diagnosed = false
+    }
     task?.cancel()
     try? uploadFile?.close()
     if let uploadURL { try? FileManager.default.removeItem(at: uploadURL) }

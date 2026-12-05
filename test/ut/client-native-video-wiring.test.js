@@ -168,3 +168,10 @@ test('NativeVideo の再生バーは DPlayer と同じ位置から音量・設�
     assert.match(nativeVideo, /@rate-change="changePlaybackRate"/);
     assert.match(nativeVideo, /@volume-change="changeVolume"/);
 });
+
+test('録画 HLS の読み直し (シーク) は、読み込みの前に映像の矩形を送り直す (iOS で描画先が作り直されるため)', () => {
+    const body = methodBody(nativeVideo, 'startRecordedHls');
+    const sync = body.indexOf('this.syncRect()');
+    const load = body.indexOf('loadNativePlayer(');
+    assert.ok(sync !== -1 && load !== -1 && sync < load, 'loadNativePlayer の前に syncRect を呼ぶ');
+});

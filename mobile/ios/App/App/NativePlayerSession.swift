@@ -3,6 +3,7 @@ import CoreImage
 import CoreVideo
 import Foundation
 import UIKit
+import os
 
 /// `captureFrame` の結果 (JS へは `jsObject` で渡す)
 struct NativeCapturedFrame {
@@ -47,6 +48,8 @@ final class NativePlayerSession {
   private var kvoTokens: [NSKeyValueObservation] = []
   private var notificationTokens: [NSObjectProtocol] = []
   private var clockTimer: Timer?
+  /// 診断ログを 2 秒ごとに出すための回数
+  private var diagTickCount = 0
   private var lastState: String?
   private var lastErrorCode: String?
   /// 再生を続けたい意思 (バッファ待ちで一時的に止まっても、これが true なら再開する)
@@ -93,6 +96,8 @@ final class NativePlayerSession {
     item.add(metadataOutput)
     observe()
     clockTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+      self?.diagTickCount += 1
+      if let self, self.diagTickCount % 2 == 0 { self.diagState("tick") }
       self?.emitClock()
     }
   }
@@ -361,7 +366,35 @@ final class NativePlayerSession {
     return isBuffering ? "buffering" : "ready"
   }
 
+  /// 診断用ログ (subsystem `epgs.gateway` / category `player`)。ゲートウェイの `hls` ログと突き合わせて、
+  /// AVPlayer が要求を止めた理由 (待機の理由・失敗・stall) を見分ける
+  private static let diagLogger = Logger(subsystem: "epgs.gateway", category: "player")
+
+  private func diagState(_ event: String) {
+    let ranges = item.loadedTimeRanges.map {
+      let r = $0.timeRangeValue
+      return String(format: "%.1f+%.1f", r.start.seconds, r.duration.seconds)
+    }.joined(separator: ",")
+    let reason = player.reasonForWaitingToPlay?.rawValue ?? "-"
+    let error = item.error.map { "\(($0 as NSError).domain)/\(($0 as NSError).code)" } ?? "-"
+    Self.diagLogger.notice(
+      "\(event, privacy: .public) tcs=\(self.player.timeControlStatus.rawValue) wait=\(reason, privacy: .public) item=\(self.item.status.rawValue) empty=\(self.item.isPlaybackBufferEmpty) keepUp=\(self.item.isPlaybackLikelyToKeepUp) t=\(self.player.currentTime().seconds, format: .fixed(precision: 2)) loaded=[\(ranges, privacy: .public)] err=\(error, privacy: .public)"
+    )
+  }
+
   private func observe() {
+    diagState("observe-start")
+    NotificationCenter.default.addObserver(
+      forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main
+    ) { [weak self] _ in self?.diagState("stalled") }
+    NotificationCenter.default.addObserver(
+      forName: .AVPlayerItemNewErrorLogEntry, object: item, queue: .main
+    ) { [weak self] _ in
+      guard let self, let event = self.item.errorLog()?.events.last else { return }
+      Self.diagLogger.notice(
+        "errorlog code=\(event.errorStatusCode) domain=\(event.errorDomain, privacy: .public) comment=\(event.errorComment ?? "-", privacy: .public) uri=\(event.uri ?? "-", privacy: .public)"
+      )
+    }
     kvoTokens.append(
       item.observe(\.status, options: [.new]) { [weak self] item, _ in
         DispatchQueue.main.async { self?.itemStatusChanged(item) }
@@ -372,7 +405,10 @@ final class NativePlayerSession {
       })
     kvoTokens.append(
       player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
-        DispatchQueue.main.async { self?.updateState() }
+        DispatchQueue.main.async {
+          self?.diagState("timeControl")
+          self?.updateState()
+        }
       })
     let center = NotificationCenter.default
     notificationTokens.append(
@@ -393,6 +429,7 @@ final class NativePlayerSession {
 
   private func itemStatusChanged(_ item: AVPlayerItem) {
     guard !released else { return }
+    diagState("itemStatus")
     switch item.status {
     case .readyToPlay:
       startIfReady()

@@ -32,6 +32,11 @@ extension ConnectionHandler {
     if gateway.proxySession == nil {
       gateway.proxySession = ProxySession(configuration: gateway.config)
     }
+    if HLSDiagnostics.isTarget(head.target) {
+      diagnosed = true
+      HLSDiagnostics.shared.begin(
+        id: id, method: head.method, target: head.target, agent: head.header("User-Agent"))
+    }
     task = gateway.proxySession?.makeTask(request: request, uploadURL: uploadURL, handler: self)
     task?.resume()
     watchDisconnect()
@@ -70,6 +75,7 @@ extension ConnectionHandler {
         return
       }
       self.responseStarted = true
+      if self.diagnosed { HLSDiagnostics.shared.responded(id: self.id, status: response.statusCode) }
       var header =
         "HTTP/1.1 \(response.statusCode) \(HTTPURLResponse.localizedString(forStatusCode: response.statusCode))\r\n"
       for (key, value) in response.allHeaderFields {
@@ -133,6 +139,11 @@ extension ConnectionHandler {
   }
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     gateway.queue.async {
+      if self.diagnosed {
+        let outcome = error.map { "error(\(($0 as NSError).code))" } ?? "ok"
+        HLSDiagnostics.shared.end(id: self.id, outcome: outcome)
+        self.diagnosed = false
+      }
       if !self.responseReplaced {
         if !self.responseStarted && error != nil {
           self.reply(502, "Bad Gateway", "")
