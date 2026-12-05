@@ -1,5 +1,6 @@
 package io.github.stuayu.epgstation.gateway
 
+import io.github.stuayu.epgstation.AppLog
 import java.io.*
 import java.net.*
 import java.security.MessageDigest
@@ -109,6 +110,10 @@ class Gateway(
                 try {
                     chooseUpstream().also {
                         if (selectionGeneration.get() == generation) upstream = it
+                        AppLog.i(
+                            "gateway",
+                            "upstream selected=${if (it == profile.externalUrl) "external" else "lan"}",
+                        )
                     }
                 } finally {
                     ready.countDown()
@@ -250,6 +255,7 @@ class Gateway(
                 // 切断・不正な要求は接続単位で閉じる。原因を追えるよう例外の種類だけ記録する
                 // (メッセージには URL やヘッダー値が含まれ得るので出さない)
                 System.err.println("EPGS gateway: connection closed by ${e.javaClass.simpleName}")
+                AppLog.d("gateway", "connection closed by ${e.javaClass.simpleName}")
             }
         }
     }

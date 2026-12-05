@@ -1,5 +1,6 @@
 package io.github.stuayu.epgstation.player
 
+import io.github.stuayu.epgstation.AppLog
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -68,12 +69,14 @@ class StreamKeeper(private val port: Int, private val secret: String, private va
                 connection.connectTimeout = TIMEOUT_MS
                 connection.readTimeout = TIMEOUT_MS
                 // 応答は使わない。失敗しても次の周期で再送する
-                connection.responseCode
+                val code = connection.responseCode
+                if (code != 200) AppLog.w("keeper", "keep stream=$streamId status=$code")
             } finally {
                 connection.disconnect()
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // 通信の失敗は次の周期で再送する
+            AppLog.w("keeper", "keep stream=$streamId failed: ${e.javaClass.simpleName}")
         }
     }
 

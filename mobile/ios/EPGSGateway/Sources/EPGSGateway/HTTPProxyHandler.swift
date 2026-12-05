@@ -32,6 +32,8 @@ extension ConnectionHandler {
     if gateway.proxySession == nil {
       gateway.proxySession = ProxySession(configuration: gateway.config)
     }
+    requestStartedAt = Date()
+    requestLabel = "\(head.method) \(head.target.split(separator: "?").first.map(String.init) ?? head.target)"
     if HLSDiagnostics.isTarget(head.target) {
       diagnosed = true
       HLSDiagnostics.shared.begin(
@@ -71,6 +73,7 @@ extension ConnectionHandler {
         completionHandler(.cancel)
         self.reply(
           401, "Unauthorized", "{\"gatewayError\":\"authRequired\"}", type: "application/json")
+        AppLog.shared.add(.warn, "gateway", "auth required (Cloudflare Access redirect)")
         self.gateway.onAuthRequired?()
         return
       }
@@ -139,6 +142,15 @@ extension ConnectionHandler {
   }
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     gateway.queue.async {
+      // HLS 以外の要求の失敗・遅い要求も残す (HLS は HLSDiagnostics が別に残す)
+      if !self.diagnosed {
+        let elapsed = Date().timeIntervalSince(self.requestStartedAt)
+        if let error = error, (error as NSError).code != NSURLErrorCancelled {
+          AppLog.shared.add(.warn, "gateway", "request failed \(self.requestLabel) \((error as NSError).domain)/\((error as NSError).code) \(Int(elapsed * 1000))ms")
+        } else if elapsed > 5 {
+          AppLog.shared.add(.warn, "gateway", "slow request \(self.requestLabel) \(Int(elapsed * 1000))ms")
+        }
+      }
       if self.diagnosed {
         let outcome = error.map { "error(\(($0 as NSError).code))" } ?? "ok"
         HLSDiagnostics.shared.end(id: self.id, outcome: outcome)

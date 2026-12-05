@@ -60,6 +60,8 @@ class MainActivity : BridgeActivity() {
         restoreHash = relaunchRestoreHash?.takeIf { WebViewRecovery.isRestorableHash(it) }
         relaunchRestoreHash = null
         lastHash = restoreHash
+        AppEnvironmentLog.start(this)
+        AppLog.i("app", "onCreate saved=${savedInstanceState != null}")
         registerPlugin(BackgroundAudioPlugin::class.java)
         registerPlugin(io.github.stuayu.epgstation.codec.CodecPlugin::class.java)
         registerPlugin(EpgsAppPlugin::class.java)
@@ -70,11 +72,13 @@ class MainActivity : BridgeActivity() {
 
     override fun onStart() {
         super.onStart()
+        AppLog.i("app", "onStart")
         BackgroundAudio.foreground(this)
     }
 
     override fun onResume() {
         super.onResume()
+        AppLog.i("app", "onResume pip=$isInPictureInPictureMode")
         resumed = true
         if (renderGonePending) {
             renderGonePending = false
@@ -83,12 +87,14 @@ class MainActivity : BridgeActivity() {
     }
 
     override fun onPause() {
+        AppLog.i("app", "onPause pip=$isInPictureInPictureMode finishing=$isFinishing")
         resumed = false
         super.onPause()
     }
 
     override fun onStop() {
         super.onStop()
+        AppLog.i("app", "onStop pip=$isInPictureInPictureMode")
         // PiP 中は映像を維持し、音声専用へは切り替えない (PiP を閉じたときの onStop だけ切り替える)
         if (PipPolicy.shouldSwitchToAudioOnStop(isInPictureInPictureMode)) {
             // 見えない映像の配信を保持し続けないよう、ネイティブの keep を止めてから音声専用へ切り替える
@@ -113,6 +119,7 @@ class MainActivity : BridgeActivity() {
         newConfig: Configuration,
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        AppLog.i("app", "pip=$isInPictureInPictureMode")
         (bridge?.getPlugin("EpgsApp")?.instance as? EpgsAppPlugin)?.emitPictureInPicture(
             isInPictureInPictureMode
         )
@@ -330,14 +337,29 @@ class MainActivity : BridgeActivity() {
         val manager = getSystemService(ConnectivityManager::class.java) ?: return
         val callback =
             object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = scheduleReselect()
+                override fun onAvailable(network: Network) {
+                    AppLog.i(
+                        "net",
+                        "available ${AppEnvironmentLog.currentNetwork(this@MainActivity)}",
+                    )
+                    scheduleReselect()
+                }
 
-                override fun onLost(network: Network) = scheduleReselect()
+                override fun onLost(network: Network) {
+                    AppLog.w("net", "lost")
+                    scheduleReselect()
+                }
 
                 override fun onCapabilitiesChanged(
                     network: Network,
                     capabilities: NetworkCapabilities,
-                ) = scheduleReselect()
+                ) {
+                    AppLog.d(
+                        "net",
+                        "capabilities ${AppEnvironmentLog.describeNetwork(capabilities)}",
+                    )
+                    scheduleReselect()
+                }
             }
         try {
             manager.registerDefaultNetworkCallback(callback)
@@ -368,6 +390,7 @@ class MainActivity : BridgeActivity() {
         val times = WebViewRecovery.pruneCrashTimes(renderGoneTimesMs, now)
         val keepHash = WebViewRecovery.shouldRestoreHash(times, now)
         renderGoneTimesMs = times + now
+        AppLog.w("app", "WebView renderer gone: ${if (didCrash) "crash" else "killed by system"}")
         Log.w(
             "EPGS",
             "WebView renderer gone: ${if (didCrash) "crash" else "killed by system"}, " +
@@ -402,7 +425,32 @@ class MainActivity : BridgeActivity() {
         recreate()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        AppLog.add(
+            if (level >= TRIM_MEMORY_RUNNING_LOW) AppLog.Level.WARN else AppLog.Level.INFO,
+            "app",
+            "onTrimMemory level=$level",
+        )
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        AppLog.e("app", "onLowMemory")
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        AppLog.i(
+            "app",
+            "configurationChanged orientation=${newConfig.orientation} " +
+                "screen=${newConfig.screenWidthDp}x${newConfig.screenHeightDp}dp uiMode=${newConfig.uiMode} " +
+                "fontScale=${newConfig.fontScale}",
+        )
+    }
+
     override fun onDestroy() {
+        AppLog.i("app", "onDestroy finishing=$isFinishing recovering=$recovering")
         networkCallback?.let { callback ->
             getSystemService(ConnectivityManager::class.java)?.let {
                 try {

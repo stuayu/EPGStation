@@ -1,3 +1,5 @@
+import { attachMediaElementLog } from '@/util/media/MediaElementLog';
+import { logApp } from '@/platform/AppLog';
 import { PLAYER_PLAYBACK_SPEEDS } from '@/util/PlayerPlaybackSpeeds';
 import DPlayer, { DPlayerType } from 'dplayer';
 import { markRaw } from 'vue';
@@ -2708,6 +2710,8 @@ export default abstract class BaseVideo extends Vue {
 
         const dp = this.dp;
         const isCurrentPlayer = (): boolean => this.dp === dp;
+        // <video> の状態 (待機・停止・エラー・落としたフレーム) を、アプリ内ログへ残す
+        attachMediaElementLog((dp as unknown as { video?: HTMLMediaElement }).video, 'media');
 
         // 時刻更新
         dp.on('timeupdate', () => {
@@ -2761,6 +2765,7 @@ export default abstract class BaseVideo extends Vue {
 
         // プレイヤーの起動失敗を親へ橋渡しする
         dp.on('error', (error: unknown) => {
+            logApp('error', 'dplayer', `error ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
             if (isCurrentPlayer()) this.onError(error);
         });
     }

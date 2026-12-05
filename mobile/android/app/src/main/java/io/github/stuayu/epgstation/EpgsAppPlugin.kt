@@ -1,6 +1,8 @@
 package io.github.stuayu.epgstation
 
 import android.content.Intent
+import android.os.Build
+import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -34,5 +36,33 @@ class EpgsAppPlugin : Plugin() {
      */
     fun emitPictureInPicture(active: Boolean) {
         notifyListeners("pip", JSObject().put("active", active))
+    }
+
+    /** アプリ内ログ (設定 > アプリのログ) 用に、ネイティブ側のログと端末情報を返す。 */
+    @PluginMethod
+    fun getLogs(call: PluginCall) {
+        val entries = JSArray()
+        AppLog.snapshot().forEach { entries.put(it) }
+        val version =
+            try {
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                "${info.versionName} (${info.longVersionCode})"
+            } catch (_: Exception) {
+                "-"
+            }
+        call.resolve(
+            JSObject()
+                .put("entries", entries)
+                .put("appVersion", version)
+                .put("os", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                .put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
+        )
+    }
+
+    /** ネイティブ側のログを消す。 */
+    @PluginMethod
+    fun clearLogs(call: PluginCall) {
+        AppLog.clear()
+        call.resolve()
     }
 }

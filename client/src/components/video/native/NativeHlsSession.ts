@@ -1,6 +1,12 @@
 import type IStreamApiModel from '@/model/api/streams/IStreamApiModel';
 import { countHlsSegments } from '@/platform/nativePlayerSourceUtils';
 
+/** アプリ内ログへ 1 行残す (AppLog.ts が登録する。未登録の環境では何もしない) */
+const logApp = (level: 'debug' | 'info' | 'warn' | 'error', category: string, message: string): void => {
+    (globalThis as { __epgsAppLog?: (l: string, c: string, m: string) => void }).__epgsAppLog?.(level, category, message);
+};
+
+
 /**
  * iOS のネイティブ HLS 配信 1 本ぶんの keep タイマーと準備待ちを扱う。
  * 配信の開始・停止 (startLiveHLS 等) は呼び出し側が行う。
@@ -47,12 +53,26 @@ export default class NativeHlsSession {
      * @throws 制限時間内に準備できなかったとき
      */
     public async waitForVariantPlaylist(streamId: number, isStale: () => boolean, kind: 'live' | 'recorded' = 'live'): Promise<void> {
-        const deadline = Date.now() + NativeHlsSession.READY_TIMEOUT_MS;
+        const startedAt = Date.now();
+        const deadline = startedAt + NativeHlsSession.READY_TIMEOUT_MS;
+        let polls = 0;
         for (;;) {
-            if (isStale() === true) return;
+            if (isStale() === true) {
+                logApp('info', 'hls-wait', `stream=${streamId} stale after ${Date.now() - startedAt}ms polls=${polls}`);
+
+                return;
+            }
             const count = await this.fetchSegmentCount(streamId, kind);
-            if (count >= 2) return;
-            if (Date.now() >= deadline) throw new Error('HLS の準備がタイムアウトしました');
+            polls++;
+            if (count >= 2) {
+                logApp('info', 'hls-wait', `stream=${streamId} ready segments=${count} after ${Date.now() - startedAt}ms polls=${polls}`);
+
+                return;
+            }
+            if (Date.now() >= deadline) {
+                logApp('error', 'hls-wait', `stream=${streamId} timeout after ${Date.now() - startedAt}ms polls=${polls} segments=${count}`);
+                throw new Error('HLS の準備がタイムアウトしました');
+            }
             await new Promise<void>(resolve => {
                 window.setTimeout(resolve, NativeHlsSession.READY_POLL_INTERVAL_MS);
             });
@@ -62,7 +82,10 @@ export default class NativeHlsSession {
     private keepOnce(getStreamId: () => number | null): void {
         const streamId = getStreamId();
         if (streamId === null) return;
-        this.streamApi.keep(streamId).catch(err => console.error(err));
+        this.streamApi.keep(streamId).catch(err => {
+            logApp('warn', 'keep', `keep stream=${streamId} failed: ${err instanceof Error ? err.message : String(err)}`);
+            console.error(err);
+        });
     }
 
     private async fetchSegmentCount(streamId: number, kind: 'live' | 'recorded'): Promise<number> {

@@ -217,6 +217,8 @@
                                 <v-btn size="small" variant="outlined" class="mt-2" @click="openConnectionSettingsScreen">接続先の設定を開く</v-btn>
                                 <v-btn size="small" variant="outlined" class="mt-2 ml-2" @click="showAppDiagnosticsDialog = true">アプリ診断</v-btn>
                                 <AppDiagnosticsDialog v-model="showAppDiagnosticsDialog"></AppDiagnosticsDialog>
+                                <v-btn size="small" variant="outlined" class="mt-2 ml-2" data-testid="open-app-log" @click="showAppLogDialog = true">アプリのログ</v-btn>
+                                <AppLogDialog v-model="showAppLogDialog"></AppLogDialog>
                             </template>
                         </SettingsSection>
 
@@ -629,6 +631,7 @@ import { BACKGROUND_AUDIO_BITRATES, BackgroundAudioSettings, readBackgroundAudio
 import { updateBackgroundAudioSettings } from '@/platform/BackgroundAudioSettings';
 import { DirectPlaybackTarget, NativePlayerSettings, readNativePlayerSettings, saveNativePlayerSettings } from '@/platform/nativePlayerSettingsUtils';
 import AppDiagnosticsDialog from '@/components/settings/AppDiagnosticsDialog.vue';
+import AppLogDialog from '@/components/settings/AppLogDialog.vue';
 
 interface GuideModeItem {
     title: string;
@@ -653,6 +656,7 @@ interface SelectItem {
         CustomStreamPresetEditor,
         JikkyoCommentMuteDialog,
         AppDiagnosticsDialog,
+        AppLogDialog,
     },
 })
 class Settings extends Vue {
@@ -679,6 +683,7 @@ class Settings extends Vue {
     public receiverRegionCode = '0000';
     public showClearNvramDialog = false;
     public showAppDiagnosticsDialog = false;
+    public showAppLogDialog = false;
     public showClearOfflineDialog = false;
     public clearingOfflineCache = false;
 

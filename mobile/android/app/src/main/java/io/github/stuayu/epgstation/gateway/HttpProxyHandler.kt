@@ -1,5 +1,6 @@
 package io.github.stuayu.epgstation.gateway
 
+import io.github.stuayu.epgstation.AppLog
 import java.io.*
 import java.net.*
 import java.util.Locale
@@ -134,8 +135,20 @@ internal fun Gateway.proxy(input: InputStream, out: OutputStream, req: Incoming,
         activeCall.set(call)
         if (disconnected.get()) call.cancel()
         var responseStarted = false
+        // HLS の要求だけ、開始・応答・完了と所要時間をアプリ内ログへ残す (滞っている要求の特定用)
+        val diagnosed =
+            req.target.startsWith("/streamfiles/") || req.target.startsWith("/api/streams")
+        val startedAt = System.nanoTime()
+        val label = "${req.method} ${req.target}"
+        fun elapsedMs() = (System.nanoTime() - startedAt) / 1_000_000
+        var outcome = "ok"
+        if (diagnosed) AppLog.d("hls", "begin $label")
         try {
             call.execute().use { response ->
+                if (diagnosed) {
+                    val level = if (response.code >= 400) AppLog.Level.WARN else AppLog.Level.DEBUG
+                    AppLog.add(level, "hls", "header ${response.code} $label +${elapsedMs()}ms")
+                }
                 val location = response.header("Location")
                 val destination = location?.let { target.resolve(it) }
                 if (
@@ -144,6 +157,7 @@ internal fun Gateway.proxy(input: InputStream, out: OutputStream, req: Incoming,
                         destination.host.endsWith(".cloudflareaccess.com", true)
                 ) {
                     System.err.println("Gateway: Cloudflare Access authentication required")
+                    AppLog.w("gateway", "auth required (Cloudflare Access redirect)")
                     reply(
                         out,
                         401,
@@ -197,6 +211,8 @@ internal fun Gateway.proxy(input: InputStream, out: OutputStream, req: Incoming,
                 return
             }
         } catch (e: IOException) {
+            outcome =
+                if (disconnected.get()) "closed-by-client" else "error(${e.javaClass.simpleName})"
             call.cancel()
             // 応答を書き始める前に上流が失敗したら、黙って切断せず 502 を返す
             // (無応答で閉じると ExoPlayer 等は "unexpected end of stream" としか分からない)
@@ -213,6 +229,10 @@ internal fun Gateway.proxy(input: InputStream, out: OutputStream, req: Incoming,
             throw e
         } finally {
             tracker.unregister(call)
+            if (diagnosed) {
+                val level = if (outcome == "ok") AppLog.Level.DEBUG else AppLog.Level.WARN
+                AppLog.add(level, "hls", "end $outcome $label total=${elapsedMs()}ms")
+            }
         }
     }
 }

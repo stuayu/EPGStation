@@ -25,9 +25,10 @@ final class HLSDiagnostics {
     active[id] = (label, Date())
     let count = active.count
     lock.unlock()
+    let agentName = Self.shortAgent(agent)
     logger.notice(
-      "begin \(label, privacy: .public) agent=\(Self.shortAgent(agent), privacy: .public) active=\(count)"
-    )
+      "begin \(label, privacy: .public) agent=\(agentName, privacy: .public) active=\(count)")
+    AppLog.shared.add(.debug, "hls", "begin \(label) agent=\(agentName) active=\(count)")
     startTimerIfNeeded()
   }
 
@@ -39,6 +40,7 @@ final class HLSDiagnostics {
     guard let entry else { return }
     let ms = Int(Date().timeIntervalSince(entry.start) * 1000)
     logger.notice("header \(status) \(entry.label, privacy: .public) +\(ms)ms")
+    AppLog.shared.add(status >= 400 ? .warn : .debug, "hls", "header \(status) \(entry.label) +\(ms)ms")
   }
 
   /// 要求が終わった (完了・失敗・クライアント切断のいずれか)
@@ -52,6 +54,8 @@ final class HLSDiagnostics {
     logger.notice(
       "end \(outcome, privacy: .public) \(entry.label, privacy: .public) total=\(ms)ms active=\(count)"
     )
+    AppLog.shared.add(
+      outcome == "ok" ? .debug : .warn, "hls", "end \(outcome) \(entry.label) total=\(ms)ms active=\(count)")
   }
 
   /// 終わっていない要求が 3 秒を超えたら、2 秒ごとに一覧を出す (滞っている要求の特定用)
@@ -74,6 +78,7 @@ final class HLSDiagnostics {
     for entry in slow {
       let ms = Int(now.timeIntervalSince(entry.start) * 1000)
       logger.notice("pending \(entry.label, privacy: .public) age=\(ms)ms")
+      AppLog.shared.add(.warn, "hls", "pending \(entry.label) age=\(ms)ms")
     }
   }
 

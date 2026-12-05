@@ -140,6 +140,7 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     }
     DispatchQueue.main.async { [weak self] in
       guard let self = self else { return }
+      AppLog.shared.add(.info, "player", "load path=\(path) position=\(position) autoplay=\(autoplay)")
       let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: [cookie]])
       let host = self.attachHostView()
       self.session?.release()
@@ -179,6 +180,9 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
       guard let host = self.attachHostView(), self.targetWebView != nil else {
         call.reject("WebView is not available")
         return
+      }
+      if self.lastRect.map({ $0.x != x || $0.y != y || $0.width != width || $0.height != height }) ?? true {
+        AppLog.shared.add(.debug, "player", "setRect x=\(Int(x)) y=\(Int(y)) w=\(Int(width)) h=\(Int(height))")
       }
       self.lastRect = (x, y, width, height)
       self.applyRect(to: host)
@@ -421,6 +425,7 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
   /// - Parameter host: 映像を載せる View
   private func ensurePictureInPicture(for host: PlayerHostView) {
     guard pip == nil, AVPictureInPictureController.isPictureInPictureSupported() else { return }
+    AppLog.shared.add(.debug, "pip", "controller created enabled=\(pipEnabled)")
     // PiP は再生カテゴリが無いと始まらないため、映像を読み込むときに設定する
     try? AVAudioSession.sharedInstance().setCategory(.playback)
     try? AVAudioSession.sharedInstance().setActive(true)
@@ -442,6 +447,7 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
 
   /// 映像とプレイヤーを解放し、描画先を superview から外す
   private func releaseAll() {
+    AppLog.shared.add(.info, "player", "release")
     // 全画面のまま離れても、向きの固定とバーの非表示を残さない
     applyFullscreen(false)
     if pip?.isPictureInPictureActive == true {
@@ -480,7 +486,27 @@ extension EpgsNativePlayer: AVPictureInPictureControllerDelegate {
   func pictureInPictureControllerDidStartPictureInPicture(
     _ pictureInPictureController: AVPictureInPictureController
   ) {
+    AppLog.shared.add(.info, "pip", "didStart")
     setPictureInPictureActive(true)
+  }
+
+  func pictureInPictureControllerWillStartPictureInPicture(
+    _ pictureInPictureController: AVPictureInPictureController
+  ) {
+    AppLog.shared.add(.info, "pip", "willStart")
+  }
+
+  func pictureInPictureController(
+    _ pictureInPictureController: AVPictureInPictureController,
+    failedToStartPictureInPictureWithError error: Error
+  ) {
+    AppLog.shared.add(.error, "pip", "failedToStart \((error as NSError).domain)/\((error as NSError).code)")
+  }
+
+  func pictureInPictureControllerWillStopPictureInPicture(
+    _ pictureInPictureController: AVPictureInPictureController
+  ) {
+    AppLog.shared.add(.info, "pip", "willStop")
   }
 
   /// PiP の「アプリへ戻る」操作。映像は背面の AVPlayerLayer のままアプリ側へ戻るので、すぐに完了を返す。
@@ -490,6 +516,7 @@ extension EpgsNativePlayer: AVPictureInPictureControllerDelegate {
     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler:
       @escaping (Bool) -> Void
   ) {
+    AppLog.shared.add(.info, "pip", "restoreUserInterface")
     completionHandler(true)
   }
 
@@ -497,6 +524,7 @@ extension EpgsNativePlayer: AVPictureInPictureControllerDelegate {
   func pictureInPictureControllerDidStopPictureInPicture(
     _ pictureInPictureController: AVPictureInPictureController
   ) {
+    AppLog.shared.add(.info, "pip", "didStop")
     setPictureInPictureActive(false)
     // 背景に留まったまま閉じられた場合に、EpgsBackgroundAudio が音声専用再生へ切り替えられるよう知らせる
     NotificationCenter.default.post(name: EpgsNativePlayer.pipDidStopNotification, object: nil)

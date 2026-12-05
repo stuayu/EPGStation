@@ -17,6 +17,7 @@ extension ConnectionHandler {
     remote.stateUpdateHandler = { state in
       switch state {
       case .ready:
+        AppLog.shared.add(.debug, "gateway", "websocket upstream ready \(url.path)")
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let path = components?.percentEncodedPath ?? ""
         var target = path.isEmpty ? "/" : path
@@ -44,7 +45,10 @@ extension ConnectionHandler {
           completion: .contentProcessed { error in if error != nil { self.close() } })
         self.relay(from: remote, to: self.connection)
         self.relay(from: self.connection, to: remote)
-      case .failed, .cancelled: self.close()
+      case .failed(let error):
+        AppLog.shared.add(.warn, "gateway", "websocket upstream failed \(url.path) \((error as NSError).domain)/\((error as NSError).code)")
+        self.close()
+      case .cancelled: self.close()
       default: break
       }
     }

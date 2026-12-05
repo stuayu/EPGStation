@@ -38,11 +38,12 @@ import WatchExternalDlna from './views/WatchExternalDlna.vue';
 import OfflineVideos from './views/OfflineVideos.vue';
 import OfflineVideoDetail from './views/OfflineVideoDetail.vue';
 import OfflineVideoWatch from './views/OfflineVideoWatch.vue';
+import { logApp } from './platform/AppLog';
 const scrollBehavior: RouterScrollBehavior = async (_to, _from, savedPosition) => {
     await container.get<IScrollPositionState>('IScrollPositionState').onDoneGetData();
     return savedPosition ?? { left: 0, top: 0 };
 };
-export default createRouter({
+const router = createRouter({
     history: createWebHashHistory(),
     routes: [
         { path: '/', name: 'dashboard', component: Dashboard },
@@ -84,3 +85,11 @@ export default createRouter({
     ],
     scrollBehavior,
 });
+
+// 画面遷移を残す (どの画面で何が起きたかを、ログから辿れるようにする)
+router.afterEach((to, from, failure) => {
+    if (failure) logApp('warn', 'route', `navigation failed ${String(from.fullPath).split('?')[0]} -> ${String(to.fullPath).split('?')[0]}: ${String(failure)}`);
+    else logApp('info', 'route', `${String(from.fullPath).split('?')[0]} -> ${String(to.fullPath).split('?')[0]}`);
+});
+
+export default router;

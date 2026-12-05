@@ -6,6 +6,12 @@ import IServerConfigModel from '../serverConfig/IServerConfigModel';
 import type * as apid from '../../../../api';
 import ISocketIOModel, { ProgramStartingPayload, ProgramUpdatePayload, PowerSuspendingPayload } from './ISocketIOModel';
 
+/** アプリ内ログへ 1 行残す (AppLog.ts が登録する。未登録の環境では何もしない) */
+const logApp = (level: 'debug' | 'info' | 'warn' | 'error', category: string, message: string): void => {
+    (globalThis as { __epgsAppLog?: (l: string, c: string, m: string) => void }).__epgsAppLog?.(level, category, message);
+};
+
+
 type SocketCallback = (...args: any[]) => void;
 
 @injectable()
@@ -89,11 +95,15 @@ class SocketIOModel implements ISocketIOModel {
         // (接続失敗は disconnect ではなく connect_error で通知される)
         this.io.on('connect_error', err => {
             console.error(`socket.io connect error: ${url}`, err);
+            logApp('warn', 'socket', `connect_error count=${this.connectErrorCount + 1} ${String(err?.message ?? err)}`);
             this.connectErrorCount++;
             this.switchCandidate();
         });
 
+        this.io.on('disconnect', reason => logApp('warn', 'socket', `disconnect reason=${String(reason)}`));
+        this.io.io?.on('reconnect_attempt', attempt => logApp('debug', 'socket', `reconnect_attempt ${String(attempt)}`));
         this.io.on('connect', () => {
+            logApp('info', 'socket', `connect id=${this.io?.id ?? '-'} transport=${this.io?.io?.engine?.transport?.name ?? '-'}`);
             this.connectErrorCount = 0;
             this.switchCount = 0;
         });

@@ -154,6 +154,7 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
   }
 
   func enterBackground() {
+    AppLog.shared.add(.info, "audio", "enterBackground enabled=\(enabled) hasContext=\(context != nil) suppressedByPip=\(EpgsNativePlayer.suppressesBackgroundAudio)")
     // PiP 中 (または PiP へ自動で入る直前) は映像プレイヤーの PiP が再生を続けるので、すぐには切り替えない。
     // PiP が始まらなかったときだけ、2 秒後に背景音声へ切り替える
     if EpgsNativePlayer.suppressesBackgroundAudio {
@@ -195,7 +196,10 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
       let cookie = HTTPCookie(properties: [
         .domain: "127.0.0.1", .path: "/", .name: "epgs_gw", .value: gateway.secret,
       ])
-    else { return }
+    else {
+      AppLog.shared.add(.debug, "audio", "startBackgroundTransport skipped enabled=\(enabled) hasContext=\(context != nil) playing=\(player != nil)")
+      return
+    }
     var query = (components.queryItems ?? []).filter { $0.name != "ss" && $0.name != "bitrate" }
     if bitrate > 0 {
       query.append(URLQueryItem(name: "bitrate", value: String(bitrate)))
@@ -209,7 +213,11 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
     do {
       try AVAudioSession.sharedInstance().setCategory(.playback)
       try AVAudioSession.sharedInstance().setActive(true)
-    } catch { return }
+    } catch {
+      AppLog.shared.add(.error, "audio", "audio session activation failed: \((error as NSError).domain)/\((error as NSError).code)")
+      return
+    }
+    AppLog.shared.add(.info, "audio", "audio-only start kind=\(context.kind) bitrate=\(bitrate) position=\(Int(context.position))")
     startPosition = context.position
     let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: [cookie]])
     let player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
@@ -223,6 +231,7 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
         self.timeout?.cancel()
         self.timeout = nil
         if !self.audioOnly {
+          AppLog.shared.add(.info, "audio", "audio-only playing")
           self.audioOnly = true
           self.gateway.disconnectVideoStreams()
           self.updateNowPlaying()
@@ -234,6 +243,7 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
     }
     let timeout = DispatchWorkItem { [weak self] in
       guard let self = self else { return }
+      AppLog.shared.add(.warn, "audio", "audio-only start timeout (10s) audioOnly=\(self.audioOnly)")
       if self.audioOnly { self.stopTransport() } else { self.stop() }
     }
     self.timeout = timeout
@@ -242,6 +252,7 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
   }
 
   func enterForeground() {
+    AppLog.shared.add(.info, "audio", "enterForeground audioOnly=\(audioOnly)")
     // 背景へ移行する予約中に前面へ戻ったら、背景音声への切替はしない
     backgroundTransportWork?.cancel()
     backgroundTransportWork = nil
@@ -257,6 +268,7 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
   }
 
   private func stopTransport() {
+    AppLog.shared.add(.info, "audio", "stopTransport")
     if let player = player {
       startPosition += max(0, player.currentTime().seconds.finiteOrZero)
       context?.position = startPosition

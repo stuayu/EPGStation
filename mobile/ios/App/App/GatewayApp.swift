@@ -68,6 +68,7 @@ final class NavigationGate: NSObject, WKNavigationDelegate {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    AppLog.shared.add(.error, "webview", "WebContent process terminated")
     onContentProcessTerminated?(webView)
     original?.webViewWebContentProcessDidTerminate?(webView)
   }

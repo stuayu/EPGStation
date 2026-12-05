@@ -6,6 +6,7 @@ import IRepositoryModel from './IRepositoryModel';
 import OfflineApiCache, { createOfflineApiCacheKey, isOfflineApiCacheAllowed } from '../../util/OfflineApiCache';
 import { isOfflineStartup, setOfflineApiCacheFallback, setOfflineApiCacheUnavailable } from '../../util/OfflineStartup';
 import { isOfflineMutationBlocked } from '../../../../src/util/OfflineApiCacheUtil';
+import { logApp } from '../../platform/AppLog';
 
 type MethodType = 'GET' | 'DELETE' | 'POST' | 'PUT';
 
@@ -66,10 +67,25 @@ class RepositoryModel implements IRepositoryModel {
      * 個々の画面が 401 を意識しなくて済むよう共通層で処理する
      */
     private setUnauthorizedHandler(instance: AxiosInstance): void {
+        instance.interceptors.request.use(config => {
+            (config as unknown as { __startedAt?: number }).__startedAt = Date.now();
+
+            return config;
+        });
         instance.interceptors.response.use(
-            response => response,
+            response => {
+                // 遅い通信は、画面・再生が固まる原因の手がかりになる (本文・クエリは残さない)
+                const startedAt = (response.config as unknown as { __startedAt?: number }).__startedAt;
+                if (startedAt !== undefined && Date.now() - startedAt > 5000) logApp('warn', 'api', `slow ${String(response.config.method).toUpperCase()} ${String(response.config.url).split('?')[0]} ${Date.now() - startedAt}ms status=${response.status}`);
+
+                return response;
+            },
             error => {
                 const url: string = error?.config?.url ?? '';
+                if (!axios.isCancel(error)) {
+                    const startedAt = (error?.config as { __startedAt?: number } | undefined)?.__startedAt;
+                    logApp('warn', 'api', `failed ${String(error?.config?.method ?? '').toUpperCase()} ${url.split('?')[0]} status=${error?.response?.status ?? '-'} code=${error?.code ?? '-'}${startedAt === undefined ? '' : ` ${Date.now() - startedAt}ms`}`);
+                }
                 // 認証 API 自体の 401 (ログイン失敗) は呼び出し元へ返す。
                 // それ以外はセッション切れ or ログインが必要な操作なのでログイン画面へ誘導する
                 // (匿名利用が許可されている場合、単純な再読み込みでは同じ画面に戻って堂々巡りになる)

@@ -96,10 +96,12 @@ class BackgroundAudioService : MediaSessionService() {
         p.addListener(
             object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    AppLog.i("audio", "service isPlaying=$isPlaying")
                     if (isPlaying) BackgroundAudio.ready()
                 }
 
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    AppLog.i("audio", "service playWhenReady=$playWhenReady reason=$reason")
                     if (!playWhenReady) {
                         pausedAtMs = SystemClock.elapsedRealtime()
                         return
@@ -116,11 +118,16 @@ class BackgroundAudioService : MediaSessionService() {
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    AppLog.i("audio", "service playbackState=$playbackState")
                     // 再生が始まったら再接続の回数をリセットする
                     if (playbackState == Player.STATE_READY) retryAttempt = 0
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    AppLog.e(
+                        "audio",
+                        "service error ${error.errorCodeName}(${error.errorCode}) retryAttempt=$retryAttempt",
+                    )
                     if (isIoPlaybackErrorCode(error.errorCode)) {
                         val attempt = retryAttempt + 1
                         val delay = audioRetryDelayMs(attempt)
@@ -174,6 +181,7 @@ class BackgroundAudioService : MediaSessionService() {
     fun positionSeconds(): Double = (player?.currentPosition ?: 0L) / 1000.0
 
     override fun onDestroy() {
+        AppLog.i("audio", "service onDestroy")
         if (BackgroundAudio.service === this) BackgroundAudio.service = null
         cancelRetry()
         session?.release()

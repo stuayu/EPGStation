@@ -314,6 +314,7 @@
 </template>
 
 <script lang="ts">
+import { logApp } from '@/platform/AppLog';
 import { isRequestedPlayPositionInRange } from '@/components/video/ResumePositionUtil';
 import LiveHLSVideo from '@/components/video/LiveHLSVideo.vue';
 import NormalVideo from '@/components/video/NormalVideo.vue';
@@ -1045,6 +1046,7 @@ class VideoContainer extends Vue {
      */
     public onPlaybackDiagnostic(event: apid.PlaybackDiagnosticEvent): void {
         const result = acceptPlaybackDiagnostic(this.diagnosticState, event);
+        logApp(event.severity === 'error' ? 'error' : event.severity === 'warning' ? 'warn' : 'info', 'diag', `${result.result} ${String(event.errorCode)} stage=${String((event as { stage?: unknown }).stage ?? '-')} gen=${String((event as { generation?: unknown }).generation ?? '-')} ${String((event as { message?: unknown }).message ?? '')}`);
         if (result.result === 'accepted') {
             this.diagnosticState = result.state;
             if (event.errorCode === 'STREAM_STOPPED') this.requestLiveReconnect('stream-stopped', event);
@@ -1231,6 +1233,7 @@ class VideoContainer extends Vue {
     }
 
     private requestLiveReconnect(trigger: LiveStreamRecoveryTrigger, event?: apid.PlaybackDiagnosticEvent, underrunDurationMs = 0): void {
+        logApp('warn', 'live', `reconnect request trigger=${trigger} active=${this.liveRetryActive} attempt=${this.liveRetryAttempt}`);
         if (this.liveRetryActive) {
             // 新しい backend が失敗したら、試行終了後の指数間隔で次を予約する。
             const pluginError = trigger === 'hls-fatal' || trigger === 'mpegts-complete' || trigger === 'mpegts-fatal-network';
@@ -1368,8 +1371,8 @@ class VideoContainer extends Vue {
     }
 
     public onLiveMpegtsComplete(): void { this.requestLiveReconnect('mpegts-complete'); }
-    public onLiveMpegtsError(type: string): void { if (type === 'NetworkError') this.requestLiveReconnect('mpegts-fatal-network'); }
-    public onLiveHlsError(_event: string, data: { fatal?: boolean }): void { if (data?.fatal === true) this.requestLiveReconnect('hls-fatal'); }
+    public onLiveMpegtsError(type: string, detail?: string, info?: unknown): void { logApp('error', 'mpegts', `error type=${type} detail=${String(detail ?? '-')} ${info === undefined ? '' : JSON.stringify(info).slice(0, 200)}`); if (type === 'NetworkError') this.requestLiveReconnect('mpegts-fatal-network'); }
+    public onLiveHlsError(_event: string, data: { fatal?: boolean; type?: string; details?: string }): void { logApp(data?.fatal === true ? 'error' : 'warn', 'hlsjs', `error type=${data?.type ?? '-'} details=${data?.details ?? '-'} fatal=${data?.fatal === true}`); if (data?.fatal === true) this.requestLiveReconnect('hls-fatal'); }
 
     /** 画面に出す状態表示 (無ければ null)。待機の経過と診断の状態から決まる */
     public get playbackStatusView(): PlaybackStatusView | null {

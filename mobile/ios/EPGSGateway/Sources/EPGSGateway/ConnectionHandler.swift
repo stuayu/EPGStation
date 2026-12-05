@@ -11,6 +11,9 @@ final class ConnectionHandler: NSObject {
   var finished = false
   /// HLS の診断対象として記録中か (`HLSDiagnostics`)
   var diagnosed = false
+  /// 要求の開始時刻とラベル (HLS 以外の失敗・遅い要求のログ用。クエリは含めない)
+  var requestStartedAt = Date()
+  var requestLabel = ""
   var responseReplaced = false
   var responseStarted = false
   var pending = 0

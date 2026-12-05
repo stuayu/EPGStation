@@ -98,8 +98,10 @@ public final class Gateway {
           guard !reported else { return }
           reported = true
           self.port = listener.port?.rawValue ?? 0
+          AppLog.shared.add(.info, "gateway", "listener ready port=\(self.port)")
           completion(.success(self.port))
         case .failed(let error):
+          AppLog.shared.add(.error, "gateway", "listener failed \((error as NSError).domain)/\((error as NSError).code)")
           guard !reported else { return }
           reported = true
           listener.cancel()
@@ -175,6 +177,7 @@ public final class Gateway {
     probeLAN(lan) { adopted in
       self.queue.async {
         self.upstream = adopted ? lan : self.profile.externalURL
+        AppLog.shared.add(.info, "gateway", "upstream selected=\(adopted ? "lan" : "external")")
         self.selection.leave()
         self.reportFingerprint(base: self.upstream)
       }

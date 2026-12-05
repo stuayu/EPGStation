@@ -17,6 +17,10 @@ import router from './router';
 import OfflineVideoStorage from './services/OfflineVideoStorage';
 import { setOfflineStartup } from './util/OfflineStartup';
 import { applyBackgroundAudioSettings } from './platform/BackgroundAudioSettings';
+import { installAppLogCapture } from './platform/AppLog';
+
+// 不具合調査のため、console と未捕捉エラーをアプリ内ログへ集める (設定 > アプリのログ)
+installAppLogCapture();
 setter(container);
 smoothscroll.polyfill();
 (async (): Promise<void> => {

@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import CoreVideo
+import EPGSGateway
 import Foundation
 import UIKit
 import os
@@ -377,6 +378,9 @@ final class NativePlayerSession {
     }.joined(separator: ",")
     let reason = player.reasonForWaitingToPlay?.rawValue ?? "-"
     let error = item.error.map { "\(($0 as NSError).domain)/\(($0 as NSError).code)" } ?? "-"
+    AppLog.shared.add(
+      event == "tick" ? .debug : .info, "player",
+      "\(event) tcs=\(player.timeControlStatus.rawValue) wait=\(reason) item=\(item.status.rawValue) empty=\(item.isPlaybackBufferEmpty) keepUp=\(item.isPlaybackLikelyToKeepUp) t=\(String(format: "%.2f", player.currentTime().seconds)) loaded=[\(ranges)] err=\(error)")
     Self.diagLogger.notice(
       "\(event, privacy: .public) tcs=\(self.player.timeControlStatus.rawValue) wait=\(reason, privacy: .public) item=\(self.item.status.rawValue) empty=\(self.item.isPlaybackBufferEmpty) keepUp=\(self.item.isPlaybackLikelyToKeepUp) t=\(self.player.currentTime().seconds, format: .fixed(precision: 2)) loaded=[\(ranges, privacy: .public)] err=\(error, privacy: .public)"
     )
@@ -387,10 +391,23 @@ final class NativePlayerSession {
     NotificationCenter.default.addObserver(
       forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main
     ) { [weak self] _ in self?.diagState("stalled") }
+    // 転送の実績 (ビットレート・stall・落としたフレーム)。映像が重い・止まる原因の手がかり
+    NotificationCenter.default.addObserver(
+      forName: .AVPlayerItemNewAccessLogEntry, object: item, queue: .main
+    ) { [weak self] _ in
+      guard let self, let event = self.item.accessLog()?.events.last else { return }
+      AppLog.shared.add(
+        event.numberOfStalls > 0 || event.numberOfDroppedVideoFrames > 0 ? .warn : .debug, "player",
+        "accesslog bytes=\(event.numberOfBytesTransferred) segments=\(event.numberOfMediaRequests) indicated=\(Int(event.indicatedBitrate)) observed=\(Int(event.observedBitrate)) switch=\(Int(event.switchBitrate)) stalls=\(event.numberOfStalls) dropped=\(event.numberOfDroppedVideoFrames) serverChanges=\(event.numberOfServerAddressChanges) segDownload=\(String(format: "%.2f", event.transferDuration))s"
+      )
+    }
     NotificationCenter.default.addObserver(
       forName: .AVPlayerItemNewErrorLogEntry, object: item, queue: .main
     ) { [weak self] _ in
       guard let self, let event = self.item.errorLog()?.events.last else { return }
+      AppLog.shared.add(
+        .warn, "player",
+        "errorlog code=\(event.errorStatusCode) domain=\(event.errorDomain) comment=\(event.errorComment ?? "-") uri=\(event.uri ?? "-")")
       Self.diagLogger.notice(
         "errorlog code=\(event.errorStatusCode) domain=\(event.errorDomain, privacy: .public) comment=\(event.errorComment ?? "-", privacy: .public) uri=\(event.uri ?? "-", privacy: .public)"
       )
@@ -398,6 +415,19 @@ final class NativePlayerSession {
     kvoTokens.append(
       item.observe(\.status, options: [.new]) { [weak self] item, _ in
         DispatchQueue.main.async { self?.itemStatusChanged(item) }
+      })
+    kvoTokens.append(
+      item.observe(\.presentationSize, options: [.new]) { [weak self] item, _ in
+        AppLog.shared.add(.info, "player", "presentationSize=\(Int(item.presentationSize.width))x\(Int(item.presentationSize.height))")
+        _ = self
+      })
+    kvoTokens.append(
+      player.observe(\.rate, options: [.new]) { player, _ in
+        AppLog.shared.add(.debug, "player", "rate=\(player.rate)")
+      })
+    kvoTokens.append(
+      player.observe(\.isExternalPlaybackActive, options: [.new]) { player, _ in
+        AppLog.shared.add(.info, "player", "externalPlayback=\(player.isExternalPlaybackActive)")
       })
     kvoTokens.append(
       item.observe(\.isPlaybackBufferEmpty, options: [.new]) { [weak self] _, _ in
@@ -415,6 +445,7 @@ final class NativePlayerSession {
       center.addObserver(
         forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
       ) { [weak self] _ in
+        AppLog.shared.add(.info, "player", "didPlayToEnd")
         self?.reachedEnd = true
         self?.updateState()
       })
@@ -481,6 +512,7 @@ final class NativePlayerSession {
     guard !released else { return }
     failed = true
     let code = EpgsNativePlayerSupport.errorCode(error)
+    AppLog.shared.add(.error, "player", "error \(code): \(error?.localizedDescription ?? "-")")
     // 同じエラーを何度も送らない (state 通知は updateState で別に行う)
     if lastErrorCode != code {
       lastErrorCode = code

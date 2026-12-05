@@ -164,6 +164,7 @@ import NativeVideoControls from './native/NativeVideoControls.vue';
 import NativeRectTracker from './native/NativeRectTracker';
 import NativeHlsSession from './native/NativeHlsSession';
 import NativeStallWatchdog, { isSuspendedGap } from './native/NativeStallWatchdog';
+import { logApp } from '@/platform/AppLog';
 import NativeSubtitleRenderer from './native/NativeSubtitleRenderer';
 import { fitSubtitleBox } from './native/NativeSubtitleCueStore';
 import NativeBmlHost, { isNativeDataBroadcastingEnabled } from './native/NativeBmlHost';
@@ -583,6 +584,8 @@ class NativeVideo extends Vue {
     private clockAt = 0;
     private clockRunning = false;
     private audioOnly = false;
+    private lastLoggedClockKey = '';
+    private lastLoggedClockAt = 0;
     /** 音声専用の間に映像プレイヤーがエラーになった (復帰時に読み直す) */
     private audioOnlyPlayerError = false;
     private awaitingResumeClock = false;
@@ -827,6 +830,7 @@ class NativeVideo extends Vue {
         this.pendingPosition = target;
         this.seekingRecorded = true;
         const sequence = ++this.seekSequence;
+        logApp('info', 'native', `seekRecorded target=${target.toFixed(1)} seq=${sequence} kind=${this.recordedSourceKind}`);
         try {
             // 変換 HLS の時計は開始位置からの相対値なので、範囲外への移動は配信を作り直す (iOS / Android 共通)
             if (getNativeOs() === 'ios' || this.recordedSourceKind === 'hls') {
@@ -985,6 +989,7 @@ class NativeVideo extends Vue {
      */
     private async startPlayback(autoplay: boolean): Promise<void> {
         const generation = ++this.generation;
+        logApp('info', 'native', `startPlayback gen=${generation} live=${this.isLive} autoplay=${autoplay} mode=${String(this.hlsMode ?? this.mode)} ${this.isLive ? `channel=${String(this.channelId)}` : `video=${String(this.videoFileId)} pos=${this.pendingPosition}`}`);
         this.stallWatchdog.arm(performance.now());
         // 配信を作り直すと時刻の基準が変わるため、前の配信の字幕は捨てる
         this.subtitleRenderer?.reset();
@@ -1052,6 +1057,7 @@ class NativeVideo extends Vue {
     }
 
     private async loadDecision(decision: NativeSourceDecision, generation: number, autoplay: boolean): Promise<void> {
+        logApp('info', 'native', `source decision kind=${decision.kind} gen=${generation}`);
         if (decision.kind === 'unsupported') {
             this.failWith(decision.reason);
 
@@ -1087,6 +1093,7 @@ class NativeVideo extends Vue {
         this.clockPosition = start;
         this.clockAt = performance.now();
         const streamId = await this.streamApi.startRecordedHLS(this.videoFileId, start, this.hlsMode ?? this.mode);
+        logApp('info', 'native', `recorded HLS started stream=${streamId} start=${start}`);
         if (this.isStale(generation)) { await this.streamApi.stop(streamId).catch(err => console.error(err)); return; }
         this.streamId = streamId;
         this.hlsSession.startKeep(() => this.streamId);
@@ -1162,6 +1169,7 @@ class NativeVideo extends Vue {
 
     /** 映像を解放し、iOS の HLS を止める。release を先に行う */
     private async teardown(streamId: number | null, clearAll = true): Promise<void> {
+        logApp('info', 'native', `teardown stream=${String(streamId)} clearAll=${clearAll}`);
         await releaseNativePlayer().catch(err => console.error(err));
         if (streamId !== null) {
             await this.streamApi.stop(streamId).catch(err => console.error(err));
@@ -1171,6 +1179,7 @@ class NativeVideo extends Vue {
 
     private onNativeState(state: NativePlayerState): void {
         if (this.destroyed === true) return;
+        logApp(state === 'error' ? 'error' : 'info', 'native', `state=${state} gen=${this.generation} pos=${this.lastClockPosition ?? '-'} audioOnly=${this.audioOnly}`);
         if (state === 'buffering') {
             this.isBuffering = true;
             this.setClockRunning(false);
@@ -1215,6 +1224,7 @@ class NativeVideo extends Vue {
 
     private onNativeClock(clock: NativePlayerClock): void {
         if (this.destroyed === true) return;
+        this.logClockTransition(clock);
         if (!this.audioOnly) this.awaitingResumeClock = false;
         this.lastClockPosition = clock.positionSec;
         this.bmlHost?.emit('timeupdate');
@@ -1240,8 +1250,20 @@ class NativeVideo extends Vue {
         this.syncControlsVisibility();
     }
 
+    /** 再生・バッファリングの切り替わりと、10 秒ごとの様子を記録する (毎回は出さない) */
+    private logClockTransition(clock: NativePlayerClock): void {
+        const key = `${clock.playing === true}/${clock.buffering === true}`;
+        const now = performance.now();
+        const changed = key !== this.lastLoggedClockKey;
+        if (!changed && now - this.lastLoggedClockAt < 10000) return;
+        this.lastLoggedClockKey = key;
+        this.lastLoggedClockAt = now;
+        logApp(changed ? 'info' : 'debug', 'native', `clock ${changed ? 'change' : 'tick'} pos=${clock.positionSec.toFixed(2)} playing=${clock.playing === true} buffering=${clock.buffering === true} buffered=${this.bufferedSec.toFixed(1)}s duration=${String(clock.durationSec)}`);
+    }
+
     private onNativeError(error: NativePlayerError): void {
         if (this.destroyed === true) return;
+        logApp('error', 'native', `error code=${error.code} message=${error.message} gen=${this.generation} audioOnly=${this.audioOnly}`);
         // 音声専用の間は映像の配信が切られるため、映像プレイヤーのエラーは失敗にせず、復帰時の読み直しに回す
         if (this.audioOnly === true) {
             this.audioOnlyPlayerError = true;
@@ -1265,6 +1287,7 @@ class NativeVideo extends Vue {
     }
 
     private failWith(message: string): void {
+        logApp('error', 'native', `failWith: ${message}`);
         this.errorMessage = message;
         this.ready = false;
         this.setClockRunning(false);
@@ -1322,12 +1345,14 @@ class NativeVideo extends Vue {
     }
 
     private onAudioOnlyStarted(): void {
+        logApp('info', 'native', 'audioOnlyStarted');
         this.audioOnly = true;
         this.audioOnlyPlayerError = false;
         this.setClockRunning(false);
     }
 
     private onResumeVideo(event: { positionSec?: number }): void {
+        logApp('info', 'native', `resumeVideo positionSec=${String(event.positionSec ?? '-')} playerErrorWhileAudioOnly=${this.audioOnlyPlayerError}`);
         this.audioOnly = false;
         this.awaitingResumeClock = true;
         // 音声専用の間に映像の配信が切られ、プレイヤーがエラーになっていたら、前面に戻ったところで読み直す (Android)
@@ -1465,6 +1490,7 @@ class NativeVideo extends Vue {
         const suspended = isSuspendedGap(this.lastStallCheckAt, now);
         this.lastStallCheckAt = now;
         if (suspended === true) {
+            logApp('info', 'native', 'stall check gap (JS 停止からの復帰): 計測を仕切り直す');
             this.stallWatchdog.arm(now);
 
             return;
@@ -1479,6 +1505,7 @@ class NativeVideo extends Vue {
             console.info('native stall recover', action.attempt);
             void this.recoverStall();
         } else if (action.kind === 'give-up') {
+            logApp('error', 'native', 'stall give-up');
             this.failWith('再生が止まっています。画質を変えるか再読み込みしてください');
         }
     }
@@ -1486,6 +1513,7 @@ class NativeVideo extends Vue {
     /** 停止を監視してよい状態か。一時停止・背景音声・画面非表示・シーク中・終了・エラーでは監視しない */
     /** 画面が見えるようになった (背景・PiP から戻った)。止まっていた間を停止と数えないよう、停止の計測を仕切り直す */
     private onVisibilityChange(): void {
+        logApp('info', 'native', `visibility=${document.visibilityState} wantsPlayback=${this.wantsPlayback} ready=${this.ready}`);
         if (document.visibilityState === 'visible') {
             this.stallWatchdog.arm(performance.now());
             this.lastStallCheckAt = null;
@@ -1504,6 +1532,7 @@ class NativeVideo extends Vue {
      * 録画は現在位置から読み直す。回数の管理は NativeStallWatchdog が行う。
      */
     private async recoverStall(resumePosition: number | null = null): Promise<void> {
+        logApp('warn', 'native', `recoverStall pos=${this.lastClockPosition ?? '-'} resumePosition=${String(resumePosition)} live=${this.isLive} stream=${String(this.streamId)}`);
         this.recovering = true;
         try {
             // 一時停止していたなら復旧後も止めたままにする

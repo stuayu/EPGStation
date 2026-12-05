@@ -127,6 +127,7 @@ object BackgroundAudio {
         if (!prefs.getBoolean("enabled", true)) return
         generation++
         val ticket = generation
+        AppLog.i("audio", "background: start audio-only kind=${ctx.kind}")
         pending = true
         startPosition = ctx.position
         recorded = ctx.kind == "recorded"
@@ -157,6 +158,7 @@ object BackgroundAudio {
 
     fun ready() {
         if (!pending) return
+        AppLog.i("audio", "audio-only started")
         pending = false
         audioOnly = true
         gateway?.disconnectVideoStreams()
@@ -164,11 +166,13 @@ object BackgroundAudio {
     }
 
     fun failed() {
+        AppLog.w("audio", "audio-only failed")
         pending = false
         audioOnly = false
     }
 
     fun foreground(activity: MainActivity) {
+        if (audioOnly) AppLog.i("audio", "foreground: resume video")
         generation++
         val resume = audioOnly
         val position = startPosition + (service?.positionSeconds() ?: 0.0)

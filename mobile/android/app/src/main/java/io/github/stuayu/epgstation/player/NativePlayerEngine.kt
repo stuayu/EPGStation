@@ -28,6 +28,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.getcapacitor.JSObject
+import io.github.stuayu.epgstation.AppLog
 import org.json.JSONObject
 
 /**
@@ -75,6 +76,10 @@ class NativePlayerEngine(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                AppLog.e(
+                    "player",
+                    "error ${error.errorCodeName}(${error.errorCode}): ${error.message}",
+                )
                 hasError = true
                 emitStateIfChanged()
                 emit(
@@ -122,6 +127,75 @@ class NativePlayerEngine(
                 initializationDurationMs: Long,
             ) {
                 decoderName = name
+                AppLog.i("player", "decoder initialized $name in ${initializationDurationMs}ms")
+            }
+
+            override fun onVideoSizeChanged(
+                eventTime: AnalyticsListener.EventTime,
+                videoSize: androidx.media3.common.VideoSize,
+            ) {
+                AppLog.i("player", "videoSize=${videoSize.width}x${videoSize.height}")
+            }
+
+            override fun onRenderedFirstFrame(
+                eventTime: AnalyticsListener.EventTime,
+                output: Any,
+                renderTimeMs: Long,
+            ) {
+                AppLog.i("player", "first frame rendered")
+            }
+
+            override fun onLoadError(
+                eventTime: AnalyticsListener.EventTime,
+                loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+                error: java.io.IOException,
+                wasCanceled: Boolean,
+            ) {
+                // URL のクエリは出さない (認証値が入りうる)
+                val path = loadEventInfo.uri.encodedPath ?: "-"
+                AppLog.w(
+                    "player",
+                    "load error ${error.javaClass.simpleName} canceled=$wasCanceled path=$path " +
+                        "bytes=${loadEventInfo.bytesLoaded} elapsed=${loadEventInfo.loadDurationMs}ms",
+                )
+            }
+
+            override fun onAudioUnderrun(
+                eventTime: AnalyticsListener.EventTime,
+                bufferSize: Int,
+                bufferSizeMs: Long,
+                elapsedSinceLastFeedMs: Long,
+            ) {
+                AppLog.w(
+                    "player",
+                    "audio underrun bufferMs=$bufferSizeMs sinceFeed=${elapsedSinceLastFeedMs}ms",
+                )
+            }
+
+            override fun onBandwidthEstimate(
+                eventTime: AnalyticsListener.EventTime,
+                totalLoadTimeMs: Int,
+                totalBytesLoaded: Long,
+                bitrateEstimate: Long,
+            ) {
+                AppLog.d("player", "bandwidth estimate=${bitrateEstimate / 1000}kbps")
+            }
+
+            override fun onPlayWhenReadyChanged(
+                eventTime: AnalyticsListener.EventTime,
+                playWhenReady: Boolean,
+                reason: Int,
+            ) {
+                // reason: 3 = 音声フォーカスの喪失、5 = 出力デバイスの切断
+                AppLog.i("player", "playWhenReady=$playWhenReady reason=$reason")
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(
+                eventTime: AnalyticsListener.EventTime,
+                playbackSuppressionReason: Int,
+            ) {
+                AppLog.i("player", "playbackSuppressionReason=$playbackSuppressionReason")
             }
 
             override fun onVideoEnabled(
@@ -137,6 +211,7 @@ class NativePlayerEngine(
                 elapsedMs: Long,
             ) {
                 droppedFrames += count
+                AppLog.w("player", "dropped $count frames in ${elapsedMs}ms (total $droppedFrames)")
             }
         }
 
@@ -149,6 +224,10 @@ class NativePlayerEngine(
      * @param autoplay 準備できたら再生を始めるか
      */
     fun load(url: String, gatewaySecret: String, startSec: Double, autoplay: Boolean) {
+        AppLog.i(
+            "player",
+            "load path=${url.substringAfter("127.0.0.1").substringAfter('/')} start=$startSec autoplay=$autoplay",
+        )
         releasePlayer()
         val http =
             DefaultHttpDataSource.Factory()
@@ -342,6 +421,10 @@ class NativePlayerEngine(
         val state = PlaybackStateMapper.mapState(p.playbackState, hasError)
         if (state == lastState) return
         lastState = state
+        AppLog.i(
+            "player",
+            "state=$state pos=${p.currentPosition}ms buffered=${p.bufferedPosition}ms",
+        )
         emit("state", JSObject().put("state", state))
     }
 
