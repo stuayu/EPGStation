@@ -405,7 +405,7 @@ namespace Configuration {
         },
         featureFlags: {},
         torne: { enabled: true },
-        cmDetection: { enabled: false },
+        cmDetection: { enabled: false, engine: 'silence', runOnImport: true },
         reservation: {
             scheduler: 'planner',
         },

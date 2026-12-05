@@ -511,8 +511,10 @@ export default class EventSetter implements IEventSetter {
         });
 
         // upload video file
-        this.recordedEvent.setAddUploadedVideoFile((_videoFileId, needsCreateThumbnail, recordedId) => {
+        this.recordedEvent.setAddUploadedVideoFile((videoFileId, needsCreateThumbnail, recordedId) => {
             this.ipc.notifyClient();
+            // CM 検出 (cmDetection が有効で、runOnImport が false でないとき。録画完了時と同じ検出を取り込みでも行う)
+            this.cmDetectionManage.addImported(videoFileId);
             // サムネイル作成
             if (needsCreateThumbnail === true) {
                 this.thumbnailManage.add(recordedId);

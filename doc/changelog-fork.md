@@ -179,6 +179,25 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - iOS / iPadOS のオフライン original-hevc fMP4 保存 → 2026-09-17
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
+## 2026-12-07
+
+### CM 検出に Amatsukaze の CM 解析を使えるようにし、外部録画の取り込み時にも実行する
+
+- **方式の追加 (`cmDetection.engine`)**: 既存の「主音声の無音だけ」の方式 (`silence`、既定) に加えて、Amatsukaze の CM 解析 (`amatsukaze`) を選べる。`AmatsukazeCLI --mode cm` (エンコードをしない CM 解析だけのモード) を、EPGStation から子プロセスとして起動し、無音・シーンチェンジの解析 (`chapter_exe`)、ロゴ (あれば)、`join_logo_scp` のコマンドファイル (`jlsCommand`、既定 `JL_標準.txt`) の結果から、Amatsukaze が「カットする」と判断した区間 (Trim AVS の補集合) を CM とする。番組の先頭・末尾の短い切り落とし (10 秒未満) は CM にしない。
+- **時間軸の補正**: Amatsukaze のフレーム番号は映像の先頭が 0。TS は音声が映像より約 0.3 秒先に始まるため、ffprobe で映像の開始位置を求め、プレイヤーの時間軸へそろえてからチャプターにする (補正なしでは、境界が約 0.3 秒早くなる)。
+- **ロゴ**: 放送局 (サービス ID) が一致するロゴ (`logoDir` の `SID<サービス ID>-<番号>.lgd` と、EPGStation が作ったロゴ `generatedLogoDir`) だけを渡す。ロゴの無い局は、無音とシーンチェンジだけで判定する。
+- **ロゴの自動生成 (`autoGenerateLogo`、既定 `auto` = 地上波・BS・CS すべて)**: ロゴの無い放送局を初めて解析するとき、その録画から `AmatsukazeGenLogo -i <録画> -o <ロゴ>` でロゴを作り (30 分の録画で約 2.5〜6 分)、続けてそのロゴで解析する。作ったロゴは `data/cm-logos/SID<サービス ID>-1.lgd` に置き、2 回目からは作らない。**Amatsukaze のロゴフォルダーには置かない** (置くと、Amatsukaze のエンコードでもロゴ消しの対象になる)。
+- **取り込み時にも実行 (`cmDetection.runOnImport`、既定 true)**: 取り込みフォルダーの自動監視・手動の取り込み・アップロードで追加した動画も、録画完了時と同じ検出を行う (`ICmDetectionManageModel.addImported`)。
+- **安全**: 動画のあるフォルダーには何も書かず、作業用ファイルは専用の一時フォルダーに作って終わったら消す (`--copy-trimavs` は入力の隣へ書くため使わない)。解析は 1 件ずつ実行し、上限時間 (`timeoutMs`) を超えたときは自分で起動したプロセスだけを止める。Amatsukaze で解析できなかったときは、無音のみの方式で続ける (`fallbackToSilence`、既定 true)。
+- **作り直し**: 方式を切り替えたあとの検出では、EPGStation が作った前回の結果 (証拠 JSON `.cm-detection.json` がある) を作り直す。証拠の無いチャプター (Amatsukaze のエンコードや利用者が置いたもの) には触れない。証拠 JSON に、使った方式・区間・ロゴ・各区間の種別・映像の開始位置のずれを残す (version 2)。
+- **実測 (Windows、Amatsukaze 1.1.1.6、stuayu-ensei の録画 30 分 5 番組)**: 各番組を 30 秒おきに 60 コマ抜き出し、検出した CM 区間を赤枠にしたコンタクトシートで、CM と本編の取り違えを目視で確認した。解析は 1 番組あたり 2〜4 分 (TS 解析 2 分強、無音・シーンチェンジ 50 秒、join_logo_scp 46 秒)。
+    - 地上波 (ミヤギテレビ「薬屋のひとりごと」・「名探偵コナン」、仙台放送「東京リベンジャーズ」、TBC「追放された転生重騎士…」): **ロゴ無しで、CM と本編の切り替わりを取り違えなく検出**できた (番組・CM の境界は、先頭・末尾の CM を含めて合っていた)。
+    - BS 局: **ロゴ無しでは CM を取りこぼした** (BS12「アポカリプスホテル」は 3 か所中 2 か所を未検出、BS 日テレ「薬屋のひとりごと」は 1 か所を未検出・1 か所を途中まで)。録画から作ったロゴを使うと、BS12 はすべて検出でき、BS 日テレも 3 か所とも検出できた (番組末尾の「次回予告」も CM として切られる場合がある)。
+    - 地上波でも作ったロゴを使うと、同じ結果 (コナン) か、CM の末尾 15 秒を取りこぼす (東京リベンジャーズ) 例があった。利用者の指示で、ロゴの自動生成は地上波にも行う (取りこぼす局は `never` かロゴの差し替えで避ける)。
+    - 実機で、この変更のコード (`AmatsukazeCmDetector`、ロゴ生成を含む) を直接動かして、解析 (ロゴ生成約 2.5 分 + 解析 142 秒) と結果 (CM 3 か所) を確認した。
+- 設定: `cmDetection.engine` / `runOnImport` / `amatsukaze.{root,jlsCommand,logoDir,generatedLogoDir,autoGenerateLogo,timeoutMs,fallbackToSilence,extraArgs}` を追加 (`extraArgs` は config.yml のみ)。画面 (システム設定) から編集できる。
+- 注意: Amatsukaze 方式は Windows で、Amatsukaze が同じマシンにあるときだけ使える。
+
 ## 2026-12-06
 
 ### 取り込みフォルダーの監視を GUI で管理でき、追加・削除に追従するようにした

@@ -835,10 +835,68 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
     {
         key: 'cmDetection',
         label: 'CM チャプター検出',
-        hint: '試験的機能です。無音のみで CM を判定するため精度に限界があります。',
+        hint: '有効にすると、録画完了時と外部録画の取り込み時に、CM のチャプターを作ります。方式は「無音のみ (試験的、精度に限界あり)」と「Amatsukaze (ロゴ・無音・シーンチェンジ + join_logo_scp)」から選べます。Amatsukaze 方式は、Amatsukaze が同じマシンにあるとき (Windows) に使えます。変更は再起動なしで反映されます',
         requiresRestart: false,
         editable: 'gui',
-        fields: [{ path: 'cmDetection.enabled', label: '有効にする', type: 'boolean' }],
+        fields: [
+            { path: 'cmDetection.enabled', label: '有効にする', type: 'boolean' },
+            {
+                path: 'cmDetection.engine',
+                label: '検出の方式',
+                type: 'select',
+                items: [
+                    { title: '無音のみ (試験的)', value: 'silence' },
+                    { title: 'Amatsukaze (ロゴ・無音・シーンチェンジ)', value: 'amatsukaze' },
+                ],
+            },
+            {
+                path: 'cmDetection.runOnImport',
+                label: '外部録画の取り込み時にも実行する',
+                type: 'boolean',
+                hint: '既定 ON。取り込みフォルダーの自動監視・手動の取り込み・アップロードで追加した動画が対象です',
+            },
+            {
+                path: 'cmDetection.amatsukaze.root',
+                label: 'Amatsukaze のルート (Amatsukaze 方式)',
+                type: 'string',
+                hint: '省略時は amatsukaze.amatsukazeRoot。exe_files / JL / logo の親のフォルダーです',
+            },
+            {
+                path: 'cmDetection.amatsukaze.jlsCommand',
+                label: 'join_logo_scp のコマンドファイル (Amatsukaze 方式)',
+                type: 'string',
+                hint: 'Amatsukaze の JL フォルダーにあるファイル名。既定 JL_標準.txt',
+            },
+            {
+                path: 'cmDetection.amatsukaze.logoDir',
+                label: 'ロゴのフォルダー (Amatsukaze 方式)',
+                type: 'string',
+                hint: 'SID<サービス ID>-<番号>.lgd を置いたフォルダー。省略時は <ルート>/logo。ロゴが無い局は、無音とシーンチェンジだけで判定します',
+            },
+            {
+                path: 'cmDetection.amatsukaze.autoGenerateLogo',
+                label: 'ロゴの無い局のロゴを、録画から自動で作る (Amatsukaze 方式)',
+                type: 'select',
+                items: [
+                    { title: '自動 (既定、全局)', value: 'auto' },
+                    { title: '常に (自動と同じ)', value: 'always' },
+                    { title: '作らない', value: 'never' },
+                ],
+                hint: '最初の 1 回だけ、録画 1 本から AmatsukazeGenLogo でロゴを作ります (30 分の録画で約 6 分)。BS 局は、ロゴが無いと CM を取りこぼしやすく、ロゴを作ると精度が大きく上がります。地上波も同じく作ります (番組によっては CM の末尾を取りこぼす例があったため、問題があれば「作らない」にするか、ロゴを差し替えてください)。作ったロゴは EPGStation の data/cm-logos に置きます',
+            },
+            {
+                path: 'cmDetection.amatsukaze.timeoutMs',
+                label: '解析 1 件の上限時間 (ミリ秒、Amatsukaze 方式)',
+                type: 'number',
+                hint: '60000〜21600000、既定 1800000',
+            },
+            {
+                path: 'cmDetection.amatsukaze.fallbackToSilence',
+                label: '解析できないときは無音のみの方式で続ける (Amatsukaze 方式)',
+                type: 'boolean',
+                hint: '既定 ON',
+            },
+        ],
     },
     {
         key: 'ffmpeg',

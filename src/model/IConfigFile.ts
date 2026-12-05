@@ -242,6 +242,39 @@ export interface AmatsukazePathMapping {
 }
 
 /**
+ * CM チャプター検出の設定
+ */
+export interface CmDetectionConfig {
+    // 有効にするか (既定 false)。有効なとき、録画完了時と、外部録画の取り込み時 (runOnImport) に自動で実行する
+    enabled?: boolean;
+    // 検出の方式 (既定 silence)。silence: 主音声の無音だけで判定する (試験的、精度に限界) /
+    // amatsukaze: Amatsukaze の CM 解析 (ロゴ・無音・シーンチェンジ + join_logo_scp) を使う
+    engine?: 'silence' | 'amatsukaze';
+    // 外部録画の取り込み (register / move) でも自動で実行するか (既定 true)
+    runOnImport?: boolean;
+    // engine が amatsukaze のときの設定
+    amatsukaze?: {
+        // Amatsukaze のルート。省略時は config.amatsukaze.amatsukazeRoot
+        root?: string;
+        // join_logo_scp のコマンドファイル名 (Amatsukaze の JL ディレクトリ内)。既定 JL_標準.txt
+        jlsCommand?: string;
+        // ロゴ (SID<サービス ID>-<番号>.lgd) を置いたディレクトリ。省略時は <root>/logo
+        logoDir?: string;
+        // 録画から作ったロゴを置くディレクトリ (既定 data/cm-logos。Amatsukaze のロゴフォルダーには置かない)
+        generatedLogoDir?: string;
+        // ロゴの無い放送局のとき、録画から AmatsukazeGenLogo でロゴを自動で作るか (既定 auto)。
+        // auto: 地上波・BS・CS すべて / always: 常に (auto と同じ) / never: 作らない
+        autoGenerateLogo?: 'auto' | 'always' | 'never';
+        // 解析 1 件あたりの上限時間 (ミリ秒)。既定 1800000
+        timeoutMs?: number;
+        // Amatsukaze で解析できなかったとき、無音だけの方式で続けるか (既定 true)
+        fallbackToSilence?: boolean;
+        // AmatsukazeCLI へ追加で渡す引数
+        extraArgs?: string[];
+    };
+}
+
+/**
  * Amatsukaze 連携設定
  */
 export interface AmatsukazeConfig {
@@ -509,7 +542,7 @@ export default interface IConfigFile {
     captureStorageRoot?: string;
 
     ffmpeg: string;
-    cmDetection?: { enabled?: boolean };
+    cmDetection?: CmDetectionConfig;
     ffprobe: string;
     ffprobeTimeout?: number; // ffprobe 1 回あたりの上限時間 (秒)。応答しないファイルで解析が止まらないようにする
     // 配信時の音声ブースト倍率 (1.0〜4.0、既定 2.0)

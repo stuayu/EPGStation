@@ -380,14 +380,32 @@ Windows サービスはユーザー用 `PATH` を引き継がない場合があ�
 
 ### cmDetection
 
-試験的機能です。MPEG-TS の主音声の無音だけで CM を判定するため、精度に限界があります。既定は無効です。有効にすると録画完了時に自動実行し、チャプターが無い動画は録画詳細画面または API からも投入できます。判定材料は拡張子を置き換えた `<動画ベース名>.cm-detection.json` に保存します。
-
-本番録画 3 本で Amatsukaze のロゴ判定チャプターと比較した現行設定 (-50 dB、境界無音 0.8 秒、許容誤差 ±0.6 秒) の CM 秒数再現率 / 適合率は、5 分番組 (tvk) 29% / 53%、5 分番組 (TVh) 36% / 100%、30 分アニメ (BS フジ) 69% / 81% でした。無音閾値を -40 dB / -35 dB、境界無音を 0.15〜0.8 秒、許容誤差を 0.3〜1.0 秒へ変えても改善せず、再現率は最大 51%、適合率は約 20% まで低下しました。ロゴ判定は別フェーズです。
+録画の CM を検出して、チャプター (`<動画ベース名>.chapter.txt`。本編 / CM) を作る機能。既定は無効です。有効にすると、**録画完了時**と、**外部録画の取り込み時** (取り込みフォルダーの自動監視・手動の取り込み・アップロード。`runOnImport`) に自動で実行します。チャプターが無い動画は、録画詳細画面または API からも投入できます。判定の根拠は拡張子を置き換えた `<動画ベース名>.cm-detection.json` に保存します (使った方式・区間・ロゴなど)。検出の方式は `engine` で選びます。値は実行のたびに読み直すため、再起動は要りません。
 
 ```yaml
 cmDetection:
-    enabled: false
+    enabled: true
+    engine: amatsukaze # silence (既定) / amatsukaze
+    runOnImport: true
+    amatsukaze:
+        root: 'C:/DTV/Amatsukaze' # 省略時は amatsukaze.amatsukazeRoot
+        jlsCommand: JL_標準.txt
+        logoDir: 'C:/DTV/Amatsukaze/logo'
+        autoGenerateLogo: auto
+        timeoutMs: 1800000
+        fallbackToSilence: true
 ```
+
+- `engine: silence` (既定): MPEG-TS の主音声の無音だけで CM を判定する試験的な方式です。精度に限界があります。本番録画 3 本で Amatsukaze のロゴ判定チャプターと比較した現行設定 (-50 dB、境界無音 0.8 秒、許容誤差 ±0.6 秒) の CM 秒数再現率 / 適合率は、5 分番組 (tvk) 29% / 53%、5 分番組 (TVh) 36% / 100%、30 分アニメ (BS フジ) 69% / 81% でした。
+- `engine: amatsukaze`: Amatsukaze の CM 解析 (`AmatsukazeCLI --mode cm`。エンコードはしない) を使います。**Amatsukaze が EPGStation と同じマシン (Windows) にあるとき**に使えます。無音・シーンチェンジの解析 (`chapter_exe`) と、ロゴ (あれば) を、`join_logo_scp` のコマンドファイル (`jlsCommand`) で組み合わせて、Amatsukaze が「カットする」と判断する区間を CM にします。動画のあるフォルダーには何も書かず、作業用ファイルは一時フォルダーに作って、終わったら消します。30 分の番組で 3〜4 分かかります (CPU を使うため、重い処理は録画・エンコードが少ない時間帯に任せてください。投入された順に 1 件ずつ実行します)。
+    - `root`: Amatsukaze のルート (`exe_files` / `JL` / `logo` の親)。省略時は `amatsukaze.amatsukazeRoot`。
+    - `jlsCommand`: Amatsukaze の `JL` フォルダーにある join_logo_scp のコマンドファイル名 (既定 `JL_標準.txt`。NHK は `JL_NHK.txt` など)。
+    - `logoDir`: ロゴ (`SID<サービス ID>-<番号>.lgd`) を置いたフォルダー。省略時は `<root>/logo`。放送局 (サービス ID) が一致するロゴだけを使います。**ロゴの無い局は、無音とシーンチェンジだけで判定します** (ロゴがあるほうが精度が上がります。**特に BS 局は、ロゴが無いと CM を取りこぼしやすい**です。ロゴは、Amatsukaze の `AmatsukazeGenLogo.exe -i <その局の録画.ts> -o <logoDir>/SID<サービス ID>-1.lgd` で作れます (30 分の録画 1 本で約 6 分。サービス ID は BS12 なら 222、BS 日テレなら 141 のように局ごとに決まっています))。
+    - `autoGenerateLogo`: ロゴの無い放送局のとき、**最初の 1 回だけ**、その録画から `AmatsukazeGenLogo` でロゴを作り (30 分の録画で約 6 分)、続けてそのロゴで解析します。`auto` (既定) と `always` は、**地上波・BS・CS を問わず**サービス ID が分かる局すべてで作り、`never` は作りません。実測で、BS 局 (BS12・BS 日テレ) はロゴ無しだと CM を取りこぼし、ロゴを作ると検出できました。地上波 (ミヤギテレビ・仙台放送・TBC) はロゴ無しでも検出でき、作ったロゴで同じ結果か、番組によって CM の末尾を取りこぼす例がありました。地上波で取りこぼしが出る局は、`generatedLogoDir` のロゴを差し替えるか `never` にしてください。作ったロゴは `generatedLogoDir` (既定 `data/cm-logos`、`SID<サービス ID>-1.lgd`) に置きます。**Amatsukaze のロゴフォルダーには置きません** (置くと、Amatsukaze のエンコードでもロゴ消しの対象になり、挙動が変わるため)。ロゴを作れなかったときは、ロゴ無しで続けます。作ったロゴを使いたくないときは、`generatedLogoDir` のファイルを消してください (次の解析で作り直します)。
+    - `timeoutMs`: 解析 1 件の上限時間 (60000〜21600000、既定 1800000)。超えたときは、その解析だけを止めます。
+    - `fallbackToSilence`: Amatsukaze で解析できなかったとき (見つからない・失敗・時間切れ)、無音のみの方式で続けます (既定 `true`)。
+    - `extraArgs`: AmatsukazeCLI へ追加で渡す引数 (config.yml のみ。画面からは編集できません)。
+- 方式を切り替えると、EPGStation が作った前回のチャプターは、次の検出で作り直します。証拠 JSON が無いチャプター (Amatsukaze のエンコードや利用者が置いたもの) には触れません。
 
 ### hardwareEncoder
 

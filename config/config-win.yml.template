@@ -1015,9 +1015,18 @@ stream:
 #     epgRealtimeSync: true
 
 # 録画開始のリトライ方針。
-# 試験的 CM チャプター検出 (無音のみで判定、精度に限界あり。既定 false)
+# CM チャプター検出 (既定 false)。録画完了時と、外部録画の取り込み時に自動で実行する
 # cmDetection:
 #     enabled: false
+#     engine: silence # silence: 主音声の無音だけで判定 (試験的、精度に限界あり) / amatsukaze: Amatsukaze の CM 解析 (ロゴ・無音・シーンチェンジ + join_logo_scp。Amatsukaze が同じマシンにあるとき)
+#     runOnImport: true # 外部録画の取り込み・アップロードでも実行する
+#     amatsukaze: # engine が amatsukaze のとき
+#         root: 'C:/DTV/Amatsukaze' # 省略時は amatsukaze.amatsukazeRoot
+#         jlsCommand: JL_標準.txt # Amatsukaze の JL フォルダー内のファイル名
+#         logoDir: 'C:/DTV/Amatsukaze/logo' # SID<サービス ID>-<番号>.lgd。省略時は <root>/logo (読むだけ)
+#         autoGenerateLogo: auto # ロゴの無い局のロゴを、録画から AmatsukazeGenLogo で自動で作る (最初の 1 回だけ。data/cm-logos に置く)。auto: 地上波・BS・CS すべて / always: 常に (auto と同じ) / never: 作らない
+#         timeoutMs: 1800000 # 解析 1 件の上限時間
+#         fallbackToSilence: true # 解析できないとき、無音のみの方式で続ける
 # 前の番組が「放送時刻未定」(ARIB の duration = 0xFFFFFF) で延長していると、
 # 予約した番組の開始が遅れます。既定の service stream では EPGStation が EIT[p/f] を読み、
 # 対象番組の境界まで待ちます。切り戻し用の program stream では Mirakurun がデータ出力を保留します。
