@@ -22,16 +22,19 @@ from pydtcpip.errors import DLNAError, PyDTCPIPError
 from pydtcpip.models import Recording, TimeRange
 from pydtcpip.operations import (
     ResourceSelectionError,
+    is_protected,
     load_resume_state,
     recording_output_path,
     resume_state_path,
     save_resume_state,
+    save_stream,
     select_resource,
 )
 from pydtcpip.receiver import DubbingReceiver
 from pydtcpip.sinks import FileSink
 
 from . import dto
+from .plain_copy import save_plain
 from . import params as p
 from .clients import SafeDLNAClient, SafeDTCPClient, credentials, file_result
 from .logs import configure_logging
@@ -153,6 +156,7 @@ class RPCServer:
             'getMetadata': self._get_metadata,
             'probe': self._probe,
             'startMove': self._start_move,
+            'startSave': self._start_save,
             'resumeMove': self._resume_move,
             'cancel': self._cancel,
             'startReceive': self._start_receive,
@@ -409,8 +413,8 @@ class RPCServer:
         self,
         job: TransferJob,
         path: Path,
-        credential: DeviceCredentials,
-        run: Callable[[SafeDTCPClient, Callable[[Any], None], Callable[[Any], None]], Awaitable[Any]],
+        credential: DeviceCredentials | None,
+        run: Callable[[SafeDTCPClient | None, Callable[[Any], None], Callable[[Any], None]], Awaitable[Any]],
     ) -> dict[str, Any]:
         """
         転送を実行し、完了時は保存済みファイルのパス・サイズ・ハッシュを返す。
@@ -418,7 +422,7 @@ class RPCServer:
         Args:
             job (TransferJob): 転送
             path (Path): 保存先
-            credential (DeviceCredentials): 認証情報
+            credential (DeviceCredentials | None): 認証情報。保護されていない録画の保存だけなら None でよい (その場合 client も None)
             run (Callable): pydtcpip の操作 (client, on_event, on_resume_state) を await する関数
 
         Returns:
@@ -427,7 +431,7 @@ class RPCServer:
         job.task = asyncio.current_task()
         session = make_session(limited=False)
         try:
-            client = SafeDTCPClient(credential, http_session=session)
+            client = SafeDTCPClient(credential, http_session=session) if credential is not None else None
             self.notify(job)
             await run(client, partial(self.on_transfer_event, job), partial(save_state, path))
             result = await asyncio.to_thread(file_result, path)
@@ -635,6 +639,94 @@ class RPCServer:
             return await self.run_transfer(job, path, credential, run)
         finally:
             self.release(request_id, job)
+
+    async def _start_save(self, request_id: int, params: dict[str, Any]) -> dict[str, Any]:
+        """
+        録画機が配信する原本画質のストリームを、保存先ファイルへ保存する (ストリーム保存)。完了まで応答を保留する。
+
+        Move ではないので、機器の録画も残りコピー回数も変わらず、FINALIZE も送らない。
+        許可するかの判定 (StreamSavePolicy) は呼び出し側で済んでいる前提だが、ここでも次を確かめて、満たさなければ拒否する。
+        - DTCP-IP の録画: 原本画質の版であること (pydtcpip の save_stream の前提。変換版・モバイル版は保存しない)
+        - 保護されていない録画: 録画自体も保護されていないこと (保護の有無が食い違うものは保存しない)
+
+        Args:
+            request_id (int): 要求 id
+            params (dict[str, Any]): {transferId, location, objectId, resourceIndex, outputPath}
+
+        Returns:
+            dict[str, Any]: DlnaMoveResult
+        """
+        transfer_id = p.get_str(params, 'transferId', max_length=ID_MAX_LENGTH)
+        location = p.get_str(params, 'location', max_length=LOCATION_MAX_LENGTH)
+        object_id = p.get_str(params, 'objectId', max_length=LOCATION_MAX_LENGTH)
+        resource_index = p.get_int(params, 'resourceIndex', minimum=1, maximum=1000, nullable=True)
+        path = self.output_path(params)
+        if path.exists() or FileSink(path).pending_path.exists() or resume_state_path(path).exists():
+            raise RPCError('OUTPUT_IN_USE', 'The output file or its partial data already exists')
+        try:
+            credential = credentials()
+        except RPCError:
+            # 保護されていない録画だけを保存するなら、DTCP 認証情報は要らない。保護録画のときは下で拒否する
+            credential = None
+        await validate_url(location)
+        job = self.claim(request_id, transfer_id)
+
+        async def run(
+            client: SafeDTCPClient | None,
+            on_event: Callable[[Any], None],
+            on_state: Callable[[Any], None],
+        ) -> Any:
+            recording = await self.recording_at(location, object_id)
+            resource = self.pick_stream_resource(recording, resource_index)
+            if resource.protocol_info.is_dtcp:
+                # DTCP-IP の録画: ライブラリのストリーム保存。原本画質の版だけ
+                if client is None:
+                    raise RPCError('CREDENTIALS_REQUIRED', 'DTCP credentials are required')
+                if resource.is_original_quality is not True:
+                    raise RPCError('RESOURCE_UNAVAILABLE', 'Only the original-quality stream can be saved')
+                return await save_stream(client, resource, path, sidecar=None, on_event=on_event)
+            # 保護されていない録画: 録画自体も保護されていないことを確かめてから HTTP で複製する
+            if is_protected(recording):
+                raise RPCError('RESOURCE_UNAVAILABLE', 'The recording is protected; refusing to copy it over HTTP')
+            return await save_plain(location, resource.url, path, on_event)
+
+        try:
+            return await self.run_transfer(job, path, credential, run)
+        finally:
+            self.release(request_id, job)
+
+    @staticmethod
+    def pick_stream_resource(recording: Recording, resource_index: int | None) -> Any:
+        """
+        保存する版を選ぶ。番号の指定があればその版、無ければ原本画質の版 (DTCP-IP を優先し、無ければ保護なしの先頭)。
+        ライブラリの select_resource は DTCP-IP の版しか選べないため、保護されていない録画はここで選ぶ。
+
+        Args:
+            recording (Recording): 録画
+            resource_index (int | None): 1 始まりの版の番号。None は自動
+
+        Returns:
+            Resource: 保存する版
+
+        Raises:
+            RPCError: 使える版が無い (RESOURCE_UNAVAILABLE)
+        """
+        resources = recording.resources
+        if resource_index is not None:
+            if resource_index < 1 or resource_index > len(resources):
+                raise RPCError('RESOURCE_UNAVAILABLE', 'The requested resource is not advertised')
+            resource = resources[resource_index - 1]
+            if resource.variant is not None and resource.variant.is_move_only is True:
+                raise RPCError('RESOURCE_UNAVAILABLE', 'The requested resource is available only for Move')
+            return resource
+        try:
+            return select_resource(recording, for_move=False)
+        except ResourceSelectionError:
+            pass
+        for resource in resources:
+            if not resource.protocol_info.is_dtcp:
+                return resource
+        raise RPCError('RESOURCE_UNAVAILABLE', 'No usable original resource for this recording')
 
     async def _resume_move(self, request_id: int, params: dict[str, Any]) -> dict[str, Any]:
         """

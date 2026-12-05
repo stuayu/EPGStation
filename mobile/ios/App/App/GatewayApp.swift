@@ -118,6 +118,8 @@ final class GatewayViewController: CAPBridgeViewController {
   private(set) var backgroundAudio: EpgsBackgroundAudio?
   /// 接続先の一覧を開くときに呼ぶ (3 本指の長押しと EpgsApp.openConnectionSettings の両方から使う)
   var onSettings: (() -> Void)?
+  /// 接続先を切り替えるときに呼ぶ (Web UI のタイトルバーの切り替えから使う)。成功したら true
+  var onSwitchProfile: ((String) -> Bool)?
 
   /// プレイヤーが全画面か。ステータスバーを隠し、向きを横へ固定する
   private var playerFullscreen = false
@@ -169,6 +171,14 @@ final class GatewayViewController: CAPBridgeViewController {
   func openConnectionSettings() {
     backgroundAudio?.stop()
     onSettings?()
+  }
+
+  /// 接続先を切り替える。音声専用再生を止めてから `onSwitchProfile` を呼ぶ
+  /// - Parameter id: 切り替える接続先の id
+  /// - Returns: 切り替えを始められたら true
+  func switchProfile(id: String) -> Bool {
+    backgroundAudio?.stop()
+    return onSwitchProfile?(id) ?? false
   }
 
   override func instanceDescriptor() -> InstanceDescriptor {
@@ -245,7 +255,9 @@ final class GatewayViewController: CAPBridgeViewController {
     bridge?.registerPluginInstance(audio)
     bridge?.registerPluginInstance(EpgsShare())
     bridge?.registerPluginInstance(
-      EpgsAppPlugin(onOpenConnectionSettings: { [weak self] in self?.openConnectionSettings() }))
+      EpgsAppPlugin(
+        onOpenConnectionSettings: { [weak self] in self?.openConnectionSettings() },
+        onSwitchProfile: { [weak self] id in self?.switchProfile(id: id) ?? false }))
     bridge?.registerPluginInstance(
       EpgsNativePlayer(gateway: gateway, origin: origin, webView: webView))
     guard let webView = webView as? CookieGatedWebView else {

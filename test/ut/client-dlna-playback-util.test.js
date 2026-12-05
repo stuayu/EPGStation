@@ -23,7 +23,12 @@ const resource = (overrides = {}) => ({
     ...overrides,
 });
 
-const response = (status, overrides = {}) => ({ status, reason: null, resources: [resource({ index: 1, isOriginal: true, label: 'DR' })], ...overrides });
+const response = (status, overrides = {}) => ({
+    status,
+    reason: null,
+    resources: [resource({ index: 1, isOriginal: true, label: 'DR' })],
+    ...overrides,
+});
 
 test('getPlaybackAvailability: サーバの全 status を表示内容へ写す', () => {
     const cases = [
@@ -81,7 +86,10 @@ test('getPlaybackAvailability: 想定外の status は再生不可 (status は n
 });
 
 test('getPlaybackAvailability: サーバの reason は補足として出し、空なら null', () => {
-    assert.equal(playback.getPlaybackAvailability(response('stale', { reason: '再同期してください' })).detail, '再同期してください');
+    assert.equal(
+        playback.getPlaybackAvailability(response('stale', { reason: '再同期してください' })).detail,
+        '再同期してください',
+    );
     assert.equal(playback.getPlaybackAvailability(response('stale', { reason: '' })).detail, null);
     assert.equal(playback.getPlaybackAvailability(response('available')).detail, null);
 });
@@ -89,7 +97,11 @@ test('getPlaybackAvailability: サーバの reason は補足として出し、�
 test('getPlaybackAvailability: move-only の版は候補から除き、サーバの順序を保つ', () => {
     const view = playback.getPlaybackAvailability(
         response('available', {
-            resources: [resource({ index: 1, isMoveOnly: true }), resource({ index: 2 }), resource({ index: 3, isOriginal: true })],
+            resources: [
+                resource({ index: 1, isMoveOnly: true }),
+                resource({ index: 2 }),
+                resource({ index: 3, isOriginal: true }),
+            ],
         }),
     );
     assert.deepEqual(
@@ -103,14 +115,27 @@ test('再生と移動の判定は独立している: 移動不可でも再生は
     const item = {
         kind: 'item',
         title: '保護された録画',
-        metadata: { isBroadcast: false, isProtected: true, writeStatus: 'PROTECTED', moveSupport: { status: 'unsupported', source: 'metadata' } },
+        metadata: {
+            isBroadcast: false,
+            isProtected: true,
+            writeStatus: 'PROTECTED',
+            moveSupport: { status: 'unsupported', source: 'metadata' },
+        },
         resources: [{ index: 1, isOriginal: true }],
     };
     assert.notEqual(itemUtil.getMoveBlockReason(item), null, '移動は不可');
     assert.equal(playback.getPlaybackAvailability(response('available')).canPlay, true, '再生は可');
 
     // 逆に、移動は可能だが機器が再生の認可を満たさない場合
-    const movable = { ...item, metadata: { isBroadcast: false, isProtected: false, writeStatus: 'WRITABLE', moveSupport: { status: 'supported', source: 'metadata' } } };
+    const movable = {
+        ...item,
+        metadata: {
+            isBroadcast: false,
+            isProtected: false,
+            writeStatus: 'WRITABLE',
+            moveSupport: { status: 'supported', source: 'metadata' },
+        },
+    };
     assert.equal(itemUtil.getMoveBlockReason(movable), null, '移動は可');
     assert.equal(playback.getPlaybackAvailability(response('not-authorized')).canPlay, false, '再生は不可');
 });
@@ -119,13 +144,21 @@ test('getDefaultPlaybackResource: 原本を優先し、無ければ先頭、移�
     const original = resource({ index: 3, isOriginal: true });
     assert.equal(playback.getDefaultPlaybackResource([resource({ index: 1 }), original]).index, 3);
     assert.equal(playback.getDefaultPlaybackResource([resource({ index: 2 }), resource({ index: 4 })]).index, 2);
-    assert.equal(playback.getDefaultPlaybackResource([resource({ index: 1, isMoveOnly: true, isOriginal: true }), resource({ index: 2 })]).index, 2);
+    assert.equal(
+        playback.getDefaultPlaybackResource([
+            resource({ index: 1, isMoveOnly: true, isOriginal: true }),
+            resource({ index: 2 }),
+        ]).index,
+        2,
+    );
     assert.equal(playback.getDefaultPlaybackResource([]), null);
     assert.equal(playback.getDefaultPlaybackResource([resource({ index: 1, isMoveOnly: true })]), null);
 });
 
 test('playbackResourceToSummary: 画質表示 (describeDlnaResource) へ渡せる形になり、原本・変換版の区別を保つ', () => {
-    const summary = playback.playbackResourceToSummary(resource({ index: 2, label: 'HD', isOriginal: false, isConverted: true }));
+    const summary = playback.playbackResourceToSummary(
+        resource({ index: 2, label: 'HD', isOriginal: false, isConverted: true }),
+    );
     assert.equal(summary.index, 2);
     assert.equal(summary.qualityLabel, 'HD');
     assert.equal(summary.isMoveOnly, false);
@@ -166,12 +199,15 @@ test('describeDlnaStreamFailure: 失敗ステータスを理由にする。機�
 });
 
 test('parseExternalDlnaQuery: 正の整数だけ通し、title は省略可', () => {
-    assert.deepEqual(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15', resource: '1', title: '番組' }), {
-        deviceId: 2,
-        itemId: 15,
-        resource: 1,
-        title: '番組',
-    });
+    assert.deepEqual(
+        externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15', resource: '1', title: '番組' }),
+        {
+            deviceId: 2,
+            itemId: 15,
+            resource: 1,
+            title: '番組',
+        },
+    );
     assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15', resource: '1' }).title, '外部録画');
     assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '0', itemId: '15', resource: '1' }), null);
     assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: 'abc', resource: '1' }), null);
@@ -184,9 +220,19 @@ test('parseExternalDlnaQuery: 正の整数だけ通し、title は省略可', ()
     assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15', resource: '' }), null);
     assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15', resource: '-1' }), null);
     assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15', resource: '1.5' }), null);
-    assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: ['2', '9'], itemId: '15', resource: '1' }).deviceId, 2);
-    assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15', resource: '1', title: '  ' }).title, '外部録画');
-    assert.equal(externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15', resource: '1', title: 'x'.repeat(300) }).title.length, 200);
+    assert.equal(
+        externalUtil.parseExternalDlnaQuery({ deviceId: ['2', '9'], itemId: '15', resource: '1' }).deviceId,
+        2,
+    );
+    assert.equal(
+        externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15', resource: '1', title: '  ' }).title,
+        '外部録画',
+    );
+    assert.equal(
+        externalUtil.parseExternalDlnaQuery({ deviceId: '2', itemId: '15', resource: '1', title: 'x'.repeat(300) })
+            .title.length,
+        200,
+    );
 });
 
 test('ExternalDlna の VideoParam は通常録画の識別子を持たず、履歴キーを作らない', () => {
@@ -204,7 +250,12 @@ test('ExternalDlna の VideoParam は通常録画の識別子を持たず、履�
 });
 
 test('外部録画の Web transport は MPEG-TS と明示された MIME だけ mpegts.js へ渡す', () => {
-    for (const mimeType of ['video/mp2t', 'video/mpeg-ts', 'video/vnd.dlna.mpeg-tts', 'video/vnd.dlna.mpeg-tts; profile=DLNA']) {
+    for (const mimeType of [
+        'video/mp2t',
+        'video/mpeg-ts',
+        'video/vnd.dlna.mpeg-tts',
+        'video/vnd.dlna.mpeg-tts; profile=DLNA',
+    ]) {
         assert.equal(externalUtil.getExternalDlnaWebPlaybackType(mimeType), 'mpegts', mimeType);
     }
     for (const mimeType of [null, 'application/octet-stream', 'video/mpeg', 'audio/mp2t']) {
@@ -214,10 +265,16 @@ test('外部録画の Web transport は MPEG-TS と明示された MIME だけ m
 
 test('ネイティブ外部録画 URL は同一ゲートウェイ配下の stream path だけ許可する', () => {
     assert.equal(
-        externalUtil.buildExternalDlnaGatewayPath('./api/dlna/devices/2/items/15/stream?resource=1', 'http://127.0.0.1:8100/epg/'),
+        externalUtil.buildExternalDlnaGatewayPath(
+            './api/dlna/devices/2/items/15/stream?resource=1',
+            'http://127.0.0.1:8100/epg/',
+        ),
         '/epg/api/dlna/devices/2/items/15/stream?resource=1',
     );
-    assert.equal(externalUtil.buildExternalDlnaGatewayPath('https://example.com/stream', 'http://127.0.0.1:8100/'), null);
+    assert.equal(
+        externalUtil.buildExternalDlnaGatewayPath('https://example.com/stream', 'http://127.0.0.1:8100/'),
+        null,
+    );
     assert.equal(externalUtil.buildExternalDlnaGatewayPath('./api/videos/1', 'http://127.0.0.1:8100/'), null);
 });
 
@@ -232,7 +289,17 @@ test('getHistoryVideoFileId: 通常録画は videoFileId を返し、外部録�
 test('getExternalDlnaDisabledFeatures: 外部録画で無効にする機能を理由付きで列挙する', () => {
     const features = externalUtil.getExternalDlnaDisabledFeatures();
     const names = features.map(item => item.feature);
-    for (const required of ['シーク (時間の移動)', '再生位置の保存・レジューム', 'ニコニコ実況', 'SNS 投稿', 'データ放送', 'チャプター', 'キャプチャ', 'オフライン保存', '視聴済みの記録']) {
+    for (const required of [
+        'シーク (時間の移動)',
+        '再生位置の保存・レジューム',
+        'ニコニコ実況',
+        'SNS 投稿',
+        'データ放送',
+        'チャプター',
+        'キャプチャ',
+        'オフライン保存',
+        '視聴済みの記録',
+    ]) {
         assert.ok(names.includes(required), required);
     }
     for (const item of features) {
@@ -241,9 +308,16 @@ test('getExternalDlnaDisabledFeatures: 外部録画で無効にする機能を�
 });
 
 test('buildDlnaStreamPath: 開始位置は startMs で付け、0・null・不正値は付けない (HTTP の Range ではない)', () => {
-    assert.equal(playback.buildDlnaStreamPath(2, 15, 3, 90000), './api/dlna/devices/2/items/15/stream?resource=3&startMs=90000');
+    assert.equal(
+        playback.buildDlnaStreamPath(2, 15, 3, 90000),
+        './api/dlna/devices/2/items/15/stream?resource=3&startMs=90000',
+    );
     for (const value of [null, 0, -1, 1.5, Number.NaN]) {
-        assert.equal(playback.buildDlnaStreamPath(2, 15, 3, value), './api/dlna/devices/2/items/15/stream?resource=3', String(value));
+        assert.equal(
+            playback.buildDlnaStreamPath(2, 15, 3, value),
+            './api/dlna/devices/2/items/15/stream?resource=3',
+            String(value),
+        );
     }
     assert.equal(playback.buildDlnaStreamPath(2, 15, 3), './api/dlna/devices/2/items/15/stream?resource=3');
 });
@@ -294,4 +368,88 @@ test('buildExternalDlnaParam: 開始位置を持たせても通常録画の識�
     assert.equal('videoFileId' in param, false);
     assert.equal('recordedId' in param, false);
     assert.equal(externalUtil.buildExternalDlnaParam(target, './x', null).startMs, null);
+});
+
+test('外部録画: MPEG-2 の MPEG-TS は、端末が変換に対応しているときだけ mpeg2toh264 で再生する (ブラウザは MPEG-2 を復号できず映像が黒くなる)', () => {
+    const mime = 'video/vnd.dlna.mpeg-tts';
+    for (const codec of ['MPEG-2', 'MPEG2', 'mpeg2video', 'MPEG-2 Video']) {
+        assert.equal(externalUtil.isMpeg2VideoCodec(codec), true, codec);
+        assert.equal(externalUtil.getExternalDlnaWebPlaybackType(mime, codec, true), 'mpeg2toh264', codec);
+        // 端末が変換に対応していなければ従来どおり mpegts.js
+        assert.equal(externalUtil.getExternalDlnaWebPlaybackType(mime, codec, false), 'mpegts', codec);
+    }
+    for (const codec of ['H.264', 'AVC', 'HEVC', null, undefined, '']) {
+        assert.equal(externalUtil.isMpeg2VideoCodec(codec), false, String(codec));
+        assert.equal(externalUtil.getExternalDlnaWebPlaybackType(mime, codec ?? null, true), 'mpegts', String(codec));
+    }
+    // MPEG-TS と明示されない MIME は、コーデックにかかわらず通常再生
+    assert.equal(externalUtil.getExternalDlnaWebPlaybackType('video/mpeg', 'MPEG-2', true), 'normal');
+    assert.equal(externalUtil.getExternalDlnaWebPlaybackType(null, 'MPEG-2', true), 'normal');
+});
+
+test('外部録画: VideoParam は機器が広告した映像コーデックを持つ (既定は null)', () => {
+    const target = { deviceId: 1, itemId: 2, resource: 3, title: 't' };
+    assert.equal(externalUtil.buildExternalDlnaParam(target, './x', 'video/mpeg', null, 'MPEG-2').videoCodec, 'MPEG-2');
+    assert.equal(externalUtil.buildExternalDlnaParam(target, './x').videoCodec, null);
+});
+
+test('サーバー圧縮の配信 URL: 方式・画質 (プロファイル id)・開始位置 (整数秒) を渡す', () => {
+    const util = playback;
+    assert.equal(
+        util.buildDlnaServerStreamPath(3, 4, 2, 'm2tsll', 'recorded-ts-m2tsll-720p-avc'),
+        './api/dlna/devices/3/items/4/m2tsll?resource=2&profile=recorded-ts-m2tsll-720p-avc',
+    );
+    assert.equal(
+        util.buildDlnaServerStreamPath(3, 4, 2, 'hls', 'p 1', 125999),
+        './api/dlna/devices/3/items/4/hls?resource=2&profile=p+1&ss=125',
+    );
+    // 1 秒未満・null は開始位置を付けない
+    assert.equal(
+        util.buildDlnaServerStreamPath(1, 1, 1, 'm2tsll', 'x', 999),
+        './api/dlna/devices/1/items/1/m2tsll?resource=1&profile=x',
+    );
+    assert.equal(
+        util.buildDlnaServerStreamPath(1, 1, 1, 'm2tsll', 'x', null),
+        './api/dlna/devices/1/items/1/m2tsll?resource=1&profile=x',
+    );
+});
+
+test('サーバー圧縮の画質の選択肢: 録画 (元 TS) の配信設定から、指定した配信方式のものだけ取り出す', () => {
+    const profiles = [
+        { id: 'a', name: '720p(M2TS-LL)', container: 'm2tsll' },
+        { id: 'b', name: '720p(HLS)', container: 'hls' },
+        { id: 'c', name: '480p(M2TS-LL)', container: 'm2tsll' },
+        { id: 'd', name: '1080p(M2TS)', container: 'm2ts' },
+    ];
+    assert.deepEqual(playback.getServerCompressionProfiles(profiles, 'm2tsll'), [
+        { id: 'a', name: '720p(M2TS-LL)' },
+        { id: 'c', name: '480p(M2TS-LL)' },
+    ]);
+    assert.deepEqual(playback.getServerCompressionProfiles(profiles, 'hls'), [{ id: 'b', name: '720p(HLS)' }]);
+    assert.deepEqual(playback.getServerCompressionProfiles(undefined, 'm2tsll'), []);
+});
+
+test('全サービスの録画: 配信 URL に service を付ける (そのまま再生・サーバー圧縮の両方)。不正な値は付けない', () => {
+    assert.equal(
+        playback.buildDlnaStreamPath(1, 2, 3, null, 16440),
+        './api/dlna/devices/1/items/2/stream?resource=3&service=16440',
+    );
+    assert.equal(
+        playback.buildDlnaStreamPath(1, 2, 3, 5000, 16440),
+        './api/dlna/devices/1/items/2/stream?resource=3&service=16440&startMs=5000',
+    );
+    assert.equal(playback.buildDlnaStreamPath(1, 2, 3, null, null), './api/dlna/devices/1/items/2/stream?resource=3');
+    assert.equal(playback.buildDlnaStreamPath(1, 2, 3, null, 0), './api/dlna/devices/1/items/2/stream?resource=3');
+    assert.equal(
+        playback.buildDlnaServerStreamPath(1, 2, 3, 'm2tsll', 'p', null, 16440),
+        './api/dlna/devices/1/items/2/m2tsll?resource=3&profile=p&service=16440',
+    );
+    assert.equal(
+        playback.buildDlnaServerStreamPath(1, 2, 3, 'hls', 'p', 10000, 16440),
+        './api/dlna/devices/1/items/2/hls?resource=3&profile=p&service=16440&ss=10',
+    );
+    assert.equal(
+        playback.buildDlnaServerStreamPath(1, 2, 3, 'hls', 'p', null, null),
+        './api/dlna/devices/1/items/2/hls?resource=3&profile=p',
+    );
 });

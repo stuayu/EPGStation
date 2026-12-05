@@ -1,4 +1,7 @@
 import { Operation } from 'express-openapi';
+import * as express from 'express';
+import { parseServiceId } from '../../../../../../../../util/ExternalServiceUtil';
+import { IExternalStreamSourceFactory } from '../../../../../../../dlna/playback/IExternalStreamSource';
 import IDlnaApiModel from '../../../../../../../api/dlna/IDlnaApiModel';
 import IDlnaDtcpFeed from '../../../../../../../dlna/playback/IDlnaDtcpFeed';
 import IDlnaPlaybackProxy from '../../../../../../../dlna/playback/IDlnaPlaybackProxy';
@@ -35,6 +38,47 @@ const parseTimeRange = (query: Record<string, unknown>): DlnaTimeRange | null | 
     return endMs !== undefined && endMs > startMs ? { startMs, endMs } : undefined;
 };
 
+/**
+ * 指定したサービスだけを残して応答へ流す。時間指定は、機器が時間シークを広告した DTCP-IP の版だけ。
+ */
+const serveService = async (
+    req: express.Request,
+    res: express.Response,
+    deviceId: number,
+    itemId: number,
+    resourceIndex: number,
+    serviceId: number,
+    timeRange: DlnaTimeRange | null,
+): Promise<void> => {
+    try {
+        const source = await container
+            .get<IExternalStreamSourceFactory>('IExternalStreamSourceFactory')
+            .create(deviceId, itemId, resourceIndex, serviceId);
+        if (timeRange !== null && source.isProtected === false) {
+            api.responseError(res, { code: 400, message: 'Invalid parameter' });
+            return;
+        }
+        if (timeRange !== null && source.supportsTimeSeek === false) {
+            api.responseError(res, { code: 409, message: 'Unavailable' });
+            return;
+        }
+        res.setHeader('Accept-Ranges', 'none');
+        res.setHeader('Content-Type', 'video/mp2t');
+        if (req.method === 'HEAD') {
+            res.status(200).end();
+            return;
+        }
+        const stream = await source.open(timeRange === null ? null : timeRange.startMs);
+        res.status(200);
+        res.once('close', () => stream.destroy());
+        stream.once('error', () => res.destroy());
+        stream.pipe(res);
+    } catch (e: unknown) {
+        if (res.headersSent) res.destroy();
+        else api.responseStreamStartError(res, e);
+    }
+};
+
 export const get: Operation = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -55,6 +99,16 @@ export const get: Operation = async (req, res) => {
         const timeRange = parseTimeRange(req.query);
         if (timeRange === undefined) {
             api.responseError(res, { code: 400, message: 'Invalid parameter' });
+            return;
+        }
+        const serviceId = parseServiceId(req.query.service);
+        if (serviceId === null) {
+            api.responseError(res, { code: 400, message: 'Invalid parameter' });
+            return;
+        }
+        if (serviceId !== undefined) {
+            // 全サービスの録画から、指定のサービスだけを返す (機器のデータを絞って中継するだけで、保存しない)
+            await serveService(req, res, deviceId, itemId, resourceIndex, serviceId, timeRange);
             return;
         }
         const result = await container
@@ -98,6 +152,13 @@ get.apiDoc = {
         { name: 'deviceId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } },
         { name: 'itemId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } },
         { name: 'resource', in: 'query', required: true, schema: { type: 'integer', minimum: 1 } },
+        {
+            name: 'service',
+            in: 'query',
+            required: false,
+            description: '全サービスの録画から再生するサービス (TS の program_number)',
+            schema: { type: 'integer', minimum: 1, maximum: 65535 },
+        },
         { name: 'startMs', in: 'query', required: false, schema: { type: 'integer', minimum: 0 } },
         { name: 'endMs', in: 'query', required: false, schema: { type: 'integer', minimum: 1 } },
     ],

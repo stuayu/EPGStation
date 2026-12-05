@@ -19,6 +19,8 @@
         </v-menu>
         <v-chip v-else-if="isOffline" class="offline-chip mx-1" size="small" color="warning" variant="tonal">オフライン</v-chip>
         <v-spacer></v-spacer>
+        <!-- アプリで接続先が 2 件以上あるときだけ出る。全画面共通のタイトルバーに置き、どの画面からも 1 回の選択で切り替えられる -->
+        <ConnectionSwitcher class="mx-1"></ConnectionSwitcher>
         <slot name="menu"></slot>
         <template v-if="$slots.extension" v-slot:extension>
             <slot name="extension"></slot>
@@ -27,6 +29,7 @@
 </template>
 
 <script lang="ts">
+import ConnectionSwitcher from '@/components/connection/ConnectionSwitcher.vue';
 import container from '@/model/ModelContainer';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 import INavigationState from '../../model/state/navigation/INavigationState';
@@ -35,7 +38,7 @@ import { isOfflineStartup } from '@/util/OfflineStartup';
 import { getOfflineApiCacheFallbackAt } from '@/util/OfflineStartup';
 import { shouldShowOfflineIndicator } from '../../../../src/util/OfflineUxUtil';
 
-@Component({})
+@Component({ components: { ConnectionSwitcher } })
 class TitleBar extends Vue {
     @Prop({ required: true })
     public title!: string;

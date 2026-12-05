@@ -30,6 +30,62 @@ class EpgsAppPlugin : Plugin() {
     }
 
     /**
+     * 登録済みの接続先を返す (タイトルバーの切り替えに使う)。認証情報・Cookie は返さない。
+     * 読めないとき (復号に失敗など) は空にする。
+     */
+    @PluginMethod
+    fun getConnectionProfiles(call: PluginCall) {
+        val result = JSObject()
+        val array = JSArray()
+        try {
+            val list = ProfileStore(context).load()
+            list.profiles.forEach { profile ->
+                val sub = profile.subDirectory.trim().trim('/')
+                array.put(
+                    JSObject()
+                        .put("id", profile.id)
+                        .put("name", profile.name)
+                        .put("url", profile.externalUrl + if (sub.isEmpty()) "" else "/$sub")
+                        .put("selected", profile.id == list.selectedId)
+                )
+            }
+        } catch (e: Exception) {
+            AppLog.w("app", "getConnectionProfiles failed: ${e.javaClass.simpleName}")
+        }
+        call.resolve(result.put("profiles", array))
+    }
+
+    /**
+     * 接続先を切り替えて、アプリ本体の画面を作り直す (一覧画面の「開く」と同じ動作)。
+     *
+     * @param call `id` (切り替える接続先の id)
+     */
+    @PluginMethod
+    fun selectConnectionProfile(call: PluginCall) {
+        val id = call.getString("id")
+        val activity = getActivity()
+        if (id.isNullOrEmpty() || activity == null) {
+            call.reject("Invalid request")
+            return
+        }
+        try {
+            val store = ProfileStore(context)
+            store.save(store.load().select(id))
+        } catch (e: Exception) {
+            call.reject("Profile not found")
+            return
+        }
+        AppLog.i("app", "switch connection profile")
+        activity.runOnUiThread {
+            activity.startActivity(
+                Intent(activity, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            )
+        }
+        call.resolve()
+    }
+
+    /**
      * PiP の出入りを Web UI へ送る。MainActivity の onPictureInPictureModeChanged から呼ぶ。
      *
      * @param active PiP 中か

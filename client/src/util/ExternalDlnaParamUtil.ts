@@ -15,7 +15,7 @@ export interface ExternalDlnaTarget {
 }
 
 export type ExternalDlnaPlaybackTarget = Omit<ExternalDlnaTarget, 'resource'> & { resource: number };
-export type ExternalDlnaWebPlaybackType = 'normal' | 'mpegts';
+export type ExternalDlnaWebPlaybackType = 'normal' | 'mpegts' | 'mpeg2toh264';
 
 /** 表示用の録画名の上限 (URL が長くなりすぎないように切る) */
 const TITLE_MAX_LENGTH = 200;
@@ -51,6 +51,7 @@ export const buildExternalDlnaParam = (
     src: string,
     mimeType: string | null = null,
     startMs: number | null = null,
+    videoCodec: string | null = null,
 ): ExternalDlnaParam => {
     return {
         type: 'ExternalDlna',
@@ -61,13 +62,32 @@ export const buildExternalDlnaParam = (
         title: target.title,
         mimeType,
         startMs,
+        videoCodec,
     };
 };
 
-/** MPEG-TS と明示された DLNA MIME 型だけを mpegts.js へ渡す。 */
-export const getExternalDlnaWebPlaybackType = (mimeType: string | null): ExternalDlnaWebPlaybackType => {
+/** 機器が広告した映像コーデックが MPEG-2 か (MPEG-2 / MPEG2 / mpeg2video などの表記を受ける) */
+export const isMpeg2VideoCodec = (videoCodec: string | null | undefined): boolean => {
+    return typeof videoCodec === 'string' && /mpeg-?2/i.test(videoCodec);
+};
+
+/**
+ * ブラウザでの再生方式を選ぶ。MPEG-TS と明示された DLNA MIME 型は mpegts.js へ渡す。
+ * ただしブラウザは MPEG-2 の映像を復号できず、そのままでは映像が黒くなるため、MPEG-2 のときは端末側で H.264 へ変換する
+ * (録画の Original MPEG-2 と同じ mpeg2toh264)。端末が変換に対応していなければ従来どおり mpegts.js へ渡す。
+ * @param mimeType 機器が広告した動画 MIME 型
+ * @param videoCodec 機器が広告した映像コーデック
+ * @param mpeg2ToH264Supported 端末が mpeg2toh264 に対応しているか
+ */
+export const getExternalDlnaWebPlaybackType = (
+    mimeType: string | null,
+    videoCodec: string | null = null,
+    mpeg2ToH264Supported = false,
+): ExternalDlnaWebPlaybackType => {
     const normalized = typeof mimeType === 'string' ? mimeType.split(';', 1)[0].trim().toLowerCase() : '';
-    return ['video/mp2t', 'video/mpeg-ts', 'video/vnd.dlna.mpeg-tts'].includes(normalized) ? 'mpegts' : 'normal';
+    if (['video/mp2t', 'video/mpeg-ts', 'video/vnd.dlna.mpeg-tts'].includes(normalized) === false) return 'normal';
+
+    return mpeg2ToH264Supported === true && isMpeg2VideoCodec(videoCodec) === true ? 'mpeg2toh264' : 'mpegts';
 };
 
 /** Android ネイティブプレイヤーへ渡す、認証ゲートウェイ配下の外部録画 URL を作る。 */

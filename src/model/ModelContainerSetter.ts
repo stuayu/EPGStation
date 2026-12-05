@@ -472,6 +472,9 @@ import DlnaPlaybackProxy from './dlna/playback/DlnaPlaybackProxy';
 import IDlnaDtcpPlaybackModel from './dlna/playback/IDlnaDtcpPlaybackModel';
 import DlnaDtcpPlaybackModel from './dlna/playback/DlnaDtcpPlaybackModel';
 import IDlnaDtcpFeed from './dlna/playback/IDlnaDtcpFeed';
+import DlnaExternalStreamSourceFactory from './dlna/playback/DlnaExternalStreamSource';
+import ExternalServiceProbe, { IExternalServiceProbe } from './dlna/playback/ExternalServiceProbe';
+import type { IExternalStreamSourceFactory } from './dlna/playback/IExternalStreamSource';
 import DlnaDtcpFeed from './dlna/playback/DlnaDtcpFeed';
 
 /**
@@ -489,6 +492,11 @@ export const set = (container: Container): void => {
     container.bind<IDlnaPlaybackProxy>('IDlnaPlaybackProxy').to(DlnaPlaybackProxy).inSingletonScope();
     container.bind<IDlnaDtcpPlaybackModel>('IDlnaDtcpPlaybackModel').to(DlnaDtcpPlaybackModel).inSingletonScope();
     container.bind<IDlnaDtcpFeed>('IDlnaDtcpFeed').to(DlnaDtcpFeed).inSingletonScope();
+    container
+        .bind<IExternalStreamSourceFactory>('IExternalStreamSourceFactory')
+        .to(DlnaExternalStreamSourceFactory)
+        .inSingletonScope();
+    container.bind<IExternalServiceProbe>('IExternalServiceProbe').to(ExternalServiceProbe).inSingletonScope();
     // 転送ジョブ (Move / ダビング受信)。管理・登録は Operator、API の読み取りは Service が DB から行う
     container.bind<ITransferJobDB>('ITransferJobDB').to(TransferJobDB).inSingletonScope();
     container.bind<ITransferRegistrar>('ITransferRegistrar').to(TransferRegistrar).inSingletonScope();

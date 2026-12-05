@@ -91,7 +91,6 @@ export const isMediaApiPath = (method: string, pathname: string): boolean => {
  * 設定変更・ユーザー管理・バージョン更新など、システム全体に影響する操作を対象にする
  */
 const ADMIN_API_PREFIXES: readonly string[] = [
-    '/dlna',
     // システム設定 (連携トークン・通知先・ログレベルなど)
     '/settings',
     // システム共通のダッシュボード標準レイアウト (公開前下書き・履歴を含む)
@@ -115,9 +114,24 @@ const ADMIN_API_PREFIXES: readonly string[] = [
     '/captures/rebuild',
     // レコーダーとの転送ジョブ (Move / ダビング受信) の操作
     '/transfers',
-    // DLNA 機器の情報 (LAN 内の機器・録画一覧) と同期操作
-    '/dlna',
 ];
+
+/**
+ * ログインが必要な API のパス接頭辞 (管理者でなくてよいが、匿名アクセスは許可しない)。
+ * 外部機器 (DLNA) の機器・録画一覧と再生は、利用者の LAN の録画 (保護録画を含む) を扱うため、匿名アクセスの設定にかかわらずログインを要求する
+ */
+const LOGIN_REQUIRED_API_PREFIXES: readonly string[] = ['/dlna'];
+
+/**
+ * ログインが必要な API か (匿名アクセスを許可しない)。管理者権限は要らない
+ * @param pathname: string API のベース (/api) を除いたパス
+ * @return boolean
+ */
+export const isLoginRequiredApiPath = (pathname: string): boolean => {
+    if (typeof pathname !== 'string' || pathname === '') return false;
+    const normalized = pathname.split('?')[0].replace(/\/+$/u, '');
+    return LOGIN_REQUIRED_API_PREFIXES.some(prefix => normalized === prefix || normalized.startsWith(`${prefix}/`));
+};
 
 /**
  * システム管理者権限が必要な API か

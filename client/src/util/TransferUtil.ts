@@ -24,6 +24,7 @@ export const TRANSFER_STATUS_LABELS: Record<TransferState, string> = {
 /** 種別の日本語表示 */
 export const TRANSFER_MODE_LABELS: Record<apid.TransferMode, string> = {
     move: 'Move (取り込み)',
+    stream: 'ストリーム保存',
     copy: 'コピー',
     receive: '受信 (ダビング)',
 };

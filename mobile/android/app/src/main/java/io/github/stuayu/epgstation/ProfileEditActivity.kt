@@ -4,12 +4,15 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.graphics.Color
 import android.text.InputType
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.style.ForegroundColorSpan
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.util.UUID
@@ -17,59 +20,128 @@ import java.util.UUID
 /** 接続先の追加・編集画面。 */
 class ProfileEditActivity : Activity() {
     private lateinit var store: ProfileStore
+    private lateinit var ui: SettingsUi
     private var existing: ServerProfileRecord? = null
-    private lateinit var name: EditText
-    private lateinit var url: EditText
-    private lateinit var subdir: EditText
-    private lateinit var lan: EditText
-    private lateinit var cfId: EditText
-    private lateinit var cfSecret: EditText
-    private lateinit var username: EditText
-    private lateinit var password: EditText
+    private lateinit var name: SettingsUi.Field
+    private lateinit var url: SettingsUi.Field
+    private lateinit var subdir: SettingsUi.Field
+    private lateinit var lan: SettingsUi.Field
+    private lateinit var cfId: SettingsUi.Field
+    private lateinit var cfSecret: SettingsUi.Field
+    private lateinit var username: SettingsUi.Field
+    private lateinit var password: SettingsUi.Field
     private lateinit var cfStatus: TextView
+    private lateinit var testResult: TextView
+    private lateinit var authBody: LinearLayout
+    private lateinit var authToggle: TextView
+    private var testing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = ProfileStore(this)
+        ui = SettingsUi(this)
         existing = intent.getStringExtra(EXTRA_PROFILE_ID)?.let { loadOrEmpty().find(it) }
-        title = if (existing == null) "接続先を追加" else "接続先を編集"
-        val body =
-            LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                val p = dp(16)
-                setPadding(p, p, p, p)
-            }
-        name = addField(body, "表示名 (任意)")
-        url = addField(body, "外部 URL (https://...)")
-        subdir = addField(body, "サブディレクトリ (任意)")
-        lan = addField(body, "LAN URL (任意)")
-        cfId = addField(body, "CF Access Client ID (任意)")
-        cfSecret = addField(body, "CF Access Client Secret (任意)", secret = true)
-        username = addField(body, "Basic 認証ユーザー名 (任意)")
-        password = addField(body, "Basic 認証パスワード (任意)", secret = true)
-        cfStatus = TextView(this).apply { textSize = 14f }
-        body.addView(cfStatus)
-        body.addView(
-            Button(this).apply {
-                text = "Cloudflare Access にログイン"
-                setOnClickListener { loginClicked() }
-            }
-        )
-        body.addView(
-            TextView(this).apply {
-                text =
-                    "注意: Google を ID プロバイダーにしている場合、アプリ内の画面では Google がログインを拒否することがあります。その場合この方法では取得できません。"
-                textSize = 13f
-            }
-        )
-        body.addView(
-            Button(this).apply {
-                text = "保存して接続"
-                setOnClickListener { saveClicked() }
+        val screenTitle = if (existing == null) "接続先を追加" else "接続先を編集"
+        title = screenTitle
+        val uri = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        // 接続先 (外出先から使う URL)
+        name = ui.field("表示名", "例: 自宅の EPGStation", "一覧に表示する名前です。空なら URL から付けます")
+        url =
+            ui.field(
+                "外部 URL",
+                "https://epg.example.com",
+                "外出先から接続する URL です。https:// を省略すると https として扱います",
+                inputType = uri,
+                required = true,
+            )
+        subdir =
+            ui.field(
+                "サブディレクトリ",
+                "/epgstation",
+                "リバースプロキシで EPGStation を /epgstation のような場所に置いているときだけ入力します",
+            )
+        val connectCard = ui.card("接続先", "サーバーの場所を入力します")
+        connectCard.addView(name.view)
+        connectCard.addView(url.view)
+        connectCard.addView(subdir.view)
+        connectCard.addView(
+            ui.secondaryButton("接続を確認") { testClicked() }.also {
+                it.layoutParams =
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(16)
+                    }
             }
         )
+        testResult = ui.text("", 13f, ui.textSecondary).apply { setPadding(ui.dp(2), ui.dp(8), 0, 0); visibility = View.GONE }
+        connectCard.addView(testResult)
+        body.addView(connectCard)
+
+        // 自宅 LAN
+        lan =
+            ui.field(
+                "LAN URL",
+                "http://192.168.1.10:8888",
+                "自宅の Wi-Fi にいるときは、こちらを優先して接続します。外では外部 URL に切り替わります",
+                inputType = uri,
+                imeNext = true,
+            )
+        val lanCard = ui.card("自宅の LAN (任意)", "自宅では LAN 経由のほうが速く、通信量も使いません")
+        lanCard.addView(lan.view)
+        body.addView(lanCard)
+
+        // 認証 (必要なときだけ開く)
+        cfId = ui.field("Client ID", "CF-Access-Client-Id の値", null)
+        cfSecret = ui.field("Client Secret", "CF-Access-Client-Secret の値", null, secret = true)
+        username = ui.field("ユーザー名", "Basic 認証のユーザー名", null)
+        password = ui.field("パスワード", "Basic 認証のパスワード", null, secret = true, imeNext = false)
+        cfStatus = ui.text("", 13f, ui.textSecondary).apply { setPadding(0, ui.dp(10), 0, ui.dp(8)) }
+        authBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        authBody.addView(ui.text("Cloudflare Access", 14f, ui.textPrimary, bold = true).apply { setPadding(0, ui.dp(12), 0, 0) })
+        authBody.addView(
+            ui.text("Service Token (ID と Secret) を入力するか、下のボタンでログインして Cookie を取り込みます", 12f, ui.textSecondary)
+                .apply { setPadding(0, ui.dp(2), 0, 0) }
+        )
+        authBody.addView(cfId.view)
+        authBody.addView(cfSecret.view)
+        authBody.addView(cfStatus)
+        authBody.addView(ui.secondaryButton("Cloudflare Access にログイン") { loginClicked() })
+        authBody.addView(
+            ui.text(
+                    "Google を ID プロバイダーにしている場合、アプリ内の画面では Google がログインを拒否することがあります。その場合は Service Token を使ってください",
+                    12f,
+                    ui.textSecondary,
+                )
+                .apply { setPadding(ui.dp(2), ui.dp(8), 0, 0) }
+        )
+        authBody.addView(ui.text("Basic 認証", 14f, ui.textPrimary, bold = true).apply { setPadding(0, ui.dp(20), 0, 0) })
+        authBody.addView(username.view)
+        authBody.addView(password.view)
+        val authCard = ui.card(null)
+        authToggle =
+            ui.text("", 16f, ui.textPrimary, bold = true).apply {
+                minimumHeight = ui.dp(32)
+                gravity = Gravity.CENTER_VERTICAL
+                setOnClickListener { setAuthExpanded(authBody.visibility != View.VISIBLE) }
+            }
+        authCard.addView(authToggle)
+        authCard.addView(authBody)
+        body.addView(authCard)
+
         existing?.let { fillFrom(it) }
-        setContentView(ScrollView(this).apply { addView(body) })
+        val hasAuth =
+            existing?.let { it.cfId.isNotEmpty() || it.username.isNotEmpty() || it.cfAccessCookies.isNotEmpty() } == true
+        setAuthExpanded(hasAuth)
+
+        val bottom = ui.bottomBar(ui.primaryButton("保存して接続") { saveClicked() })
+        setContentView(ui.screen(screenTitle, body, bottom) { finish() })
+    }
+
+    /** 認証の入力欄を開閉する。入力済みの項目があるときは最初から開く。 */
+    private fun setAuthExpanded(expanded: Boolean) {
+        authBody.visibility = if (expanded) View.VISIBLE else View.GONE
+        authToggle.text = (if (expanded) "▾ " else "▸ ") + "認証 (任意)"
     }
 
     override fun onResume() {
@@ -78,14 +150,14 @@ class ProfileEditActivity : Activity() {
     }
 
     private fun fillFrom(record: ServerProfileRecord) {
-        name.setText(record.name)
-        url.setText(record.externalUrl)
-        subdir.setText(record.subDirectory)
-        lan.setText(record.lanUrl)
-        cfId.setText(record.cfId)
-        cfSecret.setText(record.cfSecret)
-        username.setText(record.username)
-        password.setText(record.password)
+        name.edit.setText(record.name)
+        url.edit.setText(record.externalUrl)
+        subdir.edit.setText(record.subDirectory)
+        lan.edit.setText(record.lanUrl)
+        cfId.edit.setText(record.cfId)
+        cfSecret.edit.setText(record.cfSecret)
+        username.edit.setText(record.username)
+        password.edit.setText(record.password)
     }
 
     private fun refreshCfStatus() {
@@ -122,39 +194,117 @@ class ProfileEditActivity : Activity() {
         startActivity(CloudflareLoginActivity.intent(this, record.id))
     }
 
-    /** 入力を検証して保存用の接続先を作る。不正なら通知して null を返す。 */
+    /** URL の入力を整える。前後の空白と末尾の / を除き、スキームが無ければ https を補う。 */
+    private fun normalizeUrl(raw: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return trimmed
+        return if (trimmed.contains("://")) trimmed else "https://$trimmed"
+    }
+
+    /**
+     * 入力を検証して保存用の接続先を作る。不正な欄には、その場にエラーを出して最初の欄へ移る。
+     *
+     * @return 保存用の接続先。不正なら null
+     */
     private fun validatedForm(): ServerProfileRecord? {
-        val externalValue = url.text.toString().trim()
-        val lanValue = lan.text.toString().trim()
-        val hasCredentials = cfId.text.isNotEmpty() || username.text.isNotEmpty()
-        try {
-            require(cfId.text.isEmpty() == cfSecret.text.isEmpty()) {
-                "CF Access の ID と Secret は両方入力してください"
-            }
-            require(username.text.isEmpty() == password.text.isEmpty()) {
-                "Basic 認証のユーザー名とパスワードは両方入力してください"
-            }
-            require(isConnectionUrlAllowed(externalValue, hasCredentials)) {
-                "URL を確認してください。認証情報を使う公開接続先には HTTPS が必要です"
-            }
-            require(lanValue.isEmpty() || isConnectionUrlAllowed(lanValue, hasCredentials)) {
-                "LAN URL を確認してください。認証情報を使う公開接続先には HTTPS が必要です"
-            }
-        } catch (e: IllegalArgumentException) {
-            Toast.makeText(this, e.message ?: "保存できませんでした", Toast.LENGTH_LONG).show()
+        listOf(url, lan, cfId, cfSecret, username, password).forEach { it.setError(null) }
+        val externalValue = normalizeUrl(url.value)
+        val lanValue = normalizeUrl(lan.value)
+        val hasCredentials = cfId.value.isNotEmpty() || username.value.isNotEmpty()
+        var firstError: SettingsUi.Field? = null
+        fun fail(field: SettingsUi.Field, message: String) {
+            field.setError(message)
+            if (firstError == null) firstError = field
+        }
+        if (externalValue.isEmpty()) {
+            fail(url, "外部 URL を入力してください")
+        } else if (!isConnectionUrlAllowed(externalValue, hasCredentials)) {
+            fail(
+                url,
+                if (hasCredentials) "認証情報を使う公開 URL には https が必要です (例: https://epg.example.com)"
+                else "URL の形式が正しくありません (例: https://epg.example.com)",
+            )
+        }
+        if (lanValue.isNotEmpty() && !isConnectionUrlAllowed(lanValue, hasCredentials)) {
+            fail(lan, "LAN URL の形式が正しくありません (例: http://192.168.1.10:8888)")
+        }
+        if (cfId.value.isEmpty() != cfSecret.value.isEmpty()) {
+            fail(if (cfId.value.isEmpty()) cfId else cfSecret, "Client ID と Client Secret は両方入力してください")
+        }
+        if (username.value.isEmpty() != password.value.isEmpty()) {
+            fail(if (username.value.isEmpty()) username else password, "ユーザー名とパスワードは両方入力してください")
+        }
+        firstError?.let {
+            // 認証の欄が不正なら、閉じたままにせず開く
+            if (it === cfId || it === cfSecret || it === username || it === password) setAuthExpanded(true)
+            it.edit.requestFocus()
             return null
         }
+        url.edit.setText(externalValue)
+        if (lanValue.isNotEmpty()) lan.edit.setText(lanValue)
         return ServerProfileRecord(
             id = existing?.id ?: UUID.randomUUID().toString(),
-            name = name.text.toString().trim().ifEmpty { defaultProfileName(externalValue) },
+            name = name.value.trim().ifEmpty { defaultProfileName(externalValue) },
             externalUrl = externalValue,
-            subDirectory = subdir.text.toString().trim(),
+            subDirectory = subdir.value.trim(),
             lanUrl = lanValue,
-            cfId = cfId.text.toString(),
-            cfSecret = cfSecret.text.toString(),
-            username = username.text.toString(),
-            password = password.text.toString(),
+            cfId = cfId.value,
+            cfSecret = cfSecret.value,
+            username = username.value,
+            password = password.value,
         )
+    }
+
+    /** 入力した URL へ届くかを確かめる。保存はしない。外部 URL と、入力があれば LAN URL を順に確かめる。 */
+    private fun testClicked() {
+        if (testing) return
+        val form = validatedForm() ?: return
+        testing = true
+        showTestResult("確認しています…", ui.textSecondary)
+        val targets = buildList {
+            add("外部 URL" to form.externalUrl)
+            if (form.lanUrl.isNotEmpty()) add("LAN URL" to form.lanUrl)
+        }
+        Thread {
+                val lines =
+                    targets.map { (label, base) ->
+                        val result =
+                            ConnectionTester.test(base, form.subDirectory, form.cfId, form.cfSecret, form.username, form.password)
+                        label to result
+                    }
+                runOnUiThread {
+                    testing = false
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    renderTestResults(lines)
+                }
+            }
+            .start()
+    }
+
+    private fun renderTestResults(lines: List<Pair<String, ConnectionTestResult>>) {
+        val text = SpannableStringBuilder()
+        lines.forEachIndexed { index, (label, result) ->
+            if (index > 0) text.append("\n")
+            val (mark, message, color) =
+                when (result) {
+                    is ConnectionTestResult.Reachable ->
+                        Triple("✓", "接続できました" + (result.version?.let { " (EPGStation $it)" } ?: ""), ui.success)
+                    ConnectionTestResult.NeedsAuth ->
+                        Triple("!", "サーバーに届きました。認証が必要です (認証の欄を確認してください)", ui.textSecondary)
+                    is ConnectionTestResult.Failed -> Triple("✗", result.reason, ui.error)
+                }
+            val start = text.length
+            text.append("$mark $label: $message")
+            text.setSpan(ForegroundColorSpan(color), start, text.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        testResult.text = text
+        testResult.visibility = View.VISIBLE
+    }
+
+    private fun showTestResult(message: String, color: Int) {
+        testResult.text = message
+        testResult.setTextColor(color)
+        testResult.visibility = View.VISIBLE
     }
 
     /**
@@ -193,23 +343,6 @@ class ProfileEditActivity : Activity() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         )
     }
-
-    private fun addField(body: LinearLayout, label: String, secret: Boolean = false): EditText =
-        EditText(this).apply {
-            hint = label
-            inputType =
-                if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                else InputType.TYPE_CLASS_TEXT
-            body.addView(
-                this,
-                ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-        }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
         private const val EXTRA_PROFILE_ID = "profileId"

@@ -28,7 +28,7 @@ const WARNING_DEFINITIONS: readonly TransferWarningView[] = [
     {
         code: 'PROTECTED_RECORDING',
         title: '保護録画',
-        description: '保護された録画です。機器の状態によっては移動が拒否されることがあります。',
+        description: '保護された録画です。機器が許可しているときだけ保存できます。',
     },
     {
         code: 'SIZE_UNKNOWN',
@@ -49,6 +49,8 @@ const REJECT_LABELS: Record<TransferRejectCode, string> = {
     MOVE_NOT_SUPPORTED: '機器が移動 (Move) に対応していません',
     COPY_NOT_ALLOWED: '機器がコピーを許可していません',
     COPY_NOT_IMPLEMENTED: 'コピーはまだ実装されていません',
+    STREAM_SAVE_NOT_ALLOWED:
+        '機器がストリーム保存を許可していません (機器が Move に対応している録画、原本画質でない版、保護の状態を確かめられない録画は保存できません)',
     INSUFFICIENT_SPACE: '保存先の空き容量が足りません',
     NO_RECORDED_DIR: '録画の保存先が設定されていません',
     PROBE_FAILED: '機器へ問い合わせできませんでした',

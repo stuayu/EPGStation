@@ -11,7 +11,7 @@ sidecar (`python -m epgstation_dlna_sidecar`) と EPGStation (Node) の JSON Lin
 - 応答: `{"id", "result"}` または `{"id", "error": {"code", "message", "data"?}}`
 - 通知 (id を持たない): `{"event": "transfer", ...}` (転送の進捗・状態。詳細は後述)、`{"event": "playback", ...}` (再生の終了。後述)
 - 不正な JSON は `{"id": null, "error": {"code": "PARSE_ERROR"}}`、要求の形が不正なら `INVALID_REQUEST`。プロセスは落ちない。
-- 要求の処理は要求ごとに並行。長い `startMove` / `resumeMove` / `startReceive` の応答は完了まで保留される。
+- 要求の処理は要求ごとに並行。長い `startMove` / `startSave` / `resumeMove` / `startReceive` の応答は完了まで保留される。
 - stdin が閉じたら終了する。終了時は受信を止め、FINALIZE 前の転送を取り消す。
 
 ## メソッド
@@ -25,6 +25,7 @@ sidecar (`python -m epgstation_dlna_sidecar`) と EPGStation (Node) の JSON Lin
 | `getMetadata` | `{location, objectId, withChapters}` | `{object: DlnaObject, chapters: DlnaChapterList \| null}` |
 | `probe` | `{location, objectId, resourceIndex, timeRange}` | `{probe: DlnaProbeResult}` |
 | `startMove` | `{transferId, location, objectId, resourceIndex, outputPath, reconnectWithoutAuthentication, finalizeDelaySec}` | `DlnaMoveResult` |
+| `startSave` | `{transferId, location, objectId, resourceIndex, outputPath}` | `DlnaMoveResult` |
 | `resumeMove` | `{transferId, outputPath}` | `DlnaMoveResult` |
 | `cancel` | `{targetId}` | `{accepted, reason}` |
 | `startReceive` | `{receiveId, interface, port, name, allowedSources, outputDir}` | `{receiveId, baseUrl}` |
@@ -41,6 +42,7 @@ sidecar (`python -m epgstation_dlna_sidecar`) と EPGStation (Node) の JSON Lin
 - `objectId` は ContentDirectory の objectId (文字列)。
 - `resourceIndex`: **1 始まり** (pydtcpip の resource 番号と同じ。`DlnaResource.index` も 1 始まり)。`null` で既定 (原本)。
 - `timeRange`: `{startMs, endMs | null}` (ミリ秒、`startMs` ≥ 0、`endMs` > `startMs`。終了が開始以前の空の範囲は `INVALID_PARAMS`)。`probe` と `startPlayback` が受ける。
+- `startSave` (ストリーム保存): 機器が配信する原本画質のストリームを保存する。**Move ではない** (機器の録画も残りコピー回数も変わらず、FINALIZE も送らない)。DTCP-IP の録画は pydtcpip の `save_stream` (原本画質の版だけ。DTCP 認証情報が必要)、保護されていない録画は HTTP の複製 (機器と同じホストの私的アドレスだけ。リダイレクトは追わず、長さが分かるときは全体を受け取れたことを確かめる。DTCP 認証情報は不要。録画自体が保護されているものは拒否)。許可するかの判定は呼び出し側 (`StreamSavePolicy`) で行い、sidecar は原本画質・保護の有無を確かめて、満たさなければ `RESOURCE_UNAVAILABLE` で拒否する。進捗通知は `startMove` と同じ。
 - `startMove.transferId`: クライアントが採番する文字列 (128 文字以内)。進捗通知の `transferId` と同じ値。同時に 1 件だけ有効。
 - `startMove.outputPath`: 絶対パス。親ディレクトリが存在し、`..` を含まないこと。既に保存先・`.part`・再開情報がある場合は `OUTPUT_IN_USE`。
 - `startMove.reconnectWithoutAuthentication`: 機器の既定を上書きする真偽値。`finalizeDelaySec`: 0〜60 秒。

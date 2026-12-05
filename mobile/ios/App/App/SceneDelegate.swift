@@ -144,6 +144,23 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
               self?.gateway = nil
               self?.showProfiles(message: nil)
             }
+            // タイトルバーの切り替え。選んだ接続先を保存して、その接続先でゲートウェイを起動し直す
+            controller.onSwitchProfile = { [weak self] id in
+              guard let self = self else {
+                return false
+              }
+              guard var list = try? self.store.loadList(),
+                let target = list.profiles.first(where: { $0.id == id })
+              else {
+                return false
+              }
+              list.select(id: id)
+              guard (try? self.store.saveList(list)) != nil else {
+                return false
+              }
+              DispatchQueue.main.async { self.connect(target) }
+              return true
+            }
             // ネイティブのナビゲーションバーは置かない (Web UI のタイトルバーとメニューを覆うため)
             self.window?.rootViewController = controller
           case .failure:

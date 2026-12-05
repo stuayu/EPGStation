@@ -2,6 +2,25 @@ import internal from 'stream';
 import * as apid from '../../../../api';
 import IPlayList from '../IPlayList';
 
+/**
+ * 外部機器 (DLNA) の録画をサーバーで圧縮して配信するときの指定。
+ * 画質の選び方は録画 (元 TS) と同じ (mode / profile)。復号したデータは保存せず、その場でエンコーダへ流す。
+ */
+export interface ExternalStreamOption {
+    playbackSession?: apid.RecordedStreamOption['playbackSession'];
+    deviceId: number;
+    itemId: number;
+    /** 版の番号 (1 始まり) */
+    resourceIndex: number;
+    /** 開始位置 (秒)。機器が時間シークを広告した版だけ 0 より大きくできる */
+    playPosition: number;
+    mode?: number;
+    profile?: string;
+    audioTrack?: apid.AudioTrackSpecifier;
+    /** 全サービスの録画から再生するサービス (TS の program_number)。省略は全体 */
+    serviceId?: number;
+}
+
 export interface StreamResponse {
     streamId: apid.StreamId;
     stream: internal.Readable;
@@ -21,6 +40,8 @@ export default interface IStreamApiModel {
     startRecordedM2TsLLStream(option: apid.RecordedStreamOption): Promise<StreamResponse>;
     startRecordedHLSStream(option: apid.RecordedStreamOption): Promise<apid.StreamId>;
     startRecordedOfflineHLSStream(option: apid.RecordedStreamOption): Promise<StreamResponse>;
+    startExternalM2TsLLStream(option: ExternalStreamOption): Promise<StreamResponse>;
+    startExternalHLSStream(option: ExternalStreamOption): Promise<apid.StreamId>;
     getLiveM2TsStreamM3u8(host: string, isSecure: boolean, option: apid.LiveStreamOption): Promise<IPlayList | null>;
     stop(
         streamId: apid.StreamId,

@@ -3,8 +3,14 @@
  * 契約: doc/next-gen/CONTRACTS.md §6。Node API を含まないので Service / Operator の両方から import できる。
  */
 
-/** 転送の種別。copy は sidecar に未実装のため作成時に拒否する (契約上の枠だけ持つ) */
-export type TransferMode = 'move' | 'copy' | 'receive';
+/**
+ * 転送の種別。
+ * - move: 機器から移動する (コピーを消費する。最後の 1 回は機器の録画が消える)
+ * - stream: 機器が配信する原本画質のストリームを保存する。機器の録画もコピー回数も変わらない (許可の判定は StreamSavePolicy)
+ * - receive: 機器からのダビング受信
+ * - copy: sidecar に未実装のため作成時に拒否する (契約上の枠だけ持つ)
+ */
+export type TransferMode = 'move' | 'copy' | 'receive' | 'stream';
 
 export const TRANSFER_STATES = [
     'QUEUED',
@@ -48,6 +54,8 @@ export type TransferRejectCode =
     | 'MOVE_NOT_SUPPORTED'
     | 'COPY_NOT_ALLOWED'
     | 'COPY_NOT_IMPLEMENTED'
+    // ストリーム保存の許可条件を満たさない (StreamSavePolicy.canSaveStream が false)
+    | 'STREAM_SAVE_NOT_ALLOWED'
     | 'INSUFFICIENT_SPACE'
     | 'NO_RECORDED_DIR'
     | 'PROBE_FAILED'

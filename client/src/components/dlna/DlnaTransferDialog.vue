@@ -7,8 +7,9 @@
             </v-card-item>
             <v-card-text>
                 <p class="text-body-2 mb-3">
-                    方式は Move です。機器の残りコピー回数を 1 消費し、受信と検証が終わったあとに機器側の録画を確定します。
-                    残りコピー回数が 0 の録画は、この移動で機器から消えます。
+                    方式はストリーム保存です。機器が配信する原本画質のストリームを保存するので、機器の録画も残りコピー回数も変わりません
+                    (コピーは消費しません)。保存した録画は通常の録画として扱え、オフライン保存もできます。
+                    機器が許可していない録画 (機器が Move に対応している録画、原本画質でない版など) は保存できません。
                 </p>
 
                 <v-select
@@ -187,7 +188,8 @@ class DlnaTransferDialog extends Vue {
         const body: apid.TransferPreviewOption = {
             deviceId: this.deviceId,
             objectIds: this.items.map(item => item.objectId),
-            mode: 'move',
+            // コピーを消費する Move は使わない。機器の録画もコピー回数も変えないストリーム保存だけを使う
+            mode: 'stream',
         };
         if (this.single !== null && this.resourceIndex !== null) {
             body.resourceIndex = this.resourceIndex;

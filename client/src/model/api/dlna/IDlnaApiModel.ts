@@ -1,3 +1,4 @@
+import type { ExternalServiceList } from '../../../../../src/util/ExternalServiceUtil';
 import type * as apid from '../../../../../api';
 import { DlnaItemPageView, DlnaPlaybackAvailability } from './DlnaTypes';
 
@@ -32,6 +33,8 @@ export default interface IDlnaApiModel {
      * @return Promise<DlnaPlaybackAvailability>
      */
     getPlaybackAvailability(deviceId: number, itemId: number): Promise<DlnaPlaybackAvailability>;
+    /** 全サービスの録画に含まれるサービスの一覧 (再生するサービスを選ぶため)。調べられなければ空 */
+    getServices(deviceId: number, itemId: number, resource: number): Promise<ExternalServiceList>;
     /**
      * SSDP で機器を探索する
      * @return Promise<apid.DlnaDiscoverResult>

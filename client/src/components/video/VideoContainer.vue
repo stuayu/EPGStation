@@ -16,6 +16,7 @@
                     v-model:videoSrc="videoParam.src"
                     v-bind:videoFileId="videoParam.videoFileId ?? null"
                     v-bind:playbackType="externalDlnaPlaybackType"
+                    v-bind:externalHls="externalDlnaHls"
                     v-bind:jikkyoChannelId="videoParam.jikkyoChannelId"
                     v-bind:jikkyoStartAt="videoParam.jikkyoStartAt"
                     v-bind:jikkyoEndAt="videoParam.jikkyoEndAt"
@@ -456,8 +457,25 @@ class VideoContainer extends Vue {
     public get isExternalDlnaPlayback(): boolean {
         return this.videoParam.type === 'ExternalDlna';
     }
-    public get externalDlnaPlaybackType(): 'normal' | 'mpegts' {
-        return this.videoParam.type === 'ExternalDlna' ? getExternalDlnaWebPlaybackType(this.videoParam.mimeType) : 'normal';
+    /** サーバーで圧縮して HLS で再生する外部録画の指定。それ以外は null */
+    public get externalDlnaHls(): { deviceId: number; itemId: number; resource: number; profileId: string; startSec: number; serviceId: number | null } | null {
+        if (this.videoParam.type !== 'ExternalDlna' || typeof this.videoParam.hls === 'undefined' || this.videoParam.hls === null) return null;
+
+        return {
+            deviceId: Number(this.videoParam.deviceId),
+            itemId: Number(this.videoParam.itemId),
+            resource: this.videoParam.resource,
+            profileId: this.videoParam.hls.profileId,
+            startSec: this.videoParam.hls.startSec,
+            serviceId: this.videoParam.hls.serviceId ?? null,
+        };
+    }
+    public get externalDlnaPlaybackType(): 'normal' | 'mpegts' | 'mpeg2toh264' | 'hls' {
+        if (this.externalDlnaHls !== null) return 'hls';
+
+        return this.videoParam.type === 'ExternalDlna'
+            ? getExternalDlnaWebPlaybackType(this.videoParam.mimeType, this.videoParam.videoCodec ?? null, StreamSupportUtil.isMpeg2ToH264Supported())
+            : 'normal';
     }
     public get nativeExternalSource(): string | null {
         const param = this.videoParam;

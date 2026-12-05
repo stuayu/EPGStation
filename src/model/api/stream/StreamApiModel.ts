@@ -16,7 +16,8 @@ import IStreamProfileManageModel, { StreamProfileKind } from '../../stream/IStre
 import { normalizeStreamPlayPosition } from '../../../util/StreamPlayPosition';
 import IApiUtil from '../IApiUtil';
 import IPlayList from '../IPlayList';
-import IStreamApiModel, { StreamResponse } from './IStreamApiModel';
+import IStreamApiModel, { ExternalStreamOption, StreamResponse } from './IStreamApiModel';
+import type { ExternalStreamSource, IExternalStreamSourceFactory } from '../../dlna/playback/IExternalStreamSource';
 import IConfiguration from '../../IConfiguration';
 import ISourceAnalyzer from '../../stream/capability/ISourceAnalyzer';
 import IVideoUtil from '../video/IVideoUtil';
@@ -77,6 +78,7 @@ export default class StreamApiModel implements IStreamApiModel {
         @inject('ISourceAnalyzer') @optional() sourceAnalyzer?: ISourceAnalyzer,
         @inject('IVideoUtil') @optional() videoUtil?: IVideoUtil,
         @inject('IScheduleApiModel') @optional() private readonly scheduleApiModel?: IScheduleApiModel,
+        @inject('IExternalStreamSourceFactory') @optional() private readonly externalSourceFactory?: IExternalStreamSourceFactory,
     ) {
         this.liveStreamProvider = liveStreamProvider;
         this.liveHLSStreamProvider = liveHLSStreamProvider;
@@ -532,6 +534,78 @@ export default class StreamApiModel implements IStreamApiModel {
     }
 
     /**
+     * 外部機器 (DLNA) の録画を、サーバーで圧縮して M2TS-LL で配信する。
+     * @param option ExternalStreamOption
+     * @return Promise<StreamResponse>
+     */
+    public async startExternalM2TsLLStream(option: ExternalStreamOption): Promise<StreamResponse> {
+        const resolved = this.getExternalVideoConfig('m2tsll', option);
+        const externalSource = await this.createExternalSource(option);
+        const stream = await this.recordedStreamProvider();
+        stream.setOption(
+            {
+                videoFileId: 0,
+                playPosition: normalizeStreamPlayPosition(option.playPosition),
+                cmd: resolved.cmd,
+                container: 'm2tsll',
+                audioTrack: option.audioTrack,
+                externalSource,
+            },
+            resolved.displayMode,
+        );
+        const streamId = await this.streamManageModel.start(stream, option.playbackSession);
+
+        return { streamId: streamId, stream: stream.getStream() };
+    }
+
+    /**
+     * 外部機器 (DLNA) の録画を、サーバーで圧縮して HLS で配信する。
+     * @param option ExternalStreamOption
+     * @return Promise<apid.StreamId>
+     */
+    public async startExternalHLSStream(option: ExternalStreamOption): Promise<apid.StreamId> {
+        const resolved = this.getExternalVideoConfig('hls', option);
+        const externalSource = await this.createExternalSource(option);
+        const stream = await this.recordedHLSStreamProvider();
+        stream.setOption(
+            {
+                videoFileId: 0,
+                playPosition: normalizeStreamPlayPosition(option.playPosition),
+                cmd: resolved.cmd,
+                container: 'hls',
+                audioTrack: option.audioTrack,
+                externalSource,
+            },
+            resolved.displayMode,
+        );
+
+        return await this.streamManageModel.start(stream, option.playbackSession);
+    }
+
+    private async createExternalSource(option: ExternalStreamOption): Promise<ExternalStreamSource> {
+        if (this.externalSourceFactory === undefined) throw new Error('ExternalSourceUnavailable');
+
+        return await this.externalSourceFactory.create(
+            option.deviceId,
+            option.itemId,
+            option.resourceIndex,
+            option.serviceId ?? null,
+        );
+    }
+
+    /**
+     * 外部録画の配信プリセットを解決する。入力は機器の MPEG-TS で、元 TS の録画 (recordedTs) と同じ設定を使う。
+     */
+    private getExternalVideoConfig(type: 'm2tsll' | 'hls', option: ExternalStreamOption): RecordedStreamConfig {
+        const resolved = this.resolveProfile('recordedTs', type, option);
+        if (typeof resolved.profile.cmd === 'undefined') {
+            throw new Error('CmdIsUndefined');
+        }
+        // %streamFileDir% を使う従来の HLS (ディスク出力) は入力を標準入力で受けられるが、外部録画は in-memory 出力のみ対応する
+        return { cmd: resolved.profile.cmd, displayMode: resolved.displayMode, container: resolved.profile.container };
+    }
+
+    /**
      * 録画済みビデオの配信プリセットを解決し stream コマンドを取り出す
      * ソースがエンコード済みか (recorded.encoded) 元 TS か (recorded.ts) で参照先を切り替える
      * @param type: 'webm' | 'mp4' | 'm2tsll' | 'hls'
@@ -759,6 +833,7 @@ export default class StreamApiModel implements IStreamApiModel {
                     recordedId: 0,
                 };
 
+                if (info.info.videoFileId === 0) item.name = '外部機器の録画';
                 const videoFile = await this.videoFileDB.findId(info.info.videoFileId);
                 if (videoFile !== null) {
                     item.recordedId = videoFile.recordedId;

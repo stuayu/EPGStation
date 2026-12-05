@@ -20,6 +20,7 @@ import IAuthModel from '../auth/IAuthModel';
 import {
     isAdminApiPath,
     isAnonymousApiRequestAllowed,
+    isLoginRequiredApiPath,
     isMediaApiPath,
     isPublicApiPath,
     toApiPath,
@@ -176,7 +177,9 @@ class ServiceServer implements IServiceServer {
 
                 if (payload === null) {
                     // 匿名許可時も読み取り系メソッドだけを通し、書き込み系 API は認証を要求する
-                    if (isAnonymousApiRequestAllowed(req.method, authModel.isAnonymousAllowed(), isAdminRequest)) {
+                    // 管理者 API と、ログイン必須の API (外部機器の録画など) は、匿名許可でも通さない
+                    const requiresLogin = isAdminRequest === true || (apiPath !== null && isLoginRequiredApiPath(apiPath));
+                    if (isAnonymousApiRequestAllowed(req.method, authModel.isAnonymousAllowed(), requiresLogin)) {
                         next();
 
                         return;

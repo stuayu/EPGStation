@@ -35,7 +35,7 @@ paths:
                 '200': { description: 機器一覧, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DlnaDevice' } } } } }
                 '409': { description: DLNA 無効 }
         post:
-            summary: 機器記述 URL を指定して DLNA 機器を登録 (SSDP で見つからない機器用、管理者限定)
+            summary: 機器記述 URL を指定して DLNA 機器を登録 (SSDP で見つからない機器用。ログインが必要)
             description: |
                 機器記述を取得できたときだけ保存する。UDN が同じ機器は更新する (200)。録画やキャッシュは消さない。
                 URL は http / https で、認証情報 (user:pass@) を含まず、ホストが私的 IP またはリンクローカルに解決されること。
@@ -71,6 +71,7 @@ paths:
             - { name: deviceId, in: path, required: true, schema: { type: integer, minimum: 1 } }
             - { name: itemId, in: path, required: true, schema: { type: integer, minimum: 1 } }
             - { name: resource, in: query, required: true, schema: { type: integer, minimum: 1 } }
+            - { name: service, in: query, required: false, description: '全サービスの録画から再生するサービス (TS の program_number)。GET .../services で一覧を取得する', schema: { type: integer, minimum: 1, maximum: 65535 } }
             - { name: startMs, in: query, required: false, description: DTCP-IP の録画の再生開始位置 (ミリ秒、DLNA の TimeSeekRange), schema: { type: integer, minimum: 0 } }
             - { name: endMs, in: query, required: false, description: 再生終了位置 (ミリ秒)。startMs より大きい値。省略は最後まで, schema: { type: integer, minimum: 1 } }
         get:
@@ -93,9 +94,68 @@ paths:
                 '409': { description: 録画または機器が利用できない }
                 '502': { description: 上流エラー }
                 '503': { description: 同時接続数超過 }
+    /dlna/devices/{deviceId}/items/{itemId}/m2tsll:
+        parameters:
+            - { name: deviceId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            - { name: itemId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            - { name: resource, in: query, required: true, schema: { type: integer, minimum: 1 } }
+            - { name: service, in: query, required: false, description: '全サービスの録画から再生するサービス (TS の program_number)。GET .../services で一覧を取得する', schema: { type: integer, minimum: 1, maximum: 65535 } }
+            - $ref: '#/components/parameters/PlaybackSessionId'
+            - $ref: '#/components/parameters/StreamPlayPosition'
+            - $ref: '#/components/parameters/StreamMode'
+            - $ref: '#/components/parameters/StreamProfile'
+            - $ref: '#/components/parameters/StreamAudioTrack'
+        get:
+            summary: 外部機器 (DLNA) の録画を、サーバーで圧縮して M2TS-LL で配信 (ログインが必要)
+            description: 機器から受けたデータ (DTCP-IP は復号したもの) をファイルへ保存せず、その場でエンコーダへ流して mpegts.js 向けの MPEG-TS として返す。画質は録画 (元 TS) と同じ mode / profile で選ぶ。ss は機器が時間シークを広告した版だけ指定できる (未広告の版は 400)。
+            tags: [dlna]
+            responses:
+                '200': { description: M2TS-LL ストリーム, content: { video/mp2t: {} } }
+                '400': { description: 引数が不正、または開始位置に未対応の版 }
+                '404': { description: 録画が存在しない }
+                '409': { description: 機器または録画が利用できない }
+                '502': { description: 上流エラー }
+                '503': { description: 同時配信数の上限 }
+    /dlna/devices/{deviceId}/items/{itemId}/hls:
+        parameters:
+            - { name: deviceId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            - { name: itemId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            - { name: resource, in: query, required: true, schema: { type: integer, minimum: 1 } }
+            - { name: service, in: query, required: false, description: '全サービスの録画から再生するサービス (TS の program_number)。GET .../services で一覧を取得する', schema: { type: integer, minimum: 1, maximum: 65535 } }
+            - $ref: '#/components/parameters/PlaybackSessionId'
+            - $ref: '#/components/parameters/StreamPlayPosition'
+            - $ref: '#/components/parameters/StreamMode'
+            - $ref: '#/components/parameters/StreamProfile'
+            - $ref: '#/components/parameters/StreamAudioTrack'
+        get:
+            summary: 外部機器 (DLNA) の録画を、サーバーで圧縮して HLS で配信 (ログインが必要)
+            description: 機器から受けたデータ (DTCP-IP は復号したもの) をファイルへ保存せず、その場でエンコーダへ流して HLS (メモリ上) として配信する。返った streamId の `/streamfiles/stream{streamId}.m3u8` で再生する (録画 HLS と同じ)。画質は録画 (元 TS) と同じ mode / profile で選ぶ。
+            tags: [dlna]
+            responses:
+                '200': { description: HLS ストリームを開始しました, content: { application/json: { schema: { $ref: '#/components/schemas/StartStreamInfo' } } } }
+                '400': { description: 引数が不正、または開始位置に未対応の版 }
+                '404': { description: 録画が存在しない }
+                '409': { description: 機器または録画が利用できない }
+                '502': { description: 上流エラー }
+                '503': { description: 同時配信数の上限 }
+    /dlna/devices/{deviceId}/items/{itemId}/services:
+        parameters:
+            - { name: deviceId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            - { name: itemId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            - { name: resource, in: query, required: true, schema: { type: integer, minimum: 1 } }
+        get:
+            summary: 外部機器 (DLNA) の録画に含まれるサービスの一覧 (ログインが必要)
+            description: 全サービスの録画から、再生するサービスを選ぶための一覧。データの先頭だけを読んで調べ、保存しない。defaultServiceId は、ワンセグを避けた最も大きい映像のサービス。
+            tags: [dlna]
+            responses:
+                '200': { description: サービスの一覧 }
+                '400': { description: 引数が不正 }
+                '404': { description: 録画が存在しない }
+                '409': { description: 機器または録画が利用できない }
+                '502': { description: 上流エラー }
     /dlna/devices/{deviceId}/items/{itemId}/playback:
         get:
-            summary: DLNA 録画の再生可否と再生候補の版を取得 (管理者限定)
+            summary: DLNA 録画の再生可否と再生候補の版を取得 (ログインが必要)
             description: |
                 status は available (動画の MIME が確認できる候補あり) / unconfirmed (候補はあるが再生できるか未確認。DTCP-IP は実機未検証のためこの状態) /
                 no-resource / device-offline / stale / no-credentials / sidecar-unavailable / not-authorized / unsupported-protection のいずれか。
@@ -1089,7 +1149,7 @@ components:
                     items: { $ref: '#/components/schemas/DlnaPlaybackResourceInfo' }
         DlnaPlaybackResourceInfo:
             type: object
-            required: [index, label, isOriginal, isConverted, isMoveOnly, isDtcp, mimeType, durationMs, resolution, supportsTimeSeek]
+            required: [index, label, isOriginal, isConverted, isMoveOnly, isDtcp, mimeType, durationMs, resolution, videoCodec, supportsTimeSeek]
             properties:
                 index: { type: integer, minimum: 1, description: 録画内の番号 (1 始まり)。stream の resource に渡す }
                 label: { type: string }
@@ -1100,6 +1160,7 @@ components:
                 mimeType: { type: string, nullable: true, description: 機器が広告した動画 MIME 型。無効値や未指定は null }
                 durationMs: { type: integer, nullable: true }
                 resolution: { type: string, nullable: true }
+                videoCodec: { type: string, nullable: true, description: 機器が広告した映像コーデック (例 MPEG-2)。不明は null }
                 supportsTimeSeek: { type: boolean, description: 機器が時間シークを広告したときだけ true }
         DlnaDiscoverResult:
             type: object
@@ -1133,7 +1194,7 @@ components:
                 deviceId: { type: integer, nullable: true }
                 objectId: { type: string, nullable: true }
                 title: { type: string }
-                mode: { type: string, enum: [move, copy, receive] }
+                mode: { type: string, enum: [move, copy, receive, stream] }
                 state: { type: string, enum: [QUEUED, PREPARING, TRANSFERRING, VERIFYING, FINALIZING, COMPLETED, FAILED, CANCELLED, RECOVERY_REQUIRED] }
                 totalBytes: { type: integer, nullable: true }
                 transferredBytes: { type: integer }
@@ -1165,7 +1226,7 @@ components:
             properties:
                 deviceId: { type: integer, minimum: 1 }
                 objectIds: { type: array, items: { type: string }, minItems: 1, maxItems: 200 }
-                mode: { type: string, enum: [move, copy] }
+                mode: { type: string, enum: [move, copy, stream] }
                 resourceIndex: { type: integer, minimum: 1, nullable: true }
         TransferCreateOption:
             type: object
@@ -1173,7 +1234,7 @@ components:
             properties:
                 deviceId: { type: integer, minimum: 1 }
                 objectIds: { type: array, items: { type: string }, minItems: 1, maxItems: 200 }
-                mode: { type: string, enum: [move, copy] }
+                mode: { type: string, enum: [move, copy, stream] }
                 resourceIndex: { type: integer, minimum: 1, nullable: true }
                 acknowledgeWarnings: { type: boolean }
         TransferPreviewResult:

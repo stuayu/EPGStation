@@ -95,6 +95,10 @@ const toResourceInfo = (resource: DlnaResource): DlnaPlaybackResourceInfo => ({
     mimeType: videoMimeFromProtocolInfo(resource.protocolInfo ?? ''),
     durationMs: resource.durationMs ?? null,
     resolution: resource.resolution ?? null,
+    videoCodec:
+        typeof resource.videoCodec === 'string' && resource.videoCodec.trim() !== ''
+            ? resource.videoCodec.trim()
+            : null,
     supportsTimeSeek: supportsTimeSeekFromProtocolInfo(resource.protocolInfo ?? ''),
 });
 

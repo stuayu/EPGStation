@@ -35,6 +35,7 @@ import {
 } from '../../../../util/RecordedSubtitleUtil';
 import IHLSFileDeleterModel from '../util/IHLSFileDeleterModel';
 import IHLSMemoryStoreModel, { HLSMemoryTrackRole } from '../util/IHLSMemoryStoreModel';
+import type { ExternalStreamSource } from '../../../dlna/playback/IExternalStreamSource';
 import IRecordedStreamBaseModel, { RecordedStreamOption, VideoFileInfo } from './IRecordedStreamBaseModel';
 import { RecordedStreamInfo } from './IStreamBaseModel';
 import StreamBaseModel from './StreamBaseModel';
@@ -216,7 +217,11 @@ export default abstract class RecordedStreamBaseModel
             throw new Error('ProcessOptionIsNull');
         }
 
-        await this.setVideFileInfo();
+        if (this.processOption.externalSource !== undefined) {
+            this.setExternalVideoFileInfo(this.processOption.externalSource);
+        } else {
+            await this.setVideFileInfo();
+        }
         if (this.videoFilePath === null || this.videoFileInfo === null) {
             throw new Error('SetVideoFileInfoError');
         }
@@ -239,9 +244,26 @@ export default abstract class RecordedStreamBaseModel
             this.processOption.playPosition = 0;
         }
 
+        // 外部機器の録画は、機器が時間シークを広告した版だけ開始位置を指定できる
+        if (
+            this.processOption.externalSource !== undefined &&
+            this.processOption.playPosition > 0 &&
+            this.processOption.externalSource.supportsTimeSeek === false
+        ) {
+            throw new Error('ExternalSeekUnsupported');
+        }
+
         // file read stream の生成
         try {
-            this.setFileStream();
+            if (this.processOption.externalSource !== undefined) {
+                const startMs = this.processOption.playPosition > 0 ? this.processOption.playPosition * 1000 : null;
+                this.fileStream = await this.processOption.externalSource.open(startMs);
+                this.log.stream.info(
+                    `create external source stream (protected: ${this.processOption.externalSource.isProtected}, playPosition: ${this.processOption.playPosition}s)`,
+                );
+            } else {
+                this.setFileStream();
+            }
         } catch (err: any) {
             this.log.stream.error('create file stream error');
             this.log.stream.error(err);
@@ -761,6 +783,20 @@ export default abstract class RecordedStreamBaseModel
      * video file 情報を格納する
      * @return Promise<void>
      */
+    /**
+     * 外部機器の録画を入力にするときの動画情報。ファイル・DB は無いため、機器が広告した長さだけを持つ。
+     * @param source 入力
+     */
+    private setExternalVideoFileInfo(source: ExternalStreamSource): void {
+        this.isRecording = false;
+        this.recordedId = null;
+        // ファイルは無い。エンコーダへは標準入力で渡し、ログ以外にこのパスは使わない
+        this.videoFilePath = 'external-dlna';
+        this.videoFileInfo = { duration: source.durationSec ?? 0, size: 0, bitRate: 0, startTime: 0 };
+        this.videoFileType = 'ts';
+        this.recordedSource = null;
+    }
+
     private async setVideFileInfo(): Promise<void> {
         if (this.processOption === null) {
             throw new Error('ProcessOptionIsNull');
@@ -865,11 +901,14 @@ export default abstract class RecordedStreamBaseModel
         // 録画ファイルの実音声 ES 数を有限 probe する。probe に失敗しても配信自体は
         // 従来のデュアルモノラル判定で継続する。
         let audioStreamCount: number | undefined;
+        // 外部機器の録画は標準入力で渡すためファイルを probe できない。音声 ES 数は不明のまま従来の判定にする
         try {
-            const audioTracks = await this.videoUtil.getAudioTracks(this.videoFilePath, {
-                isRecording: this.isRecording,
-            });
-            audioStreamCount = AudioTrackUtil.getAudioStreamCount(audioTracks);
+            if (this.processOption.externalSource === undefined) {
+                const audioTracks = await this.videoUtil.getAudioTracks(this.videoFilePath, {
+                    isRecording: this.isRecording,
+                });
+                audioStreamCount = AudioTrackUtil.getAudioStreamCount(audioTracks);
+            }
         } catch (err: unknown) {
             this.log.stream.warn(
                 `録画音声 ES の probe に失敗したため従来の音声選択へフォールバックします: ${String(err)}`,
@@ -922,7 +961,7 @@ export default abstract class RecordedStreamBaseModel
         }
 
         const option: CreateProcessOption = {
-            input: this.isRecording === true ? null : this.videoFilePath,
+            input: this.isRecording === true || this.processOption.externalSource !== undefined ? null : this.videoFilePath,
             output:
                 this.getStreamType() === 'RecordedHLS' && this.isMemoryHLS() === false
                     ? `${this.config.streamFilePath}\/stream${streamId.toString(10)}.m3u8`
@@ -948,7 +987,11 @@ export default abstract class RecordedStreamBaseModel
         const needsToneMap = cmd.includes(TONEMAP_PLACEHOLDER);
         const needsRigayaColorLog = /--output-depth\s+8/u.test(cmd) && /(?:QSVEncC|NVEncC|VCEEncC)/iu.test(cmd);
         if (needsDeinterlace === false && needsToneMap === false && needsRigayaColorLog === false) return cmd;
-        if (this.sourceAnalyzer === undefined || this.processOption === null) {
+        if (
+            this.sourceAnalyzer === undefined ||
+            this.processOption === null ||
+            this.processOption.externalSource !== undefined
+        ) {
             if (needsRigayaColorLog) {
                 this.log.stream.info(
                     'color conversion skipped: rigaya path has no verified colorspace option; source color unknown',

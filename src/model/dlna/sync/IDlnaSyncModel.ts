@@ -43,6 +43,8 @@ export interface DlnaPlaybackResourceInfo {
     mimeType: string | null;
     durationMs: number | null;
     resolution: string | null;
+    /** 機器が広告した映像コーデック (例: MPEG-2)。不明は null。ブラウザが復号できない MPEG-2 を端末側で変換するかの判定に使う */
+    videoCodec: string | null;
     /** DLNA.ORG_OP の時間シーク対応を機器が広告しているか。確認できなければ false */
     supportsTimeSeek: boolean;
 }

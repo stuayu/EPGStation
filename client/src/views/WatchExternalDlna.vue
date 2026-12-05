@@ -26,6 +26,46 @@
                             <div v-if="unconfirmedNotice !== null && errorText === null" class="text-caption external-note external-warning">
                                 {{ unconfirmedNotice }}
                             </div>
+                            <div v-if="videoParam !== null && services.length >= 2" class="playback-service mt-3">
+                                <v-select
+                                    v-model="serviceId"
+                                    label="サービス"
+                                    density="compact"
+                                    variant="outlined"
+                                    hide-details="auto"
+                                    v-bind:items="serviceItems"
+                                    item-title="title"
+                                    item-value="value"
+                                    hint="全サービスで録画された番組です。再生するサービスを選べます (既定は最も大きい映像で、ワンセグは避けます)"
+                                    persistent-hint
+                                ></v-select>
+                            </div>
+                            <div v-if="videoParam !== null" class="playback-mode mt-3">
+                                <v-select
+                                    v-model="playMode"
+                                    label="再生方式"
+                                    density="compact"
+                                    variant="outlined"
+                                    hide-details="auto"
+                                    v-bind:items="modeItems"
+                                    item-title="title"
+                                    item-value="value"
+                                    v-bind:hint="modeHint"
+                                    persistent-hint
+                                ></v-select>
+                                <v-select
+                                    v-if="playMode !== 'direct'"
+                                    v-model="profileId"
+                                    class="mt-3"
+                                    label="画質"
+                                    density="compact"
+                                    variant="outlined"
+                                    hide-details="auto"
+                                    v-bind:items="compressionProfiles"
+                                    item-title="name"
+                                    item-value="id"
+                                ></v-select>
+                            </div>
                             <div v-if="canStartAtPosition === true" class="start-position mt-3">
                                 <div class="start-position-row">
                                     <v-text-field
@@ -75,20 +115,24 @@ import WatchSidePanel from '@/components/watch/WatchSidePanel.vue';
 import WatchTopBar from '@/components/watch/WatchTopBar.vue';
 import IDlnaApiModel from '@/model/api/dlna/IDlnaApiModel';
 import container from '@/model/ModelContainer';
+import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
 import { WatchSidePanelTab } from '@/model/storage/setting/ISettingStorageModel';
 import { describeDlnaResource } from '@/util/DlnaItemUtil';
 import type { DlnaPlaybackView } from '@/util/DlnaPlaybackUtil';
 import {
+    buildDlnaServerStreamPath,
     buildDlnaStreamPath,
     canStartAtPosition,
     formatStartPosition,
     getDefaultPlaybackResource,
     getPlaybackAvailability,
+    getServerCompressionProfiles,
     parseStartPosition,
     playbackResourceToSummary,
 } from '@/util/DlnaPlaybackUtil';
 import type { ExternalDlnaDisabledFeature, ExternalDlnaTarget } from '@/util/ExternalDlnaParamUtil';
-import { buildExternalDlnaParam, getExternalDlnaDisabledFeatures, parseExternalDlnaQuery } from '@/util/ExternalDlnaParamUtil';
+import { buildExternalDlnaParam, getExternalDlnaDisabledFeatures, getExternalDlnaWebPlaybackType, parseExternalDlnaQuery } from '@/util/ExternalDlnaParamUtil';
+import type { ExternalService } from '../../../src/util/ExternalServiceUtil';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 
 /**
@@ -116,10 +160,109 @@ class WatchExternalDlna extends Vue {
     /** 開始位置の入力欄 (mm:ss など) */
     public startPositionText: string = '';
     public startPositionError: string | null = null;
+    /**
+     * 再生方式。direct は機器のデータをそのまま再生する (MPEG-2 は端末側で変換)。
+     * m2tsll は外出先などのため、サーバーで圧縮してから配信する (画質は録画と同じ配信設定から選ぶ)
+     */
+    public playMode: 'direct' | 'm2tsll' | 'hls' = 'direct';
+    public profileId: string | null = null;
+    /** 全サービスの録画に含まれるサービス (2 件以上のときだけ選べる)。調べられなければ空 */
+    public services: ExternalService[] = [];
+    /** 再生するサービス。全サービスの録画でなければ null (機器のデータをそのまま使う) */
+    public serviceId: number | null = null;
 
     private dlnaApiModel: IDlnaApiModel = container.get<IDlnaApiModel>('IDlnaApiModel');
+    private serverConfigModel: IServerConfigModel = container.get<IServerConfigModel>('IServerConfigModel');
     /** 古い確認結果で新しい表示を上書きしないための連番 */
     private loadSeq: number = 0;
+
+    /** サーバーで圧縮して再生するときの画質の選択肢 (録画 (元 TS) と同じ配信設定の M2TS-LL) */
+    get compressionProfiles(): { id: string; name: string }[] {
+        return getServerCompressionProfiles(
+            this.serverConfigModel.getConfig()?.streamProfiles?.recorded?.ts,
+            this.playMode === 'hls' ? 'hls' : 'm2tsll',
+        );
+    }
+
+    private hasProfiles(container: 'm2tsll' | 'hls'): boolean {
+        return getServerCompressionProfiles(this.serverConfigModel.getConfig()?.streamProfiles?.recorded?.ts, container).length > 0;
+    }
+
+    /** 再生方式の選択肢。サーバーに圧縮の設定が無いときは、圧縮は選べない */
+    get modeItems(): { title: string; value: 'direct' | 'm2tsll' | 'hls'; props?: { disabled: boolean } }[] {
+        return [
+            { title: 'そのまま再生 (端末で変換)', value: 'direct' },
+            {
+                title: 'サーバーで圧縮して再生 (M2TS-LL)',
+                value: 'm2tsll',
+                props: { disabled: this.hasProfiles('m2tsll') === false },
+            },
+            {
+                title: 'サーバーで圧縮して再生 (HLS)',
+                value: 'hls',
+                props: { disabled: this.hasProfiles('hls') === false },
+            },
+        ];
+    }
+
+    get modeHint(): string {
+        if (this.playMode === 'direct') {
+            return '機器のデータをそのまま再生します。通信量が多いため、外出先ではサーバーで圧縮する方式を選んでください';
+        }
+
+        const kind = this.playMode === 'hls' ? 'HLS は回線の変動に強く、' : 'M2TS-LL は遅延が小さく、';
+
+        return `サーバーで画質を下げてから配信します。${kind}通信量を抑えられます。サーバーの負荷が増え、保護録画は復号したデータを保存せずにその場で変換します`;
+    }
+
+    /** 方式を変えて画質も変わるときに、画質の変更で二重に作り直さないための印 */
+    private changingMode = false;
+
+    /** サービスの選択肢。サービス名が無ければ番号で示し、ワンセグ・音声のみは印を付ける */
+    get serviceItems(): { title: string; value: number }[] {
+        return this.services.map(service => {
+            const label = service.name !== '' ? service.name : `サービス ${service.serviceId}`;
+            const kind = service.kind === 'oneseg' ? ' (ワンセグ)' : service.kind === 'audio' ? ' (音声のみ)' : '';
+            const size = service.video === null || service.video.width <= 0 ? '' : ` ${service.video.width}x${service.video.height}`;
+
+            return { title: `${label}${kind}${size}`, value: service.serviceId };
+        });
+    }
+
+    @Watch('serviceId')
+    public onServiceChanged(): void {
+        this.rebuildVideo();
+    }
+
+    @Watch('playMode')
+    public onPlayModeChanged(): void {
+        this.changingMode = true;
+        void this.$nextTick(() => {
+            this.changingMode = false;
+        });
+        if (this.playMode !== 'direct') {
+            // 方式が変わると選べる画質も変わる。今の画質がその方式に無ければ、先頭を選ぶ
+            if (this.compressionProfiles.some(profile => profile.id === this.profileId) === false) {
+                this.profileId = this.compressionProfiles[0]?.id ?? null;
+            }
+        }
+        this.rebuildVideo();
+    }
+
+    @Watch('profileId')
+    public onProfileChanged(): void {
+        if (this.changingMode === true) return;
+        if (this.playMode !== 'direct') this.rebuildVideo();
+    }
+
+    /** 方式・画質を変えたとき、今の開始位置から作り直す */
+    private rebuildVideo(): void {
+        const resource = this.selectedResource;
+        if (this.target === null || resource === null || this.videoParam === null) {
+            return;
+        }
+        this.buildVideo(this.target, resource, this.videoParam.startMs ?? 0);
+    }
 
     get displayTitle(): string {
         return this.target?.title ?? '外部録画';
@@ -221,8 +364,31 @@ class WatchExternalDlna extends Vue {
         const selectedTarget = { ...target, resource: resource.index };
         this.target = selectedTarget;
         const start = startMs > 0 ? startMs : null;
-        const src = buildDlnaStreamPath(selectedTarget.deviceId, selectedTarget.itemId, selectedTarget.resource, start);
-        this.videoParam = buildExternalDlnaParam(selectedTarget, src, resource.mimeType, start);
+        if (this.playMode === 'hls' && this.profileId !== null) {
+            // 配信の開始は映像コンポーネントが行う (配信 id を持ち、保持と停止もそこで行うため)
+            const hlsParam = buildExternalDlnaParam(selectedTarget, './streamfiles', 'application/vnd.apple.mpegurl', start, 'H.264');
+            hlsParam.hls = { profileId: this.profileId, startSec: Math.floor((start ?? 0) / 1000), serviceId: this.serviceId };
+            this.videoParam = hlsParam;
+            this.videoKey++;
+            return;
+        }
+        if (this.playMode === 'm2tsll' && this.profileId !== null) {
+            // サーバーで圧縮した結果は H.264 の MPEG-TS。端末側の変換は使わない
+            const serverSrc = buildDlnaServerStreamPath(
+                selectedTarget.deviceId,
+                selectedTarget.itemId,
+                selectedTarget.resource,
+                'm2tsll',
+                this.profileId,
+                start,
+                this.serviceId,
+            );
+            this.videoParam = buildExternalDlnaParam(selectedTarget, serverSrc, 'video/mp2t', start, 'H.264');
+            this.videoKey++;
+            return;
+        }
+        const src = buildDlnaStreamPath(selectedTarget.deviceId, selectedTarget.itemId, selectedTarget.resource, start, this.serviceId);
+        this.videoParam = buildExternalDlnaParam(selectedTarget, src, resource.mimeType, start, resource.videoCodec ?? null);
         this.videoKey++;
     }
 
@@ -234,6 +400,19 @@ class WatchExternalDlna extends Vue {
     public beforeUnmount(): void {
         // 画面離脱後に完了した再生可否要求が表示を更新しないようにする。
         this.loadSeq++;
+    }
+
+    /**
+     * 録画に含まれるサービスを調べて、再生するサービスの既定を決める。MPEG-TS 以外・調べられない・1 サービスだけのときは、指定しない。
+     */
+    private async loadServices(target: ExternalDlnaTarget, resource: DlnaPlaybackResourceInfo): Promise<void> {
+        this.services = [];
+        this.serviceId = null;
+        if (getExternalDlnaWebPlaybackType(resource.mimeType) === 'normal') return;
+        const list = await this.dlnaApiModel.getServices(target.deviceId, target.itemId, resource.index);
+        if (list.services.length < 2) return;
+        this.services = list.services;
+        this.serviceId = list.defaultServiceId;
     }
 
     /**
@@ -254,6 +433,10 @@ class WatchExternalDlna extends Vue {
 
         this.isChecking = true;
         try {
+            // 圧縮の画質の選択肢に使うため、サーバー設定を先に読む (読めなくても再生は続ける)
+            if (this.serverConfigModel.getConfig() === null) {
+                await this.serverConfigModel.fetchConfig().catch(() => undefined);
+            }
             const view = getPlaybackAvailability(await this.dlnaApiModel.getPlaybackAvailability(target.deviceId, target.itemId));
             if (seq !== this.loadSeq) return;
             this.playback = view;
@@ -271,6 +454,9 @@ class WatchExternalDlna extends Vue {
 
             this.startPositionText = '';
             this.startPositionError = null;
+            // 全サービスの録画は、再生するサービスを先に決める (そのまま再生するとワンセグが優先されることがある)
+            await this.loadServices(target, selectedResource);
+            if (seq !== this.loadSeq) return;
             this.buildVideo(target, selectedResource, 0);
         } catch (err) {
             console.error(err);
@@ -300,6 +486,9 @@ export default toNative(WatchExternalDlna);
 .external-message
     margin: 8px
     max-width: calc(100% - 16px)
+
+.playback-mode, .playback-service
+    max-width: 480px
 
 .start-position-row
     display: flex

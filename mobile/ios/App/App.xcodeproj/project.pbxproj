@@ -19,6 +19,7 @@
 		ABD000000000000000000009 /* ProfileListViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABD000000000000000000010 /* ProfileListViewController.swift */; };
 		ABD000000000000000000011 /* NetworkChangeMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABD000000000000000000012 /* NetworkChangeMonitor.swift */; };
 		ABD0000000000000000000A1 /* AppEnvironmentLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABD0000000000000000000A2 /* AppEnvironmentLog.swift */; };
+		ABD0000000000000000000B1 /* ConnectionTester.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABD0000000000000000000B2 /* ConnectionTester.swift */; };
 		ABD000000000000000000013 /* EpgsAppPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABD000000000000000000014 /* EpgsAppPlugin.swift */; };
 		ABC000000000000000000001 /* GatewayApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC000000000000000000002 /* GatewayApp.swift */; };
 		ABC000000000000000000003 /* EPGSGateway in Frameworks */ = {isa = PBXBuildFile; productRef = ABC000000000000000000005 /* EPGSGateway */; };
@@ -46,6 +47,7 @@
 		ABD000000000000000000010 /* ProfileListViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileListViewController.swift; sourceTree = "<group>"; };
 		ABD000000000000000000012 /* NetworkChangeMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkChangeMonitor.swift; sourceTree = "<group>"; };
 		ABD0000000000000000000A2 /* AppEnvironmentLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironmentLog.swift; sourceTree = "<group>"; };
+		ABD0000000000000000000B2 /* ConnectionTester.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionTester.swift; sourceTree = "<group>"; };
 		ABD000000000000000000014 /* EpgsAppPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpgsAppPlugin.swift; sourceTree = "<group>"; };
 		ABC000000000000000000002 /* GatewayApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GatewayApp.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
@@ -102,6 +104,7 @@
 				ABD000000000000000000010 /* ProfileListViewController.swift */,
 				ABD000000000000000000012 /* NetworkChangeMonitor.swift */,
 				ABD0000000000000000000A2 /* AppEnvironmentLog.swift */,
+				ABD0000000000000000000B2 /* ConnectionTester.swift */,
 				ABD000000000000000000014 /* EpgsAppPlugin.swift */,
 				ABF000000000000000000002 /* EpgsShare.swift */,
 				ABE000000000000000000006 /* NativePlayerSession.swift */,
@@ -214,6 +217,7 @@
 				ABD000000000000000000009 /* ProfileListViewController.swift in Sources */,
 				ABD000000000000000000011 /* NetworkChangeMonitor.swift in Sources */,
 				ABD0000000000000000000A1 /* AppEnvironmentLog.swift in Sources */,
+				ABD0000000000000000000B1 /* ConnectionTester.swift in Sources */,
 				ABD000000000000000000013 /* EpgsAppPlugin.swift in Sources */,
 				ABF000000000000000000001 /* EpgsShare.swift in Sources */,
 				ABE000000000000000000005 /* NativePlayerSession.swift in Sources */,

@@ -34,13 +34,35 @@ final class ProfileListViewController: UITableViewController {
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    title = "サーバ"
-    navigationItem.rightBarButtonItem = UIBarButtonItem(
-      barButtonSystemItem: .add, target: self, action: #selector(addProfile))
+    title = "接続先"
+    tableView.backgroundColor = .systemGroupedBackground
+    tableView.separatorStyle = .none
+    tableView.register(ProfileCell.self, forCellReuseIdentifier: ProfileCell.identifier)
+    tableView.rowHeight = UITableView.automaticDimension
+    tableView.estimatedRowHeight = 110
     if canClose {
       navigationItem.leftBarButtonItem = UIBarButtonItem(
         barButtonSystemItem: .done, target: self, action: #selector(close))
     }
+    // 追加は、右上の小さい + ではなく、一覧の下に大きなボタンで常に出す
+    var config = UIButton.Configuration.filled()
+    config.title = "接続先を追加"
+    config.image = UIImage(systemName: "plus")
+    config.imagePadding = 8
+    config.cornerStyle = .large
+    config.buttonSize = .large
+    let add = UIButton(configuration: config)
+    add.addTarget(self, action: #selector(addProfile), for: .touchUpInside)
+    let footer = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 84))
+    add.translatesAutoresizingMaskIntoConstraints = false
+    footer.addSubview(add)
+    NSLayoutConstraint.activate([
+      add.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 16),
+      add.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -16),
+      add.topAnchor.constraint(equalTo: footer.topAnchor, constant: 16),
+      add.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
+    ])
+    tableView.tableFooterView = footer
   }
 
   override func viewWillAppear(_ animated: Bool) {
@@ -78,29 +100,15 @@ final class ProfileListViewController: UITableViewController {
   override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath)
     -> UITableViewCell
   {
-    // detailTextLabel を使うため subtitle 形式の cell を作る (default 形式には無い)
     let cell =
-      tableView.dequeueReusableCell(withIdentifier: "profile")
-      ?? UITableViewCell(style: .subtitle, reuseIdentifier: "profile")
+      tableView.dequeueReusableCell(withIdentifier: ProfileCell.identifier, for: indexPath)
+      as! ProfileCell
     if list.profiles.isEmpty {
-      cell.textLabel?.text = "接続先がありません。右上の + で追加してください。"
-      cell.textLabel?.numberOfLines = 0
-      cell.textLabel?.textColor = .secondaryLabel
-      cell.accessoryType = .none
-      cell.selectionStyle = .none
+      cell.configureEmpty()
       return cell
     }
     let profile = list.profiles[indexPath.row]
-    let isSelected = profile.id == list.selectedID
-    cell.textLabel?.text = profile.displayName
-    cell.textLabel?.textColor = .label
-    cell.textLabel?.font =
-      isSelected ? .preferredFont(forTextStyle: .headline) : .preferredFont(forTextStyle: .body)
-    cell.detailTextLabel?.text = isSelected ? "使用中: \(profile.externalURL)" : profile.externalURL
-    cell.detailTextLabel?.textColor = .secondaryLabel
-    // 編集ボタンを常に出すため、選択状態は文字で示す
-    cell.accessoryType = .detailButton
-    cell.selectionStyle = .default
+    cell.configure(profile: profile, selected: profile.id == list.selectedID)
     return cell
   }
 
@@ -117,15 +125,6 @@ final class ProfileListViewController: UITableViewController {
       return
     }
     onConnect(profile)
-  }
-
-  override func tableView(
-    _ tableView: UITableView, accessoryButtonTappedForRowWith indexPath: IndexPath
-  ) {
-    guard !list.profiles.isEmpty else {
-      return
-    }
-    openEditor(list.profiles[indexPath.row], isNew: false)
   }
 
   override func tableView(
@@ -150,7 +149,12 @@ final class ProfileListViewController: UITableViewController {
         done(false)
       }
     }
-    return UISwipeActionsConfiguration(actions: [delete])
+    let edit = UIContextualAction(style: .normal, title: "編集") { [weak self] _, _, done in
+      self?.openEditor(profile, isNew: false)
+      done(true)
+    }
+    edit.backgroundColor = .systemBlue
+    return UISwipeActionsConfiguration(actions: [delete, edit])
   }
 
   @objc private func addProfile() {
@@ -189,5 +193,108 @@ final class ProfileListViewController: UITableViewController {
     let alert = UIAlertController(title: "エラー", message: text, preferredStyle: .alert)
     alert.addAction(UIAlertAction(title: "OK", style: .default))
     present(alert, animated: true)
+  }
+}
+
+/// 接続先 1 件のカード。名前・URL・LAN・認証の種類 (値は出さない) を示し、使用中の接続先には印を付ける。
+/// 行を押すとその接続先で開く。編集・削除は左へのスワイプ
+final class ProfileCell: UITableViewCell {
+  static let identifier = "profileCard"
+  private let card = UIView()
+  private let nameLabel = UILabel()
+  private let badge = UILabel()
+  private let urlLabel = UILabel()
+  private let detailLabel = UILabel()
+  private let hintLabel = UILabel()
+
+  override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+    super.init(style: style, reuseIdentifier: reuseIdentifier)
+    backgroundColor = .clear
+    selectionStyle = .none
+    card.backgroundColor = .secondarySystemGroupedBackground
+    card.layer.cornerRadius = 14
+    card.translatesAutoresizingMaskIntoConstraints = false
+    contentView.addSubview(card)
+
+    nameLabel.font = .preferredFont(forTextStyle: .headline)
+    nameLabel.adjustsFontForContentSizeCategory = true
+    nameLabel.numberOfLines = 0
+    badge.text = "使用中"
+    badge.font = .systemFont(ofSize: 12, weight: .semibold)
+    badge.textColor = .systemGreen
+    badge.layer.borderColor = UIColor.systemGreen.cgColor
+    badge.layer.borderWidth = 1
+    badge.layer.cornerRadius = 8
+    badge.textAlignment = .center
+    badge.setContentHuggingPriority(.required, for: .horizontal)
+    urlLabel.font = .preferredFont(forTextStyle: .subheadline)
+    urlLabel.textColor = .secondaryLabel
+    urlLabel.numberOfLines = 0
+    detailLabel.font = .preferredFont(forTextStyle: .caption1)
+    detailLabel.textColor = .secondaryLabel
+    detailLabel.numberOfLines = 0
+    hintLabel.font = .preferredFont(forTextStyle: .caption1)
+    hintLabel.textColor = .tertiaryLabel
+    hintLabel.text = "押すとこの接続先で開きます。左へスワイプで編集・削除"
+
+    let head = UIStackView(arrangedSubviews: [nameLabel, badge])
+    head.alignment = .center
+    head.spacing = 8
+    let stack = UIStackView(arrangedSubviews: [head, urlLabel, detailLabel, hintLabel])
+    stack.axis = .vertical
+    stack.spacing = 4
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    card.addSubview(stack)
+    NSLayoutConstraint.activate([
+      card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+      card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+      card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+      card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+      stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+      stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+      stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+      stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+    ])
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func setHighlighted(_ highlighted: Bool, animated: Bool) {
+    super.setHighlighted(highlighted, animated: animated)
+    card.alpha = highlighted ? 0.6 : 1
+  }
+
+  func configureEmpty() {
+    nameLabel.text = "接続先がありません"
+    badge.isHidden = true
+    urlLabel.text = "下の「接続先を追加」から、EPGStation のサーバーを登録してください"
+    detailLabel.isHidden = true
+    hintLabel.isHidden = true
+    isUserInteractionEnabled = false
+  }
+
+  func configure(profile: SavedProfile, selected: Bool) {
+    isUserInteractionEnabled = true
+    nameLabel.text = profile.displayName
+    badge.isHidden = !selected
+    let sub = profile.subDirectory.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+    urlLabel.text = profile.externalURL + (sub.isEmpty ? "" : "/\(sub)")
+    var details: [String] = []
+    if !profile.lanURL.isEmpty {
+      details.append("LAN: \(profile.lanURL)")
+    }
+    var auth: [String] = []
+    if !profile.cfID.isEmpty { auth.append("Cloudflare Access (Service Token)") }
+    if !profile.cookies.isEmpty { auth.append("Cloudflare Access (ログイン済み)") }
+    if !profile.username.isEmpty { auth.append("Basic 認証") }
+    if !auth.isEmpty {
+      details.append("認証: " + auth.joined(separator: "、"))
+    }
+    detailLabel.text = details.joined(separator: "\n")
+    detailLabel.isHidden = details.isEmpty
+    hintLabel.isHidden = false
   }
 }

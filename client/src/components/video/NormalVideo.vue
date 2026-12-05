@@ -6,12 +6,14 @@
 import BaseVideo from '@/components/video/BaseVideo';
 import container from '@/model/ModelContainer';
 import IVideoApiModel from '@/model/api/video/IVideoApiModel';
+import IStreamApiModel from '@/model/api/streams/IStreamApiModel';
 import DPlayerUtil from '@/util/DPlayerUtil';
 import StreamSupportUtil from '@/util/StreamSupportUtil';
 import UaUtil from '@/util/UaUtil';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { shouldAutoplayPlayback } from '../../../../src/util/PlaybackAutoplayUtil';
 import { DPlayerType } from 'dplayer';
+import { Deinterlacer, supportsDeinterlace } from 'mpeg2toh264/yadif';
 import { Component, Prop, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../api';
 
@@ -28,7 +30,11 @@ class NormalVideo extends BaseVideo {
     public videoFileId!: apid.VideoFileId | null;
 
     @Prop({ default: 'normal' })
-    public playbackType!: 'normal' | 'mpegts';
+    public playbackType!: 'normal' | 'mpegts' | 'mpeg2toh264' | 'hls';
+
+    /** playbackType が hls のとき、サーバーで圧縮して配信する外部機器の録画の指定 */
+    @Prop({ default: null })
+    public externalHls!: { deviceId: number; itemId: number; resource: number; profileId: string; startSec: number; serviceId: number | null } | null;
 
     @Prop({ default: null })
     public jikkyoChannelId!: string | null;
@@ -41,11 +47,19 @@ class NormalVideo extends BaseVideo {
 
     private videoApiModel: IVideoApiModel = container.get<IVideoApiModel>('IVideoApiModel');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
+    private streamApiModel: IStreamApiModel = container.get<IStreamApiModel>('IStreamApiModel');
+    /** サーバーで圧縮した HLS の配信 id。画面を離れたときに止める */
+    private hlsStreamId: apid.StreamId | null = null;
+    private hlsKeepTimerId: number | null = null;
 
     public mounted(): void {
         this.containerElement = this.$refs.container as HTMLElement;
 
         this.$nextTick(async () => {
+            if (this.playbackType === 'hls') {
+                await this.startExternalHls();
+                return;
+            }
             if (this.videoFileId !== null) {
                 await this.fetchChapters(this.videoFileId);
                 void this.fetchVideoFileSizeForDataBroadcasting(this.videoFileId);
@@ -101,7 +115,46 @@ class NormalVideo extends BaseVideo {
         };
     }
 
+    /**
+     * サーバーで圧縮した HLS の配信を始めてから再生する。配信は、一定間隔で保持を伝え続けないとサーバーが止める。
+     * 失敗したときは理由を出し、再生は始めない。
+     */
+    private async startExternalHls(): Promise<void> {
+        const spec = this.externalHls;
+        if (spec === null) return;
+        try {
+            this.hlsStreamId = await this.streamApiModel.startExternalDlnaHLS(
+                spec.deviceId,
+                spec.itemId,
+                spec.resource,
+                spec.startSec,
+                spec.profileId,
+                spec.serviceId,
+            );
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: 'サーバーでの圧縮を開始できませんでした。機器の状態や配信の設定を確認してください' });
+            return;
+        }
+        this.hlsKeepTimerId = window.setInterval(() => {
+            if (this.hlsStreamId !== null) void this.streamApiModel.keep(this.hlsStreamId).catch(err => console.error(err));
+        }, NormalVideo.HLS_KEEP_INTERVAL_MS);
+        this.initVideoSetting();
+    }
+
+    private static readonly HLS_KEEP_INTERVAL_MS = 5000;
+
+    /** サーバーで圧縮した HLS の配信を止める */
+    private async stopExternalHls(): Promise<void> {
+        if (this.hlsKeepTimerId !== null) window.clearInterval(this.hlsKeepTimerId);
+        this.hlsKeepTimerId = null;
+        const streamId = this.hlsStreamId;
+        this.hlsStreamId = null;
+        if (streamId !== null) await this.streamApiModel.stop(streamId).catch(err => console.error(err));
+    }
+
     public async beforeUnmount(): Promise<void> {
+        await this.stopExternalHls();
         this.destroyNativeAudioTrackSwitch();
         super.beforeUnmount();
     }
@@ -111,7 +164,8 @@ class NormalVideo extends BaseVideo {
      * @return boolean
      */
     protected canReloadDirectPlayback(): boolean {
-        return this.containerElement !== null;
+        // サーバーで圧縮した HLS は、配信ごと作り直す必要があるため、同じ video 要素の作り直しでは再読み込みしない
+        return this.containerElement !== null && this.playbackType !== 'hls';
     }
 
     /**
@@ -130,18 +184,62 @@ class NormalVideo extends BaseVideo {
             }
         }
 
+        if (this.playbackType === 'hls' && this.hlsStreamId === null) {
+            return;
+        }
+
+        if (this.playbackType === 'mpeg2toh264') {
+            const support = StreamSupportUtil.checkMpeg2ToH264Support();
+            if (support.isSupported === false) {
+                this.snackbarState.open({ color: 'error', text: support.reason ?? 'MPEG-2 端末変換に対応していないブラウザーです。' });
+                return;
+            }
+        }
+
         DPlayerUtil.setupGlobals();
 
         const options: DPlayerType.Options = {
             container: this.containerElement,
-            autoplay: this.playbackType === 'mpegts' ? shouldAutoplayPlayback(UaUtil.isSafari(), UaUtil.isiOS()) : true,
+            autoplay: this.playbackType !== 'normal' ? shouldAutoplayPlayback(UaUtil.isSafari(), UaUtil.isiOS()) : true,
             live: false,
             hotkey: true,
             video: {
-                url: this.videoSrc,
+                url: this.playbackType === 'hls' ? `./streamfiles/stream${this.hlsStreamId}.m3u8` : this.videoSrc,
                 type: this.playbackType,
             },
+            ...(this.playbackType === 'hls'
+                ? {
+                      pluginOptions: {
+                          // 録画 HLS と同じ設定 (通常の HLS。先頭から再生し、保持窓の直前まで先読みする)
+                          hls: {
+                              lowLatencyMode: false,
+                              startPosition: 0,
+                              maxBufferLength: 150,
+                              maxMaxBufferLength: 180,
+                              maxLiveSyncPlaybackRate: 1,
+                              backBufferLength: 90,
+                              fragLoadingMaxRetry: 2,
+                              fragLoadingRetryDelay: 200,
+                              manifestLoadingMaxRetry: 2,
+                              manifestLoadingRetryDelay: 200,
+                          } as any,
+                      },
+                  }
+                : {}),
             ...(this.playbackType === 'mpegts' ? { pluginOptions: { mpegts: {} } } : {}),
+            ...(this.playbackType === 'mpeg2toh264'
+                ? {
+                      pluginOptions: {
+                          mpeg2toh264: {
+                              // Safari では Worker 内 MediaSource が止まることがあるため、録画の Original MPEG-2 と同じくメインスレッドへ置く
+                              mediaSource: UaUtil.isSafari() === true ? 'main' : 'auto',
+                              passthrough: false,
+                              deinterlace: supportsDeinterlace(),
+                              deinterlacer: supportsDeinterlace() ? (video: HTMLVideoElement) => new Deinterlacer(video) : undefined,
+                          },
+                      },
+                  }
+                : {}),
         };
 
         this.createPlayer(options);

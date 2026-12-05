@@ -58,6 +58,7 @@ test('非保護の動画 MIME の版があれば available で、候補の版を
             mimeType: 'video/mpeg',
             durationMs: 1800000,
             resolution: '1920x1080',
+            videoCodec: 'H.264',
             supportsTimeSeek: false,
         },
     ]);

@@ -17,8 +17,8 @@ export default class MediaTransferJob extends BaseEntity {
     // 1 始まりの resource 番号。null は既定 (原本)
     @Column({ type: 'integer', nullable: true }) resourceIndex!: number | null;
     @Column({ type: 'text' }) title!: string;
-    // 'move' | 'copy' | 'receive'
-    @Column({ type: 'varchar', length: 16 }) mode!: 'move' | 'copy' | 'receive';
+    // 'move' | 'copy' | 'receive' | 'stream' (stream は機器が配信するストリームの保存。Move ではない)
+    @Column({ type: 'varchar', length: 16 }) mode!: 'move' | 'copy' | 'receive' | 'stream';
     // QUEUED / PREPARING / TRANSFERRING / VERIFYING / FINALIZING / COMPLETED / FAILED / CANCELLED / RECOVERY_REQUIRED
     @Column({ type: 'varchar', length: 32 }) state!: string;
     @Column({ type: 'bigint', nullable: true }) totalBytes!: number | null;

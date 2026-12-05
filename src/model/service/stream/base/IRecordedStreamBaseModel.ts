@@ -1,4 +1,5 @@
 import * as apid from '../../../../../api';
+import type { ExternalStreamSource } from '../../../dlna/playback/IExternalStreamSource';
 import IStreamBaseModel from './IStreamBaseModel';
 
 export type RecordedStreamModelProvider = () => Promise<IRecordedStreamBaseModel>;
@@ -18,6 +19,11 @@ export interface RecordedStreamOption {
     audioStreamCount?: number;
     // 録画 HLS の fMP4 完成レコードを直接返すオフライン保存モード
     offline?: boolean;
+    /**
+     * 外部機器 (DLNA) の録画を入力にする。指定すると videoFileId (0 を渡す) の DB・ファイルは使わず、
+     * この入力をエンコーダの標準入力へ流す。復号したデータはファイルに保存しない。
+     */
+    externalSource?: ExternalStreamSource;
 }
 
 export interface VideoFileInfo {

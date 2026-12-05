@@ -3,7 +3,7 @@ require('reflect-metadata');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const DlnaApiModel = require('../../dist/model/api/dlna/DlnaApiModel').default;
-const { isAdminApiPath } = require('../../dist/model/auth/AuthGuard');
+const { isAdminApiPath, isLoginRequiredApiPath } = require('../../dist/model/auth/AuthGuard');
 
 const device = { id: 1, capabilities: '{"source":false}' };
 const item = { id: 2, metadata: '{"name":"test"}', protection: null, resources: '[]' };
@@ -27,8 +27,13 @@ test('無効時は状態を返し、他の API は 409 相当のエラーを返�
     for (const call of [() => model.devices(), () => model.items(1, '0', 0, 50), () => model.discover(), () => model.sync(1)]) {
         await assert.rejects(call, { message: 'DlnaDisabled' });
     }
-    assert.equal(isAdminApiPath('/dlna/devices'), true);
-    assert.equal(isAdminApiPath('/dlnax'), false);
+    // 管理者限定ではないが、匿名アクセスは許可せずログインを要求する
+    assert.equal(isAdminApiPath('/dlna/devices'), false);
+    assert.equal(isLoginRequiredApiPath('/dlna/devices'), true);
+    assert.equal(isLoginRequiredApiPath('/dlna/status'), true);
+    assert.equal(isLoginRequiredApiPath('/dlnax'), false);
+    assert.equal(isLoginRequiredApiPath('/recorded'), false);
+    assert.equal(isLoginRequiredApiPath(''), false);
 });
 
 test('機器・コンテンツの JSON を復元し、探索と同期を IPC に渡す', async () => {

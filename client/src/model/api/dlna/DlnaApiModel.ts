@@ -1,3 +1,4 @@
+import type { ExternalServiceList } from '../../../../../src/util/ExternalServiceUtil';
 import { inject, injectable } from 'inversify';
 import type * as apid from '../../../../../api';
 import { parseDlnaItem } from '../../../util/DlnaItemUtil';
@@ -27,6 +28,17 @@ export default class DlnaApiModel implements IDlnaApiModel {
 
     public async getPlaybackAvailability(deviceId: number, itemId: number): Promise<DlnaPlaybackAvailability> {
         return (await this.repository.get(`/dlna/devices/${deviceId}/items/${itemId}/playback`)).data;
+    }
+
+    public async getServices(deviceId: number, itemId: number, resource: number): Promise<ExternalServiceList> {
+        try {
+            const data = (await this.repository.get(`/dlna/devices/${deviceId}/items/${itemId}/services`, { params: { resource } })).data;
+            return Array.isArray(data?.services) ? data : { services: [], defaultServiceId: null };
+        } catch (err) {
+            // 一覧を調べられなくても再生は続けられる (サービスを選べないだけ)
+            console.error(err);
+            return { services: [], defaultServiceId: null };
+        }
     }
 
     public async discover(): Promise<apid.DlnaDiscoverResult> {

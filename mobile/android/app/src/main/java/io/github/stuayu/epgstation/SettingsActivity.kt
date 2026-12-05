@@ -4,10 +4,9 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
-import android.widget.Button
+import android.view.Gravity
+import android.view.ViewGroup
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
 
 /**
@@ -18,6 +17,7 @@ import android.widget.Toast
  */
 class SettingsActivity : Activity() {
     private lateinit var store: ProfileStore
+    private lateinit var ui: SettingsUi
     private var listBody: LinearLayout? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,23 +36,13 @@ class SettingsActivity : Activity() {
                 return
             }
         }
-        val body =
-            LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                val p = dp(16)
-                setPadding(p, p, p, p)
-            }
-        listBody =
-            LinearLayout(this)
-                .apply { orientation = LinearLayout.VERTICAL }
-                .also { body.addView(it) }
-        body.addView(
-            Button(this).apply {
-                text = "サーバを追加"
-                setOnClickListener { ProfileEditActivity.start(this@SettingsActivity, null) }
-            }
-        )
-        setContentView(ScrollView(this).apply { addView(body) })
+        ui = SettingsUi(this)
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        listBody = body
+        val bottom = ui.bottomBar(ui.primaryButton("接続先を追加") { ProfileEditActivity.start(this, null) })
+        // アプリ内から開いたときだけ、戻るボタンを出す (ランチャーから開いたときの戻る先は無い)
+        val onBack: (() -> Unit)? = if (intent.getBooleanExtra(EXTRA_OPENED_FROM_APP, false)) ({ finish() }) else null
+        setContentView(ui.screen("接続先", body, bottom, onBack))
     }
 
     override fun onResume() {
@@ -65,50 +55,66 @@ class SettingsActivity : Activity() {
         val body = listBody ?: return
         body.removeAllViews()
         if (list.profiles.isEmpty()) {
-            body.addView(TextView(this).apply { text = "接続先が登録されていません。" })
+            body.addView(
+                ui.card("接続先がありません", "下の「接続先を追加」から、EPGStation のサーバーを登録してください")
+            )
+            return
         }
-        list.profiles.forEach { body.addView(profileRow(it, it.id == list.selectedId)) }
+        list.profiles.forEach { body.addView(profileCard(it, it.id == list.selectedId)) }
     }
 
-    private fun profileRow(profile: ServerProfileRecord, selected: Boolean): LinearLayout =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val p = dp(12)
-            setPadding(p, p, p, p)
-            addView(
-                TextView(context).apply {
-                    text = (if (selected) "[選択中] " else "") + profile.name
-                    textSize = 18f
-                }
-            )
-            val detail =
-                if (profile.lanUrl.isEmpty()) profile.externalUrl
-                else "${profile.externalUrl}\nLAN: ${profile.lanUrl}"
-            addView(
-                TextView(context).apply {
-                    text = detail
-                    textSize = 14f
-                }
-            )
-            addView(
-                LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    addView(button("選択") { select(profile.id) })
-                    addView(
-                        button("編集") {
-                            ProfileEditActivity.start(this@SettingsActivity, profile.id)
-                        }
-                    )
-                    addView(button("削除") { confirmDelete(profile) })
-                }
-            )
+    /** 接続先 1 件のカード。使用中の接続先には印を付け、「接続」はその接続先へ切り替えて開く。 */
+    private fun profileCard(profile: ServerProfileRecord, selected: Boolean): LinearLayout {
+        val card = ui.card(null)
+        val titleRow =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+        titleRow.addView(
+            ui.text(profile.name, 18f, ui.textPrimary, bold = true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        if (selected) titleRow.addView(ui.badge("使用中", ui.success))
+        card.addView(titleRow)
+        card.addView(ui.text(profile.externalUrl + subDirectoryText(profile), 13f, ui.textSecondary).apply { setPadding(0, ui.dp(6), 0, 0) })
+        if (profile.lanUrl.isNotEmpty()) {
+            card.addView(ui.text("LAN: ${profile.lanUrl}", 13f, ui.textSecondary).apply { setPadding(0, ui.dp(2), 0, 0) })
         }
+        val authLabel = authSummary(profile)
+        if (authLabel != null) {
+            card.addView(ui.text(authLabel, 12f, ui.textSecondary).apply { setPadding(0, ui.dp(2), 0, 0) })
+        }
+        val actions =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, ui.dp(12), 0, 0)
+            }
+        actions.addView(
+            ui.primaryButton(if (selected) "開く" else "この接続先で開く") { select(profile.id) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        actions.addView(ui.textButton("編集") { ProfileEditActivity.start(this, profile.id) })
+        actions.addView(ui.textButton("削除", ui.error) { confirmDelete(profile) })
+        card.addView(actions)
+        return card
+    }
 
-    private fun button(label: String, onClick: () -> Unit): Button =
-        Button(this).apply {
-            text = label
-            setOnClickListener { onClick() }
+    private fun subDirectoryText(profile: ServerProfileRecord): String {
+        val sub = profile.subDirectory.trim().trim('/')
+        return if (sub.isEmpty()) "" else "/$sub"
+    }
+
+    /** 保存してある認証の種類を、値を出さずに短く示す。 */
+    private fun authSummary(profile: ServerProfileRecord): String? {
+        val parts = buildList {
+            if (profile.cfId.isNotEmpty()) add("Cloudflare Access (Service Token)")
+            if (profile.cfAccessCookies.isNotEmpty()) add("Cloudflare Access (ログイン済み)")
+            if (profile.username.isNotEmpty()) add("Basic 認証")
         }
+        return if (parts.isEmpty()) null else "認証: " + parts.joinToString("、")
+    }
 
     /** 接続先を選択して [MainActivity] を作り直す。 */
     private fun select(id: String) {
@@ -150,7 +156,6 @@ class SettingsActivity : Activity() {
         )
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
         /** アプリ内から開いたことを示す extra。ランチャー起動時の自動遷移を止める。 */

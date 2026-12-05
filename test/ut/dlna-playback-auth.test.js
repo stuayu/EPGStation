@@ -78,9 +78,18 @@ test('media token (クエリ token) では DLNA 配信を開けない', async ()
     });
 });
 
-test('ログイン済みでも非管理者は 403、管理者だけ通る', async () => {
+test('ログイン済みなら、一般ユーザーも管理者も通る (管理者限定ではない)。不正なトークンは 401', async () => {
     const guard = buildGuard(false);
-    assert.deepEqual(await run(guard, { url: STREAM, cookie: 'user' }), { passed: false, status: 403 });
+    assert.deepEqual(await run(guard, { url: STREAM, cookie: 'user' }), { passed: true, status: 200 });
     assert.deepEqual(await run(guard, { url: STREAM, cookie: 'admin' }), { passed: true, status: 200 });
     assert.deepEqual(await run(guard, { url: STREAM, cookie: 'bad' }), { passed: false, status: 401 });
+});
+
+test('サーバー圧縮 (m2tsll / hls) とサービス一覧も、一般ユーザーは通り、匿名は匿名許可でも通さない', async () => {
+    const guard = buildGuard(true);
+    for (const path of ['m2tsll?resource=1', 'hls?resource=1', 'services?resource=1', 'playback']) {
+        const url = `/api/dlna/devices/1/items/2/${path}`;
+        assert.deepEqual(await run(guard, { url, cookie: 'user' }), { passed: true, status: 200 }, path);
+        assert.deepEqual(await run(guard, { url }), { passed: false, status: 401 }, path);
+    }
 });

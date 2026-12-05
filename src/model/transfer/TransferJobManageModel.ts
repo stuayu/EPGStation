@@ -31,6 +31,7 @@ import ITransferJobManageModel, {
     TransferReceiveStatus,
 } from './ITransferJobManageModel';
 import { resolveTransferConfig, ResolvedTransferConfig } from './TransferConfig';
+import StreamSavePolicy from './StreamSavePolicy';
 import TransferPolicy from './TransferPolicy';
 import { assertTransferTransition, isTerminalTransferState } from './TransferStateMachine';
 import { parseTransferMeta, parseTransferProtection } from './TransferJobView';
@@ -118,6 +119,8 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
     private readonly queues = new Map<number, Promise<unknown>>();
     private receive: ReceiveSession | null = null;
     private readonly receiveJobs = new Map<string, number>();
+    /** VERIFYING 中の重複完了通知・再試行から同じ録画を二重登録しない。 */
+    private readonly registeringJobs = new Set<number>();
     /** 完了後のコピー残数の取り直しの待ちタイマー。停止時に解除する。 */
     private readonly copyCountTimers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -190,7 +193,8 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
                 objectId: entry.objectId,
                 resourceIndex: option.resourceIndex ?? null,
                 title: entry.title,
-                mode: 'move' as TransferMode,
+                // 選ばれた方式のまま保存する。Move に固定すると、ストリーム保存が Move として実行されてしまう
+                mode: option.mode as TransferMode,
                 state: 'QUEUED',
                 totalBytes: entry.totalBytes,
                 transferredBytes: 0,
@@ -242,7 +246,8 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
             };
         }>;
     }> {
-        if (option.mode !== 'move' && option.mode !== 'copy') throw new TransferError('INVALID_MODE', 400);
+        if (option.mode !== 'move' && option.mode !== 'copy' && option.mode !== 'stream')
+            throw new TransferError('INVALID_MODE', 400);
         const objectIds = [...new Set(option.objectIds)];
         if (objectIds.length === 0 || objectIds.length > TransferJobManageModel.MAX_OBJECTS_PER_REQUEST) {
             throw new TransferError('INVALID_OBJECT_IDS', 400);
@@ -315,6 +320,10 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
                 mode: option.mode,
                 isItem,
                 isProtected: metadata.isProtected === true,
+                // ストリーム保存の許可。Move を試さず、録画一覧のメタデータだけで判定する (判定規則は StreamSavePolicy)
+                streamSaveAllowed:
+                    option.mode === 'stream' &&
+                    StreamSavePolicy.canSaveStream(streamSaveInputOf(row.resources, resourceIndex, metadata)),
                 // 三値。unknown (旧キャッシュ・機器が省略) は拒否しない。拒否は unsupported のときだけ
                 moveSupport: TransferPolicy.readMoveSupportStatus(metadata.moveSupport),
                 protection,
@@ -648,7 +657,7 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
         const queued = await this.jobDB.findByStates(['QUEUED']);
         for (const job of queued) {
             if (this.running.size >= config.maxConcurrent) break;
-            if (job.mode !== 'move' || job.deviceId === null) continue;
+            if ((job.mode !== 'move' && job.mode !== 'stream') || job.deviceId === null) continue;
             if (this.running.has(job.id) === true || busyDevices.has(job.deviceId) === true) continue;
             busyDevices.add(job.deviceId);
             this.runMove(job.id, 'start').catch(err =>
@@ -728,6 +737,23 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
         ctx.sidecarStarted = true;
         if (this.isCancelRequested(ctx) === true) throw new TransferError(DLNA_SIDECAR_ERROR_CODE.CANCELLED);
 
+        if (job.mode === 'stream') {
+            // ストリーム保存。Move ではないので、機器の録画もコピー回数も変わらない。許可は作成時に StreamSavePolicy で判定済み
+            const saved = await this.sidecar.call(
+                'startSave',
+                {
+                    transferId: ctx.transferId,
+                    location: device.location,
+                    objectId: job.objectId,
+                    resourceIndex: job.resourceIndex,
+                    outputPath,
+                },
+                { signal: ctx.abort.signal },
+            );
+            ctx.settled = true;
+            await this.completeMove(job.id, saved, false);
+            return;
+        }
         const move = await this.sidecar.call(
             'startMove',
             {
@@ -763,12 +789,13 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
      * @param jobId: number
      * @param move: DlnaMoveResult
      */
-    private async completeMove(jobId: number, move: DlnaMoveResult): Promise<void> {
+    private async completeMove(jobId: number, move: DlnaMoveResult, finalizeSent: boolean = true): Promise<void> {
         const job = await this.serialize(jobId, () =>
             this.transitionJob(jobId, 'VERIFYING', {
                 message: '機器の転送が完了した。検証と取り込みを行う',
                 patch: {
-                    finalizeSent: true,
+                    // Move だけが FINALIZE を送る。ストリーム保存は送らない (機器へ何も確定しない)
+                    finalizeSent,
                     totalBytes: move.bytes,
                     transferredBytes: move.bytes,
                     sha256: move.sha256,
@@ -808,42 +835,56 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
         jobId: number,
         expected: { filePath: string; expectedBytes: number | null; expectedSha256: string | null },
     ): Promise<void> {
-        const job = await this.jobDB.findById(jobId);
-        if (job === null) return;
+        if (this.registeringJobs.has(jobId)) return;
+        this.registeringJobs.add(jobId);
 
-        let result: TransferRegistrationResult;
         try {
-            result = await this.registrar.register({
-                filePath: expected.filePath,
-                expectedBytes: expected.expectedBytes,
-                expectedSha256: expected.expectedSha256,
-                title: job.title,
-                meta: parseTransferMeta(job.meta),
+            const job = await this.jobDB.findById(jobId);
+            if (job === null || job.state !== 'VERIFYING') return;
+
+            let result: TransferRegistrationResult;
+            try {
+                result = await this.registrar.register({
+                    filePath: expected.filePath,
+                    expectedBytes: expected.expectedBytes,
+                    expectedSha256: expected.expectedSha256,
+                    title: job.title,
+                    meta: parseTransferMeta(job.meta),
+                });
+            } catch (err: unknown) {
+                const code = registerErrorCode(err);
+                this.log.system.warn(`transfer register failed: job: ${jobId} code: ${code}`);
+                await this.serialize(jobId, async () => {
+                    const current = await this.jobDB.findById(jobId);
+                    if (current?.state !== 'VERIFYING') return;
+                    await this.transitionJob(jobId, 'FAILED', {
+                        message: `取り込みに失敗: ${code}`,
+                        patch: { error: code },
+                    });
+                }).catch(e => this.log.system.error(`transfer state update failed: ${jobId} ${errorCodeOf(e)}`));
+
+                return;
+            }
+
+            await this.serialize(jobId, async () => {
+                const current = await this.jobDB.findById(jobId);
+                if (current?.state !== 'VERIFYING') return;
+                await this.transitionJob(jobId, 'COMPLETED', {
+                    message: `録画に登録した (recordedId: ${result.recordedId})`,
+                    patch: {
+                        recordedId: result.recordedId,
+                        sha256: result.sha256,
+                        totalBytes: result.bytes,
+                        transferredBytes: result.bytes,
+                        error: null,
+                    },
+                });
             });
-        } catch (err: unknown) {
-            const code = registerErrorCode(err);
-            this.log.system.warn(`transfer register failed: job: ${jobId} code: ${code}`);
-            await this.serialize(jobId, () =>
-                this.transitionJob(jobId, 'FAILED', { message: `取り込みに失敗: ${code}`, patch: { error: code } }),
-            ).catch(e => this.log.system.error(`transfer state update failed: ${jobId} ${errorCodeOf(e)}`));
-
-            return;
+            // 機器のコピー残数は完了直後には変わらないことがある。完了後に取り直して一覧へ反映する
+            this.scheduleCopyCountRefresh(job);
+        } finally {
+            this.registeringJobs.delete(jobId);
         }
-
-        await this.serialize(jobId, () =>
-            this.transitionJob(jobId, 'COMPLETED', {
-                message: `録画に登録した (recordedId: ${result.recordedId})`,
-                patch: {
-                    recordedId: result.recordedId,
-                    sha256: result.sha256,
-                    totalBytes: result.bytes,
-                    transferredBytes: result.bytes,
-                    error: null,
-                },
-            }),
-        );
-        // 機器のコピー残数は完了直後には変わらないことがある。完了後に取り直して一覧へ反映する
-        this.scheduleCopyCountRefresh(job);
     }
 
     private isStopped(): boolean {
@@ -859,7 +900,15 @@ export default class TransferJobManageModel implements ITransferJobManageModel {
         const sync = this.dlnaSync;
         const deviceId = job.deviceId;
         const objectId = job.objectId;
-        if (sync === null || this.stopped === true || deviceId === null || objectId === null || job.mode === 'receive')
+        // ストリーム保存は機器のコピー回数を変えないので、取り直さない
+        if (
+            sync === null ||
+            this.stopped === true ||
+            deviceId === null ||
+            objectId === null ||
+            job.mode === 'receive' ||
+            job.mode === 'stream'
+        )
             return;
 
         const wait = (attempt: number): void => {
@@ -1385,4 +1434,46 @@ const cachedSizeOf = (resourcesJson: string, resourceIndex: number | null): numb
             : (resources.find(resource => resource.isOriginal === true) ?? resources[0]);
 
     return typeof picked?.sizeBytes === 'number' ? picked.sizeBytes : null;
+};
+
+/**
+ * ストリーム保存の判定 (StreamSavePolicy.canSaveStream) に渡す入力を、保存済みの録画情報から作る。
+ * 保存する版は、番号の指定があればそれ、無ければ原本画質で移動専用でない版 (無ければ先頭)。版が見つからないときは、
+ * 保護されている・原本画質の証拠が無い扱いにして、許可されないようにする (確かめられないものは許可しない)。
+ * @param resourcesJson: string 版の一覧 (JSON)
+ * @param resourceIndex: number | null 版の番号。null は自動
+ * @param metadata: Record<string, unknown> 録画のメタデータ (isProtected / moveSupport)
+ * @return StreamSavePolicy.Input
+ */
+const streamSaveInputOf = (
+    resourcesJson: string,
+    resourceIndex: number | null,
+    metadata: Record<string, unknown>,
+): StreamSavePolicy.Input => {
+    let resources: Array<{
+        index?: number;
+        isDtcp?: boolean;
+        isOriginal?: boolean | null;
+        isMoveOnly?: boolean | null;
+    }> = [];
+    try {
+        const value = JSON.parse(resourcesJson) as unknown;
+        if (Array.isArray(value) === true) resources = value as typeof resources;
+    } catch {
+        resources = [];
+    }
+    const picked =
+        resourceIndex !== null
+            ? resources.find(resource => resource.index === resourceIndex)
+            : (resources.find(resource => resource.isOriginal === true && resource.isMoveOnly !== true) ??
+              resources[0]);
+
+    return {
+        // 版が見つからないときは、保護ありとして扱う (確かめられないものは許可しない)
+        isDtcp: picked === undefined ? true : picked.isDtcp === true,
+        isRecordingProtected: metadata.isProtected === true,
+        isOriginal: picked?.isOriginal ?? null,
+        isMoveOnly: picked?.isMoveOnly ?? null,
+        moveSupport: TransferPolicy.readMoveSupportStatus(metadata.moveSupport),
+    };
 };

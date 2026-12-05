@@ -180,6 +180,17 @@ export const responseStreamStartError = (res: express.Response, err: unknown): e
         });
     }
 
+    // 外部機器 (DLNA) の録画を入力にした配信
+    if (err instanceof Error) {
+        if (err.message === 'ExternalSourceNotFound') return responseError(res, { code: 404, message: 'Not Found' });
+        if (err.message === 'ExternalSourceUnavailable' || err.message === 'DlnaDisabled')
+            return responseError(res, { code: 409, message: 'Unavailable' });
+        if (err.message === 'ExternalSeekUnsupported')
+            return responseError(res, { code: 400, message: 'この録画は開始位置の指定に対応していません' });
+        if (err.message === 'ExternalSourceBadGateway' || err.message === 'ExternalServiceProbeTimeout')
+            return responseError(res, { code: 502, message: 'Bad Gateway' });
+    }
+
     return responseServerError(res, getErrorMessage(err));
 };
 

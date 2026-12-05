@@ -82,6 +82,30 @@ export default class StreamApiModel implements IStreamApiModel {
     }
 
     /**
+     * 外部機器 (DLNA) の録画を、サーバーで圧縮して HLS で配信する
+     */
+    public async startExternalDlnaHLS(
+        deviceId: number,
+        itemId: number,
+        resource: number,
+        ss: number,
+        profile: string,
+        serviceId: number | null = null,
+    ): Promise<apid.StreamId> {
+        const result = await this.repository.get(`/dlna/devices/${deviceId}/items/${itemId}/hls`, {
+            params: {
+                resource: resource,
+                service: serviceId ?? undefined,
+                ss: normalizeStreamPlayPosition(ss),
+                profile: profile,
+                playbackSessionId: currentPlaybackSessionId() ?? undefined,
+            },
+        });
+
+        return result.data.streamId;
+    }
+
+    /**
      * 指定したストリームを停止
      * @param streamId: apid.StreamId
      * @return Promise<void>

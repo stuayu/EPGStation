@@ -22,6 +22,7 @@ export type DlnaSidecarMethod =
     | 'getMetadata'
     | 'probe'
     | 'startMove'
+    | 'startSave'
     | 'resumeMove'
     | 'cancel'
     | 'startReceive'
@@ -291,6 +292,21 @@ export interface DlnaSidecarParams {
         reconnectWithoutAuthentication: boolean;
         finalizeDelaySec: number;
     };
+    /**
+     * ストリーム保存。機器が配信する原本画質のストリームを保存先へ保存する (Move ではない。機器の録画もコピー回数も変わらない)。
+     * DTCP-IP の録画は pydtcpip の save_stream、保護されていない録画は HTTP の複製で保存する。完了まで応答を保留する。
+     * 許可の判定は呼び出し側 (StreamSavePolicy) で済ませてから送る。
+     */
+    startSave: {
+        /** クライアントが生成する ID。進捗イベントと cancel の宛先の対応に使う */
+        transferId: string;
+        location: string;
+        objectId: string;
+        /** 1 始まり。null は既定 (原本) */
+        resourceIndex: number | null;
+        /** 保存先ファイル。sidecar が直接書く */
+        outputPath: string;
+    };
     resumeMove: { transferId: string; outputPath: string };
     /** 取消対象の RPC の id (クライアントが採番したもの) */
     cancel: { targetId: number };
@@ -340,6 +356,8 @@ export interface DlnaSidecarResults {
     getMetadata: { object: DlnaObject; chapters: DlnaChapterList | null };
     probe: { probe: DlnaProbeResult };
     startMove: DlnaMoveResult;
+    /** ストリーム保存の結果 (Move と同じ形。finalize は送らない) */
+    startSave: DlnaMoveResult;
     resumeMove: DlnaMoveResult;
     cancel: DlnaSidecarCancelResult;
     startReceive: { receiveId: string; baseUrl: string | null };

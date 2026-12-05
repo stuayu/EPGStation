@@ -3,12 +3,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 require('reflect-metadata');
 const DlnaApiModel = require('../../dist/model/api/dlna/DlnaApiModel').default;
-const { isAdminApiPath, isAnonymousApiRequestAllowed, isMediaApiPath } = require('../../dist/model/auth/AuthGuard');
+const { isAdminApiPath, isAnonymousApiRequestAllowed, isLoginRequiredApiPath, isMediaApiPath } = require('../../dist/model/auth/AuthGuard');
+
+// ServiceServer と同じ判定: 管理者 API か、ログイン必須の API なら、匿名アクセスを通さない
+const anonymousAllowed = (method, path) => isAnonymousApiRequestAllowed(method, true, isAdminApiPath(path) || isLoginRequiredApiPath(path));
 
 test('DLNA 配信は匿名と media token を許可しない', () => {
     const path = '/dlna/devices/1/items/2/stream';
-    assert.equal(isAnonymousApiRequestAllowed('GET', true, isAdminApiPath(path)), false);
-    assert.equal(isAnonymousApiRequestAllowed('HEAD', true, isAdminApiPath(path)), false);
+    assert.equal(anonymousAllowed('GET', path), false);
+    assert.equal(anonymousAllowed('HEAD', path), false);
     assert.equal(isMediaApiPath('GET', path), false);
     assert.equal(isMediaApiPath('HEAD', path), false);
 });
@@ -230,13 +233,16 @@ test('再生可否 API は機器・録画の不在を 404、DLNA 無効を 409 �
     }
 });
 
-test('再生可否 API と配信は管理者限定 (AuthGuard の /dlna) で、保護の有無で扱いを変えない', () => {
+test('再生可否 API と配信 (そのまま・サーバー圧縮の M2TS-LL / HLS) は管理者限定ではないが、匿名は通さず、保護の有無で扱いを変えない', () => {
     for (const path of [
         '/dlna/devices/1/items/2/playback',
         '/dlna/devices/1/items/2/stream',
+        '/dlna/devices/1/items/2/m2tsll',
+        '/dlna/devices/1/items/2/hls',
     ]) {
-        assert.equal(isAdminApiPath(path), true, path);
-        assert.equal(isAnonymousApiRequestAllowed('GET', true, isAdminApiPath(path)), false, path);
+        assert.equal(isAdminApiPath(path), false, path);
+        assert.equal(isLoginRequiredApiPath(path), true, path);
+        assert.equal(anonymousAllowed('GET', path), false, path);
         assert.equal(isMediaApiPath('GET', path), false, path);
     }
 });

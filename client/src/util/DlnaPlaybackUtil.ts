@@ -131,11 +131,71 @@ export const playbackResourceToSummary = (resource: DlnaPlaybackResourceInfo): D
  * @param resource: number 1 始まりのリソース番号
  * @return string
  */
-export const buildDlnaStreamPath = (deviceId: number, itemId: number, resource: number, startMs: number | null = null): string => {
-    const base = `./api/dlna/devices/${deviceId}/items/${itemId}/stream?resource=${resource}`;
+export const buildDlnaStreamPath = (
+    deviceId: number,
+    itemId: number,
+    resource: number,
+    startMs: number | null = null,
+    serviceId: number | null = null,
+): string => {
+    // 全サービスの録画は、再生するサービスを指定する (指定しないと、再生側が意図しないサービスを選ぶことがある)
+    const service = serviceId !== null && Number.isSafeInteger(serviceId) === true && serviceId > 0 ? `&service=${serviceId}` : '';
+    const base = `./api/dlna/devices/${deviceId}/items/${itemId}/stream?resource=${resource}${service}`;
 
     // 開始位置は DLNA の TimeSeekRange (サーバが DTCP-IP の録画だけに渡す)。HTTP の Range ではない
     return startMs !== null && Number.isSafeInteger(startMs) === true && startMs > 0 ? `${base}&startMs=${startMs}` : base;
+};
+
+/** サーバーで圧縮して再生するときの配信方式 */
+export type ServerCompressionContainer = 'm2tsll' | 'hls';
+
+/**
+ * サーバーで圧縮して再生する配信の URL (相対)。画質は録画 (元 TS) と同じ配信プロファイルの id で選ぶ。
+ * 開始位置は機器が時間シークを広告した版だけで、サーバーは整数秒で受ける (ss)。
+ * @param deviceId: number
+ * @param itemId: number
+ * @param resource: number 1 始まりのリソース番号
+ * @param container: ServerCompressionContainer
+ * @param profileId: string 配信プロファイル id
+ * @param startMs: number | null 開始位置 (ミリ秒)
+ * @return string
+ */
+export const buildDlnaServerStreamPath = (
+    deviceId: number,
+    itemId: number,
+    resource: number,
+    container: ServerCompressionContainer,
+    profileId: string,
+    startMs: number | null = null,
+    serviceId: number | null = null,
+): string => {
+    const params = new URLSearchParams({ resource: String(resource), profile: profileId });
+    if (serviceId !== null && Number.isSafeInteger(serviceId) === true && serviceId > 0) params.set('service', String(serviceId));
+    if (startMs !== null && Number.isSafeInteger(startMs) === true && startMs >= 1000) {
+        params.set('ss', String(Math.floor(startMs / 1000)));
+    }
+
+    return `./api/dlna/devices/${deviceId}/items/${itemId}/${container}?${params.toString()}`;
+};
+
+/** 圧縮に使える配信プロファイル (画面の選択肢) */
+export interface ServerCompressionProfile {
+    id: string;
+    name: string;
+}
+
+/**
+ * サーバーの設定から、外部録画を圧縮して配信するときの画質の選択肢を取り出す。
+ * 入力は機器の MPEG-TS なので、元 TS の録画 (recorded.ts) と同じプロファイルのうち、指定の配信方式のものを使う。
+ * @param profiles: サーバー設定の streamProfiles (recorded.ts)
+ * @param container: ServerCompressionContainer
+ * @return ServerCompressionProfile[]
+ */
+export const getServerCompressionProfiles = (
+    profiles: { id: string; name: string; container: string }[] | undefined,
+    container: ServerCompressionContainer,
+): ServerCompressionProfile[] => {
+    return (profiles ?? []).filter(profile => profile.container === container).map(profile => ({ id: profile.id, name: profile.name }));
 };
 
 /**

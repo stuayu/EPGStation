@@ -10,16 +10,58 @@ final class EpgsAppPlugin: CAPInstancePlugin, CAPBridgedPlugin {
   let jsName = "EpgsApp"
   let pluginMethods: [CAPPluginMethod] = [
     CAPPluginMethod(name: "openConnectionSettings", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "getConnectionProfiles", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "selectConnectionProfile", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "getLogs", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "clearLogs", returnType: CAPPluginReturnPromise),
   ]
 
   private let onOpenConnectionSettings: () -> Void
+  private let onSwitchProfile: (String) -> Bool
+  private let store = ProfileStore()
 
-  /// - Parameter onOpenConnectionSettings: 接続先の一覧を開くときに呼ぶ (main キューで実行される)
-  init(onOpenConnectionSettings: @escaping () -> Void) {
+  /// - Parameters:
+  ///   - onOpenConnectionSettings: 接続先の一覧を開くときに呼ぶ (main キューで実行される)
+  ///   - onSwitchProfile: 接続先を切り替えるときに呼ぶ (main キューで実行される)。成功したら true
+  init(onOpenConnectionSettings: @escaping () -> Void, onSwitchProfile: @escaping (String) -> Bool) {
     self.onOpenConnectionSettings = onOpenConnectionSettings
+    self.onSwitchProfile = onSwitchProfile
     super.init()
+  }
+
+  /// 登録済みの接続先を返す (タイトルバーの切り替えに使う)。認証情報・Cookie は返さない。読めなければ空
+  /// - Parameter call: Capacitor の呼び出し。`profiles` (id / name / url / selected) を返す
+  @objc func getConnectionProfiles(_ call: CAPPluginCall) {
+    guard let list = try? store.loadList() else {
+      call.resolve(["profiles": [[String: Any]]()])
+      return
+    }
+    let profiles: [[String: Any]] = list.profiles.map { profile in
+      let sub = profile.subDirectory.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+      return [
+        "id": profile.id,
+        "name": profile.name,
+        "url": profile.externalURL + (sub.isEmpty ? "" : "/\(sub)"),
+        "selected": profile.id == list.selectedID,
+      ]
+    }
+    call.resolve(["profiles": profiles])
+  }
+
+  /// 接続先を切り替える。成功すると、その接続先でアプリ本体の画面が作り直される
+  /// - Parameter call: Capacitor の呼び出し。`id` (切り替える接続先の id)
+  @objc func selectConnectionProfile(_ call: CAPPluginCall) {
+    guard let id = call.getString("id"), !id.isEmpty else {
+      call.reject("Invalid request")
+      return
+    }
+    DispatchQueue.main.async {
+      if self.onSwitchProfile(id) {
+        call.resolve()
+      } else {
+        call.reject("Profile not found")
+      }
+    }
   }
 
   /// 接続先の一覧を開く。画面遷移の後に resolve する

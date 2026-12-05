@@ -35,6 +35,8 @@ namespace TransferPolicy {
         totalBytes: number | null;
         // 保存先の判定結果 (振り替え後の候補を含めて評価した結果)
         space: 'ok' | 'insufficient' | 'unknown' | 'no-dir';
+        // ストリーム保存を許可するか (StreamSavePolicy.canSaveStream の結果)。mode が stream のときだけ使う
+        streamSaveAllowed?: boolean;
     }
 
     /** 事前確認の評価結果 */
@@ -93,6 +95,9 @@ namespace TransferPolicy {
             rejects.push('COPY_NOT_IMPLEMENTED');
             if (copyCount === 0) rejects.push('COPY_NOT_ALLOWED');
             else if (copyCount === null) warnings.push('COPY_COUNT_UNKNOWN');
+        } else if (input.mode === 'stream') {
+            // 許可の条件は StreamSavePolicy に集約している。ここでは結果の真偽だけを見る。コピー回数は消費しないので見ない
+            if (input.streamSaveAllowed !== true) rejects.push('STREAM_SAVE_NOT_ALLOWED');
         } else if (input.mode === 'move') {
             if (input.moveSupport === 'unsupported') rejects.push('MOVE_NOT_SUPPORTED');
             if (copyCount === null) warnings.push('COPY_COUNT_UNKNOWN');
@@ -106,6 +111,14 @@ namespace TransferPolicy {
 
         return { warnings, rejects };
     };
+
+    /** 再起動後に何もしない状態 (終了済み・手動解決待ち) */
+    const TERMINAL_RECOVERY_STATES: readonly TransferState[] = [
+        'COMPLETED',
+        'FAILED',
+        'CANCELLED',
+        'RECOVERY_REQUIRED',
+    ];
 
     /** 再起動後の復旧で取る動作 */
     export type RecoveryAction =
@@ -131,6 +144,10 @@ namespace TransferPolicy {
         finalizeSent: boolean;
         sidecarTransferId: string | null;
     }): RecoveryAction => {
+        if (job.mode === 'stream') {
+            // ストリーム保存は何も消費しない。実行待ちは続け、途中で切れたものは失敗にする (やり直せる)
+            return job.state === 'QUEUED' ? 'requeue' : TERMINAL_RECOVERY_STATES.includes(job.state) ? 'keep' : 'fail';
+        }
         if (job.mode === 'receive') {
             if (job.state === 'RECOVERY_REQUIRED' || job.state === 'COMPLETED' || job.state === 'FAILED') return 'keep';
             if (job.state === 'CANCELLED') return 'keep';
