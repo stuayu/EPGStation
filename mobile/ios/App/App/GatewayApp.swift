@@ -191,6 +191,9 @@ final class GatewayViewController: CAPBridgeViewController {
     CookieGatedWebView(frame: frame, configuration: configuration)
   }
 
+  /// gateway の secret Cookie の有効期間 (秒)
+  static let gatewayCookieMaxAge: TimeInterval = 7 * 24 * 60 * 60
+
   /// gateway の secret Cookie を作る (`capacitorDidLoad` の初回設定と復帰時の再設定で共有する)
   static func gatewayCookie(secret: String) -> HTTPCookie? {
     HTTPCookie(properties: [
@@ -200,6 +203,9 @@ final class GatewayViewController: CAPBridgeViewController {
       .value: secret,
       .init("HttpOnly"): "TRUE",
       .init("SameSite"): "Strict",
+      // セッション Cookie にしない。Android では、接続先の切り替え中に旧画面の WebView が破棄されたとき
+      // セッション Cookie が失われ、以降の要求がすべて 403 になった。値は起動ごとのランダムな秘密値なので、残っても使い回されない
+      .expires: Date(timeIntervalSinceNow: gatewayCookieMaxAge),
     ])
   }
 

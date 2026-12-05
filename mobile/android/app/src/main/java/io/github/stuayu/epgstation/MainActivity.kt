@@ -250,7 +250,13 @@ class MainActivity : BridgeActivity() {
             // secret Cookie は bridge が WebView を作った後に注入する。WebView 初期化前に setCookie すると
             // getCookie() では見えるのに実際の要求には付かない (API 36 エミュレータで実測: 初回要求が 403)。
             CookieManager.getInstance().apply {
-                setCookie(origin, "epgs_gw=${instance.secret}; HttpOnly; SameSite=Strict; Path=/")
+                // セッション Cookie にしない。接続先の切り替えでは、新しい画面の読み込み中に旧画面の WebView が破棄され、
+                // そのときセッション Cookie が失われて、以降の要求がすべて 403 になった (エミュレータで再現)。
+                // 値は起動ごとのランダムな秘密値なので、残っても使い回されない
+                setCookie(
+                    origin,
+                    "epgs_gw=${instance.secret}; HttpOnly; SameSite=Strict; Path=/; Max-Age=$GATEWAY_COOKIE_MAX_AGE_SEC",
+                )
                 flush()
             }
             (bridge.getPlugin("EpgsNativePlayer")?.instance
@@ -474,6 +480,7 @@ class MainActivity : BridgeActivity() {
     private class RetainedGateway(val gateway: Gateway, val profileId: String)
 
     companion object {
+        private const val GATEWAY_COOKIE_MAX_AGE_SEC = 7 * 24 * 60 * 60
         private const val RESELECT_DEBOUNCE_MS = 1000L
         private const val AUTH_PROMPT_INTERVAL_MS = 30_000L
         /** 作り直しの間だけ使うゲートウェイ。UI スレッドでだけ読み書きする。 */
