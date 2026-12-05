@@ -11,6 +11,7 @@
             v-bind:hasNextEpisode="false"
             ref="videoContainer"
             v-bind:videoParam="videoParam"
+            v-on:externalPlaybackSelect="onPlaybackMenuSelect"
         ></VideoContainer>
         <div v-else class="external-state" role="status">
             <v-alert v-if="errorText !== null" type="error" variant="tonal" density="comfortable" class="external-message">
@@ -38,32 +39,6 @@
                                     item-value="value"
                                     hint="全サービスで録画された番組です。再生するサービスを選べます (既定は最も大きい映像で、ワンセグは避けます)"
                                     persistent-hint
-                                ></v-select>
-                            </div>
-                            <div v-if="videoParam !== null" class="playback-mode mt-3">
-                                <v-select
-                                    v-model="playMode"
-                                    label="再生方式"
-                                    density="compact"
-                                    variant="outlined"
-                                    hide-details="auto"
-                                    v-bind:items="modeItems"
-                                    item-title="title"
-                                    item-value="value"
-                                    v-bind:hint="modeHint"
-                                    persistent-hint
-                                ></v-select>
-                                <v-select
-                                    v-if="playMode !== 'direct'"
-                                    v-model="profileId"
-                                    class="mt-3"
-                                    label="画質"
-                                    density="compact"
-                                    variant="outlined"
-                                    hide-details="auto"
-                                    v-bind:items="compressionProfiles"
-                                    item-title="name"
-                                    item-value="id"
                                 ></v-select>
                             </div>
                             <div v-if="canStartAtPosition === true" class="start-position mt-3">
@@ -176,47 +151,39 @@ class WatchExternalDlna extends Vue {
     /** 古い確認結果で新しい表示を上書きしないための連番 */
     private loadSeq: number = 0;
 
-    /** サーバーで圧縮して再生するときの画質の選択肢 (録画 (元 TS) と同じ配信設定の M2TS-LL) */
-    get compressionProfiles(): { id: string; name: string }[] {
-        return getServerCompressionProfiles(
-            this.serverConfigModel.getConfig()?.streamProfiles?.recorded?.ts,
-            this.playMode === 'hls' ? 'hls' : 'm2tsll',
-        );
-    }
-
-    private hasProfiles(container: 'm2tsll' | 'hls'): boolean {
-        return getServerCompressionProfiles(this.serverConfigModel.getConfig()?.streamProfiles?.recorded?.ts, container).length > 0;
-    }
-
-    /** 再生方式の選択肢。サーバーに圧縮の設定が無いときは、圧縮は選べない */
-    get modeItems(): { title: string; value: 'direct' | 'm2tsll' | 'hls'; props?: { disabled: boolean } }[] {
-        return [
-            { title: 'そのまま再生 (端末で変換)', value: 'direct' },
-            {
-                title: 'サーバーで圧縮して再生 (M2TS-LL)',
-                value: 'm2tsll',
-                props: { disabled: this.hasProfiles('m2tsll') === false },
-            },
-            {
-                title: 'サーバーで圧縮して再生 (HLS)',
-                value: 'hls',
-                props: { disabled: this.hasProfiles('hls') === false },
-            },
+    /**
+     * プレイヤーの設定メニュー (画質) に並べる再生方式。機器のデータをそのまま再生するか、サーバーで圧縮して再生するか (M2TS-LL / HLS)。
+     * 圧縮はサーバーに配信設定 (録画 (元 TS) と同じ) があるものだけ出す。
+     */
+    get playbackMenuEntries(): { name: string; mode: 'direct' | 'm2tsll' | 'hls'; profileId: string | null }[] {
+        const entries: { name: string; mode: 'direct' | 'm2tsll' | 'hls'; profileId: string | null }[] = [
+            { name: 'そのまま再生 (端末で変換)', mode: 'direct', profileId: null },
         ];
-    }
-
-    get modeHint(): string {
-        if (this.playMode === 'direct') {
-            return '機器のデータをそのまま再生します。通信量が多いため、外出先ではサーバーで圧縮する方式を選んでください';
+        const config = this.serverConfigModel.getConfig()?.streamProfiles?.recorded?.ts;
+        for (const container of ['m2tsll', 'hls'] as const) {
+            for (const profile of getServerCompressionProfiles(config, container)) {
+                entries.push({ name: `サーバーで圧縮 ${container === 'hls' ? 'HLS' : 'M2TS-LL'}: ${profile.name}`, mode: container, profileId: profile.id });
+            }
         }
 
-        const kind = this.playMode === 'hls' ? 'HLS は回線の変動に強く、' : 'M2TS-LL は遅延が小さく、';
-
-        return `サーバーで画質を下げてから配信します。${kind}通信量を抑えられます。サーバーの負荷が増え、保護録画は復号したデータを保存せずにその場で変換します`;
+        return entries;
     }
 
-    /** 方式を変えて画質も変わるときに、画質の変更で二重に作り直さないための印 */
-    private changingMode = false;
+    /** 今の再生方式が、メニューの何番目か */
+    private currentPlaybackMenuIndex(): number {
+        const index = this.playbackMenuEntries.findIndex(entry => entry.mode === this.playMode && entry.profileId === (this.playMode === 'direct' ? null : this.profileId));
+
+        return index >= 0 ? index : 0;
+    }
+
+    /** プレイヤーのメニューで選ばれた再生方式へ、今の開始位置から切り替える */
+    public onPlaybackMenuSelect(index: number): void {
+        const entry = this.playbackMenuEntries[index];
+        if (typeof entry === 'undefined') return;
+        this.playMode = entry.mode;
+        this.profileId = entry.profileId;
+        this.rebuildVideo();
+    }
 
     /** サービスの選択肢。サービス名が無ければ番号で示し、ワンセグ・音声のみは印を付ける */
     get serviceItems(): { title: string; value: number }[] {
@@ -232,27 +199,6 @@ class WatchExternalDlna extends Vue {
     @Watch('serviceId')
     public onServiceChanged(): void {
         this.rebuildVideo();
-    }
-
-    @Watch('playMode')
-    public onPlayModeChanged(): void {
-        this.changingMode = true;
-        void this.$nextTick(() => {
-            this.changingMode = false;
-        });
-        if (this.playMode !== 'direct') {
-            // 方式が変わると選べる画質も変わる。今の画質がその方式に無ければ、先頭を選ぶ
-            if (this.compressionProfiles.some(profile => profile.id === this.profileId) === false) {
-                this.profileId = this.compressionProfiles[0]?.id ?? null;
-            }
-        }
-        this.rebuildVideo();
-    }
-
-    @Watch('profileId')
-    public onProfileChanged(): void {
-        if (this.changingMode === true) return;
-        if (this.playMode !== 'direct') this.rebuildVideo();
     }
 
     /** 方式・画質を変えたとき、今の開始位置から作り直す */
@@ -368,6 +314,7 @@ class WatchExternalDlna extends Vue {
             // 配信の開始は映像コンポーネントが行う (配信 id を持ち、保持と停止もそこで行うため)
             const hlsParam = buildExternalDlnaParam(selectedTarget, './streamfiles', 'application/vnd.apple.mpegurl', start, 'H.264');
             hlsParam.hls = { profileId: this.profileId, startSec: Math.floor((start ?? 0) / 1000), serviceId: this.serviceId };
+            hlsParam.playbackMenu = this.playbackMenuParam();
             this.videoParam = hlsParam;
             this.videoKey++;
             return;
@@ -383,13 +330,24 @@ class WatchExternalDlna extends Vue {
                 start,
                 this.serviceId,
             );
-            this.videoParam = buildExternalDlnaParam(selectedTarget, serverSrc, 'video/mp2t', start, 'H.264');
+            const serverParam = buildExternalDlnaParam(selectedTarget, serverSrc, 'video/mp2t', start, 'H.264');
+            serverParam.playbackMenu = this.playbackMenuParam();
+            this.videoParam = serverParam;
             this.videoKey++;
             return;
         }
         const src = buildDlnaStreamPath(selectedTarget.deviceId, selectedTarget.itemId, selectedTarget.resource, start, this.serviceId);
-        this.videoParam = buildExternalDlnaParam(selectedTarget, src, resource.mimeType, start, resource.videoCodec ?? null);
+        const directParam = buildExternalDlnaParam(selectedTarget, src, resource.mimeType, start, resource.videoCodec ?? null);
+        directParam.playbackMenu = this.playbackMenuParam();
+        this.videoParam = directParam;
         this.videoKey++;
+    }
+
+    /** 映像へ渡す、再生方式メニューの内容。選べるのが 1 つだけなら出さない */
+    private playbackMenuParam(): { names: string[]; currentIndex: number } | null {
+        const entries = this.playbackMenuEntries;
+
+        return entries.length < 2 ? null : { names: entries.map(entry => entry.name), currentIndex: this.currentPlaybackMenuIndex() };
     }
 
     @Watch('$route', { immediate: true, deep: true })
@@ -487,7 +445,7 @@ export default toNative(WatchExternalDlna);
     margin: 8px
     max-width: calc(100% - 16px)
 
-.playback-mode, .playback-service
+.playback-service
     max-width: 480px
 
 .start-position-row

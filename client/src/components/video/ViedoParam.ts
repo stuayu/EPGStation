@@ -44,6 +44,8 @@ export interface ExternalDlnaParam extends VideoParamBase {
     mimeType: string | null; // 機器が広告した動画 MIME 型。未知は null
     /** サーバーで圧縮して HLS で再生するときの指定。ある間は、src ではなくこの指定で配信を開始する */
     hls?: { profileId: string; startSec: number; serviceId?: number | null } | null;
+    /** プレイヤーの設定メニューに出す再生方式 (そのまま / サーバー圧縮の方式・画質)。選べるのが 1 つだけなら null */
+    playbackMenu?: { names: string[]; currentIndex: number } | null;
     videoCodec?: string | null; // 機器が広告した映像コーデック (例 MPEG-2)。ブラウザでの再生方式 (MPEG-2 は端末変換) の判定に使う
     startMs?: number | null; // 開始位置 (ミリ秒)。src の startMs と同じ値で、表示の根拠。未指定・null は先頭から
     videoFileId?: never;

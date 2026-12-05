@@ -397,20 +397,20 @@ test('サーバー圧縮の配信 URL: 方式・画質 (プロファイル id)�
     const util = playback;
     assert.equal(
         util.buildDlnaServerStreamPath(3, 4, 2, 'm2tsll', 'recorded-ts-m2tsll-720p-avc'),
-        './api/dlna/devices/3/items/4/m2tsll?resource=2&profile=recorded-ts-m2tsll-720p-avc',
+        './api/dlna/devices/3/items/4/m2tsll?resource=2&profile=recorded-ts-m2tsll-720p-avc&ss=0',
     );
     assert.equal(
         util.buildDlnaServerStreamPath(3, 4, 2, 'hls', 'p 1', 125999),
         './api/dlna/devices/3/items/4/hls?resource=2&profile=p+1&ss=125',
     );
-    // 1 秒未満・null は開始位置を付けない
+    // 1 秒未満・null は ss=0 (ss は配信 API の必須パラメーター。付け忘れると 400 になる)
     assert.equal(
         util.buildDlnaServerStreamPath(1, 1, 1, 'm2tsll', 'x', 999),
-        './api/dlna/devices/1/items/1/m2tsll?resource=1&profile=x',
+        './api/dlna/devices/1/items/1/m2tsll?resource=1&profile=x&ss=0',
     );
     assert.equal(
         util.buildDlnaServerStreamPath(1, 1, 1, 'm2tsll', 'x', null),
-        './api/dlna/devices/1/items/1/m2tsll?resource=1&profile=x',
+        './api/dlna/devices/1/items/1/m2tsll?resource=1&profile=x&ss=0',
     );
 });
 
@@ -442,7 +442,7 @@ test('全サービスの録画: 配信 URL に service を付ける (そのま�
     assert.equal(playback.buildDlnaStreamPath(1, 2, 3, null, 0), './api/dlna/devices/1/items/2/stream?resource=3');
     assert.equal(
         playback.buildDlnaServerStreamPath(1, 2, 3, 'm2tsll', 'p', null, 16440),
-        './api/dlna/devices/1/items/2/m2tsll?resource=3&profile=p&service=16440',
+        './api/dlna/devices/1/items/2/m2tsll?resource=3&profile=p&service=16440&ss=0',
     );
     assert.equal(
         playback.buildDlnaServerStreamPath(1, 2, 3, 'hls', 'p', 10000, 16440),
@@ -450,6 +450,6 @@ test('全サービスの録画: 配信 URL に service を付ける (そのま�
     );
     assert.equal(
         playback.buildDlnaServerStreamPath(1, 2, 3, 'hls', 'p', null, null),
-        './api/dlna/devices/1/items/2/hls?resource=3&profile=p',
+        './api/dlna/devices/1/items/2/hls?resource=3&profile=p&ss=0',
     );
 });

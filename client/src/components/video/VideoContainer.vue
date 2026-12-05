@@ -17,6 +17,8 @@
                     v-bind:videoFileId="videoParam.videoFileId ?? null"
                     v-bind:playbackType="externalDlnaPlaybackType"
                     v-bind:externalHls="externalDlnaHls"
+                    v-bind:externalMenu="externalPlaybackMenu"
+                    v-on:externalMenuSelect="(index: number) => $emit('externalPlaybackSelect', index)"
                     v-bind:jikkyoChannelId="videoParam.jikkyoChannelId"
                     v-bind:jikkyoStartAt="videoParam.jikkyoStartAt"
                     v-bind:jikkyoEndAt="videoParam.jikkyoEndAt"
@@ -469,6 +471,10 @@ class VideoContainer extends Vue {
             startSec: this.videoParam.hls.startSec,
             serviceId: this.videoParam.hls.serviceId ?? null,
         };
+    }
+    /** プレイヤーの設定メニューに出す再生方式 (外部録画だけ) */
+    public get externalPlaybackMenu(): { names: string[]; currentIndex: number } | null {
+        return this.videoParam.type === 'ExternalDlna' ? (this.videoParam.playbackMenu ?? null) : null;
     }
     public get externalDlnaPlaybackType(): 'normal' | 'mpegts' | 'mpeg2toh264' | 'hls' {
         if (this.externalDlnaHls !== null) return 'hls';
@@ -1414,6 +1420,7 @@ class VideoContainer extends Vue {
     /** 画質の選び直し (DPlayer の画質メニュー) を出せるか。ネイティブ・プロファイル 1 つだけなら出さない */
     public get canChangeQuality(): boolean {
         if (this.isWebPlayer() === false) return this.nativeQualityOptions.length > 1;
+        if (this.externalPlaybackMenu !== null) return true;
         return this.playbackProfiles.length > 1 || this.selectablePlaybackContainers.length > 1;
     }
 

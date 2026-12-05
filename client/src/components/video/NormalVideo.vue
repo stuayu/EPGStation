@@ -36,6 +36,13 @@ class NormalVideo extends BaseVideo {
     @Prop({ default: null })
     public externalHls!: { deviceId: number; itemId: number; resource: number; profileId: string; startSec: number; serviceId: number | null } | null;
 
+    /**
+     * 外部機器の録画の再生方式メニュー (設定 > 画質)。選ぶと externalMenuSelect を出し、親が再生を作り直す。
+     * 選択はこのコンポーネントでは再生せず、DPlayer の画質切替 (URL の差し替え) も使わない
+     */
+    @Prop({ default: null })
+    public externalMenu!: { names: string[]; currentIndex: number } | null;
+
     @Prop({ default: null })
     public jikkyoChannelId!: string | null;
 
@@ -139,10 +146,37 @@ class NormalVideo extends BaseVideo {
         this.hlsKeepTimerId = window.setInterval(() => {
             if (this.hlsStreamId !== null) void this.streamApiModel.keep(this.hlsStreamId).catch(err => console.error(err));
         }, NormalVideo.HLS_KEEP_INTERVAL_MS);
+
+        // m3u8 はエンコーダの最初の出力まで存在せず、hls.js は 404 を再取得しない。配信が有効になるまで待ってから渡す
+        const streamId = this.hlsStreamId;
+        try {
+            await this.waitForExternalHlsEnabled(streamId);
+        } catch (err) {
+            console.error(err);
+            if (this.hlsStreamId === streamId) {
+                this.snackbarState.open({ color: 'error', text: 'サーバーでの圧縮の開始を待てませんでした。機器の状態や配信の設定を確認してください' });
+                await this.stopExternalHls();
+            }
+            return;
+        }
+        if (this.hlsStreamId !== streamId) return; // 待っている間に画面を離れた
         this.initVideoSetting();
     }
 
     private static readonly HLS_KEEP_INTERVAL_MS = 5000;
+    private static readonly HLS_ENABLE_POLL_MS = 300;
+    private static readonly HLS_ENABLE_LIMIT_MS = 60 * 1000;
+
+    /** 配信が有効 (最初の出力が済んだ) になるまで待つ。停止された・時間切れなら例外 */
+    private async waitForExternalHlsEnabled(streamId: number): Promise<void> {
+        const startedAt = Date.now();
+        while (this.hlsStreamId === streamId) {
+            const info = await this.streamApiModel.getStreamInfo(true);
+            if (info.items.some(item => item.streamId === streamId && item.isEnable === true)) return;
+            if (Date.now() - startedAt >= NormalVideo.HLS_ENABLE_LIMIT_MS) throw new Error('StreamIsNotEnabled');
+            await new Promise<void>(resolve => window.setTimeout(resolve, NormalVideo.HLS_ENABLE_POLL_MS));
+        }
+    }
 
     /** サーバーで圧縮した HLS の配信を止める */
     private async stopExternalHls(): Promise<void> {
@@ -206,6 +240,17 @@ class NormalVideo extends BaseVideo {
             video: {
                 url: this.playbackType === 'hls' ? `./streamfiles/stream${this.hlsStreamId}.m3u8` : this.videoSrc,
                 type: this.playbackType,
+                ...(this.externalMenu !== null
+                    ? {
+                          // 設定 > 画質の一覧として出すだけの項目。どれも今の再生と同じ url / type にして、切替は下で親へ任せる
+                          quality: this.externalMenu.names.map(name => ({
+                              name,
+                              url: this.playbackType === 'hls' ? `./streamfiles/stream${this.hlsStreamId}.m3u8` : this.videoSrc,
+                              type: this.playbackType,
+                          })),
+                          defaultQuality: this.externalMenu.currentIndex,
+                      }
+                    : {}),
             },
             ...(this.playbackType === 'hls'
                 ? {
@@ -243,6 +288,7 @@ class NormalVideo extends BaseVideo {
         };
 
         this.createPlayer(options);
+        this.hookExternalMenu();
 
         // ファイルを直接再生するため、動画長は video 要素のメタデータが読めるまで分からない。
         // チャプターのマーカーは DPlayer 生成時にしか渡せないので、メタデータ取得後に自前で描き足す
@@ -250,6 +296,19 @@ class NormalVideo extends BaseVideo {
 
         // 複数音声トラックを持つファイルはブラウザ側で切り替えられる (サーバー再エンコード不要)
         if (this.playbackType === 'normal') void this.setupNativeAudioTrackSwitch();
+    }
+
+    /** 設定 > 画質で選ばれた再生方式を親へ伝える。DPlayer 自身の切替 (同じ URL の再読み込み) は行わない */
+    private hookExternalMenu(): void {
+        const dp = this.dp as any;
+        if (this.externalMenu === null || dp === null || typeof dp.switchQuality !== 'function') return;
+        const currentIndex = this.externalMenu.currentIndex;
+        dp.switchQuality = (index: number | string): boolean => {
+            const next = Number(index);
+            if (Number.isInteger(next) && next !== currentIndex) this.$emit('externalMenuSelect', next);
+
+            return false;
+        };
     }
 
     /**

@@ -171,9 +171,9 @@ export const buildDlnaServerStreamPath = (
 ): string => {
     const params = new URLSearchParams({ resource: String(resource), profile: profileId });
     if (serviceId !== null && Number.isSafeInteger(serviceId) === true && serviceId > 0) params.set('service', String(serviceId));
-    if (startMs !== null && Number.isSafeInteger(startMs) === true && startMs >= 1000) {
-        params.set('ss', String(Math.floor(startMs / 1000)));
-    }
+    // ss は配信 API の必須パラメーター (録画の配信と同じ)。開始位置が無いときは 0 (先頭) を渡す
+    const startSec = startMs !== null && Number.isSafeInteger(startMs) === true && startMs >= 1000 ? Math.floor(startMs / 1000) : 0;
+    params.set('ss', String(startSec));
 
     return `./api/dlna/devices/${deviceId}/items/${itemId}/${container}?${params.toString()}`;
 };
