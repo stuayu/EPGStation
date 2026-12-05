@@ -5,6 +5,7 @@ import { inject, injectable } from 'inversify';
 import IDlnaApiModel from '../../api/dlna/IDlnaApiModel';
 import IDlnaDtcpFeed from './IDlnaDtcpFeed';
 import IDlnaPlaybackProxy from './IDlnaPlaybackProxy';
+import TsPacketNormalizer from '../../../util/TsPacketNormalizer';
 import TsServiceFilter from '../../../util/TsServiceFilter';
 import { ExternalStreamSource, IExternalStreamSourceFactory } from './IExternalStreamSource';
 
@@ -150,13 +151,20 @@ export default class DlnaExternalStreamSourceFactory implements IExternalStreamS
                 req.emit('aborted');
             });
 
-            if (serviceId === null || serviceId <= 0) return sink.output;
+            // 機器が 192 バイト (BDAV) で送ってきても、後段 (ARIB 字幕の変換・エンコーダ) へは 188 バイトで渡す。
+            // 後段が閉じたら機器への接続も閉じる
+            const normalizer = new TsPacketNormalizer();
+            sink.output.once('error', error => normalizer.destroy(error));
+            normalizer.once('close', () => sink.output.destroy());
+            sink.output.pipe(normalizer);
 
-            // 全サービスの録画から、指定のサービスだけを残す。後段が閉じたら機器への接続も閉じる
+            if (serviceId === null || serviceId <= 0) return normalizer;
+
+            // 全サービスの録画から、指定のサービスだけを残す
             const filter = new TsServiceFilter(serviceId);
-            sink.output.once('error', error => filter.destroy(error));
-            filter.once('close', () => sink.output.destroy());
-            sink.output.pipe(filter);
+            normalizer.once('error', error => filter.destroy(error));
+            filter.once('close', () => normalizer.destroy());
+            normalizer.pipe(filter);
 
             return filter;
         };

@@ -271,7 +271,29 @@ class NormalVideo extends BaseVideo {
                       },
                   }
                 : {}),
-            ...(this.playbackType === 'mpegts' ? { pluginOptions: { mpegts: {} } } : {}),
+            ...(this.playbackType === 'mpegts'
+                ? {
+                      pluginOptions: {
+                          // 外部録画の mpegts (機器の TS をそのまま / サーバー圧縮の M2TS-LL) は、シークできない追従型。
+                          // 録画の M2TS-LL と同じ設定にする。既定 ({}) のままだと lazyLoad が前方バッファの上限で
+                          // HTTP 接続を切り、サーバー側の配信が止まって、途中で再生が固まる。
+                          // 代わりに再生済み領域だけを解放し、SourceBuffer の抱え込みを防ぐ。
+                          mpegts: {
+                              mediaDataSource: { type: 'mpegts', isLive: true },
+                              config: {
+                                  isLive: true,
+                                  enableWorker: true,
+                                  enableStashBuffer: true,
+                                  stashInitialSize: 64 * 1024,
+                                  liveBufferLatencyChasing: false,
+                                  autoCleanupSourceBuffer: true,
+                                  autoCleanupMaxBackwardDuration: 30,
+                                  autoCleanupMinBackwardDuration: 15,
+                              },
+                          },
+                      },
+                  }
+                : {}),
             ...(this.playbackType === 'mpeg2toh264'
                 ? {
                       pluginOptions: {

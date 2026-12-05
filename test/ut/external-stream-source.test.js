@@ -114,7 +114,8 @@ test('外部入力の工場: 非保護は HTTP 中継 (proxy) を使い、読み
             req.once('aborted', () => {
                 aborted = true;
             });
-            res.write(Buffer.from('plain'));
+            // TS ではないデータでも、壊さずに通る (判定の上限を超える量)
+                res.write(Buffer.alloc(32 * 1024, 0x55));
         },
     });
     const source = await factory.create(1, 2, 2);
