@@ -482,6 +482,14 @@
                             <SettingsRow title="字幕の縁取りを強制する" description="aribb24.js 使用時に有効になります" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isForceEnableSubtitleStroke"></v-switch>
                             </SettingsRow>
+                            <div class="my-2">
+                                <v-list-item-title class="text-subtitle-1">外部録画 (DLNA) の既定の再生方式: MPEG-2 の録画</v-list-item-title>
+                                <v-select v-model="storageModel.tmp.externalDlnaPlaybackMpeg2" :items="externalPlaybackItems" hint="この端末の設定です。再生中にプレイヤーの設定メニューからも変えられます" persistent-hint></v-select>
+                            </div>
+                            <div class="my-2">
+                                <v-list-item-title class="text-subtitle-1">外部録画 (DLNA) の既定の再生方式: H.264 などその他の録画</v-list-item-title>
+                                <v-select v-model="storageModel.tmp.externalDlnaPlaybackOther" :items="externalPlaybackItems" hint="映像の形式が分からない録画もこちらです" persistent-hint></v-select>
+                            </div>
                             <SettingsRow title="CM を自動でスキップする" description="録画再生で CM チャプターの開始を跨ぐと自動で飛ばします" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isEnableCmAutoSkip"></v-switch>
                             </SettingsRow>
@@ -612,6 +620,7 @@ import INavigationState from '@/model/state/navigation/INavigationState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { getVideoShortcutHelpItems, VideoShortcut } from '../../../src/util/VideoShortcutUtil';
 import { ISettingStorageModel, GuideViewMode } from '@/model/storage/setting/ISettingStorageModel';
+import { getServerCompressionProfiles, toExternalPlaybackValue } from '@/util/DlnaPlaybackUtil';
 import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 import IColorThemeState from '@/model/state/IColorThemeState';
@@ -902,6 +911,23 @@ class Settings extends Vue {
         { title: '720p', value: '720p' },
         { title: 'データ節約', value: 'data-saver' },
     ];
+    /** 外部録画の既定の再生方式の選択肢 (そのまま再生と、サーバーにある録画 (元 TS) の配信設定での圧縮) */
+    get externalPlaybackItems(): { title: string; value: string }[] {
+        const config = this.serverConfigModel.getConfig()?.streamProfiles?.recorded?.ts;
+        const items = [{ title: 'そのまま再生 (端末で変換)', value: 'direct' }];
+        for (const container of ['hls', 'm2tsll'] as const) {
+            for (const profile of getServerCompressionProfiles(config, container)) {
+                items.push({ title: `サーバーで圧縮 ${container === 'hls' ? 'HLS' : 'M2TS-LL'}: ${profile.name}`, value: toExternalPlaybackValue(container, profile.id) });
+            }
+        }
+        // 保存値が今のサーバーに無い配信設定でも、選択欄が空にならないよう残す
+        for (const value of [this.storageModel.tmp.externalDlnaPlaybackMpeg2, this.storageModel.tmp.externalDlnaPlaybackOther]) {
+            if (typeof value === 'string' && items.some(item => item.value === value) === false) items.push({ title: `${value} (このサーバーに無い設定)`, value });
+        }
+
+        return items;
+    }
+
     public readonly liveBufferProfileItems = [
         { title: '低遅延', value: 'low-latency' },
         { title: 'バランス', value: 'balanced' },

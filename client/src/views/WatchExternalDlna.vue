@@ -91,7 +91,7 @@ import WatchTopBar from '@/components/watch/WatchTopBar.vue';
 import IDlnaApiModel from '@/model/api/dlna/IDlnaApiModel';
 import container from '@/model/ModelContainer';
 import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
-import { WatchSidePanelTab } from '@/model/storage/setting/ISettingStorageModel';
+import { ISettingStorageModel, WatchSidePanelTab } from '@/model/storage/setting/ISettingStorageModel';
 import { describeDlnaResource } from '@/util/DlnaItemUtil';
 import type { DlnaPlaybackView } from '@/util/DlnaPlaybackUtil';
 import {
@@ -104,9 +104,10 @@ import {
     getServerCompressionProfiles,
     parseStartPosition,
     playbackResourceToSummary,
+    resolveExternalPlaybackDefault,
 } from '@/util/DlnaPlaybackUtil';
 import type { ExternalDlnaDisabledFeature, ExternalDlnaTarget } from '@/util/ExternalDlnaParamUtil';
-import { buildExternalDlnaParam, getExternalDlnaDisabledFeatures, getExternalDlnaWebPlaybackType, parseExternalDlnaQuery } from '@/util/ExternalDlnaParamUtil';
+import { buildExternalDlnaParam, getExternalDlnaDisabledFeatures, getExternalDlnaWebPlaybackType, isMpeg2VideoCodec, parseExternalDlnaQuery } from '@/util/ExternalDlnaParamUtil';
 import type { ExternalService } from '../../../src/util/ExternalServiceUtil';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 
@@ -148,6 +149,7 @@ class WatchExternalDlna extends Vue {
 
     private dlnaApiModel: IDlnaApiModel = container.get<IDlnaApiModel>('IDlnaApiModel');
     private serverConfigModel: IServerConfigModel = container.get<IServerConfigModel>('IServerConfigModel');
+    private settingModel: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
     /** 古い確認結果で新しい表示を上書きしないための連番 */
     private loadSeq: number = 0;
 
@@ -374,6 +376,22 @@ class WatchExternalDlna extends Vue {
     }
 
     /**
+     * 録画を開いたときの再生方式を、設定の既定 (映像が MPEG-2 のときと、それ以外のとき) から決める。
+     * 圧縮の指定でも、サーバーに該当の配信設定が無ければそのまま再生する。開いたあとにプレイヤーのメニューで変えた方式は、この画面の間だけ保つ
+     */
+    private applyDefaultPlayback(resource: DlnaPlaybackResourceInfo): void {
+        const setting = this.settingModel.getSavedValue();
+        const value = isMpeg2VideoCodec(resource.videoCodec) === true ? setting.externalDlnaPlaybackMpeg2 : setting.externalDlnaPlaybackOther;
+        const config = this.serverConfigModel.getConfig()?.streamProfiles?.recorded?.ts;
+        const resolved = resolveExternalPlaybackDefault(value, {
+            m2tsll: getServerCompressionProfiles(config, 'm2tsll'),
+            hls: getServerCompressionProfiles(config, 'hls'),
+        });
+        this.playMode = resolved.mode;
+        this.profileId = resolved.profileId;
+    }
+
+    /**
      * 再生可否を確認してから映像を組み立てる。
      * 失敗時は理由を表示し、映像コンポーネントは作らない
      */
@@ -415,6 +433,7 @@ class WatchExternalDlna extends Vue {
             // 全サービスの録画は、再生するサービスを先に決める (そのまま再生するとワンセグが優先されることがある)
             await this.loadServices(target, selectedResource);
             if (seq !== this.loadSeq) return;
+            this.applyDefaultPlayback(selectedResource);
             this.buildVideo(target, selectedResource, 0);
         } catch (err) {
             console.error(err);

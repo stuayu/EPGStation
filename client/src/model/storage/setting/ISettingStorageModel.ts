@@ -115,6 +115,9 @@ export interface ISettingValue {
     captureSaveToServer: boolean;
     captureEmbedMetadata: boolean;
     captureFormat: 'jpeg' | 'png';
+    // 外部機器 (DLNA) の録画を開くときの既定の再生方式 ('direct' または '<hls|m2tsll>:<配信プロファイル id>')。映像が MPEG-2 のとき / それ以外・不明のとき
+    externalDlnaPlaybackMpeg2: string;
+    externalDlnaPlaybackOther: string;
 }
 
 export type ISettingStorageModel = IStorageBaseModel<ISettingValue>;

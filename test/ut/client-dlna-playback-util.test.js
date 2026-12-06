@@ -453,3 +453,24 @@ test('全サービスの録画: 配信 URL に service を付ける (そのま�
         './api/dlna/devices/1/items/2/hls?resource=3&profile=p&ss=0',
     );
 });
+
+test('外部録画の既定の再生方式: 保存値をサーバーの配信設定に解決する', () => {
+    const profiles = {
+        hls: [
+            { id: 'recorded-ts-hls-720p-avc', name: '720p' },
+            { id: 'recorded-ts-hls-1080p-avc', name: '1080p' },
+        ],
+        m2tsll: [{ id: 'recorded-ts-m2tsll-720p-avc', name: '720p' }],
+    };
+    const resolve = value => playback.resolveExternalPlaybackDefault(value, profiles);
+    assert.deepEqual(resolve('direct'), { mode: 'direct', profileId: null });
+    assert.deepEqual(resolve(playback.DEFAULT_EXTERNAL_PLAYBACK_MPEG2), { mode: 'hls', profileId: 'recorded-ts-hls-1080p-avc' });
+    assert.deepEqual(resolve('m2tsll:recorded-ts-m2tsll-720p-avc'), { mode: 'm2tsll', profileId: 'recorded-ts-m2tsll-720p-avc' });
+    // 指定のプロファイルが無ければ、同じ方式の 1080 を含むものへ
+    assert.deepEqual(resolve('hls:gone'), { mode: 'hls', profileId: 'recorded-ts-hls-1080p-avc' });
+    // 不正・未保存はそのまま再生
+    assert.deepEqual(resolve(undefined), { mode: 'direct', profileId: null });
+    assert.deepEqual(resolve('nonsense'), { mode: 'direct', profileId: null });
+    // 圧縮できる設定が無ければそのまま再生
+    assert.deepEqual(playback.resolveExternalPlaybackDefault('hls:x', { hls: [], m2tsll: [] }), { mode: 'direct', profileId: null });
+});

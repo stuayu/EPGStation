@@ -1,6 +1,7 @@
 import { inject, injectable } from 'inversify';
 import ThemeColorUtil from '../../../util/ThemeColorUtil';
 import UaUtil from '../../../util/UaUtil';
+import { DEFAULT_EXTERNAL_PLAYBACK_MPEG2, DEFAULT_EXTERNAL_PLAYBACK_OTHER } from '../../../util/DlnaPlaybackUtil';
 import AbstractStorageBaseModel from '../AbstractStorageBaseModel';
 import IStorageOperationModel from '../IStorageOperationModel';
 import { ISettingStorageModel, ISettingValue } from './ISettingStorageModel';
@@ -97,6 +98,8 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
             captureCopyToClipboard: false,
             captureEmbedMetadata: true,
             captureFormat: 'jpeg',
+            externalDlnaPlaybackMpeg2: DEFAULT_EXTERNAL_PLAYBACK_MPEG2,
+            externalDlnaPlaybackOther: DEFAULT_EXTERNAL_PLAYBACK_OTHER,
         };
     }
 
@@ -107,8 +110,14 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
      */
     public getSavedValue(): ISettingValue {
         const saved = super.getSavedValue();
-        if (saved.isEnableKeyboardShortcut === undefined) return { ...saved, isEnableKeyboardShortcut: true };
-        return saved;
+
+        return {
+            ...saved,
+            ...(saved.isEnableKeyboardShortcut === undefined ? { isEnableKeyboardShortcut: true } : {}),
+            // 外部録画の既定の再生方式も後から追加した項目。古い保存値に無いときは既定で補う
+            ...(saved.externalDlnaPlaybackMpeg2 === undefined ? { externalDlnaPlaybackMpeg2: DEFAULT_EXTERNAL_PLAYBACK_MPEG2 } : {}),
+            ...(saved.externalDlnaPlaybackOther === undefined ? { externalDlnaPlaybackOther: DEFAULT_EXTERNAL_PLAYBACK_OTHER } : {}),
+        };
     }
 
     public getStorageKey(): string {

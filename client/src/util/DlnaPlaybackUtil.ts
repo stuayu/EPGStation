@@ -198,6 +198,40 @@ export const getServerCompressionProfiles = (
     return (profiles ?? []).filter(profile => profile.container === container).map(profile => ({ id: profile.id, name: profile.name }));
 };
 
+/** 外部録画の既定の再生方式。'direct' は機器のデータをそのまま再生し、'<配信方式>:<プロファイル id>' はサーバーで圧縮する */
+export type ExternalPlaybackDefault = string;
+
+/** 既定の再生方式の保存値の既定 (MPEG-2 は HLS 1080p、それ以外はそのまま) */
+export const DEFAULT_EXTERNAL_PLAYBACK_MPEG2 = 'hls:recorded-ts-hls-1080p-avc';
+export const DEFAULT_EXTERNAL_PLAYBACK_OTHER = 'direct';
+
+/** 既定の再生方式を、設定画面の選択肢の値にする */
+export const toExternalPlaybackValue = (container: ServerCompressionContainer, profileId: string): ExternalPlaybackDefault => `${container}:${profileId}`;
+
+/**
+ * 保存された既定の再生方式を、この録画で使う方式に解決する。
+ * 圧縮が指定でも、そのプロファイルがサーバーに無ければ同じ配信方式の先頭 (HLS は 1080 を含むものを優先) を使い、
+ * 圧縮できるプロファイルが 1 つも無ければそのまま再生する。
+ * @param value: 保存値
+ * @param profiles: サーバーにある圧縮プロファイル
+ * @return 使う方式
+ */
+export const resolveExternalPlaybackDefault = (
+    value: string | undefined,
+    profiles: { m2tsll: ServerCompressionProfile[]; hls: ServerCompressionProfile[] },
+): { mode: 'direct' | ServerCompressionContainer; profileId: string | null } => {
+    const direct = { mode: 'direct' as const, profileId: null };
+    if (typeof value !== 'string' || value === 'direct') return direct;
+    const separator = value.indexOf(':');
+    const mode = value.slice(0, separator);
+    if (separator < 0 || (mode !== 'hls' && mode !== 'm2tsll')) return direct;
+    const id = value.slice(separator + 1);
+    const list = profiles[mode];
+    const found = list.find(profile => profile.id === id) ?? list.find(profile => /1080/.test(profile.id) === true) ?? list[0];
+
+    return found === undefined ? direct : { mode, profileId: found.id };
+};
+
 /**
  * 開始位置を指定して再生できる版か。サーバは DTCP-IP の録画だけが時間指定を受け、機器が時間シークを広告した版に限る。
  * 長さが分からない版は範囲を確かめられないため対象外にする
