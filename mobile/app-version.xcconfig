@@ -1,0 +1,5 @@
+// Android と iOS のアプリのバージョン。ここだけを変える (本体の版とは連動しない)。
+// APP_VERSION_NAME: 利用者に見える版 (Android versionName / iOS MARKETING_VERSION)
+// APP_BUILD_NUMBER: 配信ごとに増やす整数 (Android versionCode / iOS CURRENT_PROJECT_VERSION)
+APP_VERSION_NAME = 1.0
+APP_BUILD_NUMBER = 1

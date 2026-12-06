@@ -1,8 +1,7 @@
 name: Nightly
 
+# 毎日の定期実行は止めた (main への push ごとの CI と同じ内容のため)。必要なときだけ手動で実行する
 on:
-  schedule:
-    - cron: '0 18 * * *'
   workflow_dispatch:
 
 permissions:

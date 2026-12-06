@@ -181,7 +181,11 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ## 2026-12-07
 
-### 外部機器 (DLNA) の録画を、ストリーム保存でサーバーへ取り込む (オフライン再生の前提)
+### タグの Release に Android・iOS のアプリを載せ、アプリの版を 1 か所で決める
+
+- **Release の資産**: 従来のサーバー用アーカイブと Docker に加え、`EPGStation-android.apk` (Release ビルド、debug 鍵で署名。CI に鍵が登録されていれば固定の鍵、なければ使い捨ての鍵) と `EPGStation-ios-unsigned.ipa` (未署名。実機へ入れるには利用者自身の署名が必要) を載せる。アプリは再利用せず、毎回そのタグから作る。`publish` は両方の成功を待つ
+- **アプリの版**: `mobile/app-version.xcconfig` の `APP_VERSION_NAME` と `APP_BUILD_NUMBER` が、Android (`versionName` / `versionCode`) と iOS (`MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`) の両方の正本。本体の版とは連動しない。配信ごとに `APP_BUILD_NUMBER` を増やす
+- **CI の整理**: `nightly.yml` の毎日の定期実行を止めた (main への push ごとの CI と同じ内容。手動実行は残す)。Release の `verify` の OS 行列は、OS ごとの期待値の照合のため残した
 
 - **方針**: コピー消費 (Move) は使わない。録画機が配信する原本画質のストリームを保存する、pydtcpip の「ストリーム保存」(`save_stream`) を使う。機器の録画も残りコピー回数も変わらない。保存した録画は通常の録画として扱え、既存のオフライン保存 (他の録画と同じ) が使える。
 - **許可の判定**: `StreamSavePolicy.canSaveStream(input): boolean` に集約した (`src/model/transfer/StreamSavePolicy.ts`)。pydtcpip の TUI は「機器が Move の開始を拒否し、かつ原本画質のストリームを配信している」ときだけストリーム保存を出すが、Move を試すとコピーを消費しうるため、録画一覧のメタデータで同じ条件を判定する。DTCP-IP の録画は、**原本画質と機器が示した版**で、**移動専用でなく**、**機器が Move 非対応と広告**しているときだけ許可する (Move に対応している・対応が不明・原本画質の証拠なしは許可しない)。保護されていない録画 (版も録画も保護なし) は許可する。版は保護なしでも録画が保護ありのものは許可しない。理由の一覧は `getBlockReasons` で取れる (画面・ログ用。判定そのものは真偽)。

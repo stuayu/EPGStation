@@ -9,6 +9,14 @@ spotless {
     }
 }
 
+// Android と iOS のアプリのバージョンは mobile/app-version.xcconfig にまとめている (本体の版とは連動しない)
+def appVersion = [:]
+rootProject.file('../app-version.xcconfig').eachLine { line ->
+    def m = line =~ /^\s*(APP_[A-Z_]+)\s*=\s*(\S+)\s*$/
+    if (m.matches()) appVersion[m[0][1]] = m[0][2]
+}
+assert appVersion.APP_VERSION_NAME && appVersion.APP_BUILD_NUMBER : 'mobile/app-version.xcconfig に APP_VERSION_NAME と APP_BUILD_NUMBER が必要です'
+
 android {
     namespace = "io.github.stuayu.epgstation"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -17,8 +25,8 @@ android {
         applicationId "io.github.stuayu.epgstation"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersion.APP_BUILD_NUMBER.toInteger()
+        versionName appVersion.APP_VERSION_NAME
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -42,6 +50,8 @@ android {
     }
     buildTypes {
         release {
+            // 配布用の APK も debug 鍵で署名する (Play ストアへは出さない。CI は固定の debug 鍵、手元は端末ごとの debug 鍵)
+            signingConfig = signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

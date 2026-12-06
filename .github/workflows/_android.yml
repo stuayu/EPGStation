@@ -9,6 +9,10 @@ on:
       web-artifact:
         type: string
         default: web-dist
+      # true のとき Release 用 APK (debug 鍵で署名) を作る。lint・単体テストは CI で済んでいるため行わない
+      release:
+        type: boolean
+        default: false
     secrets:
       EPGS_ANDROID_KEYSTORE_BASE64:
         required: false
@@ -45,7 +49,7 @@ jobs:
         working-directory: mobile
         run: npx cap sync android
       # fork・dependabot の PR と、鍵が未登録のときは使い捨ての debug 鍵になる。固定鍵の APK と混ざらないよう別名にする
-      - name: Build debug APK
+      - name: Build APK
         id: apk
         working-directory: mobile/android
         env:
@@ -53,7 +57,10 @@ jobs:
           EPGS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.EPGS_ANDROID_KEYSTORE_PASSWORD }}
           CERT_SHA256: ${{ vars.EPGS_ANDROID_CERT_SHA256 }}
           UNTRUSTED: ${{ github.event.pull_request.head.repo.fork == true || github.actor == 'dependabot[bot]' }}
+          RELEASE: ${{ inputs.release }}
         run: |
+          if [[ "$RELEASE" == true ]]; then task=assembleRelease; variant=release; else task=assembleDebug; variant=debug; fi
+          echo "variant=$variant" >> "$GITHUB_OUTPUT"
           if [[ -n "$KEYSTORE_BASE64" ]]; then
             umask 077
             keystore="$RUNNER_TEMP/android-signing.p12"
@@ -61,36 +68,39 @@ jobs:
             base64 --decode <<< "$KEYSTORE_BASE64" > "$keystore"
             unset KEYSTORE_BASE64
             # daemon と build cache に鍵・パスワードを残さない
-            EPGS_ANDROID_KEYSTORE="$keystore" ./gradlew --no-daemon --no-build-cache assembleDebug
-            echo "artifact=android-debug-apk" >> "$GITHUB_OUTPUT"
+            EPGS_ANDROID_KEYSTORE="$keystore" ./gradlew --no-daemon --no-build-cache "$task"
+            echo "artifact=android-$variant-apk" >> "$GITHUB_OUTPUT"
           elif [[ "$UNTRUSTED" != true && -n "$CERT_SHA256" ]]; then
             echo "The signing certificate is registered but its secret is missing" >&2
             exit 1
           else
             echo "::warning::No signing secret; the APK uses a throwaway debug key (scripts/android-signing-setup.sh)"
-            ./gradlew assembleDebug
-            echo "artifact=android-debug-apk-throwaway-key" >> "$GITHUB_OUTPUT"
+            ./gradlew "$task"
+            echo "artifact=android-$variant-apk-throwaway-key" >> "$GITHUB_OUTPUT"
           fi
       - name: Verify APK signature
-        if: steps.apk.outputs.artifact == 'android-debug-apk'
+        if: steps.apk.outputs.artifact == 'android-debug-apk' || steps.apk.outputs.artifact == 'android-release-apk'
         env:
           CERT_SHA256: ${{ vars.EPGS_ANDROID_CERT_SHA256 }}
-        run: scripts/ci/android-verify-signature.sh mobile/android/app/build/outputs/apk/debug/app-debug.apk "$CERT_SHA256"
-      - name: Upload debug APK
+        run: scripts/ci/android-verify-signature.sh mobile/android/app/build/outputs/apk/${{ steps.apk.outputs.variant }}/app-${{ steps.apk.outputs.variant }}.apk "$CERT_SHA256"
+      - name: Upload APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.apk.outputs.artifact }}
-          path: mobile/android/app/build/outputs/apk/debug/*.apk
+          path: mobile/android/app/build/outputs/apk/${{ steps.apk.outputs.variant }}/*.apk
           if-no-files-found: error
           compression-level: 0
           retention-days: ${{ github.ref == 'refs/heads/main' && 30 || 14 }}
       - name: Check formatting
+        if: inputs.release != true
         working-directory: mobile/android
         run: ./gradlew spotlessCheck
       - name: Android lint
+        if: inputs.release != true
         working-directory: mobile/android
         run: ./gradlew lintDebug
       - name: Unit tests
+        if: inputs.release != true
         working-directory: mobile/android
         run: ./gradlew testDebugUnitTest
       - name: Upload failure reports

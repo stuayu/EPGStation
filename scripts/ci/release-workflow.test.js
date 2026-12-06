@@ -38,7 +38,10 @@ test('公開 job は contents: write だけで、タグの公開は draft 検証
     const publish = jobs().publish;
     assert.match(publish, /contents: write/);
     assert.match(publish, /release-publish\.js publish/);
-    assert.match(publish, /needs: \[validate, verify, docker-publish\]/);
+    assert.match(publish, /needs: \[validate, verify, docker-publish, android, ios\]/);
+    // アプリの配布物 (Android は debug 鍵署名の Release APK、iOS は未署名 IPA) を資産へ加える
+    assert.match(publish, /EPGStation-android\.apk/);
+    assert.match(publish, /EPGStation-ios-unsigned\.ipa/);
 });
 test('Release の action はリポジトリ内の gh CLI に統一する (softprops を使わない)', () => {
     assert.doesNotMatch(text, /softprops/);

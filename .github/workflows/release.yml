@@ -108,9 +108,9 @@ jobs:
           plan=$(node scripts/ci/docker-tags.js "$TAG" "$RUNNER_TEMP/existing-tags.json")
           printf '### Planned Docker tags\n\n%s\n' "$plan" >> "$GITHUB_STEP_SUMMARY"
 
+  # 成果物を再利用する場合も、アプリ (Android / iOS) は毎回このタグから作るため web は常に作る
   web:
     needs: validate
-    if: needs.validate.outputs.reusable != 'true'
     uses: ./.github/workflows/_web.yml
     with:
       ref: ${{ needs.validate.outputs.sha }}
@@ -142,6 +142,23 @@ jobs:
     needs: [validate, web]
     if: needs.validate.outputs.reusable != 'true' && needs.web.result == 'success'
     uses: ./.github/workflows/_build.yml
+    with:
+      ref: ${{ needs.validate.outputs.sha }}
+      web-artifact: web-dist
+
+  # アプリ。Android は debug 鍵で署名した Release APK、iOS は未署名の IPA を Release に載せる。
+  android:
+    needs: [validate, web]
+    uses: ./.github/workflows/_android.yml
+    with:
+      ref: ${{ needs.validate.outputs.sha }}
+      web-artifact: web-dist
+      release: true
+    secrets: inherit
+
+  ios:
+    needs: [validate, web]
+    uses: ./.github/workflows/_ios.yml
     with:
       ref: ${{ needs.validate.outputs.sha }}
       web-artifact: web-dist
@@ -215,8 +232,8 @@ jobs:
 
   # contents: write はここだけ。dry_run では起動しない。
   publish:
-    needs: [validate, verify, docker-publish]
-    if: ${{ !cancelled() && needs.validate.outputs.dry_run != 'true' && needs.validate.result == 'success' && needs.verify.result == 'success' && needs.docker-publish.result == 'success' }}
+    needs: [validate, verify, docker-publish, android, ios]
+    if: ${{ !cancelled() && needs.validate.outputs.dry_run != 'true' && needs.validate.result == 'success' && needs.verify.result == 'success' && needs.docker-publish.result == 'success' && needs.android.result == 'success' && needs.ios.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -234,8 +251,22 @@ jobs:
           path: downloads
           run-id: ${{ needs.validate.outputs.artifact_run_id }}
           github-token: ${{ github.token }}
+      - name: Download app packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '{android-release-apk*,ios-apps}'
+          path: apps
+          merge-multiple: false
       - name: Prepare release assets
-        run: node scripts/ci/release-publish.js prepare downloads release-assets
+        run: |
+          set -euo pipefail
+          node scripts/ci/release-publish.js prepare downloads release-assets
+          apk=$(find apps -name 'app-release.apk' | head -n 1)
+          [[ -n "$apk" ]] || { echo 'Release APK not found' >&2; exit 1; }
+          cp "$apk" release-assets/EPGStation-android.apk
+          ipa=$(find apps -name 'EPGStation-ios-unsigned.ipa' | head -n 1)
+          [[ -n "$ipa" ]] || { echo 'iOS IPA not found' >&2; exit 1; }
+          cp "$ipa" release-assets/EPGStation-ios-unsigned.ipa
       - name: Create verified draft and publish
         env:
           GH_TOKEN: ${{ github.token }}
