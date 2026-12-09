@@ -1,0 +1,30 @@
+import { inject, injectable } from 'inversify';
+import type * as apid from '../../../../../api';
+import IRepositoryModel from '../IRepositoryModel';
+import IEdcbApiModel from './IEdcbApiModel';
+
+/**
+ * EDCB 連携の API の呼び出し。パスは api.yml (サーバのルート) と一致させる。
+ */
+@injectable()
+export default class EdcbApiModel implements IEdcbApiModel {
+    constructor(@inject('IRepositoryModel') private repository: IRepositoryModel) {}
+
+    public async getReserves(): Promise<apid.EdcbReserves> {
+        return (await this.repository.get('/edcb/reserves')).data;
+    }
+
+    public async importReserves(ids: number[]): Promise<apid.EdcbReserveImportResult> {
+        const body: apid.EdcbReserveImportOption = { ids };
+
+        return (await this.repository.post('/edcb/reserves/import', body)).data;
+    }
+
+    public async getDrops(): Promise<apid.EdcbDrops> {
+        return (await this.repository.get('/edcb/drops')).data;
+    }
+
+    public async syncDrops(): Promise<apid.EdcbDropSyncResult> {
+        return (await this.repository.post('/edcb/drops/sync')).data;
+    }
+}

@@ -32,6 +32,8 @@ const endpoints = {
     'GET /api/logs': [],
     'GET /api/tuners': [],
     'GET /api/sns/accounts': { items: [] },
+    'GET /api/edcb/reserves': { reserves: [] },
+    'GET /api/edcb/drops': { drops: [] },
     'GET /api/settings/system': {},
     'GET /api/settings/system/syobocal/channels': [],
     'GET /api/settings/system/syobocal/titles': { titleCount: 0, lastUpdate: null },
@@ -61,6 +63,7 @@ const screens = [
     ['/settings/sns', /SNS 連携/],
     ['/storages', /ストレージ/],
     ['/logs', /ログ/],
+    ['/edcb', /EDCB 連携/],
 ];
 
 for (const width of [320, 768, 1280]) {

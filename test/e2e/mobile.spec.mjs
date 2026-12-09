@@ -1,4 +1,4 @@
-import { deviceName, expect, expectInViewport, expectNoPageOverflow, longFolder, test } from './fixtures.mjs';
+import { deviceName, expect, expectInViewport, expectNoPageOverflow, longFolder, longTitle, test } from './fixtures.mjs';
 
 test('長い外部機器名とフォルダを表示し、タッチ端末でも階層を往復できる', async ({ page, mockApi }) => {
     await page.goto('/#/recorded');
@@ -53,5 +53,48 @@ test('スマホ幅の外部録画一覧は、チェックボックスの横で�
     const viewport = page.viewportSize();
     // 本文は画面幅の半分以上を使う (grid の列が崩れると 44px 幅になり、1 文字ずつ改行される)
     expect(box.width).toBeGreaterThan(viewport.width / 2);
+    await expectNoPageOverflow(page);
+});
+
+test('タッチ端末でも EDCB 連携の予約の取り込みとドロップの同期を操作できる', async ({ page, mockApi }) => {
+    const now = Date.parse('2026-10-01T12:00:00+09:00');
+    mockApi.set('GET /api/edcb/reserves', {
+        json: {
+            reserves: [
+                { reserveId: 1, title: longTitle, startAt: now + 7200000, endAt: now + 14400000, channelId: 100001, status: 'importable' },
+                { reserveId: 2, title: '重複する番組', startAt: now + 7200000, endAt: now + 14400000, channelId: 100001, status: 'duplicate' },
+            ],
+        },
+    });
+    mockApi.set('GET /api/edcb/drops', {
+        json: { drops: [{ recordedId: 11, title: 'ドロップのある番組', drops: 12, scrambles: 3, edcbRecInfoId: 21, fileName: '20260901T1200000' }] },
+    });
+    mockApi.set('POST /api/edcb/reserves/import', { json: { results: [{ reserveId: 1, imported: true, addedReserveId: 101 }] } });
+    mockApi.set('POST /api/edcb/drops/sync', { json: { results: [{ recordedId: 11, synced: true, dropLogFileId: 31 }] } });
+
+    await page.goto('/#/edcb');
+    await expect(page.locator('.app-bar-title')).toHaveText('EDCB 連携');
+
+    // 予約の取り込み
+    await page.getByRole('button', { name: 'EDCB から読み込む' }).click();
+    await expect(page.locator('tbody tr')).toHaveCount(2);
+    await expect(page.getByText(longTitle, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'すべて選択' }).click();
+    await expect(page.locator('tbody tr.is-selected')).toHaveCount(1);
+    await page.getByRole('button', { name: /選択した 1 件を取り込む/ }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('EDCB 側の予約は残るので、両方で録画されます。チューナー数と空き容量を確認してください。');
+    await expectInViewport(dialog.getByRole('button', { name: '取り込む' }));
+    await dialog.getByRole('button', { name: '取り込む' }).click();
+    await expect(page.locator('.v-alert').filter({ hasText: '予約の取り込み: 成功 1 件 / 失敗 0 件' })).toBeVisible();
+    await expectNoPageOverflow(page);
+
+    // ドロップ情報の同期
+    await page.getByRole('button', { name: '確認', exact: true }).click();
+    await expect(page.getByText('ドロップのある番組')).toBeVisible();
+    await page.getByRole('button', { name: /件を同期/ }).click();
+    await expect(page.getByRole('dialog')).toContainText('対応づけ予定 1 件をドロップログとして保存します。');
+    await page.getByRole('dialog').getByRole('button', { name: '同期する' }).click();
+    await expect(page.locator('.v-alert').filter({ hasText: 'ドロップ情報の同期: 保存 1 件 / 未保存 0 件' })).toBeVisible();
     await expectNoPageOverflow(page);
 });

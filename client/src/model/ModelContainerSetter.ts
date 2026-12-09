@@ -37,10 +37,14 @@ import IDlnaApiModel from './api/dlna/IDlnaApiModel';
 import DlnaApiModel from './api/dlna/DlnaApiModel';
 import ITransferApiModel from './api/transfer/ITransferApiModel';
 import TransferApiModel from './api/transfer/TransferApiModel';
+import IEdcbApiModel from './api/edcb/IEdcbApiModel';
+import EdcbApiModel from './api/edcb/EdcbApiModel';
 import IDlnaBrowseState from './state/dlna/IDlnaBrowseState';
 import DlnaBrowseState from './state/dlna/DlnaBrowseState';
 import ITransferJobState from './state/transfer/ITransferJobState';
 import TransferJobState from './state/transfer/TransferJobState';
+import IEdcbState from './state/edcb/IEdcbState';
+import EdcbState from './state/edcb/EdcbState';
 import IRecordingPresetApiModel from './api/recordingPreset/IRecordingPresetApiModel';
 import RecordingPresetApiModel from './api/recordingPreset/RecordingPresetApiModel';
 import IRecordingApiModel from './api/recording/IRecordingApiModel';
@@ -232,6 +236,8 @@ export default (container: Container): void => {
     container.bind<ITransferApiModel>('ITransferApiModel').to(TransferApiModel).inSingletonScope();
     container.bind<IDlnaBrowseState>('IDlnaBrowseState').to(DlnaBrowseState).inSingletonScope();
     container.bind<ITransferJobState>('ITransferJobState').to(TransferJobState).inSingletonScope();
+    container.bind<IEdcbApiModel>('IEdcbApiModel').to(EdcbApiModel).inSingletonScope();
+    container.bind<IEdcbState>('IEdcbState').to(EdcbState).inSingletonScope();
     container.bind<IRecordingPresetApiModel>('IRecordingPresetApiModel').to(RecordingPresetApiModel).inSingletonScope();
 
     container.bind<IRecordingApiModel>('IRecordingApiModel').to(RecordingApiModel).inSingletonScope();

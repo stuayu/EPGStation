@@ -326,6 +326,12 @@ export default class NavigationState implements INavigationState {
             title: '転送管理',
             herf: { path: '/transfers' },
         });
+        // 別の録画システム (EDCB) の予約とドロップ情報。管理者専用で、edcb.url 未設定なら案内を出す
+        newItems.push({
+            icon: 'mdi-video-box',
+            title: 'EDCB 連携',
+            herf: { path: '/edcb' },
+        });
         // 視聴履歴機能 (featureFlags.watchHistory) が有効な場合のみ表示する
         if (isFeatureEnabled(config, 'watchHistory') === true) {
             newItems.push({ icon: 'mdi-history', title: '視聴履歴', herf: { path: '/watch-history' } });

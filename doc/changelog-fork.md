@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- EDCB 連携の画面を追加した (予約の取り込み・ドロップ情報の同期。管理者限定で一覧はページ分割) → 2026-12-09
 - EDCB 連携のサーバー API を追加した (予約の取り込み・ドロップログの同期。読み取り専用で EDCB へは GET だけ) → 2026-12-09
 - DTCP-IP の外部録画を Web 画面で再生できない不具合 (動画 MIME 型の取り出し漏れ) → 2026-12-02
 - DTCP-IP 再生の開始失敗の理由を Service のログへ残す → 2026-12-02
@@ -184,6 +185,20 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
 ## 2026-12-09
+
+### EDCB 連携の画面を追加した (予約の取り込み・ドロップ情報の同期)
+
+- **画面**: `client/src/views/Edcb.vue` を追加し、ルーティングは `/#/edcb` (`client/src/router.ts`)、ナビゲーションは「転送管理」の直後に「EDCB 連携」(`mdi-video-box`) を追加 (`client/src/model/state/navigation/NavigationState.ts`)。2 つの区画にした — (1) 予約の取り込み、(2) ドロップ情報の同期
+- **管理者限定**: 転送管理 (`client/src/views/Transfers.vue`) と同じ扱いで、最初に `IAuthApiModel.getStatus()` を読み、認証が有効で管理者でなければ警告を出して API を呼ばない。サーバー設定を開けるかは既存の `canOpenServerSettings()` (`client/src/util/ServerSettingsAccessUtil.ts`) で判定する
+- **予約の取り込み**: 「EDCB から読み込む」で `GET /api/edcb/reserves` の計画を一覧する (開始日時・番組名・局名・状態)。状態は `importable` / `duplicate` / `unknownChannel` / `ended` / `disabled` を「取り込み可 / 重複 / 局が不明 / 終了 / 無効」のチップで出し、**選べるのは importable の行だけ** (それ以外の行はチェックボックスと行クリックの両方が無効)。「すべて選択」「選択を解除」があり、**初期状態は何も選択しない**。「選択した N 件を取り込む」は確認ダイアログを出し、中に「EDCB 側の予約は残るので、両方で録画されます。チューナー数と空き容量を確認してください。」とそのまま表示する。実行後は成功 / 失敗の件数と失敗理由 (ID と理由文) を結果パネルへ出し、一覧を読み直して選択を初期状態へ戻す
+- **ドロップ情報の同期**: 「確認」で `GET /api/edcb/drops` の対応づけ予定を (番組名・drops・scrambles、補足として録画 ID とベースネーム) と件数で一覧する。「N 件を同期」は確認ダイアログ付きで `POST /api/edcb/drops/sync` を呼び、保存件数と未保存の理由を表示する。`synced: false` はスキップと失敗の区別が API 上で返らないため、文言を「未保存」にして理由文をそのまま並べた
+- **ページ分割**: 件数が数百〜数千になるため表示は 50 件 / ページ (`EDCB_PAGE_SIZE`)。`v-pagination` を使い、狭い画面では表示ボタン数を 3 に減らす (`client/src/views/SeriesPending.vue` と同じ形)。送られてきた配列は並べ替えも切り出しもせず、予約は開始日時の昇順で安定化してから切り出す
+- **二重実行**: 読み込み・取り込み・同期すべてを `busy` にまとめ、実行中は両区画の操作ボタンと確認ダイアログの送信ボタンを無効にする。取得は世代番号を持っており、古い応答が新しい一覧を上書きしない (`client/src/model/state/edcb/EdcbState.ts`)
+- **未設定の案内**: 503 (`EdcbIsNotConfigured`) と URL 不正 (`EdcbUrlIsInvalid`) は `client/src/util/EdcbViewUtil.ts` の `describeEdcbApiError` で振り分け、`client/src/components/edcb/EdcbUnconfiguredGuide.vue` が config.yml の `edcb.url` の書き方 (例・http/https 制限・再起動不要) と「サーバー設定を開く」導線 (`/settings/system?tab=config&keyword=edcb`) を出す。502 (`EdcbRequestFailed` / ページング途中打ち切り) は再試行を促す文言へ分ける
+- **狭い画面**: 表は `client/src/components/reserves/ReservesTableItems.vue` と同じ作りで、`smAndDown` では日付・時間・局名列を隠し、番組名の下に 1 行へまとめて出す。列は `min-width: 0` と `word-break` で折り返し、320 / 390 / 768 / 1280px で横はみ出しがないことを検証した
+- **型・DI**: `client/src/model/api/edcb/` (`IEpcbApiModel` / `EdcbApiModel`) と `client/src/model/state/edcb/` (`IEpcbState` / `EdcbState`) を追加し、`client/src/model/ModelContainerSetter.ts` に登録。表示用の行モデルは `client/src/model/api/edcb/EdcbViewTypes.ts`。局名はクライアント側の `IChannelModel` から半角表示設定に従って引く
+- **テスト**: `test/ut/client-edcb-view-util.test.js` (状態の文言・エラーの振り分け・結果の集計・ページ分割・日時整形)。`test/e2e/edcb.spec.mjs` (読み込み・選択制限・確認文言・結果と読み直し・同期・503 と 502・二重実行・4 幅ではみ出し)。`test/e2e/mobile.spec.mjs` に WebKit (iPhone SE / iPhone 14 Pro / iPad) での操作確認を 1 件追加。`test/e2e/screen-audit.spec.mjs` の画面一覧とスタブに `/edcb` を加えた
+- 注意: 実 EDCB 機器での確認は未実施 (サーバー API と同じく応答 XML とドロップ数値の意味は EDCB 側の仕様に依存)。局名は EPGStation の局情報から引くため、EDCB 側の局が EPGStation に無ければ「局不明」となる (その行は取り込み不可)。ドロップ同期のスキップと失敗は API が区別しないため、画面上も区別できない
 
 ### EDCB 連携のサーバー API を追加した (予約の取り込み・ドロップログの同期)
 
