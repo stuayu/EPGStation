@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { createHash } from 'crypto';
 import { mkdirp } from 'mkdirp';
 import * as path from 'path';
 
@@ -137,14 +138,151 @@ namespace FileUtil {
         return new Promise<void>((reslove, reject) => {
             fs.rename(src, dest, async err => {
                 if (err) {
-                    await FileUtil.unlink(dest).catch(() => {});
-
                     reject(err);
                 } else {
                     reslove();
                 }
             });
         });
+    };
+
+    const LINK_UNSUPPORTED_CODES = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']);
+
+    const getFileHash = async (filePath: string): Promise<string> => {
+        const hash = createHash('sha256');
+        for await (const chunk of fs.createReadStream(filePath)) {
+            hash.update(chunk);
+        }
+        return hash.digest('hex');
+    };
+
+    // ハードリンク非対応のボリューム用。EXCL で占有して検証後に確定するが、
+    // プロセス強制終了時はコピー先に未完了ファイルが残る可能性がある。コピー元は先行削除しない。
+    const copyToExclusiveDestination = async (src: string, dest: string): Promise<void> => {
+        const srcStats = await FileUtil.stat(src);
+        const destination = await fs.promises.open(dest, 'wx', srcStats.mode & 0o777);
+        let initialError: unknown;
+
+        const input = fs.createReadStream(src);
+        const output = destination.createWriteStream({ autoClose: false });
+        try {
+            await new Promise<void>((resolve, reject) => {
+                const onError = (error: Error): void => {
+                    input.destroy();
+                    output.destroy();
+                    reject(error);
+                };
+                input.once('error', onError);
+                output.once('error', onError);
+                output.once('finish', resolve);
+                input.pipe(output);
+            });
+            await destination.sync();
+            if ((await getFileHash(src)) !== (await getFileHash(dest))) {
+                throw new Error('DestinationVerificationFailed');
+            }
+            output.destroy();
+            await destination.close();
+        } catch (err) {
+            initialError = err;
+            const openStats = await destination.stat().catch(() => null);
+            output.destroy();
+            await destination.close().catch(() => {});
+            const pathStats = await FileUtil.stat(dest).catch(() => null);
+            if (
+                openStats !== null &&
+                pathStats !== null &&
+                openStats.ino !== 0 &&
+                openStats.dev === pathStats.dev &&
+                openStats.ino === pathStats.ino
+            ) {
+                await FileUtil.unlink(dest).catch(() => {});
+            }
+            throw initialError;
+        } finally {
+            await destination.close().catch(() => {});
+        }
+    };
+
+    /**
+     * 既存のコピー先を上書きせず、コピー元を残してファイルをコピーする。
+     * @param src コピー元
+     * @param dest コピー先
+     * @return Promise<void>
+     */
+    export const copyFileNoReplace = async (src: string, dest: string): Promise<void> => {
+        if (path.resolve(src) === path.resolve(dest)) {
+            throw new Error('SourceAndDestinationAreSame');
+        }
+
+        const sourceStats = await FileUtil.stat(src);
+        const stagingDirectory = await fs.promises.mkdtemp(path.join(path.dirname(dest), '.epgstation-copy-'));
+        const stagedPath = path.join(stagingDirectory, path.basename(dest));
+        let operationError: unknown;
+
+        try {
+            await fs.promises.copyFile(src, stagedPath, fs.constants.COPYFILE_EXCL);
+            const [sourceStatsAfterCopy, stagedStats] = await Promise.all([
+                FileUtil.stat(src),
+                FileUtil.stat(stagedPath),
+            ]);
+            if (
+                sourceStatsAfterCopy.dev !== sourceStats.dev ||
+                sourceStatsAfterCopy.ino !== sourceStats.ino ||
+                sourceStatsAfterCopy.size !== sourceStats.size ||
+                sourceStatsAfterCopy.mtimeMs !== sourceStats.mtimeMs ||
+                stagedStats.size !== sourceStats.size
+            ) {
+                throw new Error('SourceChangedDuringCopy');
+            }
+
+            // link() claims the destination atomically and fails with EEXIST instead of replacing it.
+            try {
+                await fs.promises.link(stagedPath, dest);
+            } catch (err: any) {
+                if (LINK_UNSUPPORTED_CODES.has(err?.code)) {
+                    await copyToExclusiveDestination(stagedPath, dest);
+                } else {
+                    throw err;
+                }
+            }
+        } catch (err) {
+            operationError = err;
+        }
+
+        await fs.promises.rm(stagingDirectory, { recursive: true, force: true }).catch(err => {
+            operationError ??= err;
+        });
+        if (operationError !== undefined) throw operationError;
+    };
+
+    /**
+     * 同一ファイルシステム内で、既存のコピー先を上書きせずにハードリンクを作る。
+     * コピー元は残すため、呼び出し側はDB更新後など必要なタイミングで削除できる。
+     * @param src コピー元
+     * @param dest コピー先
+     * @return Promise<void>
+     */
+    export const linkNoReplace = async (src: string, dest: string): Promise<void> => {
+        if (path.resolve(src) === path.resolve(dest)) {
+            throw new Error('SourceAndDestinationAreSame');
+        }
+        await fs.promises.link(src, dest);
+    };
+
+    /**
+     * 同一ファイルシステム内で、既存のコピー先を上書きせずに移動する。
+     * @param src 移動元
+     * @param dest 移動先
+     * @return Promise<void>
+     */
+    export const renameNoReplace = async (src: string, dest: string): Promise<void> => {
+        if (path.resolve(src) === path.resolve(dest)) {
+            throw new Error('SourceAndDestinationAreSame');
+        }
+
+        await FileUtil.linkNoReplace(src, dest);
+        await FileUtil.unlink(src);
     };
 
     /**
@@ -172,15 +310,7 @@ namespace FileUtil {
      * @return Promise<void>
      */
     export const move = async (src: string, dest: string): Promise<void> => {
-        try {
-            await FileUtil.copyFile(src, dest);
-        } catch (err: any) {
-            await FileUtil.unlink(dest).catch(() => {});
-
-            throw err;
-        }
-
-        // delete old file
+        await FileUtil.copyFileNoReplace(src, dest);
         await FileUtil.unlink(src);
     };
 

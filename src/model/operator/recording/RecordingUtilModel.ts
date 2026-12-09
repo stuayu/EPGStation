@@ -61,14 +61,14 @@ class RecordingUtilModel implements IRecordingUtilModel {
      * @param isEnableTmp: 一時保存ディレクトリを使用するか
      * @return Promise<RecFilePathInfo> 保存先ファイルパス
      */
-    public async getRecPath(reserve: Reserve, isEnableTmp: boolean): Promise<RecFilePathInfo> {
+    public async getRecPath(reserve: Reserve, isEnableTmp: boolean, reserveFile = false): Promise<RecFilePathInfo> {
         // ロック取得
         const exeId = await this.executeManagementModel.getExecution(
             RecordingUtilModel.GET_REC_PATH_PRIORITY,
             RecordingUtilModel.GET_REC_PATH_LOCK_TIMEOUT,
         );
 
-        return await this._getRecPath(reserve, isEnableTmp).finally(() => {
+        return await this._getRecPath(reserve, isEnableTmp, reserveFile).finally(() => {
             // 必ずロックを開放するようにする
             this.executeManagementModel.unLockExecution(exeId);
         });
@@ -158,7 +158,7 @@ class RecordingUtilModel implements IRecordingUtilModel {
      * @param isEnableTmp: 一時保存ディレクトリを使用するか
      * @return Promise<RecFilePathInfo> 保存先ファイルパス
      */
-    private async _getRecPath(reserve: Reserve, isEnableTmp: boolean): Promise<RecFilePathInfo> {
+    private async _getRecPath(reserve: Reserve, isEnableTmp: boolean, reserveFile: boolean): Promise<RecFilePathInfo> {
         // 親ディレクトリ
         let parentDir: RecordedDirInfo | null = null;
         let subDir = ''; // サブディレクトリ
@@ -226,7 +226,14 @@ class RecordingUtilModel implements IRecordingUtilModel {
             }
         }
 
-        const newFileName = await this.getFileName(parentDir.path, subDir, fileName, this.config.recordedFileExtension);
+        const newFileName = await this.getFileName(
+            parentDir.path,
+            subDir,
+            fileName,
+            this.config.recordedFileExtension,
+            0,
+            reserveFile,
+        );
 
         return {
             parendDir: parentDir,
@@ -250,16 +257,28 @@ class RecordingUtilModel implements IRecordingUtilModel {
         fileName: string,
         extension: string,
         conflict: number = 0,
+        reserveFile = false,
     ): Promise<string> {
         const conflictStr = conflict === 0 ? '' : `(${conflict})`;
         const newFileName = `${fileName}${conflictStr}${extension}`;
         const fileFullPath = path.join(parentDir, subDir, newFileName);
 
+        if (reserveFile === true) {
+            try {
+                const reservation = await fs.promises.open(fileFullPath, 'wx');
+                await reservation.close();
+                return newFileName;
+            } catch (error) {
+                if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+                return this.getFileName(parentDir, subDir, fileName, extension, conflict + 1, true);
+            }
+        }
+
         try {
             await FileUtil.stat(fileFullPath);
-
-            return this.getFileName(parentDir, subDir, fileName, extension, conflict + 1);
-        } catch (err: any) {
+            return this.getFileName(parentDir, subDir, fileName, extension, conflict + 1, false);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
             return newFileName;
         }
     }
@@ -284,29 +303,16 @@ class RecordingUtilModel implements IRecordingUtilModel {
         // 本来の保存先を取得
         const newRecPath = await this.getRecPath(reserve, false);
 
-        // rename で移動可能か試す
-        let isSuccessRenameFile = false;
         this.log.system.info(`move file: ${oldVideoFilePath} -> ${newRecPath.fullPath}`);
         try {
-            await FileUtil.rename(oldVideoFilePath, newRecPath.fullPath);
-            isSuccessRenameFile = true;
-        } catch (err: any) {
-            this.log.system.debug(`rename file error: ${oldVideoFilePath} -> ${newRecPath.fullPath}`);
-            this.log.system.debug(err);
+            await FileUtil.linkNoReplace(oldVideoFilePath, newRecPath.fullPath);
+        } catch (linkError) {
+            this.log.system.debug(`hardlink unavailable, copying file: ${oldVideoFilePath} -> ${newRecPath.fullPath}`);
+            this.log.system.debug(linkError);
+            await FileUtil.copyFileNoReplace(oldVideoFilePath, newRecPath.fullPath);
         }
 
-        // rename で移動できなかった場合はコピーrecordedTmp から本来の保存先へコピー
-        if (isSuccessRenameFile === false) {
-            try {
-                await FileUtil.copyFile(oldVideoFilePath, newRecPath.fullPath);
-            } catch (err: any) {
-                this.log.system.error(`copy file error: ${oldVideoFilePath} -> ${newRecPath.fullPath}`);
-
-                throw err;
-            }
-        }
-
-        // VideoFile DB 更新
+        // DB を先に更新する。更新前に元ファイルを消すと、途中終了で DB から辿れなくなる。
         try {
             await this.videoFileDB.updateFilePath({
                 videoFileId: videoFileId,
@@ -314,42 +320,20 @@ class RecordingUtilModel implements IRecordingUtilModel {
                 filePath: path.join(newRecPath.subDir, newRecPath.fileName),
             });
         } catch (err: any) {
-            // DB 更新失敗
             this.log.system.error(`update VideoFileDB path error: ${videoFileId}`);
             this.log.system.error(err);
-
-            if (isSuccessRenameFile === true) {
-                // rename したファイルを元に戻す
-                this.log.system.info(`rollback renamed file: ${newRecPath.fullPath} -> ${oldVideoFilePath}`);
-                try {
-                    await FileUtil.rename(newRecPath.fullPath, oldVideoFilePath);
-                } catch (e: any) {
-                    this.log.system.error(`rollback renamed file error: ${newRecPath.fullPath} -> ${oldVideoFilePath}`);
-                    this.log.system.error(e);
-                    throw err;
-                }
-            } else {
-                // コピーしたファイルを削除する
-                this.log.system.info(`delete copied file: ${newRecPath.fullPath}`);
-                try {
-                    await FileUtil.unlink(newRecPath.fullPath);
-                } catch (e: any) {
-                    this.log.system.error(`delete copied file error: ${newRecPath.fullPath}`);
-                    this.log.system.error(e);
-                    throw err;
-                }
-            }
+            this.log.system.error(
+                `preserving source and destination after DB update failure: ${oldVideoFilePath} -> ${newRecPath.fullPath}`,
+            );
+            throw err;
         }
 
-        // rename で移動できなかった場合は recordedTmp にある古いファイルを削除する
-        if (isSuccessRenameFile === false) {
-            this.log.system.info(`delete old file: ${oldVideoFilePath}`);
-            try {
-                await FileUtil.unlink(oldVideoFilePath);
-            } catch (err: any) {
-                this.log.system.error(`delete old file error: ${oldVideoFilePath}`);
-                throw err;
-            }
+        // DB が新しいパスを参照した後にだけ、一時領域の元ファイルを削除する。
+        try {
+            await FileUtil.unlink(oldVideoFilePath);
+        } catch (err: any) {
+            this.log.system.error(`delete old file error: ${oldVideoFilePath}`);
+            throw err;
         }
 
         return newRecPath.fullPath;

@@ -1,6 +1,7 @@
 import { inject, injectable } from 'inversify';
 import * as path from 'path';
 import FileUtil from '../../../../util/FileUtil';
+import { belongsToHlsStream } from './HLSFileOwnership';
 import ILogger from '../../../ILogger';
 import ILoggerModel from '../../../ILoggerModel';
 import IHLSFileDeleterModel, { HLSFileDeleterOption } from './IHLSFileDeleterModel';
@@ -34,35 +35,11 @@ export default class HLSFileDeleterModel implements IHLSFileDeleterModel {
             throw new Error('HLSFileDeleterOptionIsNull');
         }
 
-        this.log.stream.info(`delete all hls files: ${this.option.streamId}`);
-        await this.deleteFile(0);
-    }
-
-    /**
-     * ファイルの削除
-     * @param fileNum: 残すファイル数 0 なら全て削除
-     * @return Promise<void>;
-     */
-    private async deleteFile(fileNum: number): Promise<void> {
-        if (this.option === null) {
-            throw new Error('HLSFileDeleterOptionIsNull');
-        }
-
-        const option: HLSFileDeleterOption = this.option;
-
-        let targetFiles = (await FileUtil.readDir(this.option.streamFilePath)).filter(file => {
-            return (
-                (fileNum === 0 && file.match('.m3u8') && file.match(`stream${option.streamId}`)) ||
-                file.match(`stream${option.streamId}`)
-            );
-        });
-
-        targetFiles = targetFiles.sort();
-
-        for (let i = 0; i < targetFiles.length - fileNum; i++) {
-            if (typeof targetFiles[i] !== 'undefined' && targetFiles[i] !== '.gitkeep') {
-                await this.unlink(path.join(this.option.streamFilePath, targetFiles[i]), targetFiles[i]);
-            }
+        const { streamId, streamFilePath } = this.option;
+        this.log.stream.info(`delete all hls files: ${streamId}`);
+        const entries = await FileUtil.readDir(streamFilePath);
+        for (const file of entries.filter(name => belongsToHlsStream(name, streamId)).sort()) {
+            await this.unlink(path.join(streamFilePath, file), file);
         }
     }
 

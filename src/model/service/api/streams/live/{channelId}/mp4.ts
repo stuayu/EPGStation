@@ -3,32 +3,20 @@ import { beginPlaybackSession, failPlaybackSession } from '../../../../../api/st
 import IStreamApiModel, { StreamResponse } from '../../../../../api/stream/IStreamApiModel';
 import container from '../../../../../ModelContainer';
 import * as api from '../../../../api';
+import DirectStreamKeep from '../../../../stream/util/DirectStreamKeep';
 
 export const get: Operation = async (req, res) => {
     const streamApiModel = container.get<IStreamApiModel>('IStreamApiModel');
 
-    let isClosed: boolean = false;
     let result: StreamResponse;
-    let keepTimer: ReturnType<typeof setTimeout>;
+    const lifecycle = new DirectStreamKeep(streamApiModel);
 
-    const stop = async () => {
-        clearInterval(keepTimer);
-
-        if (typeof result === 'undefined') {
-            return;
-        }
-
-        await streamApiModel.stop(result.streamId, true, 'client-close');
-    };
-
-    // req の close は GET リクエスト本文の受信完了でも発火し得るため使用しない。
-    // クライアントが実際に切断した場合だけ、出力レスポンス側でストリームを停止する。
-    res.on('close', async () => {
-        if (res.writableEnded === true) {
-            return;
-        }
-        isClosed = true;
-        await stop();
+    // GET request close may mean the body was received successfully. Observe the response only.
+    res.once('close', () => {
+        void lifecycle.closeSafely();
+    });
+    res.once('finish', () => {
+        void lifecycle.closeSafely();
     });
 
     const streamOption = api.parseStreamModeOrProfile(req, res);
@@ -47,25 +35,16 @@ export const get: Operation = async (req, res) => {
             profile: streamOption.profile,
             audioTrack: streamOption.audioTrack,
         });
-        keepTimer = setInterval(() => {
-            try {
-                streamApiModel.keep(result.streamId);
-            } catch {
-                clearInterval(keepTimer);
-            }
-        }, 10 * 1000);
+        if ((await lifecycle.start(result.streamId)) === false) return;
     } catch (err: unknown) {
         failPlaybackSession(playbackSession);
+        if (lifecycle.isClosed === true) return;
         api.responseStreamStartError(res, err);
 
         return;
     }
 
-    if (isClosed !== false) {
-        await stop();
-
-        return;
-    }
+    if (lifecycle.isClosed === true) return;
 
     res.setHeader('Content-Type', 'video/mp4');
     res.status(200);

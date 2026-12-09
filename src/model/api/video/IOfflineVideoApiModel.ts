@@ -14,6 +14,7 @@ export default interface IOfflineVideoApiModel {
         profile: string,
         audioTrack?: apid.AudioTrackSpecifier,
         format?: apid.OfflineVideoFormat,
+        signal?: AbortSignal,
     ): Promise<OfflineVideoStreamResult>;
     getOriginalFilePath(videoFileId: apid.VideoFileId): Promise<{ path: string } | null>;
     getOriginalMpeg2FilePath(videoFileId: apid.VideoFileId): Promise<{ path: string } | null>;
