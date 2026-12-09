@@ -27,6 +27,8 @@ export {
     OFFLINE_API_CACHE_MAX_BYTES,
     OFFLINE_API_CACHE_MAX_ITEMS,
 };
+import { runIndexedDbTransaction } from './IndexedDbTransaction';
+
 const DB_NAME = 'epgstation-offline-api';
 const STORE_NAME = 'responses';
 
@@ -39,22 +41,22 @@ const openDatabase = (): Promise<IDBDatabase> =>
         request.onerror = () => reject(request.error);
     });
 
-const withStore = async <T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, done: (value: T) => void, fail: (error: unknown) => void) => void): Promise<T> => {
+const withStore = async <T>(
+    mode: IDBTransactionMode,
+    run: (store: IDBObjectStore, done: (value: T) => void) => void,
+): Promise<T> => {
     const db = await openDatabase();
-    return new Promise<T>((resolve, reject) => {
+    try {
         const tx = db.transaction(STORE_NAME, mode);
-        run(tx.objectStore(STORE_NAME), resolve, reject);
-        tx.oncomplete = () => db.close();
-        tx.onerror = tx.onabort = () => {
-            db.close();
-            reject(tx.error);
-        };
-    });
+        return await runIndexedDbTransaction<T>(tx, done => run(tx.objectStore(STORE_NAME), done));
+    } finally {
+        db.close();
+    }
 };
 
 export default class OfflineApiCache {
     public static async get(key: string): Promise<OfflineApiCacheRecord | null> {
-        return withStore('readwrite', (store, done, fail) => {
+        return withStore('readwrite', (store, done) => {
             const request = store.get(key);
             request.onsuccess = () => {
                 const record = request.result as OfflineApiCacheRecord | undefined;
@@ -63,12 +65,11 @@ export default class OfflineApiCache {
                 store.put(record);
                 done(record);
             };
-            request.onerror = () => fail(request.error);
         });
     }
 
     public static async getLatestMatching(url: string, user: string): Promise<OfflineApiCacheRecord | null> {
-        return withStore('readwrite', (store, done, fail) => {
+        return withStore('readwrite', (store, done) => {
             const request = store.getAll();
             request.onsuccess = () => {
                 const records = request.result as OfflineApiCacheRecord[];
@@ -81,7 +82,6 @@ export default class OfflineApiCache {
                 store.put(matching);
                 done(matching);
             };
-            request.onerror = () => fail(request.error);
         });
     }
 
@@ -89,35 +89,34 @@ export default class OfflineApiCache {
         const size = new Blob([JSON.stringify(record.response)]).size;
         if (size > OFFLINE_API_CACHE_MAX_BYTES) return;
         const entry = { ...record, timeInsensitiveUrl: createOfflineApiCacheTimeInsensitiveUrl(record.url), size };
-        const all = await withStore<OfflineApiCacheRecord[]>('readonly', (store, done, fail) => {
+        const write = (retry: boolean): Promise<void> => withStore('readwrite', (store, done) => {
             const request = store.getAll();
-            request.onsuccess = () => done(request.result);
-            request.onerror = () => fail(request.error);
-        });
-        const evictions = selectOfflineApiCacheEvictions(
-            all.filter(item => item.key !== record.key),
-            size,
-        );
-        try {
-            await withStore<void>('readwrite', (store, done) => {
+            request.onsuccess = () => {
+                const all = (request.result as OfflineApiCacheRecord[]).filter(item => item.key !== entry.key);
+                const evictions = selectOfflineApiCacheEvictions(all, size);
+                if (retry) {
+                    const oldest = all
+                        .filter(item => !evictions.includes(item.key))
+                        .sort((a, b) => (a.accessedAt ?? a.savedAt) - (b.accessedAt ?? b.savedAt))[0];
+                    if (oldest !== undefined) evictions.push(oldest.key);
+                }
                 for (const key of evictions) store.delete(key);
                 store.put(entry);
                 done(undefined);
-            });
-        } catch {
-            await withStore<void>('readwrite', (store, done) => {
-                const oldestItems = [...all].sort((a, b) => (a.accessedAt ?? a.savedAt) - (b.accessedAt ?? b.savedAt));
-                for (const item of oldestItems.slice(0, Math.max(1, evictions.length))) store.delete(item.key);
-                store.put(entry);
-                done(undefined);
-            });
+            };
+        });
+        try {
+            await write(false);
+        } catch (error) {
+            if (!(error instanceof DOMException) || error.name !== 'QuotaExceededError') throw error;
+            await write(true);
         }
     }
 
     public static async clear(): Promise<void> {
         await withStore<void>('readwrite', (store, done) => {
             store.clear();
-            store.transaction.addEventListener('complete', () => done(undefined), { once: true });
+            done(undefined);
         });
     }
 }

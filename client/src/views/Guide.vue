@@ -215,6 +215,8 @@ class Guide extends Vue {
     private lastOnAirRefreshAt = 0;
     // 最小間隔内に来た更新を繰り越すためのタイマー
     private pendingRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    private guideRenderGeneration = 0;
+    private pendingOnAirRefresh = false;
     // socket.io の通知はメソッドで受ける (クラスフィールドのコールバックだと this が Vue インスタンスにならず、画面へ反映されない)
     public onUpdateOnAirProgram(): void {
         void this.refreshByOnAirUpdate();
@@ -472,11 +474,22 @@ class Guide extends Vue {
         return true;
     }
 
+    private flushPendingOnAirRefresh(): void {
+        if (this.pendingOnAirRefresh === false) return;
+        this.pendingOnAirRefresh = false;
+        void this.refreshGuide();
+    }
+
     /**
      * スクロール位置を保ったまま番組表を取り直す。
      * 短時間に何度も呼ばれうるため間引く
      */
     private async refreshGuide(): Promise<void> {
+        if (this.isLoading === true) {
+            this.pendingOnAirRefresh = true;
+            return;
+        }
+
         const now = new Date().getTime();
         const wait = Guide.ON_AIR_REFRESH_INTERVAL - (now - this.lastOnAirRefreshAt);
         if (wait > 0) {
@@ -494,24 +507,28 @@ class Guide extends Vue {
         this.lastOnAirRefreshAt = now;
 
         // 取り直しでスクロール位置が飛ばないように退避しておく
+        const generation = this.guideRenderGeneration;
         const scroller = this.getScrollerElement();
         const left = scroller?.scrollLeft ?? 0;
         const top = scroller?.scrollTop ?? 0;
         try {
-            await this.guideState.fetchGuide(this.createFetchGuideOption());
-            if (!this.$refs.programs) return;
+            const isCurrent = await this.guideState.fetchGuide(this.createFetchGuideOption());
+            if (isCurrent !== true || generation !== this.guideRenderGeneration || !this.$refs.programs) return;
             this.setDisplayRange();
             this.guideState.createProgramDoms(typeof this.$route.query.channelId !== 'undefined');
             // 生成し直した番組 DOM を描画領域へ流し込む。
             // これを呼ばないとデータだけ新しくなり画面は古いままになる
             await this.renderProgramDoms();
+            if (generation !== this.guideRenderGeneration) return;
             this.$nextTick(() => {
+                if (generation !== this.guideRenderGeneration) return;
                 const target = this.getScrollerElement();
                 if (target === null) return;
                 target.scrollLeft = left;
                 target.scrollTop = top;
             });
         } catch (err) {
+            if (generation !== this.guideRenderGeneration) return;
             // 番組表の自動更新に失敗しても、表示中の内容はそのまま使えるので黙って諦める
             console.error(err);
         }
@@ -519,15 +536,24 @@ class Guide extends Vue {
 
     @Watch('$route', { immediate: true, deep: true })
     public onUrlChange(): void {
+        const generation = ++this.guideRenderGeneration;
+        this.pendingOnAirRefresh = false;
+        if (this.pendingRefreshTimer !== null) {
+            clearTimeout(this.pendingRefreshTimer);
+            this.pendingRefreshTimer = null;
+        }
         this.isLoading = true;
         this.guideState.clearDate();
         this.$nextTick(async () => {
+            if (generation !== this.guideRenderGeneration) return;
             this.setSizeSetting();
             this.updateBaseSize();
             // 番組表データ取得
             try {
-                await this.guideState.fetchGuide(this.createFetchGuideOption());
+                const isCurrent = await this.guideState.fetchGuide(this.createFetchGuideOption());
+                if (isCurrent !== true || generation !== this.guideRenderGeneration) return;
             } catch (err) {
+                if (generation !== this.guideRenderGeneration) return;
                 this.isLoading = false;
                 this.snackbarState.open({
                     text: '番組表情報の取得に失敗しました',
@@ -537,12 +563,15 @@ class Guide extends Vue {
 
                 // データ取得完了を通知
                 await this.scrollState.emitDoneGetData();
+                if (generation !== this.guideRenderGeneration) return;
+                this.flushPendingOnAirRefresh();
 
                 return;
             }
 
             // データ取得完了を通知
             await this.scrollState.emitDoneGetData();
+            if (generation !== this.guideRenderGeneration) return;
 
             const scroller = this.getScrollerElement();
             if (scroller !== null) {
@@ -570,10 +599,12 @@ class Guide extends Vue {
                     }
 
                     await this.renderProgramDoms(100);
+                    if (generation !== this.guideRenderGeneration) return;
 
                     // 番組を指定して開かれたときは、その番組の位置へ合わせる (スクロール位置の復元時は復元を優先する)
                     if (wasHistoryRestored === false) {
                         await this.focusRequestedProgram(scroller);
+                        if (generation !== this.guideRenderGeneration) return;
                     }
 
                     // 番組表を矢印キーで操作できるようにフォーカスする
@@ -588,7 +619,9 @@ class Guide extends Vue {
             }
 
             this.$nextTick(() => {
+                if (generation !== this.guideRenderGeneration) return;
                 this.isLoading = false;
+                this.flushPendingOnAirRefresh();
             });
         });
     }
@@ -605,6 +638,7 @@ class Guide extends Vue {
         const content = this.$refs.content as HTMLElement;
 
         // 時刻線要素を退避
+        const generation = this.guideRenderGeneration;
         const timeline = content.getElementsByClassName('time-line')[0];
 
         // 追加する前に前回の子要素を削除
@@ -623,6 +657,7 @@ class Guide extends Vue {
         if (waitTime > 0) {
             await Util.sleep(waitTime);
         }
+        if (generation !== this.guideRenderGeneration) return;
 
         this.setDisplayRange();
         this.updateVisibleProgramDoms();

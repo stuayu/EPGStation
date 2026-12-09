@@ -19,6 +19,8 @@ export default class RecordedDetailState implements IRecordedDetailState {
     private recordedItem: apid.RecordedItem | null = null;
     private displayData: RecordedDisplayData | null = null;
     private recordingSessions: apid.RecordingSessionItem[] = [];
+    private fetchGeneration = 0;
+    private activeRecordedId: apid.RecordedId | null = null;
 
     constructor(
         @inject('IRecordedApiModel') recordedApiModel: IRecordedApiModel,
@@ -36,16 +38,36 @@ export default class RecordedDetailState implements IRecordedDetailState {
      * 取得した録画情報をクリア
      */
     public clearData(): void {
+        this.fetchGeneration++;
+        this.activeRecordedId = null;
         this.recordedItem = null;
         this.displayData = null;
         this.recordingSessions = [];
     }
 
     public async fetchData(recordedId: apid.RecordedId, isHalfWidth: boolean): Promise<void> {
-        this.recordedItem = await this.recordedApiModel.get(recordedId, isHalfWidth);
-        this.displayData = this.recordedUtil.convertRecordedItemToDisplayData(this.recordedItem, isHalfWidth);
-        const sessions = await this.recordedApiModel.getRecordingSessions(recordedId);
-        this.recordingSessions = sessions.sessions;
+        if (this.activeRecordedId !== recordedId) {
+            this.clearData();
+            this.activeRecordedId = recordedId;
+        }
+        const generation = ++this.fetchGeneration;
+
+        try {
+            const recordedItem = await this.recordedApiModel.get(recordedId, isHalfWidth);
+            if (generation !== this.fetchGeneration || this.activeRecordedId !== recordedId) return;
+
+            this.recordedItem = recordedItem;
+            this.displayData = this.recordedUtil.convertRecordedItemToDisplayData(recordedItem, isHalfWidth);
+
+            const sessions = await this.recordedApiModel.getRecordingSessions(recordedId);
+            if (generation !== this.fetchGeneration || this.activeRecordedId !== recordedId) return;
+
+            this.recordingSessions = sessions.sessions;
+        } catch (error) {
+            // 遷移・再取得後の古い要求の失敗は、現在画面のエラーとして伝えない。
+            if (generation !== this.fetchGeneration || this.activeRecordedId !== recordedId) return;
+            throw error;
+        }
     }
 
     public getRecordingSessions(): apid.RecordingSessionItem[] {

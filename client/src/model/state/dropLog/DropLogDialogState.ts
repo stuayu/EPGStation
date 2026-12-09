@@ -8,6 +8,7 @@ export default class DropLogDialogState implements IDropLogDialogState {
     private dropLogApiModel: IDropLogApiModel;
     private name: string = '';
     private dropLogStr: string | null = null;
+    private requestGeneration = 0;
 
     constructor(@inject('IDropLogApiModel') dropLogApiModel: IDropLogApiModel) {
         this.dropLogApiModel = dropLogApiModel;
@@ -18,6 +19,7 @@ export default class DropLogDialogState implements IDropLogDialogState {
      * @param name: string
      */
     public setName(name: string): void {
+        this.requestGeneration++;
         this.name = name;
     }
 
@@ -27,8 +29,11 @@ export default class DropLogDialogState implements IDropLogDialogState {
      * @return Promise<void>
      */
     public async fetchData(dropLogFileId: apid.DropLogFileId): Promise<void> {
+        const generation = ++this.requestGeneration;
         this.dropLogStr = null;
-        this.dropLogStr = await this.dropLogApiModel.get(dropLogFileId);
+        const dropLog = await this.dropLogApiModel.get(dropLogFileId);
+        if (generation !== this.requestGeneration) return;
+        this.dropLogStr = dropLog;
     }
 
     /**
