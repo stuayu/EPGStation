@@ -12,7 +12,7 @@
     "dependencies": {
         "@capacitor/core": "8.6.2",
         "@mdi/font": "7.4.47",
-        "axios": "1.18.1",
+        "axios": "1.21.1",
         "dplayer": "github:libratechw/DPlayer#8e49bb76cdd14a69fa5e822d2d1e5800c4aaa512",
         "eventemitter2": "6.4.9",
         "gridstack": "14.1.1",
@@ -29,7 +29,7 @@
         "smoothscroll-polyfill": "0.4.4",
         "socket.io-client": "4.8.3",
         "typeface-roboto": "1.1.13",
-        "vue": "3.5.40",
+        "vue": "3.5.46",
         "vue-facing-decorator": "3.0.4",
         "vue-router": "5.2.0",
         "vuetify": "4.1.6",
@@ -43,7 +43,7 @@
         "@vitejs/plugin-vue": "6.0.8",
         "sass": "1.102.0",
         "typescript": "6.0.3",
-        "vite": "8.1.5",
+        "vite": "8.4.0",
         "vue-tsc": "3.3.8"
     },
     "allowScripts": {
