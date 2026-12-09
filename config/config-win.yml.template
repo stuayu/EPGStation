@@ -219,6 +219,12 @@ recorded:
 # importWatchMissingGraceSec: 3600 # delete のとき、無くなってから登録を削除するまでの猶予 (秒)。共有フォルダーの一時的な切断への安全装置
 # importWatchOnDirRemoved: keep # importDirs から外したとき。keep: 「設定から外れた」の印を付けて残す / delete: 猶予の後に登録だけを削除する
 
+# ===== EDCB 連携 =====
+# EDCB サーバのベース URL (読み取り専用。EDCB へは GET だけを送ります)。
+# 未設定 (コメントアウトのまま) だと EDCB API (/api/edcb/*) は 503 を返します。http / https のみ
+# edcb:
+#     url: 'http://192.168.0.10:5510'
+
 # thumbnail: '%ROOT%/thumbnail'
 # thumbnailSize: 480x270
 # thumbnailPosition: 5

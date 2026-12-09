@@ -110,6 +110,8 @@ const ADMIN_API_PREFIXES: readonly string[] = [
     '/series/quality-inspection',
     '/power/cancel',
     '/backends',
+    // EDCB 連携 (別の録画システムの予約と録画パスを返し、予約と録画を書き換える)
+    '/edcb',
     // キャプチャ DB の再構築 (保存先の全走査と一括登録。他人の画像を含む DB 全体に影響する)
     '/captures/rebuild',
     // レコーダーとの転送ジョブ (Move / ダビング受信) の操作

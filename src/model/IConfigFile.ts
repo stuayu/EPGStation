@@ -466,6 +466,13 @@ export default interface IConfigFile {
     // 取り込みフォルダーの設定から外れたときの扱い (既定 keep)。keep: 「設定から外れた」の印を付けて残す / delete: 猶予の後に登録だけを削除する
     importWatchOnDirRemoved?: 'keep' | 'delete';
 
+    // EDCB 連携 (読み取り専用。EDCB へは GET だけを送る)。
+    // 未設定なら EDCB API (/api/edcb/*) は 503 相当のエラーを返す
+    edcb?: {
+        // EDCB サーバのベース URL (例: http://192.168.0.10:5510)。http/https 以外は拒否する
+        url: string;
+    };
+
     // 録画開始のリトライ方針。
     // 前番組の延長 (放送時刻未定) で開始が遅れている場合と、チューナー異常とを分けて扱う
     recording?: {

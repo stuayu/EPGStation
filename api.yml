@@ -442,6 +442,95 @@ paths:
                 '401': { description: 認証またはパスワードが不正 }
                 '403': { description: 認証無効または管理者権限がない }
                 '404': { description: 存在しない }
+    /edcb/reserves:
+        get:
+            summary: EDCB の予約取り込み計画を取得
+            description: EDCB の予約リストを取得して取り込み計画を返す。DB は変更しない。読み取り専用で EDCB へは GET だけを送る
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 取り込み計画
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbReserves' }
+                '502':
+                    description: EDCB との通信・応答パースに失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.url) または URL が http/https 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+    /edcb/reserves/import:
+        post:
+            summary: EDCB の予約を取り込む
+            description: 指定した EDCB 予約 ID を実行時に取得し直して計画を再計算し、importable のものだけを手動予約として登録する。1 件の失敗で残りを止めず、ID ごとに成否と理由を返す
+            tags: [edcb]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/EdcbReserveImportOption' }
+            responses:
+                '200':
+                    description: ID ごとの取り込み結果
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbReserveImportResult' }
+                '502':
+                    description: EDCB との通信・応答パースに失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.url) または URL が http/https 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+    /edcb/drops:
+        get:
+            summary: EDCB 録画情報のドロップ対応づけ予定を取得
+            description: EDCB の録画情報を登録済み動画ファイルのベースネームと突き合わせた対応づけ予定を返す。同じベースネームが片側に複数あるものは対象外。DB は変更しない
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 対応づけ予定
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbDrops' }
+                '502':
+                    description: EDCB との通信・応答パースに失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.url) または URL が http/https 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+    /edcb/drops/sync:
+        post:
+            summary: EDCB のドロップ情報をドロップログとして保存
+            description: 対応づけ予定を保存する。dropLogFileId が既にある録画は上書きせずスキップし、失敗したものは作ったファイルと行を戻す。録画 ID ごとに成否と理由を返す
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 録画 ID ごとの保存結果
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbDropSyncResult' }
+                '502':
+                    description: EDCB との通信・応答パースに失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.url) または URL が http/https 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
     /series/{seriesId}/episodes:
         get:
             summary: シリーズの話数別録画候補
@@ -8498,6 +8587,79 @@ components:
                 videoFileId: { type: integer, nullable: true }
                 playbackPosition: { type: number, nullable: true, description: '位置が確定できたときだけ秒。確定できなければ null' }
                 matchedBy: { type: string, enum: [capture, program] }
+
+        EdcbReservePlanItem:
+            type: object
+            required: [reserveId, title, startAt, endAt, channelId, status]
+            properties:
+                reserveId: { type: integer, description: EDCB 側予約 ID }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                channelId: { allOf: [{ $ref: '#/components/schemas/ChannelId' }], nullable: true, description: '引けた EPGStation の局 ID。引けなければ null' }
+                status: { type: string, enum: [importable, duplicate, unknownChannel, ended, disabled] }
+        EdcbReserves:
+            type: object
+            required: [reserves]
+            properties:
+                reserves:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbReservePlanItem' }
+        EdcbReserveImportOption:
+            type: object
+            required: [ids]
+            properties:
+                ids:
+                    type: array
+                    description: 取り込む EDCB 側予約 ID。重複は 1 回だけ処理する
+                    items: { type: integer }
+        EdcbReserveImportResultItem:
+            type: object
+            required: [reserveId, imported]
+            properties:
+                reserveId: { type: integer, description: EDCB 側予約 ID }
+                imported: { type: boolean }
+                addedReserveId: { allOf: [{ $ref: '#/components/schemas/ReserveId' }], nullable: true, description: '取り込み時に作られた EPGStation 側予約 ID (成功時のみ)' }
+                reason: { type: string, nullable: true, description: '失敗・スキップの理由 (計画状態・NotFound・エラーメッセージ)' }
+        EdcbReserveImportResult:
+            type: object
+            required: [results]
+            properties:
+                results:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbReserveImportResultItem' }
+        EdcbDropPlanItem:
+            type: object
+            required: [recordedId, title, drops, scrambles, edcbRecInfoId, fileName]
+            properties:
+                recordedId: { $ref: '#/components/schemas/RecordedId' }
+                title: { type: string, description: EDCB 側の番組名 }
+                drops: { type: integer }
+                scrambles: { type: integer }
+                edcbRecInfoId: { type: integer, description: EDCB 側録画情報 ID }
+                fileName: { type: string, description: 対応づけに使ったファイルのベースネーム }
+        EdcbDrops:
+            type: object
+            required: [drops]
+            properties:
+                drops:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbDropPlanItem' }
+        EdcbDropSyncResultItem:
+            type: object
+            required: [recordedId, synced]
+            properties:
+                recordedId: { $ref: '#/components/schemas/RecordedId' }
+                synced: { type: boolean }
+                dropLogFileId: { allOf: [{ $ref: '#/components/schemas/DropLogFileId' }], nullable: true, description: '作成されたドロップログ ID (成功時のみ)' }
+                reason: { type: string, nullable: true, description: 'スキップ・失敗の理由' }
+        EdcbDropSyncResult:
+            type: object
+            required: [results]
+            properties:
+                results:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbDropSyncResultItem' }
 
     parameters:
         PlaybackSessionId:

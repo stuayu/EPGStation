@@ -31,6 +31,10 @@ import DashboardApiModel from './api/dashboard/DashboardApiModel';
 import IDashboardApiModel from './api/dashboard/IDashboardApiModel';
 import DropLogApiModel from './api/dropLog/DropLogApiModel';
 import IDropLogApiModel from './api/dropLog/IDropLogApiModel';
+import EdcbApiModel from './api/edcb/EdcbApiModel';
+import EdcbClient from './api/edcb/EdcbClient';
+import IEdcbApiModel from './api/edcb/IEdcbApiModel';
+import IEdcbClient from './api/edcb/IEdcbClient';
 import EncodeApiModel from './api/encode/EncodeApiModel';
 import IEncodeApiModel from './api/encode/IEncodeApiModel';
 import IApiUtil from './api/IApiUtil';
@@ -890,6 +894,9 @@ export const set = (container: Container): void => {
     container.bind<IThumbnailApiModel>('IThumbnailApiModel').to(ThumbnailApiModel).inSingletonScope();
 
     container.bind<IDropLogApiModel>('IDropLogApiModel').to(DropLogApiModel).inSingletonScope();
+
+    container.bind<IEdcbClient>('IEdcbClient').to(EdcbClient).inSingletonScope();
+    container.bind<IEdcbApiModel>('IEdcbApiModel').to(EdcbApiModel).inSingletonScope();
 
     container.bind<IVideoUtil>('IVideoUtil').to(VideoUtil).inSingletonScope();
 

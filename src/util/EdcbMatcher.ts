@@ -14,15 +14,14 @@ export interface ExistingReserve {
 
 export type ReservePlanStatus = 'importable' | 'duplicate' | 'unknownChannel' | 'ended' | 'disabled';
 
-export interface RecordedKey {
+export interface RecordedFileKey {
     id: number;
-    channelId: number;
-    startAt: number;
+    fileName: string;
 }
 
 /**
  * networkId + serviceId の組で局を引く索引を作る。キーは `${networkId}:${serviceId}`。
- * planReserveImport と matchRecInfos で同じ索引を使う。
+ * planReserveImport で使う。
  * @param channels: ChannelKey[] 局一覧
  * @return Map<string, ChannelKey> 索引
  */
@@ -61,7 +60,8 @@ export function planReserveImport(
         if (reserve.endAt <= now) {
             return { reserve, channelId: channel.id, status: 'ended' };
         }
-        if (reserve.enabled === false) {
+        // recMode 4 は視聴予約なので録画予約にしない
+        if (reserve.enabled === false || reserve.recMode === 4) {
             return { reserve, channelId: channel.id, status: 'disabled' };
         }
         let duplicate = false;
@@ -83,39 +83,54 @@ export function planReserveImport(
 }
 
 /**
- * EDCB 録画情報を既存録画へ対応づける。同一 channelId かつ開始時刻差が toleranceMs 以内
- * (境界含む) の候補がちょうど1件のときだけ仮対応づけする。仮対応づけの結果、1つの録画
- * (recordedId) に複数の info が当たっている場合はその対応を全て除外する。局を引けない
- * info・候補0件・候補2件以上の info は結果に含めない。入力の順序を保持し、入力は
- * 書き換えない (純粋関数)。
+ * パス文字列からベースネームを取り出す。EDCB の filePath は Windows パス、
+ * EPGStation 側の動画ファイルパスはローカルパスのため、両方の区切り (\ と /)
+ * を同じ規則で剥がして比較する。
+ * @param filePath: string パス (区切りは \ と / の両方)
+ * @return string ベースネーム (末尾が区切りの場合は空文字)
+ */
+export function getFileNameBasename(filePath: string): string {
+    const parts = filePath.split(/[\\/]/);
+    return parts[parts.length - 1];
+}
+
+/**
+ * EDCB 録画情報を既存録画へファイル名で対応づける。時刻や局は使わない。
+ * EDCB の filePath のベースネームと、登録済み動画ファイルのベースネームが
+ * 一致する録画だけを対象にする。同じベースネームが EDCB 側の info で複数、
+ * あるいは EPGStation 側の動画ファイル (録画を問わず) で複数ある場合は、
+ * そのベースネームの info・動画ファイルを全て対象外にする。ベースネームが
+ * 空の info・動画ファイルも対象外。入力の順序を保持し、入力は書き換えない (純粋関数)。
  * @param infos: EdcbRecInfo[] 対応づける録画情報
- * @param channels: ChannelKey[] 利用可能な局
- * @param recorded: RecordedKey[] 既存録画
- * @param toleranceMs: number 開始時刻の許容差 (ミリ秒)
+ * @param recorded: RecordedFileKey[] 既存録画の動画ファイル (録画 id とベースネーム)
  * @return { info: EdcbRecInfo; recordedId: number }[] 対応づけた結果
  */
-export function matchRecInfos(
+export function matchRecInfosByFileName(
     infos: EdcbRecInfo[],
-    channels: ChannelKey[],
-    recorded: RecordedKey[],
-    toleranceMs: number,
+    recorded: RecordedFileKey[],
 ): { info: EdcbRecInfo; recordedId: number }[] {
-    const channelIndex = buildChannelIndex(channels);
-    const tentative: { info: EdcbRecInfo; recordedId: number }[] = [];
+    const infoCountByFileName = new Map<string, number>();
     for (const info of infos) {
-        const channel = channelIndex.get(`${info.networkId}:${info.serviceId}`);
-        if (channel === undefined) continue;
-        const candidates = recorded.filter(
-            r => r.channelId === channel.id && Math.abs(r.startAt - info.startAt) <= toleranceMs,
-        );
-        if (candidates.length === 1) {
-            tentative.push({ info, recordedId: candidates[0].id });
-        }
+        const fileName = getFileNameBasename(info.filePath);
+        if (fileName === '') continue;
+        infoCountByFileName.set(fileName, (infoCountByFileName.get(fileName) ?? 0) + 1);
+    }
+    const recordedCountByFileName = new Map<string, number>();
+    for (const key of recorded) {
+        if (key.fileName === '') continue;
+        recordedCountByFileName.set(key.fileName, (recordedCountByFileName.get(key.fileName) ?? 0) + 1);
     }
 
-    const countByRecorded = new Map<number, number>();
-    for (const t of tentative) {
-        countByRecorded.set(t.recordedId, (countByRecorded.get(t.recordedId) ?? 0) + 1);
+    const result: { info: EdcbRecInfo; recordedId: number }[] = [];
+    for (const info of infos) {
+        const fileName = getFileNameBasename(info.filePath);
+        if (fileName === '') continue;
+        // 両側でベースネームがちょうど 1 件だけときだけ対応づく (片側でも複数は対象外)
+        if ((infoCountByFileName.get(fileName) ?? 0) !== 1) continue;
+        if ((recordedCountByFileName.get(fileName) ?? 0) !== 1) continue;
+        const key = recorded.find(r => r.fileName === fileName);
+        if (key === undefined) continue;
+        result.push({ info, recordedId: key.id });
     }
-    return tentative.filter(t => countByRecorded.get(t.recordedId) === 1);
+    return result;
 }

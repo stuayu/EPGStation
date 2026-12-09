@@ -4096,3 +4096,82 @@ export interface CaptureUploadResult {
     /** false なら同じ画像が既に登録されていて、既存のものを返している */
     isNew: boolean;
 }
+
+/**
+ * EDCB 連携 (読み取り専用。EDCB へは GET だけを送る)
+ */
+
+/** EDCB 予約の取り込み計画状態 (planReserveImport の判定結果) */
+export type EdcbReservePlanStatus = 'importable' | 'duplicate' | 'unknownChannel' | 'ended' | 'disabled';
+
+/** EDCB 予約 1 件ぶんの取り込み計画 */
+export interface EdcbReservePlanItem {
+    /** EDCB 側予約 ID */
+    reserveId: number;
+    title: string;
+    startAt: UnixtimeMS;
+    endAt: UnixtimeMS;
+    /** 引けた EPGStation の局 ID。引けなければ null */
+    channelId: ChannelId | null;
+    status: EdcbReservePlanStatus;
+}
+
+/** EDCB 予約取り込み計画の応答 */
+export interface EdcbReserves {
+    reserves: EdcbReservePlanItem[];
+}
+
+/** EDCB 予約取り込みオプション */
+export interface EdcbReserveImportOption {
+    /** 取り込む EDCB 側予約 ID。重複は 1 回だけ処理する */
+    ids: number[];
+}
+
+/** EDCB 予約取り込み結果 1 件分 */
+export interface EdcbReserveImportResultItem {
+    /** EDCB 側予約 ID */
+    reserveId: number;
+    imported: boolean;
+    /** 取り込み時に作られた EPGStation 側予約 ID (成功時のみ) */
+    addedReserveId?: ReserveId;
+    /** 失敗・スキップの理由 (計画状態・NotFound・エラーメッセージ) */
+    reason?: string;
+}
+
+/** EDCB 予約取り込み結果 */
+export interface EdcbReserveImportResult {
+    results: EdcbReserveImportResultItem[];
+}
+
+/** EDCB 録画情報のドロップ対応づけ予定 1 件分 */
+export interface EdcbDropPlanItem {
+    recordedId: RecordedId;
+    /** EDCB 側の番組名 */
+    title: string;
+    drops: number;
+    scrambles: number;
+    /** EDCB 側録画情報 ID */
+    edcbRecInfoId: number;
+    /** 対応づけに使ったファイルのベースネーム */
+    fileName: string;
+}
+
+/** EDCB ドロップ対応づけ予定の応答 */
+export interface EdcbDrops {
+    drops: EdcbDropPlanItem[];
+}
+
+/** EDCB ドロップログ保存結果 1 件分 */
+export interface EdcbDropSyncResultItem {
+    recordedId: RecordedId;
+    synced: boolean;
+    /** 作成されたドロップログ ID (成功時のみ) */
+    dropLogFileId?: DropLogFileId;
+    /** スキップ・失敗の理由 (DropLogFileAlreadyExists / AlreadySyncedInThisRun / エラーメッセージ) */
+    reason?: string;
+}
+
+/** EDCB ドロップログ保存結果 */
+export interface EdcbDropSyncResult {
+    results: EdcbDropSyncResultItem[];
+}

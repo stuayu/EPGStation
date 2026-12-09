@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { planReserveImport, matchRecInfos } = require('../../dist/util/EdcbMatcher');
+const { planReserveImport, matchRecInfosByFileName, getFileNameBasename } = require('../../dist/util/EdcbMatcher');
 
 // --- 固定フィクスチャ (正数 ID・固定時刻) ---
 const NOW = 1785225000000;
@@ -134,64 +134,90 @@ test('非 unknownChannel の channelId は引けた局の id、出力は入力�
     );
 });
 
-// --- matchRecInfos 7. 許容誤差の境界 ---
-test('同一局で許容誤差以内の録画がちょうど1件なら対応づく (境界含む)', () => {
-    const info = recInfo({ startAt: NOW });
-
-    // 差 0 → 対応づく
-    const exact = matchRecInfos([info], CHANNELS, [{ id: 500, channelId: CHANNEL.id, startAt: NOW }], 1000);
-    assert.equal(exact.length, 1);
-    assert.equal(exact[0].recordedId, 500);
-
-    // 差がちょうど toleranceMs → 含む
-    const edge = matchRecInfos([info], CHANNELS, [{ id: 501, channelId: CHANNEL.id, startAt: NOW + 1000 }], 1000);
-    assert.equal(edge.length, 1);
-    assert.equal(edge[0].recordedId, 501);
-
-    // toleranceMs + 1 → 含まれない
-    const over = matchRecInfos([info], CHANNELS, [{ id: 502, channelId: CHANNEL.id, startAt: NOW + 1001 }], 1000);
-    assert.equal(over.length, 0);
+// --- getFileNameBasename 7. \ と / の両方を区切りとして扱う ---
+test('ベースネームは \\ と / の両方を区切りとして取り出す', () => {
+    assert.equal(getFileNameBasename('D:\\EDCB\\Recorded\\2026\\prog.m2ts'), 'prog.m2ts');
+    assert.equal(getFileNameBasename('/mnt/edcb/recorded/prog.m2ts'), 'prog.m2ts');
+    assert.equal(getFileNameBasename('C:/mixed\\sep.m2ts'), 'sep.m2ts');
+    assert.equal(getFileNameBasename('prog.m2ts'), 'prog.m2ts');
+    assert.equal(getFileNameBasename('D:\\EDCB\\Recorded\\'), '');
+    assert.equal(getFileNameBasename(''), '');
 });
 
-// --- matchRecInfos 8. 候補0件・2件・別局・局不明 ---
-test('候補が0件・2件・別局・局を引けない info は対応しない', () => {
-    const info = recInfo({ startAt: NOW });
+// --- matchRecInfosByFileName 8. 両側でベースネームがちょうど1件なら対応づく ---
+test('ベースネームが両側でちょうど1件なら対応づく (時刻や局は使わない)', () => {
+    // EDCB 側が Windows パスでも、EPGStation 側が POSIX パスでもベースネームで一致する
+    const info = recInfo({ filePath: 'D:\\EDCB\\Recorded\\2026\\prog.m2ts' });
+    const recorded = [{ id: 500, fileName: 'prog.m2ts' }];
+    const result = matchRecInfosByFileName([info], recorded);
+    assert.equal(result.length, 1);
+    assert.equal(result[0].recordedId, 500);
+
+    // 時刻が大きく違っても、局が違ってもファイル名が一致すれば対応づく
+    const infoOther = recInfo({
+        filePath: '/mnt/edcb/other.m2ts',
+        startAt: NOW + 86400000,
+        networkId: 11111,
+        serviceId: 22222,
+    });
+    const resultOther = matchRecInfosByFileName([infoOther], [{ id: 501, fileName: 'other.m2ts' }]);
+    assert.equal(resultOther.length, 1);
+    assert.equal(resultOther[0].recordedId, 501);
+});
+
+// --- matchRecInfosByFileName 9. EDCB 側で同名複数は全て除外 ---
+test('同じベースネームが EDCB 側の info で複数ある場合は全て対象外', () => {
+    const infoA = recInfo({ id: 1, filePath: 'D:\\EDCB\\Recorded\\dup.m2ts' });
+    const infoB = recInfo({ id: 2, filePath: '/mnt/edcb/other/dup.m2ts' });
+    const recorded = [{ id: 600, fileName: 'dup.m2ts' }];
+    assert.equal(matchRecInfosByFileName([infoA, infoB], recorded).length, 0);
+
+    // 同名が 1 件だけなら通常どおり対応づく
+    assert.equal(matchRecInfosByFileName([infoA], recorded).length, 1);
+});
+
+// --- matchRecInfosByFileName 10. EPGStation 側で同名複数は除外 ---
+test('同じベースネームが EPGStation 側の動画ファイルで複数ある場合は対象外', () => {
+    const info = recInfo({ filePath: 'D:\\EDCB\\Recorded\\dup.m2ts' });
+
+    // 別々の録画に同じベースネームの動画ファイル
+    const twoRecorded = [
+        { id: 700, fileName: 'dup.m2ts' },
+        { id: 701, fileName: 'dup.m2ts' },
+    ];
+    assert.equal(matchRecInfosByFileName([info], twoRecorded).length, 0);
+
+    // 1 本の録画に同じベースネームの動画ファイルが 2 本あっても複数として除外する
+    const sameRecorded = [
+        { id: 702, fileName: 'dup.m2ts' },
+        { id: 702, fileName: 'dup.m2ts' },
+    ];
+    assert.equal(matchRecInfosByFileName([info], sameRecorded).length, 0);
+});
+
+// --- matchRecInfosByFileName 11. 不一致・候補0件・空ベースネーム・出力順 ---
+test('候補0件・ベースネーム不一致・空ベースネームは対応しない (出力順は入力順)', () => {
+    const info = recInfo({ filePath: 'D:\\EDCB\\Recorded\\a.m2ts' });
 
     // 録画0件
-    assert.equal(matchRecInfos([info], CHANNELS, [], 1000).length, 0);
+    assert.equal(matchRecInfosByFileName([info], []).length, 0);
 
-    // 候補2件
-    const two = [
-        { id: 601, channelId: CHANNEL.id, startAt: NOW },
-        { id: 602, channelId: CHANNEL.id, startAt: NOW + 100 },
+    // ベースネーム不一致
+    assert.equal(matchRecInfosByFileName([info], [{ id: 800, fileName: 'b.m2ts' }]).length, 0);
+
+    // EDCB 側・EPGStation 側の空ベースネームは対象外
+    const emptyInfo = recInfo({ filePath: 'D:\\EDCB\\Recorded\\' });
+    assert.equal(matchRecInfosByFileName([emptyInfo], [{ id: 801, fileName: '' }]).length, 0);
+    assert.equal(matchRecInfosByFileName([info], [{ id: 802, fileName: '' }]).length, 0);
+
+    // 別々の録画に別々のファイルが当たれば両方とも残る (出力順は入力順)
+    const infoA = recInfo({ id: 1, filePath: 'D:\\EDCB\\Recorded\\a.m2ts' });
+    const infoB = recInfo({ id: 2, filePath: 'D:\\EDCB\\Recorded\\b.m2ts' });
+    const recorded = [
+        { id: 803, fileName: 'b.m2ts' },
+        { id: 804, fileName: 'a.m2ts' },
     ];
-    assert.equal(matchRecInfos([info], CHANNELS, two, 1000).length, 0);
-
-    // 別局の録画は候補にならない
-    const otherChannel = [{ id: 603, channelId: OTHER_CHANNEL.id, startAt: NOW }];
-    assert.equal(matchRecInfos([info], CHANNELS, otherChannel, 1000).length, 0);
-
-    // 局を引けない info
-    const unknownInfo = recInfo({ startAt: NOW, networkId: 11111, serviceId: 22222 });
-    const matching = [{ id: 604, channelId: CHANNEL.id, startAt: NOW }];
-    assert.equal(matchRecInfos([unknownInfo], CHANNELS, matching, 1000).length, 0);
-});
-
-// --- matchRecInfos 9. 1録画への複当除外・別録画・出力順 ---
-test('1件の録画に複数 info が当たれば全て除外、別々の録画なら両方残る (出力順は入力順)', () => {
-    const infoA = recInfo({ id: 1, startAt: NOW });
-    const infoB = recInfo({ id: 2, startAt: NOW + 100 });
-
-    // 両方とも同じ1件に当たる → 両方とも除外
-    const singleRecorded = [{ id: 700, channelId: CHANNEL.id, startAt: NOW }];
-    assert.equal(matchRecInfos([infoA, infoB], CHANNELS, singleRecorded, 1000).length, 0);
-
-    // 別々の録画に当たる → 両方とも残る
-    const twoRecorded = [
-        { id: 701, channelId: CHANNEL.id, startAt: NOW },
-        { id: 702, channelId: CHANNEL.id, startAt: NOW + 100 },
-    ];
-    const result = matchRecInfos([infoA, infoB], CHANNELS, twoRecorded, 0);
+    const result = matchRecInfosByFileName([infoA, infoB], recorded);
     assert.equal(result.length, 2);
     assert.deepEqual(
         result.map(x => x.info.id),
@@ -199,6 +225,6 @@ test('1件の録画に複数 info が当たれば全て除外、別々の録画�
     );
     assert.deepEqual(
         result.map(x => x.recordedId),
-        [701, 702],
+        [804, 803],
     );
 });

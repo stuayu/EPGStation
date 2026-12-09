@@ -1323,6 +1323,28 @@ importWatchOnDirRemoved: keep
 - プロテクトされた録画は削除せず、印のまま残す。
 - 書き込み中のファイル (最後の更新から 30 秒未満) は取り込まず、落ち着いてから取り込む。
 
+### edcb
+
+#### EDCB 連携のベース URL (読み取り専用)
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| object | -            | no   |
+
+- `url`: EDCB サーバのベース URL (例: `http://192.168.0.10:5510`)。`http` / `https` のみ許可し、それ以外は拒否する。
+- EDCB API (`/api/edcb/reserves`・`/api/edcb/reserves/import`・`/api/edcb/drops`・`/api/edcb/drops/sync`) は、この URL に対して EDCB の `/api/EnumReserveInfo` と `/api/EnumRecInfo` へ **GET だけ** (読み取り専用) を送る。POST は送らない。
+- `edcb` 未設定なら EDCB API は 503 を返す。URL が http/https 以外でも 503 で拒否する。
+- リクエストのタイムアウトは 30 秒、応答サイズの上限は 64MiB、リダイレクトは追わない。
+- 予約の取り込み (`/api/edcb/reserves/import`) は実行時に EDCB から取得し直して計画を再計算し、取り込み可能なものだけを手動予約として登録する。eventId があり同じ局の番組が DB にあれば programId 指定、なければ時刻指定予約。EDCB のマージンが null でなければ秒をそのまま引き継ぐ。1 件の失敗で残りを止めず、ID ごとに成否と理由を返す。
+- ドロップの同期 (`/api/edcb/drops/sync`) は **ファイル名** (EDCB の filePath のベースネームと登録済み動画ファイルのベースネーム。`\` と `/` の両方を区切りとする) で対応づける。時刻は使わない。同じベースネームが EDCB 側・EPGStation 側のどちらかで複数ある場合は対象外。dropLogFileId が既にある録画は上書きせずスキップする。
+- 保存されるドロップログは `dropLog` ディレクトリの `edcb-{recordedId}.log` (EDCB の情報を記した短いテキスト) で、DropLogFile (errorCnt=0, dropCnt=drops, scramblingCnt=scrambles) として録画に紐づく。途中で失敗したら作ったファイルと行を戻す。
+- 値は実行のたびに読み直すため、再起動は要らない。
+
+```yaml
+edcb:
+    url: 'http://192.168.0.10:5510'
+```
+
 ### dlnaMediaServer
 
 EPGStation の録画を DLNA MediaServer として LAN の機器 (テレビ・DLNA プレイヤー等) へ公開する設定。**既定で有効**。止めるときは `enabled: false` を書く (socket を 1 つも開かなくなる)。**認証はない**ため LAN の全端末から録画が見える。待受ポートを外部へ公開しない。設定変更には EPGStation の再起動が必要。`dlna` (録画機からの取り込み) とは独立している。

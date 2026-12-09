@@ -733,6 +733,21 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         ],
     },
     {
+        key: 'edcb',
+        label: 'EDCB 連携',
+        hint: 'EDCB の WebAPI を読み取り専用 (GET だけ) で利用する設定。未設定のままにすると EDCB API (/api/edcb/*) は 503 を返します。変更は再起動なしで反映されます',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [
+            {
+                path: 'edcb.url',
+                label: 'EDCB サーバの URL',
+                type: 'string',
+                hint: '例: http://192.168.0.10:5510。http / https のみ。末尾のスラッシュはあってもよい',
+            },
+        ],
+    },
+    {
         key: 'thumbnail',
         label: 'サムネイルの保存先',
         requiresRestart: true,

@@ -15,6 +15,10 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- EDCB 連携のサーバー API を追加した (予約の取り込み・ドロップログの同期。読み取り専用で EDCB へは GET だけ) → 2026-12-09
+- DTCP-IP の外部録画を Web 画面で再生できない不具合 (動画 MIME 型の取り出し漏れ) → 2026-12-02
+- DTCP-IP 再生の開始失敗の理由を Service のログへ残す → 2026-12-02
+- ホームの「放送予定の番組」を放送波別のタブで切り替えられるようにし、同じ番組を 1 行にまとめた → 2026-12-03
 - 番組表を「番組」を指定して開いたとき、その番組へスクロールして目印を付けるようにした → 2026-12-03
 - ホームの「放送予定の番組」を放送波別のタブで切り替えられるようにし、同じ番組を 1 行にまとめた → 2026-12-03
 - 録画一覧 (小カード) でサムネイルが上端へ寄る表示を直した → 2026-12-03
@@ -178,6 +182,19 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - オフライン original-hevc の offset 再生成シーク・位置復元 → 2026-09-17
 - iOS / iPadOS のオフライン original-hevc fMP4 保存 → 2026-09-17
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
+
+## 2026-12-09
+
+### EDCB 連携のサーバー API を追加した (予約の取り込み・ドロップログの同期)
+
+- **設定**: `edcb.url` (例: `http://192.168.0.10:5510`) を追加。任意項目で、未設定なら EDCB API は 503 相当の明確なエラーを返す。http / https 以外の URL は拒否する。設定スキーマ (`ConfigSchema.ts`)・`IConfigFile`・両テンプレート・設定マニュアル (`conf-manual.md` の `### edcb`) を揃えた
+- **EDCB 取得**: `IEpcbClient` / `EdcbClient` (`src/model/api/edcb/`) が **GET だけ**を送る (POST は実装しない)。`GET {url}/api/EnumReserveInfo` と `GET {url}/api/EnumRecInfo?index=N&count=500` (total まで繰り返す。ページが空のまま total に届かなければ途中打ち切りをエラーにする)。タイムアウト 30 秒、応答サイズ上限 64MiB、リダイレクトは追わない (`maxRedirects: 0`)。XML は既存の `parseEdcbReserves` / `parseEdcbRecInfos` (`src/util/EdcbXml.ts`) でパースする
+- **API**: `GET /api/edcb/reserves` (取り込み計画。DB は変更しない)、`POST /api/edcb/reserves/import` (実行時に取得し直して計画を再計算し、指定 ID のうち importable のものだけを手動予約追加 `ReserveApiModel` → IPC で登録。eventId があり同じ局の番組が DB にあれば programId 指定、なければ時刻指定予約。EDCB のマージンが null でなければ秒を引き継ぐ。1 件の失敗で残りを止めず ID ごとに成否と理由を返す。同一 ID の重複指定は 1 回だけ処理する)、`GET /api/edcb/drops` (対応づけ予定。DB は変更しない)、`POST /api/edcb/drops/sync` (予定の保存)
+- **ドロップの対応づけ**: 時刻ではなくファイル名。EDCB の filePath のベースネーム (`\` と `/` の両方を区切り) と登録済み video file のベースネームが一致する録画だけ。同じベースネームが EDCB 側か EPGStation 側で複数ある場合は対象外。`EdcbMatcher.ts` の `matchRecInfos` / `RecordedKey` をファイル名ベースの `matchRecInfosByFileName` / `RecordedFileKey` (+ `getFileNameBasename`) に置き換えた (テストも置き換えた)
+- **保存方法**: 既存のドロップログ出力先 (`config.dropLog`) に `edcb-{recordedId}.log` (EDCB の情報を記した短いテキスト) を作り、`DropLogFile` (errorCnt=0, dropCnt=drops, scramblingCnt=scrambles, filePath はベースネームのみ。RecorderModel の保存形式に合わせる) を挿入して `recorded.dropLogFileId` に紐づける (`IRecordedDB.updateDropLogFileId` を追加)。dropLogFileId が既にある録画は上書きしない。途中で失敗したら作ったファイルと行を戻す
+- **型・仕様**: `api.d.ts` に `EdcbReserves` / `EdcbReserveImportOption` / `EdcbReserveImportResult` / `EdcbDrops` / `EdcbDropSyncResult` ほか、`api.yml` にパスとスキーマを追加。DI は `ModelContainerSetter.ts` に `IEpcbClient` / `IEdcbApiModel` を登録
+- **テスト**: `test/ut/edcb-api-model.test.js` (HTTP と DB はスタブ。未設定・重複実行・部分失敗・dropLogFileId ありはスキップ・同名複数はスキップ・保存とロールバック)。`test/ut/edcb-matcher.test.js` のマッチャ部を `matchRecInfosByFileName` へ置き換えた
+- 注意: 実 EDCB 機器での確認は未実施 (応答 XML・ページング・ドロップ数値の意味は EDCB 側の仕様に依存)。ベースネーム的一致は大文字小文字を区別する
 
 ## 2026-12-07
 
