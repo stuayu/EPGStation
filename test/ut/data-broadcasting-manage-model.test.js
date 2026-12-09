@@ -238,3 +238,58 @@ test('closes the websocket when the source stream ends (e.g. recorded file EOF)'
 
     assert.equal(ws.closedWith.code, 4000);
 });
+
+test('socket を閉じた後に取得が完了した元ストリームを破棄する', async () => {
+    const { model } = setupModel();
+    const { promise, resolve } = Promise.withResolvers();
+    const source = new PassThrough();
+    model.createSourceStream = () => promise;
+    const ws = makeFakeWs();
+    const started = model.start(ws, { type: 'epgStationLive', channelId: 1 });
+    ws.readyState = CLOSED;
+    ws.emit('close');
+    resolve(source);
+    await started;
+    assert.equal(source.destroyed, true);
+    assert.equal(model.streams.size, 0);
+});
+
+test('元ストリーム取得中の接続も同時実行枠に数える', async () => {
+    const { model } = setupModel({ maxStreams: 1 });
+    const { promise, resolve } = Promise.withResolvers();
+    let attempts = 0;
+    model.createSourceStream = () => { attempts++; return promise; };
+    const ws1 = makeFakeWs();
+    const ws2 = makeFakeWs();
+    const started = model.start(ws1, { type: 'epgStationLive', channelId: 1 });
+    const second = model.start(ws2, { type: 'epgStationLive', channelId: 1 });
+    resolve(new PassThrough());
+    await Promise.all([started, second]);
+    assert.equal(attempts, 1);
+    assert.equal(ws2.closedWith.code, 4000);
+    ws1.emit('close');
+});
+
+test('デコーダのエラーで元ストリームと接続を閉じる', async () => {
+    const decoder = new PassThrough();
+    const source = new PassThrough();
+    const { model } = setupModel({ decodeTS: () => decoder });
+    model.createSourceStream = async () => source;
+    const ws = makeFakeWs();
+    await model.start(ws, { type: 'epgStationLive', channelId: 1 });
+    assert.doesNotThrow(() => decoder.emit('error', new Error('synthetic decoder failure')));
+    assert.equal(source.destroyed, true);
+    assert.equal(ws.closedWith.code, 4000);
+});
+
+test('デコーダ生成に失敗したとき元ストリームを残さず枠を返す', async () => {
+    const source = new PassThrough();
+    const { model } = setupModel({ maxStreams: 1, decodeTS: () => { throw new Error('setup failed'); } });
+    model.createSourceStream = async () => source;
+    const ws = makeFakeWs();
+    await model.start(ws, { type: 'epgStationLive', channelId: 1 });
+    assert.equal(source.destroyed, true);
+    assert.equal(ws.closedWith.code, 1011);
+    assert.equal(model.streams.size, 0);
+    assert.equal(model.startingCount, 0);
+});

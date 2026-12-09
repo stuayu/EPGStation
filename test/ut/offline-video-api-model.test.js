@@ -91,3 +91,53 @@ test('MPEG-2 Original は録画中なら保存用ファイルを解決しない'
     const { model } = makeModel({ ...recorded, isRecording: true });
     await assert.rejects(() => model.getOriginalMpeg2FilePath(7), { message: 'RecordingVideoCannotBeSavedOffline' });
 });
+
+test('待ち行列中に切断された保存はエンコーダーを起動しない', async () => {
+    const { model, stopped } = makeModel();
+    const active = await Promise.all([1, 2, 3].map(() => model.startOfflineStream(7, 'profile')));
+    const abort = new AbortController();
+    const cancelled = model.startOfflineStream(7, 'profile', 'all', undefined, abort.signal);
+    // DB 照会に続く acquire まで実行する。
+    await new Promise(resolve => setImmediate(resolve));
+    abort.abort();
+    await active[0].cleanup();
+    await assert.rejects(cancelled, { name: 'AbortError' });
+    const next = await model.startOfflineStream(7, 'profile');
+    assert.equal(next.streamId, 4);
+    await Promise.all([...active.slice(1), next].map(result => result.cleanup()));
+    assert.deepEqual(stopped, [1, 2, 3, 4]);
+    assert.equal(model.getAvailableSlotCount(), 3);
+});
+
+test('枠の解放と新規要求が同じターンでも、先頭待機者へ譲るまで上限を超えない', async () => {
+    const { promise: stopGate, resolve: finishStop } = Promise.withResolvers();
+    const calls = [];
+    const model = new OfflineVideoApiModel(
+        {
+            startRecordedOfflineHLSStream: async ({ videoFileId }) => {
+                calls.push(videoFileId);
+                return { streamId: calls.length, stream: Readable.from([]) };
+            },
+            stop: streamId => streamId === 1 ? stopGate : Promise.resolve(),
+        },
+        { findId: async () => video },
+        { findId: async () => recorded },
+        {},
+    );
+    const active = await Promise.all([1, 2, 3].map(id => model.startOfflineStream(id, 'profile')));
+    const fourth = model.startOfflineStream(4, 'profile');
+    await new Promise(resolve => setImmediate(resolve));
+
+    const releaseFirst = active[0].cleanup();
+    const fifth = model.startOfflineStream(5, 'profile');
+    finishStop();
+    await releaseFirst;
+    const fourthStream = await fourth;
+    assert.deepEqual(calls, [1, 2, 3, 4]);
+    assert.equal(model.getAvailableSlotCount(), 0);
+
+    await fourthStream.cleanup();
+    await Promise.all([...active.slice(1), await fifth].map(result => result.cleanup()));
+    assert.deepEqual(calls, [1, 2, 3, 4, 5]);
+    assert.equal(model.getAvailableSlotCount(), 3);
+});

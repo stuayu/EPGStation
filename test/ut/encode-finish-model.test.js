@@ -16,6 +16,8 @@ function createFakes() {
     const emitFinishEncodeCalls = [];
     const analyzeAllCalls = [];
     const thumbnailReplaceRecordedCalls = [];
+    const deleteVideoFileCalls = [];
+    const errorEncodeCalls = [];
 
     const socket = {
         notifyClient: () => {},
@@ -28,7 +30,9 @@ function createFakes() {
                 addVideoFileCalls.push(option);
                 return 100;
             },
-            deleteVideoFile: async () => {},
+            deleteVideoFile: async (...args) => {
+                deleteVideoFileCalls.push(args);
+            },
             updateVideoFileSize: async () => {},
         },
         encodeEvent: {
@@ -52,6 +56,9 @@ function createFakes() {
     // set() が呼ぶコールバック登録を横取りするだけの簡易 IEncodeEvent
     let finishEncodeCallback = null;
     const encodeEvent = {
+        emitErrorEncode: () => {
+            errorEncodeCalls.push(true);
+        },
         setAddEncode: () => {},
         setCancelEncode: () => {},
         setFinishEncode: cb => {
@@ -66,6 +73,8 @@ function createFakes() {
         emitFinishEncodeCalls,
         analyzeAllCalls,
         thumbnailReplaceRecordedCalls,
+        deleteVideoFileCalls,
+        errorEncodeCalls,
         socket,
         ipc,
         encodeEvent,
@@ -98,6 +107,91 @@ function baseInfo(overrides) {
 // tsreplace 系 (.hevc.ts のように出力拡張子が .ts のまま) であっても、実体はシーク可能な
 // 処理済みファイルなので 'ts' (生の放送 TS 前提のパイプ入力パイプライン) にしてはいけない。
 // TS 解析 (PSI/SI) の対象判定は type ではなく拡張子で別途行う (VideoFileAnalyzeModel を参照)
+test('出力のDB登録に失敗したら元録画を削除せずエラーを通知する', async () => {
+    const fakes = createFakes();
+    fakes.ipc.recorded.addVideoFile = async () => {
+        throw new Error('database unavailable');
+    };
+    const model = createModel(fakes);
+    model.set();
+
+    await fakes.getFinishEncodeCallback()(baseInfo({ removeOriginal: true }));
+
+    assert.deepEqual(fakes.deleteVideoFileCalls, []);
+    assert.equal(fakes.emitFinishEncodeCalls.length, 0);
+    assert.equal(fakes.errorEncodeCalls.length, 1);
+});
+
+test('エンコード出力の解析に失敗したら元録画を削除せずエラーを通知する', async () => {
+    const fakes = createFakes();
+    fakes.videoFileAnalyzeModel.analyzeAll = async () => {
+        throw new Error('analysis failed');
+    };
+    const model = createModel(fakes);
+    model.set();
+
+    await fakes.getFinishEncodeCallback()(baseInfo({ removeOriginal: true }));
+
+    assert.deepEqual(fakes.deleteVideoFileCalls, []);
+    assert.equal(fakes.emitFinishEncodeCalls.length, 0);
+    assert.equal(fakes.errorEncodeCalls.length, 1);
+});
+
+test('元ファイルのサイズ更新に失敗したら削除せずエラーを通知する', async () => {
+    const fakes = createFakes();
+    fakes.ipc.recorded.updateVideoFileSize = async () => {
+        throw new Error('database unavailable');
+    };
+    const model = createModel(fakes);
+    model.set();
+
+    await fakes.getFinishEncodeCallback()(baseInfo({ fullOutputPath: null, filePath: null, removeOriginal: true }));
+
+    assert.deepEqual(fakes.deleteVideoFileCalls, []);
+    assert.equal(fakes.emitFinishEncodeCalls.length, 0);
+    assert.equal(fakes.errorEncodeCalls.length, 1);
+});
+
+test('サムネイル更新だけが失敗しても検証済み出力を保持して完了通知する', async () => {
+    const fakes = createFakes();
+    fakes.ipc.thumbnail.replaceRecorded = async () => {
+        throw new Error('thumbnail service unavailable');
+    };
+    const model = createModel(fakes);
+    model.set();
+
+    await fakes.getFinishEncodeCallback()(baseInfo({ removeOriginal: true }));
+
+    assert.deepEqual(fakes.deleteVideoFileCalls, [[10, true]]);
+    assert.equal(fakes.emitFinishEncodeCalls.length, 1);
+    assert.equal(fakes.emitFinishEncodeCalls[0].videoFileId, 100);
+    assert.equal(fakes.errorEncodeCalls.length, 0);
+});
+
+test('出力を作らないエンコードでは removeOriginal が有効でも元録画を削除しない', async () => {
+    const fakes = createFakes();
+    const model = createModel(fakes);
+    model.set();
+
+    await fakes.getFinishEncodeCallback()(baseInfo({ fullOutputPath: null, filePath: null, removeOriginal: true }));
+
+    assert.deepEqual(fakes.deleteVideoFileCalls, []);
+    assert.equal(fakes.emitFinishEncodeCalls.length, 1);
+    assert.equal(fakes.errorEncodeCalls.length, 0);
+});
+
+test('返却された動画ファイル ID が元 ID と一致する場合は同じレコードを削除しない', async () => {
+    const fakes = createFakes();
+    fakes.ipc.recorded.addVideoFile = async () => 10;
+    const model = createModel(fakes);
+    model.set();
+
+    await fakes.getFinishEncodeCallback()(baseInfo({ removeOriginal: true }));
+
+    assert.deepEqual(fakes.deleteVideoFileCalls, []);
+    assert.equal(fakes.emitFinishEncodeCalls[0].videoFileId, 10);
+});
+
 test('tsreplace 系 (.ts 拡張子のまま) の出力も type: encoded として登録される', async () => {
     const fakes = createFakes();
     const model = createModel(fakes);
