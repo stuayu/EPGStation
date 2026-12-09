@@ -1,3 +1,4 @@
+import type { QueryRunner } from 'typeorm';
 import * as apid from '../../../api';
 import Recorded from '../../db/entities/Recorded';
 
@@ -200,7 +201,7 @@ export default interface IRecordedDB {
      * @return Promise<DlnaThumbnailRow | null>
      */
     findDlnaThumbnail(thumbnailId: number): Promise<DlnaThumbnailRow | null>;
-    restore(items: Recorded[]): Promise<void>;
+    restore(items: Recorded[], queryRunner?: QueryRunner): Promise<void>;
     insertOnce(recorded: Recorded): Promise<apid.RecordedId>;
     updateOnce(recorded: Recorded): Promise<void>;
     updateChannel(recordedId: apid.RecordedId, values: RecordedChannelUpdateValues): Promise<void>;

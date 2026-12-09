@@ -1,3 +1,4 @@
+import type { QueryRunner } from 'typeorm';
 import * as apid from '../../../api';
 import VideoFile from '../../db/entities/VideoFile';
 
@@ -28,7 +29,7 @@ export interface VideoFileMetadata {
 export type ImportStatus = 'missing' | 'detached';
 
 export default interface IVideoFileDB {
-    restore(items: VideoFile[]): Promise<void>;
+    restore(items: VideoFile[], queryRunner?: QueryRunner): Promise<void>;
     insertOnce(videoFile: VideoFile): Promise<apid.VideoFileId>;
     updateFilePath(option: UpdateFilePathOption): Promise<void>;
     updateSize(videoFileId: apid.VideoFileId, size: number): Promise<void>;

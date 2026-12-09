@@ -1,3 +1,4 @@
+import type { QueryRunner } from 'typeorm';
 import * as apid from '../../../api';
 import Reserve from '../../db/entities/Reserve';
 import { IReserveUpdateValues } from '../event/IReserveEvent';
@@ -40,7 +41,7 @@ export interface RuleIdCountResult {
 }
 
 export default interface IReserveDB {
-    restore(items: Reserve[]): Promise<void>;
+    restore(items: Reserve[], queryRunner?: QueryRunner): Promise<void>;
     insertOnce(reserve: Reserve): Promise<apid.ReserveId>;
     updateOnce(reserve: Reserve): Promise<void>;
     updateFollowingSchedule(reserveId: apid.ReserveId, isFollowingSchedule: boolean): Promise<void>;

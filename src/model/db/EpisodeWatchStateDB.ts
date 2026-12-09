@@ -86,28 +86,27 @@ export default class EpisodeWatchStateDB implements IEpisodeWatchStateDB {
     public async upsertManual(o: UpsertEpisodeWatchStateOption): Promise<EpisodeWatchState> {
         const c = await this.op.getConnection();
         const repo = c.getRepository(EpisodeWatchState);
-        // 認証無効・匿名時は userId が null の行を共有枠として使う。SQL の UNIQUE は NULL 同士を
-        // 重複とみなさないため、ここでは一意制約に頼らず読んでから書く
-        const current = await repo.findOne({
-            where: { episodeId: o.episodeId, userId: o.userId === null ? IsNull() : o.userId },
-            order: { updatedAt: 'DESC' },
-        });
-        if (current) {
-            current.status = o.status;
-            current.manual = true;
-            current.updatedAt = o.now;
-            return await repo.save(current);
-        }
-
-        return await repo.save(
-            repo.create({
+        const ownerKey = o.userId === null ? '' : String(o.userId);
+        await repo
+            .createQueryBuilder()
+            .insert()
+            .values({
                 episodeId: o.episodeId,
                 userId: o.userId,
+                ownerKey,
                 status: o.status,
                 manual: true,
                 updatedAt: o.now,
-            }),
-        );
+            })
+            .orUpdate(['userId', 'status', 'manual', 'updatedAt'], ['episodeId', 'ownerKey'])
+            .execute();
+
+        const saved = await repo.findOne({
+            where: { episodeId: o.episodeId, userId: o.userId === null ? IsNull() : o.userId },
+            order: { updatedAt: 'DESC', id: 'DESC' },
+        });
+        if (saved === null) throw new Error('EpisodeWatchStateUpsertFailed');
+        return saved;
     }
 
     public async findSeriesTitles(ids: number[]): Promise<{ id: number; title: string | null }[]> {

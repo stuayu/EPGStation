@@ -1,3 +1,5 @@
+import type { QueryRunner } from 'typeorm';
+import { withRestoreTransaction } from '../../DBRestoreUtil';
 import { inject, injectable } from 'inversify';
 import { Brackets, DataSource, In, IsNull, Not, SelectQueryBuilder } from 'typeorm';
 import * as apid from '../../../api';
@@ -67,42 +69,22 @@ export default class RecordedDB implements IRecordedDB {
      * @param items: Recorded[]
      * @return Promise<void>
      */
-    public async restore(items: Recorded[]): Promise<void> {
-        // get queryRunner
-        const connection = await this.op.getConnection();
-        const queryRunner = connection.createQueryRunner();
-
-        // start transaction
-        await queryRunner.startTransaction();
-
-        let hasError = false;
+    public async restore(items: Recorded[], sharedRunner?: QueryRunner): Promise<void> {
         try {
-            // 削除
-            await queryRunner.manager.createQueryBuilder().delete().from(Thumbnail).execute();
-            await queryRunner.manager.createQueryBuilder().delete().from(VideoFile).execute();
-            await queryRunner.manager.createQueryBuilder().delete().from(RecordedSeriesLink).execute();
-            await queryRunner.manager.createQueryBuilder().delete().from(SeriesPendingMatch).execute();
-            await queryRunner.manager.createQueryBuilder().delete().from(Recorded).execute();
-
-            // 挿入処理
-            for (const item of items) {
-                await queryRunner.manager.insert(Recorded, item);
-            }
-            await queryRunner.commitTransaction();
-        } catch (err: any) {
+            await withRestoreTransaction(this.op, sharedRunner, async queryRunner => {
+                await queryRunner.manager.createQueryBuilder().delete().from(Thumbnail).execute();
+                await queryRunner.manager.createQueryBuilder().delete().from(VideoFile).execute();
+                await queryRunner.manager.createQueryBuilder().delete().from(RecordedSeriesLink).execute();
+                await queryRunner.manager.createQueryBuilder().delete().from(SeriesPendingMatch).execute();
+                await queryRunner.manager.createQueryBuilder().delete().from(Recorded).execute();
+                for (const item of items) await queryRunner.manager.insert(Recorded, item);
+            });
+        } catch (error) {
             this.log.system.error(`RecordedDB.restore error: failed to restore ${items.length} items`);
-            this.log.system.error(err);
-            hasError = err;
-            await queryRunner.rollbackTransaction();
-        } finally {
-            await queryRunner.release();
-        }
-
-        if (hasError) {
-            throw new Error('restore error');
+            this.log.system.error(error);
+            throw new Error('restore error', { cause: error });
         }
     }
-
     /**
      * 録画番組情報を 1 件挿入
      * @param recorded: Recorded

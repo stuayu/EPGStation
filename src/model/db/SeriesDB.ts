@@ -1,3 +1,5 @@
+import type { QueryRunner } from 'typeorm';
+import { withRestoreTransaction } from '../../DBRestoreUtil';
 import { inject, injectable } from 'inversify';
 import { EntityManager, In, IsNull, Like, Not, SelectQueryBuilder } from 'typeorm';
 import ExternalSeriesLink from '../../db/entities/ExternalSeriesLink';
@@ -1008,124 +1010,94 @@ export default class SeriesDB implements ISeriesDB {
         const c = await this.op.getConnection();
         return await c.getRepository(SeriesChangeHistory).find();
     }
-    async restoreSeries(items: Series[]): Promise<void> {
-        const c = await this.op.getConnection();
-        const queryRunner = c.createQueryRunner();
-        await queryRunner.startTransaction();
+    async restoreSeries(items: Series[], sharedRunner?: QueryRunner): Promise<void> {
         try {
-            // 復元後に同じ ID が別作品を指す可能性があるため、旧リンクを持ち越さない。
-            await queryRunner.manager.createQueryBuilder().delete().from(ExternalSeriesLink).execute();
-            await queryRunner.manager.createQueryBuilder().delete().from(Series).execute();
-            for (const item of items) await queryRunner.manager.insert(Series, item);
-            await queryRunner.commitTransaction();
-        } catch (err: any) {
-            await queryRunner.rollbackTransaction();
+            await withRestoreTransaction(this.op, sharedRunner, async queryRunner => {
+                await queryRunner.manager.createQueryBuilder().delete().from(ExternalSeriesLink).execute();
+                await queryRunner.manager.createQueryBuilder().delete().from(Series).execute();
+                for (const item of items) await queryRunner.manager.insert(Series, item);
+            });
+        } catch (error) {
             this.log.system.error(
-                `SeriesDB.restoreSeries error: failed to restore ${items.length} items (rolled back)`,
+                `SeriesDB.restoreSeries error: failed to restore ${items.length} items (rolled back by caller transaction)`,
             );
-            this.log.system.error(err);
-            throw err;
-        } finally {
-            await queryRunner.release();
+            this.log.system.error(error);
+            throw error;
         }
     }
-    async restoreEpisodes(items: SeriesEpisode[]): Promise<void> {
-        const c = await this.op.getConnection();
-        const queryRunner = c.createQueryRunner();
-        await queryRunner.startTransaction();
+    async restoreEpisodes(items: SeriesEpisode[], sharedRunner?: QueryRunner): Promise<void> {
         try {
-            // 話数 ID の再利用を考慮し、作品と手動ロックは保持して話数のみ外す。
-            await queryRunner.manager
-                .createQueryBuilder()
-                .update(ExternalSeriesLink)
-                .set({ episodeId: null })
-                .execute();
-            await queryRunner.manager.createQueryBuilder().delete().from(SeriesEpisode).execute();
-            for (const item of items) await queryRunner.manager.insert(SeriesEpisode, item);
-            await queryRunner.commitTransaction();
-        } catch (err: any) {
-            await queryRunner.rollbackTransaction();
+            await withRestoreTransaction(this.op, sharedRunner, async queryRunner => {
+                await queryRunner.manager
+                    .createQueryBuilder()
+                    .update(ExternalSeriesLink)
+                    .set({ episodeId: null })
+                    .execute();
+                await queryRunner.manager.createQueryBuilder().delete().from(SeriesEpisode).execute();
+                for (const item of items) await queryRunner.manager.insert(SeriesEpisode, item);
+            });
+        } catch (error) {
             this.log.system.error(
-                `SeriesDB.restoreEpisodes error: failed to restore ${items.length} items (rolled back)`,
+                `SeriesDB.restoreEpisodes error: failed to restore ${items.length} items (rolled back by caller transaction)`,
             );
-            this.log.system.error(err);
-            throw err;
-        } finally {
-            await queryRunner.release();
+            this.log.system.error(error);
+            throw error;
         }
     }
-    async restoreLinks(items: RecordedSeriesLink[]): Promise<void> {
-        const c = await this.op.getConnection();
-        const queryRunner = c.createQueryRunner();
-        await queryRunner.startTransaction();
+    async restoreLinks(items: RecordedSeriesLink[], sharedRunner?: QueryRunner): Promise<void> {
         try {
-            await queryRunner.manager.createQueryBuilder().delete().from(RecordedSeriesLink).execute();
-            for (const item of items) await queryRunner.manager.insert(RecordedSeriesLink, item);
-            await queryRunner.commitTransaction();
-        } catch (err: any) {
-            await queryRunner.rollbackTransaction();
-            this.log.system.error(`SeriesDB.restoreLinks error: failed to restore ${items.length} items (rolled back)`);
-            this.log.system.error(err);
-            throw err;
-        } finally {
-            await queryRunner.release();
+            await withRestoreTransaction(this.op, sharedRunner, async queryRunner => {
+                await queryRunner.manager.createQueryBuilder().delete().from(RecordedSeriesLink).execute();
+                for (const item of items) await queryRunner.manager.insert(RecordedSeriesLink, item);
+            });
+        } catch (error) {
+            this.log.system.error(
+                `SeriesDB.restoreLinks error: failed to restore ${items.length} items (rolled back by caller transaction)`,
+            );
+            this.log.system.error(error);
+            throw error;
         }
     }
-    async restoreAliases(items: SeriesAlias[]): Promise<void> {
-        const c = await this.op.getConnection();
-        const queryRunner = c.createQueryRunner();
-        await queryRunner.startTransaction();
+    async restoreAliases(items: SeriesAlias[], sharedRunner?: QueryRunner): Promise<void> {
         try {
-            await queryRunner.manager.createQueryBuilder().delete().from(SeriesAlias).execute();
-            for (const item of items) await queryRunner.manager.insert(SeriesAlias, item);
-            await queryRunner.commitTransaction();
-        } catch (err: any) {
-            await queryRunner.rollbackTransaction();
+            await withRestoreTransaction(this.op, sharedRunner, async queryRunner => {
+                await queryRunner.manager.createQueryBuilder().delete().from(SeriesAlias).execute();
+                for (const item of items) await queryRunner.manager.insert(SeriesAlias, item);
+            });
+        } catch (error) {
             this.log.system.error(
-                `SeriesDB.restoreAliases error: failed to restore ${items.length} items (rolled back)`,
+                `SeriesDB.restoreAliases error: failed to restore ${items.length} items (rolled back by caller transaction)`,
             );
-            this.log.system.error(err);
-            throw err;
-        } finally {
-            await queryRunner.release();
+            this.log.system.error(error);
+            throw error;
         }
     }
-    async restorePendingMatches(items: SeriesPendingMatch[]): Promise<void> {
-        const c = await this.op.getConnection();
-        const queryRunner = c.createQueryRunner();
-        await queryRunner.startTransaction();
+    async restorePendingMatches(items: SeriesPendingMatch[], sharedRunner?: QueryRunner): Promise<void> {
         try {
-            await queryRunner.manager.createQueryBuilder().delete().from(SeriesPendingMatch).execute();
-            for (const item of items) await queryRunner.manager.insert(SeriesPendingMatch, item);
-            await queryRunner.commitTransaction();
-        } catch (err: any) {
-            await queryRunner.rollbackTransaction();
+            await withRestoreTransaction(this.op, sharedRunner, async queryRunner => {
+                await queryRunner.manager.createQueryBuilder().delete().from(SeriesPendingMatch).execute();
+                for (const item of items) await queryRunner.manager.insert(SeriesPendingMatch, item);
+            });
+        } catch (error) {
             this.log.system.error(
-                `SeriesDB.restorePendingMatches error: failed to restore ${items.length} items (rolled back)`,
+                `SeriesDB.restorePendingMatches error: failed to restore ${items.length} items (rolled back by caller transaction)`,
             );
-            this.log.system.error(err);
-            throw err;
-        } finally {
-            await queryRunner.release();
+            this.log.system.error(error);
+            throw error;
         }
     }
-    async restoreHistories(items: SeriesChangeHistory[]): Promise<void> {
-        const c = await this.op.getConnection();
-        const queryRunner = c.createQueryRunner();
-        await queryRunner.startTransaction();
+    async restoreHistories(items: SeriesChangeHistory[], sharedRunner?: QueryRunner): Promise<void> {
         try {
-            await queryRunner.manager.createQueryBuilder().delete().from(SeriesChangeHistory).execute();
-            for (const item of items) await queryRunner.manager.insert(SeriesChangeHistory, item);
-            await queryRunner.commitTransaction();
-        } catch (err: any) {
-            await queryRunner.rollbackTransaction();
+            await withRestoreTransaction(this.op, sharedRunner, async queryRunner => {
+                await queryRunner.manager.createQueryBuilder().delete().from(SeriesChangeHistory).execute();
+                for (const item of items) await queryRunner.manager.insert(SeriesChangeHistory, item);
+            });
+        } catch (error) {
             this.log.system.error(
-                `SeriesDB.restoreHistories error: failed to restore ${items.length} items (rolled back)`,
+                `SeriesDB.restoreHistories error: failed to restore ${items.length} items (rolled back by caller transaction)`,
             );
-            this.log.system.error(err);
-            throw err;
-        } finally {
-            await queryRunner.release();
+            this.log.system.error(error);
+            throw error;
         }
     }
 
