@@ -7,6 +7,12 @@ import type * as apid from '../../../../../api';
  */
 export default interface IEdcbApiModel {
     /**
+     * EDCB 連携の実効状態を取得する (読み取り専用)
+     * configured = edcb.url が設定されているか、showReserves = 予約の表示、allowImport = 予約の取り込みの許可
+     * @return Promise<apid.EdcbStatus>
+     */
+    getStatus(): Promise<apid.EdcbStatus>;
+    /**
      * EDCB の予約取り込み計画を取得する (読み取り専用)
      * 503 = edcb.url 未設定または URL が http/https 以外、502 = EDCB との通信・応答パースに失敗
      * @return Promise<apid.EdcbReserves>

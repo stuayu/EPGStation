@@ -32,6 +32,7 @@ const endpoints = {
     'GET /api/logs': [],
     'GET /api/tuners': [],
     'GET /api/sns/accounts': { items: [] },
+    'GET /api/edcb/status': { configured: true, showReserves: true, allowImport: true },
     'GET /api/edcb/reserves': { reserves: [] },
     'GET /api/edcb/drops': { drops: [] },
     'GET /api/settings/system': {},

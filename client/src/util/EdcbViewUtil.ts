@@ -1,4 +1,5 @@
 import type * as apid from '../../../api';
+import type { EdcbOverviewChip, EdcbOverviewRow } from '../model/api/edcb/EdcbViewTypes';
 
 /**
  * EDCB 連携画面 (予約の取り込み・ドロップ情報の同期) の表示を決める純粋関数。
@@ -8,6 +9,9 @@ import type * as apid from '../../../api';
 
 /** 一覧 1 ページの件数。数百〜数千件でも 1 回の描画を軽くする */
 export const EDCB_PAGE_SIZE = 50;
+
+/** 予約画面の EDCB 予約概要 (表示のみ) で最初に出す件数。超えた分は「すべて表示」で開く */
+export const EDCB_OVERVIEW_LIMIT = 20;
 
 /** 設定 > サーバー設定 の「設定ファイル」タブで edcb.url だけを絞り込んで開く導線 */
 export const EDCB_SETTINGS_LINK_TO = Object.freeze({
@@ -361,3 +365,59 @@ export const formatEdcbStartAt = (millis: number): string => `${formatEdcbDate(m
  * @return string
  */
 export const formatEdcbCount = (value: number): string => value.toLocaleString('ja-JP');
+
+// ---------------------------------------------------------------------------
+// 予約画面の EDCB 予約概要 (表示のみ)
+// ---------------------------------------------------------------------------
+
+/**
+ * 予約画面に EDCB の予約概要を出するか。
+ * サーバの応答で configured && showReserves が確認できたときだけ真。
+ * 取得に失敗して null / undefined になった場合は出さない (安全側)
+ * @param status: apid.EdcbStatus | null | undefined
+ * @return boolean
+ */
+export const shouldShowEdcbReserves = (status: apid.EdcbStatus | null | undefined): boolean => {
+    if (status === null || status === undefined) return false;
+
+    return status.configured === true && status.showReserves === true;
+};
+
+/**
+ * 概要の行に出すチップの種類を返す。
+ * duplicate は「EPGStation でも予約済み」、disabled は「EDCB 側で無効」。それ以外は null
+ * @param status: apid.EdcbReservePlanStatus
+ * @return EdcbOverviewChip | null
+ */
+export const describeEdcbOverviewChip = (status: apid.EdcbReservePlanStatus): EdcbOverviewChip | null => {
+    if (status === 'duplicate') return { label: 'EPGStation でも予約済み', color: 'warning' };
+    if (status === 'disabled') return { label: 'EDCB 側で無効', color: 'default' };
+
+    return null;
+};
+
+/**
+ * 予約画面の概要に行を表示用モデルへ直す。
+ * 終了 (ended) の行を除き、開始日時の昇順に並べ、局名と日時・チップを整形する。
+ * 渡された配列は書き換えない
+ * @param reserves: readonly apid.EdcbReservePlanItem[]
+ * @param resolveChannelName: (item: apid.EdcbReservePlanItem) => string | null 局名を引く関数 (省略時は null)
+ * @return EdcbOverviewRow[]
+ */
+export const buildEdcbOverviewRows = (
+    reserves: readonly apid.EdcbReservePlanItem[],
+    resolveChannelName: (item: apid.EdcbReservePlanItem) => string | null = () => null,
+): EdcbOverviewRow[] => {
+    return reserves
+        .filter(item => item.status !== 'ended')
+        .sort((a, b) => a.startAt - b.startAt)
+        .map(item => ({
+            item,
+            channelName: resolveChannelName(item),
+            dateText: formatEdcbDate(item.startAt),
+            dowText: formatEdcbDayOfWeek(item.startAt),
+            timeText: formatEdcbTime(item.startAt),
+            startAtText: formatEdcbStartAt(item.startAt),
+            chip: describeEdcbOverviewChip(item.status),
+        }));
+};

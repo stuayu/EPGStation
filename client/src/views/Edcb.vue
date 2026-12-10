@@ -36,19 +36,30 @@
                             <v-btn color="primary" variant="flat" :loading="reservesLoading === true" :disabled="busy === true || setupError !== null" v-on:click="onFetchReserves">
                                 EDCB から読み込む
                             </v-btn>
-                            <v-btn
-                                variant="outlined"
-                                :disabled="busy === true || reservesLoaded === false || importableCount === 0 || isAllImportableSelected === true"
-                                v-on:click="onSelectAll"
-                            >
-                                すべて選択
-                            </v-btn>
-                            <v-btn variant="outlined" :disabled="busy === true || selectedCount === 0" v-on:click="onClearSelection">選択を解除</v-btn>
-                            <v-btn color="primary" variant="tonal" :disabled="busy === true || selectedCount === 0" v-on:click="isImportConfirmOpen = true">
-                                選択した {{ selectedCountText }} 件を取り込む
-                            </v-btn>
-                            <span class="text-caption text-medium-emphasis">{{ selectionHint }}</span>
+                            <!-- 取り込みの操作は allowImport === true が確認できたときだけ出す (安全側) -->
+                            <template v-if="allowImport === true">
+                                <v-btn
+                                    variant="outlined"
+                                    :disabled="busy === true || reservesLoaded === false || importableCount === 0 || isAllImportableSelected === true"
+                                    v-on:click="onSelectAll"
+                                >
+                                    すべて選択
+                                </v-btn>
+                                <v-btn variant="outlined" :disabled="busy === true || selectedCount === 0" v-on:click="onClearSelection">選択を解除</v-btn>
+                                <v-btn color="primary" variant="tonal" :disabled="busy === true || selectedCount === 0" v-on:click="isImportConfirmOpen = true">
+                                    選択した {{ selectedCountText }} 件を取り込む
+                                </v-btn>
+                                <span class="text-caption text-medium-emphasis">{{ selectionHint }}</span>
+                            </template>
                         </div>
+
+                        <v-alert v-if="allowImport === true" type="info" density="compact" variant="tonal" class="mb-3">
+                            取り込んでも EDCB 側の予約は残るため、同じ番組が EDCB と EPGStation の両方で二重録画になります。
+                        </v-alert>
+                        <v-alert v-else-if="statusChecked === true" type="warning" density="compact" class="mb-3">
+                            予約の取り込みは無効です。EDCB の録画は連携ツールで EPGStation に登録されるため、取り込むと同じ番組が二重録画になります。EDCB の予約を EPGStation
+                            に引き継ぐ場合のみ config.yml の edcb.allowImport: true で有効にしてください
+                        </v-alert>
 
                         <v-alert v-if="reservesError !== null && setupError === null" type="error" density="compact" class="mb-3">
                             {{ reservesError.message }}
@@ -74,6 +85,7 @@
                             :page-size="pageSize"
                             :selected-ids="selectedReserveIds"
                             :disabled="busy === true"
+                            :selectable="allowImport"
                             empty-text="取り込める予約はありません"
                             v-on:toggle="onToggleReserve"
                             v-on:toggle-all="onToggleAllReserves"
@@ -135,8 +147,8 @@
             </template>
         </v-container>
 
-        <!-- 予約の取り込みの確認ダイアログ -->
-        <v-dialog v-model="isImportConfirmOpen" max-width="460" :fullscreen="isMobile === true">
+        <!-- 予約の取り込みの確認ダイアログ (取り込みが無効なときは出さない) -->
+        <v-dialog v-if="allowImport === true" v-model="isImportConfirmOpen" max-width="460" :fullscreen="isMobile === true">
             <v-card>
                 <v-card-title>予約を取り込みますか?</v-card-title>
                 <v-card-text>
@@ -179,6 +191,7 @@ import container from '@/model/ModelContainer';
 import { EdcbDropRow, EdcbReserveRow } from '@/model/api/edcb/EdcbViewTypes';
 import IAuthApiModel from '@/model/api/auth/IAuthApiModel';
 import IChannelModel from '@/model/channels/IChannelModel';
+import IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
 import IEdcbState from '@/model/state/edcb/IEdcbState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
@@ -221,6 +234,7 @@ import * as apid from '../../../api';
 class Edcb extends Vue {
     public edcbState: IEdcbState = container.get<IEdcbState>('IEdcbState');
     private authApi: IAuthApiModel = container.get<IAuthApiModel>('IAuthApiModel');
+    private edcbApi: IEdcbApiModel = container.get<IEdcbApiModel>('IEdcbApiModel');
     private channelModel: IChannelModel = container.get<IChannelModel>('IChannelModel');
     private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
@@ -231,6 +245,11 @@ class Edcb extends Vue {
     public authDenied: boolean = false;
     /** 利用者がサーバー設定を開けるか (未設定案内の導線に使う) */
     public canOpenSettings: boolean = false;
+
+    /** GET /api/edcb/status の結果。未取得または失敗時は null */
+    public edcbStatus: apid.EdcbStatus | null = null;
+    /** getStatus が完了したか (成功・失敗のどちらでも true) */
+    public statusChecked: boolean = false;
 
     // 予約の取り込み
     public reservesLoading: boolean = false;
@@ -256,6 +275,11 @@ class Edcb extends Vue {
 
     get isMobile(): boolean {
         return this.$vuetify.display.smAndDown;
+    }
+
+    /** 予約の取り込みを許可するか。allowImport === true が確認できたときだけ真 (安全側) */
+    get allowImport(): boolean {
+        return this.edcbStatus !== null && this.edcbStatus.allowImport === true;
     }
 
     /** 通信中または実行中は二重実行しない */
@@ -370,9 +394,11 @@ class Edcb extends Vue {
     }
 
     /**
-     * 管理者かを確認する。管理者でなければ API を呼ばない (転送管理と同じ扱い)
+     * 管理者かを確認する。管理者でなければ API を呼ばない (転送管理と同じ扱い)。
+     * 取り込みの操作は allowImport を確認できたあとで出すため、認証の確認と並行して実効状態も取る
      */
     private async init(): Promise<void> {
+        const statusPromise = this.loadEdcbStatus();
         try {
             const auth = await this.authApi.getStatus();
             this.authDenied = auth.enabled === true && (auth.user === null || auth.user.role !== 'admin');
@@ -380,6 +406,7 @@ class Edcb extends Vue {
             console.error(err);
             this.authDenied = false;
         }
+        await statusPromise;
         this.authChecked = true;
         if (this.authDenied === true) {
             return;
@@ -391,6 +418,21 @@ class Edcb extends Vue {
             await this.channelModel.fetchChannels().catch(err => {
                 console.error(err);
             });
+        }
+    }
+
+    /**
+     * EDCB 連携の実効状態 (configured / showReserves / allowImport) を取る。
+     * 失敗してもページを壊さず、取り込みは「不許可」のままにする (安全側)
+     */
+    private async loadEdcbStatus(): Promise<void> {
+        try {
+            this.edcbStatus = await this.edcbApi.getStatus();
+        } catch (err) {
+            console.error(err);
+            this.edcbStatus = null;
+        } finally {
+            this.statusChecked = true;
         }
     }
 

@@ -57,6 +57,8 @@
                 <Pagination :total="reservesState.getTotal()" :pageSize="settingValue?.reservesLength ?? 0"></Pagination>
             </div>
         </transition>
+        <!-- EDCB が録画する予約の表示のみ (編集モード中は出さない。取得失敗・非表示設定のときはコンポーネント側で描画しない) -->
+        <EdcbReservesOverview v-if="viewMode === 'list' && isEditMode === false" class="edcb-overview"></EdcbReservesOverview>
         <v-alert v-if="viewMode === 'list' && showOfflineNoData" type="info" variant="tonal" class="ma-4">オフラインのため表示できません (保存データなし)</v-alert>
         <div style="visibility: hidden">dummy</div>
         <ReserveMultipleDeletionDialog
@@ -73,6 +75,7 @@ import ReserveItems from '@/components/reserves/ReserveItems.vue';
 import ReserveMultipleDeletionDialog from '@/components/reserves/ReserveMultipleDeletionDialog.vue';
 import ReservesMainMenu from '@/components/reserves/ReservesMainMenu.vue';
 import Snackbar from '@/components/snackbar/Snackbar.vue';
+import EdcbReservesOverview from '@/components/edcb/EdcbReservesOverview.vue';
 import EditTitleBar from '@/components/titleBar/EditTitleBar.vue';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
 import container from '@/model/ModelContainer';
@@ -99,6 +102,7 @@ import IReservesApiModel from '@/model/api/reserves/IReservesApiModel';
         ReserveItems,
         Pagination,
         ReserveMultipleDeletionDialog,
+        EdcbReservesOverview,
     },
 })
 class Reserves extends Vue {
@@ -313,6 +317,9 @@ export default Object.assign(toNative(Reserves), {
 </script>
 
 <style scoped>
+.edcb-overview {
+    margin: 8px 8px 16px;
+}
 .tuner-row {
     display: grid;
     grid-template-columns: 220px minmax(0, 1fr);

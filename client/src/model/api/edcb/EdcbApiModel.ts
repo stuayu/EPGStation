@@ -10,6 +10,10 @@ import IEdcbApiModel from './IEdcbApiModel';
 export default class EdcbApiModel implements IEdcbApiModel {
     constructor(@inject('IRepositoryModel') private repository: IRepositoryModel) {}
 
+    public async getStatus(): Promise<apid.EdcbStatus> {
+        return (await this.repository.get('/edcb/status')).data;
+    }
+
     public async getReserves(): Promise<apid.EdcbReserves> {
         return (await this.repository.get('/edcb/reserves')).data;
     }

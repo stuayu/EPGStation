@@ -4,7 +4,7 @@
             <template v-slot:default>
                 <thead>
                     <tr>
-                        <th class="select-col">
+                        <th v-if="selectable === true" class="select-col">
                             <v-checkbox-btn
                                 :model-value="isAllImportableSelected"
                                 :indeterminate="isPartiallySelected"
@@ -25,10 +25,10 @@
                     <tr
                         v-for="row in rows"
                         :key="row.item.reserveId"
-                        v-bind:class="{ 'is-selectable': row.importable === true && disabled === false, 'is-selected': isSelected(row.item.reserveId) }"
+                        v-bind:class="{ 'is-selectable': row.importable === true && disabled === false && selectable === true, 'is-selected': isSelected(row.item.reserveId) }"
                         @click="onRowClick(row)"
                     >
-                        <td class="select-col">
+                        <td v-if="selectable === true" class="select-col">
                             <v-checkbox-btn
                                 :model-value="isSelected(row.item.reserveId)"
                                 :disabled="disabled || row.importable === false"
@@ -103,6 +103,10 @@ class EdcbReserveTable extends Vue {
     @Prop({ required: false, default: false })
     public disabled!: boolean;
 
+    /** 選択欄 (チェックボックス) を出すか。取り込みが無効なときは false で行だけ見せる */
+    @Prop({ required: false, default: true })
+    public selectable!: boolean;
+
     @Prop({ required: false, default: '' })
     public emptyText!: string;
 
@@ -156,7 +160,7 @@ class EdcbReserveTable extends Vue {
     }
 
     public onRowClick(row: EdcbReserveRow): void {
-        if (this.disabled === true || row.importable === false) return;
+        if (this.disabled === true || this.selectable === false || row.importable === false) return;
         this.$emit('toggle', row.item.reserveId);
     }
 

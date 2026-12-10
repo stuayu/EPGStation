@@ -192,3 +192,89 @@ test('件数は 3 桁区切りで整形する', () => {
 test('1 ページの件数は数百〜数千件でも描画を軽くする 50 件', () => {
     assert.equal(util.EDCB_PAGE_SIZE, 50);
 });
+
+// ---------------------------------------------------------------------------
+// 予約画面の EDCB 予約概要 (表示のみ)
+// ---------------------------------------------------------------------------
+
+const overviewItem = (reserveId, status, startAtMillis, channelId = 100001) => ({
+    reserveId,
+    title: `番組 ${reserveId}`,
+    startAt: startAtMillis,
+    endAt: startAtMillis + 3600000,
+    channelId,
+    status,
+});
+
+test('予約概要の表示判定は configured && showReserves のときだけ真', () => {
+    assert.equal(util.shouldShowEdcbReserves({ configured: true, showReserves: true, allowImport: false }), true);
+    assert.equal(util.shouldShowEdcbReserves({ configured: true, showReserves: true, allowImport: true }), true);
+    assert.equal(util.shouldShowEdcbReserves({ configured: true, showReserves: false, allowImport: true }), false);
+    assert.equal(util.shouldShowEdcbReserves({ configured: false, showReserves: true, allowImport: true }), false);
+    assert.equal(util.shouldShowEdcbReserves({ configured: false, showReserves: false, allowImport: false }), false);
+    // 取得に失敗して応答が無い場合も出さない (安全側)
+    assert.equal(util.shouldShowEdcbReserves(null), false);
+    assert.equal(util.shouldShowEdcbReserves(undefined), false);
+});
+
+test('予約概要の行は ended を除き開始日時の昇順に並ぶ', () => {
+    const items = [
+        overviewItem(4, 'ended', at(2026, 10, 1, 10, 0)),
+        overviewItem(2, 'duplicate', at(2026, 10, 1, 14, 0)),
+        overviewItem(1, 'importable', at(2026, 10, 1, 12, 0)),
+        overviewItem(5, 'disabled', at(2026, 10, 1, 13, 0)),
+        overviewItem(3, 'unknownChannel', at(2026, 10, 1, 11, 0), null),
+        overviewItem(6, 'importable', at(2026, 10, 1, 16, 0)),
+    ];
+    const rows = util.buildEdcbOverviewRows(items, item => (item.channelId === null ? null : `局 ${item.channelId}`));
+
+    // ended (reserveId 4) は出ず、開始日時の昇順 (同刻は元の順序のまま)
+    assert.deepEqual(
+        rows.map(row => row.item.reserveId),
+        [3, 1, 5, 2, 6],
+    );
+    // 渡された配列は書き換えない
+    assert.equal(items[0].reserveId, 4);
+    assert.equal(items.length, 6);
+});
+
+test('予約概要の行は局名と日時を整形し、チップの種類を決める', () => {
+    const items = [
+        overviewItem(1, 'importable', at(2026, 10, 1, 12, 0)),
+        overviewItem(2, 'duplicate', at(2026, 10, 1, 14, 0)),
+        overviewItem(3, 'unknownChannel', at(2026, 10, 1, 11, 0), null),
+        overviewItem(5, 'disabled', at(2026, 10, 1, 13, 0)),
+    ];
+    const rows = util.buildEdcbOverviewRows(items, item => (item.channelId === null ? null : `局 ${item.channelId}`));
+
+    // importable と unknownChannel にはチップを出さない
+    assert.equal(rows[0].item.reserveId, 3);
+    assert.equal(rows[0].chip, null);
+    assert.equal(rows[0].channelName, null); // channelId が null の行は局不明
+    assert.equal(rows[1].item.reserveId, 1);
+    assert.equal(rows[1].chip, null);
+    assert.equal(rows[1].channelName, '局 100001');
+    // duplicate は「EPGStation でも予約済み」、disabled は「EDCB 側で無効」
+    assert.equal(rows[2].item.reserveId, 5);
+    assert.deepEqual(rows[2].chip, { label: 'EDCB 側で無効', color: 'default' });
+    assert.equal(rows[3].item.reserveId, 2);
+    assert.deepEqual(rows[3].chip, { label: 'EPGStation でも予約済み', color: 'warning' });
+
+    // 日時表示は既存の整形と同じ
+    const row = rows[1];
+    assert.equal(row.dateText, '2026/10/01');
+    assert.equal(row.dowText, '木');
+    assert.equal(row.timeText, '12:00');
+    assert.equal(row.startAtText, '2026/10/01(木) 12:00');
+});
+
+test('予約概要の行は局名を渡さなくても組み立てられる', () => {
+    const rows = util.buildEdcbOverviewRows([overviewItem(1, 'importable', at(2026, 10, 1, 12, 0))]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].channelName, null);
+    assert.equal(rows[0].chip, null);
+});
+
+test('予約概要の先頭で切る件数は 20 件', () => {
+    assert.equal(util.EDCB_OVERVIEW_LIMIT, 20);
+});

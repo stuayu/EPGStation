@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- EDCB の予約を予約画面 (表示のみ) と EDCB 連携画面の取り込みゲートへ反映した (クライアント) → 2026-12-10
 - EDCB 連携に showReserves / allowImport を追加し、GET /api/edcb/status を追加した (予約の取り込みは既定無効) → 2026-12-10
 - EDCB 連携の画面を追加した (予約の取り込み・ドロップ情報の同期。管理者限定で一覧はページ分割) → 2026-12-09
 - EDCB 連携のサーバー API を追加した (予約の取り込み・ドロップログの同期。読み取り専用で EDCB へは GET だけ) → 2026-12-09
@@ -186,6 +187,12 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
 ## 2026-12-10
+
+### EDCB の予約を予約画面 (表示のみ) と EDCB 連携画面の取り込みゲートへ反映した (クライアント)
+
+- **予約画面**: `client/src/views/Reserves.vue` の一覧表示の下に `client/src/components/edcb/EdcbReservesOverview.vue` を追加 (編集モード中は出さない)。マウント時に `GET /api/edcb/status` を 1 回呼び、`configured && showReserves` のときだけ `GET /api/edcb/reserves` の結果 (終了 = ended を除き開始日時の昇順、先頭 20 件 + 「すべて表示」) を「EDCB の予約 (表示のみ)」として出す。各行は EDCB バッジ・日時・局名 (`IChannelModel` から引く)・番組名で、duplicate は「EPGStation でも予約済み」、disabled は「EDCB 側で無効」のチップ。取得失敗 (403 = 管理者でない、503、502、ネットワーク) では何も描画せずページを壊さず、エラーも画面に出さない。オフライン起動 (`isOfflineStartup()`) では呼ばない。ポーリングしない。表示判定と行の絞り込み・並び替え・チップ種別は `client/src/util/EdcbViewUtil.ts` の純粋関数 (`shouldShowEdcbReserves` / `buildEdcbOverviewRows` / `EDCB_OVERVIEW_LIMIT`)
+- **EDCB 連携画面**: `client/src/views/Edcb.vue` がマウント時に `GET /api/edcb/status` を読み (`IEdcbApiModel` / `EdcbApiModel` に `getStatus` を追加)、`allowImport === true` が確認できたときだけ予約の選択チェックボックス・「すべて選択」「取り込む」ボタン・確認ダイアログを出し (取得失敗でも取り込みを出さない安全側)、「取り込んでも二重録画になる」注意を 1 行出す。無効なときは警告 v-alert「予約の取り込みは無効です。…引き継ぐ場合のみ config.yml の edcb.allowImport: true で有効にしてください」を出し、予約一覧のプレビュー (状態ラベル付き) は残す。既存の 503 / 502 の未設定案内はそのまま
+- **テスト**: `test/ut/client-edcb-view-util.test.js` に表示判定・行の絞り込み/並び替え/チップ・先頭 20 件のテストを、`test/e2e/edcb.spec.mjs` に `GET /api/edcb/status` のスタブ (既定 allowImport:true, showReserves:true) と allowImport:false の警告・予約画面の概要 (ended 除く・昇順・チップ・局名)・20 件制限・showReserves:false と 403 で出ないこと・320 / 390px の横はみ出しのテストを追加。`mobile.spec.mjs` と `screen-audit.spec.mjs` のスタブにも status を追加
 
 ### EDCB 連携に showReserves / allowImport を追加し、GET /api/edcb/status を追加した (予約の取り込みは既定無効)
 
