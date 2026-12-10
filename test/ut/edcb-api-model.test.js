@@ -72,7 +72,9 @@ function stubFn(impl) {
 function createModel(overrides = {}) {
     const config = {
         dropLog: overrides.dropLogDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'edcb-drop-')),
-        edcb: { url: 'http://127.0.0.1:5510' },
+        // 既存の取り込みテストは allowImport が有効な設定を前提にする。
+        // 拒否側のテストは overrides.config で edcb を丸ごと差し替える
+        edcb: { url: 'http://127.0.0.1:5510', allowImport: true },
         ...(overrides.config ?? {}),
     };
     const deps = {
@@ -120,9 +122,10 @@ function cleanup(dir) {
 // 0. エラーメッセージ → HTTP ステータスの振り分け
 // -----------------------------------------------------------------------------
 
-test('未設定・不正 URL は 503、通信失敗・不正応答は 502 に振り分ける', () => {
+test('未設定・不正 URL は 503、通信失敗・不正応答は 502、取り込み不許可は 403 に振り分ける', () => {
     assert.equal(resolveEdcbErrorStatus('EdcbIsNotConfigured'), 503);
     assert.equal(resolveEdcbErrorStatus('EdcbUrlIsInvalid'), 503);
+    assert.equal(resolveEdcbErrorStatus('EdcbImportNotAllowed'), 403);
     assert.equal(resolveEdcbErrorStatus('EdcbRequestFailed: HTTP 500'), 502);
     assert.equal(resolveEdcbErrorStatus('EdcbRequestFailed: ETIMEDOUT'), 502);
     assert.equal(resolveEdcbErrorStatus('EdcbXml: invalid reserveinfo.ID'), 502);
@@ -172,6 +175,45 @@ test('存在しないポートへの GET は EdcbRequestFailed として包む (
 });
 
 // -----------------------------------------------------------------------------
+// 1b. EDCB 連携の実効状態 (GET /api/edcb/status)
+// -----------------------------------------------------------------------------
+
+test('未設定なら getStatus は configured:false と両フラグ false を返す', async () => {
+    const { model } = createModel({ config: { edcb: undefined } });
+    assert.deepEqual(await model.getStatus(), { configured: false, showReserves: false, allowImport: false });
+});
+
+test('空文字・空白のみの URL は未設定として configured:false を返す', async () => {
+    for (const url of ['', '   ']) {
+        const { model } = createModel({ config: { edcb: { url } } });
+        assert.deepEqual(await model.getStatus(), { configured: false, showReserves: false, allowImport: false });
+    }
+});
+
+test('設定済みなら各フラグを設定どおりに返す', async () => {
+    const { model } = createModel({
+        config: { edcb: { url: 'http://127.0.0.1:5510', showReserves: true, allowImport: true } },
+    });
+    assert.deepEqual(await model.getStatus(), { configured: true, showReserves: true, allowImport: true });
+});
+
+test('フラグ未設定のときは両方とも false として返す (既定 false)', async () => {
+    const { model } = createModel({ config: { edcb: { url: 'http://127.0.0.1:5510' } } });
+    assert.deepEqual(await model.getStatus(), { configured: true, showReserves: false, allowImport: false });
+});
+
+test('getStatus は実行のたびに設定を読み直す (ホットリロード)', async () => {
+    const { model, config } = createModel();
+    assert.deepEqual(await model.getStatus(), { configured: true, showReserves: false, allowImport: true });
+
+    config.edcb = { url: 'http://127.0.0.1:5510', showReserves: true, allowImport: false };
+    assert.deepEqual(await model.getStatus(), { configured: true, showReserves: true, allowImport: false });
+
+    config.edcb = undefined;
+    assert.deepEqual(await model.getStatus(), { configured: false, showReserves: false, allowImport: false });
+});
+
+// -----------------------------------------------------------------------------
 // 2. 予約計画の取得 (DB は変更しない)
 // -----------------------------------------------------------------------------
 
@@ -203,6 +245,37 @@ test('予約計画は局・既存予約と突き合わせて状態と channelId 
 // -----------------------------------------------------------------------------
 // 3. 予約の取り込み
 // -----------------------------------------------------------------------------
+
+test('allowImport 未設定の取り込みは EdcbImportNotAllowed で拒否され、予約も EDCB 取得も発生しない', async () => {
+    const { model, deps } = createModel({ config: { edcb: { url: 'http://127.0.0.1:5510' } } });
+
+    await assert.rejects(model.importReserves([100]), /EdcbImportNotAllowed/);
+    // 拒否は計画の取得より手前で起き、予約の追加も EDCB への取得も発生しない
+    assert.equal(deps.reserveApiModel.add.calls.length, 0);
+    assert.equal(deps.edcbClient.getReserveInfos.calls.length, 0);
+});
+
+test('allowImport false の取り込みも EdcbImportNotAllowed で拒否される', async () => {
+    const { model, deps } = createModel({
+        config: { edcb: { url: 'http://127.0.0.1:5510', allowImport: false } },
+    });
+
+    await assert.rejects(model.importReserves([100]), /EdcbImportNotAllowed/);
+    assert.equal(deps.reserveApiModel.add.calls.length, 0);
+    assert.equal(deps.edcbClient.getReserveInfos.calls.length, 0);
+});
+
+test('allowImport true なら従来どおり取り込める', async () => {
+    const r = reserve({ id: 100 });
+    const { model, deps } = createModel({
+        config: { edcb: { url: 'http://127.0.0.1:5510', allowImport: true } },
+        getReserveInfos: async () => [r],
+    });
+
+    const result = await model.importReserves([100]);
+    assert.deepEqual(result.results, [{ reserveId: 100, imported: true, addedReserveId: 900 }]);
+    assert.equal(deps.reserveApiModel.add.calls.length, 1);
+});
 
 test('取り込みは eventId と DB の番組から programId を引き、マージンの秒を継承する', async () => {
     const r = reserve({

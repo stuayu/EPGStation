@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- EDCB 連携に showReserves / allowImport を追加し、GET /api/edcb/status を追加した (予約の取り込みは既定無効) → 2026-12-10
 - EDCB 連携の画面を追加した (予約の取り込み・ドロップ情報の同期。管理者限定で一覧はページ分割) → 2026-12-09
 - EDCB 連携のサーバー API を追加した (予約の取り込み・ドロップログの同期。読み取り専用で EDCB へは GET だけ) → 2026-12-09
 - DTCP-IP の外部録画を Web 画面で再生できない不具合 (動画 MIME 型の取り出し漏れ) → 2026-12-02
@@ -184,6 +185,17 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - iOS / iPadOS のオフライン original-hevc fMP4 保存 → 2026-09-17
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
 
+## 2026-12-10
+
+### EDCB 連携に showReserves / allowImport を追加し、GET /api/edcb/status を追加した (予約の取り込みは既定無効)
+
+- **背景**: 既存ツールが EDCB の録画完了時に録画ファイルを EPGStation へ登録しているため、EDCB の予約を取り込むと同じ番組が二重録画になる。予約の取り込みを既定で無効にし、「引き継ぎ用」として明示的に有効化しない限り使えないようにする。EDCB の予約を表示だけする機能 (showReserves) はクライアントが `GET /api/edcb/reserves` を使って実現する
+- **設定**: `edcb.showReserves` / `edcb.allowImport` を追加 (どちらも既定 false)。`IConfigFile`・設定スキーマ (`ConfigSchema.ts`)・両テンプレート・設定マニュアル (`conf-manual.md` の `### edcb`) を揃えた。値は実行のたびに読み直すため再起動は要らない
+- **API**: `GET /api/edcb/status` を追加 (`src/model/service/api/edcb/status.ts`)。`{ configured, showReserves, allowImport }` (`api.d.ts` / `api.yml` の `EdcbStatus`) を返す。`configured` は `edcb.url` が設定されていること (空文字・空白のみは EdcbClient と同じく未設定扱い)。未設定でも 200 で `configured: false` を返す。`/edcb` は既に `ADMIN_API_PREFIXES` に含まれるため、既存の EDCB API と同じく管理者限定
+- **取り込みゲート**: `POST /api/edcb/reserves/import` は `edcb.allowImport` が true でないとき、何も書かずに `EdcbImportNotAllowed` (`EdcbApiErrors.ts` の `EDCB_IMPORT_NOT_ALLOWED`) を投げる。`resolveEdcbErrorStatus` は 403 に解決し、ハンドラ (`reserves/import.ts`) が 403 を返す。api.yml と apiDoc に 403 を追記
+- **テスト**: `test/ut/edcb-api-model.test.js` に getStatus (未設定・設定済み・各フラグ・空文字 URL・ホットリロードで読み直し)、allowImport 未設定 / false の拒否 (予約の追加も EDCB 取得も発生しない)、allowImport true での従来どおりの取り込みを追加。既存の取り込みテストは config スタブに `allowImport: true` を足して通す
+- 注意: クライアントは未変更 (表示制御はクライアント側で `GET /api/edcb/reserves` を使う現有の経路のまま)。ゲートはサーバー側で効くため、クライアントが何を送っても `allowImport` が無ければ取り込みは 403 になる
+
 ## 2026-12-09
 
 ### EDCB 連携の画面を追加した (予約の取り込み・ドロップ情報の同期)
@@ -196,18 +208,18 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - **二重実行**: 読み込み・取り込み・同期すべてを `busy` にまとめ、実行中は両区画の操作ボタンと確認ダイアログの送信ボタンを無効にする。取得は世代番号を持っており、古い応答が新しい一覧を上書きしない (`client/src/model/state/edcb/EdcbState.ts`)
 - **未設定の案内**: 503 (`EdcbIsNotConfigured`) と URL 不正 (`EdcbUrlIsInvalid`) は `client/src/util/EdcbViewUtil.ts` の `describeEdcbApiError` で振り分け、`client/src/components/edcb/EdcbUnconfiguredGuide.vue` が config.yml の `edcb.url` の書き方 (例・http/https 制限・再起動不要) と「サーバー設定を開く」導線 (`/settings/system?tab=config&keyword=edcb`) を出す。502 (`EdcbRequestFailed` / ページング途中打ち切り) は再試行を促す文言へ分ける
 - **狭い画面**: 表は `client/src/components/reserves/ReservesTableItems.vue` と同じ作りで、`smAndDown` では日付・時間・局名列を隠し、番組名の下に 1 行へまとめて出す。列は `min-width: 0` と `word-break` で折り返し、320 / 390 / 768 / 1280px で横はみ出しがないことを検証した
-- **型・DI**: `client/src/model/api/edcb/` (`IEpcbApiModel` / `EdcbApiModel`) と `client/src/model/state/edcb/` (`IEpcbState` / `EdcbState`) を追加し、`client/src/model/ModelContainerSetter.ts` に登録。表示用の行モデルは `client/src/model/api/edcb/EdcbViewTypes.ts`。局名はクライアント側の `IChannelModel` から半角表示設定に従って引く
+- **型・DI**: `client/src/model/api/edcb/` (`IEdcbApiModel` / `EdcbApiModel`) と `client/src/model/state/edcb/` (`IEdcbState` / `EdcbState`) を追加し、`client/src/model/ModelContainerSetter.ts` に登録。表示用の行モデルは `client/src/model/api/edcb/EdcbViewTypes.ts`。局名はクライアント側の `IChannelModel` から半角表示設定に従って引く
 - **テスト**: `test/ut/client-edcb-view-util.test.js` (状態の文言・エラーの振り分け・結果の集計・ページ分割・日時整形)。`test/e2e/edcb.spec.mjs` (読み込み・選択制限・確認文言・結果と読み直し・同期・503 と 502・二重実行・4 幅ではみ出し)。`test/e2e/mobile.spec.mjs` に WebKit (iPhone SE / iPhone 14 Pro / iPad) での操作確認を 1 件追加。`test/e2e/screen-audit.spec.mjs` の画面一覧とスタブに `/edcb` を加えた
 - 注意: 実 EDCB 機器での確認は未実施 (サーバー API と同じく応答 XML とドロップ数値の意味は EDCB 側の仕様に依存)。局名は EPGStation の局情報から引くため、EDCB 側の局が EPGStation に無ければ「局不明」となる (その行は取り込み不可)。ドロップ同期のスキップと失敗は API が区別しないため、画面上も区別できない
 
 ### EDCB 連携のサーバー API を追加した (予約の取り込み・ドロップログの同期)
 
 - **設定**: `edcb.url` (例: `http://192.168.0.10:5510`) を追加。任意項目で、未設定なら EDCB API は 503 相当の明確なエラーを返す。http / https 以外の URL は拒否する。設定スキーマ (`ConfigSchema.ts`)・`IConfigFile`・両テンプレート・設定マニュアル (`conf-manual.md` の `### edcb`) を揃えた
-- **EDCB 取得**: `IEpcbClient` / `EdcbClient` (`src/model/api/edcb/`) が **GET だけ**を送る (POST は実装しない)。`GET {url}/api/EnumReserveInfo` と `GET {url}/api/EnumRecInfo?index=N&count=500` (total まで繰り返す。ページが空のまま total に届かなければ途中打ち切りをエラーにする)。タイムアウト 30 秒、応答サイズ上限 64MiB、リダイレクトは追わない (`maxRedirects: 0`)。XML は既存の `parseEdcbReserves` / `parseEdcbRecInfos` (`src/util/EdcbXml.ts`) でパースする
+- **EDCB 取得**: `IEdcbClient` / `EdcbClient` (`src/model/api/edcb/`) が **GET だけ**を送る (POST は実装しない)。`GET {url}/api/EnumReserveInfo` と `GET {url}/api/EnumRecInfo?index=N&count=500` (total まで繰り返す。ページが空のまま total に届かなければ途中打ち切りをエラーにする)。タイムアウト 30 秒、応答サイズ上限 64MiB、リダイレクトは追わない (`maxRedirects: 0`)。XML は既存の `parseEdcbReserves` / `parseEdcbRecInfos` (`src/util/EdcbXml.ts`) でパースする
 - **API**: `GET /api/edcb/reserves` (取り込み計画。DB は変更しない)、`POST /api/edcb/reserves/import` (実行時に取得し直して計画を再計算し、指定 ID のうち importable のものだけを手動予約追加 `ReserveApiModel` → IPC で登録。eventId があり同じ局の番組が DB にあれば programId 指定、なければ時刻指定予約。EDCB のマージンが null でなければ秒を引き継ぐ。1 件の失敗で残りを止めず ID ごとに成否と理由を返す。同一 ID の重複指定は 1 回だけ処理する)、`GET /api/edcb/drops` (対応づけ予定。DB は変更しない)、`POST /api/edcb/drops/sync` (予定の保存)
 - **ドロップの対応づけ**: 時刻ではなくファイル名。EDCB の filePath のベースネーム (`\` と `/` の両方を区切り) と登録済み video file のベースネームが一致する録画だけ。同じベースネームが EDCB 側か EPGStation 側で複数ある場合は対象外。`EdcbMatcher.ts` の `matchRecInfos` / `RecordedKey` をファイル名ベースの `matchRecInfosByFileName` / `RecordedFileKey` (+ `getFileNameBasename`) に置き換えた (テストも置き換えた)
 - **保存方法**: 既存のドロップログ出力先 (`config.dropLog`) に `edcb-{recordedId}.log` (EDCB の情報を記した短いテキスト) を作り、`DropLogFile` (errorCnt=0, dropCnt=drops, scramblingCnt=scrambles, filePath はベースネームのみ。RecorderModel の保存形式に合わせる) を挿入して `recorded.dropLogFileId` に紐づける (`IRecordedDB.updateDropLogFileId` を追加)。dropLogFileId が既にある録画は上書きしない。途中で失敗したら作ったファイルと行を戻す
-- **型・仕様**: `api.d.ts` に `EdcbReserves` / `EdcbReserveImportOption` / `EdcbReserveImportResult` / `EdcbDrops` / `EdcbDropSyncResult` ほか、`api.yml` にパスとスキーマを追加。DI は `ModelContainerSetter.ts` に `IEpcbClient` / `IEdcbApiModel` を登録
+- **型・仕様**: `api.d.ts` に `EdcbReserves` / `EdcbReserveImportOption` / `EdcbReserveImportResult` / `EdcbDrops` / `EdcbDropSyncResult` ほか、`api.yml` にパスとスキーマを追加。DI は `ModelContainerSetter.ts` に `IEdcbClient` / `IEdcbApiModel` を登録
 - **テスト**: `test/ut/edcb-api-model.test.js` (HTTP と DB はスタブ。未設定・重複実行・部分失敗・dropLogFileId ありはスキップ・同名複数はスキップ・保存とロールバック)。`test/ut/edcb-matcher.test.js` のマッチャ部を `matchRecInfosByFileName` へ置き換えた
 - 注意: 実 EDCB 機器での確認は未実施 (応答 XML・ページング・ドロップ数値の意味は EDCB 側の仕様に依存)。ベースネーム的一致は大文字小文字を区別する
 

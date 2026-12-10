@@ -13,7 +13,9 @@ export const post: Operation = async (req, res) => {
     } catch (err: unknown) {
         const message = api.getErrorMessage(err);
         const status = resolveEdcbErrorStatus(message);
-        if (status === 503) {
+        if (status === 403) {
+            api.responseError(res, { code: 403, message });
+        } else if (status === 503) {
             api.responseError(res, { code: 503, message });
         } else if (status === 502) {
             api.responseError(res, { code: 502, message });
@@ -27,7 +29,7 @@ post.apiDoc = {
     summary: 'EDCB の予約を取り込む',
     tags: ['edcb'],
     description:
-        '指定した EDCB 予約 ID を実行時に取得し直して計画を再計算し、importable のものだけを既存の手動予約追加で登録する。eventId があり同じ局の番組が DB にあれば programId 指定、なければ時刻指定予約。EDCB のマージンが null でなければ秒を引き継ぐ。1 件の失敗で残りを止めず、ID ごとに成否と理由を返す。DB への影響は予約の追加だけ',
+        '指定した EDCB 予約 ID を実行時に取得し直して計画を再計算し、importable のものだけを既存の手動予約追加で登録する。eventId があり同じ局の番組が DB にあれば programId 指定、なければ時刻指定予約。EDCB のマージンが null でなければ秒を引き継ぐ。1 件の失敗で残りを止めず、ID ごとに成否と理由を返す。DB への影響は予約の追加だけ。edcb.allowImport が true でないときは何も書かずに 403 で拒否する',
     requestBody: {
         content: {
             'application/json': {
@@ -45,6 +47,16 @@ post.apiDoc = {
                 'application/json': {
                     schema: {
                         $ref: '#/components/schemas/EdcbReserveImportResult',
+                    },
+                },
+            },
+        },
+        403: {
+            description: 'edcb.allowImport が true でない (取り込みは明示的に許可していない)',
+            content: {
+                'application/json': {
+                    schema: {
+                        $ref: '#/components/schemas/Error',
                     },
                 },
             },

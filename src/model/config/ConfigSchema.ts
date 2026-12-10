@@ -745,6 +745,18 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
                 type: 'string',
                 hint: '例: http://192.168.0.10:5510。http / https のみ。末尾のスラッシュはあってもよい',
             },
+            {
+                path: 'edcb.showReserves',
+                label: 'EDCB の予約を表示する',
+                type: 'boolean',
+                hint: '画面に EDCB の予約の一覧を出す (既定 false)。表示は GET /api/edcb/reserves の計画を使う',
+            },
+            {
+                path: 'edcb.allowImport',
+                label: 'EDCB の予約の取り込みを許可する',
+                type: 'boolean',
+                hint: '許可すると POST /api/edcb/reserves/import が実行できる (既定 false)。取り込むと同じ番組が二重録画になるため、EDCB の予約を EPGStation に引き継ぐ用途のみで有効にする',
+            },
         ],
     },
     {

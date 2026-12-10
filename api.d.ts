@@ -4101,6 +4101,16 @@ export interface CaptureUploadResult {
  * EDCB 連携 (読み取り専用。EDCB へは GET だけを送る)
  */
 
+/** EDCB 連携の実効状態の応答 (GET /api/edcb/status) */
+export interface EdcbStatus {
+    /** edcb.url が設定されているか */
+    configured: boolean;
+    /** EDCB の予約を表示するか (edcb.showReserves。既定 false) */
+    showReserves: boolean;
+    /** EDCB の予約の取り込みを許可するか (edcb.allowImport。既定 false) */
+    allowImport: boolean;
+}
+
 /** EDCB 予約の取り込み計画状態 (planReserveImport の判定結果) */
 export type EdcbReservePlanStatus = 'importable' | 'duplicate' | 'unknownChannel' | 'ended' | 'disabled';
 

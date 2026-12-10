@@ -223,6 +223,8 @@ recorded:
 # 未設定 (コメントアウトのまま) だと EDCB API (/api/edcb/*) は 503 を返します。http / https のみ
 # edcb:
 #     url: 'http://192.168.0.10:5510'
+#     showReserves: false # EDCB の予約を画面に表示するか (既定 false)
+#     allowImport: false # EDCB の予約を EPGStation に取り込むかを許可するか (既定 false)。取り込むと同じ番組が二重録画になる。EDCB の予約を EPGStation に引き継ぐ用途のみ有効にする
 
 # thumbnail: '%ROOT%/thumbnail'
 # thumbnailSize: 480x270

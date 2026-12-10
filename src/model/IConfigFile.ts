@@ -471,6 +471,12 @@ export default interface IConfigFile {
     edcb?: {
         // EDCB サーバのベース URL (例: http://192.168.0.10:5510)。http/https 以外は拒否する
         url: string;
+        // EDCB の予約を画面に表示するか (既定 false)。表示はクライアントが
+        // GET /api/edcb/reserves の計画を使う
+        showReserves?: boolean;
+        // EDCB の予約を EPGStation に取り込むかを許可するか (既定 false)。
+        // false (未設定含む) では POST /api/edcb/reserves/import が 403 で拒否される
+        allowImport?: boolean;
     };
 
     // 録画開始のリトライ方針。

@@ -24,6 +24,7 @@ import IReserveDB from '../../db/IReserveDB';
 import IReserveApiModel from '../reserve/IReserveApiModel';
 import IEdcbClient from './IEdcbClient';
 import IEdcbApiModel from './IEdcbApiModel';
+import { EDCB_IMPORT_NOT_ALLOWED } from './EdcbApiErrors';
 
 /**
  * EDCB 連携のドロップログファイル名。保存先は既存のドロップログ出力先
@@ -126,6 +127,24 @@ export default class EdcbApiModel implements IEdcbApiModel {
         this.dropLogFileDB = dropLogFileDB;
         this.reserveApiModel = reserveApiModel;
         this.log = logger.getLogger();
+    }
+
+    /**
+     * EDCB 連携の実効状態を返す。設定は実行のたびに読み直す
+     * (config はホットリロードされるため)。edcb.url が未設定でも
+     * configured: false として正常に返す
+     * @return Promise<apid.EdcbStatus>
+     */
+    public async getStatus(): Promise<apid.EdcbStatus> {
+        const edcb = this.configuration.getConfig().edcb;
+        const url = edcb?.url;
+
+        return {
+            // EdcbClient の解決と同じく、空文字と空白のみは未設定とみなす
+            configured: typeof url === 'string' && url.trim() !== '',
+            showReserves: edcb?.showReserves === true,
+            allowImport: edcb?.allowImport === true,
+        };
     }
 
     /**
@@ -239,6 +258,13 @@ export default class EdcbApiModel implements IEdcbApiModel {
     }
 
     private async importReservesOnce(ids: number[]): Promise<apid.EdcbReserveImportResult> {
+        // allowImport が true でない限り取り込みは拒否する (何も書かずに専用エラーで拒否)。
+        // 既存ツールが EDCB の録画完了時にファイルを登録しているため、予約を取り込むと
+        // 同じ番組が二重録画になる。引き継ぎ用として明示的に有効化した場合のみ許可する
+        if (this.configuration.getConfig().edcb?.allowImport !== true) {
+            throw new Error(EDCB_IMPORT_NOT_ALLOWED);
+        }
+
         const plan = await this.buildReservePlan();
         const planById = new Map<number, ReservePlanItem>();
         for (const item of plan) {

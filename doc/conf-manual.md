@@ -1332,8 +1332,10 @@ importWatchOnDirRemoved: keep
 | object | -            | no   |
 
 - `url`: EDCB サーバのベース URL (例: `http://192.168.0.10:5510`)。`http` / `https` のみ許可し、それ以外は拒否する。
-- EDCB API (`/api/edcb/reserves`・`/api/edcb/reserves/import`・`/api/edcb/drops`・`/api/edcb/drops/sync`) は、この URL に対して EDCB の `/api/EnumReserveInfo` と `/api/EnumRecInfo` へ **GET だけ** (読み取り専用) を送る。POST は送らない。
-- `edcb` 未設定なら EDCB API は 503 を返す。URL が http/https 以外でも 503 で拒否する。
+- `showReserves`: EDCB の予約を画面に表示するか (既定 `false`)。表示はクライアントが `GET /api/edcb/reserves` の計画を使う。
+- `allowImport`: EDCB の予約を EPGStation に取り込むかを許可するか (既定 `false`)。`true` でない限り `POST /api/edcb/reserves/import` は何も書かずに 403 (`EdcbImportNotAllowed`) で拒否する。既存ツールが EDCB の録画完了時に録画ファイルを EPGStation へ登録しているため、予約を取り込むと同じ番組が二重録画になる。**EDCB の予約を EPGStation に引き継ぐ用途のみ**で有効にする。
+- EDCB API (`/api/edcb/status`・`/api/edcb/reserves`・`/api/edcb/reserves/import`・`/api/edcb/drops`・`/api/edcb/drops/sync`) は、この URL に対して EDCB の `/api/EnumReserveInfo` と `/api/EnumRecInfo` へ **GET だけ** (読み取り専用) を送る。POST は送らない。
+- `edcb` 未設定なら EDCB API は 503 を返す。URL が http/https 以外でも 503 で拒否する。ただし `GET /api/edcb/status` は未設定でも 200 で `configured: false` を返す (表示・取り込みの許可の実効値も一緒に返す)。
 - リクエストのタイムアウトは 30 秒、応答サイズの上限は 64MiB、リダイレクトは追わない。
 - 予約の取り込み (`/api/edcb/reserves/import`) は実行時に EDCB から取得し直して計画を再計算し、取り込み可能なものだけを手動予約として登録する。eventId があり同じ局の番組が DB にあれば programId 指定、なければ時刻指定予約。EDCB のマージンが null でなければ秒をそのまま引き継ぐ。1 件の失敗で残りを止めず、ID ごとに成否と理由を返す。
 - ドロップの同期 (`/api/edcb/drops/sync`) は **ファイル名** (EDCB の filePath のベースネームと登録済み動画ファイルのベースネーム。`\` と `/` の両方を区切りとする) で対応づける。時刻は使わない。同じベースネームが EDCB 側・EPGStation 側のどちらかで複数ある場合は対象外。dropLogFileId が既にある録画は上書きせずスキップする。
@@ -1343,6 +1345,8 @@ importWatchOnDirRemoved: keep
 ```yaml
 edcb:
     url: 'http://192.168.0.10:5510'
+    showReserves: false
+    allowImport: false
 ```
 
 ### dlnaMediaServer

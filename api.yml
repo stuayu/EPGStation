@@ -442,6 +442,17 @@ paths:
                 '401': { description: 認証またはパスワードが不正 }
                 '403': { description: 認証無効または管理者権限がない }
                 '404': { description: 存在しない }
+    /edcb/status:
+        get:
+            summary: EDCB 連携の実効状態を取得
+            description: 'EDCB 連携が設定されているか (edcb.url) と、予約の表示 (edcb.showReserves)・予約の取り込みの許可 (edcb.allowImport) の実効値を返す。設定は実行のたびに読み直す。edcb.url 未設定でも 200 で configured: false を返す'
+            tags: [edcb]
+            responses:
+                '200':
+                    description: EDCB 連携の実効状態
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbStatus' }
     /edcb/reserves:
         get:
             summary: EDCB の予約取り込み計画を取得
@@ -466,7 +477,7 @@ paths:
     /edcb/reserves/import:
         post:
             summary: EDCB の予約を取り込む
-            description: 指定した EDCB 予約 ID を実行時に取得し直して計画を再計算し、importable のものだけを手動予約として登録する。1 件の失敗で残りを止めず、ID ごとに成否と理由を返す
+            description: 指定した EDCB 予約 ID を実行時に取得し直して計画を再計算し、importable のものだけを手動予約として登録する。1 件の失敗で残りを止めず、ID ごとに成否と理由を返す。edcb.allowImport が true でないときは何も書かずに 403 で拒否する
             tags: [edcb]
             requestBody:
                 required: true
@@ -479,6 +490,11 @@ paths:
                     content:
                         application/json:
                             schema: { $ref: '#/components/schemas/EdcbReserveImportResult' }
+                '403':
+                    description: edcb.allowImport が true でない (取り込みは明示的に許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
                 '502':
                     description: EDCB との通信・応答パースに失敗
                     content:
@@ -8588,6 +8604,13 @@ components:
                 playbackPosition: { type: number, nullable: true, description: '位置が確定できたときだけ秒。確定できなければ null' }
                 matchedBy: { type: string, enum: [capture, program] }
 
+        EdcbStatus:
+            type: object
+            required: [configured, showReserves, allowImport]
+            properties:
+                configured: { type: boolean, description: 'edcb.url が設定されているか' }
+                showReserves: { type: boolean, description: 'EDCB の予約を表示するか (edcb.showReserves。既定 false)' }
+                allowImport: { type: boolean, description: 'EDCB の予約の取り込みを許可するか (edcb.allowImport。既定 false)' }
         EdcbReservePlanItem:
             type: object
             required: [reserveId, title, startAt, endAt, channelId, status]
