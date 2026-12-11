@@ -1,0 +1,41 @@
+// KonomiTV (MIT, Copyright (c) 2021-2026 tsukumi) の CtrlCmdUtil を移植した
+// EDCB (EpgTimerSrv) CtrlCmd バイナリプロトコルクライアントのインターフェース。
+
+import { EdcbReserveData, EdcbServiceEventInfo, EdcbServiceInfo } from './CtrlCmdStructs';
+
+export default interface ICtrlCmdClient {
+    /**
+     * 予約一覧を取得する (参照: sendEnumReserve / CMD_EPG_SRV_ENUM_RESERVE2)
+     * @return Promise<EdcbReserveData[]>
+     */
+    enumReserve(): Promise<EdcbReserveData[]>;
+    /**
+     * 予約を追加する (参照: sendAddReserve / CMD_EPG_SRV_ADD_RESERVE2)
+     * @param list: EdcbReserveData[]
+     */
+    addReserve(list: EdcbReserveData[]): Promise<void>;
+    /**
+     * 予約を変更する (参照: sendChgReserve / CMD_EPG_SRV_CHG_RESERVE2)
+     * @param list: EdcbReserveData[]
+     */
+    chgReserve(list: EdcbReserveData[]): Promise<void>;
+    /**
+     * 予約を削除する (参照: sendDelReserve / CMD_EPG_SRV_DEL_RESERVE)
+     * @param ids: number[] 予約 ID
+     */
+    delReserve(ids: number[]): Promise<void>;
+    /**
+     * サービス一覧を取得する (参照: sendEnumService / CMD_EPG_SRV_ENUM_SERVICE)
+     * @return Promise<EdcbServiceInfo[]>
+     */
+    enumService(): Promise<EdcbServiceInfo[]>;
+    /**
+     * サービス指定と時間指定で番組情報一覧を取得する
+     * (参照: sendEnumPgInfoEx / CMD_EPG_SRV_ENUM_PG_INFO_EX)。
+     * 引数は [サービス ID のマスク, サービス ID, 開始 FILETIME, 終了 FILETIME, ...]
+     * の形式の int64 リスト (サービス ID は onid << 32 | tsid << 16 | sid)。
+     * @param serviceTimeList: bigint[]
+     * @return Promise<EdcbServiceEventInfo[]>
+     */
+    enumPgInfoEx(serviceTimeList: bigint[]): Promise<EdcbServiceEventInfo[]>;
+}
