@@ -1,0 +1,735 @@
+'use strict';
+const assert = require('node:assert/strict');
+const test = require('node:test');
+require('reflect-metadata');
+
+const EdcbControlModel = require('../../dist/model/api/edcb/EdcbControlModel').default;
+const EdcbCtrlCmdClientProvider = require('../../dist/model/api/edcb/EdcbCtrlCmdClientProvider').default;
+const { CtrlCmdError } = require('../../dist/model/api/edcb/ctrlcmd/CtrlCmdClient');
+
+// --- 固定フィクスチャ ---
+// EDCB の予約制御は本番の録画機に書き込むため、時刻は基準から決める。
+// 「終了済み」判定は呼び出し時の Date.now() と比べるため、番組の時刻は実基準から組む
+const NOW = Date.now();
+const FIVE_MIN_MS = 5 * 60 * 1000;
+
+const PROGRAM = {
+    id: 500,
+    channelId: 1,
+    networkId: 32391,
+    serviceId: 23608,
+    eventId: 4096,
+    startAt: NOW + 3600000,
+    endAt: NOW + 3600000 + 1800000,
+    name: '番組',
+};
+const CHANNEL = { id: 1, networkId: 32391, serviceId: 23608, name: 'CH', halfWidthName: 'CH' };
+const SERVICE = {
+    onid: 32391,
+    tsid: 7,
+    sid: 23608,
+    serviceType: 1,
+    partialReceptionFlag: 0,
+    serviceProviderName: '',
+    serviceName: 'EDCB CH',
+    networkName: '',
+    tsName: '',
+    remoteControlKeyId: 0,
+};
+const EVENT = {
+    onid: 32391,
+    tsid: 7,
+    sid: 23608,
+    eid: 4096,
+    hasStartTime: true,
+    startTime: PROGRAM.startAt,
+    hasDuration: true,
+    durationSec: 1800,
+    shortEventName: 'EDCB 番組',
+};
+const SERVICE_EVENT_INFO = { serviceInfo: SERVICE, eventList: [EVENT] };
+
+// EdcbReserveData の全フィールドを埋めたヘルパー (差分テストで元オブジェクトとして使う)
+function baseRecSetting(overrides = {}) {
+    return {
+        recMode: 1,
+        priority: 2,
+        tuijyuuFlag: true,
+        serviceMode: 0,
+        pittariFlag: false,
+        batFilePath: '',
+        recFolderList: [],
+        suspendMode: 0,
+        rebootFlag: false,
+        useMarginFlag: false,
+        startMargin: 0,
+        endMargin: 0,
+        continueRecFlag: false,
+        partialRecFlag: 0,
+        tunerId: 0,
+        partialRecFolder: [],
+        rawTrailingBytes: Buffer.alloc(0),
+        ...overrides,
+    };
+}
+
+function reserveData(overrides = {}) {
+    const { recSetting, ...rest } = overrides;
+    return {
+        title: '番組',
+        startTime: PROGRAM.startAt,
+        durationSecond: 1800,
+        stationName: 'EDCB CH',
+        onid: 32391,
+        tsid: 7,
+        sid: 23608,
+        eid: 4096,
+        comment: '',
+        reserveId: 100,
+        overlapMode: 0,
+        startTimeEpg: PROGRAM.startAt,
+        recSetting: baseRecSetting(),
+        recFileNameList: [],
+        rawByteAfterReserveId: 0,
+        rawStringAfterOverlapMode: '',
+        rawIntAfterRecSetting: 0,
+        rawTrailingInt: 0,
+        rawTrailingBytes: Buffer.alloc(0),
+        ...rest,
+        ...(recSetting !== undefined ? { recSetting: baseRecSetting(recSetting) } : {}),
+    };
+}
+
+// 呼ばれた引数を記録するスタブ生成ヘルパー
+function stubFn(impl) {
+    const fn = (...args) => {
+        fn.calls.push(args);
+        return impl ? impl(...args) : undefined;
+    };
+    fn.calls = [];
+    return fn;
+}
+
+// 偽の CtrlCmdClient (全メソッドを呼び出し記録付きでスタブする)
+function createFakeClient(overrides = {}) {
+    return {
+        enumReserve: stubFn(overrides.enumReserve ?? (async () => [])),
+        addReserve: stubFn(overrides.addReserve ?? (async () => undefined)),
+        chgReserve: stubFn(overrides.chgReserve ?? (async () => undefined)),
+        delReserve: stubFn(overrides.delReserve ?? (async () => undefined)),
+        enumService: stubFn(overrides.enumService ?? (async () => [SERVICE])),
+        enumPgInfoEx: stubFn(overrides.enumPgInfoEx ?? (async () => [SERVICE_EVENT_INFO])),
+    };
+}
+
+// EdcbControlModel のコンストラクタ引数を全部スタブで埋める
+function createModel(overrides = {}) {
+    const config = {
+        edcb: overrides.edcb !== undefined ? overrides.edcb : {
+            url: 'http://127.0.0.1:5510',
+            ctrlUrl: 'tcp://127.0.0.1:4510',
+            allowControl: true,
+        },
+    };
+    const client = createFakeClient(overrides.client ?? {});
+    const logs = { info: [], error: [] };
+    const deps = {
+        configuration: { getConfig: () => config },
+        channelDB: {
+            findAll: stubFn(overrides.channelFindAll ?? (async () => [CHANNEL])),
+            findId: stubFn(overrides.channelFindId ?? (async id => (id === CHANNEL.id ? CHANNEL : null))),
+        },
+        programDB: {
+            findId: stubFn(overrides.programFindId ?? (async id => (id === PROGRAM.id ? PROGRAM : null))),
+            findEventRelayProgram: stubFn(overrides.findEventRelayProgram ?? (async () => null)),
+        },
+        clientProvider: { create: stubFn(() => client) },
+        logger: {
+            getLogger: () => ({
+                system: {
+                    info: stubFn(msg => logs.info.push(msg)),
+                    warn: stubFn(),
+                    error: stubFn(msg => logs.error.push(msg)),
+                    debug: stubFn(),
+                    fatal: stubFn(),
+                },
+            }),
+        },
+    };
+    const model = new EdcbControlModel(
+        deps.configuration,
+        deps.channelDB,
+        deps.programDB,
+        deps.clientProvider,
+        deps.logger,
+    );
+    return { model, client, deps, config, logs };
+}
+
+// 2 つの EdcbReserveData の差分フィールド一覧を返す (変更が指定項目以外に及ばないことの検査用)
+function diffReserve(a, b) {
+    const diffs = [];
+    for (const key of Object.keys(a)) {
+        if (key === 'recSetting') continue;
+        if (!deepEqualValue(a[key], b[key])) {
+            diffs.push(key);
+        }
+    }
+    for (const key of Object.keys(a.recSetting)) {
+        if (!deepEqualValue(a.recSetting[key], b.recSetting[key])) {
+            diffs.push(`recSetting.${key}`);
+        }
+    }
+    return diffs;
+}
+
+function deepEqualValue(a, b) {
+    try {
+        assert.deepEqual(a, b);
+        return true;
+    } catch (_err) {
+        return false;
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 1. ゲート (未許可なら EDCB へ一切接続しない)
+// -----------------------------------------------------------------------------
+
+test('未許可 (allowControl false / 未設定) では 4 つの制御 API とも接続せずに EdcbControlNotAllowed', async () => {
+    for (const edcb of [
+        { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: false },
+        { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510' },
+        { url: 'http://127.0.0.1:5510' },
+    ]) {
+        const { model, client, deps } = createModel({ edcb });
+        for (const call of [
+            () => model.getReserves(),
+            () => model.addReserve({ programId: PROGRAM.id }),
+            () => model.chgReserve(100, { priority: 3 }),
+            () => model.delReserve(100),
+        ]) {
+            await assert.rejects(call, err => err.message === 'EdcbControlNotAllowed');
+        }
+        // クライアントの生成も全メソッドの呼び出しも発生しない
+        assert.equal(deps.clientProvider.create.calls.length, 0);
+        for (const method of ['enumReserve', 'addReserve', 'chgReserve', 'delReserve', 'enumService', 'enumPgInfoEx']) {
+            assert.equal(client[method].calls.length, 0, `${method} が呼ばれている`);
+        }
+    }
+});
+
+test('許可されていても ctrlUrl が未設定・空白なら接続せずに EdcbIsNotConfigured', async () => {
+    for (const ctrlUrl of [undefined, '', '   ']) {
+        const edcb = { url: 'http://127.0.0.1:5510', allowControl: true };
+        if (ctrlUrl !== undefined) {
+            edcb.ctrlUrl = ctrlUrl;
+        }
+        const { model, deps } = createModel({ edcb });
+        await assert.rejects(() => model.getReserves(), err => err.message === 'EdcbIsNotConfigured');
+        await assert.rejects(() => model.addReserve({ programId: PROGRAM.id }), err => err.message === 'EdcbIsNotConfigured');
+        assert.equal(deps.clientProvider.create.calls.length, 0);
+    }
+});
+
+// -----------------------------------------------------------------------------
+// 2. 追加の拒否条件 (すべて addReserve は呼ばれない)
+// -----------------------------------------------------------------------------
+
+test('追加: 番組が DB に無ければ EdcbControlNotFound で addReserve しない', async () => {
+    const { model, client } = createModel();
+    await assert.rejects(
+        () => model.addReserve({ programId: 999 }),
+        err => err.message.startsWith('EdcbControlNotFound:') && err.message.includes('program 999'),
+    );
+    assert.equal(client.addReserve.calls.length, 0);
+});
+
+test('追加: 終了済みの番組は EdcbControlBadRequest で addReserve しない', async () => {
+    const ended = { ...PROGRAM, startAt: NOW - 7200000, endAt: NOW - 3600000 };
+    const { model, client } = createModel({
+        programFindId: async id => (id === PROGRAM.id ? ended : null),
+    });
+    await assert.rejects(
+        () => model.addReserve({ programId: PROGRAM.id }),
+        err => err.message.startsWith('EdcbControlBadRequest:') && err.message.includes('終了'),
+    );
+    assert.equal(client.addReserve.calls.length, 0);
+});
+
+test('追加: 番組の局が DB に無ければ EdcbControlNotFound で addReserve しない', async () => {
+    const { model, client } = createModel({ channelFindId: async () => null });
+    await assert.rejects(
+        () => model.addReserve({ programId: PROGRAM.id }),
+        err => err.message.startsWith('EdcbControlNotFound:') && err.message.includes('channel'),
+    );
+    assert.equal(client.addReserve.calls.length, 0);
+});
+
+test('追加: EDCB に局が無ければ EdcbControlNotFound で addReserve しない', async () => {
+    const { model, client } = createModel({ client: { enumService: async () => [] } });
+    await assert.rejects(
+        () => model.addReserve({ programId: PROGRAM.id }),
+        err => err.message.startsWith('EdcbControlNotFound:') && err.message.includes('EDCB に局がありません'),
+    );
+    assert.equal(client.addReserve.calls.length, 0);
+});
+
+test('追加: 番組表のイベントが一致しなければ EdcbControlNotFound で addReserve しない', async () => {
+    // 別のイベント ID
+    const { model: m1, client: c1 } = createModel({
+        client: { enumPgInfoEx: async () => [{ serviceInfo: SERVICE, eventList: [{ ...EVENT, eid: 9999 }] }] },
+    });
+    await assert.rejects(
+        () => m1.addReserve({ programId: PROGRAM.id }),
+        err => err.message.startsWith('EdcbControlNotFound:') && err.message.includes('一致しません'),
+    );
+    assert.equal(c1.addReserve.calls.length, 0);
+
+    // 同じイベント ID だが開始時刻差が 5 分超
+    const { model: m2, client: c2 } = createModel({
+        client: { enumPgInfoEx: async () => [{ serviceInfo: SERVICE, eventList: [{ ...EVENT, startTime: PROGRAM.startAt + FIVE_MIN_MS + 1000 }] }] },
+    });
+    await assert.rejects(
+        () => m2.addReserve({ programId: PROGRAM.id }),
+        err => err.message.startsWith('EdcbControlNotFound:'),
+    );
+    assert.equal(c2.addReserve.calls.length, 0);
+});
+
+test('追加: 同じ局・同じイベントの予約が既にあれば EdcbControlConflict で addReserve しない', async () => {
+    const { model, client } = createModel({
+        client: { enumReserve: async () => [reserveData({ reserveId: 555 })] },
+    });
+    await assert.rejects(
+        () => model.addReserve({ programId: PROGRAM.id }),
+        err => err.message.startsWith('EdcbControlConflict:') && err.message.includes('既に予約'),
+    );
+    assert.equal(client.addReserve.calls.length, 0);
+});
+
+// -----------------------------------------------------------------------------
+// 3. 正常追加 (送信内容・返り値)
+// -----------------------------------------------------------------------------
+
+test('追加: 送信内容が仕様どおり (値は EDCB イベント優先・生値フィールドは 0/空・返り値は追加後の予約 ID)', async () => {
+    let enumReserveCount = 0;
+    const { model, client } = createModel({
+        client: {
+            enumReserve: async () => {
+                enumReserveCount += 1;
+                // 追加前は空、追加後は同じ局・イベントの予約がいる
+                return enumReserveCount === 1 ? [] : [reserveData({ reserveId: 555 })];
+            },
+        },
+    });
+
+    const result = await model.addReserve({ programId: PROGRAM.id });
+    assert.deepEqual(result, { reserveId: 555 });
+
+    // 番組表の探索引数: [マスク 0, サービスキー, 開始 ±5 分の FILETIME]
+    const expectedKey = (BigInt(32391) << 32n) | (BigInt(7) << 16n) | BigInt(23608);
+    const expectedStart = BigInt(PROGRAM.startAt - FIVE_MIN_MS + 9 * 3600 * 1000) * 10000n + 116444736000000000n;
+    const expectedEnd = BigInt(PROGRAM.startAt + FIVE_MIN_MS + 9 * 3600 * 1000) * 10000n + 116444736000000000n;
+    assert.deepEqual(client.enumPgInfoEx.calls[0][0], [0n, expectedKey, expectedStart, expectedEnd]);
+
+    // 送信された予約データ
+    assert.equal(client.addReserve.calls.length, 1);
+    const sent = client.addReserve.calls[0][0][0];
+    assert.equal(sent.title, 'EDCB 番組');
+    assert.equal(sent.startTime, PROGRAM.startAt);
+    assert.equal(sent.durationSecond, 1800);
+    assert.equal(sent.stationName, 'EDCB CH');
+    assert.equal(sent.onid, 32391);
+    assert.equal(sent.tsid, 7);
+    assert.equal(sent.sid, 23608);
+    assert.equal(sent.eid, 4096);
+    assert.equal(sent.comment, '');
+    assert.equal(sent.reserveId, 0);
+    assert.equal(sent.overlapMode, 0);
+    assert.equal(sent.startTimeEpg, PROGRAM.startAt);
+    assert.deepEqual(sent.recSetting, baseRecSetting());
+    assert.deepEqual(sent.recFileNameList, []);
+    assert.equal(sent.rawByteAfterReserveId, 0);
+    assert.equal(sent.rawStringAfterOverlapMode, '');
+    assert.equal(sent.rawIntAfterRecSetting, 0);
+    assert.equal(sent.rawTrailingInt, 0);
+    assert.deepEqual(sent.rawTrailingBytes, Buffer.alloc(0));
+});
+
+test('追加: マージン指定時は useMarginFlag=true と値、未指定時は false と 0', async () => {
+    const { model: m1, client: c1 } = createModel({
+        client: { enumReserve: async () => [] },
+    });
+    await m1.addReserve({ programId: PROGRAM.id, startMarginSec: 60, endMarginSec: 120 });
+    const withMargins = c1.addReserve.calls[0][0][0];
+    assert.equal(withMargins.recSetting.useMarginFlag, true);
+    assert.equal(withMargins.recSetting.startMargin, 60);
+    assert.equal(withMargins.recSetting.endMargin, 120);
+
+    const { model: m2, client: c2 } = createModel({ client: { enumReserve: async () => [] } });
+    await m2.addReserve({ programId: PROGRAM.id });
+    const withoutMargins = c2.addReserve.calls[0][0][0];
+    assert.equal(withoutMargins.recSetting.useMarginFlag, false);
+    assert.equal(withoutMargins.recSetting.startMargin, 0);
+    assert.equal(withoutMargins.recSetting.endMargin, 0);
+});
+
+test('追加: priority / tuijyuu / pittari の指定が反映される (既定は 2 / true / false)', async () => {
+    const { model, client } = createModel({ client: { enumReserve: async () => [] } });
+    await model.addReserve({ programId: PROGRAM.id, priority: 5, tuijyuu: false, pittari: true });
+    const sent = client.addReserve.calls[0][0][0];
+    assert.equal(sent.recSetting.priority, 5);
+    assert.equal(sent.recSetting.tuijyuuFlag, false);
+    assert.equal(sent.recSetting.pittariFlag, true);
+    assert.equal(sent.recSetting.recMode, 1);
+    assert.equal(sent.recSetting.serviceMode, 0);
+});
+
+test('追加: イベントに番組長・番組名が無ければ番組の値にフォールバックし、開始時刻はイベントの値を使う', async () => {
+    // 開始時刻は番組より 1 分後 (許容 5 分以内) なので一致する。番組長と番組名が無い
+    const { model, client } = createModel({
+        client: {
+            enumReserve: async () => [],
+            enumPgInfoEx: async () => [{
+                serviceInfo: SERVICE,
+                eventList: [{ ...EVENT, startTime: PROGRAM.startAt + 60000, hasDuration: false, durationSec: 0, shortEventName: null }],
+            }],
+        },
+    });
+    await model.addReserve({ programId: PROGRAM.id });
+    const sent = client.addReserve.calls[0][0][0];
+    assert.equal(sent.title, PROGRAM.name);
+    assert.equal(sent.startTime, PROGRAM.startAt + 60000);
+    assert.equal(sent.startTimeEpg, PROGRAM.startAt + 60000);
+    assert.equal(sent.durationSecond, 1800);
+});
+
+test('追加: 追加後に同じ局・イベントの予約が見つからなければ reserveId は null', async () => {
+    const { model } = createModel({ client: { enumReserve: async () => [] } });
+    const result = await model.addReserve({ programId: PROGRAM.id });
+    assert.deepEqual(result, { reserveId: null });
+});
+
+// -----------------------------------------------------------------------------
+// 4. 変更 (指定項目以外を変えない・enabled の往復)
+// -----------------------------------------------------------------------------
+
+test('変更: 指定した項目だけが書き換わり、他のフィールドは元オブジェクトと同一', async () => {
+    const original = reserveData({ recSetting: baseRecSetting({ priority: 3, recFolderList: [{ recFolder: '/rec', writePlugIn: 'Write_Default.dll', recNamePlugIn: 'RecName_Macro.dll', rawUnusedString: '', rawTrailingBytes: Buffer.alloc(0) }] }) });
+    const { model, client } = createModel({ client: { enumReserve: async () => [original] } });
+
+    await model.chgReserve(100, { priority: 5, pittari: true, startMarginSec: -30, endMarginSec: 45 });
+    assert.equal(client.chgReserve.calls.length, 1);
+    const sent = client.chgReserve.calls[0][0][0];
+    assert.deepEqual(diffReserve(original, sent), ['recSetting.priority', 'recSetting.pittariFlag', 'recSetting.useMarginFlag', 'recSetting.startMargin', 'recSetting.endMargin']);
+    assert.equal(sent.recSetting.priority, 5);
+    assert.equal(sent.recSetting.pittariFlag, true);
+    assert.equal(sent.recSetting.useMarginFlag, true);
+    assert.equal(sent.recSetting.startMargin, -30);
+    assert.equal(sent.recSetting.endMargin, 45);
+});
+
+test('変更: enabled の往復 (全モード 0〜4 で無効化して元に戻る)', async () => {
+    const disableMap = { 0: 9, 1: 5, 2: 6, 3: 7, 4: 8 };
+    for (const mode of [0, 1, 2, 3, 4]) {
+        const original = reserveData({ recSetting: baseRecSetting({ recMode: mode }) });
+        const { model, client } = createModel({ client: { enumReserve: async () => [original] } });
+
+        await model.chgReserve(100, { enabled: false });
+        assert.equal(client.chgReserve.calls[0][0][0].recSetting.recMode, disableMap[mode], `モード ${mode} の無効化`);
+
+        await model.chgReserve(100, { enabled: true });
+        assert.equal(client.chgReserve.calls[1][0][0].recSetting.recMode, mode, `モード ${mode} への復元`);
+    }
+});
+
+test('変更: 無効な予約の有効化は逆変換で元のモードに戻る (5→1 / 6→2 / 7→3 / 8→4 / 9→0)', async () => {
+    const enableMap = { 5: 1, 6: 2, 7: 3, 8: 4, 9: 0 };
+    for (const mode of [5, 6, 7, 8, 9]) {
+        const original = reserveData({ recSetting: baseRecSetting({ recMode: mode }) });
+        const { model, client } = createModel({ client: { enumReserve: async () => [original] } });
+        await model.chgReserve(100, { enabled: true });
+        assert.equal(client.chgReserve.calls[0][0][0].recSetting.recMode, enableMap[mode]);
+    }
+});
+
+test('変更: 指定された enabled が現状と同じなら recMode は変えない', async () => {
+    const { model, client } = createModel({ client: { enumReserve: async () => [reserveData({ recSetting: baseRecSetting({ recMode: 2 }) })] } });
+    await model.chgReserve(100, { enabled: true, priority: 4 });
+    const sent = client.chgReserve.calls[0][0][0];
+    assert.equal(sent.recSetting.recMode, 2);
+    assert.equal(sent.recSetting.priority, 4);
+});
+
+test('変更: useDefaultMargin:true は useMarginFlag=false にする', async () => {
+    const original = reserveData({ recSetting: baseRecSetting({ useMarginFlag: true, startMargin: 60, endMargin: 60 }) });
+    const { model, client } = createModel({ client: { enumReserve: async () => [original] } });
+    await model.chgReserve(100, { useDefaultMargin: true });
+    const sent = client.chgReserve.calls[0][0][0];
+    assert.equal(sent.recSetting.useMarginFlag, false);
+    // マージンの値自体は据え置き (フラグで無効化される)
+    assert.equal(sent.recSetting.startMargin, 60);
+    assert.equal(sent.recSetting.endMargin, 60);
+});
+
+test('変更: 予約が無ければ EdcbControlNotFound で chgReserve しない', async () => {
+    const { model, client } = createModel({ client: { enumReserve: async () => [reserveData({ reserveId: 999 })] } });
+    await assert.rejects(
+        () => model.chgReserve(100, { priority: 3 }),
+        err => err.message.startsWith('EdcbControlNotFound:') && err.message.includes('reserve 100'),
+    );
+    assert.equal(client.chgReserve.calls.length, 0);
+});
+
+// -----------------------------------------------------------------------------
+// 5. 削除
+// -----------------------------------------------------------------------------
+
+test('削除: 予約が無ければ EdcbControlNotFound で delReserve しない', async () => {
+    const { model, client } = createModel({ client: { enumReserve: async () => [] } });
+    await assert.rejects(
+        () => model.delReserve(100),
+        err => err.message.startsWith('EdcbControlNotFound:') && err.message.includes('reserve 100'),
+    );
+    assert.equal(client.delReserve.calls.length, 0);
+});
+
+test('削除: 存在確認後に delReserve([id]) を呼ぶ', async () => {
+    const { model, client } = createModel({ client: { enumReserve: async () => [reserveData({ reserveId: 100 })] } });
+    await model.delReserve(100);
+    assert.deepEqual(client.delReserve.calls[0][0], [100]);
+});
+
+// -----------------------------------------------------------------------------
+// 6. 入力検証
+// -----------------------------------------------------------------------------
+
+test('追加: 優先度が 1〜5 の整数でなければ EdcbControlBadRequest', async () => {
+    for (const priority of [0, 6, 1.5, '2', null]) {
+        const { model, client } = createModel({ client: { enumReserve: async () => [] } });
+        await assert.rejects(
+            () => model.addReserve({ programId: PROGRAM.id, priority }),
+            err => err.message.startsWith('EdcbControlBadRequest:') && err.message.includes('priority'),
+        );
+        assert.equal(client.addReserve.calls.length, 0);
+    }
+});
+
+test('追加: マージンは -3600〜3600 の整数で、片側だけの指定は EdcbControlBadRequest', async () => {
+    for (const margins of [
+        { startMarginSec: -3601, endMarginSec: 0 },
+        { startMarginSec: 0, endMarginSec: 3601 },
+        { startMarginSec: 0.5, endMarginSec: 0 },
+        { startMarginSec: 60 },
+        { endMarginSec: 60 },
+    ]) {
+        const { model, client } = createModel({ client: { enumReserve: async () => [] } });
+        await assert.rejects(
+            () => model.addReserve({ programId: PROGRAM.id, ...margins }),
+            err => err.message.startsWith('EdcbControlBadRequest:'),
+        );
+        assert.equal(client.addReserve.calls.length, 0);
+    }
+});
+
+test('追加: programId が正の整数でなければ EdcbControlBadRequest', async () => {
+    for (const programId of [0, -1, 1.5, '500', null]) {
+        const { model, client } = createModel({ client: { enumReserve: async () => [] } });
+        await assert.rejects(
+            () => model.addReserve({ programId }),
+            err => err.message.startsWith('EdcbControlBadRequest:') && err.message.includes('programId'),
+        );
+        assert.equal(client.addReserve.calls.length, 0);
+    }
+});
+
+test('変更: 優先度・マージン・真偽値の検証が追加と同じ', async () => {
+    const { model: m1, client: c1 } = createModel({ client: { enumReserve: async () => [reserveData()] } });
+    await assert.rejects(
+        () => m1.chgReserve(100, { priority: 0 }),
+        err => err.message.startsWith('EdcbControlBadRequest:'),
+    );
+    assert.equal(c1.chgReserve.calls.length, 0);
+
+    const { model: m2, client: c2 } = createModel({ client: { enumReserve: async () => [reserveData()] } });
+    await assert.rejects(
+        () => m2.chgReserve(100, { startMarginSec: 60 }),
+        err => err.message.startsWith('EdcbControlBadRequest:'),
+    );
+    assert.equal(c2.chgReserve.calls.length, 0);
+
+    const { model: m3, client: c3 } = createModel({ client: { enumReserve: async () => [reserveData()] } });
+    await assert.rejects(
+        () => m3.chgReserve(100, { enabled: 'true' }),
+        err => err.message.startsWith('EdcbControlBadRequest:') && err.message.includes('enabled'),
+    );
+    assert.equal(c3.chgReserve.calls.length, 0);
+});
+
+// -----------------------------------------------------------------------------
+// 7. 直列キュー (同時実行による二重予約を防ぐ)
+// -----------------------------------------------------------------------------
+
+test('追加は 1 本の直列キューで実行され、最初の追加が終わるまで 2 番目の追加が始まらない', async () => {
+    const { model, client } = createModel({ client: { enumReserve: async () => [] } });
+    const order = [];
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    client.addReserve = stubFn(async () => {
+        order.push('add:start');
+        await gate;
+        order.push('add:end');
+    });
+
+    const p1 = model.addReserve({ programId: PROGRAM.id });
+    const p2 = model.addReserve({ programId: PROGRAM.id });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(order, ['add:start'], '2 番目の追加が先に始まっている');
+
+    release();
+    await Promise.all([p1, p2]);
+    assert.deepEqual(order, ['add:start', 'add:end', 'add:start', 'add:end']);
+});
+
+// -----------------------------------------------------------------------------
+// 8. 通信失敗の扱い・ログ
+// -----------------------------------------------------------------------------
+
+test('CtrlCmdError は EdcbRequestFailed: ... に包まれる (ハンドラは 502 へ振り分ける)', async () => {
+    const { model } = createModel({
+        client: { enumReserve: async () => { throw new CtrlCmdError('接続拒否'); } },
+    });
+    await assert.rejects(
+        () => model.getReserves(),
+        err => err.message === 'EdcbRequestFailed: 接続拒否',
+    );
+});
+
+test('追加・変更・削除の成功と失敗を reserveId / programId 付きでシステムログに残す', async () => {
+    const { model, logs } = createModel({
+        client: {
+            enumReserve: async () => [],
+        },
+    });
+    await model.addReserve({ programId: PROGRAM.id });
+    assert.ok(logs.info.some(line => line.includes('programId=500') && line.includes('reserveId=null')));
+
+    await assert.rejects(() => model.addReserve({ programId: 999 }));
+    assert.ok(logs.error.some(line => line.includes('add failed') && line.includes('programId=999')));
+
+    const { model: m2, client: c2, logs: logs2 } = createModel({ client: { enumReserve: async () => [reserveData({ reserveId: 100 })] } });
+    await m2.chgReserve(100, { priority: 3 });
+    assert.ok(logs2.info.some(line => line.includes('reserveId=100')));
+    await assert.rejects(() => m2.delReserve(101));
+    assert.ok(logs2.error.some(line => line.includes('delete failed') && line.includes('reserveId=101')));
+    assert.equal(c2.chgReserve.calls.length, 1);
+});
+
+// -----------------------------------------------------------------------------
+// 9. 予約一覧のマッピング
+// -----------------------------------------------------------------------------
+
+test('一覧: channelId / programId / enabled / マージンが仕様どおり映射される', async () => {
+    const { model } = createModel({
+        client: {
+            enumReserve: async () => [
+                reserveData({
+                    reserveId: 100,
+                    recSetting: baseRecSetting({ useMarginFlag: true, startMargin: 60, endMargin: 120, recMode: 5, priority: 4, tuijyuuFlag: false, pittariFlag: true }),
+                    comment: 'メモ',
+                    overlapMode: 1,
+                }),
+            ],
+        },
+        findEventRelayProgram: async () => PROGRAM,
+    });
+
+    const { reserves } = await model.getReserves();
+    assert.equal(reserves.length, 1);
+    const item = reserves[0];
+    assert.equal(item.reserveId, 100);
+    assert.equal(item.startAt, PROGRAM.startAt);
+    assert.equal(item.endAt, PROGRAM.startAt + 1800 * 1000);
+    assert.equal(item.stationName, 'EDCB CH');
+    assert.equal(item.channelId, CHANNEL.id);
+    assert.equal(item.programId, PROGRAM.id);
+    assert.equal(item.enabled, false); // recMode 5 は無効
+    assert.equal(item.priority, 4);
+    assert.equal(item.tuijyuu, false);
+    assert.equal(item.pittari, true);
+    assert.equal(item.startMarginSec, 60);
+    assert.equal(item.endMarginSec, 120);
+    assert.equal(item.comment, 'メモ');
+    assert.equal(item.overlapMode, 1);
+});
+
+test('一覧: マージンフラグがfalseなら null、局が引けなければ channelId / programId とも null', async () => {
+    const { model } = createModel({
+        client: { enumReserve: async () => [reserveData({ recSetting: baseRecSetting({ useMarginFlag: false, startMargin: 60, endMargin: 120 }) })] },
+        findEventRelayProgram: async () => PROGRAM,
+    });
+    const { reserves } = await model.getReserves();
+    assert.equal(reserves[0].startMarginSec, null);
+    assert.equal(reserves[0].endMarginSec, null);
+
+    const { model: m2 } = createModel({
+        client: { enumReserve: async () => [reserveData()] },
+        channelFindAll: async () => [],
+        findEventRelayProgram: async () => PROGRAM,
+    });
+    const { reserves: reserves2 } = await m2.getReserves();
+    assert.equal(reserves2[0].channelId, null);
+    assert.equal(reserves2[0].programId, null);
+});
+
+test('一覧: eid が 65535 や開始時刻差が 5 分超の番組は programId にならない', async () => {
+    const { model } = createModel({
+        client: { enumReserve: async () => [reserveData({ eid: 65535 })] },
+        findEventRelayProgram: async () => PROGRAM,
+    });
+    const { reserves } = await model.getReserves();
+    assert.equal(reserves[0].programId, null);
+
+    const { model: m2 } = createModel({
+        client: { enumReserve: async () => [reserveData()] },
+        findEventRelayProgram: async () => ({ ...PROGRAM, startAt: PROGRAM.startAt + FIVE_MIN_MS + 1000 }),
+    });
+    const { reserves: reserves2 } = await m2.getReserves();
+    assert.equal(reserves2[0].programId, null);
+});
+
+// -----------------------------------------------------------------------------
+// 10. クライアントプロバイダ (設定の読み直しと検証)
+// -----------------------------------------------------------------------------
+
+test('プロバイダ: 設定どおりの接続先でクライアントを作り、未設定・不正な接続先は拒否する', () => {
+    const provider = new EdcbCtrlCmdClientProvider({
+        getConfig: () => ({ edcb: { ctrlUrl: 'tcp://127.0.0.1:4510' } }),
+    });
+    const client = provider.create();
+    assert.equal(typeof client.enumReserve, 'function');
+    assert.equal(typeof client.addReserve, 'function');
+
+    assert.throws(
+        () => new EdcbCtrlCmdClientProvider({ getConfig: () => ({}) }).create(),
+        err => err.message === 'EdcbIsNotConfigured',
+    );
+    assert.throws(
+        () => new EdcbCtrlCmdClientProvider({ getConfig: () => ({ edcb: { ctrlUrl: 'http://127.0.0.1:4510' } }) }).create(),
+        err => err.message === 'EdcbUrlIsInvalid',
+    );
+});
+
+test('接続拒否などの CtrlCmdError でない通信失敗も EdcbRequestFailed (502) になる', async () => {
+    const { model } = createModel();
+    const net = require('node:net');
+    const server = net.createServer();
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    await new Promise(resolve => server.close(resolve));
+    const { CtrlCmdClient } = require('../../dist/model/api/edcb/ctrlcmd/CtrlCmdClient');
+    model.clientProvider = { create: () => new CtrlCmdClient({ host: '127.0.0.1', port }) };
+
+    await assert.rejects(model.delReserve(1), /^Error: EdcbRequestFailed: .*ECONNREFUSED/);
+});

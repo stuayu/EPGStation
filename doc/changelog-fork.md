@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- EDCB の予約制御 API を追加した (CtrlCmd 経由の予約の追加・変更・削除。既定無効) → 2026-12-12
 - EDCB の予約を予約画面 (表示のみ) と EDCB 連携画面の取り込みゲートへ反映した (クライアント) → 2026-12-10
 - EDCB 連携に showReserves / allowImport を追加し、GET /api/edcb/status を追加した (予約の取り込みは既定無効) → 2026-12-10
 - EDCB 連携の画面を追加した (予約の取り込み・ドロップ情報の同期。管理者限定で一覧はページ分割) → 2026-12-09
@@ -185,6 +186,25 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - オフライン original-hevc の offset 再生成シーク・位置復元 → 2026-09-17
 - iOS / iPadOS のオフライン original-hevc fMP4 保存 → 2026-09-17
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
+
+## 2026-12-12
+
+### EDCB の予約制御 API を追加した (CtrlCmd 経由の予約の追加・変更・削除。既定無効)
+
+- **背景**: EDCB が本番の録画機として動いているため、EPGStation からの予約の追加・変更・削除は安全側に倒す必要があった。通信層 (`src/model/api/edcb/ctrlcmd/` の CtrlCmdClient: enumReserve / addReserve / chgReserve / delReserve / enumService / enumPgInfoEx / parseCtrlUrl) は実機検証済みなので変更せず、その上にビジネスロジックを載せた
+- **設定**: `edcb.ctrlUrl` (例: `tcp://127.0.0.1:4510`。EDCB 側 EpgTimerSrv で TCP/IP サーバを有効にする必要がある) と `edcb.allowControl` (既定 false) を追加。`IConfigFile`・設定スキーマ (`ConfigSchema.ts`)・両テンプレート・設定マニュアル (`conf-manual.md` の `### edcb`) を揃えた。値は実行のたびに読み直すため再起動は要らない
+- **モデル**: `src/model/api/edcb/EdcbControlModel.ts` + `IEdcbControlModel.ts` を追加し DI 登録した。クライアント生成は `EdcbCtrlCmdClientProvider` (`IEdcbCtrlCmdClientProvider`) に隔離し、設定の読み直しとテストでの差し替えを可能にした。**追加・変更・削除は 1 本の直列キューで実行する** (同時実行による二重予約を防ぐ。既存の `EdcbApiModel` の書き込みキューと同じ形)
+- **許可ゲート**: `edcb.allowControl` が true でない限り 4 つの制御 API は EDCB へ一切接続せず 403 (`EdcbControlNotAllowed`)。許可されていても `ctrlUrl` が空なら 503 (`EdcbIsNotConfigured`)。`GET /api/edcb/status` に `allowControl` (allowControl === true かつ ctrlUrl 非空) を追加した
+- **追加** (`POST /api/edcb/control/reserves`): programId の番組を DB (`IProgramDB`) から引き (無ければ 404、終了済みは 400)、局 (`IChannelDB`) の networkId / serviceId を得る。`enumService()` で tsid と serviceName を引き (無ければ 404)、`enumPgInfoEx` で番組開始の前後 5 分の FILETIME 窓 (`BigInt(unixMs + 9h) * 10000n + 116444736000000000n`) を検索し、**eid === 番組の eventId かつ開始時刻差 5 分以内**のイベントを必須にする (無ければ 404。別の番組へのフェイルオーバーはしない)。同じ onid/tsid/sid/eid の予約が `enumReserve()` にあれば 409。予約は EDCB のイベントの値 (無ければ番組の値) で組み立て、recSetting の既定は recMode=1 / priority=2 / tuijyuu=true / serviceMode=0 / pittari=false / batFilePath='' / recFolderList=[] / suspendMode=0 / reboot=false / useMarginFlag=false (マージン指定時 true) / startMargin=0 / endMargin=0 / continueRec=false / partialRecFlag=0 / tunerId=0 / partialRecFolder=[]。生値フィールド (raw*) は参照実装の書き込みと同じ 0/空。追加後に同じ局・イベントの予約を探して reserveId を返す (無ければ null)
+- **変更** (`PUT /api/edcb/control/reserves/{reserveId}`): `enumReserve()` で予約を引き (無ければ 404)、**取得したオブジェクトをそのまま使い指定された項目だけを書き換えて** `chgReserve`。他のフィールドは一切変えない。enabled の表現: 有効な recMode は 0..4、無効は 0→9 / 1→5 / 2→6 / 3→7 / 4→8 (逆変換で元のモードに戻す)。指定された enabled が現状と同じなら recMode は変えない。`useDefaultMargin: true` は useMarginFlag=false
+- **削除** (`DELETE /api/edcb/control/reserves/{reserveId}`): `enumReserve()` で存在確認 (無ければ 404) してから `delReserve([id])`
+- **一覧** (`GET /api/edcb/control/reserves`): `enumReserve()` を制御用形式 (reserveId / title / startAt / endAt / stationName / channelId / programId / enabled / priority / tuijyuu / pittari / startMarginSec / endMarginSec / comment / overlapMode) で返す。channelId は EPGStation の局 (networkId/serviceId 一致)、programId は eid が 65535 でなく同じ局・同じ eventId で開始時刻差 5 分以内の番組があるときだけ
+- **入力検証**: priority は 1〜5、マージンは -3600〜3600 の整数、開始・終了マージンは両方指定か両方なし。api.yml のスキーマ (minimum / maximum) とモデル (`EdcbControlModel` 内の検証) の両方で拒否する
+- **エラー**: `EdcbApiErrors.ts` に `EdcbControlNotAllowed` (403) / `EdcbControlBadRequest:` (400) / `EdcbControlNotFound:` (404) / `EdcbControlConflict:` (409) を追加し、`resolveEdcbErrorStatus` の振り分けに組み込んだ。通信層の `CtrlCmdError` は `EdcbRequestFailed: ...` に包んで 502 へ振り分ける。未許可 403・不正 ctrlUrl 503・通信失敗 502
+- **ログ**: 追加・変更・削除の成功と失敗をシステムログに reserveId / programId 付きで残す
+- **型・配線**: `api.yml` にパスとスキーマ (`EdcbControlReserveItem` ほか) を、`api.d.ts` に型を追加。`/edcb` は既に管理者限定の prefix のため制御 API も管理者限定
+- **テスト**: `test/ut/edcb-control-model.test.js` に偽の CtrlCmdClient で — 未許可時にクライアントが一切呼ばれないこと、追加の各拒否条件 (番組なし・終了済み・局なし・イベント不一致・重複) で addReserve が呼ばれないこと、正常追加の送信内容 (探索窓の FILETIME・recSetting 既定・生値フィールド・返り値) 、変更が指定項目以外を変えないこと (元オブジェクトとの差分検査)、enabled の往復 (全モード)、削除の 404、入力検証、直列キュー、ログ、一覧のマッピング、プロバイダの検証を追加。既存の `edcb-api-model.test.js` の getStatus 期待値に allowControl を追加
+- 注意: 実 EDCB 機器での確認は未実施 (通信層は実機検証済みだが、この層の組み合わせは未確認)。クライアントは未変更 (制御 API はサーバー側のみの機能)。制御は本番の予約に直接影響するため、既定では無効
 
 ## 2026-12-10
 

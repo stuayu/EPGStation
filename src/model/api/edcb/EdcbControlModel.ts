@@ -1,0 +1,565 @@
+import { inject, injectable } from 'inversify';
+import * as apid from '../../../../api';
+import IConfiguration from '../../IConfiguration';
+import ILogger from '../../ILogger';
+import ILoggerModel from '../../ILoggerModel';
+import IChannelDB from '../../db/IChannelDB';
+import IProgramDB from '../../db/IProgramDB';
+import { EdcbEventInfo, EdcbReserveData, EdcbServiceEventInfo } from './ctrlcmd/CtrlCmdStructs';
+import ICtrlCmdClient from './ctrlcmd/ICtrlCmdClient';
+import { EDCB_NOT_CONFIGURED, EDCB_REQUEST_FAILED } from './EdcbClient';
+import {
+    EDCB_CONTROL_BAD_REQUEST,
+    EDCB_CONTROL_CONFLICT,
+    EDCB_CONTROL_NOT_ALLOWED,
+    EDCB_CONTROL_NOT_FOUND,
+} from './EdcbApiErrors';
+import IEdcbCtrlCmdClientProvider from './IEdcbCtrlCmdClientProvider';
+import IEdcbControlModel from './IEdcbControlModel';
+
+/** EDCB の番組表と突き合わせるときに許す開始時刻の差 (ms)。参照実装の探索窓と同じ 5 分 */
+const EPG_MATCH_TOLERANCE_MS = 5 * 60 * 1000;
+/** FILETIME (1601-01-01 からの 100ns 刻み) の Unix エポックからの差 */
+const FILETIME_EPOCH_DIFF = 116444736000000000n;
+/** FILETIME 換算に足す日本時間オフセット (ms) */
+const JST_OFFSET_MS = 9 * 3600 * 1000;
+/** 優先度の範囲 (閉区間) */
+const PRIORITY_MIN = 1;
+const PRIORITY_MAX = 5;
+/** 録画マージンの範囲 (秒、閉区間) */
+const MARGIN_MIN = -3600;
+const MARGIN_MAX = 3600;
+/** 追加時の既定の優先度・追従・ぴったり */
+const DEFAULT_PRIORITY = 2;
+const DEFAULT_TUIJYUU = true;
+const DEFAULT_PITTARI = false;
+
+/**
+ * unix ミリ秒を FILETIME (1601-01-01 からの 100ns 刻み) に換算する。
+ * 仕様: BigInt(unixMs + 9h) * 10000n + 116444736000000000n
+ * @param unixMs: number unix ミリ秒
+ * @return bigint FILETIME
+ */
+const toFileTime = (unixMs: number): bigint => BigInt(unixMs + JST_OFFSET_MS) * 10000n + FILETIME_EPOCH_DIFF;
+
+/**
+ * 局を表す 64 ビットキーを組み立てる (onid << 32 | tsid << 16 | sid)
+ * @param onid: number
+ * @param tsid: number
+ * @param sid: number
+ * @return bigint
+ */
+const toServiceKey = (onid: number, tsid: number, sid: number): bigint =>
+    (BigInt(onid) << 32n) | (BigInt(tsid) << 16n) | BigInt(sid);
+
+/**
+ * 予約が現在有効か (有効な recMode は 0..4)
+ * @param recMode: number
+ * @return boolean
+ */
+const isRecModeEnabled = (recMode: number): boolean => recMode >= 0 && recMode <= 4;
+
+/** 無効化の書き換え表 (有効な recMode → 無効な recMode) */
+const DISABLE_REC_MODE: Readonly<Record<number, number>> = { 0: 9, 1: 5, 2: 6, 3: 7, 4: 8 };
+/** 有効化の書き換え表 (無効な recMode → 元の有効な recMode) */
+const ENABLE_REC_MODE: Readonly<Record<number, number>> = { 9: 0, 5: 1, 6: 2, 7: 3, 8: 4 };
+
+/**
+ * 整数値を閉区間 [min, max] で検証して返す。でなければ EdcbControlBadRequest
+ * @param value: unknown
+ * @param name: string エラーメッセージに載せる項目名
+ * @param min: number
+ * @param max: number
+ * @return number
+ */
+const assertIntegerInRange = (value: unknown, name: string, min: number, max: number): number => {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+        throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: ${name} は ${min} 〜 ${max} の整数で指定してください`);
+    }
+
+    return value;
+};
+
+/**
+ * 真偽値を検証して返す。でなければ EdcbControlBadRequest
+ * @param value: unknown
+ * @param name: string
+ * @return boolean
+ */
+const assertBoolean = (value: unknown, name: string): boolean => {
+    if (typeof value !== 'boolean') {
+        throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: ${name} は真偽値で指定してください`);
+    }
+
+    return value;
+};
+
+/**
+ * マージンの指定を検証する。開始と終了は両方指定か両方なし。
+ * 指定されていれば範囲検証した値を返す
+ * @param option: { startMarginSec?: number; endMarginSec?: number }
+ * @return { specified: boolean; startMarginSec: number; endMarginSec: number }
+ */
+const resolveMargins = (
+    option: { startMarginSec?: number; endMarginSec?: number },
+): { specified: boolean; startMarginSec: number; endMarginSec: number } => {
+    const hasStart = option.startMarginSec !== undefined;
+    const hasEnd = option.endMarginSec !== undefined;
+    if (hasStart !== hasEnd) {
+        throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: startMarginSec と endMarginSec は両方指定するか両方なしで指定してください`);
+    }
+    if (hasStart === false) {
+        return { specified: false, startMarginSec: 0, endMarginSec: 0 };
+    }
+
+    return {
+        specified: true,
+        startMarginSec: assertIntegerInRange(option.startMarginSec, 'startMarginSec', MARGIN_MIN, MARGIN_MAX),
+        endMarginSec: assertIntegerInRange(option.endMarginSec, 'endMarginSec', MARGIN_MIN, MARGIN_MAX),
+    };
+};
+
+/**
+ * enumPgInfoEx の応答から、指定したイベント ID かつ番組開始時刻との差が
+ * 許容範囲内のイベントを探す。無ければ null
+ * @param serviceEventInfos: EdcbServiceEventInfo[]
+ * @param eventId: number
+ * @param programStartAt: number 番組の開始時刻 (unix ms)
+ * @return EdcbEventInfo | null
+ */
+const findMatchedEvent = (
+    serviceEventInfos: EdcbServiceEventInfo[],
+    eventId: number,
+    programStartAt: number,
+): EdcbEventInfo | null => {
+    for (const serviceEventInfo of serviceEventInfos) {
+        for (const event of serviceEventInfo.eventList) {
+            if (
+                event.eid === eventId &&
+                Math.abs(event.startTime - programStartAt) <= EPG_MATCH_TOLERANCE_MS
+            ) {
+                return event;
+            }
+        }
+    }
+
+    return null;
+};
+
+/**
+ * 予約が指定の局・イベントか (重複判定と追加後の ID 探索で使う)
+ * @param reserve: EdcbReserveData
+ * @param onid: number
+ * @param tsid: number
+ * @param sid: number
+ * @param eid: number
+ * @return boolean
+ */
+const isSameReserveTarget = (
+    reserve: EdcbReserveData,
+    onid: number,
+    tsid: number,
+    sid: number,
+    eid: number,
+): boolean => reserve.onid === onid && reserve.tsid === tsid && reserve.sid === sid && reserve.eid === eid;
+
+/**
+ * EDCB の予約制御 (追加・変更・削除) のビジネスロジック。
+ * - edcb.allowControl が true でない限り EDCB へ一切接続しない (拒否は EdcbControlNotAllowed)
+ * - edcb.ctrlUrl は実行のたびに読み直す (プロバイダ経由。ホットリロード)
+ * - 追加・変更・削除は 1 本の直列キューで実行する (同時実行による二重予約を防ぐ)
+ * - 通信層 (CtrlCmdClient) の例外は EdcbRequestFailed: ... に包んで 502 へ振り分ける
+ */
+@injectable()
+export default class EdcbControlModel implements IEdcbControlModel {
+    private configuration: IConfiguration;
+    private channelDB: IChannelDB;
+    private programDB: IProgramDB;
+    private clientProvider: IEdcbCtrlCmdClientProvider;
+    private readonly log: ILogger;
+    // 追加・変更・削除を直列化する (同時実行による二重予約を防ぐ)
+    private writeQueue: Promise<unknown> = Promise.resolve();
+
+    constructor(
+        @inject('IConfiguration') configuration: IConfiguration,
+        @inject('IChannelDB') channelDB: IChannelDB,
+        @inject('IProgramDB') programDB: IProgramDB,
+        @inject('IEdcbCtrlCmdClientProvider') clientProvider: IEdcbCtrlCmdClientProvider,
+        @inject('ILoggerModel') logger: ILoggerModel,
+    ) {
+        this.configuration = configuration;
+        this.channelDB = channelDB;
+        this.programDB = programDB;
+        this.clientProvider = clientProvider;
+        this.log = logger.getLogger();
+    }
+
+    /**
+     * 制御が許可されているか確認する。未許可は EdcbControlNotAllowed、
+     * 許可されているのに ctrlUrl が空は EdcbIsNotConfigured (どちらも接続する前に投げる)
+     */
+    private assertControlEnabled(): void {
+        const edcb = this.configuration.getConfig().edcb;
+        if (edcb?.allowControl !== true) {
+            throw new Error(EDCB_CONTROL_NOT_ALLOWED);
+        }
+        const ctrlUrl = edcb?.ctrlUrl;
+        if (typeof ctrlUrl !== 'string' || ctrlUrl.trim() === '') {
+            throw new Error(EDCB_NOT_CONFIGURED);
+        }
+    }
+
+    /**
+     * 直列キューに積んで実行する
+     * @param task: () => Promise<T>
+     * @return Promise<T>
+     */
+    private serialize<T>(task: () => Promise<T>): Promise<T> {
+        const result = this.writeQueue.then(task);
+        this.writeQueue = result.catch(() => undefined);
+
+        return result;
+    }
+
+    /**
+     * クライアントを作って実行する。通信中の失敗は
+     * EdcbRequestFailed: ... に包む (ハンドラは 502 へ振り分ける)
+     * @param fn: (client: ICtrlCmdClient) => Promise<T>
+     * @return Promise<T>
+     */
+    private async withClient<T>(fn: (client: ICtrlCmdClient) => Promise<T>): Promise<T> {
+        const client = this.clientProvider.create();
+        try {
+            return await fn(client);
+        } catch (err: unknown) {
+            throw this.wrapCtrlCmdError(err);
+        }
+    }
+
+    /**
+     * 通信の失敗を EdcbRequestFailed に包む。自分で投げた拒否と生成時の設定エラーはそのまま
+     * @param err: unknown
+     * @return unknown
+     */
+    private wrapCtrlCmdError(err: unknown): unknown {
+        const message = err instanceof Error ? err.message : String(err);
+        // 自分で投げた拒否 (400 / 404 / 409) はそのまま返す
+        if (
+            [EDCB_CONTROL_BAD_REQUEST, EDCB_CONTROL_NOT_FOUND, EDCB_CONTROL_CONFLICT].some(prefix =>
+                message.startsWith(`${prefix}:`),
+            )
+        ) {
+            return err;
+        }
+
+        // 残りは接続拒否・切断・不正応答などの EDCB との通信失敗
+        return new Error(`${EDCB_REQUEST_FAILED}: ${message}`);
+    }
+
+    /**
+     * EDCB の予約一覧を制御用形式で返す。読み取り専用 (書き込みはない)
+     * @return Promise<apid.EdcbControlReserves>
+     */
+    public async getReserves(): Promise<apid.EdcbControlReserves> {
+        this.assertControlEnabled();
+
+        const [reserves, channels] = await Promise.all([
+            this.withClient(client => client.enumReserve()),
+            this.channelDB.findAll(),
+        ]);
+
+        const channelByKey = new Map<string, apid.ChannelId>();
+        for (const channel of channels) {
+            channelByKey.set(`${channel.networkId}:${channel.serviceId}`, channel.id);
+        }
+
+        const items: apid.EdcbControlReserveItem[] = [];
+        for (const reserve of reserves) {
+            const channelId = channelByKey.get(`${reserve.onid}:${reserve.sid}`) ?? null;
+            // イベント ID は使い回されるため、同じ局・同じイベント ID で開始時刻が近い番組だけを採用する
+            let programId: apid.ProgramId | null = null;
+            if (channelId !== null && reserve.eid !== 65535) {
+                const program = await this.programDB.findEventRelayProgram(reserve.onid, reserve.sid, reserve.eid);
+                if (program !== null && Math.abs(program.startAt - reserve.startTime) <= EPG_MATCH_TOLERANCE_MS) {
+                    programId = program.id;
+                }
+            }
+
+            items.push({
+                reserveId: reserve.reserveId,
+                title: reserve.title,
+                startAt: reserve.startTime,
+                endAt: reserve.startTime + reserve.durationSecond * 1000,
+                stationName: reserve.stationName,
+                channelId,
+                programId,
+                enabled: isRecModeEnabled(reserve.recSetting.recMode),
+                priority: reserve.recSetting.priority,
+                tuijyuu: reserve.recSetting.tuijyuuFlag,
+                pittari: reserve.recSetting.pittariFlag,
+                startMarginSec: reserve.recSetting.useMarginFlag ? reserve.recSetting.startMargin : null,
+                endMarginSec: reserve.recSetting.useMarginFlag ? reserve.recSetting.endMargin : null,
+                comment: reserve.comment,
+                overlapMode: reserve.overlapMode,
+            });
+        }
+
+        return { reserves: items };
+    }
+
+    /**
+     * 追加を直列キューで実行し、成否をシステムログに残す
+     * @param option: apid.EdcbControlReserveAddOption
+     * @return Promise<apid.EdcbControlReserveAddResult>
+     */
+    public addReserve(option: apid.EdcbControlReserveAddOption): Promise<apid.EdcbControlReserveAddResult> {
+        return this.serialize(() => this.addReserveOnce(option));
+    }
+
+    private async addReserveOnce(option: apid.EdcbControlReserveAddOption): Promise<apid.EdcbControlReserveAddResult> {
+        try {
+            const result = await this.addReserveInner(option);
+            this.log.system.info(
+                `edcb control reserve added: programId=${option.programId} reserveId=${result.reserveId}`,
+            );
+
+            return result;
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : String(err);
+            this.log.system.error(`edcb control reserve add failed: programId=${option.programId} ${message}`);
+            throw err;
+        }
+    }
+
+    private async addReserveInner(option: apid.EdcbControlReserveAddOption): Promise<apid.EdcbControlReserveAddResult> {
+        this.assertControlEnabled();
+
+        // 入力の検証 (api.yml のスキーマでも検証するが、モデル側でも拒否する)
+        if (typeof option.programId !== 'number' || !Number.isSafeInteger(option.programId) || option.programId < 1) {
+            throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: programId は正の整数で指定してください`);
+        }
+        const priority = option.priority === undefined
+            ? DEFAULT_PRIORITY
+            : assertIntegerInRange(option.priority, 'priority', PRIORITY_MIN, PRIORITY_MAX);
+        const tuijyuu = option.tuijyuu === undefined ? DEFAULT_TUIJYUU : assertBoolean(option.tuijyuu, 'tuijyuu');
+        const pittari = option.pittari === undefined ? DEFAULT_PITTARI : assertBoolean(option.pittari, 'pittari');
+        const margins = resolveMargins(option);
+
+        // 1. 番組を DB から引き、終了済みでなければ局を得る
+        const program = await this.programDB.findId(option.programId);
+        if (program === null) {
+            throw new Error(`${EDCB_CONTROL_NOT_FOUND}: program ${option.programId} が見つかりません`);
+        }
+        if (program.endAt <= Date.now()) {
+            throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: program ${option.programId} は既に終了しています`);
+        }
+        const channel = await this.channelDB.findId(program.channelId);
+        if (channel === null) {
+            throw new Error(`${EDCB_CONTROL_NOT_FOUND}: channel ${program.channelId} が見つかりません`);
+        }
+
+        return this.withClient(async client => {
+            // 2. EDCB のサービス一覧から tsid と局名を得る
+            const services = await client.enumService();
+            const service = services.find(s => s.onid === channel.networkId && s.sid === channel.serviceId);
+            if (service === undefined) {
+                throw new Error(
+                    `${EDCB_CONTROL_NOT_FOUND}: EDCB に局がありません (onid=${channel.networkId} sid=${channel.serviceId})`,
+                );
+            }
+
+            // 3. 番組開始の前後 5 分で番組表を検索し、同じイベント ID かつ開始時刻差 5 分以内のものを必須にする
+            const events = await client.enumPgInfoEx([
+                0n,
+                toServiceKey(channel.networkId, service.tsid, channel.serviceId),
+                toFileTime(program.startAt - EPG_MATCH_TOLERANCE_MS),
+                toFileTime(program.startAt + EPG_MATCH_TOLERANCE_MS),
+            ]);
+            const matched = findMatchedEvent(events, program.eventId, program.startAt);
+            if (matched === null) {
+                throw new Error(
+                    `${EDCB_CONTROL_NOT_FOUND}: EDCB の番組表と一致しません (programId=${option.programId} eventId=${program.eventId})`,
+                );
+            }
+
+            // 4. 同じ局・同じイベントの予約が既にあれば拒否する
+            const existing = await client.enumReserve();
+            if (
+                existing.some(reserve =>
+                    isSameReserveTarget(reserve, channel.networkId, service.tsid, channel.serviceId, program.eventId),
+                )
+            ) {
+                throw new Error(`${EDCB_CONTROL_CONFLICT}: program ${option.programId} は既に予約されています`);
+            }
+
+            // 5. 予約を組み立てて追加する (値は EDCB のイベントを優先し、無ければ番組の値)
+            const startTime = matched.hasStartTime ? matched.startTime : program.startAt;
+            const durationSecond = matched.hasDuration
+                ? matched.durationSec
+                : Math.max(Math.round((program.endAt - program.startAt) / 1000), 1);
+            const data: EdcbReserveData = {
+                title: matched.shortEventName ?? program.name,
+                startTime,
+                durationSecond,
+                stationName: service.serviceName,
+                onid: channel.networkId,
+                tsid: service.tsid,
+                sid: channel.serviceId,
+                eid: program.eventId,
+                comment: '',
+                reserveId: 0,
+                overlapMode: 0,
+                startTimeEpg: startTime,
+                recSetting: {
+                    recMode: 1,
+                    priority,
+                    tuijyuuFlag: tuijyuu,
+                    serviceMode: 0,
+                    pittariFlag: pittari,
+                    batFilePath: '',
+                    recFolderList: [],
+                    suspendMode: 0,
+                    rebootFlag: false,
+                    useMarginFlag: margins.specified,
+                    startMargin: margins.startMarginSec,
+                    endMargin: margins.endMarginSec,
+                    continueRecFlag: false,
+                    partialRecFlag: 0,
+                    tunerId: 0,
+                    partialRecFolder: [],
+                    rawTrailingBytes: Buffer.alloc(0),
+                },
+                recFileNameList: [],
+                rawByteAfterReserveId: 0,
+                rawStringAfterOverlapMode: '',
+                rawIntAfterRecSetting: 0,
+                rawTrailingInt: 0,
+                rawTrailingBytes: Buffer.alloc(0),
+            };
+            await client.addReserve([data]);
+
+            // 6. 追加後に同じ局・同じイベントの予約を探して ID を返す
+            const after = await client.enumReserve();
+            const added = after.find(reserve =>
+                isSameReserveTarget(reserve, channel.networkId, service.tsid, channel.serviceId, program.eventId),
+            );
+
+            return { reserveId: added !== undefined ? added.reserveId : null };
+        });
+    }
+
+    /**
+     * 変更を直列キューで実行し、成否をシステムログに残す
+     * @param reserveId: number EDCB 側予約 ID
+     * @param option: apid.EdcbControlReserveChgOption
+     * @return Promise<void>
+     */
+    public chgReserve(reserveId: number, option: apid.EdcbControlReserveChgOption): Promise<void> {
+        return this.serialize(() => this.chgReserveOnce(reserveId, option));
+    }
+
+    private async chgReserveOnce(reserveId: number, option: apid.EdcbControlReserveChgOption): Promise<void> {
+        try {
+            await this.chgReserveInner(reserveId, option);
+            this.log.system.info(`edcb control reserve changed: reserveId=${reserveId}`);
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : String(err);
+            this.log.system.error(`edcb control reserve change failed: reserveId=${reserveId} ${message}`);
+            throw err;
+        }
+    }
+
+    private async chgReserveInner(reserveId: number, option: apid.EdcbControlReserveChgOption): Promise<void> {
+        this.assertControlEnabled();
+
+        // 入力の検証
+        if (option.enabled !== undefined) {
+            assertBoolean(option.enabled, 'enabled');
+        }
+        const priority = option.priority === undefined
+            ? undefined
+            : assertIntegerInRange(option.priority, 'priority', PRIORITY_MIN, PRIORITY_MAX);
+        const tuijyuu = option.tuijyuu === undefined ? undefined : assertBoolean(option.tuijyuu, 'tuijyuu');
+        const pittari = option.pittari === undefined ? undefined : assertBoolean(option.pittari, 'pittari');
+        const useDefaultMargin = option.useDefaultMargin === undefined
+            ? undefined
+            : assertBoolean(option.useDefaultMargin, 'useDefaultMargin');
+        const margins = resolveMargins(option);
+
+        await this.withClient(async client => {
+            const reserves = await client.enumReserve();
+            const reserve = reserves.find(item => item.reserveId === reserveId);
+            if (reserve === undefined) {
+                throw new Error(`${EDCB_CONTROL_NOT_FOUND}: reserve ${reserveId} が見つかりません`);
+            }
+
+            // 取得したオブジェクトをそのまま使い、指定された項目だけを書き換える
+            const next: EdcbReserveData = { ...reserve, recSetting: { ...reserve.recSetting } };
+            const recSetting = next.recSetting;
+
+            if (option.enabled !== undefined) {
+                const currentEnabled = isRecModeEnabled(recSetting.recMode);
+                // 指定された enabled が現状と同じなら recMode は変えない
+                if (option.enabled !== currentEnabled) {
+                    const table = option.enabled ? ENABLE_REC_MODE : DISABLE_REC_MODE;
+                    const mapped = table[recSetting.recMode];
+                    // 表にない予期しない recMode は安全側に倒して変えない
+                    if (mapped !== undefined) {
+                        recSetting.recMode = mapped;
+                    }
+                }
+            }
+            if (priority !== undefined) {
+                recSetting.priority = priority;
+            }
+            if (tuijyuu !== undefined) {
+                recSetting.tuijyuuFlag = tuijyuu;
+            }
+            if (pittari !== undefined) {
+                recSetting.pittariFlag = pittari;
+            }
+            if (useDefaultMargin === true) {
+                recSetting.useMarginFlag = false;
+            } else if (margins.specified) {
+                recSetting.useMarginFlag = true;
+                recSetting.startMargin = margins.startMarginSec;
+                recSetting.endMargin = margins.endMarginSec;
+            }
+
+            await client.chgReserve([next]);
+        });
+    }
+
+    /**
+     * 削除を直列キューで実行し、成否をシステムログに残す
+     * @param reserveId: number EDCB 側予約 ID
+     * @return Promise<void>
+     */
+    public delReserve(reserveId: number): Promise<void> {
+        return this.serialize(() => this.delReserveOnce(reserveId));
+    }
+
+    private async delReserveOnce(reserveId: number): Promise<void> {
+        try {
+            await this.delReserveInner(reserveId);
+            this.log.system.info(`edcb control reserve deleted: reserveId=${reserveId}`);
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : String(err);
+            this.log.system.error(`edcb control reserve delete failed: reserveId=${reserveId} ${message}`);
+            throw err;
+        }
+    }
+
+    private async delReserveInner(reserveId: number): Promise<void> {
+        this.assertControlEnabled();
+
+        await this.withClient(async client => {
+            // 存在確認してから削除する
+            const reserves = await client.enumReserve();
+            if (!reserves.some(reserve => reserve.reserveId === reserveId)) {
+                throw new Error(`${EDCB_CONTROL_NOT_FOUND}: reserve ${reserveId} が見つかりません`);
+            }
+            await client.delReserve([reserveId]);
+        });
+    }
+}

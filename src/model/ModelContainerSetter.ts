@@ -33,8 +33,12 @@ import DropLogApiModel from './api/dropLog/DropLogApiModel';
 import IDropLogApiModel from './api/dropLog/IDropLogApiModel';
 import EdcbApiModel from './api/edcb/EdcbApiModel';
 import EdcbClient from './api/edcb/EdcbClient';
+import EdcbControlModel from './api/edcb/EdcbControlModel';
+import EdcbCtrlCmdClientProvider from './api/edcb/EdcbCtrlCmdClientProvider';
 import IEdcbApiModel from './api/edcb/IEdcbApiModel';
 import IEdcbClient from './api/edcb/IEdcbClient';
+import IEdcbControlModel from './api/edcb/IEdcbControlModel';
+import IEdcbCtrlCmdClientProvider from './api/edcb/IEdcbCtrlCmdClientProvider';
 import EncodeApiModel from './api/encode/EncodeApiModel';
 import IEncodeApiModel from './api/encode/IEncodeApiModel';
 import IApiUtil from './api/IApiUtil';
@@ -897,6 +901,8 @@ export const set = (container: Container): void => {
 
     container.bind<IEdcbClient>('IEdcbClient').to(EdcbClient).inSingletonScope();
     container.bind<IEdcbApiModel>('IEdcbApiModel').to(EdcbApiModel).inSingletonScope();
+    container.bind<IEdcbCtrlCmdClientProvider>('IEdcbCtrlCmdClientProvider').to(EdcbCtrlCmdClientProvider).inSingletonScope();
+    container.bind<IEdcbControlModel>('IEdcbControlModel').to(EdcbControlModel).inSingletonScope();
 
     container.bind<IVideoUtil>('IVideoUtil').to(VideoUtil).inSingletonScope();
 

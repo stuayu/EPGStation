@@ -477,6 +477,13 @@ export default interface IConfigFile {
         // EDCB の予約を EPGStation に取り込むかを許可するか (既定 false)。
         // false (未設定含む) では POST /api/edcb/reserves/import が 403 で拒否される
         allowImport?: boolean;
+        // EDCB の TCP 接続先 (例: tcp://127.0.0.1:4510)。予約の制御 (追加・変更・削除)
+        // でのみ使う。EDCB 側 (EpgTimerSrv) で TCP/IP サーバを有効にする必要がある
+        ctrlUrl?: string;
+        // EDCB の予約の操作 (追加・変更・削除) を許可するか (既定 false)。
+        // true かつ ctrlUrl 設定時だけ /api/edcb/control/* が実行できる。
+        // false (未設定含む) では制御 API は EDCB へ一切接続せず 403 で拒否される
+        allowControl?: boolean;
     };
 
     // 録画開始のリトライ方針。

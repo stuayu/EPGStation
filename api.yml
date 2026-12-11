@@ -547,6 +547,144 @@ paths:
                     content:
                         application/json:
                             schema: { $ref: '#/components/schemas/Error' }
+    /edcb/control/reserves:
+        get:
+            summary: EDCB の予約一覧を制御用形式で取得
+            description: 'EDCB (CtrlCmd) の予約一覧を取得して返す。channelId は EPGStation の局 (networkId/serviceId 一致)、programId は同じ局・同じイベント ID で開始時刻差 5 分以内の番組があるときだけ。読み取り専用。edcb.allowControl が true でないときは EDCB へ一切接続せず 403 で拒否する'
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 予約一覧
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbControlReserves' }
+                '403':
+                    description: edcb.allowControl が true でない (予約制御は明示的に許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    description: EDCB との通信・応答に失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.ctrlUrl) または接続先が tcp:// 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+        post:
+            summary: EDCB に予約を追加
+            description: '指定した番組を EDCB (CtrlCmd) の予約として追加する。番組は EPGStation の DB から引き、EDCB のサービス一覧と番組表 (開始の前後 5 分) と突き合わせ、同じイベント ID かつ開始時刻差 5 分以内のイベントが必須。同じ局・同じイベントの予約が既にあれば 409。追加後に同じ局・同じイベントの予約 ID を返す (見つからなければ null)。追加・変更・削除は 1 本の直列キューで実行する。edcb.allowControl が true でないときは EDCB へ一切接続せず 403 で拒否する'
+            tags: [edcb]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/EdcbControlReserveAddOption' }
+            responses:
+                '201':
+                    description: 追加した予約の ID (見つからなければ null)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbControlReserveAddResult' }
+                '400':
+                    description: 入力が不正 (優先度・マージンの範囲外、片側だけのマージン) または番組が終了済み
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '403':
+                    description: edcb.allowControl が true でない (予約制御は明示的に許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '404':
+                    description: 番組・局・EDCB 側の局・番組表イベントが見つからない
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '409':
+                    description: 同じ局・同じイベントの予約が既に存在する
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    description: EDCB との通信・応答に失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.ctrlUrl) または接続先が tcp:// 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+    /edcb/control/reserves/{reserveId}:
+        parameters:
+            - { name: reserveId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        put:
+            summary: EDCB の予約を変更
+            description: '指定した EDCB 予約を変更する。取得した予約オブジェクトをそのまま使い、指定された項目だけを置き換える (他のフィールドは一切変えない)。有効な recMode は 0〜4、無効は 0→9 / 1→5 / 2→6 / 3→7 / 4→8 の対応で、逆変換で元のモードに戻る。指定された enabled が現状と同じなら recMode は変えない。useDefaultMargin: true はマージンを既定設定に従う。追加・変更・削除は 1 本の直列キューで実行する。edcb.allowControl が true でないときは EDCB へ一切接続せず 403 で拒否する'
+            tags: [edcb]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/EdcbControlReserveChgOption' }
+            responses:
+                '200':
+                    description: 変更しました
+                '400':
+                    description: 入力が不正 (優先度・マージンの範囲外、片側だけのマージン)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '403':
+                    description: edcb.allowControl が true でない (予約制御は明示的に許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '404':
+                    description: 指定した予約が見つからない
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    description: EDCB との通信・応答に失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.ctrlUrl) または接続先が tcp:// 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+        delete:
+            summary: EDCB の予約を削除
+            description: '指定した EDCB 予約を削除する。存在確認 (無ければ 404) してから削除する。追加・変更・削除は 1 本の直列キューで実行する。edcb.allowControl が true でないときは EDCB へ一切接続せず 403 で拒否する'
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 削除しました
+                '403':
+                    description: edcb.allowControl が true でない (予約制御は明示的に許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '404':
+                    description: 指定した予約が見つからない
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    description: EDCB との通信・応答に失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.ctrlUrl) または接続先が tcp:// 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
     /series/{seriesId}/episodes:
         get:
             summary: シリーズの話数別録画候補
@@ -8606,11 +8744,12 @@ components:
 
         EdcbStatus:
             type: object
-            required: [configured, showReserves, allowImport]
+            required: [configured, showReserves, allowImport, allowControl]
             properties:
                 configured: { type: boolean, description: 'edcb.url が設定されているか' }
                 showReserves: { type: boolean, description: 'EDCB の予約を表示するか (edcb.showReserves。既定 false)' }
                 allowImport: { type: boolean, description: 'EDCB の予約の取り込みを許可するか (edcb.allowImport。既定 false)' }
+                allowControl: { type: boolean, description: 'EDCB の予約の操作 (追加・変更・削除) を許可するか (edcb.allowControl が true かつ edcb.ctrlUrl が非空。既定 false)' }
         EdcbReservePlanItem:
             type: object
             required: [reserveId, title, startAt, endAt, channelId, status]
@@ -8683,6 +8822,57 @@ components:
                 results:
                     type: array
                     items: { $ref: '#/components/schemas/EdcbDropSyncResultItem' }
+        EdcbControlReserveItem:
+            type: object
+            required: [reserveId, title, startAt, endAt, stationName, channelId, programId, enabled, priority, tuijyuu, pittari, startMarginSec, endMarginSec, comment, overlapMode]
+            properties:
+                reserveId: { type: integer, description: EDCB 側予約 ID }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                stationName: { type: string, description: EDCB 側の局名 }
+                channelId: { allOf: [{ $ref: '#/components/schemas/ChannelId' }], nullable: true, description: '引けた EPGStation の局 ID (networkId/serviceId 一致)。引けなければ null' }
+                programId: { allOf: [{ $ref: '#/components/schemas/ProgramId' }], nullable: true, description: '同じ局・同じイベント ID で開始時刻差 5 分以内の番組 ID。無ければ null' }
+                enabled: { type: boolean, description: '予約が有効か (有効な recMode は 0〜4)' }
+                priority: { type: integer, minimum: 1, maximum: 5 }
+                tuijyuu: { type: boolean, description: 'イベントリレーの追従を行うか' }
+                pittari: { type: boolean, description: 'ぴったり録画を行うか' }
+                startMarginSec: { type: integer, minimum: -3600, maximum: 3600, nullable: true, description: '録画開始マージン (秒)。既定設定に従うとき null' }
+                endMarginSec: { type: integer, minimum: -3600, maximum: 3600, nullable: true, description: '録画終了マージン (秒)。既定設定に従うとき null' }
+                comment: { type: string }
+                overlapMode: { type: integer }
+        EdcbControlReserves:
+            type: object
+            required: [reserves]
+            properties:
+                reserves:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbControlReserveItem' }
+        EdcbControlReserveAddOption:
+            type: object
+            required: [programId]
+            properties:
+                programId: { $ref: '#/components/schemas/ProgramId' }
+                priority: { type: integer, minimum: 1, maximum: 5, description: '優先度 (既定 2)' }
+                tuijyuu: { type: boolean, description: 'イベントリレーの追従 (既定 true)' }
+                pittari: { type: boolean, description: 'ぴったり録画 (既定 false)' }
+                startMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画開始マージン (秒)。終了マージンと両方指定か両方なし' }
+                endMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画終了マージン (秒)。開始マージンと両方指定か両方なし' }
+        EdcbControlReserveAddResult:
+            type: object
+            required: [reserveId]
+            properties:
+                reserveId: { type: integer, nullable: true, description: '追加後に引いた EDCB 側予約 ID。見つからなければ null' }
+        EdcbControlReserveChgOption:
+            type: object
+            properties:
+                enabled: { type: boolean, description: '予約の有効/無効。現状と同じなら何も変えない' }
+                priority: { type: integer, minimum: 1, maximum: 5 }
+                tuijyuu: { type: boolean }
+                pittari: { type: boolean }
+                startMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画開始マージン (秒)。終了マージンと両方指定か両方なし' }
+                endMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画終了マージン (秒)。開始マージンと両方指定か両方なし' }
+                useDefaultMargin: { type: boolean, description: 'true ならマージンを既定設定に従う (useMarginFlag=false)' }
 
     parameters:
         PlaybackSessionId:

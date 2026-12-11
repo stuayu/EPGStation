@@ -4109,6 +4109,8 @@ export interface EdcbStatus {
     showReserves: boolean;
     /** EDCB の予約の取り込みを許可するか (edcb.allowImport。既定 false) */
     allowImport: boolean;
+    /** EDCB の予約の操作 (追加・変更・削除) を許可するか (edcb.allowControl が true かつ edcb.ctrlUrl が非空。既定 false) */
+    allowControl: boolean;
 }
 
 /** EDCB 予約の取り込み計画状態 (planReserveImport の判定結果) */
@@ -4184,4 +4186,76 @@ export interface EdcbDropSyncResultItem {
 /** EDCB ドロップログ保存結果 */
 export interface EdcbDropSyncResult {
     results: EdcbDropSyncResultItem[];
+}
+
+/**
+ * EDCB 予約の制御 (追加・変更・削除。edcb.allowControl が true かつ edcb.ctrlUrl 設定時のみ)
+ */
+
+/** EDCB 予約 1 件分の制御用表現 (GET /api/edcb/control/reserves) */
+export interface EdcbControlReserveItem {
+    /** EDCB 側予約 ID */
+    reserveId: number;
+    title: string;
+    startAt: UnixtimeMS;
+    endAt: UnixtimeMS;
+    /** EDCB 側の局名 */
+    stationName: string;
+    /** 引けた EPGStation の局 ID (networkId/serviceId 一致)。引けなければ null */
+    channelId: ChannelId | null;
+    /** 同じ局・同じイベント ID で開始時刻差 5 分以内の番組 ID。無ければ null */
+    programId: ProgramId | null;
+    /** 予約が有効か (有効な recMode は 0〜4) */
+    enabled: boolean;
+    priority: number;
+    /** イベントリレーの追従を行うか */
+    tuijyuu: boolean;
+    /** ぴったり録画を行うか */
+    pittari: boolean;
+    /** 録画開始マージン (秒)。既定設定に従うとき null */
+    startMarginSec: number | null;
+    /** 録画終了マージン (秒)。既定設定に従うとき null */
+    endMarginSec: number | null;
+    comment: string;
+    overlapMode: number;
+}
+
+/** EDCB 予約一覧 (制御用) の応答 */
+export interface EdcbControlReserves {
+    reserves: EdcbControlReserveItem[];
+}
+
+/** EDCB 予約追加オプション (POST /api/edcb/control/reserves) */
+export interface EdcbControlReserveAddOption {
+    programId: ProgramId;
+    /** 優先度 (既定 2) */
+    priority?: number;
+    /** イベントリレーの追従 (既定 true) */
+    tuijyuu?: boolean;
+    /** ぴったり録画 (既定 false) */
+    pittari?: boolean;
+    /** 録画開始マージン (秒)。終了マージンと両方指定か両方なし */
+    startMarginSec?: number;
+    /** 録画終了マージン (秒)。開始マージンと両方指定か両方なし */
+    endMarginSec?: number;
+}
+
+/** EDCB 予約追加結果 (追加後に引いた予約 ID。見つからなければ null) */
+export interface EdcbControlReserveAddResult {
+    reserveId: number | null;
+}
+
+/** EDCB 予約変更オプション (PUT /api/edcb/control/reserves/{reserveId}) */
+export interface EdcbControlReserveChgOption {
+    /** 予約の有効/無効。現状と同じなら何も変えない */
+    enabled?: boolean;
+    priority?: number;
+    tuijyuu?: boolean;
+    pittari?: boolean;
+    /** 録画開始マージン (秒)。終了マージンと両方指定か両方なし */
+    startMarginSec?: number;
+    /** 録画終了マージン (秒)。開始マージンと両方指定か両方なし */
+    endMarginSec?: number;
+    /** true ならマージンを既定設定に従う (useMarginFlag=false) */
+    useDefaultMargin?: boolean;
 }

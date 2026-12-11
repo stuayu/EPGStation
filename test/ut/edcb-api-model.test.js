@@ -178,39 +178,47 @@ test('存在しないポートへの GET は EdcbRequestFailed として包む (
 // 1b. EDCB 連携の実効状態 (GET /api/edcb/status)
 // -----------------------------------------------------------------------------
 
-test('未設定なら getStatus は configured:false と両フラグ false を返す', async () => {
+test('未設定なら getStatus は configured:false と各フラグ false を返す', async () => {
     const { model } = createModel({ config: { edcb: undefined } });
-    assert.deepEqual(await model.getStatus(), { configured: false, showReserves: false, allowImport: false });
+    assert.deepEqual(await model.getStatus(), { configured: false, showReserves: false, allowImport: false, allowControl: false });
 });
 
 test('空文字・空白のみの URL は未設定として configured:false を返す', async () => {
     for (const url of ['', '   ']) {
         const { model } = createModel({ config: { edcb: { url } } });
-        assert.deepEqual(await model.getStatus(), { configured: false, showReserves: false, allowImport: false });
+        assert.deepEqual(await model.getStatus(), { configured: false, showReserves: false, allowImport: false, allowControl: false });
     }
 });
 
 test('設定済みなら各フラグを設定どおりに返す', async () => {
     const { model } = createModel({
-        config: { edcb: { url: 'http://127.0.0.1:5510', showReserves: true, allowImport: true } },
+        config: { edcb: { url: 'http://127.0.0.1:5510', showReserves: true, allowImport: true, ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: true } },
     });
-    assert.deepEqual(await model.getStatus(), { configured: true, showReserves: true, allowImport: true });
+    assert.deepEqual(await model.getStatus(), { configured: true, showReserves: true, allowImport: true, allowControl: true });
 });
 
 test('フラグ未設定のときは両方とも false として返す (既定 false)', async () => {
     const { model } = createModel({ config: { edcb: { url: 'http://127.0.0.1:5510' } } });
-    assert.deepEqual(await model.getStatus(), { configured: true, showReserves: false, allowImport: false });
+    assert.deepEqual(await model.getStatus(), { configured: true, showReserves: false, allowImport: false, allowControl: false });
+});
+
+test('allowControl が true でも ctrlUrl が無ければ allowControl は false', async () => {
+    const { model } = createModel({ config: { edcb: { url: 'http://127.0.0.1:5510', allowControl: true } } });
+    assert.deepEqual(await model.getStatus(), { configured: true, showReserves: false, allowImport: false, allowControl: false });
+
+    const { model: model2 } = createModel({ config: { edcb: { url: 'http://127.0.0.1:5510', allowControl: true, ctrlUrl: '   ' } } });
+    assert.deepEqual(await model2.getStatus(), { configured: true, showReserves: false, allowImport: false, allowControl: false });
 });
 
 test('getStatus は実行のたびに設定を読み直す (ホットリロード)', async () => {
     const { model, config } = createModel();
-    assert.deepEqual(await model.getStatus(), { configured: true, showReserves: false, allowImport: true });
+    assert.deepEqual(await model.getStatus(), { configured: true, showReserves: false, allowImport: true, allowControl: false });
 
-    config.edcb = { url: 'http://127.0.0.1:5510', showReserves: true, allowImport: false };
-    assert.deepEqual(await model.getStatus(), { configured: true, showReserves: true, allowImport: false });
+    config.edcb = { url: 'http://127.0.0.1:5510', showReserves: true, allowImport: false, ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: true };
+    assert.deepEqual(await model.getStatus(), { configured: true, showReserves: true, allowImport: false, allowControl: true });
 
     config.edcb = undefined;
-    assert.deepEqual(await model.getStatus(), { configured: false, showReserves: false, allowImport: false });
+    assert.deepEqual(await model.getStatus(), { configured: false, showReserves: false, allowImport: false, allowControl: false });
 });
 
 // -----------------------------------------------------------------------------
