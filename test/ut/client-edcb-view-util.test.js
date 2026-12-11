@@ -278,3 +278,144 @@ test('予約概要の行は局名を渡さなくても組み立てられる', ()
 test('予約概要の先頭で切る件数は 20 件', () => {
     assert.equal(util.EDCB_OVERVIEW_LIMIT, 20);
 });
+
+// ---------------------------------------------------------------------------
+// 予約画面の EDCB 予約の制御 (操作あり。edcb.allowControl)
+// ---------------------------------------------------------------------------
+
+/** 制御用の予約 1 件を作る (既定は有効・優先度 2・追従・マージン既定) */
+const controlItem = (reserveId, overrides = {}) => ({
+    reserveId,
+    title: `番組 ${reserveId}`,
+    startAt: at(2026, 10, 1, 12, 0),
+    endAt: at(2026, 10, 1, 13, 0),
+    stationName: '試験用テレビ',
+    channelId: 100001,
+    programId: 1000 + reserveId,
+    enabled: true,
+    priority: 2,
+    tuijyuu: true,
+    pittari: false,
+    startMarginSec: null,
+    endMarginSec: null,
+    comment: '',
+    overlapMode: 0,
+    ...overrides,
+});
+
+test('予約制御の表示判定は allowControl のときだけ真 (showReserves とは無関係)', () => {
+    assert.equal(util.shouldShowEdcbControl({ configured: true, showReserves: false, allowImport: false, allowControl: true }), true);
+    assert.equal(util.shouldShowEdcbControl({ configured: true, showReserves: true, allowImport: true, allowControl: true }), true);
+    assert.equal(util.shouldShowEdcbControl({ configured: true, showReserves: true, allowImport: true, allowControl: false }), false);
+    assert.equal(util.shouldShowEdcbControl({ configured: false, showReserves: true, allowImport: true, allowControl: false }), false);
+    // 取得に失敗して応答が無い場合も出さない (安全側)
+    assert.equal(util.shouldShowEdcbControl(null), false);
+    assert.equal(util.shouldShowEdcbControl(undefined), false);
+});
+
+test('制御用の予約は終了時刻で終了を判定する (開始時刻ではない)', () => {
+    const now = at(2026, 10, 1, 12, 30);
+    // 進行中 (開始済み・終了予定) は終了でない
+    assert.equal(util.isEdcbControlReserveEnded(controlItem(1, { startAt: at(2026, 10, 1, 12, 0), endAt: at(2026, 10, 1, 13, 0) }), now), false);
+    // 終了済みの行
+    assert.equal(util.isEdcbControlReserveEnded(controlItem(1, { startAt: at(2026, 10, 1, 11, 0), endAt: at(2026, 10, 1, 12, 0) }), now), true);
+    // endAt がちょうど今も終了扱い
+    assert.equal(util.isEdcbControlReserveEnded(controlItem(1, { endAt: now }), now), true);
+});
+
+test('制御用のチップは無効と重複録画モードから決める', () => {
+    assert.deepEqual(util.describeEdcbControlChips(controlItem(1, { enabled: true, overlapMode: 0 })), []);
+    assert.deepEqual(util.describeEdcbControlChips(controlItem(1, { enabled: false })), [{ label: '無効', color: 'default' }]);
+    assert.deepEqual(util.describeEdcbControlChips(controlItem(1, { overlapMode: 1 })), [{ label: '一部録画', color: 'warning' }]);
+    assert.deepEqual(util.describeEdcbControlChips(controlItem(1, { overlapMode: 2 })), [{ label: 'チューナー不足', color: 'error' }]);
+    // 無効と重複録画は同時に立つ
+    assert.deepEqual(util.describeEdcbControlChips(controlItem(1, { enabled: false, overlapMode: 2 })), [
+        { label: '無効', color: 'default' },
+        { label: 'チューナー不足', color: 'error' },
+    ]);
+});
+
+test('制御用の行は終了を除き開始日時の昇順に並べ、無効とチップを決める', () => {
+    const now = at(2026, 10, 1, 12, 0);
+    const items = [
+        controlItem(2, { startAt: at(2026, 10, 1, 14, 0), endAt: at(2026, 10, 1, 15, 0) }),
+        controlItem(1, { startAt: at(2026, 10, 1, 12, 0), endAt: at(2026, 10, 1, 13, 0) }),
+        controlItem(3, { startAt: at(2026, 10, 1, 10, 0), endAt: at(2026, 10, 1, 11, 0) }), // 終了済み
+        controlItem(4, { startAt: at(2026, 10, 1, 13, 0), endAt: at(2026, 10, 1, 14, 0), enabled: false, overlapMode: 1 }),
+    ];
+    const rows = util.buildEdcbControlOverviewRows(items, now);
+
+    // 終了 (3) を除き開始日時の昇順 (1 → 4 → 2)
+    assert.deepEqual(
+        rows.map(row => row.item.reserveId),
+        [1, 4, 2],
+    );
+    // 無効の行は薄く表示する判定と「無効」「一部録画」のチップ
+    assert.equal(rows[1].disabled, true);
+    assert.deepEqual(rows[1].chips, [
+        { label: '無効', color: 'default' },
+        { label: '一部録画', color: 'warning' },
+    ]);
+    // 有効な行はチップなし
+    assert.deepEqual(rows[0].chips, []);
+    // 日時表示は既存の整形と同じ
+    assert.equal(rows[0].startAtText, '2026/10/01(木) 12:00');
+    // 渡された配列は書き換えない
+    assert.equal(items.length, 4);
+});
+
+test('制御用の予約は番組 ID で引ける (無ければ null)', () => {
+    const items = [controlItem(1, { programId: 500 }), controlItem(2, { programId: 600 })];
+    assert.equal(util.findEdcbControlReserve(items, 600).reserveId, 2);
+    assert.equal(util.findEdcbControlReserve(items, 700), null);
+    assert.equal(util.findEdcbControlReserve(items, null), null);
+    assert.equal(util.findEdcbControlReserve([], 500), null);
+});
+
+test('設定の差分は変更した項目だけを含み、マージンは両方またはなしで送る', () => {
+    const original = controlItem(1, { priority: 2, tuijyuu: true, pittari: false, startMarginSec: null, endMarginSec: null });
+    const base = { priority: 2, tuijyuu: true, pittari: false, useDefaultMargin: true, startMarginSec: 0, endMarginSec: 0 };
+
+    // 何も変えていなければ空
+    assert.deepEqual(util.buildEdcbControlChgOption(original, base), {});
+    // 優先度だけ
+    assert.deepEqual(util.buildEdcbControlChgOption(original, { ...base, priority: 5 }), { priority: 5 });
+    // 追従とぴったり
+    assert.deepEqual(util.buildEdcbControlChgOption(original, { ...base, tuijyuu: false, pittari: true }), { tuijyuu: false, pittari: true });
+    // マージン: 既定 (null) から秒へ。開始・終了の両方送る
+    assert.deepEqual(util.buildEdcbControlChgOption(original, { ...base, useDefaultMargin: false, startMarginSec: 60, endMarginSec: -30 }), {
+        startMarginSec: 60,
+        endMarginSec: -30,
+    });
+    // マージン: 秒から既定へ (元が秒なら既定へ戻す)
+    const withMargin = controlItem(1, { startMarginSec: 60, endMarginSec: 60 });
+    assert.deepEqual(util.buildEdcbControlChgOption(withMargin, { ...base, useDefaultMargin: true }), { useDefaultMargin: true });
+    // マージン: 秒が元と同じなら送らない
+    assert.deepEqual(util.buildEdcbControlChgOption(withMargin, { ...base, useDefaultMargin: false, startMarginSec: 60, endMarginSec: 60 }), {});
+    // 既定 (null) の予約で「EDCB の既定を使う」を外して 0/0 のまま保存すると、明示的な 0 秒になる
+    assert.deepEqual(util.buildEdcbControlChgOption(original, { ...base, useDefaultMargin: false, startMarginSec: 0, endMarginSec: 0 }), {
+        startMarginSec: 0,
+        endMarginSec: 0,
+    });
+});
+
+test('制御のエラーは 409/404/502/403/400 を分かる日本語の種別にする', () => {
+    const conflict = util.describeEdcbControlError(httpError(409, 'EdcbControlConflict: reserve 1'));
+    assert.equal(conflict.kind, 'conflict');
+    assert.match(conflict.message, /すでに EDCB で予約/);
+
+    const notFound = util.describeEdcbControlError(httpError(404, 'EdcbControlNotFound: reserve 1'));
+    assert.equal(notFound.kind, 'notFound');
+    assert.match(notFound.message, /見つかりません/);
+
+    assert.equal(util.describeEdcbControlError(httpError(502, 'EdcbRequestFailed: socket hang up')).kind, 'requestFailed');
+    assert.equal(util.describeEdcbControlError(new Error('EdcbRequestFailed')).kind, 'requestFailed');
+
+    const forbidden = util.describeEdcbControlError(httpError(403, 'EdcbControlNotAllowed'));
+    assert.equal(forbidden.kind, 'forbidden');
+    assert.match(forbidden.message, /許可されていません/);
+
+    assert.equal(util.describeEdcbControlError(httpError(400, 'EdcbControlBadRequest: priority')).kind, 'badRequest');
+    assert.equal(util.describeEdcbControlError(httpError(503, 'EdcbIsNotConfigured')).kind, 'unconfigured');
+    assert.equal(util.describeEdcbControlError(httpError(500, 'Internal Server Error')).kind, 'other');
+});

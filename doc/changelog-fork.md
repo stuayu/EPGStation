@@ -15,6 +15,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- EDCB の予約を予約画面と番組ダイアログから操作できるようにした (クライアント。edcb.allowControl) → 2026-12-12
 - EDCB の予約制御 API を追加した (CtrlCmd 経由の予約の追加・変更・削除。既定無効) → 2026-12-12
 - EDCB の予約を予約画面 (表示のみ) と EDCB 連携画面の取り込みゲートへ反映した (クライアント) → 2026-12-10
 - EDCB 連携に showReserves / allowImport を追加し、GET /api/edcb/status を追加した (予約の取り込みは既定無効) → 2026-12-10
@@ -205,6 +206,16 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - **型・配線**: `api.yml` にパスとスキーマ (`EdcbControlReserveItem` ほか) を、`api.d.ts` に型を追加。`/edcb` は既に管理者限定の prefix のため制御 API も管理者限定
 - **テスト**: `test/ut/edcb-control-model.test.js` に偽の CtrlCmdClient で — 未許可時にクライアントが一切呼ばれないこと、追加の各拒否条件 (番組なし・終了済み・局なし・イベント不一致・重複) で addReserve が呼ばれないこと、正常追加の送信内容 (探索窓の FILETIME・recSetting 既定・生値フィールド・返り値) 、変更が指定項目以外を変えないこと (元オブジェクトとの差分検査)、enabled の往復 (全モード)、削除の 404、入力検証、直列キュー、ログ、一覧のマッピング、プロバイダの検証を追加。既存の `edcb-api-model.test.js` の getStatus 期待値に allowControl を追加
 - 注意: 実 EDCB 機器での確認は未実施 (通信層は実機検証済みだが、この層の組み合わせは未確認)。クライアントは未変更 (制御 API はサーバー側のみの機能)。制御は本番の予約に直接影響するため、既定では無効
+
+### EDCB の予約を予約画面と番組ダイアログから操作できるようにした (クライアント。edcb.allowControl)
+
+- **背景**: 前項で完成した EDCB 予約制御 API (`GET`/`POST`/`PUT`/`DELETE /api/edcb/control/reserves`) をクライアントから使う。既存の表示専用 (`showReserves`) はそのままに残し、操作は `edcb.allowControl` が true のときだけ出す
+- **API モデル**: `client/src/model/api/edcb/` の `IEdcbApiModel` / `EdcbApiModel` に `getControlReserves` / `addControlReserve` / `chgControlReserve` / `delControlReserve` を追加 (パスは api.yml のルートと一致)。型は `api.d.ts` の `apid.EdcbControl*`
+- **予約画面**: `client/src/components/edcb/EdcbReservesOverview.vue` が `GET /api/edcb/status` の `allowControl` を読み、true のときだけ `GET /api/edcb/control/reserves` の一覧を「EDCB の予約」(説明「EDCB が録画します」) として出す。終了済み (`endAt <= now`) を除き開始日時の昇順、無効は薄表示 +「無効」チップ、`overlapMode` 1/2 は「一部録画」「チューナー不足」のチップ。各行に 有効/無効切替・設定・削除。設定ダイアログは 優先度 (1〜5)・追従・ぴったり・マージン (「EDCB の既定を使う」チェックまたは開始/終了の秒 -3600〜3600) で、**変更した項目だけを PUT** (マージンは開始・終了の両方指定か両方なし)。削除は番組名と日時を出して確認。操作後は一覧を取り直す。先頭 20 件 +「すべて表示」は表示専用と同じ。`allowControl` が false なら従来の表示専用 (`showReserves`) のまま。取得失敗では何も出さずページを壊さない。`showReserves` が false でも `allowControl` が true なら出す
+- **番組ダイアログ**: `client/src/components/edcb/EdcbProgramControl.vue` を追加し、`ProgramDialog.vue` が `allowControl` のときだけ描画する。開いたとき (と番組が変わったとき) に一覧を取り、`programId` が一致する予約があれば「EDCB で予約済み」(無効なら「EDCB で予約済み (無効)」) + 有効化/無効化 + 「EDCB の予約を削除」、なければ「EDCB で予約」。終了済みの番組には予約ボタンを出さない。`allowControl` のときは既存の「予約」ボタンを「EPGStation で予約」に変えてどちらで録画するか分かるようにする (false なら従来どおり「予約」)。操作の失敗は既存のスナックバーに理由を出す (409/404/502/403/400 は `describeEdcbControlError` の日本語)。実行中はボタンを無効にして二重送信しない。削除は確認ダイアログ。操作後は一覧を取り直し、番組が変わったときの古い応答で表示を上書きしないよう世代番号を持つ。状態・一覧の取得失敗では EDCB の部分だけ何も出さず、ダイアログの既存機能を壊さない
+- **純粋関数**: `client/src/util/EdcbViewUtil.ts` に `shouldShowEdcbControl` / `isEdcbControlReserveEnded` / `describeEdcbControlChips` / `buildEdcbControlOverviewRows` / `findEdcbControlReserve` / `buildEdcbControlChgOption` (変更差分の組み立て) / `describeEdcbControlError` を追加。表示判定・整形・差分・エラーの振り分けを 1 か所に揃えた
+- **テスト**: `test/ut/client-edcb-view-util.test.js` に判定・チップ・行の絞り込み/並び替え・番組 ID 引き・差分・エラーのテストを、`test/e2e/edcb.spec.mjs` に 予約画面の制御 (無効化の PUT 本文 `{enabled:false}`・削除の確認とキャンセルなら未送信・設定の差分送信・`allowControl:false` で操作なし・320/390px の横はみ出し) と 番組ダイアログ (「EPGStation で予約」+「EDCB で予約」の POST 本文 `{programId}`・予約済みの表示・`allowControl:false` で従来どおり・409 のスナックバー) を追加。既存スタブ (`edcb.spec` / `mobile` / `screen-audit`) の status に `allowControl` を明示
+- 注意: 実 EDCB 機器での確認は未実施 (サーバー側と同じく未確認)。制御は本番の予約に直接影響するため `edcb.allowControl` の既定は false
 
 ## 2026-12-10
 

@@ -99,9 +99,12 @@ export const collectImportableReserveIds = (items: readonly apid.EdcbReservePlan
  * - invalidUrl: edcb.url が http / https 以外 (503)
  * - requestFailed: EDCB との通信・応答パースに失敗 (502)
  * - forbidden: 管理者ではない (403)
+ * - conflict: 予約制御の重複 (追加の 409)
+ * - notFound: 予約制御の找不到 (404)
+ * - badRequest: 予約制御の入力不正 (400)
  * - other: 上記以外
  */
-export type EdcbApiErrorKind = 'unconfigured' | 'invalidUrl' | 'requestFailed' | 'forbidden' | 'other';
+export type EdcbApiErrorKind = 'unconfigured' | 'invalidUrl' | 'requestFailed' | 'forbidden' | 'conflict' | 'notFound' | 'badRequest' | 'other';
 
 export interface EdcbApiErrorView {
     kind: EdcbApiErrorKind;
@@ -177,6 +180,44 @@ export const describeEdcbApiError = (err: unknown): EdcbApiErrorView => {
     }
 
     return { kind: 'other', message: 'EDCB 連携の操作に失敗しました。', detail };
+};
+
+/**
+ * EDCB 予約の制御 (追加・変更・削除) の失敗を画面の種別と文言へ直す。
+ * 取り込み計画の describeEdcbApiError と違い、制御特有の 409 (重複) / 404 (找不到) / 400 (入力不正)
+ * と、制御が未許可の 403 (EdcbControlNotAllowed) を日本語にする
+ * @param err: unknown
+ * @return EdcbApiErrorView
+ */
+export const describeEdcbControlError = (err: unknown): EdcbApiErrorView => {
+    const status = readErrorStatus(err);
+    const detail = readErrorMessage(err);
+    const text = detail ?? '';
+
+    if (status === 409 || text.includes('EdcbControlConflict')) {
+        return { kind: 'conflict', message: 'この番組はすでに EDCB で予約されています。', detail };
+    }
+    if (status === 404 || text.includes('EdcbControlNotFound')) {
+        return {
+            kind: 'notFound',
+            message: 'EDCB 側の予約または番組が見つかりません。EDCB の番組表と一致しない、または既に削除・変更されているかもしれません。',
+            detail,
+        };
+    }
+    if (status === 400 || text.includes('EdcbControlBadRequest')) {
+        return { kind: 'badRequest', message: 'EDCB 予約の入力が不正です (優先度は 1〜5、マージンは -3600〜3600 秒)。', detail };
+    }
+    if (status === 403 || text.includes('EdcbControlNotAllowed')) {
+        return { kind: 'forbidden', message: 'EDCB の予約の操作は許可されていません (config.yml の edcb.allowControl)。', detail };
+    }
+    if (status === 503 || text.includes('EdcbIsNotConfigured')) {
+        return { kind: 'unconfigured', message: 'EDCB が未設定のため操作できませんでした (config.yml の edcb.ctrlUrl)。', detail };
+    }
+    if (status === 502 || text.includes('EdcbRequestFailed')) {
+        return { kind: 'requestFailed', message: 'EDCB との通信に失敗しました。EDCB の起動と接続先 (edcb.ctrlUrl)、ネットワークを確認してください。', detail };
+    }
+
+    return { kind: 'other', message: 'EDCB 予約の操作に失敗しました。', detail };
 };
 
 /**
@@ -420,4 +461,146 @@ export const buildEdcbOverviewRows = (
             startAtText: formatEdcbStartAt(item.startAt),
             chip: describeEdcbOverviewChip(item.status),
         }));
+};
+
+// ---------------------------------------------------------------------------
+// 予約画面の EDCB 予約の制御 (操作あり。edcb.allowControl)
+// ---------------------------------------------------------------------------
+
+/**
+ * 予約画面に EDCB の予約の操作を出すか。
+ * サーバの応答で allowControl === true (edcb.allowControl かつ edcb.ctrlUrl 非空) が
+ * 確認できたときだけ真。取得に失敗して null / undefined になった場合は出さない (安全側)。
+ * showReserves は関係しない (制御は表示専用とは別経路のため)
+ * @param status: apid.EdcbStatus | null | undefined
+ * @return boolean
+ */
+export const shouldShowEdcbControl = (status: apid.EdcbStatus | null | undefined): boolean => {
+    if (status === null || status === undefined) return false;
+
+    return status.allowControl === true;
+};
+
+/**
+ * 制御用の予約が終了済みか (開始時刻ではなく終了時刻で判定する)
+ * @param item: apid.EdcbControlReserveItem
+ * @param now: number 判定の基準 unix ミリ秒
+ * @return boolean
+ */
+export const isEdcbControlReserveEnded = (item: apid.EdcbControlReserveItem, now: number): boolean => item.endAt <= now;
+
+/**
+ * 制御用の行に出すチップの種類を返す。無効は「無効」、重複録画のモードは
+ * 1 =「一部録画」、2 =「チューナー不足」。該当がなければ空配列
+ * @param item: apid.EdcbControlReserveItem
+ * @return EdcbOverviewChip[]
+ */
+export const describeEdcbControlChips = (item: apid.EdcbControlReserveItem): EdcbOverviewChip[] => {
+    const chips: EdcbOverviewChip[] = [];
+    if (item.enabled === false) chips.push({ label: '無効', color: 'default' });
+    if (item.overlapMode === 1) chips.push({ label: '一部録画', color: 'warning' });
+    if (item.overlapMode === 2) chips.push({ label: 'チューナー不足', color: 'error' });
+
+    return chips;
+};
+
+/**
+ * 予約画面の EDCB 予約の制御 (操作あり) 1 行の表示用モデル
+ */
+export interface EdcbControlOverviewRow {
+    item: apid.EdcbControlReserveItem;
+    /** 日付列 (例: 2026/10/01) */
+    dateText: string;
+    /** 曜文字 (例: 木) */
+    dowText: string;
+    /** 時間列 (例: 14:00) */
+    timeText: string;
+    /** 狭い画面で 1 行にまとめる用の開始日時 (例: 2026/10/01(木) 14:00) */
+    startAtText: string;
+    /** 行に出すチップ (無効 / 一部録画 / チューナー不足)。無ければ空配列 */
+    chips: EdcbOverviewChip[];
+    /** 無効な予約か (薄く表示する判定) */
+    disabled: boolean;
+}
+
+/**
+ * 予約画面の EDCB 予約の制御 (操作あり) に行を表示用モデルへ直す。
+ * 終了済みを除き、開始日時の昇順に並べ、日時とチップを整形する。渡された配列は書き換えない
+ * @param reserves: readonly apid.EdcbControlReserveItem[]
+ * @param now: number 終了判定の基準 unix ミリ秒
+ * @return EdcbControlOverviewRow[]
+ */
+export const buildEdcbControlOverviewRows = (reserves: readonly apid.EdcbControlReserveItem[], now: number): EdcbControlOverviewRow[] => {
+    return reserves
+        .filter(item => isEdcbControlReserveEnded(item, now) === false)
+        .sort((a, b) => a.startAt - b.startAt)
+        .map(item => ({
+            item,
+            dateText: formatEdcbDate(item.startAt),
+            dowText: formatEdcbDayOfWeek(item.startAt),
+            timeText: formatEdcbTime(item.startAt),
+            startAtText: formatEdcbStartAt(item.startAt),
+            chips: describeEdcbControlChips(item),
+            disabled: item.enabled === false,
+        }));
+};
+
+/**
+ * 一覧から指定した番組 ID の予約を探す。番組 ID が無ければ null
+ * @param reserves: readonly apid.EdcbControlReserveItem[]
+ * @param programId: apid.ProgramId | null
+ * @return apid.EdcbControlReserveItem | null
+ */
+export const findEdcbControlReserve = (
+    reserves: readonly apid.EdcbControlReserveItem[],
+    programId: apid.ProgramId | null,
+): apid.EdcbControlReserveItem | null => {
+    if (programId === null) return null;
+
+    return reserves.find(item => item.programId === programId) ?? null;
+};
+
+/**
+ * 設定ダイアログでの予約の編集状態。マージンは「EDCB の既定を使う」か開始・終了の秒で表す
+ */
+export interface EdcbControlReserveDraft {
+    priority: number;
+    tuijyuu: boolean;
+    pittari: boolean;
+    /** true ならマージンを既定設定に従う (開始・終了の値は無視) */
+    useDefaultMargin: boolean;
+    startMarginSec: number;
+    endMarginSec: number;
+}
+
+/**
+ * 編集状態から PUT の変更差分を組み立てる。変更した項目だけを返し、何も変わっていなければ空オブジェクト。
+ * マージンは開始・終了の両方指定か両方なし (サーバの検証に合わせる)。
+ * 元が既定 (null) で編集も既定ならマージンは送らない
+ * @param original: apid.EdcbControlReserveItem 編集中の予約
+ * @param draft: EdcbControlReserveDraft
+ * @return apid.EdcbControlReserveChgOption
+ */
+export const buildEdcbControlChgOption = (
+    original: apid.EdcbControlReserveItem,
+    draft: EdcbControlReserveDraft,
+): apid.EdcbControlReserveChgOption => {
+    const option: apid.EdcbControlReserveChgOption = {};
+
+    if (draft.priority !== original.priority) option.priority = draft.priority;
+    if (draft.tuijyuu !== original.tuijyuu) option.tuijyuu = draft.tuijyuu;
+    if (draft.pittari !== original.pittari) option.pittari = draft.pittari;
+
+    if (draft.useDefaultMargin === true) {
+        // 既定を使う。元が既定でなければ既定へ戻す
+        if (original.startMarginSec !== null || original.endMarginSec !== null) option.useDefaultMargin = true;
+    } else {
+        // 開始・終了の秒。片側だけ変わっても両方送る (サーバは両方指定か両方なしを要求)
+        if (draft.startMarginSec !== original.startMarginSec || draft.endMarginSec !== original.endMarginSec) {
+            option.startMarginSec = draft.startMarginSec;
+            option.endMarginSec = draft.endMarginSec;
+        }
+    }
+
+    return option;
 };

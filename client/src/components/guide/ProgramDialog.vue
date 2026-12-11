@@ -86,13 +86,20 @@
                             <!-- 検索 -->
                             <v-btn color="blue-darken-1" variant="text" v-on:click="search">検索</v-btn>
                             <!-- 予約 or 削除 or 除外 or 除外解除 or 重複解除 -->
-                            <v-btn v-if="dialogState.reserve === null" v-on:click="addReserve" color="blue-darken-1" variant="text">予約</v-btn>
+                            <v-btn v-if="dialogState.reserve === null" v-on:click="addReserve" color="blue-darken-1" variant="text">{{ edcbAllowControl === true ? 'EPGStation で予約' : '予約' }}</v-btn>
                             <v-btn v-else-if="typeof dialogState.reserve.ruleId === 'undefined'" v-on:click="cancelReserve" color="blue-darken-1" variant="text">削除</v-btn>
                             <v-btn v-else-if="dialogState.reserve.type === 'skip'" v-on:click="removeReserveSkip" color="blue-darken-1" variant="text">除外解除</v-btn>
                             <v-btn v-else-if="dialogState.reserve.type === 'overlap'" v-on:click="removeReserveOverlap" color="blue-darken-1" variant="text">重複解除</v-btn>
                             <v-btn v-else color="blue-darken-1" variant="text" v-on:click="cancelReserve">除外</v-btn>
                         </div>
                     </div>
+                    <!-- EDCB (別の録画ソフト) での予約の操作。allowControl のときだけ出す -->
+                    <EdcbProgramControl
+                        v-if="edcbAllowControl === true"
+                        :key="dialogState.getProgramId() ?? -1"
+                        :program-id="dialogState.getProgramId() ?? -1"
+                        :program-end-at="dialogState.getProgram()?.endAt ?? 0"
+                    ></EdcbProgramControl>
                 </div>
             </v-card>
         </v-dialog>
@@ -100,7 +107,9 @@
 </template>
 
 <script lang="ts">
+import EdcbProgramControl from '@/components/edcb/EdcbProgramControl.vue';
 import container from '@/model/ModelContainer';
+import IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
 import IScheduleApiModel from '@/model/api/schedule/IScheduleApiModel';
 import IReminderApiModel, { ProgramReminder } from '@/model/api/reminder/IReminderApiModel';
 import IGuideState from '@/model/state/guide/IGuideState';
@@ -133,7 +142,11 @@ interface ToruDetail {
     stale: boolean;
 }
 
-@Component({})
+@Component({
+    components: {
+        EdcbProgramControl,
+    },
+})
 class ProgramDialog extends Vue {
     public dialogState: IGuideProgramDialogState = container.get<IGuideProgramDialogState>('IGuideProgramDialogState');
     private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
@@ -146,10 +159,13 @@ class ProgramDialog extends Vue {
     private guideState: IGuideState = container.get<IGuideState>('IGuideState');
     private serverConfigModel: IServerConfigModel = container.get<IServerConfigModel>('IServerConfigModel');
     private toruState: IToruState = container.get<IToruState>('IToruState');
+    private edcbApi: IEdcbApiModel = container.get<IEdcbApiModel>('IEdcbApiModel');
     public activeReminder: ProgramReminder | null = null;
     public isReminderLoading: boolean = false;
     public reminderMinutesBefore: number = 5;
     public reminderMinuteOptions: number[] = [1, 3, 5, 10, 15, 30];
+    /** EDCB の予約の操作を許可するか (GET /api/edcb/status の allowControl)。取得失敗や false では出さない */
+    public edcbAllowControl: boolean = false;
 
     /**
      * 開いている番組のトル数表示情報。取得できていなければ null
@@ -450,6 +466,19 @@ class ProgramDialog extends Vue {
     }
 
     /**
+     * EDCB の予約の操作を許可するかを取る。失敗してもダイアログの既存機能を壊さず、出さない (安全側)
+     */
+    private async loadEdcbAllowControl(): Promise<void> {
+        try {
+            const status = await this.edcbApi.getStatus();
+            this.edcbAllowControl = status.allowControl === true;
+        } catch (err) {
+            console.error(err);
+            this.edcbAllowControl = false;
+        }
+    }
+
+    /**
      * dialog の表示状態が変更されたときに呼ばれる
      */
     @Watch('dialogState.isOpen', { immediate: true })
@@ -462,6 +491,7 @@ class ProgramDialog extends Vue {
         if (newState === false && oldState === true) {
             // close
             this.dialogSetting.save();
+            this.edcbAllowControl = false;
 
             this.$nextTick(async () => {
                 await Util.sleep(100);
@@ -475,6 +505,8 @@ class ProgramDialog extends Vue {
             const program = this.dialogState.getProgram();
             this.activeReminder = null;
             this.reminderMinutesBefore = 5;
+            this.edcbAllowControl = false;
+            void this.loadEdcbAllowControl();
             if (program !== null) {
                 void this.loadToru(program.id);
                 void this.reminderApi

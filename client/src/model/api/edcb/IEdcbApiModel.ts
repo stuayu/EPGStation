@@ -35,4 +35,30 @@ export default interface IEdcbApiModel {
      * @return Promise<apid.EdcbDropSyncResult>
      */
     syncDrops(): Promise<apid.EdcbDropSyncResult>;
+    /**
+     * EDCB の予約一覧を制御用形式で取得する (読み取り専用)。
+     * edcb.allowControl が true でないときは 403、通信失敗は 502
+     * @return Promise<apid.EdcbControlReserves>
+     */
+    getControlReserves(): Promise<apid.EdcbControlReserves>;
+    /**
+     * EDCB に予約を追加する。成功は 201 { reserveId | null }。
+     * 404 = EDCB の番組表と不一致・局なし、409 = 予約済み、403 = 未許可、502 = 通信失敗
+     * @param option: apid.EdcbControlReserveAddOption
+     * @return Promise<apid.EdcbControlReserveAddResult>
+     */
+    addControlReserve(option: apid.EdcbControlReserveAddOption): Promise<apid.EdcbControlReserveAddResult>;
+    /**
+     * EDCB の予約を変更する。指定した項目だけを置き換える (他は変えない)
+     * @param reserveId: number
+     * @param option: apid.EdcbControlReserveChgOption
+     * @return Promise<void>
+     */
+    chgControlReserve(reserveId: number, option: apid.EdcbControlReserveChgOption): Promise<void>;
+    /**
+     * EDCB の予約を削除する
+     * @param reserveId: number
+     * @return Promise<void>
+     */
+    delControlReserve(reserveId: number): Promise<void>;
 }

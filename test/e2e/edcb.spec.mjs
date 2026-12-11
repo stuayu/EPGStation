@@ -39,8 +39,8 @@ const syncResult = {
     ],
 };
 
-/** GET /api/edcb/status の既定 (表示も取り込みも許可された状態) */
-const edcbStatus = { configured: true, showReserves: true, allowImport: true };
+/** GET /api/edcb/status の既定 (表示も取り込みも許可された状態。制御は既定で無効) */
+const edcbStatus = { configured: true, showReserves: true, allowImport: true, allowControl: false };
 
 /** 局名解決のテスト用局 (予約計画の channelId: 100001 に対応) */
 const testChannel = {
@@ -440,6 +440,250 @@ for (const width of [320, 390]) {
         const overview = edcbOverview(page);
         await expect(overview).toBeVisible();
         await expect(overview.locator('tbody tr')).toHaveCount(4);
+        await expectNoPageOverflow(page);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// EDCB 予約の制御 (edcb.allowControl。予約画面の操作と番組ダイアログの操作)
+// ---------------------------------------------------------------------------
+
+/** 終了判定を回避するための十分先の日時 (実際の Date.now() より遠い) */
+const FAR_FUTURE = Date.parse('2030-01-01T00:00:00+09:00');
+/** 終了済みの行を作るための過去の日時 */
+const PAST = Date.parse('2020-01-01T00:00:00+09:00');
+
+/** 制御許可時の GET /api/edcb/status */
+const controlStatus = { configured: true, showReserves: false, allowImport: false, allowControl: true };
+
+/**
+ * 制御用の予約一覧。終了済み (103) を挟み、無効 + 一部録画 (102) と有効 (101) を混ぜる。
+ * 表示されるのは終了除きの 101・102 で、開始日時の昇順
+ */
+const controlReserves = {
+    reserves: [
+        { reserveId: 101, title: '制御できる番組', startAt: now + 2 * HOUR, endAt: FAR_FUTURE, stationName: '試験用テレビ', channelId: 100001, programId: 2001, enabled: true, priority: 2, tuijyuu: true, pittari: false, startMarginSec: null, endMarginSec: null, comment: '', overlapMode: 0 },
+        { reserveId: 102, title: '無効な制御番組', startAt: now + 3 * HOUR, endAt: FAR_FUTURE, stationName: '試験用テレビ', channelId: 100001, programId: 2002, enabled: false, priority: 3, tuijyuu: false, pittari: true, startMarginSec: 60, endMarginSec: 60, comment: '', overlapMode: 1 },
+        { reserveId: 103, title: '終了した制御番組', startAt: PAST - 2 * HOUR, endAt: PAST, stationName: '試験用テレビ', channelId: 100001, programId: 2003, enabled: true, priority: 2, tuijyuu: true, pittari: false, startMarginSec: null, endMarginSec: null, comment: '', overlapMode: 0 },
+    ],
+};
+
+/** 予約画面の EDCB 制御の欄 (見出し「EDCB の予約」で絞る。表示専用の「(表示のみ)」とは別) */
+const edcbControlOverview = page => page.locator('.v-card').filter({ has: page.locator('.v-card-title', { hasText: /^EDCB の予約$/ }) });
+
+/**
+ * 指定のメソッド・パスの要求を捕捉する (本文は postDataJSON)。削除は本文なしでもパスで拾う
+ * @param page: Page
+ * @param method: string
+ * @param pathPrefix: string
+ * @return { path: string; body: any }[]
+ */
+const captureRequests = (page, method, pathPrefix) => {
+    const captured = [];
+    page.on('request', request => {
+        if (request.method() !== method) return;
+        const url = new URL(request.url());
+        if (url.pathname.startsWith(pathPrefix) === false) return;
+        captured.push({ path: url.pathname, body: request.postDataJSON() });
+    });
+
+    return captured;
+};
+
+/** 制御モードの予約画面を開くためのスタブ (予約画面の既定 + EDCB 制御) */
+const stubEdcbControlPage = (mockApi, { status = controlStatus, reserves = controlReserves } = {}) => {
+    stubReservesPage(mockApi);
+    mockApi.set('GET /api/edcb/status', { json: status });
+    mockApi.set('GET /api/edcb/control/reserves', { json: reserves });
+    mockApi.set('POST /api/edcb/control/reserves', { status: 201, json: { reserveId: 104 } });
+    mockApi.set('PUT /api/edcb/control/reserves/101', { json: { code: 200 } });
+    mockApi.set('PUT /api/edcb/control/reserves/102', { json: { code: 200 } });
+    mockApi.set('DELETE /api/edcb/control/reserves/101', { json: { code: 200 } });
+    mockApi.set('DELETE /api/edcb/control/reserves/102', { json: { code: 200 } });
+};
+
+test('予約画面の EDCB 制御: 無効化は {enabled:false} を PUTし、削除は確認後 DELETE、設定は変更項目だけ送る', async ({ page, mockApi }) => {
+    stubEdcbControlPage(mockApi);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/reserves');
+
+    const overview = edcbControlOverview(page);
+    await expect(overview).toBeVisible();
+    await expect(overview).toContainText('EDCB が録画します');
+
+    // 終了済み (103) を除き開始日時の昇順で 2 件
+    await expect(overview.locator('tbody tr')).toHaveCount(2);
+    await expect(overview.locator('tbody tr').nth(0)).toContainText('制御できる番組');
+    await expect(overview.locator('tbody tr').nth(1)).toContainText('無効な制御番組');
+
+    // 無効な行は「無効」「一部録画」のチップと薄表示
+    const disabledRow = overview.locator('tbody tr').filter({ hasText: '無効な制御番組' });
+    await expect(disabledRow).toContainText('無効');
+    await expect(disabledRow).toContainText('一部録画');
+
+    const puts = captureRequests(page, 'PUT', '/api/edcb/control/reserves/');
+    const deletes = captureRequests(page, 'DELETE', '/api/edcb/control/reserves/');
+
+    // 無効化 → PUT の本文が { enabled: false }
+    const enabledRow = overview.locator('tbody tr').filter({ hasText: '制御できる番組' });
+    await enabledRow.getByRole('button', { name: '無効化' }).click();
+    await expect.poll(() => puts.length).toBe(1);
+    expect(puts[0].path).toBe('/api/edcb/control/reserves/101');
+    expect(puts[0].body).toEqual({ enabled: false });
+
+    // 削除: キャンセルなら DELETE を送らない
+    await enabledRow.getByRole('button', { name: '削除' }).click();
+    const confirm = page.getByRole('dialog').filter({ hasText: 'EDCB の予約を削除しますか?' });
+    await expect(confirm).toBeVisible();
+    await confirm.getByRole('button', { name: 'キャンセル' }).click();
+    await expect(confirm).toBeHidden();
+    expect(deletes.length).toBe(0);
+
+    // 削除: 確認後に DELETE
+    await enabledRow.getByRole('button', { name: '削除' }).click();
+    await confirm.getByRole('button', { name: '削除' }).click();
+    await expect.poll(() => deletes.length).toBe(1);
+    expect(deletes[0].path).toBe('/api/edcb/control/reserves/101');
+
+    // 設定: 開始マージンだけ変えて保存 → 変更したマージンだけ送る (優先度・追従・ぴったりは送らない)
+    await disabledRow.getByRole('button', { name: '設定' }).click();
+    const setting = page.getByRole('dialog').filter({ hasText: 'EDCB の予約を設定' });
+    await expect(setting).toBeVisible();
+    await setting.locator('input[type="number"]').first().fill('90');
+    await setting.getByRole('button', { name: '保存' }).click();
+    await expect.poll(() => puts.length).toBe(2);
+    expect(puts[1].path).toBe('/api/edcb/control/reserves/102');
+    expect(puts[1].body).toEqual({ startMarginSec: 90, endMarginSec: 60 });
+});
+
+test('予約画面の EDCB 制御: allowControl:false では操作ボタンがない (表示専用)', async ({ page, mockApi }) => {
+    stubReservesPage(mockApi);
+    mockApi.set('GET /api/edcb/status', { json: { configured: true, showReserves: true, allowImport: true, allowControl: false } });
+    mockApi.set('GET /api/edcb/reserves', { json: overviewReserves });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/reserves');
+
+    // 表示専用の欄は出るが、操作ボタンはない
+    const overview = edcbOverview(page);
+    await expect(overview).toBeVisible();
+    await expect(overview.getByRole('button', { name: '無効化' })).toHaveCount(0);
+    await expect(overview.getByRole('button', { name: '有効化' })).toHaveCount(0);
+    await expect(overview.getByRole('button', { name: '設定', exact: true })).toHaveCount(0);
+    await expect(overview.getByRole('button', { name: '削除', exact: true })).toHaveCount(0);
+    // 制御モードの見出しは出ない
+    await expect(edcbControlOverview(page)).toHaveCount(0);
+});
+
+/** 番組ダイアログのテスト用の番組表 (1 局 1 番組) */
+const guideSchedule = programId => [
+    {
+        channel: { id: 101, serviceId: 101, networkId: 1, name: '試験用チャンネル', channelType: 'GR', type: 0x01, hasLogoData: false },
+        programs: [{ id: programId, channelId: 101, startAt: now + 30 * 60000, endAt: now + 90 * 60000, name: `番組 ${programId}`, genre1: 0, genre2: null }],
+    },
+];
+
+/** 番組表を開き、番組ダイアログまで開くためのスタブと操作 */
+const stubGuidePage = (mockApi, { status, reserves, schedule }) => {
+    mockApi.set('GET /api/schedules', { json: schedule });
+    mockApi.set('GET /api/reserves/lists', { json: { normal: [], conflicts: [], skips: [], overlaps: [] } });
+    mockApi.set('GET /api/schedules/toru-status', { json: { enabled: false } });
+    mockApi.set('GET /api/schedules/toru-counts', { json: { counts: [] } });
+    mockApi.set('GET /api/reminders', { json: { reminders: [] } });
+    mockApi.set('GET /api/edcb/status', { json: status });
+    mockApi.set('GET /api/edcb/control/reserves', { json: reserves });
+};
+
+test('番組ダイアログ: allowControl で「EPGStation で予約」と「EDCB で予約」が出る (POST は {programId})', async ({ page, mockApi }) => {
+    await page.clock.install({ time: now });
+    stubGuidePage(mockApi, { status: controlStatus, reserves: { reserves: [] }, schedule: guideSchedule(3001) });
+    mockApi.set('GET /api/reminders/program/3001', { json: { reminder: null } });
+    mockApi.set('POST /api/edcb/control/reserves', { status: 201, json: { reserveId: 104 } });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/guide');
+
+    // 番組を押してダイアログを開く
+    await page.locator('[data-program-id="3001"]').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+
+    // 既存の予約ボタンは「EPGStation で予約」に変わる
+    await expect(dialog.getByRole('button', { name: 'EPGStation で予約' })).toBeVisible();
+    // EDCB の操作は未予約なので「EDCB で予約」
+    await expect(dialog.getByText('EDCB (別の録画ソフト) での予約')).toBeVisible();
+    const edcbAdd = dialog.getByRole('button', { name: 'EDCB で予約' });
+    await expect(edcbAdd).toBeVisible();
+
+    const posts = captureRequests(page, 'POST', '/api/edcb/control/reserves');
+    await edcbAdd.click();
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0].body).toEqual({ programId: 3001 });
+});
+
+test('番組ダイアログ: 予約済みなら「EDCB で予約済み」と無効化・削除が出る', async ({ page, mockApi }) => {
+    await page.clock.install({ time: now });
+    stubGuidePage(mockApi, { status: controlStatus, reserves: controlReserves, schedule: guideSchedule(2001) });
+    mockApi.set('GET /api/reminders/program/2001', { json: { reminder: null } });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/guide');
+
+    await page.locator('[data-program-id="2001"]').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+
+    // programId 2001 は予約済み (有効) → 「EDCB で予約済み」+ 無効化 + 削除
+    await expect(dialog.getByText('EDCB で予約済み')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '無効化' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'EDCB の予約を削除' })).toBeVisible();
+    // 未予約の「EDCB で予約」ボタンは出ない
+    await expect(dialog.getByRole('button', { name: 'EDCB で予約', exact: true })).toHaveCount(0);
+});
+
+test('番組ダイアログ: allowControl:false では既存の「予約」ボタンのままで EDCB の操作がない', async ({ page, mockApi }) => {
+    await page.clock.install({ time: now });
+    stubGuidePage(mockApi, { status: { configured: true, showReserves: true, allowImport: true, allowControl: false }, reserves: { reserves: [] }, schedule: guideSchedule(3002) });
+    mockApi.set('GET /api/reminders/program/3002', { json: { reminder: null } });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/guide');
+
+    await page.locator('[data-program-id="3002"]').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+
+    // 既存の「予約」ボタンは従来どおり (改名されない)
+    await expect(dialog.getByRole('button', { name: '予約', exact: true })).toBeVisible();
+    // EDCB の操作は出ない
+    await expect(dialog.getByText('EDCB (別の録画ソフト) での予約')).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'EDCB で予約' })).toHaveCount(0);
+});
+
+test('番組ダイアログ: EDCB 予約が 409 のときはスナックバーで理由を出す', async ({ page, mockApi }) => {
+    await page.clock.install({ time: now });
+    stubGuidePage(mockApi, { status: controlStatus, reserves: { reserves: [] }, schedule: guideSchedule(3003) });
+    mockApi.set('GET /api/reminders/program/3003', { json: { reminder: null } });
+    mockApi.set('POST /api/edcb/control/reserves', { status: 409, json: { code: 409, message: 'EdcbControlConflict: reserve 1' } });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/guide');
+
+    await page.locator('[data-program-id="3003"]').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'EDCB で予約' }).click();
+
+    // 409 は「すでに EDCB で予約されています」
+    await expect(page.locator('.snackbar .text')).toContainText('この番組はすでに EDCB で予約されています。');
+});
+
+for (const width of [320, 390]) {
+    test(`予約画面の EDCB 制御の欄が幅 ${width}px で横スクロールしない`, async ({ page, mockApi }) => {
+        stubEdcbControlPage(mockApi);
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto('/#/reserves');
+
+        const overview = edcbControlOverview(page);
+        await expect(overview).toBeVisible();
+        await expect(overview.locator('tbody tr')).toHaveCount(2);
+        // 操作ボタンが押せる幅の中に収まる
+        await expectInViewport(overview.locator('tbody tr').first().getByRole('button', { name: '無効化' }));
         await expectNoPageOverflow(page);
     });
 }

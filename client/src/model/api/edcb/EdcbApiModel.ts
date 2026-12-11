@@ -31,4 +31,20 @@ export default class EdcbApiModel implements IEdcbApiModel {
     public async syncDrops(): Promise<apid.EdcbDropSyncResult> {
         return (await this.repository.post('/edcb/drops/sync')).data;
     }
+
+    public async getControlReserves(): Promise<apid.EdcbControlReserves> {
+        return (await this.repository.get('/edcb/control/reserves')).data;
+    }
+
+    public async addControlReserve(option: apid.EdcbControlReserveAddOption): Promise<apid.EdcbControlReserveAddResult> {
+        return (await this.repository.post('/edcb/control/reserves', option)).data;
+    }
+
+    public async chgControlReserve(reserveId: number, option: apid.EdcbControlReserveChgOption): Promise<void> {
+        await this.repository.put(`/edcb/control/reserves/${reserveId}`, option);
+    }
+
+    public async delControlReserve(reserveId: number): Promise<void> {
+        await this.repository.delete(`/edcb/control/reserves/${reserveId}`);
+    }
 }

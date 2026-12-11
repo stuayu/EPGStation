@@ -58,7 +58,7 @@ test('スマホ幅の外部録画一覧は、チェックボックスの横で�
 
 test('タッチ端末でも EDCB 連携の予約の取り込みとドロップの同期を操作できる', async ({ page, mockApi }) => {
     const now = Date.parse('2026-10-01T12:00:00+09:00');
-    mockApi.set('GET /api/edcb/status', { json: { configured: true, showReserves: true, allowImport: true } });
+    mockApi.set('GET /api/edcb/status', { json: { configured: true, showReserves: true, allowImport: true, allowControl: false } });
     mockApi.set('GET /api/edcb/reserves', {
         json: {
             reserves: [
