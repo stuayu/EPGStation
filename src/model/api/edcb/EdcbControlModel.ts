@@ -19,7 +19,7 @@ import {
     EDCB_NOTIFY_UPDATE_REC_INFO,
     EDCB_NOTIFY_UPDATE_RESERVE_INFO,
     EdcbRecFileInfo,
-    EdcbEventInfo, EdcbNotifySrvInfo, EdcbReserveData, EdcbServiceEventInfo } from './ctrlcmd/CtrlCmdStructs';
+    EdcbEventInfo, EdcbNotifySrvInfo, joinEdcbNotKey, splitEdcbNotKey, EdcbReserveData, EdcbServiceEventInfo } from './ctrlcmd/CtrlCmdStructs';
 import ICtrlCmdClient from './ctrlcmd/ICtrlCmdClient';
 import { describeEdcbNotify, describeEdcbRecStatus, resolveEdcbServerStatus, EdcbServerStatus } from '../../../util/EdcbNotify';
 import { EDCB_NOT_CONFIGURED, EDCB_REQUEST_FAILED } from './EdcbClient';
@@ -683,7 +683,8 @@ export default class EdcbControlModel implements IEdcbControlModel {
                     return {
                     id: item.dataId,
                     keyword: item.andKey,
-                    notKeyword: item.notKey,
+                    notKeyword: splitEdcbNotKey(item.notKey).exclude,
+                    note: splitEdcbNotKey(item.notKey).note,
                     disabled: item.keyDisabled,
                     regExp: item.regExp,
                     titleOnly: item.titleOnly,
@@ -751,6 +752,7 @@ export default class EdcbControlModel implements IEdcbControlModel {
     private validateAutoAddKeyEdit(option: apid.EdcbAutoAddChgOption): {
         keyword?: string;
         notKeyword?: string;
+        note?: string;
         regExp?: boolean;
         titleOnly?: boolean;
         caseSensitive?: boolean;
@@ -768,6 +770,7 @@ export default class EdcbControlModel implements IEdcbControlModel {
         };
         if (option.keyword !== undefined) edit.keyword = text(option.keyword, 'keyword', 1000);
         if (option.notKeyword !== undefined) edit.notKeyword = text(option.notKeyword, 'notKeyword', 4000);
+        if (option.note !== undefined) edit.note = text(option.note, 'note', 1000);
         if (option.regExp !== undefined) edit.regExp = assertBoolean(option.regExp, 'regExp');
         if (option.titleOnly !== undefined) edit.titleOnly = assertBoolean(option.titleOnly, 'titleOnly');
         if (option.caseSensitive !== undefined) edit.caseSensitive = assertBoolean(option.caseSensitive, 'caseSensitive');
@@ -824,7 +827,10 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 : edit.genres.map(genre => ({ contentNibble: ((genre.genre & 0xff) << 8) | (typeof genre.subGenre === 'number' ? genre.subGenre & 0xff : 0xff), userNibble: 0xffff }));
         const spec: EdcbAutoAddKeySpec = {
             andKey: edit.keyword ?? item.andKey,
-            notKey: edit.notKeyword ?? item.notKey,
+            notKey:
+                edit.notKeyword === undefined && edit.note === undefined
+                    ? item.notKey
+                    : joinEdcbNotKey(edit.note ?? splitEdcbNotKey(item.notKey).note, edit.notKeyword ?? splitEdcbNotKey(item.notKey).exclude),
             keyDisabled: enabled === undefined ? item.keyDisabled : enabled === false,
             caseSensitive: edit.caseSensitive ?? item.caseSensitive,
             regExp: edit.regExp ?? item.regExp,

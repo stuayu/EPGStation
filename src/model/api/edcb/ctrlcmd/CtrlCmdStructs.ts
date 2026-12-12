@@ -670,6 +670,38 @@ export const EDCB_AUTO_ADD_DISABLED_PREFIX = '^!{999}';
  * @param r: CtrlCmdReader
  * @return EdcbAutoAddData
  */
+/**
+ * EDCB の除外キーワードを、メモ欄 (先頭の ":note:xxx"。空白は \\s、全角空白は \\m、\\ は \\\\) と本来の除外キーワードに分ける
+ * @param notKey: string
+ * @return { note: string; exclude: string }
+ */
+export const splitEdcbNotKey = (notKey: string): { note: string; exclude: string } => {
+    const match = /^:note:([^ \u3000]*)[ \u3000]?/.exec(notKey);
+    if (match === null) {
+        return { note: '', exclude: notKey };
+    }
+
+    return {
+        note: match[1].replace(/\\s/g, ' ').replace(/\\m/g, '\u3000').replace(/\\\\/g, '\\'),
+        exclude: notKey.slice(match[0].length),
+    };
+};
+
+/**
+ * メモ欄と除外キーワードを EDCB の除外キーワードの形にまとめる ([splitEdcbNotKey] の逆)
+ * @param note: string
+ * @param exclude: string
+ * @return string
+ */
+export const joinEdcbNotKey = (note: string, exclude: string): string => {
+    if (note === '') {
+        return exclude;
+    }
+    const escaped = note.replace(/\\/g, '\\\\').replace(/ /g, '\\s').replace(/\u3000/g, '\\m');
+
+    return `:note:${escaped}${exclude === '' ? '' : ` ${exclude}`}`;
+};
+
 export const readAutoAddData = (r: CtrlCmdReader): EdcbAutoAddData => {
     const structEnd = r.readStructIntro();
     r.pushLimit(structEnd);

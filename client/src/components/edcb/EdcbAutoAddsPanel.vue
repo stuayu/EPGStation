@@ -21,6 +21,7 @@
                         <template v-if="row.view.methods.length > 0"> ・ {{ row.view.methods.join('・') }}</template>
                         <template v-if="row.view.conditions.length > 0"> ・ {{ row.view.conditions.join('・') }}</template>
                     </div>
+                    <div v-if="row.item.note" class="text-caption text-medium-emphasis">メモ: {{ row.item.note }}</div>
                     <details v-if="row.item.notKeyword !== ''" class="text-caption mt-1">
                         <summary>除外キーワード ({{ row.item.notKeyword.length }} 文字)</summary>
                         <div class="not-keyword">{{ row.item.notKeyword }}</div>

@@ -527,7 +527,7 @@ test('曜日と時刻: 月・金、毎日、指定なし、24 時を超える時
 });
 
 test('自動予約の表示: キーワード・検索方法・条件・無効の印', () => {
-    const base = { id: 1, keyword: 'ニュース', notKeyword: '', disabled: false, regExp: true, titleOnly: true, caseSensitive: false, aimai: false, serviceCount: 2, contentCount: 0, dateCount: 7, addCount: 5, priority: 2, recEnabled: true };
+    const base = { id: 1, keyword: 'ニュース', notKeyword: '', note: '', disabled: false, regExp: true, titleOnly: true, caseSensitive: false, aimai: false, serviceCount: 2, contentCount: 0, dateCount: 7, addCount: 5, priority: 2, recEnabled: true };
     const view = util.describeEdcbAutoAdd(base);
     assert.equal(view.title, 'ニュース');
     assert.deepEqual(view.methods, ['正規表現', '番組名のみ']);
@@ -627,7 +627,7 @@ test('番組表の差: 差のある局だけを差の多い順 (同数は局 ID 
 
 // ルール一覧に出す EDCB の自動予約 (編集フォームと反映)
 const autoAddItem = (overrides = {}) => ({
-    id: 1, keyword: 'ニュース', notKeyword: '再', disabled: false, regExp: false, titleOnly: true, caseSensitive: false, aimai: false, serviceCount: 2, contentCount: 1, dateCount: 1,
+    id: 1, keyword: 'ニュース', notKeyword: '再', note: '', disabled: false, regExp: false, titleOnly: true, caseSensitive: false, aimai: false, serviceCount: 2, contentCount: 1, dateCount: 1,
     addCount: 5, priority: 2, recEnabled: true, channelIds: [10, 20], unmappedServiceCount: 0, genres: [{ genre: 6, subGenre: 2 }], notContent: false, times: [], timesComplex: false,
     notDate: false, durationMinSec: 0, durationMaxSec: 0, ...overrides,
 });
@@ -635,7 +635,7 @@ const autoAddItem = (overrides = {}) => ({
 test('編集フォーム: いまの値から始まり、変更した項目だけを更新内容にする。変更がなければ null', () => {
     const item = autoAddItem();
     const form = util.buildEdcbAutoAddForm(item);
-    assert.deepEqual(form, { enabled: true, priority: 2, keyword: 'ニュース', notKeyword: '再', regExp: false, titleOnly: true, caseSensitive: false, aimai: false, channelIds: [10, 20], genres: [{ genre: 6, subGenre: 2 }] });
+    assert.deepEqual(form, { enabled: true, priority: 2, keyword: 'ニュース', notKeyword: '再', note: '', regExp: false, titleOnly: true, caseSensitive: false, aimai: false, channelIds: [10, 20], genres: [{ genre: 6, subGenre: 2 }] });
     assert.equal(util.buildEdcbAutoAddChgOption(item, form), null);
 
     assert.deepEqual(util.buildEdcbAutoAddChgOption(item, { ...form, keyword: '新番組', priority: 4, enabled: false, regExp: true }), { enabled: false, priority: 4, keyword: '新番組', regExp: true });

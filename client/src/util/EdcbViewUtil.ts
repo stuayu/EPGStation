@@ -1119,6 +1119,7 @@ export interface EdcbAutoAddForm {
     priority: number;
     keyword: string;
     notKeyword: string;
+    note: string;
     regExp: boolean;
     titleOnly: boolean;
     caseSensitive: boolean;
@@ -1145,6 +1146,7 @@ export const buildEdcbAutoAddForm = (item: apid.EdcbAutoAddItem): EdcbAutoAddFor
     priority: item.priority,
     keyword: item.keyword,
     notKeyword: item.notKeyword,
+    note: item.note ?? '',
     regExp: item.regExp,
     titleOnly: item.titleOnly,
     caseSensitive: item.caseSensitive,
@@ -1166,6 +1168,7 @@ export const buildEdcbAutoAddChgOption = (item: apid.EdcbAutoAddItem, form: Edcb
     if (form.priority !== item.priority) option.priority = form.priority;
     if (form.keyword !== item.keyword) option.keyword = form.keyword;
     if (form.notKeyword !== item.notKeyword) option.notKeyword = form.notKeyword;
+    if (form.note !== (item.note ?? '')) option.note = form.note;
     if (form.regExp !== item.regExp) option.regExp = form.regExp;
     if (form.titleOnly !== item.titleOnly) option.titleOnly = form.titleOnly;
     if (form.caseSensitive !== item.caseSensitive) option.caseSensitive = form.caseSensitive;
@@ -1187,6 +1190,7 @@ export const validateEdcbAutoAddForm = (form: EdcbAutoAddForm): string[] => {
         problems.push('検索キーワード・ジャンル・放送局のいずれかを指定してください');
     }
     if (form.keyword.length > 1000) problems.push('検索キーワードは 1000 文字以内にしてください');
+    if (form.note.length > 1000) problems.push('メモは 1000 文字以内にしてください');
     if (form.notKeyword.length > 4000) problems.push('除外キーワードは 4000 文字以内にしてください');
 
     return problems;

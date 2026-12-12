@@ -1,6 +1,7 @@
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../../api';
 import { convertEdcbToRule, convertRuleToEdcb, ConvChannel, ConvRule } from '../../../util/EdcbRuleConvert';
+import { splitEdcbNotKey } from './ctrlcmd/CtrlCmdStructs';
 import IChannelDB from '../../db/IChannelDB';
 import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
@@ -78,7 +79,7 @@ export default class EdcbRuleSyncModel implements IEdcbRuleSyncModel {
             ok: converted.ok,
             unsupported: converted.unsupported,
             keyword: source.key.andKey,
-            notKeyword: source.key.notKey,
+            notKeyword: splitEdcbNotKey(source.key.notKey).exclude,
             serviceCount: source.key.serviceKeys.length,
             genreCount: source.key.contents.length,
             timeCount: source.key.dates.length,

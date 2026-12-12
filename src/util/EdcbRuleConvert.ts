@@ -1,3 +1,4 @@
+import { splitEdcbNotKey } from '../model/api/edcb/ctrlcmd/CtrlCmdStructs';
 /**
  * EPGStation のルールと EDCB の自動予約 (EPG 自動予約) の相互変換。副作用がなく、テストしやすいよう独立させている。
  * 両者の検索条件は完全には対応しないため、変換できない条件があれば `unsupported` に理由を並べ、ok を false にする
@@ -362,8 +363,10 @@ export const convertEdcbToRule = (
         extended: key.titleOnly === false,
         isFuzzy: key.aimai,
     };
-    if (key.notKey !== '') {
-        searchOption.ignoreKeyword = key.notKey;
+    // メモ欄 (:note:…) は除外キーワードではないので除く
+    const exclude = splitEdcbNotKey(key.notKey).exclude;
+    if (exclude !== '') {
+        searchOption.ignoreKeyword = exclude;
         searchOption.ignoreKeywordMatch = 'any';
         searchOption.ignoreKeyCS = key.caseSensitive;
         searchOption.ignoreKeyRegExp = key.regExp;

@@ -4406,6 +4406,8 @@ export interface EdcbAutoAddChgOption {
     keyword?: string;
     /** 除外キーワード */
     notKeyword?: string;
+    /** メモ (EDCB では除外キーワードの先頭の :note: に入る) */
+    note?: string;
     /** 正規表現で検索する (キーワードと除外キーワードの両方に適用される) */
     regExp?: boolean;
     /** 番組名だけを検索する (false は概要・詳細も検索) */
@@ -4480,6 +4482,8 @@ export interface EdcbAutoAddItem {
     keyword: string;
     /** 除外キーワード */
     notKeyword: string;
+    /** メモ */
+    note: string;
     /** 自動予約を止めている */
     disabled: boolean;
     regExp: boolean;

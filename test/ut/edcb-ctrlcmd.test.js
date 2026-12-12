@@ -1058,3 +1058,18 @@ test('searchPg は CMD 1025 に検索条件 (録画済み確認の項目なし) 
         server.close();
     }
 });
+
+const { splitEdcbNotKey, joinEdcbNotKey } = require('../../dist/model/api/edcb/ctrlcmd/CtrlCmdStructs');
+
+test('メモと除外キーワードに分ける', () => {
+    assert.deepStrictEqual(splitEdcbNotKey(':note:foo\\sbar 再放送'), { note: 'foo bar', exclude: '再放送' });
+    assert.deepStrictEqual(splitEdcbNotKey(':note:全角\\mメモ'), { note: '全角\u3000メモ', exclude: '' });
+    assert.deepStrictEqual(splitEdcbNotKey('再放送 字幕'), { note: '', exclude: '再放送 字幕' });
+});
+
+test('まとめ直すと元に戻る', () => {
+    for (const raw of [':note:foo\\sbar 再放送', ':note:a\\\\b', ':note:x', '再放送']) {
+        const { note, exclude } = splitEdcbNotKey(raw);
+        assert.strictEqual(joinEdcbNotKey(note, exclude), raw);
+    }
+});

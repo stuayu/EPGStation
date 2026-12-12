@@ -26,6 +26,7 @@
                         <template v-if="row.view.methods.length > 0"> ・ {{ row.view.methods.join('・') }}</template>
                         <template v-if="row.view.conditions.length > 0"> ・ {{ row.view.conditions.join('・') }}</template>
                     </div>
+                    <div v-if="row.item.note" class="text-caption text-medium-emphasis">メモ: {{ row.item.note }}</div>
                     <div v-if="row.item.notKeyword !== ''" class="text-caption text-medium-emphasis not-keyword">除外: {{ row.item.notKeyword }}</div>
                     <div class="d-flex flex-wrap ga-1 mt-1">
                         <v-btn size="small" variant="text" :disabled="busy === true" :aria-label="row.item.disabled === true ? '有効化' : '無効化'" v-on:click="onToggle(row.item)">
@@ -124,7 +125,7 @@ class EdcbRuleAutoAdds extends Vue {
         const needle = (this.keyword ?? '').trim().toLowerCase();
 
         return (this.data?.autoAdds ?? [])
-            .filter(item => needle === '' || item.keyword.toLowerCase().includes(needle) || item.notKeyword.toLowerCase().includes(needle))
+            .filter(item => needle === '' || item.keyword.toLowerCase().includes(needle) || item.notKeyword.toLowerCase().includes(needle) || (item.note ?? '').toLowerCase().includes(needle))
             .map(item => ({ item, view: describeEdcbAutoAdd(item) }));
     }
 

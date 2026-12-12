@@ -10,6 +10,7 @@
                 <v-switch v-model="form.enabled" color="primary" density="compact" hide-details label="自動予約を有効にする"></v-switch>
                 <v-text-field v-model="form.keyword" label="検索キーワード" density="compact" class="mt-2" counter="1000" aria-label="検索キーワード"></v-text-field>
                 <v-textarea v-model="form.notKeyword" label="除外キーワード" density="compact" rows="2" auto-grow aria-label="除外キーワード"></v-textarea>
+                <v-text-field v-model="form.note" label="メモ" density="compact" counter="1000" aria-label="メモ"></v-text-field>
                 <div class="d-flex flex-wrap ga-4">
                     <v-checkbox v-model="form.regExp" density="compact" hide-details label="正規表現"></v-checkbox>
                     <v-checkbox v-model="form.titleOnly" density="compact" hide-details label="番組名のみ検索"></v-checkbox>
@@ -115,7 +116,7 @@ class EdcbAutoAddEditDialog extends Vue {
     @Prop({ required: true }) public modelValue!: boolean;
     @Prop({ default: null }) public item!: apid.EdcbAutoAddItem | null;
 
-    public form: EdcbAutoAddForm = { enabled: true, priority: 2, keyword: '', notKeyword: '', regExp: false, titleOnly: false, caseSensitive: false, aimai: false, channelIds: [], genres: [] };
+    public form: EdcbAutoAddForm = { enabled: true, priority: 2, keyword: '', notKeyword: '', note: '', regExp: false, titleOnly: false, caseSensitive: false, aimai: false, channelIds: [], genres: [] };
     public busy: boolean = false;
     public errorMessage: string = '';
     public channelItems: { title: string; value: number }[] = [];
