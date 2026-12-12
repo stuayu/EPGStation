@@ -761,3 +761,92 @@ test('一覧: 予約が多くても番組の検索は主キー検索 1 回 (予�
     assert.equal(deps.programDB.findEventRelayProgram.calls.length, 0);
     assert.deepEqual(result.reserves.map(r => r.programId), [1, 2, 3, 4, 5].map(n => CHANNEL.id * 100000 + 5000 + n));
 });
+
+// -----------------------------------------------------------------------------
+// 一覧のキャッシュ (連続リクエストで EDCB へ問い合わせ直さない)
+// -----------------------------------------------------------------------------
+
+test('キャッシュ: TTL 内の連続した一覧取得は EDCB への問い合わせ 1 回で済む', async () => {
+    const { model, client } = createModel({ client: { enumReserve: async () => [reserveData({ reserveId: 100 })] } });
+    const a = await model.getReserves();
+    const b = await model.getReserves();
+    const c = await model.getReserves();
+    assert.equal(client.enumReserve.calls.length, 1);
+    assert.deepEqual(b, a);
+    assert.deepEqual(c, a);
+    // 返した配列を変えてもキャッシュは壊れない
+    a.reserves.length = 0;
+    assert.equal((await model.getReserves()).reserves.length, 1);
+});
+
+test('キャッシュ: 同時に来た取得は問い合わせを共有する', async () => {
+    let release;
+    const gate = new Promise(resolve => (release = resolve));
+    const { model, client } = createModel({
+        client: {
+            enumReserve: async () => {
+                await gate;
+                return [reserveData({ reserveId: 100 })];
+            },
+        },
+    });
+    const all = Promise.all([model.getReserves(), model.getReserves(), model.getReserves()]);
+    release();
+    const results = await all;
+    assert.equal(client.enumReserve.calls.length, 1);
+    assert.equal(results.every(r => r.reserves.length === 1), true);
+});
+
+test('キャッシュ: TTL を過ぎたら取り直す', async () => {
+    const { model, client } = createModel({ client: { enumReserve: async () => [reserveData({ reserveId: 100 })] } });
+    model.reservesCacheTtlMs = 0;
+    await model.getReserves();
+    await model.getReserves();
+    assert.equal(client.enumReserve.calls.length, 2);
+});
+
+test('キャッシュ: 追加・変更・削除のあとは必ず取り直す (書き込みで破棄)', async () => {
+    let reserves = [reserveData({ reserveId: 100 })];
+    const { model, client } = createModel({
+        client: {
+            enumReserve: async () => reserves,
+            chgReserve: async () => undefined,
+            delReserve: async () => {
+                reserves = [];
+            },
+        },
+    });
+    assert.equal((await model.getReserves()).reserves.length, 1);
+    const before = client.enumReserve.calls.length;
+
+    await model.chgReserve(100, { priority: 3 });
+    const afterChg = client.enumReserve.calls.length;
+    assert.ok(afterChg > before);
+    await model.getReserves();
+    await model.getReserves();
+    const afterRead = client.enumReserve.calls.length;
+    assert.equal(afterRead - afterChg, 1); // 1 回目だけ問い合わせ、2 回目はキャッシュ
+
+    await model.delReserve(100);
+    assert.equal((await model.getReserves()).reserves.length, 0);
+});
+
+test('キャッシュ: 失敗はキャッシュしない。未許可は接続もキャッシュも使わない', async () => {
+    let fail = true;
+    const { model, client } = createModel({
+        client: {
+            enumReserve: async () => {
+                if (fail) throw new Error('ECONNREFUSED');
+                return [reserveData({ reserveId: 100 })];
+            },
+        },
+    });
+    await assert.rejects(() => model.getReserves(), err => err.message.startsWith('EdcbRequestFailed'));
+    fail = false;
+    assert.equal((await model.getReserves()).reserves.length, 1);
+    assert.equal(client.enumReserve.calls.length, 2);
+
+    const denied = createModel({ edcb: { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: false } });
+    await assert.rejects(() => denied.model.getReserves(), err => err.message === 'EdcbControlNotAllowed');
+    assert.equal(denied.client.enumReserve.calls.length, 0);
+});

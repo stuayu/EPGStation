@@ -180,6 +180,18 @@ export default class EdcbControlModel implements IEdcbControlModel {
     // 追加・変更・削除を直列化する (同時実行による二重予約を防ぐ)
     private writeQueue: Promise<unknown> = Promise.resolve();
 
+    /**
+     * 予約一覧の短時間キャッシュ。番組ダイアログを開くたびや画面の再表示のたびに EDCB へ全予約を問い合わせないための
+     * もの。同時に来た読み取りは 1 回の問い合わせを共有する。追加・変更・削除の前後で必ず破棄するので、
+     * EPGStation からの操作は即座に反映される (EDCB 側で直接変えた予約は TTL ぶん遅れて見える)
+     */
+    public static readonly RESERVES_CACHE_TTL_MS = 10 * 1000;
+    public reservesCacheTtlMs: number = EdcbControlModel.RESERVES_CACHE_TTL_MS;
+    private reservesCache: { key: string; at: number; value: apid.EdcbControlReserves } | null = null;
+    private reservesInflight: { key: string; promise: Promise<apid.EdcbControlReserves> } | null = null;
+    /** 破棄のたびに増やす。破棄前に始まった問い合わせの結果でキャッシュを上書きしないため */
+    private reservesCacheGeneration: number = 0;
+
     constructor(
         @inject('IConfiguration') configuration: IConfiguration,
         @inject('IChannelDB') channelDB: IChannelDB,
@@ -215,7 +227,15 @@ export default class EdcbControlModel implements IEdcbControlModel {
      * @return Promise<T>
      */
     private serialize<T>(task: () => Promise<T>): Promise<T> {
-        const result = this.writeQueue.then(task);
+        const result = this.writeQueue.then(async () => {
+            // 書き込みの前後でキャッシュを破棄する (失敗しても EDCB の状態は変わっている可能性があるため)
+            this.invalidateReservesCache();
+            try {
+                return await task();
+            } finally {
+                this.invalidateReservesCache();
+            }
+        });
         this.writeQueue = result.catch(() => undefined);
 
         return result;
@@ -262,6 +282,47 @@ export default class EdcbControlModel implements IEdcbControlModel {
      */
     public async getReserves(): Promise<apid.EdcbControlReserves> {
         this.assertControlEnabled();
+
+        const key = String(this.configuration.getConfig().edcb?.ctrlUrl ?? '').trim();
+        const cache = this.reservesCache;
+        if (cache !== null && cache.key === key && Date.now() - cache.at < this.reservesCacheTtlMs) {
+            return { reserves: [...cache.value.reserves] };
+        }
+        if (this.reservesInflight !== null && this.reservesInflight.key === key) {
+            const shared = await this.reservesInflight.promise;
+
+            return { reserves: [...shared.reserves] };
+        }
+
+        const generation = this.reservesCacheGeneration;
+        const promise = this.fetchReserves();
+        const inflight = { key, promise };
+        this.reservesInflight = inflight;
+        try {
+            const value = await promise;
+            if (generation === this.reservesCacheGeneration) {
+                this.reservesCache = { key, at: Date.now(), value };
+            }
+
+            return { reserves: [...value.reserves] };
+        } finally {
+            if (this.reservesInflight === inflight) {
+                this.reservesInflight = null;
+            }
+        }
+    }
+
+    /** 予約一覧のキャッシュと実行中の共有を破棄する */
+    private invalidateReservesCache(): void {
+        this.reservesCacheGeneration++;
+        this.reservesCache = null;
+        this.reservesInflight = null;
+    }
+
+    /**
+     * EDCB へ問い合わせて予約一覧を組み立てる (キャッシュなし)
+     */
+    private async fetchReserves(): Promise<apid.EdcbControlReserves> {
 
         const [reserves, channels] = await Promise.all([
             this.withClient(client => client.enumReserve()),
