@@ -4109,7 +4109,7 @@ export interface EdcbStatus {
     showReserves: boolean;
     /** EDCB の予約の取り込みを許可するか (edcb.allowImport。既定 false) */
     allowImport: boolean;
-    /** EDCB の予約の操作 (追加・変更・削除) を許可するか (edcb.allowControl が true かつ edcb.ctrlUrl が非空。既定 false) */
+    /** EDCB の予約の操作 (追加・変更・削除) を許可するか (edcb.allowControl が false でなく (既定 true) edcb.ctrlUrl が非空) */
     allowControl: boolean;
 }
 

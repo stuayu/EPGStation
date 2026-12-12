@@ -144,8 +144,8 @@ export default class EdcbApiModel implements IEdcbApiModel {
             configured: typeof url === 'string' && url.trim() !== '',
             showReserves: edcb?.showReserves === true,
             allowImport: edcb?.allowImport === true,
-            // 予約制御は allowControl が true かつ ctrlUrl が非空のときだけ許可する
-            allowControl: edcb?.allowControl === true && typeof edcb?.ctrlUrl === 'string' && edcb.ctrlUrl.trim() !== '',
+            // 予約制御は allowControl が false でなく (既定 true) かつ ctrlUrl が非空のときだけ許可する
+            allowControl: edcb?.allowControl !== false && typeof edcb?.ctrlUrl === 'string' && edcb.ctrlUrl.trim() !== '',
         };
     }
 

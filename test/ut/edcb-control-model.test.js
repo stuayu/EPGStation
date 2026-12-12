@@ -196,12 +196,8 @@ function deepEqualValue(a, b) {
 // 1. ゲート (未許可なら EDCB へ一切接続しない)
 // -----------------------------------------------------------------------------
 
-test('未許可 (allowControl false / 未設定) では 4 つの制御 API とも接続せずに EdcbControlNotAllowed', async () => {
-    for (const edcb of [
-        { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: false },
-        { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510' },
-        { url: 'http://127.0.0.1:5510' },
-    ]) {
+test('未許可 (allowControl false) では 4 つの制御 API とも接続せずに EdcbControlNotAllowed', async () => {
+    for (const edcb of [{ url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: false }]) {
         const { model, client, deps } = createModel({ edcb });
         for (const call of [
             () => model.getReserves(),
@@ -732,4 +728,13 @@ test('接続拒否などの CtrlCmdError でない通信失敗も EdcbRequestFai
     model.clientProvider = { create: () => new CtrlCmdClient({ host: '127.0.0.1', port }) };
 
     await assert.rejects(model.delReserve(1), /^Error: EdcbRequestFailed: .*ECONNREFUSED/);
+});
+
+test('allowControl 未設定は既定で許可 (ctrlUrl があるときだけ)。ctrlUrl が無ければ EdcbIsNotConfigured', async () => {
+    const { model, deps } = createModel({ edcb: { url: 'http://127.0.0.1:5510' } });
+    await assert.rejects(() => model.getReserves(), err => err.message === 'EdcbIsNotConfigured');
+    assert.equal(deps.clientProvider.create.calls.length, 0);
+
+    const { model: model2 } = createModel({ edcb: { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510' } });
+    await model2.getReserves();
 });

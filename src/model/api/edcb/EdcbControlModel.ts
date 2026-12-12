@@ -165,7 +165,7 @@ const isSameReserveTarget = (
 
 /**
  * EDCB の予約制御 (追加・変更・削除) のビジネスロジック。
- * - edcb.allowControl が true でない限り EDCB へ一切接続しない (拒否は EdcbControlNotAllowed)
+ * - edcb.allowControl が false のときは EDCB へ一切接続しない (既定は true。ctrlUrl が空なら無効) (拒否は EdcbControlNotAllowed)
  * - edcb.ctrlUrl は実行のたびに読み直す (プロバイダ経由。ホットリロード)
  * - 追加・変更・削除は 1 本の直列キューで実行する (同時実行による二重予約を防ぐ)
  * - 通信層 (CtrlCmdClient) の例外は EdcbRequestFailed: ... に包んで 502 へ振り分ける
@@ -200,7 +200,7 @@ export default class EdcbControlModel implements IEdcbControlModel {
      */
     private assertControlEnabled(): void {
         const edcb = this.configuration.getConfig().edcb;
-        if (edcb?.allowControl !== true) {
+        if (edcb?.allowControl === false) {
             throw new Error(EDCB_CONTROL_NOT_ALLOWED);
         }
         const ctrlUrl = edcb?.ctrlUrl;

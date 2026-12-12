@@ -36,7 +36,7 @@ put.apiDoc = {
     summary: 'EDCB の予約を変更',
     tags: ['edcb'],
     description:
-        '指定した EDCB 予約を変更する。取得した予約オブジェクトをそのまま使い、指定された項目だけを置き換える (他のフィールドは一切変えない)。有効な recMode は 0〜4、無効は 0→9 / 1→5 / 2→6 / 3→7 / 4→8 の対応で、逆変換で元のモードに戻る。指定された enabled が現状と同じなら recMode は変えない。useDefaultMargin: true はマージンを既定設定に従う。追加・変更・削除は 1 本の直列キューで実行する。edcb.allowControl が true でないときは EDCB へ一切接続せず 403 で拒否する',
+        '指定した EDCB 予約を変更する。取得した予約オブジェクトをそのまま使い、指定された項目だけを置き換える (他のフィールドは一切変えない)。有効な recMode は 0〜4、無効は 0→9 / 1→5 / 2→6 / 3→7 / 4→8 の対応で、逆変換で元のモードに戻る。指定された enabled が現状と同じなら recMode は変えない。useDefaultMargin: true はマージンを既定設定に従う。追加・変更・削除は 1 本の直列キューで実行する。edcb.allowControl が false のときは EDCB へ一切接続せず 403 で拒否する',
     parameters: [
         {
             name: 'reserveId',
@@ -70,7 +70,7 @@ put.apiDoc = {
             },
         },
         403: {
-            description: 'edcb.allowControl が true でない (予約制御は明示的に許可していない)',
+            description: 'edcb.allowControl が false (予約制御を許可していない)',
             content: {
                 'application/json': {
                     schema: {
@@ -137,7 +137,7 @@ del.apiDoc = {
     summary: 'EDCB の予約を削除',
     tags: ['edcb'],
     description:
-        '指定した EDCB 予約を削除する。存在確認 (無ければ 404) してから削除する。追加・変更・削除は 1 本の直列キューで実行する。edcb.allowControl が true でないときは EDCB へ一切接続せず 403 で拒否する',
+        '指定した EDCB 予約を削除する。存在確認 (無ければ 404) してから削除する。追加・変更・削除は 1 本の直列キューで実行する。edcb.allowControl が false のときは EDCB へ一切接続せず 403 で拒否する',
     parameters: [
         {
             name: 'reserveId',
@@ -151,7 +151,7 @@ del.apiDoc = {
             description: '削除しました',
         },
         403: {
-            description: 'edcb.allowControl が true でない (予約制御は明示的に許可していない)',
+            description: 'edcb.allowControl が false (予約制御を許可していない)',
             content: {
                 'application/json': {
                     schema: {

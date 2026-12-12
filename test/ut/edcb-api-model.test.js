@@ -197,9 +197,16 @@ test('設定済みなら各フラグを設定どおりに返す', async () => {
     assert.deepEqual(await model.getStatus(), { configured: true, showReserves: true, allowImport: true, allowControl: true });
 });
 
-test('フラグ未設定のときは両方とも false として返す (既定 false)', async () => {
+test('フラグ未設定のときは表示・取り込みは false、制御は ctrlUrl が無いので false', async () => {
     const { model } = createModel({ config: { edcb: { url: 'http://127.0.0.1:5510' } } });
     assert.deepEqual(await model.getStatus(), { configured: true, showReserves: false, allowImport: false, allowControl: false });
+});
+
+test('allowControl 未設定でも ctrlUrl があれば制御は既定で許可、false 明示なら不許可', async () => {
+    const { model } = createModel({ config: { edcb: { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510' } } });
+    assert.equal((await model.getStatus()).allowControl, true);
+    const { model: model2 } = createModel({ config: { edcb: { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: false } } });
+    assert.equal((await model2.getStatus()).allowControl, false);
 });
 
 test('allowControl が true でも ctrlUrl が無ければ allowControl は false', async () => {

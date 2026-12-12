@@ -48,7 +48,7 @@ get.apiDoc = {
             },
         },
         403: {
-            description: 'edcb.allowControl が true でない (予約制御は明示的に許可していない)',
+            description: 'edcb.allowControl が false (予約制御を許可していない)',
             content: {
                 'application/json': {
                     schema: {
@@ -137,7 +137,7 @@ post.apiDoc = {
             },
         },
         403: {
-            description: 'edcb.allowControl が true でない (予約制御は明示的に許可していない)',
+            description: 'edcb.allowControl が false (予約制御を許可していない)',
             content: {
                 'application/json': {
                     schema: {

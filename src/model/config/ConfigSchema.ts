@@ -767,7 +767,7 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
                 path: 'edcb.allowControl',
                 label: 'EDCB の予約操作を許可する',
                 type: 'boolean',
-                hint: '許可すると /api/edcb/control/reserves の追加・変更・削除が実行できる (既定 false)。無効なとき制御 API は EDCB へ一切接続せず 403 を返す。制御は本番の予約に直接影響する',
+                hint: '許可すると /api/edcb/control/reserves の追加・変更・削除が実行できる (既定 true。ctrlUrl が設定されているときだけ有効)。false のとき制御 API は EDCB へ一切接続せず 403 を返す。制御は本番の予約に直接影響する',
             },
         ],
     },

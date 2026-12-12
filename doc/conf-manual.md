@@ -1335,7 +1335,7 @@ importWatchOnDirRemoved: keep
 - `showReserves`: EDCB の予約を画面に表示するか (既定 `false`)。表示はクライアントが `GET /api/edcb/reserves` の計画を使う。
 - `allowImport`: EDCB の予約を EPGStation に取り込むかを許可するか (既定 `false`)。`true` でない限り `POST /api/edcb/reserves/import` は何も書かずに 403 (`EdcbImportNotAllowed`) で拒否する。既存ツールが EDCB の録画完了時に録画ファイルを EPGStation へ登録しているため、予約を取り込むと同じ番組が二重録画になる。**EDCB の予約を EPGStation に引き継ぐ用途のみ**で有効にする。
 - `ctrlUrl`: EDCB の TCP 接続先 (例: `tcp://127.0.0.1:4510`)。予約の制御 (追加・変更・削除) でのみ使う。`tcp://` 以外・解析不能は拒否する。EDCB 側 (EpgTimerSrv) で TCP/IP サーバを有効にする必要がある。
-- `allowControl`: EDCB の予約の操作 (追加・変更・削除) を許可するか (既定 `false`)。`true` かつ `ctrlUrl` 設定時だけ `/api/edcb/control/*` が実行できる。`true` でない限り制御 API は EDCB へ一切接続せず 403 (`EdcbControlNotAllowed`) で拒否する。**制御は本番の予約に直接影響する**ため、明示的に有効にする。
+- `allowControl`: EDCB の予約の操作 (追加・変更・削除) を許可するか (既定 `true`)。`ctrlUrl` 設定時だけ `/api/edcb/control/*` が実行できる。`false` のときは制御 API は EDCB へ一切接続せず 403 (`EdcbControlNotAllowed`) で拒否する。**制御は本番の予約に直接影響する**ため、`ctrlUrl` を設定するのは EDCB を操作させたいときだけにし、外部公開する場合は認証や接続元制限を行うこと。
 - EDCB API (`/api/edcb/status`・`/api/edcb/reserves`・`/api/edcb/reserves/import`・`/api/edcb/drops`・`/api/edcb/drops/sync`) は、この URL に対して EDCB の `/api/EnumReserveInfo` と `/api/EnumRecInfo` へ **GET だけ** (読み取り専用) を送る。POST は送らない。予約の制御 API (`/api/edcb/control/reserves`・`/api/edcb/control/reserves/{reserveId}`) は `ctrlUrl` に対して CtrlCmd (TCP) の予約一覧・追加・変更・削除・サービス一覧・番組表取得を送る。
 - `edcb` 未設定なら EDCB API は 503 を返す。URL が http/https 以外でも 503 で拒否する。ただし `GET /api/edcb/status` は未設定でも 200 で `configured: false` を返す (表示・取り込み・制御の許可の実効値も一緒に返す)。
 - リクエストのタイムアウトは 30 秒、応答サイズの上限は 64MiB、リダイレクトは追わない。
@@ -1351,7 +1351,7 @@ edcb:
     showReserves: false
     allowImport: false
     ctrlUrl: 'tcp://127.0.0.1:4510'
-    allowControl: false
+    allowControl: true
 ```
 
 ### dlnaMediaServer
