@@ -228,6 +228,7 @@ recorded:
 #     allowImport: false # EDCB の予約を EPGStation に取り込むかを許可するか (既定 false)。取り込むと同じ番組が二重録画になる。EDCB の予約を EPGStation に引き継ぐ用途のみ有効にする
 #     ctrlUrl: 'tcp://127.0.0.1:4510' # EDCB の TCP 接続先 (予約の制御 (追加・変更・削除) でのみ使う)。EDCB 側 (EpgTimerSrv) で TCP/IP サーバを有効にする必要がある
 #     allowControl: true # EDCB の予約の操作 (追加・変更・削除) を許可するか (既定 true。ctrlUrl 設定時のみ有効)。false のとき制御 API は EDCB へ一切接続せず 403 を返す。制御は本番の予約に直接影響する
+#     dropSyncIntervalMin: 0 # EDCB のドロップ情報を自動で同期する間隔 (分)。0 は無効 (既定)、1 以上で有効 (5〜1440 分に丸める)。既にあるドロップ情報は上書きしない
 
 # thumbnail: '%ROOT%/thumbnail'
 # thumbnailSize: 480x270

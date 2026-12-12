@@ -769,6 +769,12 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
                 type: 'boolean',
                 hint: '許可すると /api/edcb/control/reserves の追加・変更・削除が実行できる (既定 true。ctrlUrl が設定されているときだけ有効)。false のとき制御 API は EDCB へ一切接続せず 403 を返す。制御は本番の予約に直接影響する',
             },
+            {
+                path: 'edcb.dropSyncIntervalMin',
+                label: 'ドロップ情報を自動で同期する間隔 (分)',
+                type: 'number',
+                hint: '0 または空欄で無効 (既定)。1 以上で EDCB のドロップ情報を定期的に録画へ同期する (5〜1440 分に丸める)。既にあるドロップ情報は上書きしない。変更は再起動なしで反映される',
+            },
         ],
     },
     {

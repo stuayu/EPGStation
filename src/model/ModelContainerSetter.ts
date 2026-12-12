@@ -333,6 +333,8 @@ import SeriesCommentRepairJournal from './series/SeriesCommentRepairJournal';
 import ISeriesStartupPipeline from './operator/series/ISeriesStartupPipeline';
 import SeriesStartupPipeline from './operator/series/SeriesStartupPipeline';
 import IImportWatchManageModel from './operator/recorded/IImportWatchManageModel';
+import EdcbDropAutoSyncModel from './operator/edcb/EdcbDropAutoSyncModel';
+import IEdcbDropAutoSyncModel from './operator/edcb/IEdcbDropAutoSyncModel';
 import ImportWatchManageModel from './operator/recorded/ImportWatchManageModel';
 import IRecordedManageModel from './operator/recorded/IRecordedManageModel';
 import RecordedManageModel from './operator/recorded/RecordedManageModel';
@@ -730,6 +732,7 @@ export const set = (container: Container): void => {
 
     container.bind<ISeriesStartupPipeline>('ISeriesStartupPipeline').to(SeriesStartupPipeline).inSingletonScope();
     container.bind<IImportWatchManageModel>('IImportWatchManageModel').to(ImportWatchManageModel).inSingletonScope();
+    container.bind<IEdcbDropAutoSyncModel>('IEdcbDropAutoSyncModel').to(EdcbDropAutoSyncModel).inSingletonScope();
 
     container.bind<IRecordingManageModel>('IRecordingManageModel').to(RecordingManageModel).inSingletonScope();
     container.bind<IPowerManageModel>('IPowerManageModel').to(PowerManageModel).inSingletonScope();

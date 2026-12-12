@@ -484,6 +484,10 @@ export default interface IConfigFile {
         // true かつ ctrlUrl 設定時だけ /api/edcb/control/* が実行できる。
         // false (未設定含む) では制御 API は EDCB へ一切接続せず 403 で拒否される
         allowControl?: boolean;
+        // EDCB のドロップ情報を定期的に EPGStation の録画へ同期する間隔 (分)。
+        // 未設定・0 は無効 (既定)。1 以上で有効 (5〜1440 分に丸める)。手動の同期と同じ処理で、既にある
+        // ドロップ情報は上書きしない。EDCB へは読み取り (GET) しか送らない
+        dropSyncIntervalMin?: number;
     };
 
     // 録画開始のリトライ方針。
