@@ -5,6 +5,11 @@
             <v-card-title class="text-subtitle-1">EDCB の予約</v-card-title>
             <v-card-text>
                 <div class="text-body-2 text-medium-emphasis mb-2">EDCB が録画します。有効・無効の切替、設定、削除をこの画面から行えます</div>
+                <!-- EDCB の一覧の取得中 (件数が多いと数秒かかることがある) -->
+                <div v-if="isLoading === true" class="edcb-loading mb-2" role="status" aria-live="polite">
+                    <div class="text-body-2 mb-1">EDCB の予約を読み込み中…</div>
+                    <v-progress-linear indeterminate></v-progress-linear>
+                </div>
 
                 <v-table class="edcb-overview-table">
                     <template v-slot:default>
@@ -207,6 +212,8 @@ class EdcbReservesOverview extends Vue {
 
     /** 区画を出すか。制御モードまたは表示専用モードとしょぼく取得に成功したときだけ真 */
     public visible: boolean = false;
+    /** 制御モードの一覧を取得中か (取得中は区画を先に出して読み込み中を見せる) */
+    public isLoading: boolean = false;
     /** 制御モードか (edcb.allowControl)。真のときだけ操作ボタンを出す */
     public controlMode: boolean = false;
     /** 表示専用モードの行 (終了済みを除き開始日時の昇順) */
@@ -263,8 +270,13 @@ class EdcbReservesOverview extends Vue {
             const status = await this.apiModel.getStatus();
             if (shouldShowEdcbControl(status) === true) {
                 this.controlMode = true;
-                this.controlRows = buildEdcbControlOverviewRows((await this.apiModel.getControlReserves()).reserves, Date.now());
                 this.visible = true;
+                this.isLoading = true;
+                try {
+                    this.controlRows = buildEdcbControlOverviewRows((await this.apiModel.getControlReserves()).reserves, Date.now());
+                } finally {
+                    this.isLoading = false;
+                }
 
                 return;
             }

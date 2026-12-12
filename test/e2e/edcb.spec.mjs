@@ -714,6 +714,22 @@ test('番組ダイアログ: EDCB 予約が 409 のときはスナックバー�
     await expect(page.locator('.snackbar .text')).toContainText('この番組はすでに EDCB で予約されています。');
 });
 
+test('予約画面: EDCB の一覧の取得が遅いあいだは「読み込み中」を出し、取れたら一覧に変わる', async ({ page, mockApi }) => {
+    stubEdcbControlPage(mockApi);
+    await page.route('**/api/edcb/control/reserves', async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        await route.fulfill({ json: controlReserves });
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/reserves');
+
+    const overview = edcbControlOverview(page);
+    await expect(overview.getByText('EDCB の予約を読み込み中')).toBeVisible();
+    await expect(overview.locator('tbody tr')).toHaveCount(2);
+    await expect(overview.getByText('EDCB の予約を読み込み中')).toHaveCount(0);
+});
+
 for (const width of [320, 390]) {
     test(`予約画面の EDCB 制御の欄が幅 ${width}px で横スクロールしない`, async ({ page, mockApi }) => {
         stubEdcbControlPage(mockApi);

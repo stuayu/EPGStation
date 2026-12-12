@@ -273,15 +273,30 @@ export default class EdcbControlModel implements IEdcbControlModel {
             channelByKey.set(`${channel.networkId}:${channel.serviceId}`, channel.id);
         }
 
+        // 番組 ID は channelId * 100000 + eventId で決まる主キー。予約ごとに検索せず、候補の ID を 1 回の主キー検索でまとめて引く
+        // (番組テーブルには networkId/serviceId/eventId の索引がなく、予約 300 件の個別検索は 30 秒近くかかった)
+        const candidateIds = new Set<apid.ProgramId>();
+        for (const reserve of reserves) {
+            const channelId = channelByKey.get(`${reserve.onid}:${reserve.sid}`);
+            if (typeof channelId !== 'undefined' && reserve.eid !== 65535) {
+                candidateIds.add(channelId * 100000 + reserve.eid);
+            }
+        }
+        const programById = new Map<apid.ProgramId, { startAt: apid.UnixtimeMS }>();
+        for (const program of await this.programDB.findIds([...candidateIds])) {
+            programById.set(program.id, program);
+        }
+
         const items: apid.EdcbControlReserveItem[] = [];
         for (const reserve of reserves) {
             const channelId = channelByKey.get(`${reserve.onid}:${reserve.sid}`) ?? null;
             // イベント ID は使い回されるため、同じ局・同じイベント ID で開始時刻が近い番組だけを採用する
             let programId: apid.ProgramId | null = null;
             if (channelId !== null && reserve.eid !== 65535) {
-                const program = await this.programDB.findEventRelayProgram(reserve.onid, reserve.sid, reserve.eid);
-                if (program !== null && Math.abs(program.startAt - reserve.startTime) <= EPG_MATCH_TOLERANCE_MS) {
-                    programId = program.id;
+                const id = channelId * 100000 + reserve.eid;
+                const program = programById.get(id);
+                if (typeof program !== 'undefined' && Math.abs(program.startAt - reserve.startTime) <= EPG_MATCH_TOLERANCE_MS) {
+                    programId = id;
                 }
             }
 

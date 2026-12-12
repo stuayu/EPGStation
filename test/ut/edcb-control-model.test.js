@@ -142,6 +142,15 @@ function createModel(overrides = {}) {
         programDB: {
             findId: stubFn(overrides.programFindId ?? (async id => (id === PROGRAM.id ? PROGRAM : null))),
             findEventRelayProgram: stubFn(overrides.findEventRelayProgram ?? (async () => null)),
+            // 一覧は番組 ID (channelId * 100000 + eventId) の主キー検索 1 回で引く。
+            // 既存のケースは findEventRelayProgram で返す番組を、引かれた ID の番組として返す
+            findIds: stubFn(
+                overrides.findIds ??
+                    (async ids => {
+                        const program = await (overrides.findEventRelayProgram ?? (async () => null))();
+                        return program === null ? [] : ids.map(id => ({ ...program, id }));
+                    }),
+            ),
         },
         clientProvider: { create: stubFn(() => client) },
         logger: {
@@ -649,7 +658,7 @@ test('一覧: channelId / programId / enabled / マージンが仕様どおり�
     assert.equal(item.endAt, PROGRAM.startAt + 1800 * 1000);
     assert.equal(item.stationName, 'EDCB CH');
     assert.equal(item.channelId, CHANNEL.id);
-    assert.equal(item.programId, PROGRAM.id);
+    assert.equal(item.programId, CHANNEL.id * 100000 + EVENT.eid);
     assert.equal(item.enabled, false); // recMode 5 は無効
     assert.equal(item.priority, 4);
     assert.equal(item.tuijyuu, false);
@@ -737,4 +746,18 @@ test('allowControl 未設定は既定で許可 (ctrlUrl があるときだけ)�
 
     const { model: model2 } = createModel({ edcb: { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510' } });
     await model2.getReserves();
+});
+
+test('一覧: 予約が多くても番組の検索は主キー検索 1 回 (予約ごとの個別検索をしない)', async () => {
+    const reserves = [1, 2, 3, 4, 5].map(n => reserveData({ reserveId: 200 + n, eid: 5000 + n }));
+    const { model, deps } = createModel({
+        client: { enumReserve: async () => reserves },
+        findEventRelayProgram: async () => PROGRAM,
+    });
+    const result = await model.getReserves();
+    assert.equal(result.reserves.length, 5);
+    assert.equal(deps.programDB.findIds.calls.length, 1);
+    assert.deepEqual(deps.programDB.findIds.calls[0][0].sort(), [1, 2, 3, 4, 5].map(n => CHANNEL.id * 100000 + 5000 + n));
+    assert.equal(deps.programDB.findEventRelayProgram.calls.length, 0);
+    assert.deepEqual(result.reserves.map(r => r.programId), [1, 2, 3, 4, 5].map(n => CHANNEL.id * 100000 + 5000 + n));
 });
