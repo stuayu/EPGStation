@@ -4254,6 +4254,94 @@ export interface EdcbActivityTuner {
     endAt: UnixtimeMS | null;
 }
 
+/** EDCB の録画結果 1 件 (GET /api/edcb/control/results) */
+export interface EdcbRecResultItem {
+    id: number;
+    title: string;
+    startAt: UnixtimeMS;
+    endAt: UnixtimeMS;
+    stationName: string;
+    /** 録画ファイル名 (フォルダは含まない) */
+    fileName: string;
+    drops: number;
+    scrambles: number;
+    /** EDCB の状態コード */
+    recStatus: number;
+    /** 状態の短い名前 (正常・チューナー不足・録画開始に失敗 など) */
+    statusLabel: string;
+    /** EDCB が付けたコメント (録画終了・チューナー不足のため失敗しました など) */
+    comment: string;
+    level: 'info' | 'warn' | 'error';
+    protect: boolean;
+}
+
+/** EDCB の録画結果の一覧 (新しい順) */
+export interface EdcbRecResults {
+    /** 絞り込み後の件数 */
+    total: number;
+    /** 全件のうち失敗 (error) の件数 */
+    errorCount: number;
+    /** 全件のうち注意 (warn) の件数 */
+    warnCount: number;
+    /** 絞り込み前の全件数 */
+    allCount: number;
+    results: EdcbRecResultItem[];
+}
+
+/** EDCB の録画結果 1 件の詳細。ドロップログ (errInfo) と番組情報を含む */
+export interface EdcbRecResultDetail extends EdcbRecResultItem {
+    /** ドロップ・スクランブルのログ (EDCB の errInfo) */
+    errInfo: string;
+    /** 番組情報 (EDCB の programInfo) */
+    programInfo: string;
+}
+
+/** EDCB の自動予約 (EPG 自動予約) 1 件 */
+export interface EdcbAutoAddItem {
+    id: number;
+    /** 検索キーワード */
+    keyword: string;
+    /** 除外キーワード */
+    notKeyword: string;
+    /** 自動予約を止めている */
+    disabled: boolean;
+    regExp: boolean;
+    titleOnly: boolean;
+    caseSensitive: boolean;
+    aimai: boolean;
+    /** 放送局の条件の数 (0 は全局) */
+    serviceCount: number;
+    /** ジャンル条件の数 */
+    contentCount: number;
+    /** 曜日・時間帯の条件の数 */
+    dateCount: number;
+    /** この条件で予約した件数 */
+    addCount: number;
+    priority: number;
+    /** 録画モードが有効か (無効なら予約しても録画しない) */
+    recEnabled: boolean;
+}
+
+/** EDCB の自動予約 (プログラム。曜日・時刻を指定) 1 件 */
+export interface EdcbManualAddItem {
+    id: number;
+    title: string;
+    stationName: string;
+    /** 曜日 (0 = 日曜 〜 6 = 土曜) */
+    daysOfWeek: number[];
+    /** 開始時刻 (その日の 0 時からの秒) */
+    startSec: number;
+    durationSec: number;
+    priority: number;
+    recEnabled: boolean;
+}
+
+/** EDCB の自動予約の一覧 */
+export interface EdcbAutoAdds {
+    autoAdds: EdcbAutoAddItem[];
+    manualAdds: EdcbManualAddItem[];
+}
+
 /** EDCB の動作状況 (GET /api/edcb/control/activity) */
 export interface EdcbActivity {
     /** 更新通知を受け取れているか (false のあいだは通知が欠けている可能性がある) */

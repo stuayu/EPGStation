@@ -24,6 +24,10 @@
                     v-on:retry="onSetupRetry"
                 ></EdcbUnconfiguredGuide>
 
+                <!-- EDCB の録画結果と自動予約 (EDCB の操作が許可されているときだけ出る。読み取り専用) -->
+                <EdcbResultsPanel></EdcbResultsPanel>
+                <EdcbAutoAddsPanel></EdcbAutoAddsPanel>
+
                 <!-- (1) 予約の取り込み -->
                 <v-card variant="outlined" class="mb-4">
                     <v-card-title class="text-subtitle-1">予約の取り込み</v-card-title>
@@ -182,6 +186,8 @@
 </template>
 
 <script lang="ts">
+import EdcbAutoAddsPanel from '@/components/edcb/EdcbAutoAddsPanel.vue';
+import EdcbResultsPanel from '@/components/edcb/EdcbResultsPanel.vue';
 import EdcbDropTable from '@/components/edcb/EdcbDropTable.vue';
 import EdcbReserveTable from '@/components/edcb/EdcbReserveTable.vue';
 import EdcbResultPanel from '@/components/edcb/EdcbResultPanel.vue';
@@ -224,6 +230,8 @@ import * as apid from '../../../api';
  */
 @Component({
     components: {
+        EdcbAutoAddsPanel,
+        EdcbResultsPanel,
         EdcbDropTable,
         EdcbReserveTable,
         EdcbResultPanel,

@@ -121,6 +121,10 @@ function createFakeClient(overrides = {}) {
         enumPgInfoEx: stubFn(overrides.enumPgInfoEx ?? (async () => [SERVICE_EVENT_INFO])),
         // 通知の監視を試すテストだけが渡す (無ければクライアントは通知取得に対応しない扱い)
         ...(overrides.getNotifySrvInfo !== undefined ? { getNotifySrvInfo: overrides.getNotifySrvInfo } : {}),
+        enumRecInfoBasic: stubFn(overrides.enumRecInfoBasic ?? (async () => [])),
+        getRecInfo: stubFn(overrides.getRecInfo ?? (async () => { throw new CtrlCmdError('CtrlCmd コマンド 2024 が失敗 (ret=0)'); })),
+        enumAutoAdd: stubFn(overrides.enumAutoAdd ?? (async () => [])),
+        enumManualAdd: stubFn(overrides.enumManualAdd ?? (async () => [])),
         enumTunerProcess: stubFn(overrides.enumTunerProcess ?? (async () => [])),
         enumTunerReserve: stubFn(overrides.enumTunerReserve ?? (async () => [])),
     };
@@ -1050,4 +1054,138 @@ test('通知の監視は startNotifyWatch で始まり、制御が無効・接�
     b.model.startNotifyWatch();
     await flush();
     assert.equal(off.calls.length, 0);
+});
+
+// -----------------------------------------------------------------------------
+// 録画結果・自動予約 (EDCB の録画済み情報と自動予約。読み取り専用)
+// -----------------------------------------------------------------------------
+
+const recInfo = (id, overrides = {}) => ({
+    id,
+    recFilePath: `F:\\EDCB\\2026121208${id}_番組.ts`,
+    title: `番組${id}`,
+    startTime: NOW - id * 3600000,
+    durationSec: 1800,
+    serviceName: 'EDCB CH',
+    onid: 32391,
+    tsid: 7,
+    sid: 23608,
+    eid: 1,
+    drops: 0n,
+    scrambles: 0n,
+    recStatus: 1,
+    startTimeEpg: NOW,
+    comment: '録画終了',
+    programInfo: '',
+    errInfo: '',
+    protectFlag: false,
+    ...overrides,
+});
+
+test('録画結果: 新しい順で、状態ごとの分類 (正常 / 注意 / 失敗) と件数を返す', async () => {
+    const list = [
+        recInfo(1),
+        recInfo(2, { recStatus: 7, comment: 'チューナー不足のため失敗しました', drops: 12n }),
+        recInfo(3, { recStatus: 11, comment: '録画終了（空き容量不足で別フォルダへの保存が発生）' }),
+        recInfo(4, { recStatus: 12, comment: '録画開始処理に失敗しました' }),
+    ];
+    const { model, client } = createModel({ client: { enumRecInfoBasic: async () => list } });
+    const result = await model.getRecResults();
+    assert.deepEqual(result.results.map(r => r.id), [1, 2, 3, 4]); // startTime が新しい順 (id が小さいほど新しい)
+    assert.equal(result.allCount, 4);
+    assert.equal(result.errorCount, 2);
+    assert.equal(result.warnCount, 1);
+    const failed = result.results.find(r => r.id === 2);
+    assert.deepEqual(
+        { level: failed.level, label: failed.statusLabel, drops: failed.drops, file: failed.fileName, end: failed.endAt - failed.startAt },
+        { level: 'error', label: 'チューナー不足', drops: 12, file: '20261212082_番組.ts', end: 1800000 },
+    );
+    assert.equal(result.results.find(r => r.id === 3).level, 'warn');
+    // 絞り込み: error のみ / 注意と失敗
+    assert.deepEqual((await model.getRecResults({ filter: 'error' })).results.map(r => r.id), [2, 4]);
+    assert.deepEqual((await model.getRecResults({ filter: 'problem' })).results.map(r => r.id), [2, 3, 4]);
+    assert.equal((await model.getRecResults({ filter: 'problem' })).total, 3);
+    // ページング
+    const page = await model.getRecResults({ limit: 2, offset: 1 });
+    assert.deepEqual(page.results.map(r => r.id), [2, 3]);
+    assert.equal(page.total, 4);
+    // 続けて取ってもキャッシュで EDCB への問い合わせは 1 回
+    assert.equal(client.enumRecInfoBasic.calls.length, 1);
+});
+
+test('録画結果: 録画済み情報の更新通知 (3) で取り直す。予約の更新通知では取り直さない', async () => {
+    const notify = createNotifyClient();
+    let list = [recInfo(1)];
+    const { model, client } = createModel({ notify: true, client: { enumRecInfoBasic: async () => list, getNotifySrvInfo: notify.getNotifySrvInfo } });
+    await model.getRecResults();
+    await flush();
+    await flush();
+    await model.getRecResults();
+    const base = client.enumRecInfoBasic.calls.length;
+    assert.ok(base <= 2);
+    await model.getRecResults();
+    assert.equal(client.enumRecInfoBasic.calls.length, base);
+
+    notify.waits[0](notifyInfo(2, 6)); // 予約情報の更新 → 録画結果は変わらない
+    await flush();
+    await model.getRecResults();
+    assert.equal(client.enumRecInfoBasic.calls.length, base);
+
+    list = [recInfo(1), recInfo(2)];
+    notify.waits[1](notifyInfo(3, 7)); // 録画済み情報の更新
+    await flush();
+    assert.equal((await model.getRecResults()).allCount, 2);
+});
+
+test('録画結果の詳細: ドロップログと番組情報を返す。EDCB に無ければ 404、不正な ID は 400', async () => {
+    const { model } = createModel({ client: { getRecInfo: async id => recInfo(id, { errInfo: 'Drop:5 Scramble:0 Signal: 67.00', programInfo: '番組情報' }) } });
+    const detail = await model.getRecResult(9);
+    assert.equal(detail.errInfo, 'Drop:5 Scramble:0 Signal: 67.00');
+    assert.equal(detail.programInfo, '番組情報');
+    assert.equal(detail.id, 9);
+
+    const missing = createModel();
+    await assert.rejects(() => missing.model.getRecResult(9), err => err.message.startsWith('EdcbControlNotFound'));
+    await assert.rejects(() => missing.model.getRecResult(-1), err => err.message.startsWith('EdcbControlBadRequest'));
+    await assert.rejects(() => missing.model.getRecResult(1.5), err => err.message.startsWith('EdcbControlBadRequest'));
+});
+
+test('自動予約: EPG 自動予約と曜日指定の自動予約を画面向けに返し、更新通知 (4/5) で取り直す', async () => {
+    const recSetting = baseRecSetting({ priority: 3, recMode: 1 });
+    const autoAdds = [
+        { dataId: 1, andKey: 'ニュース', notKey: '再', keyDisabled: false, caseSensitive: false, regExp: true, titleOnly: true, serviceKeys: [1n, 2n], contentCount: 3, dateCount: 0, aimai: false, recSetting, addCount: 5 },
+        { dataId: 2, andKey: '', notKey: '', keyDisabled: true, caseSensitive: false, regExp: false, titleOnly: false, serviceKeys: [], contentCount: 0, dateCount: 7, aimai: true, recSetting: baseRecSetting({ recMode: 5 }), addCount: 0 },
+    ];
+    const manualAdds = [{ dataId: 9, dayOfWeekFlag: 0b0100010, startTime: 3600, durationSecond: 1800, title: '定例', stationName: 'EDCB CH', onid: 1, tsid: 2, sid: 3, recSetting }];
+    const notify = createNotifyClient();
+    const { model, client } = createModel({ notify: true, client: { enumAutoAdd: async () => autoAdds, enumManualAdd: async () => manualAdds, getNotifySrvInfo: notify.getNotifySrvInfo } });
+    const result = await model.getAutoAdds();
+    assert.equal(result.autoAdds.length, 2);
+    assert.deepEqual(
+        { id: result.autoAdds[0].id, kw: result.autoAdds[0].keyword, not: result.autoAdds[0].notKeyword, svc: result.autoAdds[0].serviceCount, cnt: result.autoAdds[0].addCount, prio: result.autoAdds[0].priority, en: result.autoAdds[0].recEnabled, re: result.autoAdds[0].regExp },
+        { id: 1, kw: 'ニュース', not: '再', svc: 2, cnt: 5, prio: 3, en: true, re: true },
+    );
+    assert.equal(result.autoAdds[1].disabled, true);
+    assert.equal(result.autoAdds[1].recEnabled, false); // recMode 5 は無効
+    assert.deepEqual(result.manualAdds[0].daysOfWeek, [1, 5]); // 月・金
+    assert.equal(result.manualAdds[0].startSec, 3600);
+
+    await flush();
+    await flush();
+    await model.getAutoAdds(); // 通知の同期のあとで取り直したものをキャッシュする
+    const calls = client.enumAutoAdd.calls.length;
+    await model.getAutoAdds();
+    assert.equal(client.enumAutoAdd.calls.length, calls); // キャッシュ
+    notify.waits[0](notifyInfo(4, 6)); // 自動予約の更新
+    await flush();
+    await model.getAutoAdds();
+    assert.equal(client.enumAutoAdd.calls.length, calls + 1);
+});
+
+test('録画結果・自動予約: 未許可は接続しない', async () => {
+    const denied = createModel({ edcb: { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: false } });
+    await assert.rejects(() => denied.model.getRecResults(), err => err.message === 'EdcbControlNotAllowed');
+    await assert.rejects(() => denied.model.getRecResult(1), err => err.message === 'EdcbControlNotAllowed');
+    await assert.rejects(() => denied.model.getAutoAdds(), err => err.message === 'EdcbControlNotAllowed');
+    assert.equal(denied.deps.clientProvider.create.calls.length, 0);
 });

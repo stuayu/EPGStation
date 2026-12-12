@@ -479,3 +479,171 @@ export const readTunerReserveInfo = (r: CtrlCmdReader): EdcbTunerReserveInfo => 
     r.popLimit();
     return { tunerId, tunerName, reserveIds };
 };
+
+/** 通知の種類 (録画済み情報・自動予約の更新)。キャッシュの破棄に使う */
+export const EDCB_NOTIFY_UPDATE_REC_INFO = 3;
+export const EDCB_NOTIFY_UPDATE_AUTOADD_EPG = 4;
+export const EDCB_NOTIFY_UPDATE_AUTOADD_MANUAL = 5;
+
+/** EDCB の録画済み情報 (参照: RecFileInfo)。一覧 (Basic) では programInfo と errInfo は空 */
+export interface EdcbRecFileInfo {
+    id: number;
+    recFilePath: string;
+    title: string;
+    startTime: number;
+    durationSec: number;
+    serviceName: string;
+    onid: number;
+    tsid: number;
+    sid: number;
+    eid: number;
+    drops: bigint;
+    scrambles: bigint;
+    recStatus: number;
+    startTimeEpg: number;
+    comment: string;
+    programInfo: string;
+    errInfo: string;
+    protectFlag: boolean;
+}
+
+/**
+ * 録画済み情報を読む (参照: __readRecFileInfo)
+ * @param r: CtrlCmdReader
+ * @return EdcbRecFileInfo
+ */
+export const readRecFileInfo = (r: CtrlCmdReader): EdcbRecFileInfo => {
+    const structEnd = r.readStructIntro();
+    r.pushLimit(structEnd);
+    const id = r.readInt();
+    const recFilePath = r.readString();
+    const title = r.readString();
+    const startTime = r.readSystemTime();
+    const durationSec = r.readUint();
+    const serviceName = r.readString();
+    const onid = r.readUshort();
+    const tsid = r.readUshort();
+    const sid = r.readUshort();
+    const eid = r.readUshort();
+    const drops = r.readLong();
+    const scrambles = r.readLong();
+    const recStatus = r.readInt();
+    const startTimeEpg = r.readSystemTime();
+    const comment = r.readString();
+    const programInfo = r.readString();
+    const errInfo = r.readString();
+    const protectFlag = r.readByte() !== 0;
+    r.skipTo(structEnd);
+    r.popLimit();
+    return {
+        id, recFilePath, title, startTime, durationSec, serviceName, onid, tsid, sid, eid,
+        drops, scrambles, recStatus, startTimeEpg, comment, programInfo, errInfo, protectFlag,
+    };
+};
+
+/** EDCB の自動予約 (EPG 自動予約) の検索条件のうち、画面に出すもの (参照: SearchKeyInfo) */
+export interface EdcbAutoAddData {
+    dataId: number;
+    andKey: string;
+    notKey: string;
+    /** 検索条件が無効 (自動予約を止めている) */
+    keyDisabled: boolean;
+    caseSensitive: boolean;
+    regExp: boolean;
+    titleOnly: boolean;
+    /** 放送局の条件 (onid << 32 | tsid << 16 | sid)。空は全局 */
+    serviceKeys: bigint[];
+    contentCount: number;
+    dateCount: number;
+    aimai: boolean;
+    recSetting: EdcbRecSettingData;
+    /** この条件で予約した件数 */
+    addCount: number;
+}
+
+const skipStruct = (r: CtrlCmdReader): null => {
+    const end = r.readStructIntro();
+    r.skipTo(end);
+
+    return null;
+};
+
+/**
+ * 自動予約を読む (参照: __readAutoAddData / __readSearchKeyInfo)。画面に出さない条件は数だけ読み飛ばす
+ * @param r: CtrlCmdReader
+ * @return EdcbAutoAddData
+ */
+export const readAutoAddData = (r: CtrlCmdReader): EdcbAutoAddData => {
+    const structEnd = r.readStructIntro();
+    r.pushLimit(structEnd);
+    const dataId = r.readInt();
+
+    // 検索条件
+    const keyEnd = r.readStructIntro();
+    r.pushLimit(keyEnd);
+    let andKey = r.readString();
+    const keyDisabled = andKey.startsWith('^!{999}');
+    andKey = keyDisabled ? andKey.slice('^!{999}'.length) : andKey;
+    const caseSensitive = andKey.startsWith('C!{999}');
+    andKey = caseSensitive ? andKey.slice('C!{999}'.length) : andKey;
+    // 番組の長さの条件 (D!{1xxxxxxxx}) は表示に使わないので外す
+    if (/^D!\{1\d{8}\}/.test(andKey)) {
+        andKey = andKey.slice(13);
+    }
+    const notKey = r.readString();
+    const regExp = r.readInt() !== 0;
+    const titleOnly = r.readInt() !== 0;
+    const contentCount = r.readVector(skipStruct).length;
+    const dateCount = r.readVector(skipStruct).length;
+    const serviceKeys = r.readVector(rr => rr.readLong());
+    r.readVector(rr => rr.readUshort()); // 映像
+    r.readVector(rr => rr.readUshort()); // 音声
+    const aimai = r.readByte() !== 0;
+    r.skipTo(keyEnd);
+    r.popLimit();
+
+    const recSetting = readRecSettingData(r);
+    const addCount = r.readInt();
+    r.skipTo(structEnd);
+    r.popLimit();
+    return { dataId, andKey, notKey, keyDisabled, caseSensitive, regExp, titleOnly, serviceKeys, contentCount, dateCount, aimai, recSetting, addCount };
+};
+
+/** EDCB の自動予約 (プログラム。曜日・時刻を指定する自動予約) (参照: ManualAutoAddData) */
+export interface EdcbManualAutoAddData {
+    dataId: number;
+    /** 曜日のビット (bit0 = 日曜) */
+    dayOfWeekFlag: number;
+    /** 開始時刻 (その日の 0 時からの秒) */
+    startTime: number;
+    durationSecond: number;
+    title: string;
+    stationName: string;
+    onid: number;
+    tsid: number;
+    sid: number;
+    recSetting: EdcbRecSettingData;
+}
+
+/**
+ * 自動予約 (プログラム) を読む (参照: __readManualAutoAddData)
+ * @param r: CtrlCmdReader
+ * @return EdcbManualAutoAddData
+ */
+export const readManualAutoAddData = (r: CtrlCmdReader): EdcbManualAutoAddData => {
+    const structEnd = r.readStructIntro();
+    r.pushLimit(structEnd);
+    const dataId = r.readInt();
+    const dayOfWeekFlag = r.readByte();
+    const startTime = r.readUint();
+    const durationSecond = r.readUint();
+    const title = r.readString();
+    const stationName = r.readString();
+    const onid = r.readUshort();
+    const tsid = r.readUshort();
+    const sid = r.readUshort();
+    const recSetting = readRecSettingData(r);
+    r.skipTo(structEnd);
+    r.popLimit();
+    return { dataId, dayOfWeekFlag, startTime, durationSecond, title, stationName, onid, tsid, sid, recSetting };
+};

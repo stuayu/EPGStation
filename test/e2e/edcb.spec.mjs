@@ -801,6 +801,117 @@ test('予約画面: 狭い画面 (320px) でも EDCB の状況が横スクロー
     await expectNoPageOverflow(page);
 });
 
+// EDCB の録画結果・自動予約 (EDCB 連携ページ。edcb.allowControl のとき)
+const resultItems = [
+    { id: 3, title: '失敗した番組', startAt: now - 2 * HOUR, endAt: now - 1.5 * HOUR, stationName: '試験用テレビ', fileName: 'a.ts', drops: 0, scrambles: 0, recStatus: 7, statusLabel: 'チューナー不足', comment: 'チューナー不足のため失敗しました', level: 'error', protect: false },
+    { id: 2, title: '別フォルダの番組', startAt: now - 4 * HOUR, endAt: now - 3 * HOUR, stationName: '試験用テレビ', fileName: 'b.ts', drops: 1234, scrambles: 2, recStatus: 11, statusLabel: '別フォルダへ保存', comment: '録画終了（空き容量不足で別フォルダへの保存が発生）', level: 'warn', protect: false },
+    { id: 1, title: '正常な番組', startAt: now - 6 * HOUR, endAt: now - 5 * HOUR, stationName: '試験用テレビ', fileName: 'c.ts', drops: 0, scrambles: 0, recStatus: 1, statusLabel: '正常', comment: '録画終了', level: 'info', protect: false },
+];
+const resultsAll = { total: 3, errorCount: 1, warnCount: 1, allCount: 3, results: resultItems };
+const autoAdds = {
+    autoAdds: [
+        { id: 1, keyword: 'ニュース', notKeyword: '再放送|ダイジェスト', disabled: false, regExp: true, titleOnly: true, caseSensitive: false, aimai: false, serviceCount: 2, contentCount: 0, dateCount: 7, addCount: 5, priority: 2, recEnabled: true },
+        { id: 2, keyword: '', notKeyword: '', disabled: true, regExp: false, titleOnly: false, caseSensitive: false, aimai: false, serviceCount: 0, contentCount: 1, dateCount: 0, addCount: 0, priority: 3, recEnabled: false },
+    ],
+    manualAdds: [{ id: 9, title: '定例の番組', stationName: '試験用テレビ', daysOfWeek: [1, 5], startSec: 25200, durationSec: 1800, priority: 2, recEnabled: true }],
+};
+
+const stubInfoPanels = mockApi => {
+    stubEdcb(mockApi, { status: { json: controlStatus } });
+    mockApi.set('GET /api/edcb/control/results', { json: resultsAll });
+    mockApi.set('GET /api/edcb/control/results/3', { json: { ...resultItems[0], errInfo: '2026/12/12 08:33:17 Drop:0 Scramble:0 Signal: 67.00', programInfo: '番組の説明' } });
+    mockApi.set('GET /api/edcb/control/autoadds', { json: autoAdds });
+    mockApi.set('GET /api/channels', { json: [testChannel] });
+};
+
+test('EDCB 連携: 録画結果に状態・コメント・ドロップが出て、行を開くとログが出る', async ({ page, mockApi }) => {
+    stubInfoPanels(mockApi);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/edcb');
+
+    const panel = page.getByTestId('edcb-results');
+    await expect(panel).toBeVisible();
+    await expect(panel.getByText('失敗 1')).toBeVisible();
+    await expect(panel.getByText('注意 1')).toBeVisible();
+    await expect(panel.getByText('全 3 件')).toBeVisible();
+    await expect(panel.getByText('チューナー不足のため失敗しました')).toBeVisible();
+    await expect(panel.getByText('ドロップ 1,234 / スクランブル 2')).toBeVisible();
+    await expect(panel.getByText('30分 ・').first()).toBeVisible();
+
+    // 行を開く → 詳細 (録画中のログ・番組情報)
+    await panel.getByRole('button', { name: '失敗した番組 の詳細を開く' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('Drop:0 Scramble:0 Signal: 67.00')).toBeVisible();
+    await expect(dialog.getByText('番組の説明')).toBeVisible();
+});
+
+test('EDCB 連携: 録画結果の絞り込みは API の filter を変えて取り直す', async ({ page, mockApi }) => {
+    stubInfoPanels(mockApi);
+    const filters = [];
+    await page.route('**/api/edcb/control/results?*', async route => {
+        filters.push(new URL(route.request().url()).searchParams.get('filter'));
+        await route.fulfill({ json: { ...resultsAll, total: 1, results: [resultItems[0]] } });
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/edcb');
+    const panel = page.getByTestId('edcb-results');
+    await expect(panel).toBeVisible();
+
+    await panel.getByRole('button', { name: '失敗のみ' }).click();
+    await expect.poll(() => filters.includes('error')).toBe(true);
+    await expect(panel.getByText('別フォルダの番組')).toHaveCount(0);
+});
+
+test('EDCB 連携: 自動予約にキーワード・条件・無効の印・曜日指定の自動予約が出る', async ({ page, mockApi }) => {
+    stubInfoPanels(mockApi);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/edcb');
+
+    const panel = page.getByTestId('edcb-autoadds');
+    await expect(panel).toBeVisible();
+    await expect(panel.getByText('EPG 自動予約 2 件')).toBeVisible();
+    await expect(panel.getByText('ニュース', { exact: true })).toBeVisible();
+    await expect(panel.getByText('正規表現・番組名のみ')).toBeVisible();
+    await expect(panel.getByText('(キーワードなし)')).toBeVisible();
+    await expect(panel.getByText('無効', { exact: true })).toBeVisible();
+    await expect(panel.getByText('月・金 07:00 (30分) 試験用テレビ')).toBeVisible();
+    // 除外キーワードは折りたたみ
+    await panel.getByText('除外キーワード (10 文字)').click();
+    await expect(panel.getByText('再放送|ダイジェスト')).toBeVisible();
+});
+
+test('EDCB 連携: allowControl:false では録画結果・自動予約を出さず、取りにも行かない', async ({ page, mockApi }) => {
+    stubEdcb(mockApi);
+    const requests = [];
+    page.on('request', request => {
+        const path = new URL(request.url()).pathname;
+        if (path === '/api/edcb/control/results' || path === '/api/edcb/control/autoadds') requests.push(path);
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/edcb');
+    await expect(page.getByTestId('edcb-results')).toHaveCount(0);
+    await expect(page.getByTestId('edcb-autoadds')).toHaveCount(0);
+    expect(requests.length).toBe(0);
+});
+
+test('EDCB 連携: 録画結果が取れなければ欄を出さず、ほかの機能は使える', async ({ page, mockApi }) => {
+    stubInfoPanels(mockApi);
+    mockApi.set('GET /api/edcb/control/results', { status: 502, json: { code: 502, message: 'EdcbRequestFailed: x' } });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/edcb');
+    await expect(page.getByTestId('edcb-autoadds')).toBeVisible();
+    await expect(page.getByTestId('edcb-results')).toHaveCount(0);
+});
+
+test('EDCB 連携: 録画結果と自動予約が幅 320px で横スクロールしない', async ({ page, mockApi }) => {
+    stubInfoPanels(mockApi);
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto('/#/edcb');
+    await expect(page.getByTestId('edcb-results')).toBeVisible();
+    await expect(page.getByTestId('edcb-autoadds')).toBeVisible();
+    await expectNoPageOverflow(page);
+});
+
 for (const width of [320, 390]) {
     test(`予約画面の EDCB 制御の欄が幅 ${width}px で横スクロールしない`, async ({ page, mockApi }) => {
         stubEdcbControlPage(mockApi);

@@ -32,6 +32,18 @@ export default class EdcbApiModel implements IEdcbApiModel {
         return (await this.repository.post('/edcb/drops/sync')).data;
     }
 
+    public async getControlResults(option: { filter?: 'all' | 'problem' | 'error'; limit?: number; offset?: number } = {}): Promise<apid.EdcbRecResults> {
+        return (await this.repository.get('/edcb/control/results', { params: option })).data;
+    }
+
+    public async getControlResult(id: number): Promise<apid.EdcbRecResultDetail> {
+        return (await this.repository.get(`/edcb/control/results/${id}`)).data;
+    }
+
+    public async getControlAutoAdds(): Promise<apid.EdcbAutoAdds> {
+        return (await this.repository.get('/edcb/control/autoadds')).data;
+    }
+
     public async getControlActivity(): Promise<apid.EdcbActivity> {
         return (await this.repository.get('/edcb/control/activity')).data;
     }

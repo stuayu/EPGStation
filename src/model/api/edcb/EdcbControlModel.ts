@@ -5,9 +5,15 @@ import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
 import IChannelDB from '../../db/IChannelDB';
 import IProgramDB from '../../db/IProgramDB';
-import { EDCB_NOTIFY_UPDATE_RESERVE_INFO, EdcbEventInfo, EdcbNotifySrvInfo, EdcbReserveData, EdcbServiceEventInfo } from './ctrlcmd/CtrlCmdStructs';
+import {
+    EDCB_NOTIFY_UPDATE_AUTOADD_EPG,
+    EDCB_NOTIFY_UPDATE_AUTOADD_MANUAL,
+    EDCB_NOTIFY_UPDATE_REC_INFO,
+    EDCB_NOTIFY_UPDATE_RESERVE_INFO,
+    EdcbRecFileInfo,
+    EdcbEventInfo, EdcbNotifySrvInfo, EdcbReserveData, EdcbServiceEventInfo } from './ctrlcmd/CtrlCmdStructs';
 import ICtrlCmdClient from './ctrlcmd/ICtrlCmdClient';
-import { describeEdcbNotify, resolveEdcbServerStatus, EdcbServerStatus } from '../../../util/EdcbNotify';
+import { describeEdcbNotify, describeEdcbRecStatus, resolveEdcbServerStatus, EdcbServerStatus } from '../../../util/EdcbNotify';
 import { EDCB_NOT_CONFIGURED, EDCB_REQUEST_FAILED } from './EdcbClient';
 import {
     EDCB_CONTROL_BAD_REQUEST,
@@ -208,6 +214,11 @@ export default class EdcbControlModel implements IEdcbControlModel {
     /** 受け取った通知 (古い順)。画面の「EDCB の状況」に出す */
     private activityEvents: apid.EdcbActivityEvent[] = [];
     private serverStatus: EdcbServerStatus = 'unknown';
+    /** 録画結果・自動予約の一覧のキャッシュ (EDCB の更新通知で破棄する。名前ごと) */
+    public static readonly INFO_CACHE_WATCHED_TTL_MS = 10 * 60 * 1000;
+    public static readonly INFO_CACHE_TTL_MS = 30 * 1000;
+    private infoCache: Map<string, { key: string; at: number; value: unknown }> = new Map();
+    private infoInflight: Map<string, { key: string; promise: Promise<unknown> }> = new Map();
     private tunersCache: { key: string; at: number; value: apid.EdcbActivityTuner[] } | null = null;
     /** 破棄のたびに増やす。破棄前に始まった問い合わせの結果でキャッシュを上書きしないため */
     private reservesCacheGeneration: number = 0;
@@ -384,6 +395,7 @@ export default class EdcbControlModel implements IEdcbControlModel {
                     }
                     watcher.healthy = true;
                     this.invalidateReservesCache(); // 同期前に取った一覧は信用しない
+                    this.invalidateInfoCache();
                     continue;
                 }
                 const info = await client.getNotifySrvInfo(count, EdcbControlModel.NOTIFY_POLL_TIMEOUT_MS);
@@ -397,6 +409,10 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 this.recordNotify(info);
                 if (info.notifyId === EDCB_NOTIFY_UPDATE_RESERVE_INFO) {
                     this.invalidateReservesCache();
+                } else if (info.notifyId === EDCB_NOTIFY_UPDATE_REC_INFO) {
+                    this.invalidateInfoCache('recinfo');
+                } else if (info.notifyId === EDCB_NOTIFY_UPDATE_AUTOADD_EPG || info.notifyId === EDCB_NOTIFY_UPDATE_AUTOADD_MANUAL) {
+                    this.invalidateInfoCache('autoadd');
                 }
             } catch (err: unknown) {
                 if (watcher.healthy === true) {
@@ -406,6 +422,7 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 watcher.healthy = false;
                 count = null;
                 this.invalidateReservesCache();
+                this.invalidateInfoCache();
                 await new Promise<void>(resolve => {
                     const timer = setTimeout(resolve, EdcbControlModel.NOTIFY_RETRY_DELAY_MS);
                     timer.unref?.();
@@ -455,6 +472,122 @@ export default class EdcbControlModel implements IEdcbControlModel {
             return;
         }
         this.ensureNotifyWatcher(key);
+    }
+
+    /**
+     * EDCB の録画結果の一覧 (新しい順)。失敗・注意の件数も返す。読み取り専用
+     * @param option: { filter?: 'all' | 'problem' | 'error'; limit?: number; offset?: number }
+     * @return Promise<apid.EdcbRecResults>
+     */
+    public async getRecResults(option: { filter?: 'all' | 'problem' | 'error'; limit?: number; offset?: number } = {}): Promise<apid.EdcbRecResults> {
+        this.assertControlEnabled();
+        const all = await this.getInfoCached('recinfo', async () => {
+            const list = await this.withClient(client => client.enumRecInfoBasic());
+
+            return list.map(info => this.toRecResultItem(info)).sort((a, b) => b.startAt - a.startAt || b.id - a.id);
+        });
+
+        const filter = option.filter ?? 'all';
+        const filtered = filter === 'all' ? all : all.filter(item => (filter === 'error' ? item.level === 'error' : item.level !== 'info'));
+        const limit = Math.min(Math.max(Math.trunc(option.limit ?? 50), 1), 500);
+        const offset = Math.max(Math.trunc(option.offset ?? 0), 0);
+
+        return {
+            total: filtered.length,
+            errorCount: all.filter(item => item.level === 'error').length,
+            warnCount: all.filter(item => item.level === 'warn').length,
+            allCount: all.length,
+            results: filtered.slice(offset, offset + limit),
+        };
+    }
+
+    /**
+     * EDCB の録画結果 1 件の詳細 (ドロップログと番組情報を含む)。無ければ EdcbControlNotFound。読み取り専用
+     * @param id: number
+     * @return Promise<apid.EdcbRecResultDetail>
+     */
+    public async getRecResult(id: number): Promise<apid.EdcbRecResultDetail> {
+        this.assertControlEnabled();
+        if (Number.isInteger(id) === false || id < 0) {
+            throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: id ${id}`);
+        }
+        const key = String(this.configuration.getConfig().edcb?.ctrlUrl ?? '').trim();
+        this.ensureNotifyWatcher(key);
+        let info: EdcbRecFileInfo;
+        try {
+            info = await this.withClient(client => client.getRecInfo(id));
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : String(err);
+            // EDCB は存在しない ID に失敗 (ret != 1) を返す
+            if (/ret=\d+/.test(message) === true) {
+                throw new Error(`${EDCB_CONTROL_NOT_FOUND}: recinfo ${id}`);
+            }
+            throw err;
+        }
+
+        return { ...this.toRecResultItem(info), errInfo: info.errInfo, programInfo: info.programInfo };
+    }
+
+    private toRecResultItem(info: EdcbRecFileInfo): apid.EdcbRecResultItem {
+        const status = describeEdcbRecStatus(info.recStatus, info.comment);
+        const fileName = info.recFilePath.split(/[\\/]/).pop() ?? '';
+
+        return {
+            id: info.id,
+            title: info.title,
+            startAt: info.startTime,
+            endAt: info.startTime + info.durationSec * 1000,
+            stationName: info.serviceName,
+            fileName,
+            drops: Number(info.drops),
+            scrambles: Number(info.scrambles),
+            recStatus: info.recStatus,
+            statusLabel: status.label,
+            comment: info.comment,
+            level: status.level,
+            protect: info.protectFlag,
+        };
+    }
+
+    /**
+     * EDCB の自動予約 (EPG 自動予約と、曜日・時刻を指定する自動予約) の一覧。読み取り専用
+     * @return Promise<apid.EdcbAutoAdds>
+     */
+    public async getAutoAdds(): Promise<apid.EdcbAutoAdds> {
+        this.assertControlEnabled();
+
+        return this.getInfoCached('autoadd', async () => {
+            const [autoAdds, manualAdds] = await this.withClient(async client => [await client.enumAutoAdd(), await client.enumManualAdd()] as const);
+
+            return {
+                autoAdds: autoAdds.map(item => ({
+                    id: item.dataId,
+                    keyword: item.andKey,
+                    notKeyword: item.notKey,
+                    disabled: item.keyDisabled,
+                    regExp: item.regExp,
+                    titleOnly: item.titleOnly,
+                    caseSensitive: item.caseSensitive,
+                    aimai: item.aimai,
+                    serviceCount: item.serviceKeys.length,
+                    contentCount: item.contentCount,
+                    dateCount: item.dateCount,
+                    addCount: item.addCount,
+                    priority: item.recSetting.priority,
+                    recEnabled: isRecModeEnabled(item.recSetting.recMode),
+                })),
+                manualAdds: manualAdds.map(item => ({
+                    id: item.dataId,
+                    title: item.title,
+                    stationName: item.stationName,
+                    daysOfWeek: [0, 1, 2, 3, 4, 5, 6].filter(day => (item.dayOfWeekFlag & (1 << day)) !== 0),
+                    startSec: item.startTime,
+                    durationSec: item.durationSecond,
+                    priority: item.recSetting.priority,
+                    recEnabled: isRecModeEnabled(item.recSetting.recMode),
+                })),
+            };
+        });
     }
 
     /**
@@ -541,6 +674,58 @@ export default class EdcbControlModel implements IEdcbControlModel {
         this.reservesCacheGeneration++;
         this.reservesCache = null;
         this.reservesInflight = null;
+    }
+
+    /** 録画結果・自動予約のキャッシュを破棄する (名前を省けばすべて) */
+    private invalidateInfoCache(name?: string): void {
+        if (typeof name === 'undefined') {
+            this.infoCache.clear();
+            this.infoInflight.clear();
+
+            return;
+        }
+        this.infoCache.delete(name);
+        this.infoInflight.delete(name);
+    }
+
+    /**
+     * 名前つきのキャッシュ越しに取得する。通知の監視が正常なあいだは長く持ち、同時に来た取得は 1 回の問い合わせを共有する。
+     * 失敗はキャッシュしない
+     * @param name: string 'recinfo' | 'autoadd'
+     * @param fetcher: () => Promise<T>
+     * @return Promise<T>
+     */
+    private async getInfoCached<T>(name: string, fetcher: () => Promise<T>): Promise<T> {
+        const key = String(this.configuration.getConfig().edcb?.ctrlUrl ?? '').trim();
+        this.ensureNotifyWatcher(key);
+        const watched = this.notifyWatcher !== null && this.notifyWatcher.key === key && this.notifyWatcher.healthy === true;
+        const ttl = watched === true ? EdcbControlModel.INFO_CACHE_WATCHED_TTL_MS : EdcbControlModel.INFO_CACHE_TTL_MS;
+
+        const cache = this.infoCache.get(name);
+        if (typeof cache !== 'undefined' && cache.key === key && Date.now() - cache.at < ttl) {
+            return cache.value as T;
+        }
+        const running = this.infoInflight.get(name);
+        if (typeof running !== 'undefined' && running.key === key) {
+            return (await running.promise) as T;
+        }
+
+        const promise = fetcher();
+        const inflight = { key, promise };
+        this.infoInflight.set(name, inflight);
+        try {
+            const value = await promise;
+            // 取得中に破棄された (通知が来た) ものは保存しない
+            if (this.infoInflight.get(name) === inflight) {
+                this.infoCache.set(name, { key, at: Date.now(), value });
+            }
+
+            return value;
+        } finally {
+            if (this.infoInflight.get(name) === inflight) {
+                this.infoInflight.delete(name);
+            }
+        }
     }
 
     /**

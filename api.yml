@@ -8848,6 +8848,84 @@ components:
                 reserves:
                     type: array
                     items: { $ref: '#/components/schemas/EdcbControlReserveItem' }
+        EdcbRecResultItem:
+            type: object
+            required: [id, title, startAt, endAt, stationName, fileName, drops, scrambles, recStatus, statusLabel, comment, level, protect]
+            properties:
+                id: { type: integer }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                stationName: { type: string }
+                fileName: { type: string }
+                drops: { type: integer }
+                scrambles: { type: integer }
+                recStatus: { type: integer }
+                statusLabel: { type: string }
+                comment: { type: string }
+                level: { type: string, enum: [info, warn, error] }
+                protect: { type: boolean }
+        EdcbRecResults:
+            type: object
+            required: [total, errorCount, warnCount, allCount, results]
+            properties:
+                total: { type: integer }
+                errorCount: { type: integer }
+                warnCount: { type: integer }
+                allCount: { type: integer }
+                results:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbRecResultItem' }
+        EdcbRecResultDetail:
+            allOf:
+                - $ref: '#/components/schemas/EdcbRecResultItem'
+                - type: object
+                  required: [errInfo, programInfo]
+                  properties:
+                      errInfo: { type: string }
+                      programInfo: { type: string }
+        EdcbAutoAddItem:
+            type: object
+            required: [id, keyword, notKeyword, disabled, regExp, titleOnly, caseSensitive, aimai, serviceCount, contentCount, dateCount, addCount, priority, recEnabled]
+            properties:
+                id: { type: integer }
+                keyword: { type: string }
+                notKeyword: { type: string }
+                disabled: { type: boolean }
+                regExp: { type: boolean }
+                titleOnly: { type: boolean }
+                caseSensitive: { type: boolean }
+                aimai: { type: boolean }
+                serviceCount: { type: integer }
+                contentCount: { type: integer }
+                dateCount: { type: integer }
+                addCount: { type: integer }
+                priority: { type: integer }
+                recEnabled: { type: boolean }
+        EdcbManualAddItem:
+            type: object
+            required: [id, title, stationName, daysOfWeek, startSec, durationSec, priority, recEnabled]
+            properties:
+                id: { type: integer }
+                title: { type: string }
+                stationName: { type: string }
+                daysOfWeek:
+                    type: array
+                    items: { type: integer }
+                startSec: { type: integer }
+                durationSec: { type: integer }
+                priority: { type: integer }
+                recEnabled: { type: boolean }
+        EdcbAutoAdds:
+            type: object
+            required: [autoAdds, manualAdds]
+            properties:
+                autoAdds:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbAutoAddItem' }
+                manualAdds:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbManualAddItem' }
         EdcbActivityEvent:
             type: object
             required: [count, kind, time, message, level, minor]

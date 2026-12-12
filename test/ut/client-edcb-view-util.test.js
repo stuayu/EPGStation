@@ -489,3 +489,64 @@ test('動作状況の欄は制御が許可されているときだけ出す', ()
     assert.equal(util.shouldShowEdcbActivity({ configured: true, showReserves: true, allowImport: true, allowControl: false }), false);
     assert.equal(util.shouldShowEdcbActivity(null), false);
 });
+
+// EDCB の録画結果・自動予約
+test('録画結果の色: 正常は success、注意は warning、失敗は error', () => {
+    assert.equal(util.describeEdcbRecResultColor('info'), 'success');
+    assert.equal(util.describeEdcbRecResultColor('warn'), 'warning');
+    assert.equal(util.describeEdcbRecResultColor('error'), 'error');
+});
+
+test('録画の長さ: 分・時間・時間分', () => {
+    assert.equal(util.formatEdcbDuration(30 * 60000), '30分');
+    assert.equal(util.formatEdcbDuration(60 * 60000), '1時間');
+    assert.equal(util.formatEdcbDuration(90 * 60000), '1時間30分');
+    assert.equal(util.formatEdcbDuration(0), '0分');
+    assert.equal(util.formatEdcbDuration(-5), '0分');
+});
+
+test('録画結果の品質: どちらも 0 なら「ドロップなし」、あれば件数 (桁区切り)', () => {
+    assert.equal(util.describeEdcbRecResultQuality({ drops: 0, scrambles: 0 }), 'ドロップなし');
+    assert.equal(util.describeEdcbRecResultQuality({ drops: 1234, scrambles: 0 }), 'ドロップ 1,234 / スクランブル 0');
+    assert.equal(util.describeEdcbRecResultQuality({ drops: 0, scrambles: 2 }), 'ドロップ 0 / スクランブル 2');
+});
+
+test('録画結果のページ数: 20 件で 1 ページ、0 件でも 1', () => {
+    assert.equal(util.resolveEdcbResultPages(0), 1);
+    assert.equal(util.resolveEdcbResultPages(20), 1);
+    assert.equal(util.resolveEdcbResultPages(21), 2);
+    assert.deepEqual(util.EDCB_RESULT_FILTERS.map(f => f.value), ['all', 'problem', 'error']);
+});
+
+test('曜日と時刻: 月・金、毎日、指定なし、24 時を超える時刻', () => {
+    assert.equal(util.formatEdcbDaysOfWeek([1, 5]), '月・金');
+    assert.equal(util.formatEdcbDaysOfWeek([0, 1, 2, 3, 4, 5, 6]), '毎日');
+    assert.equal(util.formatEdcbDaysOfWeek([]), '指定なし');
+    assert.equal(util.formatEdcbSecOfDay(7 * 3600 + 5 * 60), '07:05');
+    assert.equal(util.formatEdcbSecOfDay(25 * 3600 + 30 * 60), '25:30');
+});
+
+test('自動予約の表示: キーワード・検索方法・条件・無効の印', () => {
+    const base = { id: 1, keyword: 'ニュース', notKeyword: '', disabled: false, regExp: true, titleOnly: true, caseSensitive: false, aimai: false, serviceCount: 2, contentCount: 0, dateCount: 7, addCount: 5, priority: 2, recEnabled: true };
+    const view = util.describeEdcbAutoAdd(base);
+    assert.equal(view.title, 'ニュース');
+    assert.deepEqual(view.methods, ['正規表現', '番組名のみ']);
+    assert.deepEqual(view.conditions, ['2 局', '日時 7 件']);
+    assert.deepEqual(view.flags, []);
+    const off = util.describeEdcbAutoAdd({ ...base, keyword: '', disabled: true, recEnabled: false, regExp: false, titleOnly: false, serviceCount: 0, dateCount: 0, aimai: true, caseSensitive: true });
+    assert.equal(off.title, '(キーワードなし)');
+    assert.deepEqual(off.flags, ['無効', '録画しない']);
+    assert.deepEqual(off.methods, ['大文字小文字を区別', 'あいまい検索']);
+    assert.deepEqual(off.conditions, []);
+});
+
+test('曜日指定の自動予約の一行表示', () => {
+    assert.equal(util.describeEdcbManualAdd({ id: 1, title: 't', stationName: '局', daysOfWeek: [1, 5], startSec: 7 * 3600, durationSec: 1800, priority: 2, recEnabled: true }), '月・金 07:00 (30分) 局');
+    assert.equal(util.describeEdcbManualAdd({ id: 1, title: 't', stationName: '', daysOfWeek: [], startSec: 0, durationSec: 3600, priority: 2, recEnabled: true }), '指定なし 00:00 (1時間)');
+});
+
+test('録画結果・自動予約の欄は制御が許可されているときだけ出す', () => {
+    assert.equal(util.shouldShowEdcbInfoPanels({ configured: true, showReserves: false, allowImport: false, allowControl: true }), true);
+    assert.equal(util.shouldShowEdcbInfoPanels({ configured: true, showReserves: false, allowImport: false, allowControl: false }), false);
+    assert.equal(util.shouldShowEdcbInfoPanels(undefined), false);
+});

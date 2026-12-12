@@ -36,6 +36,24 @@ export default interface IEdcbApiModel {
      */
     syncDrops(): Promise<apid.EdcbDropSyncResult>;
     /**
+     * EDCB の録画結果の一覧 (新しい順。状態・失敗の件数つき)。読み取り専用。
+     * edcb.allowControl が false のときは 403、通信失敗は 502
+     * @param option: { filter?: 'all' | 'problem' | 'error'; limit?: number; offset?: number }
+     * @return Promise<apid.EdcbRecResults>
+     */
+    getControlResults(option?: { filter?: 'all' | 'problem' | 'error'; limit?: number; offset?: number }): Promise<apid.EdcbRecResults>;
+    /**
+     * EDCB の録画結果 1 件の詳細 (ドロップログと番組情報つき)。無ければ 404
+     * @param id: number
+     * @return Promise<apid.EdcbRecResultDetail>
+     */
+    getControlResult(id: number): Promise<apid.EdcbRecResultDetail>;
+    /**
+     * EDCB の自動予約 (EPG 自動予約と曜日指定の自動予約) の一覧。読み取り専用
+     * @return Promise<apid.EdcbAutoAdds>
+     */
+    getControlAutoAdds(): Promise<apid.EdcbAutoAdds>;
+    /**
      * EDCB の動作状況 (通常 / 録画中 / EPG 取得中)・直近の通知 (チューナーのオープン失敗などのメッセージ)・
      * 起動中のチューナーの状態を取得する (読み取り専用)。edcb.allowControl が false のときは 403、通信失敗は 502
      * @return Promise<apid.EdcbActivity>

@@ -19,6 +19,7 @@ const {
     readServiceInfo,
     readServiceEventInfo,
     readEventInfo,
+    writeRecSettingData,
 } = require('../../dist/model/api/edcb/ctrlcmd/CtrlCmdStructs');
 const {
     CtrlCmdClient,
@@ -740,6 +741,173 @@ test('enumTunerReserve は CMD 1016 を送り、チューナー名と割り当�
         const list = await client.enumTunerReserve();
         assert.deepEqual(list, [{ tunerId: 3, tunerName: 'BonDriver_X.dll', reserveIds: [11, 22] }]);
         assert.equal(captured.toString('hex'), expectedRequest(1016, false).toString('hex'));
+    } finally {
+        server.close();
+    }
+});
+
+// --- 録画済み情報・自動予約 (CMD 2020 / 2024 / 2131 / 2141) ---
+
+function recInfoBytes(v) {
+    const inner = new CtrlCmdWriter();
+    inner.writeInt(v.id);
+    inner.writeString(v.path);
+    inner.writeString(v.title);
+    inner.writeSystemTime(v.startTime);
+    inner.writeUint(v.durationSec);
+    inner.writeString(v.service);
+    inner.writeUshort(1);
+    inner.writeUshort(2);
+    inner.writeUshort(3);
+    inner.writeUshort(4);
+    inner.writeLong(BigInt(v.drops));
+    inner.writeLong(BigInt(v.scrambles));
+    inner.writeInt(v.recStatus);
+    inner.writeSystemTime(v.startTime);
+    inner.writeString(v.comment);
+    inner.writeString(v.programInfo ?? '');
+    inner.writeString(v.errInfo ?? '');
+    inner.writeByte(v.protect ? 1 : 0);
+    const innerBuf = inner.toBuffer();
+    const head = new CtrlCmdWriter();
+    head.writeInt(innerBuf.length + 4);
+    return Buffer.concat([head.toBuffer(), innerBuf]);
+}
+
+function versionedVector(items) {
+    const body = Buffer.concat(items);
+    const head = Buffer.alloc(8);
+    head.writeIntLE(8 + body.length, 0, 4);
+    head.writeIntLE(items.length, 4, 4);
+    const ver = Buffer.alloc(2);
+    ver.writeUIntLE(EDCB_CTRL_CMD_VER, 0, 2);
+    return Buffer.concat([ver, head, body]);
+}
+
+test('enumRecInfoBasic は CMD 2020 を送り、録画結果の状態・コメント・ドロップを解析する。getRecInfo は CMD 2024 に ID を載せ、ログを含めて返す', async () => {
+    const start = Date.UTC(2026, 11, 12, 1, 0, 0);
+    let list = null;
+    const seen = [];
+    const server = await startCtrlServer((req, socket) => {
+        const cmd = req.readIntLE(0, 4);
+        seen.push(req.toString('hex'));
+        if (cmd === 2020) {
+            list = [
+                recInfoBytes({ id: 7, path: 'F:\\EDCB\\a.ts', title: 'あ', startTime: start, durationSec: 1800, service: 'NHK', drops: 5, scrambles: 1, recStatus: 7, comment: 'チューナー不足のため失敗しました' }),
+            ];
+            socket.end(frameResponse(1, versionedVector(list)));
+        } else {
+            const one = recInfoBytes({ id: 7, path: 'F:\\EDCB\\a.ts', title: 'あ', startTime: start, durationSec: 1800, service: 'NHK', drops: 5, scrambles: 1, recStatus: 7, comment: 'c', errInfo: 'Drop:5', programInfo: '番組' });
+            const ver = Buffer.alloc(2);
+            ver.writeUIntLE(EDCB_CTRL_CMD_VER, 0, 2);
+            socket.end(frameResponse(1, Buffer.concat([ver, one])));
+        }
+    });
+    const client = new CtrlCmdClient({ host: '127.0.0.1', port: portOf(server) }, 2000);
+    try {
+        const recs = await client.enumRecInfoBasic();
+        assert.equal(recs.length, 1);
+        assert.deepEqual(
+            { id: recs[0].id, title: recs[0].title, dur: recs[0].durationSec, svc: recs[0].serviceName, drops: recs[0].drops, scr: recs[0].scrambles, st: recs[0].recStatus, c: recs[0].comment, sid: recs[0].sid, eid: recs[0].eid, protect: recs[0].protectFlag, start: recs[0].startTime },
+            { id: 7, title: 'あ', dur: 1800, svc: 'NHK', drops: 5n, scr: 1n, st: 7, c: 'チューナー不足のため失敗しました', sid: 3, eid: 4, protect: false, start },
+        );
+        const detail = await client.getRecInfo(7);
+        assert.equal(detail.errInfo, 'Drop:5');
+        assert.equal(detail.programInfo, '番組');
+        // 要求: 2020 は版のみ、2024 は版 + int(id)
+        assert.equal(seen[0], expectedRequest(2020, true).toString('hex'));
+        const body = Buffer.alloc(6);
+        body.writeUIntLE(EDCB_CTRL_CMD_VER, 0, 2);
+        body.writeIntLE(7, 2, 4);
+        const head = Buffer.alloc(8);
+        head.writeIntLE(2024, 0, 4);
+        head.writeIntLE(6, 4, 4);
+        assert.equal(seen[1], Buffer.concat([head, body]).toString('hex'));
+    } finally {
+        server.close();
+    }
+});
+
+test('enumAutoAdd は検索条件 (キーワード・除外・無効・正規表現・局数・条件数) と予約件数を解析し、enumManualAdd は曜日・時刻を解析する', async () => {
+    const recSetting = toReserve(FIXTURE.cases[0].input, '').recSetting;
+    const content = () => {
+        const w = new CtrlCmdWriter();
+        w.writeInt(4 + 8);
+        w.writeUshort(1);
+        w.writeUshort(2);
+        w.writeUshort(3);
+        w.writeUshort(4);
+        return w.toBuffer();
+    };
+    const vector = (items, writeEach) => {
+        const w = new CtrlCmdWriter();
+        w.writeVector(writeEach, items);
+        return w.toBuffer();
+    };
+    const key = new CtrlCmdWriter();
+    key.writeString('^!{999}C!{999}D!{100010020}ニュース');
+    key.writeString('再');
+    key.writeInt(1);
+    key.writeInt(1);
+    const keyHead = key.toBuffer();
+    const contentVec = Buffer.concat([(() => { const h = Buffer.alloc(8); h.writeIntLE(8 + content().length * 2, 0, 4); h.writeIntLE(2, 4, 4); return h; })(), content(), content()]);
+    const emptyVec = vector([], () => {});
+    const svc = vector([1n, 2n, 3n], (w, v) => w.writeLong(v));
+    const tail = new CtrlCmdWriter();
+    tail.writeByte(1); // aimai
+    tail.writeByte(0);
+    tail.writeByte(0);
+    tail.writeByte(0);
+    tail.writeByte(0);
+    tail.writeUshort(0);
+    const keyBody = Buffer.concat([keyHead, contentVec, emptyVec, svc, vector([], () => {}), vector([], () => {}), tail.toBuffer()]);
+    const keyStruct = new CtrlCmdWriter();
+    keyStruct.writeInt(keyBody.length + 4);
+    const keyAll = Buffer.concat([keyStruct.toBuffer(), keyBody]);
+    const rs = new CtrlCmdWriter();
+    writeRecSettingData(rs, recSetting);
+    const addCount = new CtrlCmdWriter();
+    addCount.writeInt(12);
+    const idW = new CtrlCmdWriter();
+    idW.writeInt(33);
+    const autoBody = Buffer.concat([idW.toBuffer(), keyAll, rs.toBuffer(), addCount.toBuffer()]);
+    const autoHead = new CtrlCmdWriter();
+    autoHead.writeInt(autoBody.length + 4);
+    const autoOne = Buffer.concat([autoHead.toBuffer(), autoBody]);
+
+    const manual = new CtrlCmdWriter();
+    manual.writeInt(44);
+    manual.writeByte(0b0000110);
+    manual.writeUint(7200);
+    manual.writeUint(1800);
+    manual.writeString('定例');
+    manual.writeString('局');
+    manual.writeUshort(1);
+    manual.writeUshort(2);
+    manual.writeUshort(3);
+    const manualBody = Buffer.concat([manual.toBuffer(), rs.toBuffer()]);
+    const manualHead = new CtrlCmdWriter();
+    manualHead.writeInt(manualBody.length + 4);
+    const manualOne = Buffer.concat([manualHead.toBuffer(), manualBody]);
+
+    const server = await startCtrlServer((req, socket) => {
+        const cmd = req.readIntLE(0, 4);
+        socket.end(frameResponse(1, versionedVector([cmd === 2131 ? autoOne : manualOne])));
+    });
+    const client = new CtrlCmdClient({ host: '127.0.0.1', port: portOf(server) }, 2000);
+    try {
+        const autos = await client.enumAutoAdd();
+        assert.equal(autos.length, 1);
+        assert.deepEqual(
+            { id: autos[0].dataId, and: autos[0].andKey, not: autos[0].notKey, dis: autos[0].keyDisabled, cs: autos[0].caseSensitive, re: autos[0].regExp, title: autos[0].titleOnly, svc: autos[0].serviceKeys.map(String), content: autos[0].contentCount, aimai: autos[0].aimai, count: autos[0].addCount },
+            { id: 33, and: 'ニュース', not: '再', dis: true, cs: true, re: true, title: true, svc: ['1', '2', '3'], content: 2, aimai: true, count: 12 },
+        );
+        assert.equal(autos[0].recSetting.priority, recSetting.priority);
+        const manuals = await client.enumManualAdd();
+        assert.deepEqual(
+            { id: manuals[0].dataId, dow: manuals[0].dayOfWeekFlag, st: manuals[0].startTime, d: manuals[0].durationSecond, title: manuals[0].title, station: manuals[0].stationName, sid: manuals[0].sid },
+            { id: 44, dow: 6, st: 7200, d: 1800, title: '定例', station: '局', sid: 3 },
+        );
     } finally {
         server.close();
     }

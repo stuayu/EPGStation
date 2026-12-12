@@ -18,6 +18,23 @@ export default interface IEdcbControlModel {
      */
     getActivity(): Promise<apid.EdcbActivity>;
     /**
+     * EDCB の録画結果の一覧 (新しい順)。失敗・注意の件数も返す。読み取り専用
+     * @param option: { filter?: 'all' | 'problem' | 'error'; limit?: number; offset?: number }
+     * @return Promise<apid.EdcbRecResults>
+     */
+    getRecResults(option?: { filter?: 'all' | 'problem' | 'error'; limit?: number; offset?: number }): Promise<apid.EdcbRecResults>;
+    /**
+     * EDCB の録画結果 1 件の詳細 (ドロップログと番組情報を含む)。無ければ EdcbControlNotFound
+     * @param id: number
+     * @return Promise<apid.EdcbRecResultDetail>
+     */
+    getRecResult(id: number): Promise<apid.EdcbRecResultDetail>;
+    /**
+     * EDCB の自動予約 (EPG 自動予約と、曜日・時刻を指定する自動予約) の一覧。読み取り専用
+     * @return Promise<apid.EdcbAutoAdds>
+     */
+    getAutoAdds(): Promise<apid.EdcbAutoAdds>;
+    /**
      * EDCB の更新通知の監視を始める (サービス起動時に呼ぶ)。制御が無効・未設定なら何もしない
      */
     startNotifyWatch(): void;

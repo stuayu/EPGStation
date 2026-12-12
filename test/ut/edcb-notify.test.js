@@ -54,3 +54,23 @@ test('未知の種類は「通知 (id)」で隠さずに出す。メッセージ
     assert.equal(d.minor, false);
     assert.equal(describeEdcbNotify(notify(107)).message, 'EPG 取得の開始');
 });
+
+const { describeEdcbRecStatus } = require('../../dist/util/EdcbNotify');
+
+test('録画結果の状態の分類: 実機で見た 11 種類を 正常 / 注意 / 失敗 に分ける', () => {
+    const levels = { 1: 'info', 6: 'info', 3: 'warn', 4: 'warn', 5: 'warn', 9: 'warn', 11: 'warn', 13: 'warn', 7: 'error', 12: 'error', 15: 'error' };
+    for (const [status, level] of Object.entries(levels)) {
+        assert.equal(describeEdcbRecStatus(Number(status), '').level, level, `status ${status}`);
+    }
+    assert.equal(describeEdcbRecStatus(7, '').label, 'チューナー不足');
+    assert.equal(describeEdcbRecStatus(12, '').label, '録画開始に失敗');
+    // 「空き容量不足」を含むが失敗ではない (別フォルダへ保存できた) ので注意止まり
+    assert.equal(describeEdcbRecStatus(11, '録画終了（空き容量不足で別フォルダへの保存が発生）').level, 'warn');
+});
+
+test('録画結果の状態: 未知の状態はコメントの語で判定し、無ければ状態番号', () => {
+    assert.equal(describeEdcbRecStatus(99, '録画に失敗しました').level, 'error');
+    assert.equal(describeEdcbRecStatus(99, '録画に失敗しました').label, '録画に失敗しました');
+    assert.equal(describeEdcbRecStatus(99, '何かあった').level, 'info');
+    assert.equal(describeEdcbRecStatus(99, '').label, '状態 99');
+});

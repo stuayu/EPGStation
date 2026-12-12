@@ -1,7 +1,7 @@
 // KonomiTV (MIT, Copyright (c) 2021-2026 tsukumi) の CtrlCmdUtil を移植した
 // EDCB (EpgTimerSrv) CtrlCmd バイナリプロトコルクライアントのインターフェース。
 
-import { EdcbNotifySrvInfo, EdcbTunerProcessStatusInfo, EdcbTunerReserveInfo, EdcbReserveData, EdcbServiceEventInfo, EdcbServiceInfo } from './CtrlCmdStructs';
+import { EdcbAutoAddData, EdcbManualAutoAddData, EdcbRecFileInfo, EdcbNotifySrvInfo, EdcbTunerProcessStatusInfo, EdcbTunerReserveInfo, EdcbReserveData, EdcbServiceEventInfo, EdcbServiceInfo } from './CtrlCmdStructs';
 
 export default interface ICtrlCmdClient {
     /**
@@ -38,6 +38,27 @@ export default interface ICtrlCmdClient {
      * @return Promise<EdcbServiceEventInfo[]>
      */
     enumPgInfoEx(serviceTimeList: bigint[]): Promise<EdcbServiceEventInfo[]>;
+    /**
+     * 録画済み情報の一覧 (参照: sendEnumRecInfoBasic)。programInfo と errInfo は含まれない。読み取り専用
+     * @return Promise<EdcbRecFileInfo[]>
+     */
+    enumRecInfoBasic(): Promise<EdcbRecFileInfo[]>;
+    /**
+     * 録画済み情報を 1 件 (参照: sendGetRecInfo)。番組情報とエラー情報を含む。読み取り専用
+     * @param id: number
+     * @return Promise<EdcbRecFileInfo>
+     */
+    getRecInfo(id: number): Promise<EdcbRecFileInfo>;
+    /**
+     * 自動予約 (EPG 自動予約) の一覧 (参照: sendEnumAutoAdd)。読み取り専用
+     * @return Promise<EdcbAutoAddData[]>
+     */
+    enumAutoAdd(): Promise<EdcbAutoAddData[]>;
+    /**
+     * 自動予約 (プログラム) の一覧 (参照: sendEnumManualAdd)。読み取り専用
+     * @return Promise<EdcbManualAutoAddData[]>
+     */
+    enumManualAdd(): Promise<EdcbManualAutoAddData[]>;
     /**
      * 起動中のチューナー (録画・EPG 取得中の子プロセス) の状態一覧 (参照: sendEnumTunerProcess)。読み取り専用
      * @return Promise<EdcbTunerProcessStatusInfo[]>

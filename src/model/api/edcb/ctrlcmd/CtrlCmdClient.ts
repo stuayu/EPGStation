@@ -6,13 +6,19 @@
 import * as net from 'node:net';
 import { CtrlCmdReader, CtrlCmdWriter } from './CtrlCmdCodec';
 import {
+    EdcbAutoAddData,
+    EdcbManualAutoAddData,
     EdcbNotifySrvInfo,
+    EdcbRecFileInfo,
     EdcbReserveData,
     EdcbServiceEventInfo,
     EdcbServiceInfo,
     EdcbTunerProcessStatusInfo,
     EdcbTunerReserveInfo,
+    readAutoAddData,
+    readManualAutoAddData,
     readNotifySrvInfo,
+    readRecFileInfo,
     readReserveData,
     readServiceEventInfo,
     readServiceInfo,
@@ -40,6 +46,10 @@ const CMD_EPG_SRV_ENUM_TUNER_PROCESS = 1066;
 const CMD_EPG_SRV_ENUM_SERVICE = 1021;
 const CMD_EPG_SRV_ENUM_PG_INFO_EX = 1029;
 const CMD_EPG_SRV_ENUM_RESERVE2 = 2011;
+const CMD_EPG_SRV_ENUM_RECINFO_BASIC2 = 2020;
+const CMD_EPG_SRV_GET_RECINFO2 = 2024;
+const CMD_EPG_SRV_ENUM_AUTO_ADD2 = 2131;
+const CMD_EPG_SRV_ENUM_MANU_ADD2 = 2141;
 const CMD_EPG_SRV_GET_STATUS_NOTIFY2 = 2200;
 const CMD_EPG_SRV_ADD_RESERVE2 = 2013;
 const CMD_EPG_SRV_CHG_RESERVE2 = 2015;
@@ -268,6 +278,67 @@ export class CtrlCmdClient implements ICtrlCmdClient {
             throw new CtrlCmdError(`CtrlCmd EnumReserve の応答版 ${ver} が ${EDCB_CTRL_CMD_VER} 未満`);
         }
         return r.readVector(readReserveData);
+    }
+
+    /**
+     * 録画済み情報の一覧を取得する (参照: sendEnumRecInfoBasic)。programInfo と errInfo は含まれない。読み取り専用
+     * @return Promise<EdcbRecFileInfo[]>
+     */
+    public async enumRecInfoBasic(): Promise<EdcbRecFileInfo[]> {
+        const { ret, body } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_ENUM_RECINFO_BASIC2, true));
+        this.assertSuccess(CMD_EPG_SRV_ENUM_RECINFO_BASIC2, ret);
+        const r = new CtrlCmdReader(body);
+        const ver = r.readUshort();
+        if (ver < EDCB_CTRL_CMD_VER) {
+            throw new CtrlCmdError(`CtrlCmd EnumRecInfoBasic の応答版 ${ver} が ${EDCB_CTRL_CMD_VER} 未満`);
+        }
+        return r.readVector(readRecFileInfo);
+    }
+
+    /**
+     * 録画済み情報を 1 件取得する (参照: sendGetRecInfo)。番組情報とエラー情報 (errInfo) を含む。読み取り専用
+     * @param id: number
+     * @return Promise<EdcbRecFileInfo>
+     */
+    public async getRecInfo(id: number): Promise<EdcbRecFileInfo> {
+        const { ret, body } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_GET_RECINFO2, true, w => { w.writeInt(id); }));
+        this.assertSuccess(CMD_EPG_SRV_GET_RECINFO2, ret);
+        const r = new CtrlCmdReader(body);
+        const ver = r.readUshort();
+        if (ver < EDCB_CTRL_CMD_VER) {
+            throw new CtrlCmdError(`CtrlCmd GetRecInfo の応答版 ${ver} が ${EDCB_CTRL_CMD_VER} 未満`);
+        }
+        return readRecFileInfo(r);
+    }
+
+    /**
+     * 自動予約 (EPG 自動予約) の一覧を取得する (参照: sendEnumAutoAdd)。読み取り専用
+     * @return Promise<EdcbAutoAddData[]>
+     */
+    public async enumAutoAdd(): Promise<EdcbAutoAddData[]> {
+        const { ret, body } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_ENUM_AUTO_ADD2, true));
+        this.assertSuccess(CMD_EPG_SRV_ENUM_AUTO_ADD2, ret);
+        const r = new CtrlCmdReader(body);
+        const ver = r.readUshort();
+        if (ver < EDCB_CTRL_CMD_VER) {
+            throw new CtrlCmdError(`CtrlCmd EnumAutoAdd の応答版 ${ver} が ${EDCB_CTRL_CMD_VER} 未満`);
+        }
+        return r.readVector(readAutoAddData);
+    }
+
+    /**
+     * 自動予約 (プログラム) の一覧を取得する (参照: sendEnumManualAdd)。読み取り専用
+     * @return Promise<EdcbManualAutoAddData[]>
+     */
+    public async enumManualAdd(): Promise<EdcbManualAutoAddData[]> {
+        const { ret, body } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_ENUM_MANU_ADD2, true));
+        this.assertSuccess(CMD_EPG_SRV_ENUM_MANU_ADD2, ret);
+        const r = new CtrlCmdReader(body);
+        const ver = r.readUshort();
+        if (ver < EDCB_CTRL_CMD_VER) {
+            throw new CtrlCmdError(`CtrlCmd EnumManualAdd の応答版 ${ver} が ${EDCB_CTRL_CMD_VER} 未満`);
+        }
+        return r.readVector(readManualAutoAddData);
     }
 
     /**

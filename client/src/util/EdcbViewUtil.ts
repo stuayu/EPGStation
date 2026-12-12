@@ -746,3 +746,142 @@ export const describeEdcbTuner = (tuner: apid.EdcbActivityTuner): EdcbTunerView 
  * @return boolean
  */
 export const shouldShowEdcbActivity = (status: apid.EdcbStatus | null | undefined): boolean => shouldShowEdcbControl(status);
+
+// -----------------------------------------------------------------------------
+// EDCB の録画結果・自動予約
+// -----------------------------------------------------------------------------
+
+/** 録画結果 1 ページの件数 */
+export const EDCB_RESULT_PAGE_SIZE = 20;
+
+export type EdcbResultFilter = 'all' | 'problem' | 'error';
+
+/** 録画結果の絞り込みの選択肢 (表示名つき) */
+export const EDCB_RESULT_FILTERS: readonly { value: EdcbResultFilter; label: string }[] = Object.freeze([
+    { value: 'all', label: 'すべて' },
+    { value: 'problem', label: '注意と失敗' },
+    { value: 'error', label: '失敗のみ' },
+]);
+
+/**
+ * 録画結果の状態チップの色 (正常は success、注意は warning、失敗は error)
+ * @param level: apid.EdcbRecResultItem['level']
+ * @return string
+ */
+export const describeEdcbRecResultColor = (level: apid.EdcbRecResultItem['level']): string => {
+    switch (level) {
+        case 'error':
+            return 'error';
+        case 'warn':
+            return 'warning';
+        default:
+            return 'success';
+    }
+};
+
+/**
+ * 録画の長さ (分)。1 時間以上は「1時間30分」
+ * @param millis: number 開始から終了までのミリ秒
+ * @return string
+ */
+export const formatEdcbDuration = (millis: number): string => {
+    const minutes = Math.max(Math.round(millis / 60000), 0);
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    if (hours === 0) return `${minutes}分`;
+
+    return rest === 0 ? `${hours}時間` : `${hours}時間${rest}分`;
+};
+
+/**
+ * 録画結果 1 件の品質の一文 (ドロップ・スクランブル)。どちらも 0 なら「ドロップなし」
+ * @param item: apid.EdcbRecResultItem
+ * @return string
+ */
+export const describeEdcbRecResultQuality = (item: Pick<apid.EdcbRecResultItem, 'drops' | 'scrambles'>): string =>
+    item.drops === 0 && item.scrambles === 0 ? 'ドロップなし' : `ドロップ ${formatEdcbCount(item.drops)} / スクランブル ${formatEdcbCount(item.scrambles)}`;
+
+/**
+ * 録画結果のページ数 (1 以上)
+ * @param total: number
+ * @return number
+ */
+export const resolveEdcbResultPages = (total: number): number => Math.max(Math.ceil(total / EDCB_RESULT_PAGE_SIZE), 1);
+
+const DAYS_OF_WEEK = ['日', '月', '火', '水', '木', '金', '土'];
+
+/**
+ * 曜日 (0 = 日曜) の一覧を「月・金」に。空は「毎日」ではなく「指定なし」
+ * @param days: readonly number[]
+ * @return string
+ */
+export const formatEdcbDaysOfWeek = (days: readonly number[]): string => {
+    if (days.length === 0) return '指定なし';
+    if (days.length === 7) return '毎日';
+
+    return days.map(day => DAYS_OF_WEEK[day] ?? '?').join('・');
+};
+
+/**
+ * その日の 0 時からの秒を「HH:MM」に (24 時以上は 24:30 のまま)
+ * @param sec: number
+ * @return string
+ */
+export const formatEdcbSecOfDay = (sec: number): string => {
+    const total = Math.max(Math.floor(sec / 60), 0);
+
+    return `${Math.floor(total / 60).toString().padStart(2, '0')}:${(total % 60).toString().padStart(2, '0')}`;
+};
+
+export interface EdcbAutoAddView {
+    /** 見出し (キーワード。無ければ「(キーワードなし)」) */
+    title: string;
+    /** 検索の方法 (正規表現・番組名のみ・大文字小文字を区別・あいまい) */
+    methods: string[];
+    /** 絞り込み条件 (局・ジャンル・日時) */
+    conditions: string[];
+    /** 状態 (無効・録画しない) のチップ */
+    flags: string[];
+}
+
+/**
+ * 自動予約 1 件の表示
+ * @param item: apid.EdcbAutoAddItem
+ * @return EdcbAutoAddView
+ */
+export const describeEdcbAutoAdd = (item: apid.EdcbAutoAddItem): EdcbAutoAddView => {
+    const methods: string[] = [];
+    if (item.regExp === true) methods.push('正規表現');
+    if (item.titleOnly === true) methods.push('番組名のみ');
+    if (item.caseSensitive === true) methods.push('大文字小文字を区別');
+    if (item.aimai === true) methods.push('あいまい検索');
+
+    const conditions: string[] = [];
+    if (item.serviceCount > 0) conditions.push(`${formatEdcbCount(item.serviceCount)} 局`);
+    if (item.contentCount > 0) conditions.push(`ジャンル ${formatEdcbCount(item.contentCount)} 件`);
+    if (item.dateCount > 0) conditions.push(`日時 ${formatEdcbCount(item.dateCount)} 件`);
+
+    const flags: string[] = [];
+    if (item.disabled === true) flags.push('無効');
+    if (item.recEnabled === false) flags.push('録画しない');
+
+    return { title: item.keyword !== '' ? item.keyword : '(キーワードなし)', methods, conditions, flags };
+};
+
+/**
+ * 曜日指定の自動予約 1 件の一行表示 (「月・金 07:00 (30分) 局名」)
+ * @param item: apid.EdcbManualAddItem
+ * @return string
+ */
+export const describeEdcbManualAdd = (item: apid.EdcbManualAddItem): string => {
+    const station = item.stationName !== '' ? ` ${item.stationName}` : '';
+
+    return `${formatEdcbDaysOfWeek(item.daysOfWeek)} ${formatEdcbSecOfDay(item.startSec)} (${formatEdcbDuration(item.durationSec * 1000)})${station}`;
+};
+
+/**
+ * 結果・自動予約の欄を出すか。制御が許可されているときだけ
+ * @param status: apid.EdcbStatus | null | undefined
+ * @return boolean
+ */
+export const shouldShowEdcbInfoPanels = (status: apid.EdcbStatus | null | undefined): boolean => shouldShowEdcbControl(status);

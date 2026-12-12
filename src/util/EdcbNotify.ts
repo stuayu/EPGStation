@@ -98,3 +98,52 @@ export const describeEdcbNotify = (info: EdcbNotifyInput): EdcbNotifyDescription
 
     return { kind, message, level, minor };
 };
+
+// -----------------------------------------------------------------------------
+// 録画済み情報 (録画結果) の状態
+// -----------------------------------------------------------------------------
+
+export interface EdcbRecStatusDescription {
+    level: EdcbNotifyLevel;
+    /** 状態の短い名前 (一覧のチップ用) */
+    label: string;
+}
+
+/**
+ * EDCB の録画結果の状態 (RecFileInfo.recStatus) の分類。EDCB の録画結果に付くコメントは状態ごとに決まっており、
+ * 実機で確認した対応 (1 録画終了 / 3 録画中にキャンセル / 4 次の予約のためキャンセル / 5 録画時間に未起動 /
+ * 6 開始時間変更 / 7 チューナー不足 / 9 番組情報を確認できず / 11 空き容量不足で別フォルダ /
+ * 12 録画開始処理に失敗 / 13 一部のみ録画 / 15 ファイル保存で致命的エラー) を使う。未知の状態は
+ * コメントに失敗を表す語があれば error
+ * @param recStatus: number
+ * @param comment: string
+ * @return EdcbRecStatusDescription
+ */
+export const describeEdcbRecStatus = (recStatus: number, comment: string): EdcbRecStatusDescription => {
+    switch (recStatus) {
+        case 1:
+            return { level: 'info', label: '正常' };
+        case 6:
+            return { level: 'info', label: '開始時間変更' };
+        case 3:
+            return { level: 'warn', label: '途中でキャンセル' };
+        case 4:
+            return { level: 'warn', label: '次の予約のためキャンセル' };
+        case 5:
+            return { level: 'warn', label: '未起動の可能性' };
+        case 9:
+            return { level: 'warn', label: '番組情報を確認できず' };
+        case 11:
+            return { level: 'warn', label: '別フォルダへ保存' };
+        case 13:
+            return { level: 'warn', label: '一部のみ録画' };
+        case 7:
+            return { level: 'error', label: 'チューナー不足' };
+        case 12:
+            return { level: 'error', label: '録画開始に失敗' };
+        case 15:
+            return { level: 'error', label: '保存でエラー' };
+        default:
+            return { level: ERROR_PATTERN.test(comment) === true ? 'error' : 'info', label: comment !== '' ? comment : `状態 ${recStatus}` };
+    }
+};
