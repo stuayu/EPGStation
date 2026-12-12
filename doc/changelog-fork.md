@@ -278,7 +278,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 ### ダッシュボードに「EDCB の状況」ウィジェットを追加した (2026-12-12)
 
 - **内容**: 予約画面の「EDCB の状況」と同じ情報 (待機中 / 録画中 / EPG 取得中、起動中のチューナーの番組・ドロップ・スクランブル・信号、最近の通知。失敗は赤) を、ダッシュボードのウィジェット (種別 `edcbActivity`、設定は通知の件数 1〜20・既定 5) として出す。予約情報の更新など目立たない通知は出さない。10 秒おきに更新、開いたあとの失敗はスナックバーでも知らせる。
-- **標準レイアウト**: 組み込み初期レイアウトの最下段 (desktop / tablet / mobile) に入れた。保存済みのレイアウト (利用者・共通の既定) には自動で追加されないので、ビルダーの「システム」から追加する。
+- **標準レイアウト**: 組み込み初期レイアウト (クライアントの `builtinDashboardLayout.ts` と、サーバーが共通の既定として返す `src/shared/dashboard/BuiltinDashboardLayout.ts` の両方) の最下段 (desktop / tablet / mobile) に入れた。保存済みのレイアウト (利用者・共通の既定) には自動で追加されないので、ビルダーの「システム」から追加する。
 - **許可**: `edcb.allowControl` が true でない (または `edcb.ctrlUrl` 未設定) ときは「EDCB の操作が許可されていません」を出し、EDCB の状況は取りに行かない。
 - **変更箇所**: `src/shared/dashboard` (種別・レジストリ)、`api.yml` (種別の enum)、`client/.../widgets` (本体・設定の正規化・登録)。
 - **テスト**: `test/ut/dashboard-widget-settings.test.js`、`test/e2e/epg-dashboard.spec.mjs`。
