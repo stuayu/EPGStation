@@ -490,11 +490,29 @@ const captureRequests = (page, method, pathPrefix) => {
     return captured;
 };
 
+/** EDCB の動作状況 (何もしていない) */
+const idleActivity = { watching: true, serverStatus: 'normal', events: [], tuners: [] };
+
+/** 録画中・失敗の通知・目立たない通知を含む動作状況 */
+const busyActivity = {
+    watching: true,
+    serverStatus: 'recording',
+    events: [
+        { count: 12, kind: '録画の終了', time: now - 60000, message: 'チューナーのオープンに失敗しました', level: 'error', minor: false },
+        { count: 11, kind: '予約情報の更新', time: now - 120000, message: '予約情報の更新', level: 'info', minor: true },
+        { count: 10, kind: '録画の開始', time: now - 3600000, message: '録画開始 ニュース', level: 'info', minor: false },
+    ],
+    tuners: [
+        { tunerId: 65537, tunerName: 'BonDriver_NetworkProxy_00_Fukushima.dll', recording: true, epgCap: false, drop: 12, scramble: 3, signalLevel: 23.4, reserveId: 101, title: '制御できる番組', stationName: '試験用テレビ', startAt: now - 600000, endAt: now + 3000000 },
+    ],
+};
+
 /** 制御モードの予約画面を開くためのスタブ (予約画面の既定 + EDCB 制御) */
 const stubEdcbControlPage = (mockApi, { status = controlStatus, reserves = controlReserves } = {}) => {
     stubReservesPage(mockApi);
     mockApi.set('GET /api/edcb/status', { json: status });
     mockApi.set('GET /api/edcb/control/reserves', { json: reserves });
+    mockApi.set('GET /api/edcb/control/activity', { json: idleActivity });
     mockApi.set('POST /api/edcb/control/reserves', { status: 201, json: { reserveId: 104 } });
     mockApi.set('PUT /api/edcb/control/reserves/101', { json: { code: 200 } });
     mockApi.set('PUT /api/edcb/control/reserves/102', { json: { code: 200 } });
@@ -728,6 +746,59 @@ test('予約画面: EDCB の一覧の取得が遅いあいだは「読み込み�
     await expect(overview.getByText('EDCB の予約を読み込み中')).toBeVisible();
     await expect(overview.locator('tbody tr')).toHaveCount(2);
     await expect(overview.getByText('EDCB の予約を読み込み中')).toHaveCount(0);
+});
+
+test('予約画面: EDCB の状況に、録画中の状態・チューナー・失敗の通知が出る (目立たない通知は隠す)', async ({ page, mockApi }) => {
+    stubEdcbControlPage(mockApi);
+    mockApi.set('GET /api/edcb/control/activity', { json: busyActivity });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/reserves');
+
+    const card = page.getByTestId('edcb-activity');
+    await expect(card).toBeVisible();
+    await expect(card.getByText('録画中', { exact: true }).first()).toBeVisible();
+    // チューナー: 名前 (.dll なし)・録画している番組・ドロップなどの品質
+    await expect(card.getByText('BonDriver_NetworkProxy_00_Fukushima')).toBeVisible();
+    await expect(card.getByText('制御できる番組 (試験用テレビ)')).toBeVisible();
+    await expect(card.getByText('ドロップ 12 / スクランブル 3 / 信号 23.4')).toBeVisible();
+    // 失敗の通知は出て、目立たない予約情報の更新は既定で隠す
+    await expect(card.getByText('チューナーのオープンに失敗しました')).toBeVisible();
+    await expect(card.getByText('録画開始 ニュース')).toBeVisible();
+    await expect(card.getByText('予約情報の更新', { exact: true })).toHaveCount(0);
+    // スイッチで出せる
+    await card.getByLabel('予約情報の更新も表示').click();
+    await expect(card.locator('.event-message', { hasText: '予約情報の更新' })).toBeVisible();
+});
+
+test('予約画面: EDCB の状況が取れなければ欄を出さず、予約の一覧は出る', async ({ page, mockApi }) => {
+    stubEdcbControlPage(mockApi);
+    mockApi.set('GET /api/edcb/control/activity', { status: 502, json: { code: 502, message: 'EdcbRequestFailed: x' } });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/reserves');
+
+    await expect(edcbControlOverview(page)).toBeVisible();
+    await expect(page.getByTestId('edcb-activity')).toHaveCount(0);
+});
+
+test('予約画面: allowControl:false では EDCB の状況を出さない (取りにも行かない)', async ({ page, mockApi }) => {
+    stubEdcbControlPage(mockApi, { status: { configured: true, showReserves: true, allowImport: true, allowControl: false } });
+    const requests = [];
+    page.on('request', request => {
+        if (new URL(request.url()).pathname === '/api/edcb/control/activity') requests.push(request.url());
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/reserves');
+    await expect(page.getByTestId('edcb-activity')).toHaveCount(0);
+    expect(requests.length).toBe(0);
+});
+
+test('予約画面: 狭い画面 (320px) でも EDCB の状況が横スクロールしない', async ({ page, mockApi }) => {
+    stubEdcbControlPage(mockApi);
+    mockApi.set('GET /api/edcb/control/activity', { json: busyActivity });
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto('/#/reserves');
+    await expect(page.getByTestId('edcb-activity')).toBeVisible();
+    await expectNoPageOverflow(page);
 });
 
 for (const width of [320, 390]) {

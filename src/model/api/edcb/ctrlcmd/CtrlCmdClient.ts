@@ -10,10 +10,14 @@ import {
     EdcbReserveData,
     EdcbServiceEventInfo,
     EdcbServiceInfo,
+    EdcbTunerProcessStatusInfo,
+    EdcbTunerReserveInfo,
     readNotifySrvInfo,
     readReserveData,
     readServiceEventInfo,
     readServiceInfo,
+    readTunerProcessStatusInfo,
+    readTunerReserveInfo,
     writeReserveData,
 } from './CtrlCmdStructs';
 import ICtrlCmdClient from './ICtrlCmdClient';
@@ -31,6 +35,8 @@ export const EDCB_CTRL_CMD_MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 
 // 使うコマンドのみ (参照の __CMD_EPG_SRV_* から該当分)
 const CMD_EPG_SRV_DEL_RESERVE = 1014;
+const CMD_EPG_SRV_ENUM_TUNER_RESERVE = 1016;
+const CMD_EPG_SRV_ENUM_TUNER_PROCESS = 1066;
 const CMD_EPG_SRV_ENUM_SERVICE = 1021;
 const CMD_EPG_SRV_ENUM_PG_INFO_EX = 1029;
 const CMD_EPG_SRV_ENUM_RESERVE2 = 2011;
@@ -262,6 +268,26 @@ export class CtrlCmdClient implements ICtrlCmdClient {
             throw new CtrlCmdError(`CtrlCmd EnumReserve の応答版 ${ver} が ${EDCB_CTRL_CMD_VER} 未満`);
         }
         return r.readVector(readReserveData);
+    }
+
+    /**
+     * 起動中のチューナー (録画・EPG 取得中の子プロセス) の状態一覧を取得する (参照: sendEnumTunerProcess)。読み取り専用
+     * @return Promise<EdcbTunerProcessStatusInfo[]>
+     */
+    public async enumTunerProcess(): Promise<EdcbTunerProcessStatusInfo[]> {
+        const { ret, body } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_ENUM_TUNER_PROCESS, false));
+        this.assertSuccess(CMD_EPG_SRV_ENUM_TUNER_PROCESS, ret);
+        return new CtrlCmdReader(body).readVector(readTunerProcessStatusInfo);
+    }
+
+    /**
+     * チューナーごとの予約の割り当て一覧を取得する (参照: sendEnumTunerReserve)。読み取り専用
+     * @return Promise<EdcbTunerReserveInfo[]>
+     */
+    public async enumTunerReserve(): Promise<EdcbTunerReserveInfo[]> {
+        const { ret, body } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_ENUM_TUNER_RESERVE, false));
+        this.assertSuccess(CMD_EPG_SRV_ENUM_TUNER_RESERVE, ret);
+        return new CtrlCmdReader(body).readVector(readTunerReserveInfo);
     }
 
     /**

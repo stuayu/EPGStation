@@ -36,6 +36,12 @@ export default interface IEdcbApiModel {
      */
     syncDrops(): Promise<apid.EdcbDropSyncResult>;
     /**
+     * EDCB の動作状況 (通常 / 録画中 / EPG 取得中)・直近の通知 (チューナーのオープン失敗などのメッセージ)・
+     * 起動中のチューナーの状態を取得する (読み取り専用)。edcb.allowControl が false のときは 403、通信失敗は 502
+     * @return Promise<apid.EdcbActivity>
+     */
+    getControlActivity(): Promise<apid.EdcbActivity>;
+    /**
      * EDCB の予約一覧を制御用形式で取得する (読み取り専用)。
      * edcb.allowControl が true でないときは 403、通信失敗は 502
      * @return Promise<apid.EdcbControlReserves>

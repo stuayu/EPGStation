@@ -5,8 +5,9 @@ import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
 import IChannelDB from '../../db/IChannelDB';
 import IProgramDB from '../../db/IProgramDB';
-import { EDCB_NOTIFY_UPDATE_RESERVE_INFO, EdcbEventInfo, EdcbReserveData, EdcbServiceEventInfo } from './ctrlcmd/CtrlCmdStructs';
+import { EDCB_NOTIFY_UPDATE_RESERVE_INFO, EdcbEventInfo, EdcbNotifySrvInfo, EdcbReserveData, EdcbServiceEventInfo } from './ctrlcmd/CtrlCmdStructs';
 import ICtrlCmdClient from './ctrlcmd/ICtrlCmdClient';
+import { describeEdcbNotify, resolveEdcbServerStatus, EdcbServerStatus } from '../../../util/EdcbNotify';
 import { EDCB_NOT_CONFIGURED, EDCB_REQUEST_FAILED } from './EdcbClient';
 import {
     EDCB_CONTROL_BAD_REQUEST,
@@ -199,10 +200,15 @@ export default class EdcbControlModel implements IEdcbControlModel {
     public static readonly NOTIFY_POLL_TIMEOUT_MS = 55 * 1000;
     public static readonly NOTIFY_INITIAL_TIMEOUT_MS = 10 * 1000;
     public static readonly NOTIFY_RETRY_DELAY_MS = 10 * 1000;
-    /** 一覧が使われなくなってから監視をやめるまでの時間 (使われたら次の取得で再開する) */
-    public static readonly NOTIFY_IDLE_STOP_MS = 30 * 60 * 1000;
+    /** 画面に出す通知の保持件数 */
+    public static readonly ACTIVITY_EVENT_LIMIT = 100;
+    /** チューナーの状態の短時間キャッシュ (画面の定期更新が重なっても EDCB へ問い合わせ直さない) */
+    public static readonly ACTIVITY_TUNER_TTL_MS = 3 * 1000;
     private notifyWatcher: { key: string; stopped: boolean; healthy: boolean } | null = null;
-    private lastReservesUsedAt: number = 0;
+    /** 受け取った通知 (古い順)。画面の「EDCB の状況」に出す */
+    private activityEvents: apid.EdcbActivityEvent[] = [];
+    private serverStatus: EdcbServerStatus = 'unknown';
+    private tunersCache: { key: string; at: number; value: apid.EdcbActivityTuner[] } | null = null;
     /** 破棄のたびに増やす。破棄前に始まった問い合わせの結果でキャッシュを上書きしないため */
     private reservesCacheGeneration: number = 0;
 
@@ -298,7 +304,6 @@ export default class EdcbControlModel implements IEdcbControlModel {
         this.assertControlEnabled();
 
         const key = String(this.configuration.getConfig().edcb?.ctrlUrl ?? '').trim();
-        this.lastReservesUsedAt = Date.now();
         this.ensureNotifyWatcher(key);
         const watched = this.notifyWatcher !== null && this.notifyWatcher.key === key && this.notifyWatcher.healthy === true;
         const ttl = watched === true ? Math.max(this.reservesCacheTtlMs, EdcbControlModel.RESERVES_CACHE_WATCHED_TTL_MS) : this.reservesCacheTtlMs;
@@ -359,7 +364,7 @@ export default class EdcbControlModel implements IEdcbControlModel {
         this.log.system.info('edcb control: notify watcher started');
         while (watcher.stopped === false) {
             const edcb = this.configuration.getConfig().edcb;
-            if (edcb?.allowControl === false || String(edcb?.ctrlUrl ?? '').trim() !== watcher.key || Date.now() - this.lastReservesUsedAt > EdcbControlModel.NOTIFY_IDLE_STOP_MS) {
+            if (edcb?.allowControl === false || String(edcb?.ctrlUrl ?? '').trim() !== watcher.key) {
                 break;
             }
             try {
@@ -374,6 +379,9 @@ export default class EdcbControlModel implements IEdcbControlModel {
                         throw new Error('EDCB の通知の現在値を取得できなかった');
                     }
                     count = current.count;
+                    if (current.notifyId === 100) {
+                        this.serverStatus = resolveEdcbServerStatus(current.param1);
+                    }
                     watcher.healthy = true;
                     this.invalidateReservesCache(); // 同期前に取った一覧は信用しない
                     continue;
@@ -386,6 +394,7 @@ export default class EdcbControlModel implements IEdcbControlModel {
                     continue; // 変更なしのまま待ち時間が過ぎた。続けて待つ
                 }
                 count = info.count;
+                this.recordNotify(info);
                 if (info.notifyId === EDCB_NOTIFY_UPDATE_RESERVE_INFO) {
                     this.invalidateReservesCache();
                 }
@@ -409,6 +418,117 @@ export default class EdcbControlModel implements IEdcbControlModel {
             this.notifyWatcher = null;
         }
         this.log.system.info('edcb control: notify watcher stopped');
+    }
+
+    /**
+     * 通知を画面向けに記録する (状態の変化は現在の状態も更新する)。失敗・異常はシステムログにも残す
+     * @param info: EdcbNotifySrvInfo
+     */
+    private recordNotify(info: EdcbNotifySrvInfo): void {
+        if (info.notifyId === 100) {
+            this.serverStatus = resolveEdcbServerStatus(info.param1);
+        }
+        const described = describeEdcbNotify(info);
+        this.activityEvents.push({
+            count: info.count,
+            kind: described.kind,
+            time: info.time,
+            message: described.message,
+            level: described.level,
+            minor: described.minor,
+        });
+        if (this.activityEvents.length > EdcbControlModel.ACTIVITY_EVENT_LIMIT) {
+            this.activityEvents.splice(0, this.activityEvents.length - EdcbControlModel.ACTIVITY_EVENT_LIMIT);
+        }
+        if (described.level === 'error') {
+            this.log.system.error(`edcb notify: ${described.kind}: ${described.message}`);
+        }
+    }
+
+    /**
+     * 通知の監視を始める (サービス起動時に呼ぶ)。制御が無効・未設定なら何もしない
+     */
+    public startNotifyWatch(): void {
+        const edcb = this.configuration.getConfig().edcb;
+        const key = String(edcb?.ctrlUrl ?? '').trim();
+        if (edcb?.allowControl === false || key === '') {
+            return;
+        }
+        this.ensureNotifyWatcher(key);
+    }
+
+    /**
+     * EDCB の動作状況 (録画中など)・直近の通知・起動中のチューナーの状態を返す。読み取り専用
+     * @return Promise<apid.EdcbActivity>
+     */
+    public async getActivity(): Promise<apid.EdcbActivity> {
+        this.assertControlEnabled();
+        const key = String(this.configuration.getConfig().edcb?.ctrlUrl ?? '').trim();
+        this.ensureNotifyWatcher(key);
+
+        const tuners = await this.getActivityTuners(key);
+        const watching = this.notifyWatcher !== null && this.notifyWatcher.key === key && this.notifyWatcher.healthy === true;
+
+        // 起動中のチューナーがあるのに状態が通常のままなら、実際の状態を優先する
+        let serverStatus = this.serverStatus;
+        if (tuners.some(tuner => tuner.recording === true) === true) {
+            serverStatus = 'recording';
+        } else if (tuners.some(tuner => tuner.epgCap === true) === true && serverStatus === 'normal') {
+            serverStatus = 'epgcap';
+        }
+
+        return { watching, serverStatus, events: [...this.activityEvents].reverse(), tuners };
+    }
+
+    /**
+     * 起動中のチューナーの状態に、チューナー名と今録画している予約を付けて返す (短時間キャッシュ)
+     * @param key: string 接続先
+     * @return Promise<apid.EdcbActivityTuner[]>
+     */
+    private async getActivityTuners(key: string): Promise<apid.EdcbActivityTuner[]> {
+        const cache = this.tunersCache;
+        if (cache !== null && cache.key === key && Date.now() - cache.at < EdcbControlModel.ACTIVITY_TUNER_TTL_MS) {
+            return cache.value;
+        }
+
+        const [processes, tunerReserves] = await this.withClient(async client => {
+            const processList = await client.enumTunerProcess();
+            // 起動中のものがなければ、割り当ての問い合わせは要らない
+            const reserveList = processList.length > 0 ? await client.enumTunerReserve() : [];
+
+            return [processList, reserveList] as const;
+        });
+
+        let reserves: apid.EdcbControlReserveItem[] = [];
+        if (processes.length > 0) {
+            reserves = (await this.getReserves()).reserves;
+        }
+        const now = Date.now();
+        const tuners: apid.EdcbActivityTuner[] = processes.map(process => {
+            const assignment = tunerReserves.find(item => item.tunerId === process.tunerId);
+            const running =
+                assignment === undefined
+                    ? undefined
+                    : reserves.find(reserve => assignment.reserveIds.includes(reserve.reserveId) && reserve.enabled === true && reserve.startAt <= now && now < reserve.endAt);
+
+            return {
+                tunerId: process.tunerId,
+                tunerName: assignment?.tunerName ?? null,
+                recording: process.recFlag,
+                epgCap: process.epgCapFlag,
+                drop: Number(process.drop),
+                scramble: Number(process.scramble),
+                signalLevel: Math.round(process.signalLevel * 100) / 100,
+                reserveId: running?.reserveId ?? null,
+                title: running?.title ?? null,
+                stationName: running?.stationName ?? null,
+                startAt: running?.startAt ?? null,
+                endAt: running?.endAt ?? null,
+            };
+        });
+        this.tunersCache = { key, at: Date.now(), value: tuners };
+
+        return tuners;
     }
 
     /** 待っているあいだに止められたか (非同期の待ちの前後で値が変わるため関数で読む) */

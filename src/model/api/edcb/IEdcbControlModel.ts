@@ -12,6 +12,16 @@ export default interface IEdcbControlModel {
      */
     getReserves(): Promise<apid.EdcbControlReserves>;
     /**
+     * EDCB の動作状況 (録画中など)・直近の通知 (チューナーのオープン失敗などのメッセージ)・
+     * 起動中のチューナーの状態 (ドロップ・スクランブル・信号レベル) を返す。読み取り専用
+     * @return Promise<apid.EdcbActivity>
+     */
+    getActivity(): Promise<apid.EdcbActivity>;
+    /**
+     * EDCB の更新通知の監視を始める (サービス起動時に呼ぶ)。制御が無効・未設定なら何もしない
+     */
+    startNotifyWatch(): void;
+    /**
      * EDCB に予約を追加する。追加後、同じ局・同じイベントの予約 ID を引いて返す
      * (見つからなければ null)
      * @param option: apid.EdcbControlReserveAddOption

@@ -409,3 +409,73 @@ export const readNotifySrvInfo = (r: CtrlCmdReader): EdcbNotifySrvInfo => {
     r.popLimit();
     return { notifyId, time, param1, param2, count, param4, param5, param6 };
 };
+
+/** 起動中のチューナー (録画・EPG 取得をしている子プロセス) の状態 (参照: TunerProcessStatusInfo) */
+export interface EdcbTunerProcessStatusInfo {
+    tunerId: number;
+    processId: number;
+    /** ドロップの累計 */
+    drop: bigint;
+    /** スクランブルの累計 */
+    scramble: bigint;
+    /** 信号レベル (dB など。ドライバー依存) */
+    signalLevel: number;
+    space: number;
+    ch: number;
+    onid: number;
+    tsid: number;
+    /** 録画中か */
+    recFlag: boolean;
+    /** EPG 取得中か */
+    epgCapFlag: boolean;
+}
+
+/**
+ * 起動中のチューナーの状態を読む (参照: __readTunerProcessStatusInfo)。
+ * 信号レベルは IEEE 754 の float32 をビットのまま uint で受けて戻す
+ * @param r: CtrlCmdReader
+ * @return EdcbTunerProcessStatusInfo
+ */
+export const readTunerProcessStatusInfo = (r: CtrlCmdReader): EdcbTunerProcessStatusInfo => {
+    const structEnd = r.readStructIntro();
+    r.pushLimit(structEnd);
+    const tunerId = r.readUint();
+    const processId = r.readInt();
+    const drop = r.readLong();
+    const scramble = r.readLong();
+    const bits = Buffer.alloc(4);
+    bits.writeUInt32LE(r.readUint(), 0);
+    const signalLevel = bits.readFloatLE(0);
+    const space = r.readInt();
+    const ch = r.readInt();
+    const onid = r.readInt();
+    const tsid = r.readInt();
+    const recFlag = r.readByte() !== 0;
+    const epgCapFlag = r.readByte() !== 0;
+    r.skipTo(structEnd); // extra_flags など以降は読み飛ばす
+    r.popLimit();
+    return { tunerId, processId, drop, scramble, signalLevel, space, ch, onid, tsid, recFlag, epgCapFlag };
+};
+
+/** チューナーごとの予約の割り当て (参照: TunerReserveInfo) */
+export interface EdcbTunerReserveInfo {
+    tunerId: number;
+    tunerName: string;
+    reserveIds: number[];
+}
+
+/**
+ * チューナーごとの予約の割り当てを読む (参照: __readTunerReserveInfo)
+ * @param r: CtrlCmdReader
+ * @return EdcbTunerReserveInfo
+ */
+export const readTunerReserveInfo = (r: CtrlCmdReader): EdcbTunerReserveInfo => {
+    const structEnd = r.readStructIntro();
+    r.pushLimit(structEnd);
+    const tunerId = r.readUint();
+    const tunerName = r.readString();
+    const reserveIds = r.readVector(rr => rr.readInt());
+    r.skipTo(structEnd);
+    r.popLimit();
+    return { tunerId, tunerName, reserveIds };
+};

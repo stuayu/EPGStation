@@ -8848,6 +8848,44 @@ components:
                 reserves:
                     type: array
                     items: { $ref: '#/components/schemas/EdcbControlReserveItem' }
+        EdcbActivityEvent:
+            type: object
+            required: [count, kind, time, message, level, minor]
+            properties:
+                count: { type: integer }
+                kind: { type: string }
+                time: { $ref: '#/components/schemas/UnixtimeMS' }
+                message: { type: string }
+                level: { type: string, enum: [info, warn, error] }
+                minor: { type: boolean }
+        EdcbActivityTuner:
+            type: object
+            required: [tunerId, tunerName, recording, epgCap, drop, scramble, signalLevel, reserveId, title, stationName, startAt, endAt]
+            properties:
+                tunerId: { type: integer }
+                tunerName: { type: string, nullable: true }
+                recording: { type: boolean }
+                epgCap: { type: boolean }
+                drop: { type: integer }
+                scramble: { type: integer }
+                signalLevel: { type: number }
+                reserveId: { type: integer, nullable: true }
+                title: { type: string, nullable: true }
+                stationName: { type: string, nullable: true }
+                startAt: { type: integer, nullable: true }
+                endAt: { type: integer, nullable: true }
+        EdcbActivity:
+            type: object
+            required: [watching, serverStatus, events, tuners]
+            properties:
+                watching: { type: boolean }
+                serverStatus: { type: string, enum: [normal, recording, epgcap, unknown] }
+                events:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbActivityEvent' }
+                tuners:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbActivityTuner' }
         EdcbControlReserveAddOption:
             type: object
             required: [programId]

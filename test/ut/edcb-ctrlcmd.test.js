@@ -646,3 +646,101 @@ test('getNotifySrvInfo は ret が失敗や接続断なら例外', async () => {
         failing.close();
     }
 });
+
+// --- チューナーの状態 (CMD 1066 / 1016) ---
+
+const { readTunerProcessStatusInfo, readTunerReserveInfo } = require('../../dist/model/api/edcb/ctrlcmd/CtrlCmdStructs');
+
+function tunerProcessBytes({ tunerId, drop, scramble, signal, rec, epg }) {
+    const w = new CtrlCmdWriter();
+    const inner = new CtrlCmdWriter();
+    inner.writeUint(tunerId);
+    inner.writeInt(1234);
+    inner.writeLong(BigInt(drop));
+    inner.writeLong(BigInt(scramble));
+    const f = Buffer.alloc(4);
+    f.writeFloatLE(signal, 0);
+    inner.writeUint(f.readUInt32LE(0));
+    inner.writeInt(0);
+    inner.writeInt(13);
+    inner.writeInt(32391);
+    inner.writeInt(7);
+    inner.writeByte(rec ? 1 : 0);
+    inner.writeByte(epg ? 1 : 0);
+    inner.writeUshort(0);
+    const innerBuf = inner.toBuffer();
+    w.writeInt(innerBuf.length + 4);
+    return Buffer.concat([w.toBuffer(), innerBuf]);
+}
+
+test('enumTunerProcess は CMD 1066 (版なし) を送り、ドロップ・スクランブル・信号レベル・録画中フラグを解析する', async () => {
+    let captured = null;
+    const server = await startCtrlServer((req, socket) => {
+        captured = req;
+        const items = Buffer.concat([
+            tunerProcessBytes({ tunerId: 0x10001, drop: 5, scramble: 2, signal: 23.5, rec: true, epg: false }),
+            tunerProcessBytes({ tunerId: 0x10002, drop: 0, scramble: 0, signal: 0, rec: false, epg: true }),
+        ]);
+        const head = Buffer.alloc(8);
+        head.writeIntLE(8 + items.length, 0, 4);
+        head.writeIntLE(2, 4, 4);
+        socket.end(frameResponse(1, Buffer.concat([head, items])));
+    });
+    const client = new CtrlCmdClient({ host: '127.0.0.1', port: portOf(server) }, 2000);
+    try {
+        const list = await client.enumTunerProcess();
+        assert.equal(list.length, 2);
+        assert.equal(list[0].tunerId, 0x10001);
+        assert.equal(list[0].drop, 5n);
+        assert.equal(list[0].scramble, 2n);
+        assert.equal(list[0].signalLevel, 23.5);
+        assert.equal(list[0].recFlag, true);
+        assert.equal(list[0].epgCapFlag, false);
+        assert.equal(list[1].epgCapFlag, true);
+        assert.equal(captured.toString('hex'), expectedRequest(1066, false).toString('hex'));
+    } finally {
+        server.close();
+    }
+});
+
+test('enumTunerProcess は 0 件でも空配列を返す', async () => {
+    const server = await startCtrlServer((req, socket) => {
+        const head = Buffer.alloc(8);
+        head.writeIntLE(8, 0, 4);
+        head.writeIntLE(0, 4, 4);
+        socket.end(frameResponse(1, head));
+    });
+    const client = new CtrlCmdClient({ host: '127.0.0.1', port: portOf(server) }, 2000);
+    try {
+        assert.deepEqual(await client.enumTunerProcess(), []);
+    } finally {
+        server.close();
+    }
+});
+
+test('enumTunerReserve は CMD 1016 を送り、チューナー名と割り当ての予約 ID を解析する', async () => {
+    let captured = null;
+    const server = await startCtrlServer((req, socket) => {
+        captured = req;
+        const inner = new CtrlCmdWriter();
+        inner.writeUint(3);
+        inner.writeString('BonDriver_X.dll');
+        inner.writeVector((w, id) => w.writeInt(id), [11, 22]);
+        const innerBuf = inner.toBuffer();
+        const one = new CtrlCmdWriter();
+        one.writeInt(innerBuf.length + 4);
+        const items = Buffer.concat([one.toBuffer(), innerBuf]);
+        const head = Buffer.alloc(8);
+        head.writeIntLE(8 + items.length, 0, 4);
+        head.writeIntLE(1, 4, 4);
+        socket.end(frameResponse(1, Buffer.concat([head, items])));
+    });
+    const client = new CtrlCmdClient({ host: '127.0.0.1', port: portOf(server) }, 2000);
+    try {
+        const list = await client.enumTunerReserve();
+        assert.deepEqual(list, [{ tunerId: 3, tunerName: 'BonDriver_X.dll', reserveIds: [11, 22] }]);
+        assert.equal(captured.toString('hex'), expectedRequest(1016, false).toString('hex'));
+    } finally {
+        server.close();
+    }
+});

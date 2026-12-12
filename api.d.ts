@@ -4225,6 +4225,45 @@ export interface EdcbControlReserves {
     reserves: EdcbControlReserveItem[];
 }
 
+/** EDCB から受けた通知 1 件 (録画の開始・終了、チューナーのオープン失敗などのメッセージ) */
+export interface EdcbActivityEvent {
+    /** 通知の巡回カウンタ */
+    count: number;
+    /** 通知の種類の名前 */
+    kind: string;
+    time: UnixtimeMS;
+    message: string;
+    level: 'info' | 'warn' | 'error';
+    /** 予約情報の更新など頻繁で目立たないもの (既定では隠す) */
+    minor: boolean;
+}
+
+/** EDCB の起動中のチューナー (録画・EPG 取得をしている子プロセス) の状態 */
+export interface EdcbActivityTuner {
+    tunerId: number;
+    tunerName: string | null;
+    recording: boolean;
+    epgCap: boolean;
+    drop: number;
+    scramble: number;
+    signalLevel: number;
+    reserveId: number | null;
+    title: string | null;
+    stationName: string | null;
+    startAt: UnixtimeMS | null;
+    endAt: UnixtimeMS | null;
+}
+
+/** EDCB の動作状況 (GET /api/edcb/control/activity) */
+export interface EdcbActivity {
+    /** 更新通知を受け取れているか (false のあいだは通知が欠けている可能性がある) */
+    watching: boolean;
+    serverStatus: 'normal' | 'recording' | 'epgcap' | 'unknown';
+    /** 新しい順 */
+    events: EdcbActivityEvent[];
+    tuners: EdcbActivityTuner[];
+}
+
 /** EDCB 予約追加オプション (POST /api/edcb/control/reserves) */
 export interface EdcbControlReserveAddOption {
     programId: ProgramId;

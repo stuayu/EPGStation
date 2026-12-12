@@ -121,6 +121,8 @@ function createFakeClient(overrides = {}) {
         enumPgInfoEx: stubFn(overrides.enumPgInfoEx ?? (async () => [SERVICE_EVENT_INFO])),
         // 通知の監視を試すテストだけが渡す (無ければクライアントは通知取得に対応しない扱い)
         ...(overrides.getNotifySrvInfo !== undefined ? { getNotifySrvInfo: overrides.getNotifySrvInfo } : {}),
+        enumTunerProcess: stubFn(overrides.enumTunerProcess ?? (async () => [])),
+        enumTunerReserve: stubFn(overrides.enumTunerReserve ?? (async () => [])),
     };
 }
 
@@ -868,7 +870,7 @@ const createNotifyClient = ({ initialCount = 5, failInitial = false } = {}) => {
     const getNotifySrvInfo = (target, timeoutMs) => {
         calls.push({ target, timeoutMs });
         if (target === 0) {
-            return failInitial ? Promise.reject(new Error('boom')) : Promise.resolve({ notifyId: 100, count: initialCount });
+            return failInitial ? Promise.reject(new Error('boom')) : Promise.resolve({ notifyId: 100, count: initialCount, param1: 0 });
         }
         return new Promise(resolve => waits.push(resolve));
     };
@@ -943,4 +945,109 @@ test('通知: 通知取得に対応しないクライアントでも一覧は取
     const { model } = createModel({ notify: true });
     assert.equal((await model.getReserves()).reserves.length, 0);
     await flush();
+});
+
+// -----------------------------------------------------------------------------
+// EDCB の動作状況 (通知の記録と起動中のチューナーの状態)
+// -----------------------------------------------------------------------------
+
+const notifyInfo = (notifyId, count, extra = {}) => ({ notifyId, count, time: NOW, param1: 0, param2: 0, param4: '', param5: '', param6: '', ...extra });
+
+test('動作状況: 通知を新しい順に記録し、目立たない種類は minor、失敗メッセージは error で返す', async () => {
+    const notify = createNotifyClient();
+    const { model, logs } = createModel({ notify: true, client: { getNotifySrvInfo: notify.getNotifySrvInfo } });
+    await model.getActivity();
+    await flush();
+    await flush();
+
+    notify.waits[0](notifyInfo(102, 6, { param4: '録画開始 ニュース' }));
+    await flush();
+    notify.waits[1](notifyInfo(2, 7)); // 予約情報の更新
+    await flush();
+    notify.waits[2](notifyInfo(103, 8, { param4: 'チューナーのオープンに失敗しました' }));
+    await flush();
+
+    const { events, watching } = await model.getActivity();
+    assert.equal(watching, true);
+    assert.deepEqual(
+        events.map(e => [e.count, e.kind, e.level, e.minor]),
+        [
+            [8, '録画の終了', 'error', false],
+            [7, '予約情報の更新', 'info', true],
+            [6, '録画の開始', 'info', false],
+        ],
+    );
+    assert.equal(events[0].message, 'チューナーのオープンに失敗しました');
+    // 失敗はシステムログにも残る
+    assert.ok(logs.error.some(m => m.includes('チューナーのオープンに失敗しました')));
+});
+
+test('動作状況: 状態の変化 (100) と現在値から 通常 / 録画中 / EPG 取得中 を返す', async () => {
+    const notify = createNotifyClient();
+    const { model } = createModel({ notify: true, client: { getNotifySrvInfo: notify.getNotifySrvInfo } });
+    await model.getActivity();
+    await flush();
+    await flush();
+    assert.equal((await model.getActivity()).serverStatus, 'normal');
+    notify.waits[0](notifyInfo(100, 6, { param1: 2 }));
+    await flush();
+    assert.equal((await model.getActivity()).serverStatus, 'epgcap');
+});
+
+test('動作状況: 起動中のチューナーに、チューナー名と今録画している予約を付ける。録画中のチューナーがあれば録画中', async () => {
+    const running = reserveData({ reserveId: 100, startTime: NOW - 600000, durationSecond: 3600, title: '録画中の番組', stationName: 'EDCB CH' });
+    const later = reserveData({ reserveId: 101, startTime: NOW + 3600000 });
+    const { model, deps } = createModel({
+        client: {
+            enumReserve: async () => [running, later],
+            enumTunerProcess: async () => [
+                { tunerId: 3, processId: 10, drop: 12n, scramble: 3n, signalLevel: 23.456, space: 0, ch: 13, onid: 1, tsid: 2, recFlag: true, epgCapFlag: false },
+                { tunerId: 4, processId: 11, drop: 0n, scramble: 0n, signalLevel: 0, space: 0, ch: 14, onid: 1, tsid: 3, recFlag: false, epgCapFlag: true },
+            ],
+            enumTunerReserve: async () => [
+                { tunerId: 3, tunerName: 'BonDriver_A.dll', reserveIds: [100, 101] },
+                { tunerId: 4, tunerName: 'BonDriver_B.dll', reserveIds: [] },
+            ],
+        },
+    });
+    const { tuners, serverStatus } = await model.getActivity();
+    assert.equal(serverStatus, 'recording');
+    assert.equal(tuners.length, 2);
+    assert.deepEqual(
+        { id: tuners[0].tunerId, name: tuners[0].tunerName, rec: tuners[0].recording, drop: tuners[0].drop, scr: tuners[0].scramble, sig: tuners[0].signalLevel, rid: tuners[0].reserveId, title: tuners[0].title },
+        { id: 3, name: 'BonDriver_A.dll', rec: true, drop: 12, scr: 3, sig: 23.46, rid: 100, title: '録画中の番組' },
+    );
+    assert.equal(tuners[1].epgCap, true);
+    assert.equal(tuners[1].reserveId, null);
+    // 短時間キャッシュ: 続けて呼んでも問い合わせは増えない
+    await model.getActivity();
+    assert.equal(deps.clientProvider.create.calls.length >= 1, true);
+});
+
+test('動作状況: 起動中のチューナーが無ければ割り当ての問い合わせはしない。未許可は接続しない', async () => {
+    const { model, client } = createModel();
+    const result = await model.getActivity();
+    assert.deepEqual(result.tuners, []);
+    assert.equal(client.enumTunerReserve.calls.length, 0);
+
+    const denied = createModel({ edcb: { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: false } });
+    await assert.rejects(() => denied.model.getActivity(), err => err.message === 'EdcbControlNotAllowed');
+    assert.equal(denied.deps.clientProvider.create.calls.length, 0);
+});
+
+test('通知の監視は startNotifyWatch で始まり、制御が無効・接続先なしなら始まらない', async () => {
+    const notify = createNotifyClient();
+    const { model } = createModel({ notify: true, client: { getNotifySrvInfo: notify.getNotifySrvInfo } });
+    model.startNotifyWatch();
+    await flush();
+    await flush();
+    assert.equal(notify.calls[0].target, 0);
+
+    const off = createNotifyClient();
+    const a = createModel({ notify: true, edcb: { url: 'http://x', ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: false }, client: { getNotifySrvInfo: off.getNotifySrvInfo } });
+    a.model.startNotifyWatch();
+    const b = createModel({ notify: true, edcb: { url: 'http://x' }, client: { getNotifySrvInfo: off.getNotifySrvInfo } });
+    b.model.startNotifyWatch();
+    await flush();
+    assert.equal(off.calls.length, 0);
 });

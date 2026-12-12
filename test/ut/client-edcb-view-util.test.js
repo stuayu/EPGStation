@@ -419,3 +419,73 @@ test('制御のエラーは 409/404/502/403/400 を分かる日本語の種別�
     assert.equal(util.describeEdcbControlError(httpError(503, 'EdcbIsNotConfigured')).kind, 'unconfigured');
     assert.equal(util.describeEdcbControlError(httpError(500, 'Internal Server Error')).kind, 'other');
 });
+
+// EDCB の動作状況 (録画中などの状態・通知・チューナー)
+const activityEvent = (count, level, minor, message = 'm') => ({ count, kind: 'k', time: 0, message, level, minor });
+
+test('動作状態の表示: 待機中 / 録画中 / EPG 取得中 / 不明', () => {
+    assert.equal(util.describeEdcbServerStatus('normal').label, '待機中');
+    assert.equal(util.describeEdcbServerStatus('recording').label, '録画中');
+    assert.equal(util.describeEdcbServerStatus('recording').color, 'error');
+    assert.equal(util.describeEdcbServerStatus('epgcap').label, 'EPG 取得中');
+    assert.equal(util.describeEdcbServerStatus('unknown').label, '状態不明');
+});
+
+test('通知の色は error / warning / 通常', () => {
+    assert.equal(util.describeEdcbEventColor('error'), 'error');
+    assert.equal(util.describeEdcbEventColor('warn'), 'warning');
+    assert.equal(util.describeEdcbEventColor('info'), 'grey');
+});
+
+test('通知の選択: minor は showMinor のときだけ、新しい順のまま件数を制限する', () => {
+    const events = [activityEvent(5, 'error', false), activityEvent(4, 'info', true), activityEvent(3, 'info', false), activityEvent(2, 'warn', false)];
+    assert.deepEqual(
+        util.selectEdcbActivityEvents(events, false, 10).map(e => e.count),
+        [5, 3, 2],
+    );
+    assert.deepEqual(
+        util.selectEdcbActivityEvents(events, true, 10).map(e => e.count),
+        [5, 4, 3, 2],
+    );
+    assert.deepEqual(
+        util.selectEdcbActivityEvents(events, true, 2).map(e => e.count),
+        [5, 4],
+    );
+});
+
+test('新しい失敗の検出: 初回は知らせず、あとから増えた error だけを返す', () => {
+    const events = [activityEvent(9, 'error', false), activityEvent(8, 'info', false), activityEvent(7, 'error', false)];
+    assert.deepEqual(util.findNewEdcbErrorEvents(events, null), []);
+    assert.deepEqual(
+        util.findNewEdcbErrorEvents(events, 7).map(e => e.count),
+        [9],
+    );
+    assert.deepEqual(util.findNewEdcbErrorEvents(events, 9), []);
+    assert.equal(util.maxEdcbEventCount(events), 9);
+    assert.equal(util.maxEdcbEventCount([]), 0);
+});
+
+test('チューナーの表示: 名前・状態・録画中の番組・ドロップ/スクランブル/信号', () => {
+    const base = { tunerId: 0x10001, tunerName: 'BonDriver_NetworkProxy_00_Fukushima.dll', recording: true, epgCap: false, drop: 1234, scramble: 0, signalLevel: 23.456, reserveId: 1, title: 'ニュース', stationName: 'NHK', startAt: 1, endAt: 2 };
+    const view = util.describeEdcbTuner(base);
+    assert.equal(view.name, 'BonDriver_NetworkProxy_00_Fukushima');
+    assert.equal(view.stateLabel, '録画中');
+    assert.equal(view.stateColor, 'error');
+    assert.equal(view.programText, 'ニュース (NHK)');
+    assert.equal(view.qualityText, 'ドロップ 1,234 / スクランブル 0 / 信号 23.5');
+    assert.equal(view.hasQualityIssue, true);
+
+    const epg = util.describeEdcbTuner({ ...base, tunerName: null, recording: false, epgCap: true, drop: 0, title: null, stationName: null });
+    assert.equal(epg.name, 'チューナー 10001');
+    assert.equal(epg.stateLabel, 'EPG 取得中');
+    assert.equal(epg.programText, null);
+    assert.equal(epg.hasQualityIssue, false);
+    assert.equal(util.describeEdcbTuner({ ...base, recording: false, epgCap: false, title: 'x', stationName: '' }).stateLabel, '待機');
+    assert.equal(util.describeEdcbTuner({ ...base, stationName: '' }).programText, 'ニュース');
+});
+
+test('動作状況の欄は制御が許可されているときだけ出す', () => {
+    assert.equal(util.shouldShowEdcbActivity({ configured: true, showReserves: false, allowImport: false, allowControl: true }), true);
+    assert.equal(util.shouldShowEdcbActivity({ configured: true, showReserves: true, allowImport: true, allowControl: false }), false);
+    assert.equal(util.shouldShowEdcbActivity(null), false);
+});

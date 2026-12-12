@@ -604,3 +604,145 @@ export const buildEdcbControlChgOption = (
 
     return option;
 };
+
+// -----------------------------------------------------------------------------
+// EDCB の動作状況 (録画中などの状態・通知・起動中のチューナー)
+// -----------------------------------------------------------------------------
+
+/** 動作状況の更新間隔 (ミリ秒)。サーバー側は通知を保持しているだけなので軽い */
+export const EDCB_ACTIVITY_POLL_MS = 10 * 1000;
+
+/** 動作状況の通知を最初に出す件数。超えた分は「すべて表示」で開く */
+export const EDCB_ACTIVITY_EVENT_LIMIT = 10;
+
+export interface EdcbServerStatusView {
+    label: string;
+    color: string;
+    icon: string;
+}
+
+/**
+ * EDCB の動作状態の表示 (ラベル・色・アイコン)
+ * @param status: apid.EdcbActivity['serverStatus']
+ * @return EdcbServerStatusView
+ */
+export const describeEdcbServerStatus = (status: apid.EdcbActivity['serverStatus']): EdcbServerStatusView => {
+    switch (status) {
+        case 'recording':
+            return { label: '録画中', color: 'error', icon: 'mdi-record-rec' };
+        case 'epgcap':
+            return { label: 'EPG 取得中', color: 'info', icon: 'mdi-download' };
+        case 'normal':
+            return { label: '待機中', color: 'success', icon: 'mdi-check-circle-outline' };
+        default:
+            return { label: '状態不明', color: 'grey', icon: 'mdi-help-circle-outline' };
+    }
+};
+
+/**
+ * 通知の色 (失敗は error、追従などは warning)
+ * @param level: apid.EdcbActivityEvent['level']
+ * @return string
+ */
+export const describeEdcbEventColor = (level: apid.EdcbActivityEvent['level']): string => {
+    switch (level) {
+        case 'error':
+            return 'error';
+        case 'warn':
+            return 'warning';
+        default:
+            return 'grey';
+    }
+};
+
+/**
+ * 通知の日時 (月/日 時:分:秒)
+ * @param millis: number
+ * @return string
+ */
+export const formatEdcbEventTime = (millis: number): string => {
+    const date = new Date(millis);
+    const pad = (value: number): string => value.toString().padStart(2, '0');
+
+    return `${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+};
+
+/**
+ * 画面に出す通知を選ぶ。予約情報の更新など目立たないもの (minor) は showMinor のときだけ出す。
+ * 失敗 (error) は minor でもサーバー側で minor にならないので必ず出る。新しい順のまま limit 件
+ * @param events: readonly apid.EdcbActivityEvent[] 新しい順
+ * @param showMinor: boolean
+ * @param limit: number
+ * @return apid.EdcbActivityEvent[]
+ */
+export const selectEdcbActivityEvents = (events: readonly apid.EdcbActivityEvent[], showMinor: boolean, limit: number): apid.EdcbActivityEvent[] =>
+    events.filter(event => showMinor === true || event.minor === false).slice(0, limit);
+
+/**
+ * これまでに見た通知より新しい失敗の通知 (新しい順)。最初の取得では空 (lastCount が null)。
+ * 画面を開いたあとに起きた失敗だけをスナックバーで知らせるために使う
+ * @param events: readonly apid.EdcbActivityEvent[]
+ * @param lastCount: number | null これまでに見た最大の巡回カウンタ。null は初回
+ * @return apid.EdcbActivityEvent[]
+ */
+export const findNewEdcbErrorEvents = (events: readonly apid.EdcbActivityEvent[], lastCount: number | null): apid.EdcbActivityEvent[] => {
+    if (lastCount === null) return [];
+
+    return events.filter(event => event.level === 'error' && event.count > lastCount);
+};
+
+/**
+ * 通知の最大の巡回カウンタ。通知が無ければ 0
+ * @param events: readonly apid.EdcbActivityEvent[]
+ * @return number
+ */
+export const maxEdcbEventCount = (events: readonly apid.EdcbActivityEvent[]): number => events.reduce((max, event) => Math.max(max, event.count), 0);
+
+export interface EdcbTunerView {
+    /** チューナー名 (BonDriver 名)。分からなければ「チューナー <id>」 */
+    name: string;
+    /** 録画中 / EPG 取得中 / 待機 */
+    stateLabel: string;
+    stateColor: string;
+    /** 今録画している番組 (なければ null) */
+    programText: string | null;
+    /** ドロップ・スクランブル・信号レベル */
+    qualityText: string;
+    /** ドロップかスクランブルがあるか (注意の色にする) */
+    hasQualityIssue: boolean;
+}
+
+/**
+ * 起動中のチューナー 1 台の表示
+ * @param tuner: apid.EdcbActivityTuner
+ * @return EdcbTunerView
+ */
+export const describeEdcbTuner = (tuner: apid.EdcbActivityTuner): EdcbTunerView => {
+    const name = tuner.tunerName !== null && tuner.tunerName !== '' ? tuner.tunerName.replace(/\.dll$/i, '') : `チューナー ${tuner.tunerId.toString(16).toUpperCase()}`;
+    let stateLabel = '待機';
+    let stateColor = 'grey';
+    if (tuner.recording === true) {
+        stateLabel = '録画中';
+        stateColor = 'error';
+    } else if (tuner.epgCap === true) {
+        stateLabel = 'EPG 取得中';
+        stateColor = 'info';
+    }
+    const programText = tuner.title === null ? null : tuner.stationName === null || tuner.stationName === '' ? tuner.title : `${tuner.title} (${tuner.stationName})`;
+
+    return {
+        name,
+        stateLabel,
+        stateColor,
+        programText,
+        qualityText: `ドロップ ${formatEdcbCount(tuner.drop)} / スクランブル ${formatEdcbCount(tuner.scramble)} / 信号 ${tuner.signalLevel.toFixed(1)}`,
+        hasQualityIssue: tuner.drop > 0 || tuner.scramble > 0,
+    };
+};
+
+/**
+ * 動作状況の欄を出すか。制御が許可されているときだけ (EDCB の操作と同じ許可)
+ * @param status: apid.EdcbStatus | null | undefined
+ * @return boolean
+ */
+export const shouldShowEdcbActivity = (status: apid.EdcbStatus | null | undefined): boolean => shouldShowEdcbControl(status);
