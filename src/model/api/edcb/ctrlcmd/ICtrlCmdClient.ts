@@ -55,6 +55,11 @@ export default interface ICtrlCmdClient {
      */
     enumAutoAdd(): Promise<EdcbAutoAddData[]>;
     /**
+     * 自動予約を追加する (参照: sendAddAutoAdd / CMD_EPG_SRV_ADD_AUTO_ADD2)。dataId は EDCB が採番する (0 を渡す)
+     * @param list: EdcbAutoAddData[]
+     */
+    addAutoAdd(list: EdcbAutoAddData[]): Promise<void>;
+    /**
      * 自動予約を変更する (参照: sendChgAutoAdd / CMD_EPG_SRV_CHG_AUTO_ADD2)。読んだ構造の生の値をそのまま書き戻す
      * @param list: EdcbAutoAddData[]
      */

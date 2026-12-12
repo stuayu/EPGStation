@@ -588,6 +588,25 @@ export interface EdcbAutoAddData {
     contentCount: number;
     dateCount: number;
     aimai: boolean;
+    /** ジャンルの条件 (content_nibble は上位 1 バイトが大分類、下位 1 バイトが中分類。0xFF は指定なし) */
+    contents: EdcbSearchContent[];
+    /** 曜日・時間帯の条件 */
+    dates: EdcbSearchDate[];
+    videoList: number[];
+    audioList: number[];
+    /** ジャンルの条件を除外にする (not_contet_flag) */
+    notContent: boolean;
+    /** 日時の条件を除外にする */
+    notDate: boolean;
+    /** 0 = 無料・有料とも / 1 = 無料のみ / 2 = 有料のみ */
+    freeCa: number;
+    /** 番組の長さの条件 (分。0 は指定なし) */
+    durationMin: number;
+    durationMax: number;
+    /** 録画済みの同じ番組を除くか (chk_rec_end) */
+    chkRecEnd: boolean;
+    /** 録画済みを確認する日数 (chk_rec_day。40000 以上は「局を問わない」の印を含む生の値) */
+    chkRecDay: number;
     recSetting: EdcbRecSettingData;
     /** この条件で予約した件数 */
     addCount: number;
@@ -599,11 +618,48 @@ export interface EdcbAutoAddData {
     rawTrailingBytes: Buffer;
 }
 
-const skipStruct = (r: CtrlCmdReader): null => {
-    const end = r.readStructIntro();
-    r.skipTo(end);
+/** ジャンルの条件 1 件 (参照: ContentData) */
+export interface EdcbSearchContent {
+    contentNibble: number;
+    userNibble: number;
+}
 
-    return null;
+/** 曜日・時間帯の条件 1 件 (参照: SearchDateInfo)。曜日は 0 = 日曜 */
+export interface EdcbSearchDate {
+    startDayOfWeek: number;
+    startHour: number;
+    startMin: number;
+    endDayOfWeek: number;
+    endHour: number;
+    endMin: number;
+}
+
+const swapUshort = (v: number): number => ((v >> 8) | (v << 8)) & 0xffff;
+
+const readSearchContent = (r: CtrlCmdReader): EdcbSearchContent => {
+    const end = r.readStructIntro();
+    r.pushLimit(end);
+    const contentNibble = swapUshort(r.readUshort());
+    const userNibble = swapUshort(r.readUshort());
+    r.skipTo(end);
+    r.popLimit();
+
+    return { contentNibble, userNibble };
+};
+
+const readSearchDate = (r: CtrlCmdReader): EdcbSearchDate => {
+    const end = r.readStructIntro();
+    r.pushLimit(end);
+    const startDayOfWeek = r.readByte();
+    const startHour = r.readUshort();
+    const startMin = r.readUshort();
+    const endDayOfWeek = r.readByte();
+    const endHour = r.readUshort();
+    const endMin = r.readUshort();
+    r.skipTo(end);
+    r.popLimit();
+
+    return { startDayOfWeek, startHour, startMin, endDayOfWeek, endHour, endMin };
 };
 
 /** 検索キーワードの先頭に付く「条件を無効にする」印 (参照: key_disabled) */
@@ -632,8 +688,13 @@ export const readAutoAddData = (r: CtrlCmdReader): EdcbAutoAddData => {
     andKey = keyDisabled ? andKey.slice(EDCB_AUTO_ADD_DISABLED_PREFIX.length) : andKey;
     const caseSensitive = andKey.startsWith('C!{999}');
     andKey = caseSensitive ? andKey.slice('C!{999}'.length) : andKey;
-    // 番組の長さの条件 (D!{1xxxxxxxx}) は表示に使わないので外す
+    // 番組の長さの条件 (D!{1xxxxxxxx}。上位 4 桁が最短、下位 4 桁が最長の分) を取り出す
+    let durationMin = 0;
+    let durationMax = 0;
     if (/^D!\{1\d{8}\}/.test(andKey)) {
+        const packed = Number(andKey.slice(3, 12));
+        durationMin = Math.floor(packed / 10000) % 10000;
+        durationMax = packed % 10000;
         andKey = andKey.slice(13);
     }
 
@@ -641,12 +702,19 @@ export const readAutoAddData = (r: CtrlCmdReader): EdcbAutoAddData => {
     const notKey = kr.readString();
     const regExp = kr.readInt() !== 0;
     const titleOnly = kr.readInt() !== 0;
-    const contentCount = kr.readVector(skipStruct).length;
-    const dateCount = kr.readVector(skipStruct).length;
+    const contents = kr.readVector(readSearchContent);
+    const dates = kr.readVector(readSearchDate);
+    const contentCount = contents.length;
+    const dateCount = dates.length;
     const serviceKeys = kr.readVector(rr => rr.readLong());
-    kr.readVector(rr => rr.readUshort()); // 映像
-    kr.readVector(rr => rr.readUshort()); // 音声
+    const videoList = kr.readVector(rr => rr.readUshort());
+    const audioList = kr.readVector(rr => rr.readUshort());
     const aimai = kr.readByte() !== 0;
+    const notContent = kr.readByte() !== 0;
+    const notDate = kr.readByte() !== 0;
+    const freeCa = kr.readByte();
+    const chkRecEnd = kr.readByte() !== 0;
+    const chkRecDay = kr.readUshort();
 
     const recSetting = readRecSettingData(r);
     const addCount = r.readInt();
@@ -655,6 +723,7 @@ export const readAutoAddData = (r: CtrlCmdReader): EdcbAutoAddData => {
     r.popLimit();
     return {
         dataId, andKey, notKey, keyDisabled, caseSensitive, regExp, titleOnly, serviceKeys, contentCount, dateCount, aimai,
+        contents, dates, videoList, audioList, notContent, notDate, freeCa, durationMin, durationMax, chkRecEnd, chkRecDay,
         recSetting, addCount, rawAndKey, rawKeyRest, rawTrailingBytes,
     };
 };
@@ -715,4 +784,85 @@ export const readManualAutoAddData = (r: CtrlCmdReader): EdcbManualAutoAddData =
     r.skipTo(structEnd);
     r.popLimit();
     return { dataId, dayOfWeekFlag, startTime, durationSecond, title, stationName, onid, tsid, sid, recSetting };
+};
+
+/** 新しい自動予約の検索条件 (画面や他システムから変換して作るもの) */
+export interface EdcbAutoAddKeySpec {
+    /** 検索キーワード (接頭辞を含まない) */
+    andKey: string;
+    notKey: string;
+    keyDisabled: boolean;
+    caseSensitive: boolean;
+    regExp: boolean;
+    titleOnly: boolean;
+    contents: EdcbSearchContent[];
+    dates: EdcbSearchDate[];
+    serviceKeys: bigint[];
+    aimai: boolean;
+    notContent: boolean;
+    notDate: boolean;
+    freeCa: number;
+    durationMin: number;
+    durationMax: number;
+    chkRecEnd: boolean;
+    chkRecDay: number;
+    /** 映像・音声の条件 (EPGStation には対応がないので、編集では読んだ値をそのまま保つ。省略時は空) */
+    videoList?: number[];
+    audioList?: number[];
+}
+
+/**
+ * キーワードの文字列を組み立てる (参照: __writeSearchKeyInfo の先頭)。接頭辞の順は 無効 → 大文字小文字 → 番組の長さ
+ * @param spec: EdcbAutoAddKeySpec
+ * @return string
+ */
+export const buildAutoAddRawAndKey = (spec: EdcbAutoAddKeySpec): string => {
+    const duration = (spec.durationMin * 10000 + spec.durationMax) % 100000000;
+
+    return (
+        (spec.keyDisabled ? EDCB_AUTO_ADD_DISABLED_PREFIX : '') +
+        (spec.caseSensitive ? 'C!{999}' : '') +
+        (duration > 0 ? `D!{1${duration.toString().padStart(8, '0')}}` : '') +
+        spec.andKey
+    );
+};
+
+/**
+ * 検索条件のうちキーワードの文字列より後ろのバイト列を組み立てる (参照: __writeSearchKeyInfo)。
+ * 読んだ自動予約から作り直すと、元の rawKeyRest と一致する (実機で確認)
+ * @param spec: EdcbAutoAddKeySpec
+ * @return Buffer
+ */
+export const buildAutoAddKeyRest = (spec: EdcbAutoAddKeySpec): Buffer => {
+    const w = new CtrlCmdWriter();
+    w.writeString(spec.notKey);
+    w.writeInt(spec.regExp ? 1 : 0);
+    w.writeInt(spec.titleOnly ? 1 : 0);
+    w.writeVector((w2, c: EdcbSearchContent) => {
+        const pos = w2.reserveLengthPlaceholder();
+        w2.writeUshort(swapUshort(c.contentNibble));
+        w2.writeUshort(swapUshort(c.userNibble));
+        w2.patchLength(pos, w2.length - pos);
+    }, spec.contents);
+    w.writeVector((w2, d: EdcbSearchDate) => {
+        const pos = w2.reserveLengthPlaceholder();
+        w2.writeByte(d.startDayOfWeek);
+        w2.writeUshort(d.startHour);
+        w2.writeUshort(d.startMin);
+        w2.writeByte(d.endDayOfWeek);
+        w2.writeUshort(d.endHour);
+        w2.writeUshort(d.endMin);
+        w2.patchLength(pos, w2.length - pos);
+    }, spec.dates);
+    w.writeVector((w2, key: bigint) => w2.writeLong(key), spec.serviceKeys);
+    w.writeVector((w2, v: number) => w2.writeUshort(v), spec.videoList ?? []);
+    w.writeVector((w2, v: number) => w2.writeUshort(v), spec.audioList ?? []);
+    w.writeByte(spec.aimai ? 1 : 0);
+    w.writeByte(spec.notContent ? 1 : 0);
+    w.writeByte(spec.notDate ? 1 : 0);
+    w.writeByte(spec.freeCa);
+    w.writeByte(spec.chkRecEnd ? 1 : 0);
+    w.writeUshort(spec.chkRecDay);
+
+    return w.toBuffer();
 };

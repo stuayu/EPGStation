@@ -571,7 +571,42 @@ export interface EdcbControlReserveDraft {
     useDefaultMargin: boolean;
     startMarginSec: number;
     endMarginSec: number;
+    /** 詳細設定 (省略したものは変更しない) */
+    recMode?: number;
+    continueRec?: boolean;
+    partialRec?: boolean;
+    tunerId?: number;
+    suspendMode?: number;
+    reboot?: boolean;
 }
+
+/** 録画モードの選択肢 */
+export const EDCB_REC_MODE_ITEMS: readonly { title: string; value: number }[] = Object.freeze([
+    { title: '全サービス', value: 0 },
+    { title: '指定サービス', value: 1 },
+    { title: '全サービス (デコードなし)', value: 2 },
+    { title: '指定サービス (デコードなし)', value: 3 },
+    { title: '視聴', value: 4 },
+]);
+
+/** 録画後の動作の選択肢 */
+export const EDCB_SUSPEND_MODE_ITEMS: readonly { title: string; value: number }[] = Object.freeze([
+    { title: '既定', value: 0 },
+    { title: 'スタンバイ', value: 1 },
+    { title: '休止', value: 2 },
+    { title: 'シャットダウン', value: 3 },
+    { title: '何もしない', value: 4 },
+]);
+
+/**
+ * チューナー固定の選択肢 (「自動」と、EDCB が把握しているチューナー)。名前は末尾の .dll を除く
+ * @param timeline: apid.EdcbTunerTimeline | null 取得できなければ null (自動だけにする)
+ * @return { title: string; value: number }[]
+ */
+export const buildEdcbTunerChoices = (timeline: apid.EdcbTunerTimeline | null): { title: string; value: number }[] => [
+    { title: '自動', value: 0 },
+    ...(timeline?.tuners ?? []).map(tuner => ({ title: `${tuner.tunerId.toString(16).toUpperCase()} ${tuner.name.replace(/\.dll$/i, '')}`, value: tuner.tunerId })),
+];
 
 /**
  * 編集状態から PUT の変更差分を組み立てる。変更した項目だけを返し、何も変わっていなければ空オブジェクト。
@@ -601,6 +636,14 @@ export const buildEdcbControlChgOption = (
             option.endMarginSec = draft.endMarginSec;
         }
     }
+
+    // 詳細設定: 編集状態に値があり、元の値と違うものだけ (元の値が返っていない古いサーバーでは送らない)
+    if (typeof draft.recMode === 'number' && typeof original.recMode === 'number' && draft.recMode !== original.recMode) option.recMode = draft.recMode;
+    if (typeof draft.continueRec === 'boolean' && typeof original.continueRec === 'boolean' && draft.continueRec !== original.continueRec) option.continueRec = draft.continueRec;
+    if (typeof draft.partialRec === 'boolean' && typeof original.partialRec === 'boolean' && draft.partialRec !== original.partialRec) option.partialRec = draft.partialRec;
+    if (typeof draft.tunerId === 'number' && typeof original.tunerId === 'number' && draft.tunerId !== original.tunerId) option.tunerId = draft.tunerId;
+    if (typeof draft.suspendMode === 'number' && typeof original.suspendMode === 'number' && draft.suspendMode !== original.suspendMode) option.suspendMode = draft.suspendMode;
+    if (typeof draft.reboot === 'boolean' && typeof original.reboot === 'boolean' && draft.reboot !== original.reboot) option.reboot = draft.reboot;
 
     return option;
 };
@@ -915,3 +958,254 @@ export const describeEdcbRecentSummary = (recent: apid.EdcbActivityRecent | null
 
     return { text: `直近 24 時間: ${parts.join(' / ')}`, color: recent.errorCount > 0 ? 'error' : 'warning', hasProblem: true };
 };
+
+// -----------------------------------------------------------------------------
+// 引き継ぎ・コピーの結果の説明 (二つの録画システムをまたぐ操作の結果を、利用者が次の行動を決められる文にする)
+// -----------------------------------------------------------------------------
+
+export interface EdcbOperationOutcomeView {
+    /** 完了したか */
+    success: boolean;
+    /** 重大度 (success = 完了、warning = 完了せず元のまま、error = 同じ番組が両方に残るなど手動の対応が要る) */
+    severity: 'success' | 'warning' | 'error';
+    message: string;
+}
+
+/**
+ * 予約の引き継ぎの結果の説明
+ * @param result: apid.EdcbTakeoverResult
+ * @param direction: apid.EdcbTakeoverOption['direction']
+ * @return EdcbOperationOutcomeView
+ */
+export const describeEdcbTakeoverResult = (result: apid.EdcbTakeoverResult, direction: apid.EdcbTakeoverOption['direction']): EdcbOperationOutcomeView => {
+    const to = direction === 'toEdcb' ? 'EDCB' : 'EPGStation';
+    const from = direction === 'toEdcb' ? 'EPGStation' : 'EDCB';
+    if (result.takenOver === true) {
+        return { success: true, severity: 'success', message: `${to} へ引き継ぎました。${from} 側の予約は${direction === 'toEdcb' ? '取り消し' : '無効に'}しました` };
+    }
+    const reason = typeof result.reason === 'string' && result.reason !== '' ? `(${result.reason})` : '';
+    switch (result.failure) {
+        case 'ImportFailed':
+        case 'AddFailed':
+            return { success: false, severity: 'warning', message: `${to} へ引き継げませんでした。${from} 側の予約はそのままです ${reason}`.trim() };
+        case 'RolledBack':
+            return { success: false, severity: 'warning', message: `${from} 側の予約を片づけられなかったため、${to} に作った予約を削除して元に戻しました ${reason}`.trim() };
+        case 'DuplicateRisk':
+            return {
+                success: false,
+                severity: 'error',
+                message: `同じ番組が EDCB と EPGStation の両方に残っています (二重録画になります)。どちらかの予約を手動で削除してください ${reason}`.trim(),
+            };
+        default:
+            return { success: false, severity: 'warning', message: `引き継げませんでした ${reason}`.trim() };
+    }
+};
+
+/**
+ * ルールと EDCB の自動予約のコピーの結果の説明
+ * @param result: apid.EdcbRuleCopyResult
+ * @param direction: apid.EdcbRuleCopyDirection
+ * @param disableSource: boolean コピー元を無効にする指定だったか
+ * @return EdcbOperationOutcomeView
+ */
+export const describeEdcbRuleCopyResult = (result: apid.EdcbRuleCopyResult, direction: apid.EdcbRuleCopyDirection, disableSource: boolean): EdcbOperationOutcomeView => {
+    const to = direction === 'ruleToEdcb' ? 'EDCB の自動予約' : 'EPGStation のルール';
+    const from = direction === 'ruleToEdcb' ? 'EPGStation のルール' : 'EDCB の自動予約';
+    if (result.copied === true) {
+        return {
+            success: true,
+            severity: 'success',
+            message:
+                disableSource === true
+                    ? `${to} としてコピーし、${from} は無効にしました`
+                    : `${to} としてコピーしました。${from} も有効なままなので、同じ番組が両方で録画されます (二重録画)`,
+        };
+    }
+    const reason = typeof result.reason === 'string' && result.reason !== '' ? `(${result.reason})` : '';
+    switch (result.failure) {
+        case 'CopyFailed':
+            return { success: false, severity: 'warning', message: `コピーできませんでした。${from} はそのままです ${reason}`.trim() };
+        case 'RolledBack':
+            return { success: false, severity: 'warning', message: `${from} を無効にできなかったため、作った ${to} を削除して元に戻しました ${reason}`.trim() };
+        case 'DuplicateRisk':
+            return {
+                success: false,
+                severity: 'error',
+                message: `同じ条件が ${from} と ${to} の両方で有効なまま残っています (二重録画になります)。どちらかを手動で無効にしてください ${reason}`.trim(),
+            };
+        default:
+            return { success: false, severity: 'warning', message: `コピーできませんでした ${reason}`.trim() };
+    }
+};
+
+/**
+ * コピーの下見の要約 (「キーワード: ニュース / 除外: 再 / 局 2 / ジャンル 1 / 時間帯 1 / 優先度 3」)
+ * @param preview: apid.EdcbRuleCopyPreview
+ * @return string[]
+ */
+export const describeEdcbRuleCopyPreview = (preview: apid.EdcbRuleCopyPreview): string[] => {
+    const lines: string[] = [`キーワード: ${preview.keyword !== '' ? preview.keyword : '(なし)'}`];
+    if (preview.notKeyword !== '') lines.push(`除外キーワード: ${preview.notKeyword.length > 60 ? `${preview.notKeyword.slice(0, 60)}…` : preview.notKeyword}`);
+    lines.push(`局: ${preview.serviceCount > 0 ? `${formatEdcbCount(preview.serviceCount)} 局` : '全局'}`);
+    if (preview.genreCount > 0) lines.push(`ジャンル: ${formatEdcbCount(preview.genreCount)} 件`);
+    if (preview.timeCount > 0) lines.push(`時間帯: ${formatEdcbCount(preview.timeCount)} 件`);
+    lines.push(`優先度: ${preview.priority}`);
+    lines.push(preview.enabled === true ? '状態: 有効' : '状態: 無効');
+
+    return lines;
+};
+
+// -----------------------------------------------------------------------------
+// EDCB と EPGStation の番組表の差
+// -----------------------------------------------------------------------------
+
+export interface EdcbEpgDiffSummary {
+    /** 一行の要約 */
+    text: string;
+    /** 差があれば warning、なければ success */
+    color: string;
+    /** 差のある局の数 */
+    mismatchChannels: number;
+    /** 片方にしかない番組の総数 */
+    mismatchEvents: number;
+}
+
+/**
+ * 番組表の差の要約。差のある局を数え、差がなければ「差はありません」
+ * @param diff: apid.EdcbEpgDiff
+ * @return EdcbEpgDiffSummary
+ */
+export const summarizeEdcbEpgDiff = (diff: apid.EdcbEpgDiff): EdcbEpgDiffSummary => {
+    const mismatched = diff.services.filter(service => service.onlyEdcbCount > 0 || service.onlyEpgstationCount > 0);
+    const mismatchEvents = mismatched.reduce((sum, service) => sum + service.onlyEdcbCount + service.onlyEpgstationCount, 0);
+    const skipped = diff.skippedChannels > 0 ? ` (EDCB に対応する局がなく ${formatEdcbCount(diff.skippedChannels)} 局は比べていません)` : '';
+    if (mismatched.length === 0) {
+        return {
+            text: `${formatEdcbCount(diff.checkedChannels)} 局を比べ、今後 ${diff.hours} 時間の番組表に差はありません${skipped}`,
+            color: 'success',
+            mismatchChannels: 0,
+            mismatchEvents: 0,
+        };
+    }
+
+    return {
+        text: `${formatEdcbCount(diff.checkedChannels)} 局のうち ${formatEdcbCount(mismatched.length)} 局に差があります (片方にしかない番組 ${formatEdcbCount(mismatchEvents)} 件)${skipped}`,
+        color: 'warning',
+        mismatchChannels: mismatched.length,
+        mismatchEvents,
+    };
+};
+
+/**
+ * 差のある局だけを、差の多い順に並べる
+ * @param diff: apid.EdcbEpgDiff
+ * @return apid.EdcbEpgDiffService[]
+ */
+export const pickEdcbEpgDiffMismatches = (diff: apid.EdcbEpgDiff): apid.EdcbEpgDiffService[] =>
+    diff.services
+        .filter(service => service.onlyEdcbCount > 0 || service.onlyEpgstationCount > 0)
+        .sort((a, b) => b.onlyEdcbCount + b.onlyEpgstationCount - (a.onlyEdcbCount + a.onlyEpgstationCount) || a.channelId - b.channelId);
+
+/** 番組表の差を比べる時間の選択肢 (時間) */
+export const EDCB_EPG_DIFF_HOURS = Object.freeze([3, 6, 12]);
+
+// -----------------------------------------------------------------------------
+// ルール一覧に出す EDCB の自動予約 (編集フォームと反映)
+// -----------------------------------------------------------------------------
+
+/** 自動予約の編集フォームの値 */
+export interface EdcbAutoAddForm {
+    enabled: boolean;
+    priority: number;
+    keyword: string;
+    notKeyword: string;
+    regExp: boolean;
+    titleOnly: boolean;
+    caseSensitive: boolean;
+    aimai: boolean;
+    channelIds: number[];
+    genres: { genre: number; subGenre?: number }[];
+}
+
+const sameNumberSet = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && [...a].sort().join(',') === [...b].sort().join(',');
+
+const sameGenres = (a: readonly { genre: number; subGenre?: number }[], b: readonly { genre: number; subGenre?: number }[]): boolean => {
+    const key = (genre: { genre: number; subGenre?: number }): string => `${genre.genre}:${typeof genre.subGenre === 'number' ? genre.subGenre : '*'}`;
+
+    return a.length === b.length && a.map(key).sort().join(',') === b.map(key).sort().join(',');
+};
+
+/**
+ * 自動予約の編集フォームの初期値 (いまの自動予約の値)
+ * @param item: apid.EdcbAutoAddItem
+ * @return EdcbAutoAddForm
+ */
+export const buildEdcbAutoAddForm = (item: apid.EdcbAutoAddItem): EdcbAutoAddForm => ({
+    enabled: item.disabled === false,
+    priority: item.priority,
+    keyword: item.keyword,
+    notKeyword: item.notKeyword,
+    regExp: item.regExp,
+    titleOnly: item.titleOnly,
+    caseSensitive: item.caseSensitive,
+    aimai: item.aimai,
+    channelIds: [...item.channelIds],
+    genres: item.genres.map(genre => ({ ...genre })),
+});
+
+/**
+ * 編集フォームから、変更した項目だけの更新内容を作る (変更がなければ null)。
+ * EPGStation に無い局が条件に含まれているとき、局の条件を変えなければ局は送らない (それらを外してしまわないため)
+ * @param item: apid.EdcbAutoAddItem
+ * @param form: EdcbAutoAddForm
+ * @return apid.EdcbAutoAddChgOption | null
+ */
+export const buildEdcbAutoAddChgOption = (item: apid.EdcbAutoAddItem, form: EdcbAutoAddForm): apid.EdcbAutoAddChgOption | null => {
+    const option: apid.EdcbAutoAddChgOption = {};
+    if (form.enabled !== (item.disabled === false)) option.enabled = form.enabled;
+    if (form.priority !== item.priority) option.priority = form.priority;
+    if (form.keyword !== item.keyword) option.keyword = form.keyword;
+    if (form.notKeyword !== item.notKeyword) option.notKeyword = form.notKeyword;
+    if (form.regExp !== item.regExp) option.regExp = form.regExp;
+    if (form.titleOnly !== item.titleOnly) option.titleOnly = form.titleOnly;
+    if (form.caseSensitive !== item.caseSensitive) option.caseSensitive = form.caseSensitive;
+    if (form.aimai !== item.aimai) option.aimai = form.aimai;
+    if (sameNumberSet(form.channelIds, item.channelIds) === false) option.channelIds = [...form.channelIds];
+    if (sameGenres(form.genres, item.genres) === false) option.genres = form.genres.map(genre => ({ ...genre }));
+
+    return Object.keys(option).length === 0 ? null : option;
+};
+
+/**
+ * 編集フォームの入力の問題 (空なら保存できる)。EDCB は検索キーワードもジャンルも局もない自動予約を作れない
+ * @param form: EdcbAutoAddForm
+ * @return string[]
+ */
+export const validateEdcbAutoAddForm = (form: EdcbAutoAddForm): string[] => {
+    const problems: string[] = [];
+    if (form.keyword.trim() === '' && form.genres.length === 0 && form.channelIds.length === 0) {
+        problems.push('検索キーワード・ジャンル・放送局のいずれかを指定してください');
+    }
+    if (form.keyword.length > 1000) problems.push('検索キーワードは 1000 文字以内にしてください');
+    if (form.notKeyword.length > 4000) problems.push('除外キーワードは 4000 文字以内にしてください');
+
+    return problems;
+};
+
+const DAY_NAMES = ['日', '月', '火', '水', '木', '金', '土'];
+
+/**
+ * 時間帯の条件 (ルールの SearchTime と同じ形) を読める文にする (「月・火 18:00〜06:00」)。24 時間以上の長さや曜日なしは省く
+ * @param times: readonly apid.SearchTime[]
+ * @return string[]
+ */
+export const describeEdcbAutoAddTimes = (times: readonly apid.SearchTime[]): string[] =>
+    times.map(time => {
+        const startMinutes = (time.start ?? 0) * 60 + (time.startMinute ?? 0);
+        const rangeMinutes = typeof time.rangeMinute === 'number' ? time.rangeMinute : (time.range ?? 0) * 60;
+        const end = (startMinutes + rangeMinutes) % (24 * 60);
+        const hhmm = (minutes: number): string => `${Math.floor(minutes / 60).toString().padStart(2, '0')}:${(minutes % 60).toString().padStart(2, '0')}`;
+        const days = DAY_NAMES.filter((_, index) => (time.week & (1 << index)) !== 0);
+
+        return `${days.length === 7 ? '毎日' : days.join('・')} ${hhmm(startMinutes)}〜${hhmm(end)}`;
+    });

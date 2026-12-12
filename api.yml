@@ -8871,6 +8871,73 @@ components:
                 comment: { type: string }
                 level: { type: string, enum: [info, warn, error] }
                 protect: { type: boolean }
+        EdcbEpgDiffEvent:
+            type: object
+            required: [eventId, title, startAt]
+            properties:
+                eventId: { type: integer }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+        EdcbEpgDiffService:
+            type: object
+            required: [channelId, name, edcbCount, epgstationCount, onlyEdcb, onlyEpgstation, onlyEdcbCount, onlyEpgstationCount]
+            properties:
+                channelId: { $ref: '#/components/schemas/ChannelId' }
+                name: { type: string }
+                edcbCount: { type: integer }
+                epgstationCount: { type: integer }
+                onlyEdcb:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbEpgDiffEvent' }
+                onlyEpgstation:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbEpgDiffEvent' }
+                onlyEdcbCount: { type: integer }
+                onlyEpgstationCount: { type: integer }
+        EdcbEpgDiff:
+            type: object
+            required: [checkedAt, hours, checkedChannels, skippedChannels, services]
+            properties:
+                checkedAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                hours: { type: integer }
+                checkedChannels: { type: integer }
+                skippedChannels: { type: integer }
+                services:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbEpgDiffService' }
+        EdcbRuleCopyPreview:
+            type: object
+            required: [ok, unsupported, keyword, notKeyword, serviceCount, genreCount, timeCount, priority, enabled]
+            properties:
+                ok: { type: boolean }
+                unsupported:
+                    type: array
+                    items: { type: string }
+                keyword: { type: string }
+                notKeyword: { type: string }
+                serviceCount: { type: integer }
+                genreCount: { type: integer }
+                timeCount: { type: integer }
+                priority: { type: integer }
+                enabled: { type: boolean }
+        EdcbRuleCopyOption:
+            type: object
+            required: [direction, id]
+            properties:
+                direction: { type: string, enum: [ruleToEdcb, edcbToRule] }
+                id: { type: integer, minimum: 0 }
+                disableSource: { type: boolean }
+        EdcbRuleCopyResult:
+            type: object
+            required: [copied, createdId, failure]
+            properties:
+                copied: { type: boolean }
+                createdId: { type: integer, nullable: true }
+                failure:
+                    type: string
+                    nullable: true
+                    enum: [CopyFailed, RolledBack, DuplicateRisk]
+                reason: { type: string }
         EdcbTakeoverOption:
             type: object
             required: [direction, reserveId]
@@ -8893,6 +8960,18 @@ components:
             properties:
                 enabled: { type: boolean }
                 priority: { type: integer, minimum: 1, maximum: 5 }
+                keyword: { type: string, maxLength: 1000 }
+                notKeyword: { type: string, maxLength: 4000 }
+                regExp: { type: boolean }
+                titleOnly: { type: boolean }
+                caseSensitive: { type: boolean }
+                aimai: { type: boolean }
+                channelIds:
+                    type: array
+                    items: { $ref: '#/components/schemas/ChannelId' }
+                genres:
+                    type: array
+                    items: { $ref: '#/components/schemas/Genre' }
         EdcbRecResultChgOption:
             type: object
             required: [protect]
@@ -8919,7 +8998,7 @@ components:
                       programInfo: { type: string }
         EdcbAutoAddItem:
             type: object
-            required: [id, keyword, notKeyword, disabled, regExp, titleOnly, caseSensitive, aimai, serviceCount, contentCount, dateCount, addCount, priority, recEnabled]
+            required: [id, keyword, notKeyword, disabled, regExp, titleOnly, caseSensitive, aimai, serviceCount, contentCount, dateCount, addCount, priority, recEnabled, channelIds, unmappedServiceCount, genres, notContent, times, timesComplex, notDate, durationMinSec, durationMaxSec]
             properties:
                 id: { type: integer }
                 keyword: { type: string }
@@ -8935,6 +9014,21 @@ components:
                 addCount: { type: integer }
                 priority: { type: integer }
                 recEnabled: { type: boolean }
+                channelIds:
+                    type: array
+                    items: { $ref: '#/components/schemas/ChannelId' }
+                unmappedServiceCount: { type: integer }
+                genres:
+                    type: array
+                    items: { $ref: '#/components/schemas/Genre' }
+                notContent: { type: boolean }
+                times:
+                    type: array
+                    items: { $ref: '#/components/schemas/SearchTime' }
+                timesComplex: { type: boolean }
+                notDate: { type: boolean }
+                durationMinSec: { type: integer }
+                durationMaxSec: { type: integer }
         EdcbManualAddItem:
             type: object
             required: [id, title, stationName, daysOfWeek, startSec, durationSec, priority, recEnabled]

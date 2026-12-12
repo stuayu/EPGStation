@@ -25,8 +25,10 @@
                 ></EdcbUnconfiguredGuide>
 
                 <!-- EDCB の録画結果と自動予約 (EDCB の操作が許可されているときだけ出る。読み取り専用) -->
+                <EdcbTunerTimeline></EdcbTunerTimeline>
                 <EdcbResultsPanel></EdcbResultsPanel>
                 <EdcbAutoAddsPanel></EdcbAutoAddsPanel>
+                <EdcbEpgDiffPanel></EdcbEpgDiffPanel>
 
                 <!-- (1) 予約の取り込み -->
                 <v-card variant="outlined" class="mb-4">
@@ -186,6 +188,8 @@
 </template>
 
 <script lang="ts">
+import EdcbTunerTimeline from '@/components/edcb/EdcbTunerTimeline.vue';
+import EdcbEpgDiffPanel from '@/components/edcb/EdcbEpgDiffPanel.vue';
 import EdcbAutoAddsPanel from '@/components/edcb/EdcbAutoAddsPanel.vue';
 import EdcbResultsPanel from '@/components/edcb/EdcbResultsPanel.vue';
 import EdcbDropTable from '@/components/edcb/EdcbDropTable.vue';
@@ -230,6 +234,8 @@ import * as apid from '../../../api';
  */
 @Component({
     components: {
+        EdcbTunerTimeline,
+        EdcbEpgDiffPanel,
         EdcbAutoAddsPanel,
         EdcbResultsPanel,
         EdcbDropTable,

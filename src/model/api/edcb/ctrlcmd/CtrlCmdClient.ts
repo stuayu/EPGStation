@@ -52,6 +52,7 @@ const CMD_EPG_SRV_DEL_RECINFO = 1018;
 const CMD_EPG_SRV_DEL_AUTO_ADD = 1033;
 const CMD_EPG_SRV_EPG_CAP_NOW = 1053;
 const CMD_EPG_SRV_CHG_PROTECT_RECINFO2 = 2019;
+const CMD_EPG_SRV_ADD_AUTO_ADD2 = 2132;
 const CMD_EPG_SRV_CHG_AUTO_ADD2 = 2134;
 const CMD_EPG_SRV_ENUM_RECINFO_BASIC2 = 2020;
 const CMD_EPG_SRV_GET_RECINFO2 = 2024;
@@ -331,6 +332,15 @@ export class CtrlCmdClient implements ICtrlCmdClient {
             throw new CtrlCmdError(`CtrlCmd EnumAutoAdd の応答版 ${ver} が ${EDCB_CTRL_CMD_VER} 未満`);
         }
         return r.readVector(readAutoAddData);
+    }
+
+    /**
+     * 自動予約を追加する (参照: sendAddAutoAdd)。dataId は EDCB が採番するので 0 を渡す
+     * @param list: EdcbAutoAddData[]
+     */
+    public async addAutoAdd(list: EdcbAutoAddData[]): Promise<void> {
+        const { ret } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_ADD_AUTO_ADD2, true, w => { w.writeVector(writeAutoAddData, list); }));
+        this.assertSuccess(CMD_EPG_SRV_ADD_AUTO_ADD2, ret);
     }
 
     /**

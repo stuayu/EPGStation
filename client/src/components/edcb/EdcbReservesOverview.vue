@@ -44,6 +44,16 @@
                                             {{ row.item.enabled === true ? '無効化' : '有効化' }}
                                         </v-btn>
                                         <v-btn size="small" variant="text" :disabled="busy === true" aria-label="設定" v-on:click="openSetting(row)">設定</v-btn>
+                                        <v-btn
+                                            v-if="row.item.endAt > nowMs"
+                                            size="small"
+                                            variant="text"
+                                            :disabled="busy === true"
+                                            aria-label="EPGStation へ引き継ぐ"
+                                            v-on:click="openTakeover(row)"
+                                        >
+                                            EPGStation へ引き継ぐ
+                                        </v-btn>
                                         <v-btn size="small" variant="text" :disabled="busy === true" aria-label="削除" v-on:click="openDelete(row)">削除</v-btn>
                                     </div>
                                 </td>
@@ -122,6 +132,18 @@
                     ></v-select>
                     <v-switch v-model="draft.tuijyuu" label="追従 (イベントリレー)" density="compact" hide-details class="mb-1"></v-switch>
                     <v-switch v-model="draft.pittari" label="ぴったり録画" density="compact" hide-details class="mb-3"></v-switch>
+
+                    <!-- 詳細設定 -->
+                    <v-select v-model="draft.recMode" :items="recModeItems" label="録画モード" density="compact" hide-details class="mb-3" aria-label="録画モード"></v-select>
+                    <div class="d-flex flex-wrap ga-4">
+                        <v-checkbox v-model="draft.continueRec" label="連続録画動作" density="compact" hide-details class="my-0"></v-checkbox>
+                        <v-checkbox v-model="draft.partialRec" label="部分受信も録画" density="compact" hide-details class="my-0"></v-checkbox>
+                    </div>
+                    <v-select v-model="draft.tunerId" :items="tunerChoices" label="チューナー固定" density="compact" hide-details class="my-3" aria-label="チューナー固定"></v-select>
+                    <v-select v-model="draft.suspendMode" :items="suspendModeItems" label="録画後の動作" density="compact" hide-details class="mb-1" aria-label="録画後の動作"></v-select>
+                    <v-checkbox v-model="draft.reboot" label="録画後に再起動" density="compact" hide-details class="my-0 mb-2"></v-checkbox>
+                    <div class="text-caption text-medium-emphasis mb-3">録画後のバッチ・録画フォルダはここでは変更できません。</div>
+
                     <v-checkbox v-model="draft.useDefaultMargin" label="EDCB の既定を使う" density="compact" hide-details class="my-0"></v-checkbox>
                     <div class="d-flex ga-3 mt-2">
                         <v-text-field
@@ -150,6 +172,26 @@
                     <v-spacer></v-spacer>
                     <v-btn variant="text" :disabled="busy === true" v-on:click="isSettingOpen = false">キャンセル</v-btn>
                     <v-btn color="primary" variant="text" :loading="busy === true" :disabled="busy === true" v-on:click="onSaveSetting">保存</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+
+        <!-- EPGStation へ引き継ぐ確認ダイアログ (制御モードのみ。結果もここに出す) -->
+        <v-dialog v-if="controlMode === true" v-model="isTakeoverOpen" max-width="460">
+            <v-card v-if="takeoverTarget !== null" data-testid="edcb-takeover-dialog">
+                <v-card-title class="text-subtitle-1">EPGStation へ引き継ぐ</v-card-title>
+                <v-card-text>
+                    <template v-if="takeoverOutcome === null">
+                        <div>{{ takeoverTarget.item.title }}</div>
+                        <div class="text-body-2 text-medium-emphasis mt-1">{{ takeoverTarget.startAtText }} ・ {{ takeoverTarget.item.stationName || '局不明' }}</div>
+                        <div class="text-body-2 text-medium-emphasis mt-2">EDCB の予約を EPGStation の予約として取り込み、EDCB 側の予約は無効にします。取り込めなければ、EDCB の予約はそのままです。</div>
+                    </template>
+                    <v-alert v-else :type="takeoverOutcome.severity" density="compact" variant="tonal" role="status">{{ takeoverOutcome.message }}</v-alert>
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer></v-spacer>
+                    <v-btn variant="text" :disabled="busy === true" v-on:click="isTakeoverOpen = false">{{ takeoverOutcome === null ? 'キャンセル' : '閉じる' }}</v-btn>
+                    <v-btn v-if="takeoverOutcome === null" color="primary" variant="text" :loading="busy === true" :disabled="busy === true" v-on:click="doTakeover">引き継ぐ</v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>
@@ -188,6 +230,11 @@ import {
     buildEdcbControlOverviewRows,
     buildEdcbOverviewRows,
     describeEdcbControlError,
+    describeEdcbTakeoverResult,
+    EdcbOperationOutcomeView,
+    EDCB_REC_MODE_ITEMS,
+    EDCB_SUSPEND_MODE_ITEMS,
+    buildEdcbTunerChoices,
     shouldShowEdcbControl,
     shouldShowEdcbReserves,
 } from '@/util/EdcbViewUtil';
@@ -229,6 +276,17 @@ class EdcbReservesOverview extends Vue {
     public isSettingOpen: boolean = false;
     public settingTarget: EdcbControlOverviewRow | null = null;
     public draft: EdcbControlReserveDraft = { priority: 2, tuijyuu: true, pittari: false, useDefaultMargin: true, startMarginSec: 0, endMarginSec: 0 };
+    public readonly recModeItems = EDCB_REC_MODE_ITEMS;
+    public readonly suspendModeItems = EDCB_SUSPEND_MODE_ITEMS;
+    /** チューナー固定の選択肢 (設定ダイアログを開いたときに取る。取れなければ「自動」だけ) */
+    public tunerChoices: { title: string; value: number }[] = buildEdcbTunerChoices(null);
+    /** 終了済みの予約に引き継ぎを出さないための現在時刻 */
+    public nowMs: number = Date.now();
+
+    // EPGStation へ引き継ぐ確認ダイアログ
+    public isTakeoverOpen: boolean = false;
+    public takeoverTarget: EdcbControlOverviewRow | null = null;
+    public takeoverOutcome: EdcbOperationOutcomeView | null = null;
 
     // 削除の確認ダイアログ
     public isDeleteOpen: boolean = false;
@@ -334,8 +392,64 @@ class EdcbReservesOverview extends Vue {
             useDefaultMargin: row.item.startMarginSec === null && row.item.endMarginSec === null,
             startMarginSec: row.item.startMarginSec ?? 0,
             endMarginSec: row.item.endMarginSec ?? 0,
+            recMode: row.item.recMode,
+            continueRec: row.item.continueRec,
+            partialRec: row.item.partialRec,
+            tunerId: row.item.tunerId,
+            suspendMode: row.item.suspendMode,
+            reboot: row.item.reboot,
         };
         this.isSettingOpen = true;
+        void this.loadTunerChoices();
+    }
+
+    /**
+     * チューナー固定の選択肢を取る。失敗したら「自動」だけにして、現在固定しているチューナーは選択肢に残す
+     */
+    private async loadTunerChoices(): Promise<void> {
+        let timeline: apid.EdcbTunerTimeline | null = null;
+        try {
+            timeline = await this.apiModel.getControlTunerTimeline(1);
+        } catch (err) {
+            console.error(err);
+        }
+        const choices = buildEdcbTunerChoices(timeline);
+        const current = this.settingTarget?.item.tunerId ?? 0;
+        if (current !== 0 && choices.some(choice => choice.value === current) === false) {
+            choices.push({ title: `${current.toString(16).toUpperCase()} (現在の指定)`, value: current });
+        }
+        this.tunerChoices = choices;
+    }
+
+    /**
+     * EPGStation へ引き継ぐ確認ダイアログを開く
+     * @param row: EdcbControlOverviewRow
+     */
+    public openTakeover(row: EdcbControlOverviewRow): void {
+        if (this.busy === true) return;
+        this.takeoverTarget = row;
+        this.takeoverOutcome = null;
+        this.isTakeoverOpen = true;
+    }
+
+    /**
+     * EDCB の予約を EPGStation へ引き継ぐ。結果 (完了・元のまま・巻き戻し・二重録画の恐れ) を文で出す。HTTP エラーも理由を出す
+     */
+    public async doTakeover(): Promise<void> {
+        if (this.busy === true || this.takeoverTarget === null) return;
+        this.busy = true;
+        try {
+            const result = await this.apiModel.takeoverControlReserve({ direction: 'toEpgstation', reserveId: this.takeoverTarget.item.reserveId });
+            this.takeoverOutcome = describeEdcbTakeoverResult(result, 'toEpgstation');
+            if (result.takenOver === true || result.failure === 'DuplicateRisk') {
+                await this.reloadControl();
+            }
+        } catch (err) {
+            console.error(err);
+            this.takeoverOutcome = { success: false, severity: 'warning', message: describeEdcbControlError(err).message };
+        } finally {
+            this.busy = false;
+        }
     }
 
     /**

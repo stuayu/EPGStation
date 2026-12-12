@@ -5,6 +5,15 @@
             <v-chip size="small" variant="flat" :color="statusView.color" :prepend-icon="statusView.icon">{{ statusView.label }}</v-chip>
             <v-spacer></v-spacer>
             <span v-if="isStale === true" class="text-caption text-error" role="status">更新できません (前回の内容を表示中)</span>
+            <v-btn
+                size="small"
+                variant="text"
+                :disabled="epgCapBusy === true || (activity !== null && activity.serverStatus === 'epgcap')"
+                aria-label="EDCB に EPG 取得を要求"
+                v-on:click="isEpgCapOpen = true"
+            >
+                {{ activity !== null && activity.serverStatus === 'epgcap' ? 'EPG 取得中' : 'EPG を取得' }}
+            </v-btn>
         </v-card-title>
         <v-card-text>
             <div v-if="activity !== null && activity.watching === false" class="text-caption text-warning mb-2" role="status">
@@ -53,6 +62,19 @@
             </ul>
             <v-btn v-if="hasMoreEvents === true" size="small" variant="text" v-on:click="showAllEvents = true">すべて表示</v-btn>
         </v-card-text>
+
+        <!-- EPG 取得の確認 -->
+        <v-dialog v-model="isEpgCapOpen" max-width="420">
+            <v-card>
+                <v-card-title class="text-subtitle-1">EDCB に EPG を取得させますか?</v-card-title>
+                <v-card-text class="text-body-2">EDCB に EPG の取得を開始させます。録画中のチューナーがあるときは、空いているチューナーで取得されます。</v-card-text>
+                <v-card-actions>
+                    <v-spacer></v-spacer>
+                    <v-btn variant="text" :disabled="epgCapBusy === true" v-on:click="isEpgCapOpen = false">キャンセル</v-btn>
+                    <v-btn color="primary" variant="text" :loading="epgCapBusy === true" :disabled="epgCapBusy === true" v-on:click="onEpgCap">取得する</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
     </v-card>
 </template>
 
@@ -61,6 +83,7 @@ import container from '@/model/ModelContainer';
 import IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import {
+    describeEdcbControlError,
     describeEdcbEventColor,
     describeEdcbRecentSummary,
     EdcbRecentSummaryView,
@@ -103,6 +126,8 @@ class EdcbActivityCard extends Vue {
     public isStale: boolean = false;
     public showMinor: boolean = false;
     public showAllEvents: boolean = false;
+    public isEpgCapOpen: boolean = false;
+    public epgCapBusy: boolean = false;
 
     private timer: ReturnType<typeof setInterval> | null = null;
     /** これまでに見た通知の最大カウンタ (null = 初回。画面を開く前の失敗は知らせない) */
@@ -157,6 +182,25 @@ class EdcbActivityCard extends Vue {
             if (typeof document !== 'undefined' && document.hidden === true) return;
             void this.refresh(false);
         }, EDCB_ACTIVITY_POLL_MS);
+    }
+
+    /**
+     * EDCB に EPG 取得を要求する。成功・失敗はスナックバーで知らせ、状況はすぐ取り直す
+     */
+    public async onEpgCap(): Promise<void> {
+        if (this.epgCapBusy === true) return;
+        this.epgCapBusy = true;
+        try {
+            await this.apiModel.requestControlEpgCap();
+            this.isEpgCapOpen = false;
+            this.snackbarState.open({ text: 'EPG 取得を要求しました' });
+            await this.refresh(false);
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: describeEdcbControlError(err).message });
+        } finally {
+            this.epgCapBusy = false;
+        }
     }
 
     public beforeUnmount(): void {

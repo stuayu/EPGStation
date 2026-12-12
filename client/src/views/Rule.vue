@@ -24,6 +24,8 @@
                         <Pagination :total="ruleState.getTotal()" :pageSize="settingValue?.rulesLength ?? 0"></Pagination>
                     </div>
                     <v-alert v-else-if="showOfflineNoData" type="info" variant="tonal">オフラインのため表示できません (保存データなし)</v-alert>
+                    <!-- EDCB に登録されている自動予約 (EDCB の操作が許可されているときだけ出る。ルールと同じ画面で編集・反映できる) -->
+                    <EdcbRuleAutoAdds v-if="isEditMode === false"></EdcbRuleAutoAdds>
                     <v-btn v-on:click="addRule" icon size="large" class="position-fixed right-0 bottom-0 ma-4" color="pink">
                         <v-icon>mdi-plus</v-icon>
                     </v-btn>
@@ -40,6 +42,7 @@
 </template>
 
 <script lang="ts">
+import EdcbRuleAutoAdds from '@/components/edcb/EdcbRuleAutoAdds.vue';
 import Pagination from '@/components/pagination/Pagination.vue';
 import RuleItems from '@/components/rules/RuleItems.vue';
 import RuleMultipleDeletionDialog from '@/components/rules/RuleMultipleDeletionDialog.vue';
@@ -61,6 +64,7 @@ import { shouldShowOfflineNoData } from '../../../src/util/OfflineUxUtil';
 
 @Component({
     components: {
+        EdcbRuleAutoAdds,
         EditTitleBar,
         TitleBar,
         RuleSearchMenu,

@@ -86,6 +86,17 @@
                             <!-- 検索 -->
                             <v-btn color="blue-darken-1" variant="text" v-on:click="search">検索</v-btn>
                             <!-- 予約 or 削除 or 除外 or 除外解除 or 重複解除 -->
+                            <!-- EPGStation の予約を EDCB へ引き継ぐ (EDCB の操作が許可されている手動予約だけ) -->
+                            <v-btn
+                                v-if="canTakeoverToEdcb === true"
+                                v-on:click="openTakeover"
+                                color="blue-darken-1"
+                                variant="text"
+                                aria-label="EDCB へ引き継ぐ"
+                                data-testid="takeover-to-edcb"
+                            >
+                                EDCB へ引き継ぐ
+                            </v-btn>
                             <v-btn v-if="dialogState.reserve === null" v-on:click="addReserve" color="blue-darken-1" variant="text" :disabled="isEdcbAdding === true || (recorder === 'edcb' && isEdcbReserved === true)">{{
                                 edcbAllowControl !== true ? '予約' : recorder === 'edcb' ? 'EDCB で予約' : 'EPGStation で予約'
                             }}</v-btn>
@@ -114,6 +125,29 @@
                 </div>
             </v-card>
         </v-dialog>
+
+        <!-- EPGStation の予約を EDCB へ引き継ぐ確認 (結果もここに出す) -->
+        <v-dialog v-model="isTakeoverOpen" max-width="480">
+            <v-card data-testid="takeover-dialog">
+                <v-card-title class="text-subtitle-1">EDCB へ引き継ぐ</v-card-title>
+                <v-card-text>
+                    <div v-if="takeoverOutcome === null">
+                        <div class="text-body-2 mb-2">{{ dialogState.displayData?.programName }}</div>
+                        <div class="text-body-2 text-medium-emphasis">
+                            この番組を EDCB の予約として追加し、EPGStation 側の予約は取り消します。EDCB に追加できなければ、EPGStation の予約はそのままです。
+                        </div>
+                    </div>
+                    <v-alert v-else :type="takeoverOutcome.severity" density="compact" variant="tonal" role="status">{{ takeoverOutcome.message }}</v-alert>
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer></v-spacer>
+                    <v-btn variant="text" :disabled="isTakeoverBusy === true" v-on:click="closeTakeover">{{ takeoverOutcome === null ? 'キャンセル' : '閉じる' }}</v-btn>
+                    <v-btn v-if="takeoverOutcome === null" color="primary" variant="text" :loading="isTakeoverBusy === true" :disabled="isTakeoverBusy === true" v-on:click="doTakeover">
+                        引き継ぐ
+                    </v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
     </div>
 </template>
 
@@ -129,7 +163,7 @@ import IGuideProgramDialogState from '@/model/state/guide/IGuideProgramDialogSta
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { IGuideProgramDialogSettingStorageModel } from '@/model/storage/guide/IGuideProgramDialogSettingStorageModel';
 import { DefaultRecorder, ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
-import { describeEdcbControlError } from '@/util/EdcbViewUtil';
+import { describeEdcbControlError, describeEdcbTakeoverResult, EdcbOperationOutcomeView } from '@/util/EdcbViewUtil';
 import { isFeatureEnabled } from '@/util/FeatureFlags';
 import IToruState from '@/model/state/toru/IToruState';
 import {
@@ -184,6 +218,52 @@ class ProgramDialog extends Vue {
     public isEdcbAdding: boolean = false;
     /** 開いている番組が EDCB で予約済みか (EdcbProgramControl から受け取る。済みなら EDCB への予約ボタンを無効にする) */
     public isEdcbReserved: boolean = false;
+    /** EPGStation の予約を EDCB へ引き継ぐ確認ダイアログ */
+    public isTakeoverOpen: boolean = false;
+    public isTakeoverBusy: boolean = false;
+    public takeoverOutcome: EdcbOperationOutcomeView | null = null;
+
+    /** この予約を EDCB へ引き継げるか (EDCB の操作が許可されていて、ルールではない手動予約) */
+    get canTakeoverToEdcb(): boolean {
+        const reserve = this.dialogState.reserve;
+
+        return this.edcbAllowControl === true && reserve !== null && typeof reserve.ruleId === 'undefined' && reserve.type === 'reserve';
+    }
+
+    public openTakeover(): void {
+        this.takeoverOutcome = null;
+        this.isTakeoverOpen = true;
+    }
+
+    public closeTakeover(): void {
+        if (this.isTakeoverBusy === true) return;
+        this.isTakeoverOpen = false;
+        // 引き継ぎが済んだ (EPGStation の予約を取り消した) あとは、番組の詳細も閉じる
+        if (this.takeoverOutcome?.success === true) {
+            this.dialogState.isOpen = false;
+        }
+    }
+
+    /**
+     * EPGStation の予約を EDCB へ引き継ぐ。結果 (完了・元のまま・巻き戻し・二重録画の恐れ) を文で出し、完了したら番組表の予約を更新する
+     */
+    public async doTakeover(): Promise<void> {
+        const reserve = this.dialogState.reserve;
+        if (this.isTakeoverBusy === true || reserve === null) return;
+        this.isTakeoverBusy = true;
+        try {
+            const result = await this.edcbApi.takeoverControlReserve({ direction: 'toEdcb', reserveId: reserve.reserveId });
+            this.takeoverOutcome = describeEdcbTakeoverResult(result, 'toEdcb');
+            if (result.takenOver === true || result.failure === 'DuplicateRisk') {
+                this.guideState.updateReserves();
+            }
+        } catch (err) {
+            console.error(err);
+            this.takeoverOutcome = { success: false, severity: 'warning', message: describeEdcbControlError(err).message };
+        } finally {
+            this.isTakeoverBusy = false;
+        }
+    }
 
     /**
      * 開いている番組のトル数表示情報。取得できていなければ null

@@ -121,6 +121,7 @@ function createFakeClient(overrides = {}) {
         enumPgInfoEx: stubFn(overrides.enumPgInfoEx ?? (async () => [SERVICE_EVENT_INFO])),
         // 通知の監視を試すテストだけが渡す (無ければクライアントは通知取得に対応しない扱い)
         ...(overrides.getNotifySrvInfo !== undefined ? { getNotifySrvInfo: overrides.getNotifySrvInfo } : {}),
+        addAutoAdd: stubFn(overrides.addAutoAdd ?? (async () => undefined)),
         chgAutoAdd: stubFn(overrides.chgAutoAdd ?? (async () => undefined)),
         delAutoAdd: stubFn(overrides.delAutoAdd ?? (async () => undefined)),
         chgProtectRecInfo: stubFn(overrides.chgProtectRecInfo ?? (async () => undefined)),
@@ -154,6 +155,7 @@ function createModel(overrides = {}) {
         },
         programDB: {
             findId: stubFn(overrides.programFindId ?? (async id => (id === PROGRAM.id ? PROGRAM : null))),
+            findSchedule: stubFn(overrides.findSchedule ?? (async () => [])),
             findEventRelayProgram: stubFn(overrides.findEventRelayProgram ?? (async () => null)),
             // 一覧は番組 ID (channelId * 100000 + eventId) の主キー検索 1 回で引く。
             // 既存のケースは findEventRelayProgram で返す番組を、引かれた ID の番組として返す
@@ -1159,8 +1161,8 @@ test('録画結果の詳細: ドロップログと番組情報を返す。EDCB �
 test('自動予約: EPG 自動予約と曜日指定の自動予約を画面向けに返し、更新通知 (4/5) で取り直す', async () => {
     const recSetting = baseRecSetting({ priority: 3, recMode: 1 });
     const autoAdds = [
-        { dataId: 1, andKey: 'ニュース', notKey: '再', keyDisabled: false, caseSensitive: false, regExp: true, titleOnly: true, serviceKeys: [1n, 2n], contentCount: 3, dateCount: 0, aimai: false, recSetting, addCount: 5 },
-        { dataId: 2, andKey: '', notKey: '', keyDisabled: true, caseSensitive: false, regExp: false, titleOnly: false, serviceKeys: [], contentCount: 0, dateCount: 7, aimai: true, recSetting: baseRecSetting({ recMode: 5 }), addCount: 0 },
+        autoAddData(1, { andKey: 'ニュース', notKey: '再', regExp: true, titleOnly: true, serviceKeys: [1n, 2n], contentCount: 3, recSetting, addCount: 5 }),
+        autoAddData(2, { andKey: '', notKey: '', keyDisabled: true, regExp: false, titleOnly: false, serviceKeys: [], dateCount: 7, aimai: true, recSetting: baseRecSetting({ recMode: 5 }), addCount: 0 }),
     ];
     const manualAdds = [{ dataId: 9, dayOfWeekFlag: 0b0100010, startTime: 3600, durationSecond: 1800, title: '定例', stationName: 'EDCB CH', onid: 1, tsid: 2, sid: 3, recSetting }];
     const notify = createNotifyClient();
@@ -1324,6 +1326,17 @@ const autoAddData = (dataId, overrides = {}) => ({
     aimai: false,
     recSetting: baseRecSetting({ priority: 2, recMode: 1 }),
     addCount: 3,
+    contents: [],
+    dates: [],
+    videoList: [],
+    audioList: [],
+    notContent: false,
+    notDate: false,
+    freeCa: 0,
+    durationMin: 0,
+    durationMax: 0,
+    chkRecEnd: false,
+    chkRecDay: 6,
     rawAndKey: 'ニュース',
     rawKeyRest: Buffer.from([1, 2, 3]),
     rawTrailingBytes: Buffer.from([9]),
@@ -1502,4 +1515,253 @@ test('一覧: 録画モードは有効・無効に関わらず元のモード、
     );
     assert.equal(reserves[1].recMode, 2);
     assert.equal(reserves[1].partialRec, false);
+});
+
+// -----------------------------------------------------------------------------
+// ルールからの自動予約の追加 (EDCB のサービス一覧・自動予約の変換用の形・新規追加)
+// -----------------------------------------------------------------------------
+
+const convKey = (overrides = {}) => ({
+    andKey: '新番組',
+    notKey: '',
+    keyDisabled: false,
+    caseSensitive: false,
+    regExp: false,
+    titleOnly: true,
+    contents: [{ contentNibble: 0x0602, userNibble: 0xffff }],
+    dates: [{ startDayOfWeek: 1, startHour: 18, startMin: 0, endDayOfWeek: 2, endHour: 6, endMin: 0 }],
+    serviceKeys: [(32391n << 32n) | (7n << 16n) | 23608n],
+    aimai: false,
+    notContent: false,
+    notDate: false,
+    freeCa: 0,
+    durationMin: 0,
+    durationMax: 0,
+    chkRecEnd: false,
+    chkRecDay: 6,
+    ...overrides,
+});
+
+test('自動予約の追加: 変換した検索条件から作り、増えた自動予約の ID を返す。生の値は組み立て関数で作る', async () => {
+    let list = [autoAddData(1)];
+    const { model, client } = createModel({
+        client: {
+            enumAutoAdd: async () => list,
+            addAutoAdd: async ([data]) => {
+                list = [...list, { ...autoAddData(77), rawAndKey: data.rawAndKey }];
+            },
+        },
+    });
+    const id = await model.addAutoAdd({ key: convKey({ keyDisabled: true, caseSensitive: true, durationMin: 15 }), priority: 3, startMarginSec: 10, endMarginSec: 20 });
+    assert.equal(id, 77);
+    const sent = client.addAutoAdd.calls[0][0][0];
+    assert.equal(sent.dataId, 0);
+    assert.equal(sent.rawAndKey, '^!{999}C!{999}D!{100150000}新番組');
+    assert.ok(Buffer.isBuffer(sent.rawKeyRest) && sent.rawKeyRest.length > 0);
+    assert.deepEqual({ p: sent.recSetting.priority, m: sent.recSetting.useMarginFlag, s: sent.recSetting.startMargin, e: sent.recSetting.endMargin, mode: sent.recSetting.recMode }, { p: 3, m: true, s: 10, e: 20, mode: 1 });
+    // マージンが片方なら既定に従う
+    const noMargin = createModel({ client: { enumAutoAdd: async () => [], addAutoAdd: async () => undefined } });
+    await noMargin.model.addAutoAdd({ key: convKey(), priority: 2, startMarginSec: null, endMarginSec: null });
+    assert.equal(noMargin.client.addAutoAdd.calls[0][0][0].recSetting.useMarginFlag, false);
+});
+
+test('自動予約の追加: 同じ検索条件がすでにあれば 409。条件が空・優先度が範囲外は 400。追加は書き込みなので許可がなければ接続しない', async () => {
+    const existing = autoAddData(5, { rawAndKey: '新番組', notKey: '', regExp: false, titleOnly: true, serviceKeys: [(32391n << 32n) | (7n << 16n) | 23608n] });
+    const { model, client } = createModel({ client: { enumAutoAdd: async () => [existing] } });
+    await assert.rejects(() => model.addAutoAdd({ key: convKey(), priority: 2, startMarginSec: null, endMarginSec: null }), err => err.message.startsWith('EdcbControlConflict'));
+    await assert.rejects(() => model.addAutoAdd({ key: convKey({ andKey: '', contents: [], serviceKeys: [] }), priority: 2, startMarginSec: null, endMarginSec: null }), err => err.message.startsWith('EdcbControlBadRequest'));
+    await assert.rejects(() => model.addAutoAdd({ key: convKey({ andKey: '別' }), priority: 9, startMarginSec: null, endMarginSec: null }), err => err.message.startsWith('EdcbControlBadRequest'));
+    assert.equal(client.addAutoAdd.calls.length, 0);
+
+    const denied = createModel({ edcb: { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: false } });
+    await assert.rejects(() => denied.model.addAutoAdd({ key: convKey(), priority: 2, startMarginSec: null, endMarginSec: null }), err => err.message === 'EdcbControlNotAllowed');
+    await assert.rejects(() => denied.model.getServiceList(), err => err.message === 'EdcbControlNotAllowed');
+    await assert.rejects(() => denied.model.getAutoAddKey(1), err => err.message === 'EdcbControlNotAllowed');
+    assert.equal(denied.deps.clientProvider.create.calls.length, 0);
+});
+
+test('サービス一覧と自動予約の変換用の形: サービスは onid/tsid/sid だけ、自動予約は検索条件と録画設定を返す。無ければ 404', async () => {
+    const { model } = createModel({
+        client: {
+            enumAutoAdd: async () => [autoAddData(3, { keyDisabled: true, recSetting: baseRecSetting({ priority: 4, recMode: 6, useMarginFlag: true, startMargin: 5, endMargin: 6 }) })],
+        },
+    });
+    assert.deepEqual(await model.getServiceList(), [{ onid: 32391, tsid: 7, sid: 23608 }]);
+    const item = await model.getAutoAddKey(3);
+    assert.equal(item.key.andKey, 'ニュース');
+    assert.equal(item.key.keyDisabled, true);
+    assert.equal(item.priority, 4);
+    assert.equal(item.recEnabled, false); // recMode 6 は無効
+    assert.deepEqual([item.startMarginSec, item.endMarginSec], [5, 6]);
+    await assert.rejects(() => model.getAutoAddKey(9), err => err.message.startsWith('EdcbControlNotFound'));
+});
+
+// -----------------------------------------------------------------------------
+// 番組表の差の検証 (EDCB と EPGStation の番組表を局ごとに突き合わせる)
+// -----------------------------------------------------------------------------
+
+test('番組表の差: イベント ID と開始時刻 (差 5 分以内) で突き合わせ、片方にしかない番組を返す', async () => {
+    const t0 = Date.now() + 10 * 60000;
+    const edcbEvents = [
+        { ...EVENT, eid: 1, hasStartTime: true, startTime: t0, shortEventName: '両方にある' },
+        { ...EVENT, eid: 2, hasStartTime: true, startTime: t0 + 3600000, shortEventName: 'EDCB だけ' },
+        { ...EVENT, eid: 3, hasStartTime: true, startTime: t0 + 7200000, shortEventName: '開始時刻が 10 分ずれる' },
+        { ...EVENT, eid: 4, hasStartTime: false, startTime: 0, shortEventName: '開始時刻なし (数えない)' },
+    ];
+    const programs = [
+        { id: 11, eventId: 1, startAt: t0 + 60000, name: '両方にある' }, // 1 分のずれは同じ番組
+        { id: 12, eventId: 5, startAt: t0 + 5400000, name: 'EPGStation だけ' },
+        { id: 13, eventId: 3, startAt: t0 + 7200000 + 600000, name: '開始時刻が 10 分ずれる' },
+    ];
+    const { model, client } = createModel({
+        client: { enumPgInfoEx: async () => [{ serviceInfo: SERVICE, eventList: edcbEvents }] },
+        findSchedule: async () => programs,
+    });
+    const diff = await model.getEpgDiff({ hours: 6 });
+    assert.equal(diff.hours, 6);
+    assert.equal(diff.checkedChannels, 1);
+    assert.equal(diff.skippedChannels, 0);
+    const svc = diff.services[0];
+    assert.equal(svc.channelId, CHANNEL.id);
+    assert.equal(svc.edcbCount, 3); // 開始時刻なしは数えない
+    assert.equal(svc.epgstationCount, 3);
+    assert.deepEqual(svc.onlyEdcb.map(e => e.eventId), [2, 3]);
+    assert.deepEqual(svc.onlyEpgstation.map(e => e.eventId), [5, 3]);
+    assert.equal(svc.onlyEdcbCount, 2);
+    assert.equal(svc.onlyEpgstationCount, 2);
+    assert.equal(svc.onlyEdcb[0].title, 'EDCB だけ');
+    // 局の問い合わせは 1 回 (サービス 1 つぶん)
+    assert.equal(client.enumPgInfoEx.calls.length, 1);
+    assert.equal(client.enumPgInfoEx.calls[0][0].length, 4);
+});
+
+test('番組表の差: 範囲は 1〜12 時間に収める。EDCB に対応するサービスのない局は比べずに数だけ返す。局を指定できる', async () => {
+    const other = { id: 2, networkId: 1, serviceId: 999, name: '無い局', halfWidthName: '無い局' };
+    const { model } = createModel({ channelFindAll: async () => [CHANNEL, other], client: { enumPgInfoEx: async () => [{ serviceInfo: SERVICE, eventList: [] }] } });
+    const diff = await model.getEpgDiff({ hours: 99 });
+    assert.equal(diff.hours, 12);
+    assert.equal(diff.checkedChannels, 1);
+    assert.equal(diff.skippedChannels, 1);
+    assert.equal((await model.getEpgDiff({ hours: 0 })).hours, 1);
+    const one = await model.getEpgDiff({ channelId: other.id });
+    assert.equal(one.checkedChannels, 0);
+    assert.equal(one.skippedChannels, 1);
+});
+
+test('番組表の差: 局が多くても EDCB への問い合わせは 10 局ずつ、比べる局は最大 40 局。未許可は接続しない', async () => {
+    const many = Array.from({ length: 55 }, (_, i) => ({ id: 1000 + i, networkId: 32391, serviceId: 20000 + i, name: `局${i}`, halfWidthName: `局${i}` }));
+    const services = many.map(c => ({ ...SERVICE, sid: c.serviceId, serviceName: c.name }));
+    const { model, client } = createModel({ channelFindAll: async () => many, client: { enumService: async () => services, enumPgInfoEx: async () => [] } });
+    const diff = await model.getEpgDiff();
+    assert.equal(diff.checkedChannels, 40);
+    assert.equal(client.enumPgInfoEx.calls.length, 4); // 10 局ずつ 4 回
+    assert.ok(client.enumPgInfoEx.calls.every(call => call[0].length === 40));
+
+    const denied = createModel({ edcb: { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: false } });
+    await assert.rejects(() => denied.model.getEpgDiff(), err => err.message === 'EdcbControlNotAllowed');
+    assert.equal(denied.deps.clientProvider.create.calls.length, 0);
+});
+
+// -----------------------------------------------------------------------------
+// 自動予約の検索条件の編集 (キーワード・除外・フラグ・局・ジャンル。ほかの条件は読んだ値のまま)
+// -----------------------------------------------------------------------------
+
+const { buildAutoAddKeyRest, buildAutoAddRawAndKey } = require('../../dist/model/api/edcb/ctrlcmd/CtrlCmdStructs');
+
+const specOf = (item, overrides = {}) => ({
+    andKey: item.andKey, notKey: item.notKey, keyDisabled: item.keyDisabled, caseSensitive: item.caseSensitive, regExp: item.regExp, titleOnly: item.titleOnly,
+    contents: item.contents, dates: item.dates, serviceKeys: item.serviceKeys, aimai: item.aimai, notContent: item.notContent, notDate: item.notDate,
+    freeCa: item.freeCa, durationMin: item.durationMin, durationMax: item.durationMax, chkRecEnd: item.chkRecEnd, chkRecDay: item.chkRecDay,
+    videoList: item.videoList, audioList: item.audioList, ...overrides,
+});
+
+const editable = (overrides = {}) => {
+    const base = autoAddData(1, {
+        notKey: '再',
+        regExp: true,
+        titleOnly: true,
+        contents: [{ contentNibble: 0x0602, userNibble: 0xffff }],
+        dates: [{ startDayOfWeek: 1, startHour: 18, startMin: 0, endDayOfWeek: 2, endHour: 6, endMin: 0 }],
+        serviceKeys: [(32391n << 32n) | (7n << 16n) | 23608n],
+        durationMin: 15,
+        videoList: [3],
+        rawAndKey: 'D!{100150000}ニュース',
+        ...overrides,
+    });
+    base.rawAndKey = buildAutoAddRawAndKey(specOf(base));
+    base.rawKeyRest = buildAutoAddKeyRest(specOf(base));
+
+    return base;
+};
+
+test('検索条件の編集: キーワード・除外・フラグを差し替え、日時・長さ・映像などは読んだ値のまま書き戻す', async () => {
+    const item = editable();
+    const { model, client } = createModel({ client: { enumAutoAdd: async () => [item] } });
+    await model.chgAutoAdd(1, { keyword: '新番組', notKeyword: '再|特番', regExp: false, titleOnly: false, caseSensitive: true, aimai: true });
+    const sent = client.chgAutoAdd.calls[0][0][0];
+    const expected = specOf(item, { andKey: '新番組', notKey: '再|特番', regExp: false, titleOnly: false, caseSensitive: true, aimai: true });
+    assert.equal(sent.rawAndKey, buildAutoAddRawAndKey(expected));
+    assert.equal(sent.rawAndKey, 'C!{999}D!{100150000}新番組'); // 番組の長さの印は保たれる
+    assert.deepEqual(sent.rawKeyRest, buildAutoAddKeyRest(expected));
+    // 録画設定・予約件数・末尾は変わらない
+    assert.deepEqual(sent.recSetting, item.recSetting);
+    assert.equal(sent.addCount, item.addCount);
+});
+
+test('検索条件の編集: 局は EPGStation の局 ID から EDCB のサービスへ、ジャンルは ARIB の値へ。有効・無効も同時に変えられる', async () => {
+    const item = editable();
+    const { model, client } = createModel({ client: { enumAutoAdd: async () => [item] } });
+    await model.chgAutoAdd(1, { channelIds: [CHANNEL.id], genres: [{ genre: 7 }, { genre: 6, subGenre: 3 }], enabled: false });
+    const sent = client.chgAutoAdd.calls[0][0][0];
+    const expected = specOf(item, {
+        serviceKeys: [(32391n << 32n) | (7n << 16n) | 23608n],
+        contents: [{ contentNibble: 0x07ff, userNibble: 0xffff }, { contentNibble: 0x0603, userNibble: 0xffff }],
+        keyDisabled: true,
+    });
+    assert.deepEqual(sent.rawKeyRest, buildAutoAddKeyRest(expected));
+    assert.ok(sent.rawAndKey.startsWith('^!{999}'));
+
+    // 空配列は「全局」「ジャンルなし」
+    const cleared = createModel({ client: { enumAutoAdd: async () => [item] } });
+    await cleared.model.chgAutoAdd(1, { channelIds: [], genres: [] });
+    const c = cleared.client.chgAutoAdd.calls[0][0][0];
+    assert.deepEqual(c.rawKeyRest, buildAutoAddKeyRest(specOf(item, { serviceKeys: [], contents: [] })));
+});
+
+test('検索条件の編集: 変更がなければ書かない。局が EPGStation・EDCB に無い・条件が空・長すぎる入力は 400', async () => {
+    const item = editable();
+    const { model, client } = createModel({ client: { enumAutoAdd: async () => [item] } });
+    await model.chgAutoAdd(1, { keyword: item.andKey, notKeyword: item.notKey, regExp: true });
+    assert.equal(client.chgAutoAdd.calls.length, 0);
+
+    for (const bad of [
+        { channelIds: [999999] },
+        { keyword: 'x'.repeat(1001) },
+        { notKeyword: 1 },
+        { genres: [{ genre: 99 }] },
+        { genres: 'x' },
+        { channelIds: 'x' },
+        { regExp: 'yes' },
+        { keyword: '', channelIds: [], genres: [] },
+    ]) {
+        await assert.rejects(() => model.chgAutoAdd(1, bad), err => err.message.startsWith('EdcbControlBadRequest'), JSON.stringify(bad));
+    }
+    assert.equal(client.chgAutoAdd.calls.length, 0);
+    // 空の指定は何も変更しない扱いで 400
+    await assert.rejects(() => model.chgAutoAdd(1, {}), err => err.message.startsWith('EdcbControlBadRequest'));
+});
+
+test('自動予約の一覧: EPGStation の局とジャンル・時間帯・長さを、編集フォームに渡せる形で返す', async () => {
+    const item = editable({ serviceKeys: [(32391n << 32n) | (7n << 16n) | 23608n, (1n << 32n) | 99n], notContent: true });
+    const { model } = createModel({ client: { enumAutoAdd: async () => [item] } });
+    const { autoAdds } = await model.getAutoAdds();
+    const a = autoAdds[0];
+    assert.deepEqual(a.channelIds, [CHANNEL.id]);
+    assert.equal(a.unmappedServiceCount, 1); // EPGStation に無い局
+    assert.deepEqual(a.genres, [{ genre: 6, subGenre: 2 }]);
+    assert.equal(a.notContent, true);
+    assert.deepEqual(a.times, [{ start: 18, range: 12, week: 0b0000010 }]);
+    assert.equal(a.timesComplex, false);
+    assert.equal(a.durationMinSec, 900);
+    assert.equal(a.durationMaxSec, 0);
 });

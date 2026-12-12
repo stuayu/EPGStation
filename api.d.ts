@@ -4287,6 +4287,90 @@ export interface EdcbRecResultItem {
     protect: boolean;
 }
 
+/** 番組表の差の 1 件 (片方にしかない番組) */
+export interface EdcbEpgDiffEvent {
+    eventId: number;
+    title: string;
+    startAt: UnixtimeMS;
+}
+
+/** 局ごとの番組表の比較 */
+export interface EdcbEpgDiffService {
+    channelId: ChannelId;
+    name: string;
+    /** EDCB の番組表で範囲に始まる番組の数 */
+    edcbCount: number;
+    /** EPGStation の番組表で範囲に始まる番組の数 */
+    epgstationCount: number;
+    /** EDCB にあって EPGStation にない番組 (最大 5 件) */
+    onlyEdcb: EdcbEpgDiffEvent[];
+    /** EPGStation にあって EDCB にない番組 (最大 5 件) */
+    onlyEpgstation: EdcbEpgDiffEvent[];
+    /** onlyEdcb の総数 */
+    onlyEdcbCount: number;
+    /** onlyEpgstation の総数 */
+    onlyEpgstationCount: number;
+}
+
+/** EDCB と EPGStation の番組表の差の検証 (GET /api/edcb/control/epg-diff) */
+export interface EdcbEpgDiff {
+    checkedAt: UnixtimeMS;
+    /** 現在から何時間先までを比べたか */
+    hours: number;
+    /** 比べた局の数 (EDCB のサービスと対応づけられた局) */
+    checkedChannels: number;
+    /** EPGStation の局のうち、EDCB に対応するサービスがなく比べられなかった局の数 */
+    skippedChannels: number;
+    services: EdcbEpgDiffService[];
+}
+
+/** ルールと EDCB の自動予約のコピーの向き */
+export type EdcbRuleCopyDirection = 'ruleToEdcb' | 'edcbToRule';
+
+/** コピーの下見 (GET /api/edcb/control/rule-copy)。変換できない条件があれば ok が false で、理由を並べる */
+export interface EdcbRuleCopyPreview {
+    ok: boolean;
+    /** 変換できない条件の理由 */
+    unsupported: string[];
+    /** コピー元の検索キーワード */
+    keyword: string;
+    /** コピー元の除外キーワード */
+    notKeyword: string;
+    /** 局の条件の数 (0 は全局) */
+    serviceCount: number;
+    /** ジャンルの条件の数 */
+    genreCount: number;
+    /** 時間帯の条件の数 */
+    timeCount: number;
+    priority: number;
+    /** コピー元が有効か */
+    enabled: boolean;
+}
+
+/** コピーの指定 (POST /api/edcb/control/rule-copy) */
+export interface EdcbRuleCopyOption {
+    direction: EdcbRuleCopyDirection;
+    /** コピー元の ID (ruleToEdcb は EPGStation のルール ID、edcbToRule は EDCB の自動予約 ID) */
+    id: number;
+    /** コピーしたあと、コピー元を無効にする (同じ番組が両方で録画される二重録画を避ける) */
+    disableSource?: boolean;
+}
+
+/** コピーの結果 */
+export interface EdcbRuleCopyResult {
+    /** コピーが完了した (disableSource の指定があれば、コピー元の無効化まで) */
+    copied: boolean;
+    /** 作ったコピー先の ID (ruleToEdcb は EDCB の自動予約 ID。EDCB が採番を返さなければ null、edcbToRule は EPGStation のルール ID) */
+    createdId: number | null;
+    /**
+     * CopyFailed = コピー先を作れなかった (コピー元はそのまま) /
+     * RolledBack = コピー元を無効にできなかったため、作ったコピー先を削除して元に戻した /
+     * DuplicateRisk = 元に戻すことにも失敗し、同じ条件が両方で有効なまま残っている (手動で片方を無効にする必要がある)
+     */
+    failure: 'CopyFailed' | 'RolledBack' | 'DuplicateRisk' | null;
+    reason?: string;
+}
+
 /** 予約の引き継ぎの指定 (POST /api/edcb/control/takeover) */
 export interface EdcbTakeoverOption {
     /** toEpgstation = EDCB の予約を EPGStation へ / toEdcb = EPGStation の予約を EDCB へ */
@@ -4318,6 +4402,22 @@ export interface EdcbAutoAddChgOption {
     enabled?: boolean;
     /** 優先度 (1〜5) */
     priority?: number;
+    /** 検索キーワード (空にもできる。ジャンルか局の条件が必要) */
+    keyword?: string;
+    /** 除外キーワード */
+    notKeyword?: string;
+    /** 正規表現で検索する (キーワードと除外キーワードの両方に適用される) */
+    regExp?: boolean;
+    /** 番組名だけを検索する (false は概要・詳細も検索) */
+    titleOnly?: boolean;
+    /** 大文字小文字を区別する */
+    caseSensitive?: boolean;
+    /** あいまい検索 */
+    aimai?: boolean;
+    /** 放送局の条件 (EPGStation の局 ID。空配列は全局) */
+    channelIds?: ChannelId[];
+    /** ジャンルの条件 (空配列は指定なし) */
+    genres?: Genre[];
 }
 
 /** EDCB の録画結果の変更 (PUT /api/edcb/control/results/{id}) */
@@ -4371,6 +4471,22 @@ export interface EdcbAutoAddItem {
     priority: number;
     /** 録画モードが有効か (無効なら予約しても録画しない) */
     recEnabled: boolean;
+    /** 局の条件のうち EPGStation の局に対応づけられたもの (局 ID) */
+    channelIds: ChannelId[];
+    /** 局の条件のうち EPGStation の局に対応づけられなかったものの数 */
+    unmappedServiceCount: number;
+    /** ジャンルの条件 (EPGStation のジャンルと同じ値。下位は 0xFF のとき省く) */
+    genres: Genre[];
+    /** ジャンルの条件を除外にする */
+    notContent: boolean;
+    /** 時間帯の条件 (ルールの SearchTime と同じ形)。変換できない時間帯があるときは timesComplex が true */
+    times: SearchTime[];
+    timesComplex: boolean;
+    /** 時間帯の条件を除外にする */
+    notDate: boolean;
+    /** 番組の長さの条件 (秒。0 は指定なし) */
+    durationMinSec: number;
+    durationMaxSec: number;
 }
 
 /** EDCB の自動予約 (プログラム。曜日・時刻を指定) 1 件 */

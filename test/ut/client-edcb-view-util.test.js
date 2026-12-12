@@ -558,3 +558,108 @@ test('直近 24 時間の要約: 取得できなければ出さず、問題な�
     assert.deepEqual(util.describeEdcbRecentSummary({ errorCount: 0, warnCount: 3, items: [] }), { text: '直近 24 時間: 注意 3', color: 'warning', hasProblem: true });
     assert.deepEqual(util.describeEdcbRecentSummary({ errorCount: 1, warnCount: 1200, items: [] }), { text: '直近 24 時間: 失敗 1 / 注意 1,200', color: 'error', hasProblem: true });
 });
+
+// 引き継ぎ・コピーの結果の説明
+test('引き継ぎの結果: 完了 / 元のまま / 巻き戻し / 二重録画の恐れ を、向きに合わせた文にする', () => {
+    const ok = util.describeEdcbTakeoverResult({ takenOver: true, createdReserveId: 9, failure: null }, 'toEpgstation');
+    assert.equal(ok.severity, 'success');
+    assert.match(ok.message, /EPGStation へ引き継ぎました.*EDCB 側の予約は無効に/);
+    assert.match(util.describeEdcbTakeoverResult({ takenOver: true, createdReserveId: 9, failure: null }, 'toEdcb').message, /EDCB へ引き継ぎました.*EPGStation 側の予約は取り消し/);
+
+    const failed = util.describeEdcbTakeoverResult({ takenOver: false, createdReserveId: null, failure: 'ImportFailed', reason: 'duplicate' }, 'toEpgstation');
+    assert.equal(failed.severity, 'warning');
+    assert.match(failed.message, /EDCB 側の予約はそのままです \(duplicate\)/);
+
+    const rolled = util.describeEdcbTakeoverResult({ takenOver: false, createdReserveId: null, failure: 'RolledBack' }, 'toEdcb');
+    assert.equal(rolled.severity, 'warning');
+    assert.match(rolled.message, /元に戻しました/);
+
+    const risk = util.describeEdcbTakeoverResult({ takenOver: false, createdReserveId: 5, failure: 'DuplicateRisk', reason: 'x' }, 'toEpgstation');
+    assert.equal(risk.severity, 'error');
+    assert.match(risk.message, /二重録画.*手動で削除/);
+});
+
+test('コピーの結果: 無効にした/しない の違い・巻き戻し・二重録画の恐れを説明する', () => {
+    const withDisable = util.describeEdcbRuleCopyResult({ copied: true, createdId: 1, failure: null }, 'ruleToEdcb', true);
+    assert.equal(withDisable.severity, 'success');
+    assert.match(withDisable.message, /EDCB の自動予約 としてコピーし、EPGStation のルール は無効に/);
+    const noDisable = util.describeEdcbRuleCopyResult({ copied: true, createdId: 1, failure: null }, 'edcbToRule', false);
+    assert.match(noDisable.message, /EPGStation のルール としてコピーしました.*二重録画/);
+
+    assert.match(util.describeEdcbRuleCopyResult({ copied: false, createdId: null, failure: 'CopyFailed', reason: 'down' }, 'ruleToEdcb', true).message, /コピーできませんでした。EPGStation のルール はそのままです \(down\)/);
+    assert.equal(util.describeEdcbRuleCopyResult({ copied: false, createdId: null, failure: 'RolledBack' }, 'edcbToRule', true).severity, 'warning');
+    const risk = util.describeEdcbRuleCopyResult({ copied: false, createdId: 3, failure: 'DuplicateRisk' }, 'edcbToRule', true);
+    assert.equal(risk.severity, 'error');
+    assert.match(risk.message, /二重録画/);
+});
+
+test('コピーの下見の要約: キーワード・除外 (長いものは省略)・局・ジャンル・時間帯・優先度・状態', () => {
+    const lines = util.describeEdcbRuleCopyPreview({ ok: true, unsupported: [], keyword: 'ニュース', notKeyword: 'あ'.repeat(80), serviceCount: 0, genreCount: 2, timeCount: 0, priority: 3, enabled: false });
+    assert.equal(lines[0], 'キーワード: ニュース');
+    assert.match(lines[1], /^除外キーワード: あ{60}…$/);
+    assert.ok(lines.includes('局: 全局'));
+    assert.ok(lines.includes('ジャンル: 2 件'));
+    assert.equal(lines.some(l => l.startsWith('時間帯')), false);
+    assert.ok(lines.includes('状態: 無効'));
+    assert.deepEqual(util.describeEdcbRuleCopyPreview({ ok: true, unsupported: [], keyword: '', notKeyword: '', serviceCount: 2, genreCount: 0, timeCount: 1, priority: 2, enabled: true }).slice(0, 3), ['キーワード: (なし)', '局: 2 局', '時間帯: 1 件']);
+});
+
+// EDCB と EPGStation の番組表の差
+const diffService = (channelId, onlyEdcbCount, onlyEpgstationCount) => ({ channelId, name: `局${channelId}`, edcbCount: 10, epgstationCount: 10, onlyEdcb: [], onlyEpgstation: [], onlyEdcbCount, onlyEpgstationCount });
+
+test('番組表の差の要約: 差がなければ success、あれば差のある局数と番組数。比べていない局も知らせる', () => {
+    const none = util.summarizeEdcbEpgDiff({ checkedAt: 0, hours: 3, checkedChannels: 12, skippedChannels: 0, services: [diffService(1, 0, 0), diffService(2, 0, 0)] });
+    assert.deepEqual(none, { text: '12 局を比べ、今後 3 時間の番組表に差はありません', color: 'success', mismatchChannels: 0, mismatchEvents: 0 });
+
+    const some = util.summarizeEdcbEpgDiff({ checkedAt: 0, hours: 6, checkedChannels: 3, skippedChannels: 2, services: [diffService(1, 2, 0), diffService(2, 0, 0), diffService(3, 1, 4)] });
+    assert.equal(some.color, 'warning');
+    assert.equal(some.mismatchChannels, 2);
+    assert.equal(some.mismatchEvents, 7);
+    assert.match(some.text, /3 局のうち 2 局に差があります \(片方にしかない番組 7 件\)/);
+    assert.match(some.text, /2 局は比べていません/);
+});
+
+test('番組表の差: 差のある局だけを差の多い順 (同数は局 ID 順) に並べる', () => {
+    const diff = { checkedAt: 0, hours: 3, checkedChannels: 4, skippedChannels: 0, services: [diffService(5, 1, 0), diffService(2, 0, 0), diffService(3, 3, 2), diffService(1, 1, 0)] };
+    assert.deepEqual(util.pickEdcbEpgDiffMismatches(diff).map(s => s.channelId), [3, 1, 5]);
+    assert.deepEqual([...util.EDCB_EPG_DIFF_HOURS], [3, 6, 12]);
+});
+
+// ルール一覧に出す EDCB の自動予約 (編集フォームと反映)
+const autoAddItem = (overrides = {}) => ({
+    id: 1, keyword: 'ニュース', notKeyword: '再', disabled: false, regExp: false, titleOnly: true, caseSensitive: false, aimai: false, serviceCount: 2, contentCount: 1, dateCount: 1,
+    addCount: 5, priority: 2, recEnabled: true, channelIds: [10, 20], unmappedServiceCount: 0, genres: [{ genre: 6, subGenre: 2 }], notContent: false, times: [], timesComplex: false,
+    notDate: false, durationMinSec: 0, durationMaxSec: 0, ...overrides,
+});
+
+test('編集フォーム: いまの値から始まり、変更した項目だけを更新内容にする。変更がなければ null', () => {
+    const item = autoAddItem();
+    const form = util.buildEdcbAutoAddForm(item);
+    assert.deepEqual(form, { enabled: true, priority: 2, keyword: 'ニュース', notKeyword: '再', regExp: false, titleOnly: true, caseSensitive: false, aimai: false, channelIds: [10, 20], genres: [{ genre: 6, subGenre: 2 }] });
+    assert.equal(util.buildEdcbAutoAddChgOption(item, form), null);
+
+    assert.deepEqual(util.buildEdcbAutoAddChgOption(item, { ...form, keyword: '新番組', priority: 4, enabled: false, regExp: true }), { enabled: false, priority: 4, keyword: '新番組', regExp: true });
+    // 局・ジャンルは並びが違うだけなら変更なし、内容が変われば配列を送る
+    assert.equal(util.buildEdcbAutoAddChgOption(item, { ...form, channelIds: [20, 10] }), null);
+    assert.deepEqual(util.buildEdcbAutoAddChgOption(item, { ...form, channelIds: [10] }), { channelIds: [10] });
+    assert.deepEqual(util.buildEdcbAutoAddChgOption(item, { ...form, genres: [] }), { genres: [] });
+    assert.deepEqual(util.buildEdcbAutoAddChgOption(item, { ...form, genres: [{ genre: 6 }] }), { genres: [{ genre: 6 }] });
+    // フォームを書き換えても元の自動予約は変わらない
+    form.channelIds.push(99);
+    assert.deepEqual(item.channelIds, [10, 20]);
+});
+
+test('編集フォームの検証: 条件がすべて空は不可、長すぎるキーワードは不可', () => {
+    const base = util.buildEdcbAutoAddForm(autoAddItem());
+    assert.deepEqual(util.validateEdcbAutoAddForm(base), []);
+    assert.equal(util.validateEdcbAutoAddForm({ ...base, keyword: ' ', genres: [], channelIds: [] }).length, 1);
+    assert.deepEqual(util.validateEdcbAutoAddForm({ ...base, keyword: '', genres: [], channelIds: [3] }), []);
+    assert.equal(util.validateEdcbAutoAddForm({ ...base, keyword: 'x'.repeat(1001) }).length, 1);
+    assert.equal(util.validateEdcbAutoAddForm({ ...base, notKeyword: 'x'.repeat(4001) }).length, 1);
+});
+
+test('時間帯の説明: 曜日をまとめ、日をまたぐ窓の終了時刻と、毎日・分単位を読める文にする', () => {
+    assert.deepEqual(util.describeEdcbAutoAddTimes([{ start: 18, range: 12, week: 0b0000110 }]), ['月・火 18:00〜06:00']);
+    assert.deepEqual(util.describeEdcbAutoAddTimes([{ start: 7, startMinute: 30, rangeMinute: 45, week: 0b1111111 }]), ['毎日 07:30〜08:15']);
+    assert.deepEqual(util.describeEdcbAutoAddTimes([]), []);
+});

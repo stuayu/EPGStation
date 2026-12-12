@@ -520,6 +520,7 @@ const stubEdcbControlPage = (mockApi, { status = controlStatus, reserves = contr
     mockApi.set('GET /api/edcb/status', { json: status });
     mockApi.set('GET /api/edcb/control/reserves', { json: reserves });
     mockApi.set('GET /api/edcb/control/activity', { json: idleActivity });
+    mockApi.set('GET /api/edcb/control/tuners', { json: { now, hours: 1, tuners: [] } });
     mockApi.set('POST /api/edcb/control/reserves', { status: 201, json: { reserveId: 104 } });
     mockApi.set('PUT /api/edcb/control/reserves/101', { json: { code: 200 } });
     mockApi.set('PUT /api/edcb/control/reserves/102', { json: { code: 200 } });
@@ -868,6 +869,7 @@ const stubInfoPanels = mockApi => {
     mockApi.set('GET /api/edcb/control/results', { json: resultsAll });
     mockApi.set('GET /api/edcb/control/results/3', { json: { ...resultItems[0], errInfo: '2026/12/12 08:33:17 Drop:0 Scramble:0 Signal: 67.00', programInfo: '番組の説明' } });
     mockApi.set('GET /api/edcb/control/autoadds', { json: autoAdds });
+    mockApi.set('GET /api/edcb/control/tuners', { json: { now, hours: 24, tuners: [] } });
     mockApi.set('GET /api/channels', { json: [testChannel] });
 };
 
@@ -888,7 +890,9 @@ test('EDCB 連携: 録画結果に状態・コメント・ドロップが出て�
     // 行を開く → 詳細 (録画中のログ・番組情報)
     await panel.getByRole('button', { name: '失敗した番組 の詳細を開く' }).click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog.getByText('Drop:0 Scramble:0 Signal: 67.00')).toBeVisible();
+    // 録画中のログは整形して出る (原文は折りたたみ)
+    await expect(dialog.getByTestId('edcb-rec-log').getByText('2026/12/12 08:33:17')).toBeVisible();
+    await expect(dialog.getByTestId('edcb-rec-log').getByText('信号 67〜67 (平均 67)')).toBeVisible();
     await expect(dialog.getByText('番組の説明')).toBeVisible();
 });
 

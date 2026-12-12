@@ -54,6 +54,28 @@ export default interface IEdcbApiModel {
      */
     getControlAutoAdds(): Promise<apid.EdcbAutoAdds>;
     /**
+     * EDCB と EPGStation の番組表の差を調べる (現在から hours 時間先までに始まる番組を局ごとに突き合わせる)。読み取り専用。
+     * EDCB へ局を順に問い合わせるため、数十秒かかることがある
+     * @param option: { hours?: number (1〜12、既定 3); channelId?: number }
+     * @return Promise<apid.EdcbEpgDiff>
+     */
+    getControlEpgDiff(option?: { hours?: number; channelId?: number }): Promise<apid.EdcbEpgDiff>;
+    /**
+     * ルールと EDCB の自動予約のコピーの下見 (コピーはしない)。変換できるか・できない理由・内容の要約。
+     * ruleToEdcb は EPGStation のルール ID、edcbToRule は EDCB の自動予約 ID
+     * @param direction: apid.EdcbRuleCopyDirection
+     * @param id: number
+     * @return Promise<apid.EdcbRuleCopyPreview>
+     */
+    previewControlRuleCopy(direction: apid.EdcbRuleCopyDirection, id: number): Promise<apid.EdcbRuleCopyPreview>;
+    /**
+     * ルールと EDCB の自動予約をコピーする。結果は常に 200 で、copied / failure で判断する。
+     * 400 = 変換できない条件がある、409 = 同じ検索条件の自動予約がすでにある、403 = 未許可
+     * @param option: apid.EdcbRuleCopyOption
+     * @return Promise<apid.EdcbRuleCopyResult>
+     */
+    copyControlRule(option: apid.EdcbRuleCopyOption): Promise<apid.EdcbRuleCopyResult>;
+    /**
      * EDCB の自動予約の有効/無効・優先度を変える。指定した項目だけ。404 = 無い、403 = 未許可
      * @param id: number
      * @param option: apid.EdcbAutoAddChgOption

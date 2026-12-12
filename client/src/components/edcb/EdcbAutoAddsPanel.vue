@@ -6,7 +6,8 @@
             <v-chip v-if="data !== null && data.manualAdds.length > 0" size="small" variant="tonal">曜日指定 {{ data.manualAdds.length }} 件</v-chip>
         </v-card-title>
         <v-card-text>
-            <div class="text-body-2 text-medium-emphasis mb-3">EDCB に登録されている自動予約の条件です (読み取り専用)。EPGStation のルールとは別に動きます。</div>
+            <div class="text-body-2 text-medium-emphasis mb-2">EDCB に登録されている自動予約の条件です。EPGStation のルールとは別に動きます。</div>
+            <v-btn size="small" variant="tonal" class="mb-3" to="/rule" aria-label="ルール一覧で EDCB の自動予約を編集">ルール一覧で編集・コピーする</v-btn>
 
             <div v-if="data !== null && data.autoAdds.length === 0" class="text-body-2 text-medium-emphasis">EPG 自動予約はありません</div>
             <ul v-if="data !== null" class="autoadd-list">

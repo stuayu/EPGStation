@@ -3,11 +3,16 @@ import * as apid from '../../../../api';
 import IConfiguration from '../../IConfiguration';
 import INotificationDispatcher from '../../notification/INotificationDispatcher';
 import { buildEdcbRecNotifyPayload, pickNewEdcbRecFailures } from '../../../util/EdcbRecNotify';
+import { ConvEdcbKey, ConvService, convertEdcbDatesToRuleTimes } from '../../../util/EdcbRuleConvert';
 import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
 import IChannelDB from '../../db/IChannelDB';
 import IProgramDB from '../../db/IProgramDB';
 import {
+    buildAutoAddKeyRest,
+    EdcbAutoAddKeySpec,
+    buildAutoAddRawAndKey,
+    EdcbAutoAddData,
     EDCB_AUTO_ADD_DISABLED_PREFIX,
     EDCB_NOTIFY_UPDATE_AUTOADD_EPG,
     EDCB_NOTIFY_UPDATE_AUTOADD_MANUAL,
@@ -219,6 +224,9 @@ export default class EdcbControlModel implements IEdcbControlModel {
     public static readonly NOTIFY_POLL_TIMEOUT_MS = 55 * 1000;
     public static readonly NOTIFY_INITIAL_TIMEOUT_MS = 10 * 1000;
     public static readonly NOTIFY_RETRY_DELAY_MS = 10 * 1000;
+    /** 番組表の差の検証で一度に比べる局の上限と、EDCB へ一度に問い合わせる局数 */
+    public static readonly EPG_DIFF_MAX_CHANNELS = 40;
+    public static readonly EPG_DIFF_BATCH = 10;
     /** 画面に出す通知の保持件数 */
     public static readonly ACTIVITY_EVENT_LIMIT = 100;
     /** チューナーの状態の短時間キャッシュ (画面の定期更新が重なっても EDCB へ問い合わせ直さない) */
@@ -658,9 +666,21 @@ export default class EdcbControlModel implements IEdcbControlModel {
 
         return this.getInfoCached('autoadd', async () => {
             const [autoAdds, manualAdds] = await this.withClient(async client => [await client.enumAutoAdd(), await client.enumManualAdd()] as const);
+            const channelByService = new Map<string, number>();
+            for (const channel of await this.channelDB.findAll()) {
+                channelByService.set(`${channel.networkId}:${channel.serviceId}`, channel.id);
+            }
 
             return {
-                autoAdds: autoAdds.map(item => ({
+                autoAdds: autoAdds.map(item => {
+                    const channelIds: number[] = [];
+                    for (const key of item.serviceKeys) {
+                        const channelId = channelByService.get(`${Number((key >> 32n) & 0xffffn)}:${Number(key & 0xffffn)}`);
+                        if (typeof channelId === 'number') channelIds.push(channelId);
+                    }
+                    const converted = convertEdcbDatesToRuleTimes(item.dates);
+
+                    return {
                     id: item.dataId,
                     keyword: item.andKey,
                     notKeyword: item.notKey,
@@ -675,7 +695,22 @@ export default class EdcbControlModel implements IEdcbControlModel {
                     addCount: item.addCount,
                     priority: item.recSetting.priority,
                     recEnabled: isRecModeEnabled(item.recSetting.recMode),
-                })),
+                    channelIds,
+                    unmappedServiceCount: item.serviceKeys.length - channelIds.length,
+                    genres: item.contents.map(content => {
+                        const lv1 = (content.contentNibble >> 8) & 0xff;
+                        const lv2 = content.contentNibble & 0xff;
+
+                        return lv2 === 0xff ? { genre: lv1 } : { genre: lv1, subGenre: lv2 };
+                    }),
+                    notContent: item.notContent,
+                    times: converted.times,
+                    timesComplex: converted.unsupported.length > 0,
+                    notDate: item.notDate,
+                    durationMinSec: item.durationMin * 60,
+                    durationMaxSec: item.durationMax * 60,
+                    };
+                }),
                 manualAdds: manualAdds.map(item => ({
                     id: item.dataId,
                     title: item.title,
@@ -711,6 +746,111 @@ export default class EdcbControlModel implements IEdcbControlModel {
     }
 
     /**
+     * 自動予約の検索条件の編集 (キーワード・除外・フラグ・局・ジャンル) の入力を検証する。編集する項目がなければ null
+     */
+    private validateAutoAddKeyEdit(option: apid.EdcbAutoAddChgOption): {
+        keyword?: string;
+        notKeyword?: string;
+        regExp?: boolean;
+        titleOnly?: boolean;
+        caseSensitive?: boolean;
+        aimai?: boolean;
+        channelIds?: number[];
+        genres?: { genre: number; subGenre?: number }[];
+    } | null {
+        const edit: ReturnType<EdcbControlModel['validateAutoAddKeyEdit']> = {};
+        const text = (value: unknown, name: string, max: number): string => {
+            if (typeof value !== 'string' || value.length > max) {
+                throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: ${name} は ${max} 文字以内の文字列で指定してください`);
+            }
+
+            return value;
+        };
+        if (option.keyword !== undefined) edit.keyword = text(option.keyword, 'keyword', 1000);
+        if (option.notKeyword !== undefined) edit.notKeyword = text(option.notKeyword, 'notKeyword', 4000);
+        if (option.regExp !== undefined) edit.regExp = assertBoolean(option.regExp, 'regExp');
+        if (option.titleOnly !== undefined) edit.titleOnly = assertBoolean(option.titleOnly, 'titleOnly');
+        if (option.caseSensitive !== undefined) edit.caseSensitive = assertBoolean(option.caseSensitive, 'caseSensitive');
+        if (option.aimai !== undefined) edit.aimai = assertBoolean(option.aimai, 'aimai');
+        if (option.channelIds !== undefined) {
+            if (Array.isArray(option.channelIds) === false || option.channelIds.length > 500) {
+                throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: channelIds は 500 件以内の配列で指定してください`);
+            }
+            edit.channelIds = option.channelIds.map(channelId => assertIntegerInRange(channelId, 'channelIds', 0, Number.MAX_SAFE_INTEGER));
+        }
+        if (option.genres !== undefined) {
+            if (Array.isArray(option.genres) === false || option.genres.length > 100) {
+                throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: genres は 100 件以内の配列で指定してください`);
+            }
+            edit.genres = option.genres.map(genre => {
+                const lv1 = assertIntegerInRange(genre?.genre, 'genres.genre', 0, 15);
+                const lv2 = genre?.subGenre === undefined ? undefined : assertIntegerInRange(genre.subGenre, 'genres.subGenre', 0, 15);
+
+                return lv2 === undefined ? { genre: lv1 } : { genre: lv1, subGenre: lv2 };
+            });
+        }
+
+        return Object.keys(edit).length === 0 ? null : edit;
+    }
+
+    /**
+     * 読んだ自動予約の検索条件に、編集の指定を重ねて、書き戻す検索条件を作る。映像・音声・日時・長さ・重複確認などは読んだ値のまま
+     */
+    private buildEditedKeySpec(
+        item: EdcbAutoAddData,
+        edit: NonNullable<ReturnType<EdcbControlModel['validateAutoAddKeyEdit']>>,
+        enabled: boolean | undefined,
+        services: { onid: number; tsid: number; sid: number }[],
+        channels: { id: number; networkId: number; serviceId: number }[],
+    ): EdcbAutoAddKeySpec {
+        let serviceKeys = item.serviceKeys;
+        if (edit.channelIds !== undefined) {
+            serviceKeys = edit.channelIds.map(channelId => {
+                const channel = channels.find(c => c.id === channelId);
+                if (channel === undefined) {
+                    throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: 局 ${channelId} が EPGStation にありません`);
+                }
+                const service = services.find(s => s.onid === channel.networkId && s.sid === channel.serviceId);
+                if (service === undefined) {
+                    throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: 局 ${channelId} が EDCB のサービス一覧にありません`);
+                }
+
+                return toServiceKey(service.onid, service.tsid, service.sid);
+            });
+        }
+        const contents =
+            edit.genres === undefined
+                ? item.contents
+                : edit.genres.map(genre => ({ contentNibble: ((genre.genre & 0xff) << 8) | (typeof genre.subGenre === 'number' ? genre.subGenre & 0xff : 0xff), userNibble: 0xffff }));
+        const spec: EdcbAutoAddKeySpec = {
+            andKey: edit.keyword ?? item.andKey,
+            notKey: edit.notKeyword ?? item.notKey,
+            keyDisabled: enabled === undefined ? item.keyDisabled : enabled === false,
+            caseSensitive: edit.caseSensitive ?? item.caseSensitive,
+            regExp: edit.regExp ?? item.regExp,
+            titleOnly: edit.titleOnly ?? item.titleOnly,
+            contents,
+            dates: item.dates,
+            serviceKeys,
+            aimai: edit.aimai ?? item.aimai,
+            notContent: contents.length === 0 ? false : item.notContent,
+            notDate: item.notDate,
+            freeCa: item.freeCa,
+            durationMin: item.durationMin,
+            durationMax: item.durationMax,
+            chkRecEnd: item.chkRecEnd,
+            chkRecDay: item.chkRecDay,
+            videoList: item.videoList,
+            audioList: item.audioList,
+        };
+        if (spec.andKey === '' && spec.contents.length === 0 && spec.serviceKeys.length === 0) {
+            throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: 検索キーワードもジャンルも局も指定がない自動予約にはできません`);
+        }
+
+        return spec;
+    }
+
+    /**
      * 自動予約を変更する (有効/無効・優先度)。指定した項目だけを書き換え、ほかの条件は読んだバイト列のまま書き戻す
      * @param id: number 自動予約の ID
      * @param option: apid.EdcbAutoAddChgOption
@@ -720,11 +860,12 @@ export default class EdcbControlModel implements IEdcbControlModel {
         return this.serialize(() =>
             this.logged(`autoadd changed: id=${id}`, async () => {
                 this.assertControlEnabled();
-                if (option.enabled === undefined && option.priority === undefined) {
-                    throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: 変更する項目 (enabled / priority) がありません`);
+                if (Object.values(option).every(value => value === undefined)) {
+                    throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: 変更する項目がありません`);
                 }
                 const enabled = option.enabled === undefined ? undefined : assertBoolean(option.enabled, 'enabled');
                 const priority = option.priority === undefined ? undefined : assertIntegerInRange(option.priority, 'priority', PRIORITY_MIN, PRIORITY_MAX);
+                const keyEdit = this.validateAutoAddKeyEdit(option);
 
                 await this.withClient(async client => {
                     const item = (await client.enumAutoAdd()).find(auto => auto.dataId === id);
@@ -733,7 +874,19 @@ export default class EdcbControlModel implements IEdcbControlModel {
                     }
                     const next = { ...item, recSetting: { ...item.recSetting } };
                     let changed = false;
-                    if (enabled !== undefined && enabled === item.keyDisabled) {
+                    if (keyEdit !== null) {
+                        // 検索条件の編集: 読んだ値から検索条件を組み立て直し、指定された項目だけを差し替える
+                        const services = keyEdit.channelIds === undefined ? [] : await client.enumService();
+                        const channels = keyEdit.channelIds === undefined ? [] : await this.channelDB.findAll();
+                        const spec = this.buildEditedKeySpec(item, keyEdit, enabled, services, channels);
+                        const rawAndKey = buildAutoAddRawAndKey(spec);
+                        const rawKeyRest = buildAutoAddKeyRest(spec);
+                        if (rawAndKey !== item.rawAndKey || Buffer.compare(rawKeyRest, item.rawKeyRest) !== 0) {
+                            next.rawAndKey = rawAndKey;
+                            next.rawKeyRest = rawKeyRest;
+                            changed = true;
+                        }
+                    } else if (enabled !== undefined && enabled === item.keyDisabled) {
                         // 無効 = キーワードの先頭に印を付ける。有効に戻すときは印だけを外す
                         next.rawAndKey = enabled ? item.rawAndKey.slice(EDCB_AUTO_ADD_DISABLED_PREFIX.length) : `${EDCB_AUTO_ADD_DISABLED_PREFIX}${item.rawAndKey}`;
                         changed = true;
@@ -748,6 +901,230 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 });
             }),
         );
+    }
+
+    /**
+     * EDCB と EPGStation の番組表の差を調べる (現在から hours 時間先までに始まる番組を、局ごとにイベント ID と開始時刻で突き合わせる)。
+     * EDCB の負荷を抑えるため、サービスを 10 局ずつ順に問い合わせ、一度に比べる局は channelIds を指定しなければ最大 `EPG_DIFF_MAX_CHANNELS` 局。
+     * 読み取り専用
+     * @param option: { hours?: number (1〜12、既定 3); channelId?: number (指定した局だけ) }
+     * @return Promise<apid.EdcbEpgDiff>
+     */
+    public async getEpgDiff(option: { hours?: number; channelId?: number } = {}): Promise<apid.EdcbEpgDiff> {
+        this.assertControlEnabled();
+        const hours = Math.min(Math.max(Math.trunc(option.hours ?? 3), 1), 12);
+        const start = Date.now();
+        const end = start + hours * 3600 * 1000;
+
+        const channels = (await this.channelDB.findAll()).filter(channel => typeof option.channelId === 'undefined' || channel.id === option.channelId);
+        const services = await this.withClient(client => client.enumService());
+        const pairs = channels
+            .map(channel => ({ channel, service: services.find(s => s.onid === channel.networkId && s.sid === channel.serviceId) }))
+            .filter((pair): pair is { channel: (typeof channels)[number]; service: (typeof services)[number] } => typeof pair.service !== 'undefined');
+        const skippedChannels = channels.length - pairs.length;
+        const targets = pairs.slice(0, EdcbControlModel.EPG_DIFF_MAX_CHANNELS);
+
+        const results: apid.EdcbEpgDiffService[] = [];
+        for (let i = 0; i < targets.length; i += EdcbControlModel.EPG_DIFF_BATCH) {
+            const batch = targets.slice(i, i + EdcbControlModel.EPG_DIFF_BATCH);
+            const request: bigint[] = [];
+            for (const { channel, service } of batch) {
+                request.push(0n, toServiceKey(channel.networkId, service.tsid, channel.serviceId), toFileTime(start), toFileTime(end));
+            }
+            const edcbInfos = await this.withClient(client => client.enumPgInfoEx(request));
+
+            for (const { channel, service } of batch) {
+                const edcbEvents = edcbInfos
+                    .filter(info => info.serviceInfo.onid === channel.networkId && info.serviceInfo.sid === channel.serviceId)
+                    .flatMap(info => info.eventList)
+                    .filter(event => event.hasStartTime === true && event.startTime >= start && event.startTime < end);
+                const programs = (await this.programDB.findSchedule({ channelId: channel.id, startAt: start, endAt: end, isHalfWidth: false })).filter(
+                    program => program.startAt >= start && program.startAt < end,
+                );
+                results.push(this.compareEpg(channel.id, service.serviceName || channel.name, edcbEvents, programs));
+            }
+        }
+
+        return { checkedAt: Date.now(), hours, checkedChannels: targets.length, skippedChannels, services: results };
+    }
+
+    /**
+     * 局 1 つぶんの番組表を突き合わせる。イベント ID が同じで開始時刻の差が 5 分以内なら同じ番組とみなす
+     */
+    private compareEpg(
+        channelId: number,
+        name: string,
+        edcbEvents: EdcbEventInfo[],
+        programs: { eventId: number; startAt: number; name: string }[],
+    ): apid.EdcbEpgDiffService {
+        const usedPrograms = new Set<number>();
+        const onlyEdcb: apid.EdcbEpgDiffEvent[] = [];
+        for (const event of edcbEvents) {
+            const index = programs.findIndex(
+                (program, i) => usedPrograms.has(i) === false && program.eventId === event.eid && Math.abs(program.startAt - event.startTime) <= EPG_MATCH_TOLERANCE_MS,
+            );
+            if (index >= 0) {
+                usedPrograms.add(index);
+            } else {
+                onlyEdcb.push({ eventId: event.eid, title: event.shortEventName ?? '', startAt: event.startTime });
+            }
+        }
+        const onlyEpgstation = programs
+            .filter((_, i) => usedPrograms.has(i) === false)
+            .map(program => ({ eventId: program.eventId, title: program.name, startAt: program.startAt }));
+
+        return {
+            channelId,
+            name,
+            edcbCount: edcbEvents.length,
+            epgstationCount: programs.length,
+            onlyEdcb: onlyEdcb.slice(0, 5),
+            onlyEpgstation: onlyEpgstation.slice(0, 5),
+            onlyEdcbCount: onlyEdcb.length,
+            onlyEpgstationCount: onlyEpgstation.length,
+        };
+    }
+
+    /**
+     * EDCB のサービス一覧 (onid / tsid / sid)。ルールの局を EDCB のサービスに引くのに使う。読み取り専用 (キャッシュ越し)
+     * @return Promise<ConvService[]>
+     */
+    public async getServiceList(): Promise<ConvService[]> {
+        this.assertControlEnabled();
+
+        return this.getInfoCached('services', async () => {
+            const list = await this.withClient(client => client.enumService());
+
+            return list.map(service => ({ onid: service.onid, tsid: service.tsid, sid: service.sid }));
+        });
+    }
+
+    /**
+     * 自動予約 1 件の検索条件と録画設定を、変換用の形で返す (無ければ EdcbControlNotFound)。読み取り専用
+     * @param id: number
+     * @return Promise<{ key: ConvEdcbKey; priority: number; startMarginSec: number | null; endMarginSec: number | null; recEnabled: boolean }>
+     */
+    public async getAutoAddKey(id: number): Promise<{ key: ConvEdcbKey; priority: number; startMarginSec: number | null; endMarginSec: number | null; recEnabled: boolean }> {
+        this.assertControlEnabled();
+        const item = (await this.withClient(client => client.enumAutoAdd())).find(auto => auto.dataId === id);
+        if (item === undefined) {
+            throw new Error(`${EDCB_CONTROL_NOT_FOUND}: autoadd ${id} が見つかりません`);
+        }
+
+        return {
+            key: {
+                andKey: item.andKey,
+                notKey: item.notKey,
+                keyDisabled: item.keyDisabled,
+                caseSensitive: item.caseSensitive,
+                regExp: item.regExp,
+                titleOnly: item.titleOnly,
+                contents: item.contents,
+                dates: item.dates,
+                serviceKeys: item.serviceKeys,
+                aimai: item.aimai,
+                notContent: item.notContent,
+                notDate: item.notDate,
+                freeCa: item.freeCa,
+                durationMin: item.durationMin,
+                durationMax: item.durationMax,
+                chkRecEnd: item.chkRecEnd,
+                chkRecDay: item.chkRecDay,
+            },
+            priority: item.recSetting.priority,
+            startMarginSec: item.recSetting.useMarginFlag ? item.recSetting.startMargin : null,
+            endMarginSec: item.recSetting.useMarginFlag ? item.recSetting.endMargin : null,
+            recEnabled: isRecModeEnabled(item.recSetting.recMode),
+        };
+    }
+
+    /**
+     * 自動予約を新しく追加する (変換した検索条件から)。同じ検索条件がすでにあれば EdcbControlConflict。
+     * 追加後に増えた自動予約の ID を引いて返す (引けなければ null)。作られた自動予約は EDCB がすぐ予約を作る
+     * @param spec: { key: ConvEdcbKey; priority: number; startMarginSec: number | null; endMarginSec: number | null }
+     * @return Promise<number | null> 作られた自動予約の ID
+     */
+    public addAutoAdd(spec: { key: ConvEdcbKey; priority: number; startMarginSec: number | null; endMarginSec: number | null }): Promise<number | null> {
+        return this.serialize(async () => {
+            let created: number | null = null;
+            await this.logged('autoadd added', async () => {
+                this.assertControlEnabled();
+                const priority = assertIntegerInRange(spec.priority, 'priority', PRIORITY_MIN, PRIORITY_MAX);
+                if (spec.key.andKey === '' && spec.key.contents.length === 0 && spec.key.serviceKeys.length === 0) {
+                    throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: 検索キーワードもジャンルも局も指定がありません`);
+                }
+                await this.withClient(async client => {
+                    const before = await client.enumAutoAdd();
+                    const rawAndKey = buildAutoAddRawAndKey(spec.key);
+                    const same = before.find(
+                        auto =>
+                            auto.rawAndKey === rawAndKey &&
+                            auto.notKey === spec.key.notKey &&
+                            auto.regExp === spec.key.regExp &&
+                            auto.titleOnly === spec.key.titleOnly &&
+                            auto.serviceKeys.length === spec.key.serviceKeys.length &&
+                            auto.serviceKeys.every((service, index) => service === spec.key.serviceKeys[index]),
+                    );
+                    if (same !== undefined) {
+                        throw new Error(`${EDCB_CONTROL_CONFLICT}: 同じ検索条件の自動予約 ${same.dataId} がすでにあります`);
+                    }
+                    const hasMargins = spec.startMarginSec !== null && spec.endMarginSec !== null;
+                    const data: EdcbAutoAddData = {
+                        dataId: 0,
+                        andKey: spec.key.andKey,
+                        notKey: spec.key.notKey,
+                        keyDisabled: spec.key.keyDisabled,
+                        caseSensitive: spec.key.caseSensitive,
+                        regExp: spec.key.regExp,
+                        titleOnly: spec.key.titleOnly,
+                        serviceKeys: spec.key.serviceKeys,
+                        contentCount: spec.key.contents.length,
+                        dateCount: spec.key.dates.length,
+                        aimai: spec.key.aimai,
+                        contents: spec.key.contents,
+                        dates: spec.key.dates,
+                        videoList: [],
+                        audioList: [],
+                        notContent: spec.key.notContent,
+                        notDate: spec.key.notDate,
+                        freeCa: spec.key.freeCa,
+                        durationMin: spec.key.durationMin,
+                        durationMax: spec.key.durationMax,
+                        chkRecEnd: spec.key.chkRecEnd,
+                        chkRecDay: spec.key.chkRecDay,
+                        recSetting: {
+                            recMode: 1,
+                            priority,
+                            tuijyuuFlag: true,
+                            serviceMode: 0,
+                            pittariFlag: false,
+                            batFilePath: '',
+                            recFolderList: [],
+                            suspendMode: 0,
+                            rebootFlag: false,
+                            useMarginFlag: hasMargins,
+                            startMargin: hasMargins ? (spec.startMarginSec as number) : 0,
+                            endMargin: hasMargins ? (spec.endMarginSec as number) : 0,
+                            continueRecFlag: false,
+                            partialRecFlag: 0,
+                            tunerId: 0,
+                            partialRecFolder: [],
+                            rawTrailingBytes: Buffer.alloc(0),
+                        },
+                        addCount: 0,
+                        rawAndKey,
+                        rawKeyRest: buildAutoAddKeyRest(spec.key),
+                        rawTrailingBytes: Buffer.alloc(0),
+                    };
+                    await client.addAutoAdd([data]);
+                    const knownIds = new Set(before.map(auto => auto.dataId));
+                    const after = await client.enumAutoAdd();
+                    created = after.find(auto => knownIds.has(auto.dataId) === false)?.dataId ?? null;
+                });
+            });
+
+            return created;
+        });
     }
 
     /**

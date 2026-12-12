@@ -23,6 +23,7 @@
                     <button type="button" class="result-button" :aria-label="`${item.title} の詳細を開く`" v-on:click="openDetail(item)">
                         <div class="d-flex flex-wrap align-center ga-2">
                             <v-chip size="x-small" variant="flat" :color="chipColor(item.level)" class="flex-shrink-0">{{ item.statusLabel }}</v-chip>
+                            <v-chip v-if="item.protect === true" size="x-small" variant="outlined" class="flex-shrink-0" prepend-icon="mdi-lock-outline">保護</v-chip>
                             <span class="result-title">{{ item.title }}</span>
                         </div>
                         <div class="text-caption text-medium-emphasis mt-1">
@@ -52,14 +53,51 @@
                     <template v-if="detail !== null">
                         <div class="text-caption text-medium-emphasis mb-1">ファイル: {{ detail.fileName }}</div>
                         <div class="text-subtitle-2 mt-2">録画中のログ</div>
-                        <pre class="detail-pre">{{ detail.errInfo !== '' ? detail.errInfo : '(ログなし)' }}</pre>
+                        <EdcbRecLogView :text="detail.errInfo"></EdcbRecLogView>
+                        <v-expansion-panels v-if="detail.errInfo !== ''" variant="accordion" class="mt-2">
+                            <v-expansion-panel title="ログの原文">
+                                <v-expansion-panel-text>
+                                    <pre class="detail-pre">{{ detail.errInfo }}</pre>
+                                </v-expansion-panel-text>
+                            </v-expansion-panel>
+                        </v-expansion-panels>
                         <div v-if="detail.programInfo !== ''" class="text-subtitle-2 mt-2">番組情報</div>
                         <pre v-if="detail.programInfo !== ''" class="detail-pre">{{ detail.programInfo }}</pre>
                     </template>
                 </v-card-text>
+                <v-card-actions class="flex-wrap">
+                    <div v-if="detailTarget !== null && detailTarget.protect === true" class="text-caption text-medium-emphasis">保護されているため削除できません</div>
+                    <v-spacer></v-spacer>
+                    <v-btn variant="text" :disabled="busy === true || detailTarget === null" v-on:click="onToggleProtect">
+                        {{ detailTarget !== null && detailTarget.protect === true ? '保護を外す' : '保護する' }}
+                    </v-btn>
+                    <v-btn
+                        variant="text"
+                        color="error"
+                        :disabled="busy === true || detailTarget === null || detailTarget.protect === true"
+                        aria-label="録画結果を一覧から削除"
+                        v-on:click="isDeleteOpen = true"
+                    >
+                        一覧から削除
+                    </v-btn>
+                    <v-btn variant="text" :disabled="busy === true" v-on:click="isDetailOpen = false">閉じる</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+
+        <!-- 削除の確認 (EDCB の一覧から外すだけで、録画ファイルは削除しない) -->
+        <v-dialog v-model="isDeleteOpen" max-width="440">
+            <v-card>
+                <v-card-title class="text-subtitle-1">録画結果を一覧から削除しますか?</v-card-title>
+                <v-card-text>
+                    <div v-if="detailTarget !== null">{{ detailTarget.title }}</div>
+                    <div v-if="detailTarget !== null" class="text-caption text-medium-emphasis">{{ formatStartAt(detailTarget.startAt) }}</div>
+                    <div class="text-body-2 text-medium-emphasis mt-2">EDCB の録画結果の一覧から外します。録画ファイルは削除されません。この操作は取り消せません。</div>
+                </v-card-text>
                 <v-card-actions>
                     <v-spacer></v-spacer>
-                    <v-btn variant="text" v-on:click="isDetailOpen = false">閉じる</v-btn>
+                    <v-btn variant="text" :disabled="busy === true" v-on:click="isDeleteOpen = false">キャンセル</v-btn>
+                    <v-btn color="error" variant="text" :loading="busy === true" :disabled="busy === true" v-on:click="onDelete">削除</v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>
@@ -67,8 +105,10 @@
 </template>
 
 <script lang="ts">
+import EdcbRecLogView from '@/components/edcb/EdcbRecLogView.vue';
 import container from '@/model/ModelContainer';
 import IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
+import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { isOfflineStartup } from '@/util/OfflineStartup';
 import {
     describeEdcbControlError,
@@ -91,9 +131,10 @@ import * as apid from '../../../../api';
  * EDCB のコメント、ドロップ・スクランブルを見せる。行を開くと録画中のログ (信号レベルなど) と番組情報を出す。
  * edcb.allowControl が true のときだけ出す。取得に失敗したら欄を出さない (ページを壊さない)
  */
-@Component({})
+@Component({ components: { EdcbRecLogView } })
 class EdcbResultsPanel extends Vue {
     private apiModel: IEdcbApiModel = container.get<IEdcbApiModel>('IEdcbApiModel');
+    private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
 
     public visible: boolean = false;
     public data: apid.EdcbRecResults | null = null;
@@ -108,6 +149,8 @@ class EdcbResultsPanel extends Vue {
     public detail: apid.EdcbRecResultDetail | null = null;
     public detailLoading: boolean = false;
     public detailError: string = '';
+    public isDeleteOpen: boolean = false;
+    public busy: boolean = false;
 
     private generation: number = 0;
 
@@ -180,6 +223,57 @@ class EdcbResultsPanel extends Vue {
             this.errorMessage = describeEdcbControlError(err).message;
         } finally {
             if (generation === this.generation) this.loading = false;
+        }
+    }
+
+    /**
+     * 保護の切替 (保護すると EDCB は削除を受け付けない)。成功したら詳細と一覧の該当行を更新する
+     */
+    public async onToggleProtect(): Promise<void> {
+        const target = this.detailTarget;
+        if (target === null || this.busy === true) return;
+        this.busy = true;
+        try {
+            await this.apiModel.chgControlResult(target.id, { protect: target.protect === false });
+            this.detailTarget = { ...target, protect: target.protect === false };
+            if (this.detail !== null) this.detail = { ...this.detail, protect: target.protect === false };
+            if (this.data !== null) {
+                this.data = { ...this.data, results: this.data.results.map(item => (item.id === target.id ? { ...item, protect: target.protect === false } : item)) };
+            }
+            this.snackbarState.open({ text: target.protect === true ? '保護を外しました' : '保護しました' });
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: describeEdcbControlError(err).message });
+        } finally {
+            this.busy = false;
+        }
+    }
+
+    /**
+     * 録画結果を EDCB の一覧から外す (録画ファイルは消えない)。404 はすでに無いものとして読み直す
+     */
+    public async onDelete(): Promise<void> {
+        const target = this.detailTarget;
+        if (target === null || this.busy === true) return;
+        this.busy = true;
+        try {
+            await this.apiModel.delControlResult(target.id);
+            this.isDeleteOpen = false;
+            this.isDetailOpen = false;
+            this.snackbarState.open({ text: '録画結果を一覧から削除しました' });
+            await this.load();
+        } catch (err) {
+            console.error(err);
+            const view = describeEdcbControlError(err);
+            const text = view.kind === 'notFound' ? 'すでに削除されています' : view.kind === 'conflict' ? '保護されているため削除できません' : view.message;
+            this.snackbarState.open({ color: 'error', text });
+            if (view.kind === 'notFound') {
+                this.isDeleteOpen = false;
+                this.isDetailOpen = false;
+                await this.load();
+            }
+        } finally {
+            this.busy = false;
         }
     }
 

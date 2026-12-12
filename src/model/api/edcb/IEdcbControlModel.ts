@@ -35,6 +35,11 @@ export default interface IEdcbControlModel {
      */
     getAutoAdds(): Promise<apid.EdcbAutoAdds>;
     /**
+     * EDCB と EPGStation の番組表の差を調べる (現在から hours 時間先までに始まる番組を局ごとに突き合わせる)。読み取り専用
+     * @param option: { hours?: number (1〜12、既定 3); channelId?: number }
+     */
+    getEpgDiff(option?: { hours?: number; channelId?: number }): Promise<apid.EdcbEpgDiff>;
+    /**
      * チューナー別の予約の時間割 (現在から hours 時間先まで。1〜72、既定 24)。読み取り専用
      * @param hours: number
      * @return Promise<apid.EdcbTunerTimeline>
@@ -46,6 +51,31 @@ export default interface IEdcbControlModel {
      * @param option: apid.EdcbAutoAddChgOption
      */
     chgAutoAdd(id: number, option: apid.EdcbAutoAddChgOption): Promise<void>;
+    /**
+     * EDCB のサービス一覧 (onid / tsid / sid)。ルールの局を EDCB のサービスに引くのに使う。読み取り専用
+     */
+    getServiceList(): Promise<import('../../../util/EdcbRuleConvert').ConvService[]>;
+    /**
+     * 自動予約 1 件の検索条件と録画設定を変換用の形で返す (無ければ EdcbControlNotFound)。読み取り専用
+     * @param id: number
+     */
+    getAutoAddKey(id: number): Promise<{
+        key: import('../../../util/EdcbRuleConvert').ConvEdcbKey;
+        priority: number;
+        startMarginSec: number | null;
+        endMarginSec: number | null;
+        recEnabled: boolean;
+    }>;
+    /**
+     * 自動予約を新しく追加する。同じ検索条件がすでにあれば EdcbControlConflict。作られた自動予約の ID を返す (引けなければ null)
+     * @param spec: 変換した検索条件・優先度・マージン
+     */
+    addAutoAdd(spec: {
+        key: import('../../../util/EdcbRuleConvert').ConvEdcbKey;
+        priority: number;
+        startMarginSec: number | null;
+        endMarginSec: number | null;
+    }): Promise<number | null>;
     /**
      * 自動予約を削除する (この自動予約で作られた予約は残る)
      * @param id: number

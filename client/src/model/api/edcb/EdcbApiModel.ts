@@ -44,6 +44,18 @@ export default class EdcbApiModel implements IEdcbApiModel {
         return (await this.repository.get('/edcb/control/autoadds')).data;
     }
 
+    public async getControlEpgDiff(option: { hours?: number; channelId?: number } = {}): Promise<apid.EdcbEpgDiff> {
+        return (await this.repository.get('/edcb/control/epg-diff', { params: option, timeout: 120000 })).data;
+    }
+
+    public async previewControlRuleCopy(direction: apid.EdcbRuleCopyDirection, id: number): Promise<apid.EdcbRuleCopyPreview> {
+        return (await this.repository.get('/edcb/control/rule-copy', { params: { direction, id } })).data;
+    }
+
+    public async copyControlRule(option: apid.EdcbRuleCopyOption): Promise<apid.EdcbRuleCopyResult> {
+        return (await this.repository.post('/edcb/control/rule-copy', option)).data;
+    }
+
     public async chgControlAutoAdd(id: number, option: apid.EdcbAutoAddChgOption): Promise<void> {
         await this.repository.put(`/edcb/control/autoadds/${id}`, option);
     }

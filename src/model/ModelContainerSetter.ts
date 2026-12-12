@@ -34,6 +34,8 @@ import IDropLogApiModel from './api/dropLog/IDropLogApiModel';
 import EdcbApiModel from './api/edcb/EdcbApiModel';
 import EdcbClient from './api/edcb/EdcbClient';
 import EdcbControlModel from './api/edcb/EdcbControlModel';
+import EdcbRuleSyncModel from './api/edcb/EdcbRuleSyncModel';
+import IEdcbRuleSyncModel from './api/edcb/IEdcbRuleSyncModel';
 import EdcbTakeoverModel from './api/edcb/EdcbTakeoverModel';
 import IEdcbTakeoverModel from './api/edcb/IEdcbTakeoverModel';
 import EdcbCtrlCmdClientProvider from './api/edcb/EdcbCtrlCmdClientProvider';
@@ -909,6 +911,7 @@ export const set = (container: Container): void => {
     container.bind<IEdcbCtrlCmdClientProvider>('IEdcbCtrlCmdClientProvider').to(EdcbCtrlCmdClientProvider).inSingletonScope();
     container.bind<IEdcbControlModel>('IEdcbControlModel').to(EdcbControlModel).inSingletonScope();
     container.bind<IEdcbTakeoverModel>('IEdcbTakeoverModel').to(EdcbTakeoverModel).inSingletonScope();
+    container.bind<IEdcbRuleSyncModel>('IEdcbRuleSyncModel').to(EdcbRuleSyncModel).inSingletonScope();
 
     container.bind<IVideoUtil>('IVideoUtil').to(VideoUtil).inSingletonScope();
 
