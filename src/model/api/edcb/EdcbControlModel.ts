@@ -5,7 +5,7 @@ import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
 import IChannelDB from '../../db/IChannelDB';
 import IProgramDB from '../../db/IProgramDB';
-import { EdcbEventInfo, EdcbReserveData, EdcbServiceEventInfo } from './ctrlcmd/CtrlCmdStructs';
+import { EDCB_NOTIFY_UPDATE_RESERVE_INFO, EdcbEventInfo, EdcbReserveData, EdcbServiceEventInfo } from './ctrlcmd/CtrlCmdStructs';
 import ICtrlCmdClient from './ctrlcmd/ICtrlCmdClient';
 import { EDCB_NOT_CONFIGURED, EDCB_REQUEST_FAILED } from './EdcbClient';
 import {
@@ -189,6 +189,20 @@ export default class EdcbControlModel implements IEdcbControlModel {
     public reservesCacheTtlMs: number = EdcbControlModel.RESERVES_CACHE_TTL_MS;
     private reservesCache: { key: string; at: number; value: apid.EdcbControlReserves } | null = null;
     private reservesInflight: { key: string; promise: Promise<apid.EdcbControlReserves> } | null = null;
+    /**
+     * EDCB の「予約情報が更新された」通知 (CtrlCmd の通知取得。ロングポーリング) を監視して、
+     * 変更があったときだけキャッシュを破棄する。監視が正常なあいだは TTL を長くできる
+     * (EPGStation を通さない EDCB 側の変更もすぐ反映される)。通知が取れないあいだは短い TTL に戻る
+     */
+    public notifyWatchEnabled: boolean = true;
+    public static readonly RESERVES_CACHE_WATCHED_TTL_MS = 5 * 60 * 1000;
+    public static readonly NOTIFY_POLL_TIMEOUT_MS = 55 * 1000;
+    public static readonly NOTIFY_INITIAL_TIMEOUT_MS = 10 * 1000;
+    public static readonly NOTIFY_RETRY_DELAY_MS = 10 * 1000;
+    /** 一覧が使われなくなってから監視をやめるまでの時間 (使われたら次の取得で再開する) */
+    public static readonly NOTIFY_IDLE_STOP_MS = 30 * 60 * 1000;
+    private notifyWatcher: { key: string; stopped: boolean; healthy: boolean } | null = null;
+    private lastReservesUsedAt: number = 0;
     /** 破棄のたびに増やす。破棄前に始まった問い合わせの結果でキャッシュを上書きしないため */
     private reservesCacheGeneration: number = 0;
 
@@ -284,8 +298,12 @@ export default class EdcbControlModel implements IEdcbControlModel {
         this.assertControlEnabled();
 
         const key = String(this.configuration.getConfig().edcb?.ctrlUrl ?? '').trim();
+        this.lastReservesUsedAt = Date.now();
+        this.ensureNotifyWatcher(key);
+        const watched = this.notifyWatcher !== null && this.notifyWatcher.key === key && this.notifyWatcher.healthy === true;
+        const ttl = watched === true ? Math.max(this.reservesCacheTtlMs, EdcbControlModel.RESERVES_CACHE_WATCHED_TTL_MS) : this.reservesCacheTtlMs;
         const cache = this.reservesCache;
-        if (cache !== null && cache.key === key && Date.now() - cache.at < this.reservesCacheTtlMs) {
+        if (cache !== null && cache.key === key && Date.now() - cache.at < ttl) {
             return { reserves: [...cache.value.reserves] };
         }
         if (this.reservesInflight !== null && this.reservesInflight.key === key) {
@@ -310,6 +328,92 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 this.reservesInflight = null;
             }
         }
+    }
+
+    /**
+     * 通知の監視を始める (すでに同じ接続先で動いていれば何もしない)。失敗しても一覧の取得には影響しない
+     * @param key: string 接続先 (ctrlUrl)
+     */
+    private ensureNotifyWatcher(key: string): void {
+        if (this.notifyWatchEnabled === false) {
+            return;
+        }
+        if (this.notifyWatcher !== null) {
+            if (this.notifyWatcher.key === key && this.notifyWatcher.stopped === false) {
+                return;
+            }
+            this.notifyWatcher.stopped = true; // 接続先が変わった。古い監視は次の待ち終わりで抜ける
+        }
+        const watcher = { key, stopped: false, healthy: false };
+        this.notifyWatcher = watcher;
+        void this.runNotifyWatcher(watcher);
+    }
+
+    /**
+     * 通知を待ち続ける。予約情報の更新通知でキャッシュを破棄する。失敗したら破棄して再試行する。
+     * 制御が無効になった・接続先が変わった・長く使われていないときは終わる
+     * @param watcher: { key: string; stopped: boolean; healthy: boolean }
+     */
+    private async runNotifyWatcher(watcher: { key: string; stopped: boolean; healthy: boolean }): Promise<void> {
+        let count: number | null = null;
+        this.log.system.info('edcb control: notify watcher started');
+        while (watcher.stopped === false) {
+            const edcb = this.configuration.getConfig().edcb;
+            if (edcb?.allowControl === false || String(edcb?.ctrlUrl ?? '').trim() !== watcher.key || Date.now() - this.lastReservesUsedAt > EdcbControlModel.NOTIFY_IDLE_STOP_MS) {
+                break;
+            }
+            try {
+                const client = this.clientProvider.create();
+                if (typeof client.getNotifySrvInfo !== 'function') {
+                    break;
+                }
+                if (count === null) {
+                    // 現在のカウンタに合わせる。このあとの更新だけを通知で受ける
+                    const current = await client.getNotifySrvInfo(0, EdcbControlModel.NOTIFY_INITIAL_TIMEOUT_MS);
+                    if (current === null) {
+                        throw new Error('EDCB の通知の現在値を取得できなかった');
+                    }
+                    count = current.count;
+                    watcher.healthy = true;
+                    this.invalidateReservesCache(); // 同期前に取った一覧は信用しない
+                    continue;
+                }
+                const info = await client.getNotifySrvInfo(count, EdcbControlModel.NOTIFY_POLL_TIMEOUT_MS);
+                if (this.isWatcherStopped(watcher)) {
+                    break;
+                }
+                if (info === null) {
+                    continue; // 変更なしのまま待ち時間が過ぎた。続けて待つ
+                }
+                count = info.count;
+                if (info.notifyId === EDCB_NOTIFY_UPDATE_RESERVE_INFO) {
+                    this.invalidateReservesCache();
+                }
+            } catch (err: unknown) {
+                if (watcher.healthy === true) {
+                    const message = err instanceof Error ? err.message : String(err);
+                    this.log.system.error(`edcb control: notify watcher failed (will retry): ${message}`);
+                }
+                watcher.healthy = false;
+                count = null;
+                this.invalidateReservesCache();
+                await new Promise<void>(resolve => {
+                    const timer = setTimeout(resolve, EdcbControlModel.NOTIFY_RETRY_DELAY_MS);
+                    timer.unref?.();
+                });
+            }
+        }
+        watcher.healthy = false;
+        watcher.stopped = true;
+        if (this.notifyWatcher === watcher) {
+            this.notifyWatcher = null;
+        }
+        this.log.system.info('edcb control: notify watcher stopped');
+    }
+
+    /** 待っているあいだに止められたか (非同期の待ちの前後で値が変わるため関数で読む) */
+    private isWatcherStopped(watcher: { stopped: boolean }): boolean {
+        return watcher.stopped;
     }
 
     /** 予約一覧のキャッシュと実行中の共有を破棄する */

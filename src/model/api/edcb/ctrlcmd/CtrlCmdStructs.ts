@@ -373,3 +373,39 @@ export const readServiceEventInfo = (r: CtrlCmdReader): EdcbServiceEventInfo => 
     r.popLimit();
     return { serviceInfo, eventList };
 };
+
+/** EDCB の通知の種類 (参照: NotifyUpdate)。予約情報の更新を見るのに使う */
+export const EDCB_NOTIFY_UPDATE_RESERVE_INFO = 2;
+
+/** EDCB の情報通知 (参照: NotifySrvInfo)。notifyId は通知の種類、count は通知の巡回カウンタ */
+export interface EdcbNotifySrvInfo {
+    notifyId: number;
+    time: number;
+    param1: number;
+    param2: number;
+    count: number;
+    param4: string;
+    param5: string;
+    param6: string;
+}
+
+/**
+ * 情報通知を読む (参照: __readNotifySrvInfo)
+ * @param r: CtrlCmdReader
+ * @return EdcbNotifySrvInfo
+ */
+export const readNotifySrvInfo = (r: CtrlCmdReader): EdcbNotifySrvInfo => {
+    const structEnd = r.readStructIntro();
+    r.pushLimit(structEnd);
+    const notifyId = r.readUint();
+    const time = r.readSystemTime();
+    const param1 = r.readUint();
+    const param2 = r.readUint();
+    const count = r.readUint();
+    const param4 = r.readString();
+    const param5 = r.readString();
+    const param6 = r.readString();
+    r.skipTo(structEnd);
+    r.popLimit();
+    return { notifyId, time, param1, param2, count, param4, param5, param6 };
+};

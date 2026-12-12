@@ -119,6 +119,8 @@ function createFakeClient(overrides = {}) {
         delReserve: stubFn(overrides.delReserve ?? (async () => undefined)),
         enumService: stubFn(overrides.enumService ?? (async () => [SERVICE])),
         enumPgInfoEx: stubFn(overrides.enumPgInfoEx ?? (async () => [SERVICE_EVENT_INFO])),
+        // 通知の監視を試すテストだけが渡す (無ければクライアントは通知取得に対応しない扱い)
+        ...(overrides.getNotifySrvInfo !== undefined ? { getNotifySrvInfo: overrides.getNotifySrvInfo } : {}),
     };
 }
 
@@ -172,6 +174,8 @@ function createModel(overrides = {}) {
         deps.clientProvider,
         deps.logger,
     );
+    // 通知の監視は専用のテストでだけ有効にする (他のテストでは裏でポーリングさせない)
+    model.notifyWatchEnabled = overrides.notify === true;
     return { model, client, deps, config, logs };
 }
 
@@ -849,4 +853,94 @@ test('キャッシュ: 失敗はキャッシュしない。未許可は接続も
     const denied = createModel({ edcb: { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: false } });
     await assert.rejects(() => denied.model.getReserves(), err => err.message === 'EdcbControlNotAllowed');
     assert.equal(denied.client.enumReserve.calls.length, 0);
+});
+
+// -----------------------------------------------------------------------------
+// 通知の監視 (EDCB の「予約情報が更新された」通知でキャッシュを破棄する)
+// -----------------------------------------------------------------------------
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+/** 通知の待ちを手で解く偽のクライアント。poll(0) は現在値、poll(n) はテストが resolve するまで待つ */
+const createNotifyClient = ({ initialCount = 5, failInitial = false } = {}) => {
+    const waits = [];
+    const calls = [];
+    const getNotifySrvInfo = (target, timeoutMs) => {
+        calls.push({ target, timeoutMs });
+        if (target === 0) {
+            return failInitial ? Promise.reject(new Error('boom')) : Promise.resolve({ notifyId: 100, count: initialCount });
+        }
+        return new Promise(resolve => waits.push(resolve));
+    };
+    return { calls, waits, getNotifySrvInfo };
+};
+
+test('通知: 更新通知が来るまで一覧はキャッシュされ (TTL が長い)、来たら取り直す', async () => {
+    const notify = createNotifyClient();
+    const { model, client } = createModel({ notify: true, client: { enumReserve: async () => [reserveData({ reserveId: 100 })], getNotifySrvInfo: notify.getNotifySrvInfo } });
+    model.reservesCacheTtlMs = 0; // 通知が無ければ毎回取り直す設定にして、通知の効果だけを見る
+    await model.getReserves();
+    await flush();
+    await flush();
+    assert.equal(notify.calls[0].target, 0); // 現在値に合わせる
+    assert.equal(notify.calls[1].target, 5); // 以降は続きを待つ
+
+    const base = client.enumReserve.calls.length;
+    await model.getReserves(); // 監視が正常なので長く持つ (取り直さない)
+    await model.getReserves();
+    assert.ok(client.enumReserve.calls.length - base <= 1);
+    const afterFill = client.enumReserve.calls.length;
+    await model.getReserves();
+    assert.equal(client.enumReserve.calls.length, afterFill);
+
+    // 予約情報の更新通知 → 破棄されて次は取り直す
+    notify.waits[0]({ notifyId: 2, count: 6 });
+    await flush();
+    await model.getReserves();
+    assert.equal(client.enumReserve.calls.length, afterFill + 1);
+    // 続けて次のカウントから待つ
+    assert.equal(notify.calls[notify.calls.length - 1].target, 6);
+});
+
+test('通知: 予約情報以外の通知ではキャッシュを破棄しない', async () => {
+    const notify = createNotifyClient();
+    const { model, client } = createModel({ notify: true, client: { enumReserve: async () => [reserveData({ reserveId: 100 })], getNotifySrvInfo: notify.getNotifySrvInfo } });
+    model.reservesCacheTtlMs = 0;
+    await model.getReserves();
+    await flush();
+    await flush();
+    await model.getReserves();
+    const base = client.enumReserve.calls.length;
+    notify.waits[0]({ notifyId: 100, count: 6 }); // SRV_STATUS
+    await flush();
+    await model.getReserves();
+    assert.equal(client.enumReserve.calls.length, base);
+});
+
+test('通知: 待ちがタイムアウト (null) でも続けて待つ。通知の取得に失敗したら短い TTL に戻る', async () => {
+    const notify = createNotifyClient();
+    const { model, client } = createModel({ notify: true, client: { enumReserve: async () => [reserveData({ reserveId: 100 })], getNotifySrvInfo: notify.getNotifySrvInfo } });
+    model.reservesCacheTtlMs = 0;
+    await model.getReserves();
+    await flush();
+    await flush();
+    notify.waits[0](null); // 変更なしのまま待ち時間が過ぎた
+    await flush();
+    assert.equal(notify.calls[notify.calls.length - 1].target, 5); // 同じカウントで再び待つ
+
+    const failing = createNotifyClient({ failInitial: true });
+    const { model: m2, client: c2 } = createModel({ notify: true, client: { enumReserve: async () => [reserveData({ reserveId: 100 })], getNotifySrvInfo: failing.getNotifySrvInfo } });
+    m2.reservesCacheTtlMs = 0;
+    await m2.getReserves();
+    await flush();
+    await flush();
+    await m2.getReserves();
+    await m2.getReserves();
+    assert.equal(c2.enumReserve.calls.length, 3); // 監視が使えないので TTL 0 のとおり毎回取り直す
+});
+
+test('通知: 通知取得に対応しないクライアントでも一覧は取れる', async () => {
+    const { model } = createModel({ notify: true });
+    assert.equal((await model.getReserves()).reserves.length, 0);
+    await flush();
 });

@@ -6,9 +6,11 @@
 import * as net from 'node:net';
 import { CtrlCmdReader, CtrlCmdWriter } from './CtrlCmdCodec';
 import {
+    EdcbNotifySrvInfo,
     EdcbReserveData,
     EdcbServiceEventInfo,
     EdcbServiceInfo,
+    readNotifySrvInfo,
     readReserveData,
     readServiceEventInfo,
     readServiceInfo,
@@ -32,6 +34,7 @@ const CMD_EPG_SRV_DEL_RESERVE = 1014;
 const CMD_EPG_SRV_ENUM_SERVICE = 1021;
 const CMD_EPG_SRV_ENUM_PG_INFO_EX = 1029;
 const CMD_EPG_SRV_ENUM_RESERVE2 = 2011;
+const CMD_EPG_SRV_GET_STATUS_NOTIFY2 = 2200;
 const CMD_EPG_SRV_ADD_RESERVE2 = 2013;
 const CMD_EPG_SRV_CHG_RESERVE2 = 2015;
 
@@ -46,6 +49,14 @@ export class CtrlCmdError extends Error {
     constructor(message: string) {
         super(message);
         this.name = 'CtrlCmdError';
+    }
+}
+
+/** 応答待ちのタイムアウト (通知待ちでは「変更なし」の正常な結果として扱う) */
+export class CtrlCmdTimeoutError extends CtrlCmdError {
+    constructor(message: string) {
+        super(message);
+        this.name = 'CtrlCmdTimeoutError';
     }
 }
 
@@ -150,7 +161,7 @@ export class CtrlCmdClient implements ICtrlCmdClient {
      * @return Promise<{ ret: number; body: Buffer }>
      * @throws CtrlCmdError
      */
-    private sendAndReceive(request: Buffer): Promise<{ ret: number; body: Buffer }> {
+    private sendAndReceive(request: Buffer, timeoutMs: number = this.timeoutMs): Promise<{ ret: number; body: Buffer }> {
         return new Promise<{ ret: number; body: Buffer }>((resolve, reject) => {
             const socket = net.connect({ host: this.endpoint.host, port: this.endpoint.port });
             const chunks: Buffer[] = [];
@@ -181,8 +192,8 @@ export class CtrlCmdClient implements ICtrlCmdClient {
             };
 
             const timer = setTimeout(() => {
-                fail(new CtrlCmdError(`CtrlCmd タイムアウト (${this.timeoutMs}ms): ${this.endpoint.host}:${this.endpoint.port}`));
-            }, this.timeoutMs);
+                fail(new CtrlCmdTimeoutError(`CtrlCmd タイムアウト (${timeoutMs}ms): ${this.endpoint.host}:${this.endpoint.port}`));
+            }, timeoutMs);
 
             socket.on('connect', () => {
                 socket.write(request);
@@ -251,6 +262,36 @@ export class CtrlCmdClient implements ICtrlCmdClient {
             throw new CtrlCmdError(`CtrlCmd EnumReserve の応答版 ${ver} が ${EDCB_CTRL_CMD_VER} 未満`);
         }
         return r.readVector(readReserveData);
+    }
+
+    /**
+     * target_count より大きいカウントの通知を待って返す (参照: sendGetNotifySrvInfo / CMD_EPG_SRV_GET_STATUS_NOTIFY2)。
+     * TCP/IP ではロングポーリングで、通知が来るまで応答を保留する。timeoutMs までに来なければ null
+     * (変更なし)。target_count が 0 なら現在の通知を即座に返す。読み取り専用
+     * @param targetCount: number
+     * @param timeoutMs: number 待つ最大時間 (ms)
+     * @return Promise<EdcbNotifySrvInfo | null>
+     */
+    public async getNotifySrvInfo(targetCount: number, timeoutMs: number): Promise<EdcbNotifySrvInfo | null> {
+        let result: { ret: number; body: Buffer };
+        try {
+            result = await this.sendAndReceive(
+                this.buildRequest(CMD_EPG_SRV_GET_STATUS_NOTIFY2, true, w => { w.writeUint(targetCount); }),
+                timeoutMs,
+            );
+        } catch (err: unknown) {
+            if (err instanceof CtrlCmdTimeoutError) {
+                return null;
+            }
+            throw err;
+        }
+        this.assertSuccess(CMD_EPG_SRV_GET_STATUS_NOTIFY2, result.ret);
+        const r = new CtrlCmdReader(result.body);
+        const ver = r.readUshort();
+        if (ver < EDCB_CTRL_CMD_VER) {
+            throw new CtrlCmdError(`CtrlCmd GetNotifySrvInfo の応答版 ${ver} が ${EDCB_CTRL_CMD_VER} 未満`);
+        }
+        return readNotifySrvInfo(r);
     }
 
     /**

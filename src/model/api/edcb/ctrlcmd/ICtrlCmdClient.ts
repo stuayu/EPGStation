@@ -1,7 +1,7 @@
 // KonomiTV (MIT, Copyright (c) 2021-2026 tsukumi) の CtrlCmdUtil を移植した
 // EDCB (EpgTimerSrv) CtrlCmd バイナリプロトコルクライアントのインターフェース。
 
-import { EdcbReserveData, EdcbServiceEventInfo, EdcbServiceInfo } from './CtrlCmdStructs';
+import { EdcbNotifySrvInfo, EdcbReserveData, EdcbServiceEventInfo, EdcbServiceInfo } from './CtrlCmdStructs';
 
 export default interface ICtrlCmdClient {
     /**
@@ -38,4 +38,12 @@ export default interface ICtrlCmdClient {
      * @return Promise<EdcbServiceEventInfo[]>
      */
     enumPgInfoEx(serviceTimeList: bigint[]): Promise<EdcbServiceEventInfo[]>;
+    /**
+     * target_count より大きいカウントの通知を待って返す (参照: sendGetNotifySrvInfo / CMD_EPG_SRV_GET_STATUS_NOTIFY2)。
+     * ロングポーリング。timeoutMs までに通知が来なければ null。target_count が 0 なら現在の通知を即座に返す。読み取り専用
+     * @param targetCount: number
+     * @param timeoutMs: number
+     * @return Promise<EdcbNotifySrvInfo | null>
+     */
+    getNotifySrvInfo(targetCount: number, timeoutMs: number): Promise<EdcbNotifySrvInfo | null>;
 }

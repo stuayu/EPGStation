@@ -575,3 +575,74 @@ test('parseCtrlUrl は tcp 以外と不正ポートを拒否する', () => {
     assert.throws(() => { parseCtrlUrl('tcp://'); }, CtrlCmdError);
     assert.throws(() => { parseCtrlUrl('tcp://host:abc'); }, CtrlCmdError);
 });
+
+// --- 通知取得 (CMD 2200。ロングポーリング) ---
+
+// 通知 1 件の応答本文 (ver 5 + 構造体) を組み立てる
+function notifyBody({ notifyId, count, param1 = 0, param2 = 0, text = '' }) {
+    const inner = new CtrlCmdWriter();
+    inner.writeUint(notifyId);
+    inner.writeSystemTime(Date.UTC(2026, 11, 12, 1, 2, 3));
+    inner.writeUint(param1);
+    inner.writeUint(param2);
+    inner.writeUint(count);
+    inner.writeString(text);
+    inner.writeString('');
+    inner.writeString('');
+    const innerBuf = inner.toBuffer();
+    const bw = new CtrlCmdWriter();
+    bw.writeUshort(EDCB_CTRL_CMD_VER);
+    bw.writeInt(innerBuf.length + 4);
+    return Buffer.concat([bw.toBuffer(), innerBuf]);
+}
+
+test('getNotifySrvInfo は CMD 2200 (CMD_VER 付き) に対象カウントを載せて送り、通知を解析する', async () => {
+    let captured = null;
+    const server = await startCtrlServer((req, socket) => {
+        captured = req;
+        socket.end(frameResponse(1, notifyBody({ notifyId: 2, count: 16, param1: 7, text: '予約更新' })));
+    });
+    const client = new CtrlCmdClient({ host: '127.0.0.1', port: portOf(server) }, 2000);
+    try {
+        const info = await client.getNotifySrvInfo(15, 2000);
+        assert.equal(info.notifyId, 2);
+        assert.equal(info.count, 16);
+        assert.equal(info.param1, 7);
+        assert.equal(info.param4, '予約更新');
+        // 要求: cmd 2200, 本文 = ver(ushort 5) + target_count(uint 15)
+        const body = Buffer.alloc(6);
+        body.writeUIntLE(EDCB_CTRL_CMD_VER, 0, 2);
+        body.writeUIntLE(15, 2, 4);
+        const head = Buffer.alloc(8);
+        head.writeIntLE(2200, 0, 4);
+        head.writeIntLE(body.length, 4, 4);
+        assert.equal(captured.toString('hex'), Buffer.concat([head, body]).toString('hex'));
+    } finally {
+        server.close();
+    }
+});
+
+test('getNotifySrvInfo は通知が来ないまま待ち時間が過ぎたら null (エラーにしない)', async () => {
+    const server = await startCtrlServer(() => {
+        // 応答しない (ロングポーリングで保留)
+    });
+    const client = new CtrlCmdClient({ host: '127.0.0.1', port: portOf(server) }, 15000);
+    try {
+        const started = Date.now();
+        assert.equal(await client.getNotifySrvInfo(5, 150), null);
+        assert.ok(Date.now() - started < 2000);
+    } finally {
+        server.close();
+        server.closeAllConnections?.();
+    }
+});
+
+test('getNotifySrvInfo は ret が失敗や接続断なら例外', async () => {
+    const failing = await startCtrlServer((req, socket) => socket.end(frameResponse(0, Buffer.alloc(0))));
+    const c1 = new CtrlCmdClient({ host: '127.0.0.1', port: portOf(failing) }, 2000);
+    try {
+        await assert.rejects(() => c1.getNotifySrvInfo(0, 2000), CtrlCmdError);
+    } finally {
+        failing.close();
+    }
+});
