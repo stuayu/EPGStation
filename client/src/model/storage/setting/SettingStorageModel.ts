@@ -38,6 +38,7 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
             isPreferredPlayingOnWeb: UaUtil.isAndroid() !== true && UaUtil.isiOS() !== true,
             isShowTableMode: false,
             isShowDropInfoInsteadOfDescription: false,
+            defaultRecorder: 'epgstation',
             deleteRecordedDefaultValue: false,
             shouldUseRecordedViewURLScheme: true,
             recordedViewURLScheme: null,

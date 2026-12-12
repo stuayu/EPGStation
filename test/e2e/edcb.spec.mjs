@@ -593,7 +593,7 @@ const stubGuidePage = (mockApi, { status, reserves, schedule }) => {
     mockApi.set('GET /api/edcb/control/reserves', { json: reserves });
 };
 
-test('番組ダイアログ: allowControl で「EPGStation で予約」と「EDCB で予約」が出る (POST は {programId})', async ({ page, mockApi }) => {
+test('番組ダイアログ: allowControl で録画先を選べる。EDCB を選ぶと POST は {programId}', async ({ page, mockApi }) => {
     await page.clock.install({ time: now });
     stubGuidePage(mockApi, { status: controlStatus, reserves: { reserves: [] }, schedule: guideSchedule(3001) });
     mockApi.set('GET /api/reminders/program/3001', { json: { reminder: null } });
@@ -606,11 +606,12 @@ test('番組ダイアログ: allowControl で「EPGStation で予約」と「EDC
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
 
-    // 既存の予約ボタンは「EPGStation で予約」に変わる
-    await expect(dialog.getByRole('button', { name: 'EPGStation で予約' })).toBeVisible();
-    // EDCB の操作は未予約なので「EDCB で予約」
-    await expect(dialog.getByText('EDCB (別の録画ソフト) での予約')).toBeVisible();
-    const edcbAdd = dialog.getByRole('button', { name: 'EDCB で予約' });
+    // 録画先の選択が出て、既定は EPGStation (予約ボタンは「EPGStation で予約」)
+    await expect(dialog.getByRole('button', { name: 'EPGStation で予約', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '録画先 EPGStation' })).toHaveClass(/v-btn--active/);
+    // EDCB を選ぶと予約ボタンが「EDCB で予約」に変わる
+    await dialog.getByRole('button', { name: '録画先 EDCB' }).click();
+    const edcbAdd = dialog.getByRole('button', { name: 'EDCB で予約', exact: true });
     await expect(edcbAdd).toBeVisible();
 
     const posts = captureRequests(page, 'POST', '/api/edcb/control/reserves');
@@ -634,8 +635,47 @@ test('番組ダイアログ: 予約済みなら「EDCB で予約済み」と無�
     await expect(dialog.getByText('EDCB で予約済み')).toBeVisible();
     await expect(dialog.getByRole('button', { name: '無効化' })).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'EDCB の予約を削除' })).toBeVisible();
-    // 未予約の「EDCB で予約」ボタンは出ない
-    await expect(dialog.getByRole('button', { name: 'EDCB で予約', exact: true })).toHaveCount(0);
+    // EDCB を選ぶと、予約済みなので予約ボタンは押せない
+    await dialog.getByRole('button', { name: '録画先 EDCB' }).click();
+    await expect(dialog.getByRole('button', { name: 'EDCB で予約', exact: true })).toBeDisabled();
+});
+
+test('番組ダイアログ: 設定の既定の録画先が EDCB なら最初から EDCB が選ばれる', async ({ page, mockApi }) => {
+    await page.addInitScript(() => {
+        localStorage.setItem('settings', JSON.stringify({ defaultRecorder: 'edcb' }));
+    });
+    await page.clock.install({ time: now });
+    stubGuidePage(mockApi, { status: controlStatus, reserves: { reserves: [] }, schedule: guideSchedule(3004) });
+    mockApi.set('GET /api/reminders/program/3004', { json: { reminder: null } });
+    mockApi.set('POST /api/edcb/control/reserves', { status: 201, json: { reserveId: 105 } });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/guide');
+
+    await page.locator('[data-program-id="3004"]').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '録画先 EDCB' })).toHaveClass(/v-btn--active/);
+    const posts = captureRequests(page, 'POST', '/api/edcb/control/reserves');
+    await dialog.getByRole('button', { name: 'EDCB で予約', exact: true }).click();
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0].body).toEqual({ programId: 3004 });
+});
+
+test('番組ダイアログ: 既定が EDCB でも allowControl:false なら EPGStation の「予約」だけ', async ({ page, mockApi }) => {
+    await page.addInitScript(() => {
+        localStorage.setItem('settings', JSON.stringify({ defaultRecorder: 'edcb' }));
+    });
+    await page.clock.install({ time: now });
+    stubGuidePage(mockApi, { status: { configured: true, showReserves: true, allowImport: true, allowControl: false }, reserves: { reserves: [] }, schedule: guideSchedule(3005) });
+    mockApi.set('GET /api/reminders/program/3005', { json: { reminder: null } });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/guide');
+
+    await page.locator('[data-program-id="3005"]').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '予約', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '録画先 EDCB' })).toHaveCount(0);
 });
 
 test('番組ダイアログ: allowControl:false では既存の「予約」ボタンのままで EDCB の操作がない', async ({ page, mockApi }) => {
@@ -667,7 +707,8 @@ test('番組ダイアログ: EDCB 予約が 409 のときはスナックバー�
     await page.locator('[data-program-id="3003"]').click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
-    await dialog.getByRole('button', { name: 'EDCB で予約' }).click();
+    await dialog.getByRole('button', { name: '録画先 EDCB' }).click();
+    await dialog.getByRole('button', { name: 'EDCB で予約', exact: true }).click();
 
     // 409 は「すでに EDCB で予約されています」
     await expect(page.locator('.snackbar .text')).toContainText('この番組はすでに EDCB で予約されています。');

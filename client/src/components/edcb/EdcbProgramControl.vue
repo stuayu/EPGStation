@@ -1,5 +1,5 @@
 <template>
-    <div v-if="loaded === true" class="edcb-program-control">
+    <div v-if="loaded === true && matched !== null" class="edcb-program-control">
         <div class="text-caption text-medium-emphasis mb-1">EDCB (別の録画ソフト) での予約</div>
 
         <!-- 予約済み: 有効/無効の表示と切替・削除 -->
@@ -20,11 +20,6 @@
                 <v-btn size="small" variant="text" :disabled="busy === true" aria-label="EDCB の予約を削除" v-on:click="isDeleteOpen = true">EDCB の予約を削除</v-btn>
             </div>
         </template>
-
-        <!-- 未予約かつ終了済みでない: 予約ボタン -->
-        <div v-else-if="isEnded === false" class="edcb-actions">
-            <v-btn size="small" variant="text" :disabled="busy === true" aria-label="EDCB で予約" v-on:click="onAdd">EDCB で予約</v-btn>
-        </div>
 
         <!-- 削除の確認ダイアログ -->
         <v-dialog v-model="isDeleteOpen" max-width="420">
@@ -61,7 +56,7 @@ import * as apid from '../../../../api';
  * 操作の失敗はスナックバーで理由を出す (409/404/502 は日本語)。実行中はボタンを無効にして二重送信しない。
  * 番組が変わったときの古い応答で表示を上書きしないよう世代番号を持つ
  */
-@Component({})
+@Component({ emits: ['matched-change'] })
 class EdcbProgramControl extends Vue {
     private apiModel: IEdcbApiModel = container.get<IEdcbApiModel>('IEdcbApiModel');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
@@ -87,9 +82,10 @@ class EdcbProgramControl extends Vue {
         return findEdcbControlReserve(this.reserves, this.programId);
     }
 
-    /** 開いている番組が終了済みか */
-    get isEnded(): boolean {
-        return this.programEndAt <= Date.now();
+    /** 開いている番組が EDCB で予約済みかを親 (録画先の選択) へ伝える */
+    @Watch('matched', { immediate: true })
+    public onMatchedChange(): void {
+        this.$emit('matched-change', this.matched !== null);
     }
 
     public async mounted(): Promise<void> {
@@ -119,23 +115,6 @@ class EdcbProgramControl extends Vue {
             console.error(err);
             this.loaded = false;
             this.reserves = [];
-        }
-    }
-
-    /**
-     * EDCB に予約を追加する
-     */
-    public async onAdd(): Promise<void> {
-        if (this.busy === true) return;
-        this.busy = true;
-        try {
-            await this.apiModel.addControlReserve({ programId: this.programId });
-            await this.load();
-        } catch (err) {
-            console.error(err);
-            this.snackbarState.open({ color: 'error', text: describeEdcbControlError(err).message });
-        } finally {
-            this.busy = false;
         }
     }
 

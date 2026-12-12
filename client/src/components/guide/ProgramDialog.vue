@@ -86,12 +86,22 @@
                             <!-- 検索 -->
                             <v-btn color="blue-darken-1" variant="text" v-on:click="search">検索</v-btn>
                             <!-- 予約 or 削除 or 除外 or 除外解除 or 重複解除 -->
-                            <v-btn v-if="dialogState.reserve === null" v-on:click="addReserve" color="blue-darken-1" variant="text">{{ edcbAllowControl === true ? 'EPGStation で予約' : '予約' }}</v-btn>
+                            <v-btn v-if="dialogState.reserve === null" v-on:click="addReserve" color="blue-darken-1" variant="text" :disabled="isEdcbAdding === true || (recorder === 'edcb' && isEdcbReserved === true)">{{
+                                edcbAllowControl !== true ? '予約' : recorder === 'edcb' ? 'EDCB で予約' : 'EPGStation で予約'
+                            }}</v-btn>
                             <v-btn v-else-if="typeof dialogState.reserve.ruleId === 'undefined'" v-on:click="cancelReserve" color="blue-darken-1" variant="text">削除</v-btn>
                             <v-btn v-else-if="dialogState.reserve.type === 'skip'" v-on:click="removeReserveSkip" color="blue-darken-1" variant="text">除外解除</v-btn>
                             <v-btn v-else-if="dialogState.reserve.type === 'overlap'" v-on:click="removeReserveOverlap" color="blue-darken-1" variant="text">重複解除</v-btn>
                             <v-btn v-else color="blue-darken-1" variant="text" v-on:click="cancelReserve">除外</v-btn>
                         </div>
+                    </div>
+                    <!-- 録画先の選択 (予約するのは未予約のときだけ)。EDCB の操作が許可されているときだけ出す -->
+                    <div v-if="edcbAllowControl === true && dialogState.reserve === null" class="recorder-select">
+                        <span class="text-caption text-medium-emphasis mr-2">録画先</span>
+                        <v-btn-toggle v-model="recorder" mandatory density="compact" variant="outlined" divided aria-label="録画先">
+                            <v-btn value="epgstation" size="small" aria-label="録画先 EPGStation">EPGStation</v-btn>
+                            <v-btn value="edcb" size="small" aria-label="録画先 EDCB">EDCB</v-btn>
+                        </v-btn-toggle>
                     </div>
                     <!-- EDCB (別の録画ソフト) での予約の操作。allowControl のときだけ出す -->
                     <EdcbProgramControl
@@ -99,6 +109,7 @@
                         :key="dialogState.getProgramId() ?? -1"
                         :program-id="dialogState.getProgramId() ?? -1"
                         :program-end-at="dialogState.getProgram()?.endAt ?? 0"
+                        v-on:matched-change="isEdcbReserved = $event"
                     ></EdcbProgramControl>
                 </div>
             </v-card>
@@ -117,7 +128,8 @@ import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
 import IGuideProgramDialogState from '@/model/state/guide/IGuideProgramDialogState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { IGuideProgramDialogSettingStorageModel } from '@/model/storage/guide/IGuideProgramDialogSettingStorageModel';
-import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
+import { DefaultRecorder, ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
+import { describeEdcbControlError } from '@/util/EdcbViewUtil';
 import { isFeatureEnabled } from '@/util/FeatureFlags';
 import IToruState from '@/model/state/toru/IToruState';
 import {
@@ -166,6 +178,12 @@ class ProgramDialog extends Vue {
     public reminderMinuteOptions: number[] = [1, 3, 5, 10, 15, 30];
     /** EDCB の予約の操作を許可するか (GET /api/edcb/status の allowControl)。取得失敗や false では出さない */
     public edcbAllowControl: boolean = false;
+    /** 予約する録画先 (開くたびに設定の既定値から始める。EDCB が使えないときは常に epgstation) */
+    public recorder: DefaultRecorder = 'epgstation';
+    /** EDCB への予約追加の実行中 (二重送信しない) */
+    public isEdcbAdding: boolean = false;
+    /** 開いている番組が EDCB で予約済みか (EdcbProgramControl から受け取る。済みなら EDCB への予約ボタンを無効にする) */
+    public isEdcbReserved: boolean = false;
 
     /**
      * 開いている番組のトル数表示情報。取得できていなければ null
@@ -324,9 +342,35 @@ class ProgramDialog extends Vue {
     }
 
     /**
+     * EDCB の予約として追加する (録画先が EDCB のとき)。失敗は理由つきで出し、ダイアログは開いたままにする
+     */
+    private async addEdcbReserve(): Promise<void> {
+        const programId = this.dialogState.getProgramId();
+        if (programId === null || this.isEdcbAdding === true) {
+            return;
+        }
+        const name = this.dialogState.displayData?.programName ?? '';
+        this.isEdcbAdding = true;
+        try {
+            await this.edcbApi.addControlReserve({ programId });
+            this.snackbarState.open({ text: `${name} EDCB で予約` });
+            this.dialogState.isOpen = false;
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: describeEdcbControlError(err).message });
+        } finally {
+            this.isEdcbAdding = false;
+        }
+    }
+
+    /**
      * 簡易手動予約
      */
     public async addReserve(): Promise<void> {
+        if (this.edcbAllowControl === true && this.recorder === 'edcb') {
+            await this.addEdcbReserve();
+            return;
+        }
         try {
             await this.dialogState.addReserve();
             if (this.dialogState.displayData !== null) {
@@ -472,6 +516,8 @@ class ProgramDialog extends Vue {
         try {
             const status = await this.edcbApi.getStatus();
             this.edcbAllowControl = status.allowControl === true;
+            // 録画先の初期値は設定の既定値 (EDCB が使えないときは EPGStation)
+            this.recorder = this.edcbAllowControl === true && this.setting.getSavedValue().defaultRecorder === 'edcb' ? 'edcb' : 'epgstation';
         } catch (err) {
             console.error(err);
             this.edcbAllowControl = false;
@@ -506,6 +552,8 @@ class ProgramDialog extends Vue {
             this.activeReminder = null;
             this.reminderMinutesBefore = 5;
             this.edcbAllowControl = false;
+            this.recorder = 'epgstation';
+            this.isEdcbReserved = false;
             void this.loadEdcbAllowControl();
             if (program !== null) {
                 void this.loadToru(program.id);
@@ -550,6 +598,11 @@ export default toNative(ProgramDialog);
 </script>
 
 <style lang="sass" scoped>
+.recorder-select
+    display: flex
+    align-items: center
+    margin-top: 8px
+
 .v-theme--light.v-card
     .v-card__text
         color: rgba(0, 0, 0, 0.87)

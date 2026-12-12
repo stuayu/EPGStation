@@ -3,6 +3,8 @@ import ThemeColorUtil from '@/util/ThemeColorUtil';
 import ProgramHashtagUtil from '@/util/ProgramHashtagUtil';
 import type { CommentMuteSettings } from '@/util/CommentMuteUtil';
 
+export type DefaultRecorder = 'epgstation' | 'edcb';
+
 export type GuideViewMode = 'sequential' | 'minimum' | 'all';
 
 // 地上波系の放送局のまとめ方 (地域別 / 系列別)
@@ -38,6 +40,8 @@ export interface ISettingValue {
     isShowTableMode: boolean;
     isPreferredPlayingOnWeb: boolean;
     isShowDropInfoInsteadOfDescription: boolean;
+    // 番組表などから予約するときの既定の録画先。'edcb' は EDCB の予約操作が許可されている (edcb.allowControl) ときだけ使われる
+    defaultRecorder: DefaultRecorder;
     deleteRecordedDefaultValue: boolean;
     shouldUseRecordedViewURLScheme: boolean;
     recordedViewURLScheme: string | null;
