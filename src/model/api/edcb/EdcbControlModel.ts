@@ -1128,6 +1128,51 @@ export default class EdcbControlModel implements IEdcbControlModel {
     }
 
     /**
+     * 自動予約の条件で選ばれる番組を、EDCB 自身の番組検索 (SearchPg) で調べる。id の自動予約の条件に、指定した編集 (保存前の変更) を
+     * 重ねた条件で検索し、これから放送される番組を開始が早い順に最大 50 件返す。何も書かない (読み取り専用)。
+     * 録画済みの確認 (重複の除外) は反映されない。無効にした自動予約も、条件で選ばれる番組を調べられる
+     * @param option: apid.EdcbAutoAddPreviewOption
+     * @return Promise<apid.EdcbAutoAddMatches>
+     */
+    public async searchAutoAddPrograms(option: apid.EdcbAutoAddPreviewOption): Promise<apid.EdcbAutoAddMatches> {
+        this.assertControlEnabled();
+        if (Number.isInteger(option.id) === false || option.id < 0) {
+            throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: id ${option.id}`);
+        }
+        const keyEdit = this.validateAutoAddKeyEdit(option);
+
+        return this.withClient(async client => {
+            const item = (await client.enumAutoAdd()).find(auto => auto.dataId === option.id);
+            if (item === undefined) {
+                throw new Error(`${EDCB_CONTROL_NOT_FOUND}: autoadd ${option.id} が見つかりません`);
+            }
+            const services = await client.enumService();
+            const channels = await this.channelDB.findAll();
+            const spec = this.buildEditedKeySpec(item, keyEdit ?? {}, true, services, channels);
+            const events = await client.searchPg(spec);
+
+            const now = Date.now();
+            const serviceName = new Map(services.map(service => [`${service.onid}:${service.sid}`, service.serviceName]));
+            const channelByService = new Map(channels.map(channel => [`${channel.networkId}:${channel.serviceId}`, channel.id]));
+            const upcoming = events
+                .filter(event => event.hasStartTime === true && event.startTime + event.durationSec * 1000 > now)
+                .sort((a, b) => a.startTime - b.startTime);
+
+            return {
+                total: upcoming.length,
+                items: upcoming.slice(0, 50).map(event => ({
+                    eventId: event.eid,
+                    title: event.shortEventName ?? '',
+                    startAt: event.startTime,
+                    endAt: event.startTime + event.durationSec * 1000,
+                    stationName: serviceName.get(`${event.onid}:${event.sid}`) ?? '',
+                    channelId: channelByService.get(`${event.onid}:${event.sid}`) ?? null,
+                })),
+            };
+        });
+    }
+
+    /**
      * 自動予約を削除する (無ければ EdcbControlNotFound)。この自動予約で作られた予約は残る
      * @param id: number
      * @return Promise<void>

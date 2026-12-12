@@ -31,6 +31,7 @@
                         <v-btn size="small" variant="text" :disabled="busy === true" :aria-label="row.item.disabled === true ? '有効化' : '無効化'" v-on:click="onToggle(row.item)">
                             {{ row.item.disabled === true ? '有効化' : '無効化' }}
                         </v-btn>
+                        <v-btn size="small" variant="text" :disabled="busy === true" aria-label="対象番組を確認" v-on:click="openMatches(row.item)">対象番組</v-btn>
                         <v-btn size="small" variant="text" :disabled="busy === true" aria-label="自動予約を編集" v-on:click="openEdit(row.item)">編集</v-btn>
                         <v-btn size="small" variant="text" :disabled="busy === true" aria-label="ルールにコピー" v-on:click="openCopy(row.item)">ルールにコピー</v-btn>
                         <v-btn size="small" variant="text" color="error" :disabled="busy === true" aria-label="自動予約を削除" v-on:click="openDelete(row.item)">削除</v-btn>
@@ -42,6 +43,20 @@
 
         <EdcbAutoAddEditDialog v-model="isEditOpen" :item="target" v-on:saved="onSaved"></EdcbAutoAddEditDialog>
         <EdcbRuleCopyDialog v-if="target !== null" v-model="isCopyOpen" direction="edcbToRule" :source-id="target.id" :source-label="target.keyword" v-on:done="onCopied"></EdcbRuleCopyDialog>
+
+        <!-- 選ばれる番組 -->
+        <v-dialog v-model="isMatchesOpen" max-width="560" scrollable>
+            <v-card v-if="target !== null" data-testid="edcb-matches-dialog">
+                <v-card-title class="text-subtitle-1">{{ target.keyword !== '' ? target.keyword : '(キーワードなし)' }} で選ばれる番組</v-card-title>
+                <v-card-text>
+                    <EdcbAutoAddMatches :key="target.id" :auto-add-id="target.id"></EdcbAutoAddMatches>
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer></v-spacer>
+                    <v-btn variant="text" v-on:click="isMatchesOpen = false">閉じる</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
 
         <!-- 削除の確認 -->
         <v-dialog v-model="isDeleteOpen" max-width="420">
@@ -70,6 +85,7 @@ import { isOfflineStartup } from '@/util/OfflineStartup';
 import { Component, Vue, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../api';
 import EdcbAutoAddEditDialog from './EdcbAutoAddEditDialog.vue';
+import EdcbAutoAddMatches from './EdcbAutoAddMatches.vue';
 import EdcbRuleCopyDialog from './EdcbRuleCopyDialog.vue';
 
 /** 最初に出す件数。多いときは「すべて表示」で開く */
@@ -84,7 +100,7 @@ interface Row {
  * ルール一覧に出す「EDCB に登録されている自動予約」。EDCB を開かずに、EPGStation の画面だけで有効/無効・編集・削除・
  * ルールへのコピーができる。edcb.allowControl が true のときだけ出し、取得に失敗したら欄を出さない (ルール一覧を壊さない)
  */
-@Component({ components: { EdcbAutoAddEditDialog, EdcbRuleCopyDialog } })
+@Component({ components: { EdcbAutoAddEditDialog, EdcbAutoAddMatches, EdcbRuleCopyDialog } })
 class EdcbRuleAutoAdds extends Vue {
     private apiModel: IEdcbApiModel = container.get<IEdcbApiModel>('IEdcbApiModel');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
@@ -100,6 +116,7 @@ class EdcbRuleAutoAdds extends Vue {
     public target: apid.EdcbAutoAddItem | null = null;
     public isEditOpen: boolean = false;
     public isCopyOpen: boolean = false;
+    public isMatchesOpen: boolean = false;
     public isDeleteOpen: boolean = false;
 
     /** 絞り込みを反映した行 (キーワード・除外キーワードに含まれるもの) */
@@ -167,6 +184,11 @@ class EdcbRuleAutoAdds extends Vue {
     public openEdit(item: apid.EdcbAutoAddItem): void {
         this.target = item;
         this.isEditOpen = true;
+    }
+
+    public openMatches(item: apid.EdcbAutoAddItem): void {
+        this.target = item;
+        this.isMatchesOpen = true;
     }
 
     public openCopy(item: apid.EdcbAutoAddItem): void {

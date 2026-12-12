@@ -1024,3 +1024,37 @@ test('chgProtectRecInfo (2019) は保護の印つきの録画済み情報を送�
         server.close();
     }
 });
+
+test('searchPg は CMD 1025 に検索条件 (録画済み確認の項目なし) を 1 件のベクトルで送り、空の応答を空配列にする', async () => {
+    const seen = [];
+    const server = await startCtrlServer((req, socket) => {
+        seen.push(req);
+        const head = Buffer.alloc(8);
+        head.writeIntLE(8, 0, 4);
+        head.writeIntLE(0, 4, 4);
+        socket.end(frameResponse(1, head));
+    });
+    const client = new CtrlCmdClient({ host: '127.0.0.1', port: portOf(server) }, 2000);
+    const { buildAutoAddKeyRest, buildAutoAddRawAndKey } = require('../../dist/model/api/edcb/ctrlcmd/CtrlCmdStructs');
+    const spec = {
+        andKey: 'ニュース', notKey: '再', keyDisabled: false, caseSensitive: true, regExp: false, titleOnly: true, contents: [{ contentNibble: 0x0602, userNibble: 0xffff }],
+        dates: [], serviceKeys: [1n], aimai: false, notContent: false, notDate: false, freeCa: 0, durationMin: 0, durationMax: 0, chkRecEnd: true, chkRecDay: 6,
+    };
+    try {
+        assert.deepEqual(await client.searchPg(spec), []);
+        assert.equal(seen[0].readIntLE(0, 4), 1025);
+        // 本文: ベクトル (長さ・件数) + 検索条件の構造体 (大きさ + キーワード + 残り。chk_rec_end / chk_rec_day は含まない)
+        const withChk = buildAutoAddKeyRest(spec, true);
+        const withoutChk = buildAutoAddKeyRest(spec, false);
+        assert.equal(withChk.length - withoutChk.length, 3);
+        const w = new CtrlCmdWriter();
+        w.writeString(buildAutoAddRawAndKey(spec));
+        const keyBytes = Buffer.concat([w.toBuffer(), withoutChk]);
+        const body = seen[0].subarray(8);
+        assert.equal(body.readIntLE(4, 4), 1); // 1 件
+        assert.equal(body.readIntLE(8, 4), keyBytes.length + 4); // 構造体の大きさ (自身の 4 バイトを含む)
+        assert.equal(body.subarray(12).toString('hex'), keyBytes.toString('hex'));
+    } finally {
+        server.close();
+    }
+});

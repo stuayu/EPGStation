@@ -663,3 +663,13 @@ test('時間帯の説明: 曜日をまとめ、日をまたぐ窓の終了時刻
     assert.deepEqual(util.describeEdcbAutoAddTimes([{ start: 7, startMinute: 30, rangeMinute: 45, week: 0b1111111 }]), ['毎日 07:30〜08:15']);
     assert.deepEqual(util.describeEdcbAutoAddTimes([]), []);
 });
+
+// 自動予約の条件で選ばれる番組
+test('選ばれる番組: 日時・局名の一行表示と、件数の要約 (なし / 全件 / 先頭のみ)', () => {
+    const item = { eventId: 1, title: '番組', startAt: at(2026, 12, 12, 23, 0), endAt: at(2026, 12, 12, 23, 30), stationName: '試験局', channelId: 1 };
+    assert.equal(util.formatEdcbMatchTime(item), '12/12(土) 23:00 〜 23:30 試験局');
+    assert.equal(util.formatEdcbMatchTime({ ...item, stationName: '' }), '12/12(土) 23:00 〜 23:30');
+    assert.equal(util.describeEdcbMatchesSummary({ total: 0, items: [] }), 'これから放送される該当番組はありません');
+    assert.equal(util.describeEdcbMatchesSummary({ total: 2, items: [item, item] }), '該当 2 件');
+    assert.equal(util.describeEdcbMatchesSummary({ total: 1200, items: Array(50).fill(item) }), '先頭 50 件を表示 (該当 1,200 件)');
+});

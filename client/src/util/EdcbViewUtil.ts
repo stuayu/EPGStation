@@ -1209,3 +1209,26 @@ export const describeEdcbAutoAddTimes = (times: readonly apid.SearchTime[]): str
 
         return `${days.length === 7 ? '毎日' : days.join('・')} ${hhmm(startMinutes)}〜${hhmm(end)}`;
     });
+
+// -----------------------------------------------------------------------------
+// 自動予約の条件で選ばれる番組
+// -----------------------------------------------------------------------------
+
+/**
+ * 選ばれる番組 1 件の一行表示 (「12/12(土) 23:00 〜 23:30 局名」。番組名は別に出す)
+ * @param item: apid.EdcbAutoAddMatchItem
+ * @return string
+ */
+export const formatEdcbMatchTime = (item: apid.EdcbAutoAddMatchItem): string =>
+    `${formatEdcbDate(item.startAt).slice(5)}(${formatEdcbDayOfWeek(item.startAt)}) ${formatEdcbTime(item.startAt)} 〜 ${formatEdcbTime(item.endAt)}${item.stationName !== '' ? ` ${item.stationName}` : ''}`;
+
+/**
+ * 選ばれる番組の要約 (「該当 12 件」。多いときは「先頭 50 件を表示 (該当 80 件)」)
+ * @param matches: apid.EdcbAutoAddMatches
+ * @return string
+ */
+export const describeEdcbMatchesSummary = (matches: apid.EdcbAutoAddMatches): string => {
+    if (matches.total === 0) return 'これから放送される該当番組はありません';
+
+    return matches.total > matches.items.length ? `先頭 ${matches.items.length} 件を表示 (該当 ${formatEdcbCount(matches.total)} 件)` : `該当 ${formatEdcbCount(matches.total)} 件`;
+};

@@ -4420,6 +4420,32 @@ export interface EdcbAutoAddChgOption {
     genres?: Genre[];
 }
 
+/** 自動予約の条件で選ばれる番組の確認 (POST /api/edcb/control/autoadd-preview)。id の自動予約に、指定した編集を重ねた条件で EDCB の番組検索を行う */
+export interface EdcbAutoAddPreviewOption extends EdcbAutoAddChgOption {
+    /** 条件の元にする EDCB の自動予約 ID */
+    id: number;
+}
+
+/** 選ばれる番組 1 件 */
+export interface EdcbAutoAddMatchItem {
+    eventId: number;
+    title: string;
+    startAt: UnixtimeMS;
+    endAt: UnixtimeMS;
+    /** EDCB 側の局名 */
+    stationName: string;
+    /** 引けた EPGStation の局 ID。引けなければ null */
+    channelId: ChannelId | null;
+}
+
+/** 自動予約の条件で選ばれる番組 (これから放送される番組。開始が早い順) */
+export interface EdcbAutoAddMatches {
+    /** 該当する番組の総数 */
+    total: number;
+    /** 先頭の最大 50 件 */
+    items: EdcbAutoAddMatchItem[];
+}
+
 /** EDCB の録画結果の変更 (PUT /api/edcb/control/results/{id}) */
 export interface EdcbRecResultChgOption {
     /** 保護するか (保護すると EDCB は削除を受け付けない) */

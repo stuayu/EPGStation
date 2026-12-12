@@ -48,6 +48,10 @@ export default class EdcbApiModel implements IEdcbApiModel {
         return (await this.repository.get('/edcb/control/epg-diff', { params: option, timeout: 120000 })).data;
     }
 
+    public async previewControlAutoAddMatches(option: apid.EdcbAutoAddPreviewOption): Promise<apid.EdcbAutoAddMatches> {
+        return (await this.repository.post('/edcb/control/autoadd-preview', option, { timeout: 60000 })).data;
+    }
+
     public async previewControlRuleCopy(direction: apid.EdcbRuleCopyDirection, id: number): Promise<apid.EdcbRuleCopyPreview> {
         return (await this.repository.get('/edcb/control/rule-copy', { params: { direction, id } })).data;
     }

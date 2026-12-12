@@ -62,6 +62,9 @@
                 <v-btn size="small" variant="text" v-on:click="addGenre">ジャンルを追加</v-btn>
                 <v-alert v-if="item.notContent === true" type="info" density="compact" variant="tonal" class="mt-1">このジャンルの条件は「除外」として動いています。</v-alert>
 
+                <!-- この条件 (編集中のものを含む) で選ばれる番組 -->
+                <EdcbAutoAddMatches class="mt-3" :auto-add-id="item.id" :edits="previewEdits"></EdcbAutoAddMatches>
+
                 <!-- 変更できない条件 (読み取り専用) -->
                 <div v-if="readonlyLines.length > 0" class="mt-3">
                     <div class="text-subtitle-2">ここでは変更できない条件</div>
@@ -83,6 +86,7 @@
 </template>
 
 <script lang="ts">
+import EdcbAutoAddMatches from '@/components/edcb/EdcbAutoAddMatches.vue';
 import container from '@/model/ModelContainer';
 import IChannelModel from '@/model/channels/IChannelModel';
 import IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
@@ -103,7 +107,7 @@ import * as apid from '../../../../api';
  * EPGStation の画面だけで EDCB に反映できる。変更した項目だけを送り、時間帯・番組の長さなど編集できない条件は
  * EDCB の値のまま保つ (読み取り専用で表示)。保存できたら saved を送る (一覧の読み直し用)
  */
-@Component({ emits: ['update:modelValue', 'saved'] })
+@Component({ emits: ['update:modelValue', 'saved'], components: { EdcbAutoAddMatches } })
 class EdcbAutoAddEditDialog extends Vue {
     private apiModel: IEdcbApiModel = container.get<IEdcbApiModel>('IEdcbApiModel');
     private channelModel: IChannelModel = container.get<IChannelModel>('IChannelModel');
@@ -120,6 +124,18 @@ class EdcbAutoAddEditDialog extends Vue {
 
     get problems(): string[] {
         return validateEdcbAutoAddForm(this.form);
+    }
+
+    /** 確認用の編集内容 (有効/無効・優先度は番組の選び方に関係しないので除く。変更がなければ null = 現在の条件) */
+    get previewEdits(): apid.EdcbAutoAddChgOption | null {
+        if (this.item === null) return null;
+        const option = buildEdcbAutoAddChgOption(this.item, this.form);
+        if (option === null) return null;
+        const { enabled, priority, ...rest } = option;
+        void enabled;
+        void priority;
+
+        return Object.keys(rest).length === 0 ? null : rest;
     }
 
     get canSave(): boolean {

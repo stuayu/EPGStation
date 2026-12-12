@@ -8972,6 +8972,31 @@ components:
                 genres:
                     type: array
                     items: { $ref: '#/components/schemas/Genre' }
+        EdcbAutoAddPreviewOption:
+            allOf:
+                - $ref: '#/components/schemas/EdcbAutoAddChgOption'
+                - type: object
+                  required: [id]
+                  properties:
+                      id: { type: integer, minimum: 0 }
+        EdcbAutoAddMatchItem:
+            type: object
+            required: [eventId, title, startAt, endAt, stationName, channelId]
+            properties:
+                eventId: { type: integer }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                stationName: { type: string }
+                channelId: { allOf: [{ $ref: '#/components/schemas/ChannelId' }], nullable: true }
+        EdcbAutoAddMatches:
+            type: object
+            required: [total, items]
+            properties:
+                total: { type: integer }
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbAutoAddMatchItem' }
         EdcbRecResultChgOption:
             type: object
             required: [protect]

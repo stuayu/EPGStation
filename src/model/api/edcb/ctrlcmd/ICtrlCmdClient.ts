@@ -1,7 +1,7 @@
 // KonomiTV (MIT, Copyright (c) 2021-2026 tsukumi) の CtrlCmdUtil を移植した
 // EDCB (EpgTimerSrv) CtrlCmd バイナリプロトコルクライアントのインターフェース。
 
-import { EdcbAutoAddData, EdcbManualAutoAddData, EdcbRecFileInfo, EdcbNotifySrvInfo, EdcbTunerProcessStatusInfo, EdcbTunerReserveInfo, EdcbReserveData, EdcbServiceEventInfo, EdcbServiceInfo } from './CtrlCmdStructs';
+import { EdcbAutoAddData, EdcbAutoAddKeySpec, EdcbEventInfo, EdcbManualAutoAddData, EdcbRecFileInfo, EdcbNotifySrvInfo, EdcbTunerProcessStatusInfo, EdcbTunerReserveInfo, EdcbReserveData, EdcbServiceEventInfo, EdcbServiceInfo } from './CtrlCmdStructs';
 
 export default interface ICtrlCmdClient {
     /**
@@ -54,6 +54,11 @@ export default interface ICtrlCmdClient {
      * @return Promise<EdcbAutoAddData[]>
      */
     enumAutoAdd(): Promise<EdcbAutoAddData[]>;
+    /**
+     * 検索条件で番組情報を検索する (参照: sendSearchPg / CMD_EPG_SRV_SEARCH_PG)。読み取り専用
+     * @param spec: EdcbAutoAddKeySpec
+     */
+    searchPg(spec: EdcbAutoAddKeySpec): Promise<EdcbEventInfo[]>;
     /**
      * 自動予約を追加する (参照: sendAddAutoAdd / CMD_EPG_SRV_ADD_AUTO_ADD2)。dataId は EDCB が採番する (0 を渡す)
      * @param list: EdcbAutoAddData[]

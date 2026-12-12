@@ -35,6 +35,11 @@ export default interface IEdcbControlModel {
      */
     getAutoAdds(): Promise<apid.EdcbAutoAdds>;
     /**
+     * 自動予約の条件で選ばれる番組を、EDCB 自身の番組検索で調べる (保存前の編集を重ねられる)。読み取り専用
+     * @param option: apid.EdcbAutoAddPreviewOption
+     */
+    searchAutoAddPrograms(option: apid.EdcbAutoAddPreviewOption): Promise<apid.EdcbAutoAddMatches>;
+    /**
      * EDCB と EPGStation の番組表の差を調べる (現在から hours 時間先までに始まる番組を局ごとに突き合わせる)。読み取り専用
      * @param option: { hours?: number (1〜12、既定 3); channelId?: number }
      */

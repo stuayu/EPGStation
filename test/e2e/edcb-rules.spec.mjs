@@ -44,6 +44,7 @@ const stub = (mockApi, { status = controlStatus, autoAdds = [autoAdd(1), autoAdd
     mockApi.set('PUT /api/edcb/control/autoadds/1', { json: { code: 200 } });
     mockApi.set('PUT /api/edcb/control/autoadds/2', { json: { code: 200 } });
     mockApi.set('DELETE /api/edcb/control/autoadds/1', { json: { code: 200 } });
+    mockApi.set('POST /api/edcb/control/autoadd-preview', { json: matches });
 };
 
 const capture = (page, method, pathPrefix) => {
@@ -56,6 +57,14 @@ const capture = (page, method, pathPrefix) => {
     });
 
     return calls;
+};
+
+const matches = {
+    total: 80,
+    items: [
+        { eventId: 1, title: '選ばれる番組A', startAt: Date.now() + 3600000, endAt: Date.now() + 5400000, stationName: '試験用テレビ', channelId: 100001 },
+        { eventId: 2, title: '選ばれる番組B', startAt: Date.now() + 7200000, endAt: Date.now() + 9000000, stationName: '二番目の局', channelId: 100002 },
+    ],
 };
 
 const section = page => page.getByTestId('edcb-rule-autoadds');
@@ -210,4 +219,56 @@ test('ルール一覧: 幅 320px でも EDCB の自動予約と編集ダイア�
     await section(page).getByRole('button', { name: '自動予約を編集' }).first().click();
     await expect(page.getByTestId('edcb-autoadd-edit-dialog')).toBeVisible();
     await expectNoPageOverflow(page);
+});
+
+test('ルール一覧: 「対象番組」で EDCB が選ぶ番組 (これから放送される番組と総数) を確認できる。何も書き込まない', async ({ page, mockApi }) => {
+    stub(mockApi);
+    const posts = capture(page, 'POST', '/api/edcb/control/autoadd-preview');
+    const puts = capture(page, 'PUT', '/api/edcb/control/autoadds/');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/rule');
+    await section(page).getByRole('button', { name: '対象番組を確認' }).first().click();
+    const dialog = page.getByTestId('edcb-matches-dialog');
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: '選ばれる番組を確認' }).click();
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0].body).toEqual({ id: 1 }); // 編集なし = 現在の条件
+    await expect(dialog.getByText('先頭 2 件を表示 (該当 80 件)')).toBeVisible();
+    await expect(dialog.getByText('選ばれる番組A')).toBeVisible();
+    await expect(dialog.getByText('試験用テレビ').first()).toBeVisible();
+    expect(puts.length).toBe(0);
+});
+
+test('編集ダイアログ: 編集中 (保存前) の条件で選ばれる番組を確認でき、条件を変えると結果が古い扱いになる', async ({ page, mockApi }) => {
+    stub(mockApi);
+    const posts = capture(page, 'POST', '/api/edcb/control/autoadd-preview');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/rule');
+    await section(page).getByRole('button', { name: '自動予約を編集' }).first().click();
+    const dialog = page.getByTestId('edcb-autoadd-edit-dialog');
+    await dialog.getByLabel('検索キーワード').fill('新しいキーワード');
+    await dialog.getByRole('button', { name: '選ばれる番組を確認' }).click();
+    await expect.poll(() => posts.length).toBe(1);
+    // 保存前の編集 (キーワード) だけが重なる。優先度・有効/無効は番組の選び方に関係しないので送らない
+    expect(posts[0].body).toEqual({ id: 1, keyword: '新しいキーワード' });
+    await expect(dialog.getByText('先頭 2 件を表示 (該当 80 件)')).toBeVisible();
+    await expect(dialog.getByText('条件を変えたので、もう一度確認してください。')).toHaveCount(0);
+
+    await dialog.getByLabel('除外キーワード').fill('再放送');
+    await expect(dialog.getByText('条件を変えたので、もう一度確認してください。')).toBeVisible();
+    await dialog.getByRole('button', { name: '選ばれる番組を確認' }).click();
+    await expect.poll(() => posts.length).toBe(2);
+    expect(posts[1].body).toEqual({ id: 1, keyword: '新しいキーワード', notKeyword: '再放送' });
+});
+
+test('ルール一覧: 選ばれる番組の確認が失敗したら理由を出し、番組の一覧は出さない', async ({ page, mockApi }) => {
+    stub(mockApi);
+    mockApi.set('POST /api/edcb/control/autoadd-preview', { status: 502, json: { code: 502, message: 'EdcbRequestFailed: down' } });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/rule');
+    await section(page).getByRole('button', { name: '対象番組を確認' }).first().click();
+    const dialog = page.getByTestId('edcb-matches-dialog');
+    await dialog.getByRole('button', { name: '選ばれる番組を確認' }).click();
+    await expect(dialog.getByRole('status')).toBeVisible();
+    await expect(dialog.locator('.match-item')).toHaveCount(0);
 });

@@ -61,6 +61,13 @@ export default interface IEdcbApiModel {
      */
     getControlEpgDiff(option?: { hours?: number; channelId?: number }): Promise<apid.EdcbEpgDiff>;
     /**
+     * 自動予約の条件で選ばれる番組を、EDCB 自身の番組検索で調べる (保存前の編集を重ねられる。何も書かない)。
+     * これから放送される番組を開始が早い順に最大 50 件と総数
+     * @param option: apid.EdcbAutoAddPreviewOption
+     * @return Promise<apid.EdcbAutoAddMatches>
+     */
+    previewControlAutoAddMatches(option: apid.EdcbAutoAddPreviewOption): Promise<apid.EdcbAutoAddMatches>;
+    /**
      * ルールと EDCB の自動予約のコピーの下見 (コピーはしない)。変換できるか・できない理由・内容の要約。
      * ruleToEdcb は EPGStation のルール ID、edcbToRule は EDCB の自動予約 ID
      * @param direction: apid.EdcbRuleCopyDirection

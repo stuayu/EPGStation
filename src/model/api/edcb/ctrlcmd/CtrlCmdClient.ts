@@ -6,6 +6,10 @@
 import * as net from 'node:net';
 import { CtrlCmdReader, CtrlCmdWriter } from './CtrlCmdCodec';
 import {
+    buildAutoAddKeyRest,
+    buildAutoAddRawAndKey,
+    EdcbAutoAddKeySpec,
+    EdcbEventInfo,
     EdcbAutoAddData,
     EdcbManualAutoAddData,
     EdcbNotifySrvInfo,
@@ -22,6 +26,7 @@ import {
     readNotifySrvInfo,
     readRecFileInfo,
     readReserveData,
+    readEventInfo,
     readServiceEventInfo,
     readServiceInfo,
     readTunerProcessStatusInfo,
@@ -54,6 +59,7 @@ const CMD_EPG_SRV_EPG_CAP_NOW = 1053;
 const CMD_EPG_SRV_CHG_PROTECT_RECINFO2 = 2019;
 const CMD_EPG_SRV_ADD_AUTO_ADD2 = 2132;
 const CMD_EPG_SRV_CHG_AUTO_ADD2 = 2134;
+const CMD_EPG_SRV_SEARCH_PG = 1025;
 const CMD_EPG_SRV_ENUM_RECINFO_BASIC2 = 2020;
 const CMD_EPG_SRV_GET_RECINFO2 = 2024;
 const CMD_EPG_SRV_ENUM_AUTO_ADD2 = 2131;
@@ -332,6 +338,27 @@ export class CtrlCmdClient implements ICtrlCmdClient {
             throw new CtrlCmdError(`CtrlCmd EnumAutoAdd の応答版 ${ver} が ${EDCB_CTRL_CMD_VER} 未満`);
         }
         return r.readVector(readAutoAddData);
+    }
+
+    /**
+     * 検索条件で番組情報を検索する (参照: sendSearchPg)。EDCB の自動予約が実際に選ぶ番組を知るのに使う。読み取り専用。
+     * 検索条件は録画済み確認 (chk_rec_end) を含まない形で送る
+     * @param spec: EdcbAutoAddKeySpec
+     * @return Promise<EdcbEventInfo[]>
+     */
+    public async searchPg(spec: EdcbAutoAddKeySpec): Promise<EdcbEventInfo[]> {
+        const { ret, body } = await this.sendAndReceive(
+            this.buildRequest(CMD_EPG_SRV_SEARCH_PG, false, w => {
+                w.writeVector((w2, key: EdcbAutoAddKeySpec) => {
+                    const pos = w2.reserveLengthPlaceholder();
+                    w2.writeString(buildAutoAddRawAndKey(key));
+                    w2.writeRaw(buildAutoAddKeyRest(key, false));
+                    w2.patchLength(pos, w2.length - pos);
+                }, [spec]);
+            }),
+        );
+        this.assertSuccess(CMD_EPG_SRV_SEARCH_PG, ret);
+        return new CtrlCmdReader(body).readVector(readEventInfo);
     }
 
     /**

@@ -121,6 +121,7 @@ function createFakeClient(overrides = {}) {
         enumPgInfoEx: stubFn(overrides.enumPgInfoEx ?? (async () => [SERVICE_EVENT_INFO])),
         // 通知の監視を試すテストだけが渡す (無ければクライアントは通知取得に対応しない扱い)
         ...(overrides.getNotifySrvInfo !== undefined ? { getNotifySrvInfo: overrides.getNotifySrvInfo } : {}),
+        searchPg: stubFn(overrides.searchPg ?? (async () => [])),
         addAutoAdd: stubFn(overrides.addAutoAdd ?? (async () => undefined)),
         chgAutoAdd: stubFn(overrides.chgAutoAdd ?? (async () => undefined)),
         delAutoAdd: stubFn(overrides.delAutoAdd ?? (async () => undefined)),
@@ -1764,4 +1765,54 @@ test('自動予約の一覧: EPGStation の局とジャンル・時間帯・長�
     assert.equal(a.timesComplex, false);
     assert.equal(a.durationMinSec, 900);
     assert.equal(a.durationMaxSec, 0);
+});
+
+// -----------------------------------------------------------------------------
+// 自動予約の条件で選ばれる番組 (EDCB 自身の番組検索。保存前の編集を重ねられる。読み取り専用)
+// -----------------------------------------------------------------------------
+
+test('選ばれる番組: 自動予約の条件に編集を重ねて EDCB の番組検索を呼び、これから放送される番組を開始が早い順に返す', async () => {
+    const item = editable();
+    const t = Date.now();
+    const ev = (eid, startOffsetMin, name, extra = {}) => ({ onid: 32391, tsid: 7, sid: 23608, eid, hasStartTime: true, startTime: t + startOffsetMin * 60000, hasDuration: true, durationSec: 1800, shortEventName: name, ...extra });
+    const { model, client } = createModel({
+        client: {
+            enumAutoAdd: async () => [item],
+            searchPg: async () => [ev(3, 120, '三番目'), ev(1, 10, '一番目'), ev(2, 60, '二番目'), ev(9, -120, '終わった番組'), ev(8, 5, '放送中', { startTime: t - 600000 }), ev(7, 1, '開始時刻なし', { hasStartTime: false })],
+        },
+    });
+    const result = await model.searchAutoAddPrograms({ id: 1, keyword: '編集中のキーワード', channelIds: [CHANNEL.id] });
+    assert.equal(result.total, 4); // 終わった番組・開始時刻なしは除く。放送中は含む
+    assert.deepEqual(result.items.map(i => i.eventId), [8, 1, 2, 3]);
+    assert.equal(result.items[1].title, '一番目');
+    assert.equal(result.items[1].endAt - result.items[1].startAt, 1800000);
+    assert.equal(result.items[1].stationName, 'EDCB CH');
+    assert.equal(result.items[1].channelId, CHANNEL.id);
+    // 検索に渡した条件: 編集を重ね、無効の印は付けない。元の自動予約は書き換えない
+    const spec = client.searchPg.calls[0][0];
+    assert.equal(spec.andKey, '編集中のキーワード');
+    assert.equal(spec.keyDisabled, false);
+    assert.deepEqual(spec.dates, item.dates);
+    assert.equal(client.chgAutoAdd.calls.length + client.addAutoAdd.calls.length, 0);
+    assert.equal(item.andKey, 'ニュース');
+});
+
+test('選ばれる番組: 件数が多いときは先頭 50 件と総数。無効な自動予約も調べられる。無ければ 404、入力不正は 400、未許可は接続しない', async () => {
+    const t = Date.now();
+    const many = Array.from({ length: 80 }, (_, i) => ({ onid: 32391, tsid: 7, sid: 23608, eid: i, hasStartTime: true, startTime: t + (i + 1) * 60000, hasDuration: true, durationSec: 600, shortEventName: `番組${i}` }));
+    const disabled = editable({ keyDisabled: true });
+    const { model } = createModel({ client: { enumAutoAdd: async () => [disabled], searchPg: async () => many } });
+    const r = await model.searchAutoAddPrograms({ id: 1 });
+    assert.equal(r.total, 80);
+    assert.equal(r.items.length, 50);
+    assert.equal(r.items[0].eventId, 0);
+
+    await assert.rejects(() => model.searchAutoAddPrograms({ id: 99 }), err => err.message.startsWith('EdcbControlNotFound'));
+    await assert.rejects(() => model.searchAutoAddPrograms({ id: -1 }), err => err.message.startsWith('EdcbControlBadRequest'));
+    await assert.rejects(() => model.searchAutoAddPrograms({ id: 1, keyword: 'x'.repeat(1001) }), err => err.message.startsWith('EdcbControlBadRequest'));
+    await assert.rejects(() => model.searchAutoAddPrograms({ id: 1, channelIds: [999999] }), err => err.message.startsWith('EdcbControlBadRequest'));
+
+    const denied = createModel({ edcb: { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: false } });
+    await assert.rejects(() => denied.model.searchAutoAddPrograms({ id: 1 }), err => err.message === 'EdcbControlNotAllowed');
+    assert.equal(denied.deps.clientProvider.create.calls.length, 0);
 });

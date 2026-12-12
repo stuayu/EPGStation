@@ -833,7 +833,7 @@ export const buildAutoAddRawAndKey = (spec: EdcbAutoAddKeySpec): string => {
  * @param spec: EdcbAutoAddKeySpec
  * @return Buffer
  */
-export const buildAutoAddKeyRest = (spec: EdcbAutoAddKeySpec): Buffer => {
+export const buildAutoAddKeyRest = (spec: EdcbAutoAddKeySpec, withChkRecEnd: boolean = true): Buffer => {
     const w = new CtrlCmdWriter();
     w.writeString(spec.notKey);
     w.writeInt(spec.regExp ? 1 : 0);
@@ -861,8 +861,10 @@ export const buildAutoAddKeyRest = (spec: EdcbAutoAddKeySpec): Buffer => {
     w.writeByte(spec.notContent ? 1 : 0);
     w.writeByte(spec.notDate ? 1 : 0);
     w.writeByte(spec.freeCa);
-    w.writeByte(spec.chkRecEnd ? 1 : 0);
-    w.writeUshort(spec.chkRecDay);
+    if (withChkRecEnd === true) {
+        w.writeByte(spec.chkRecEnd ? 1 : 0);
+        w.writeUshort(spec.chkRecDay);
+    }
 
     return w.toBuffer();
 };
