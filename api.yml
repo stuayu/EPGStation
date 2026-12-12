@@ -1601,7 +1601,7 @@ components:
                 id: { type: string, minLength: 1, maxLength: 128 }
                 type:
                     type: string
-                    enum: [continueWatching, featuredPrograms, toruRanking, recording, recentRecordings, reserves, reserveConflicts, onAirPrograms, upcomingPrograms, storage, missingEpisodes, followedSeries, savedSearches, quickAccess, systemStatus, section]
+                    enum: [continueWatching, featuredPrograms, toruRanking, recording, recentRecordings, reserves, reserveConflicts, onAirPrograms, upcomingPrograms, storage, missingEpisodes, followedSeries, savedSearches, quickAccess, systemStatus, edcbActivity, section]
                 x: { type: integer, minimum: 0, maximum: 11 }
                 y: { type: integer, minimum: 0, maximum: 100 }
                 w: { type: integer, minimum: 1, maximum: 12 }

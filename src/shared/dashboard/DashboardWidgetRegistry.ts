@@ -49,6 +49,7 @@ const names: Record<DashboardWidgetType, [string, string, string, string]> = {
     savedSearches: ['保存済み番組検索', '保存した番組検索を表示します', 'mdi-magnify', '番組'],
     quickAccess: ['クイックアクセス', 'よく使う機能へのリンクを表示します', 'mdi-apps', '便利'],
     systemStatus: ['システムステータス', 'サーバーの状態を表示します', 'mdi-server', 'システム'],
+    edcbActivity: ['EDCB の状況', 'EDCB の録画状況・チューナー・通知 (チューナーのオープン失敗など) を表示します', 'mdi-record-rec', 'システム'],
     section: ['見出し・区切り線', 'ダッシュボードを区切ります', 'mdi-format-header-1', 'レイアウト'],
 };
 
@@ -75,6 +76,7 @@ const defaultSettings = (type: DashboardWidgetType): WidgetSettings => {
             showReserveButton: true,
         };
     if (type === 'section') return { title: '', spacing: 'normal' };
+    if (type === 'edcbActivity') return { limit: 5 };
     if (
         [
             'continueWatching',

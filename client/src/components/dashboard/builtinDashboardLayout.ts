@@ -18,6 +18,7 @@ const BUILTIN_PLACEMENTS: { [D in DashboardGridDevice]: readonly DashboardWidget
         { id: 'builtin-storage', type: 'storage', x: 0, y: 10, w: 4, h: 2, settings: {} },
         { id: 'builtin-missing', type: 'missingEpisodes', x: 4, y: 10, w: 4, h: 2, settings: {} },
         { id: 'builtin-conflicts', type: 'reserveConflicts', x: 8, y: 10, w: 4, h: 2, settings: {} },
+        { id: 'builtin-edcb', type: 'edcbActivity', x: 0, y: 12, w: 12, h: 3, settings: {} },
     ],
     // 8 列: 視聴を再開・録画予約・放送予定を優先し、2 列で並べる
     tablet: [
@@ -29,6 +30,7 @@ const BUILTIN_PLACEMENTS: { [D in DashboardGridDevice]: readonly DashboardWidget
         { id: 'builtin-storage', type: 'storage', x: 0, y: 9, w: 4, h: 2, settings: {} },
         { id: 'builtin-missing', type: 'missingEpisodes', x: 4, y: 9, w: 4, h: 2, settings: {} },
         { id: 'builtin-conflicts', type: 'reserveConflicts', x: 0, y: 11, w: 8, h: 2, settings: {} },
+        { id: 'builtin-edcb', type: 'edcbActivity', x: 0, y: 13, w: 8, h: 3, settings: {} },
     ],
     // 4 列: 縦スクロール前提。視聴を再開 → 放送予定 → 録画中 → 録画予約 → 最近の録画 → ストレージ → 録り逃し
     mobile: [
@@ -40,6 +42,7 @@ const BUILTIN_PLACEMENTS: { [D in DashboardGridDevice]: readonly DashboardWidget
         { id: 'builtin-storage', type: 'storage', x: 0, y: 13, w: 4, h: 2, settings: {} },
         { id: 'builtin-missing', type: 'missingEpisodes', x: 0, y: 15, w: 4, h: 2, settings: {} },
         { id: 'builtin-conflicts', type: 'reserveConflicts', x: 0, y: 17, w: 4, h: 2, settings: {} },
+        { id: 'builtin-edcb', type: 'edcbActivity', x: 0, y: 19, w: 4, h: 3, settings: {} },
     ],
 };
 

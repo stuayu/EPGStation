@@ -109,3 +109,74 @@ test('放送予定の表示は開始時刻を過ぎると消え、非表示中�
     await expect(page.getByText('条件に合う放送予定の番組はありません', { exact: true })).toBeVisible();
     await expect(page.getByText('開始時刻をまたぐ放送予定', { exact: true })).toHaveCount(0);
 });
+
+// EDCB の状況ウィジェット
+const edcbWidgetLayout = {
+    schemaVersion: 1,
+    revision: 1,
+    widgets: [
+        {
+            id: 'test-edcb-activity',
+            type: 'edcbActivity',
+            x: 0,
+            y: 0,
+            w: 12,
+            h: 4,
+            settings: { kind: 'edcbActivity', customTitle: '', limit: 5 },
+            settingsSchemaVersion: 1,
+        },
+    ],
+};
+const edcbLayoutSettings = {
+    ...layoutSettings,
+    defaults: { ...layoutSettings.defaults, layouts: { mobile: edcbWidgetLayout, tablet: edcbWidgetLayout, desktop: edcbWidgetLayout } },
+};
+const edcbBusyActivity = {
+    watching: true,
+    serverStatus: 'recording',
+    events: [
+        { count: 12, kind: '録画の終了', time: initialTime - 60000, message: 'チューナーのオープンに失敗しました', level: 'error', minor: false },
+        { count: 11, kind: '予約情報の更新', time: initialTime - 120000, message: '予約情報の更新', level: 'info', minor: true },
+    ],
+    tuners: [
+        { tunerId: 65537, tunerName: 'BonDriver_X.dll', recording: true, epgCap: false, drop: 3, scramble: 0, signalLevel: 20, reserveId: 1, title: '録画中の番組', stationName: '試験局', startAt: initialTime - 1000, endAt: initialTime + 600000 },
+    ],
+};
+
+const stubEdcbDashboard = mockApi => {
+    mockApi.set('GET /api/dashboard', { json: emptyDashboard });
+    mockApi.set('GET /api/dashboard/layouts', { json: edcbLayoutSettings });
+    mockApi.set('GET /api/watch-history', { json: { records: [], total: 0 } });
+};
+
+test('ダッシュボードの EDCB の状況: 録画中・チューナー・失敗の通知を出し、目立たない通知は隠す', async ({ page, mockApi }) => {
+    await page.clock.install({ time: initialTime });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    stubEdcbDashboard(mockApi);
+    mockApi.set('GET /api/edcb/status', { json: { configured: true, showReserves: false, allowImport: false, allowControl: true } });
+    mockApi.set('GET /api/edcb/control/activity', { json: edcbBusyActivity });
+
+    await page.goto('/#/');
+    const widget = page.getByTestId('edcb-activity-widget');
+    await expect(widget).toBeVisible();
+    await expect(widget.getByText('録画中', { exact: true }).first()).toBeVisible();
+    await expect(widget.getByText('録画中の番組 (試験局)')).toBeVisible();
+    await expect(widget.getByText('ドロップ 3 / スクランブル 0 / 信号 20.0')).toBeVisible();
+    await expect(widget.getByText('チューナーのオープンに失敗しました')).toBeVisible();
+    await expect(widget.getByText('予約情報の更新', { exact: true })).toHaveCount(0);
+});
+
+test('ダッシュボードの EDCB の状況: EDCB の操作が許可されていなければ利用できない旨を出し、取りに行かない', async ({ page, mockApi }) => {
+    await page.clock.install({ time: initialTime });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    stubEdcbDashboard(mockApi);
+    mockApi.set('GET /api/edcb/status', { json: { configured: true, showReserves: true, allowImport: false, allowControl: false } });
+    const requests = [];
+    page.on('request', request => {
+        if (new URL(request.url()).pathname === '/api/edcb/control/activity') requests.push(request.url());
+    });
+
+    await page.goto('/#/');
+    await expect(page.getByText('EDCB の操作が許可されていません', { exact: false })).toBeVisible();
+    expect(requests.length).toBe(0);
+});

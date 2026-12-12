@@ -90,6 +90,15 @@ describe('dashboard widget settings', async () => {
         assert.deepEqual(empty.items, []);
     });
 
+    it('EDCB の状況ウィジェットは件数を 1〜20 に収め、既定は 5 件', () => {
+        assert.equal(settings.defaultWidgetSettings('edcbActivity').limit, 5);
+        assert.equal(settings.normalizeWidgetSettings('edcbActivity', {}).limit, 5);
+        assert.equal(settings.normalizeWidgetSettings('edcbActivity', { limit: 0 }).limit, 1);
+        assert.equal(settings.normalizeWidgetSettings('edcbActivity', { limit: 999 }).limit, 20);
+        assert.equal(settings.normalizeWidgetSettings('edcbActivity', { limit: 'x' }).limit, 5);
+        assert.equal(settings.normalizeWidgetSettings('edcbActivity', { limit: 7 }).kind, 'edcbActivity');
+    });
+
     it('注目・人気ウィジェットの条件を既定へ正規化し、シリーズ選択は実在 ID 形式だけ残す', () => {
         assert.equal(settings.normalizeWidgetSettings('featuredPrograms', { limit: 0, hours: 999 }).hours, 168);
         const ranking = settings.normalizeWidgetSettings('toruRanking', { period: 'tomorrow', sort: 'toru' });
