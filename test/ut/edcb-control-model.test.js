@@ -121,6 +121,11 @@ function createFakeClient(overrides = {}) {
         enumPgInfoEx: stubFn(overrides.enumPgInfoEx ?? (async () => [SERVICE_EVENT_INFO])),
         // 通知の監視を試すテストだけが渡す (無ければクライアントは通知取得に対応しない扱い)
         ...(overrides.getNotifySrvInfo !== undefined ? { getNotifySrvInfo: overrides.getNotifySrvInfo } : {}),
+        chgAutoAdd: stubFn(overrides.chgAutoAdd ?? (async () => undefined)),
+        delAutoAdd: stubFn(overrides.delAutoAdd ?? (async () => undefined)),
+        chgProtectRecInfo: stubFn(overrides.chgProtectRecInfo ?? (async () => undefined)),
+        delRecInfo: stubFn(overrides.delRecInfo ?? (async () => undefined)),
+        epgCapNow: stubFn(overrides.epgCapNow ?? (async () => undefined)),
         enumRecInfoBasic: stubFn(overrides.enumRecInfoBasic ?? (async () => [])),
         getRecInfo: stubFn(overrides.getRecInfo ?? (async () => { throw new CtrlCmdError('CtrlCmd コマンド 2024 が失敗 (ret=0)'); })),
         enumAutoAdd: stubFn(overrides.enumAutoAdd ?? (async () => [])),
@@ -179,6 +184,7 @@ function createModel(overrides = {}) {
         deps.programDB,
         deps.clientProvider,
         deps.logger,
+        overrides.notification,
     );
     // 通知の監視は専用のテストでだけ有効にする (他のテストでは裏でポーリングさせない)
     model.notifyWatchEnabled = overrides.notify === true;
@@ -1188,4 +1194,312 @@ test('録画結果・自動予約: 未許可は接続しない', async () => {
     await assert.rejects(() => denied.model.getRecResult(1), err => err.message === 'EdcbControlNotAllowed');
     await assert.rejects(() => denied.model.getAutoAdds(), err => err.message === 'EdcbControlNotAllowed');
     assert.equal(denied.deps.clientProvider.create.calls.length, 0);
+});
+
+// -----------------------------------------------------------------------------
+// 録画結果の通知・直近の要約・チューナーの時間割
+// -----------------------------------------------------------------------------
+
+const dispatcherStub = () => {
+    const calls = [];
+    return { calls, dispatch: async (type, payload) => { calls.push({ type, payload }); return 1; } };
+};
+
+test('録画結果の通知: 起動時は基準を決めるだけ。録画済み情報の更新通知のあと、増えた失敗・注意だけを通知先へ送る', async () => {
+    const notification = dispatcherStub();
+    const notify = createNotifyClient();
+    let list = [recInfo(5, { startTime: NOW - 7200000 })];
+    const { model } = createModel({ notify: true, notification, client: { enumRecInfoBasic: async () => list, getNotifySrvInfo: notify.getNotifySrvInfo } });
+    await model.getActivity();
+    await flush();
+    await flush();
+    await flush();
+    assert.deepEqual(notification.calls, []); // 起動時は通知しない (過去の失敗を通知しない)
+
+    list = [
+        ...list,
+        recInfo(6, { startTime: NOW - 3600000, recStatus: 7, comment: 'チューナー不足のため失敗しました' }),
+        recInfo(7, { startTime: NOW - 3000000, recStatus: 11, comment: '別フォルダ' }),
+        recInfo(8, { startTime: NOW - 2400000 }), // 正常
+    ];
+    notify.waits[0](notifyInfo(3, 6)); // 録画済み情報の更新
+    await flush();
+    await flush();
+    await flush();
+    assert.deepEqual(notification.calls.map(c => c.type), ['edcb.recordingFailed', 'edcb.recordingWarning']);
+    assert.equal(notification.calls[0].payload.name, '番組6');
+    assert.equal(notification.calls[0].payload.status, 'チューナー不足');
+    // 続けて同じ結果を通知し直さない
+    notify.waits[1](notifyInfo(3, 7));
+    await flush();
+    await flush();
+    await flush();
+    assert.equal(notification.calls.length, 2);
+});
+
+test('録画結果の通知: edcb.notifyRecResults が false なら通知しない', async () => {
+    const notification = dispatcherStub();
+    const notify = createNotifyClient();
+    let list = [];
+    const { model } = createModel({
+        notify: true,
+        notification,
+        edcb: { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510', notifyRecResults: false },
+        client: { enumRecInfoBasic: async () => list, getNotifySrvInfo: notify.getNotifySrvInfo },
+    });
+    await model.getActivity();
+    await flush();
+    await flush();
+    list = [recInfo(6, { startTime: NOW - 3600000, recStatus: 7 })];
+    notify.waits[0](notifyInfo(3, 6));
+    await flush();
+    await flush();
+    assert.deepEqual(notification.calls, []);
+});
+
+test('動作状況: 直近 24 時間の失敗・注意の件数と、新しい失敗・注意を返す', async () => {
+    const list = [
+        recInfo(1, { startTime: NOW - 3600000 }),
+        recInfo(2, { startTime: NOW - 7200000, recStatus: 7 }),
+        recInfo(3, { startTime: NOW - 10800000, recStatus: 11 }),
+        recInfo(4, { startTime: NOW - 30 * 3600000, recStatus: 12 }), // 24 時間より前
+    ];
+    const { model } = createModel({ client: { enumRecInfoBasic: async () => list } });
+    const { recent } = await model.getActivity();
+    assert.equal(recent.errorCount, 1);
+    assert.equal(recent.warnCount, 1);
+    assert.deepEqual(recent.items.map(i => i.id), [2, 3]);
+
+    // 録画結果が取れなくても動作状況は返す
+    const broken = createModel({ client: { enumRecInfoBasic: async () => { throw new Error('boom'); } } });
+    assert.equal((await broken.model.getActivity()).recent, null);
+});
+
+test('チューナーの時間割: 割り当てを時間順に並べ、範囲外と終了済みは除き、使用中・重なりを返す', async () => {
+    const mk = (reserveId, startOffsetMin, durMin, extra = {}) => reserveData({ reserveId, startTime: NOW + startOffsetMin * 60000, durationSecond: durMin * 60, title: `予約${reserveId}`, ...extra });
+    const reserves = [mk(1, 60, 30), mk(2, 10, 30), mk(3, 3000, 30) /* 50 時間後 */, mk(4, -120, 30) /* 終了済み */, mk(5, 120, 30, { overlapMode: 2 })];
+    const { model } = createModel({
+        client: {
+            enumReserve: async () => reserves,
+            enumTunerReserve: async () => [
+                { tunerId: 1, tunerName: 'BonDriver_A.dll', reserveIds: [1, 2, 3, 4] },
+                { tunerId: 2, tunerName: 'BonDriver_B.dll', reserveIds: [5] },
+                { tunerId: 3, tunerName: 'BonDriver_C.dll', reserveIds: [] },
+            ],
+            enumTunerProcess: async () => [{ tunerId: 2, processId: 1, drop: 0n, scramble: 0n, signalLevel: 0, space: 0, ch: 0, onid: 0, tsid: 0, recFlag: true, epgCapFlag: false }],
+        },
+    });
+    const timeline = await model.getTunerTimeline(24);
+    assert.equal(timeline.hours, 24);
+    assert.equal(timeline.tuners.length, 3);
+    const t1 = timeline.tuners[0];
+    assert.deepEqual(t1.reserves.map(r => r.reserveId), [2, 1]); // 開始が早い順。50 時間後と終了済みは除く
+    assert.equal(t1.reserveCount, 4); // 総数は範囲外も含む
+    assert.equal(t1.inUse, false);
+    assert.equal(timeline.tuners[1].inUse, true);
+    assert.equal(timeline.tuners[1].reserves[0].overlapMode, 2);
+    assert.deepEqual(timeline.tuners[2].reserves, []);
+    // 範囲は 1〜72 時間に収める
+    assert.equal((await model.getTunerTimeline(0)).hours, 1);
+    assert.equal((await model.getTunerTimeline(999)).hours, 72);
+    // 50 時間後の予約は 72 時間なら入る
+    assert.deepEqual((await model.getTunerTimeline(72)).tuners[0].reserves.map(r => r.reserveId), [2, 1, 3]);
+});
+
+// -----------------------------------------------------------------------------
+// 自動予約・録画結果・EPG 取得の操作 (書き込み)
+// -----------------------------------------------------------------------------
+
+const autoAddData = (dataId, overrides = {}) => ({
+    dataId,
+    andKey: 'ニュース',
+    notKey: '',
+    keyDisabled: false,
+    caseSensitive: false,
+    regExp: false,
+    titleOnly: false,
+    serviceKeys: [],
+    contentCount: 0,
+    dateCount: 0,
+    aimai: false,
+    recSetting: baseRecSetting({ priority: 2, recMode: 1 }),
+    addCount: 3,
+    rawAndKey: 'ニュース',
+    rawKeyRest: Buffer.from([1, 2, 3]),
+    rawTrailingBytes: Buffer.from([9]),
+    ...overrides,
+});
+
+test('自動予約の変更: 無効にするのは先頭の印を足すだけ、有効に戻すのは印を外すだけで、ほかの生の値は変えない', async () => {
+    const original = autoAddData(1, { rawAndKey: 'C!{999}ニュース', andKey: 'ニュース', caseSensitive: true });
+    const { model, client } = createModel({ client: { enumAutoAdd: async () => [original] } });
+    await model.chgAutoAdd(1, { enabled: false });
+    assert.equal(client.chgAutoAdd.calls.length, 1);
+    const sent = client.chgAutoAdd.calls[0][0][0];
+    assert.equal(sent.rawAndKey, '^!{999}C!{999}ニュース');
+    assert.deepEqual(sent.rawKeyRest, original.rawKeyRest);
+    assert.deepEqual(sent.rawTrailingBytes, original.rawTrailingBytes);
+    assert.equal(sent.addCount, 3);
+    assert.equal(original.rawAndKey, 'C!{999}ニュース'); // 渡された元の値を書き換えない
+
+    const disabled = autoAddData(2, { keyDisabled: true, rawAndKey: '^!{999}ニュース' });
+    const m2 = createModel({ client: { enumAutoAdd: async () => [disabled] } });
+    await m2.model.chgAutoAdd(2, { enabled: true });
+    assert.equal(m2.client.chgAutoAdd.calls[0][0][0].rawAndKey, 'ニュース');
+});
+
+test('自動予約の変更: 優先度だけ変える。すでに同じなら EDCB へ書かない。入力は検証する', async () => {
+    const { model, client } = createModel({ client: { enumAutoAdd: async () => [autoAddData(1)] } });
+    await model.chgAutoAdd(1, { priority: 4 });
+    assert.equal(client.chgAutoAdd.calls[0][0][0].recSetting.priority, 4);
+    assert.equal(client.chgAutoAdd.calls[0][0][0].rawAndKey, 'ニュース');
+
+    await model.chgAutoAdd(1, { priority: 2, enabled: true }); // どちらも現状と同じ
+    assert.equal(client.chgAutoAdd.calls.length, 1);
+
+    await assert.rejects(() => model.chgAutoAdd(1, {}), err => err.message.startsWith('EdcbControlBadRequest'));
+    await assert.rejects(() => model.chgAutoAdd(1, { priority: 9 }), err => err.message.startsWith('EdcbControlBadRequest'));
+    await assert.rejects(() => model.chgAutoAdd(1, { enabled: 'yes' }), err => err.message.startsWith('EdcbControlBadRequest'));
+    await assert.rejects(() => model.chgAutoAdd(99, { enabled: false }), err => err.message.startsWith('EdcbControlNotFound'));
+});
+
+test('自動予約の削除: 存在を確かめてから削除し、無ければ 404。成功・失敗をログに残す', async () => {
+    const { model, client, logs } = createModel({ client: { enumAutoAdd: async () => [autoAddData(5)] } });
+    await model.delAutoAdd(5);
+    assert.deepEqual(client.delAutoAdd.calls[0][0], [5]);
+    await assert.rejects(() => model.delAutoAdd(6), err => err.message.startsWith('EdcbControlNotFound'));
+    assert.equal(client.delAutoAdd.calls.length, 1);
+    assert.ok(logs.info.some(m => m.includes('autoadd deleted: id=5')));
+    assert.ok(logs.error.some(m => m.includes('autoadd deleted: id=6 failed')));
+});
+
+test('録画結果の保護: 取得した情報の protect だけを変えて書き、同じ状態なら書かない。無ければ 404', async () => {
+    const info = recInfo(7, { protectFlag: false });
+    const { model, client } = createModel({ client: { getRecInfo: async () => info } });
+    await model.chgRecResult(7, { protect: true });
+    assert.equal(client.chgProtectRecInfo.calls.length, 1);
+    assert.equal(client.chgProtectRecInfo.calls[0][0][0].protectFlag, true);
+    assert.equal(client.chgProtectRecInfo.calls[0][0][0].id, 7);
+    await model.chgRecResult(7, { protect: false }); // すでに同じ
+    assert.equal(client.chgProtectRecInfo.calls.length, 1);
+    await assert.rejects(() => model.chgRecResult(7, {}), err => err.message.startsWith('EdcbControlBadRequest'));
+
+    const missing = createModel();
+    await assert.rejects(() => missing.model.chgRecResult(7, { protect: true }), err => err.message.startsWith('EdcbControlNotFound'));
+    assert.equal(missing.client.chgProtectRecInfo.calls.length, 0);
+});
+
+test('録画結果の削除: 保護中は 409 で削除しない。無ければ 404。録画ファイルには触れない (一覧から外すだけ)', async () => {
+    const { model, client } = createModel({ client: { getRecInfo: async id => recInfo(id, { protectFlag: id === 8 }) } });
+    await model.delRecResult(7);
+    assert.deepEqual(client.delRecInfo.calls[0][0], [7]);
+    await assert.rejects(() => model.delRecResult(8), err => err.message.startsWith('EdcbControlConflict'));
+    assert.equal(client.delRecInfo.calls.length, 1);
+    const missing = createModel();
+    await assert.rejects(() => missing.model.delRecResult(1), err => err.message.startsWith('EdcbControlNotFound'));
+    await assert.rejects(() => missing.model.delRecResult(-1), err => err.message.startsWith('EdcbControlBadRequest'));
+});
+
+test('EPG 取得の要求: EDCB に要求を送る。書き込みのあとは録画結果・自動予約のキャッシュを破棄する', async () => {
+    let list = [recInfo(1)];
+    const { model, client } = createModel({ client: { enumRecInfoBasic: async () => list, getRecInfo: async () => recInfo(1) } });
+    await model.epgCapNow();
+    assert.equal(client.epgCapNow.calls.length, 1);
+
+    await model.getRecResults();
+    list = [recInfo(1), recInfo(2)];
+    assert.equal((await model.getRecResults()).allCount, 1); // キャッシュ
+    await model.delRecResult(1); // 書き込みで破棄
+    assert.equal((await model.getRecResults()).allCount, 2);
+});
+
+test('自動予約・録画結果・EPG 取得の書き込み: 未許可では EDCB へ一切接続しない', async () => {
+    const denied = createModel({ edcb: { url: 'http://127.0.0.1:5510', ctrlUrl: 'tcp://127.0.0.1:4510', allowControl: false } });
+    for (const call of [
+        () => denied.model.chgAutoAdd(1, { enabled: false }),
+        () => denied.model.delAutoAdd(1),
+        () => denied.model.chgRecResult(1, { protect: true }),
+        () => denied.model.delRecResult(1),
+        () => denied.model.epgCapNow(),
+    ]) {
+        await assert.rejects(call, err => err.message === 'EdcbControlNotAllowed');
+    }
+    assert.equal(denied.deps.clientProvider.create.calls.length, 0);
+});
+
+// -----------------------------------------------------------------------------
+// 予約の詳細設定の編集 (録画モード・連続録画・部分受信・チューナー固定・録画後の動作)
+// -----------------------------------------------------------------------------
+
+test('詳細設定: 指定した項目だけが変わり、ほかのフィールド (録画フォルダ・バッチ・生の値) は元のまま', async () => {
+    const original = reserveData({ recSetting: baseRecSetting({ recMode: 1, batFilePath: 'C:\\bat\\post.bat', recFolderList: [{ recFolder: 'F:\\x', writePlugIn: 'Write_Default.dll', recNamePlugIn: '', rawUnusedString: '', rawTrailingBytes: Buffer.alloc(0) }] }) });
+    const { model, client } = createModel({
+        client: { enumReserve: async () => [original], enumTunerReserve: async () => [{ tunerId: 0x10001, tunerName: 'BonDriver_A.dll', reserveIds: [] }] },
+    });
+    await model.chgReserve(100, { recMode: 3, continueRec: true, partialRec: true, tunerId: 0x10001, suspendMode: 2, reboot: true });
+    const sent = client.chgReserve.calls[0][0][0];
+    assert.deepEqual(diffReserve(original, sent), [
+        'recSetting.recMode', 'recSetting.suspendMode', 'recSetting.rebootFlag', 'recSetting.continueRecFlag', 'recSetting.partialRecFlag', 'recSetting.tunerId',
+    ].sort((a, b) => diffOrder(a) - diffOrder(b)));
+    assert.equal(sent.recSetting.recMode, 3);
+    assert.equal(sent.recSetting.continueRecFlag, true);
+    assert.equal(sent.recSetting.partialRecFlag, 1);
+    assert.equal(sent.recSetting.tunerId, 0x10001);
+    assert.equal(sent.recSetting.suspendMode, 2);
+    assert.equal(sent.recSetting.rebootFlag, true);
+    // バッチ・録画フォルダは変更項目に無いので一切変わらない
+    assert.equal(sent.recSetting.batFilePath, 'C:\\bat\\post.bat');
+    assert.equal(sent.recSetting.recFolderList[0].recFolder, 'F:\\x');
+});
+
+function diffOrder(path) {
+    return ['recSetting.recMode', 'recSetting.suspendMode', 'recSetting.rebootFlag', 'recSetting.continueRecFlag', 'recSetting.partialRecFlag', 'recSetting.tunerId'].indexOf(path);
+}
+
+test('詳細設定: 録画モードを変えても有効・無効の状態は保つ (無効な予約は無効側の対応する値にする)', async () => {
+    const disabled = reserveData({ recSetting: baseRecSetting({ recMode: 5 }) }); // 指定サービスの無効
+    const { model, client } = createModel({ client: { enumReserve: async () => [disabled] } });
+    await model.chgReserve(100, { recMode: 0 });
+    assert.equal(client.chgReserve.calls[0][0][0].recSetting.recMode, 9); // 全サービスの無効
+
+    const enabled = createModel({ client: { enumReserve: async () => [reserveData({ recSetting: baseRecSetting({ recMode: 1 }) })] } });
+    await enabled.model.chgReserve(100, { recMode: 4 });
+    assert.equal(enabled.client.chgReserve.calls[0][0][0].recSetting.recMode, 4);
+
+    // 有効化と録画モードを同時に指定しても、有効になったうえで指定のモード
+    const both = createModel({ client: { enumReserve: async () => [reserveData({ recSetting: baseRecSetting({ recMode: 5 }) })] } });
+    await both.model.chgReserve(100, { enabled: true, recMode: 2 });
+    assert.equal(both.client.chgReserve.calls[0][0][0].recSetting.recMode, 2);
+});
+
+test('詳細設定: 値の検証。範囲外・型違い・EDCB に無いチューナーは 400 で、何も書かない', async () => {
+    const { model, client } = createModel({
+        client: { enumReserve: async () => [reserveData()], enumTunerReserve: async () => [{ tunerId: 7, tunerName: 'x', reserveIds: [] }] },
+    });
+    for (const bad of [{ recMode: 5 }, { recMode: -1 }, { recMode: 1.5 }, { suspendMode: 9 }, { continueRec: 'yes' }, { partialRec: 1 }, { reboot: 'x' }, { tunerId: -1 }, { tunerId: 999 }]) {
+        await assert.rejects(() => model.chgReserve(100, bad), err => err.message.startsWith('EdcbControlBadRequest'), JSON.stringify(bad));
+    }
+    assert.equal(client.chgReserve.calls.length, 0);
+    // 0 (自動) と既知のチューナーは通る
+    await model.chgReserve(100, { tunerId: 0 });
+    await model.chgReserve(100, { tunerId: 7 });
+    assert.equal(client.chgReserve.calls.length, 2);
+});
+
+test('一覧: 録画モードは有効・無効に関わらず元のモード、詳細設定の項目も返す', async () => {
+    const { model } = createModel({
+        client: {
+            enumReserve: async () => [
+                reserveData({ reserveId: 1, recSetting: baseRecSetting({ recMode: 7, continueRecFlag: true, partialRecFlag: 1, tunerId: 5, suspendMode: 3, rebootFlag: true }) }),
+                reserveData({ reserveId: 2, recSetting: baseRecSetting({ recMode: 2 }) }),
+            ],
+        },
+    });
+    const { reserves } = await model.getReserves();
+    assert.deepEqual(
+        { enabled: reserves[0].enabled, recMode: reserves[0].recMode, continueRec: reserves[0].continueRec, partialRec: reserves[0].partialRec, tunerId: reserves[0].tunerId, suspendMode: reserves[0].suspendMode, reboot: reserves[0].reboot },
+        { enabled: false, recMode: 3, continueRec: true, partialRec: true, tunerId: 5, suspendMode: 3, reboot: true },
+    );
+    assert.equal(reserves[1].recMode, 2);
+    assert.equal(reserves[1].partialRec, false);
 });

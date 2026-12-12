@@ -885,3 +885,33 @@ export const describeEdcbManualAdd = (item: apid.EdcbManualAddItem): string => {
  * @return boolean
  */
 export const shouldShowEdcbInfoPanels = (status: apid.EdcbStatus | null | undefined): boolean => shouldShowEdcbControl(status);
+
+// -----------------------------------------------------------------------------
+// 直近 24 時間の録画結果の要約 (状況の欄に出す)
+// -----------------------------------------------------------------------------
+
+export interface EdcbRecentSummaryView {
+    /** 一行の要約 (「直近 24 時間: 失敗 1 / 注意 2」。問題がなければ「直近 24 時間の録画に問題はありません」) */
+    text: string;
+    /** 失敗があれば error、注意だけなら warning、なければ success */
+    color: string;
+    /** 失敗か注意があるか */
+    hasProblem: boolean;
+}
+
+/**
+ * 直近 24 時間の録画結果の要約の表示。取得できていない (null) ときは出さない
+ * @param recent: apid.EdcbActivityRecent | null | undefined
+ * @return EdcbRecentSummaryView | null
+ */
+export const describeEdcbRecentSummary = (recent: apid.EdcbActivityRecent | null | undefined): EdcbRecentSummaryView | null => {
+    if (recent === null || typeof recent === 'undefined') return null;
+    if (recent.errorCount === 0 && recent.warnCount === 0) {
+        return { text: '直近 24 時間の録画に問題はありません', color: 'success', hasProblem: false };
+    }
+    const parts: string[] = [];
+    if (recent.errorCount > 0) parts.push(`失敗 ${formatEdcbCount(recent.errorCount)}`);
+    if (recent.warnCount > 0) parts.push(`注意 ${formatEdcbCount(recent.warnCount)}`);
+
+    return { text: `直近 24 時間: ${parts.join(' / ')}`, color: recent.errorCount > 0 ? 'error' : 'warning', hasProblem: true };
+};

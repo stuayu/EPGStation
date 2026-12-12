@@ -19,6 +19,13 @@ export default interface IEdcbApiModel {
      */
     importReserves(ids: number[]): Promise<apid.EdcbReserveImportResult>;
     /**
+     * 予約の引き継ぎ用の取り込み。allowImport の許可なしで取り込む (EDCB の予約を無効にして二重録画を避ける前提)。
+     * API には出さず、引き継ぎ (EdcbTakeoverModel) だけが使う
+     * @param ids: number[]
+     * @return Promise<apid.EdcbReserveImportResult>
+     */
+    takeoverImport(ids: number[]): Promise<apid.EdcbReserveImportResult>;
+    /**
      * EDCB 録画情報のドロップ対応づけ予定を取得する (DB は変更しない)
      * @return Promise<apid.EdcbDrops>
      */

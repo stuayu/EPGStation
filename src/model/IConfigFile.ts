@@ -196,6 +196,8 @@ export type NotificationEventType =
     | 'program.starting' // 番組開始前リマインダー
     | 'series.newEpisode' // シリーズ新話追加
     | 'storage.lowSpace' // ディスク残量低下
+    | 'edcb.recordingFailed' // EDCB の録画結果に失敗 (チューナー不足・録画開始に失敗など) が増えた
+    | 'edcb.recordingWarning' // EDCB の録画結果に注意 (一部のみ録画・別フォルダへ保存など) が増えた
     | 'power.suspending'; // 省電力移行前
 export interface NotificationTargetConfig {
     name: string;
@@ -488,6 +490,10 @@ export default interface IConfigFile {
         // 未設定・0 は無効 (既定)。1 以上で有効 (5〜1440 分に丸める)。手動の同期と同じ処理で、既にある
         // ドロップ情報は上書きしない。EDCB へは読み取り (GET) しか送らない
         dropSyncIntervalMin?: number;
+        // EDCB の録画結果に失敗・注意が増えたとき、設定済みの通知先 (notification.targets) へ通知するか (既定 true)。
+        // 通知先が無ければ何もしない。通知先の events に edcb.recordingFailed / edcb.recordingWarning を入れると種類を選べる。
+        // 起動時は過去の結果を通知せず、以降に増えたものだけを通知する
+        notifyRecResults?: boolean;
     };
 
     // 録画開始のリトライ方針。

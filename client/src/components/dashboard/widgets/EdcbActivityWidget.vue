@@ -8,6 +8,18 @@
                 <span v-else-if="activity !== null && activity.watching === false" class="text-caption text-warning" role="status">通知を受け取れていません</span>
             </div>
 
+            <div v-if="recentView !== null" class="mb-2" data-testid="edcb-recent-widget">
+                <v-chip size="small" variant="tonal" :color="recentView.color" :prepend-icon="recentView.hasProblem === true ? 'mdi-alert-circle-outline' : 'mdi-check-circle-outline'">
+                    {{ recentView.text }}
+                </v-chip>
+                <ul v-if="activity !== null && activity.recent !== null && activity.recent.items.length > 0" class="recent-list mt-1">
+                    <li v-for="item in activity.recent.items.slice(0, 3)" :key="item.id" class="recent-item">
+                        <v-chip size="x-small" variant="flat" :color="item.level === 'error' ? 'error' : 'warning'" class="flex-shrink-0">{{ item.statusLabel }}</v-chip>
+                        <span class="recent-title">{{ item.title }}</span>
+                    </li>
+                </ul>
+            </div>
+
             <div v-for="item in tuners" :key="item.tuner.tunerId" class="tuner-row mb-2">
                 <div class="d-flex flex-wrap align-center ga-2">
                     <v-chip size="x-small" variant="flat" :color="item.view.stateColor">{{ item.view.stateLabel }}</v-chip>
@@ -37,6 +49,8 @@ import IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import {
     describeEdcbEventColor,
+    describeEdcbRecentSummary,
+    EdcbRecentSummaryView,
     describeEdcbServerStatus,
     describeEdcbTuner,
     EDCB_ACTIVITY_POLL_MS,
@@ -87,6 +101,10 @@ class EdcbActivityWidget extends Vue {
 
     get statusView(): EdcbServerStatusView {
         return describeEdcbServerStatus(this.activity?.serverStatus ?? 'unknown');
+    }
+
+    get recentView(): EdcbRecentSummaryView | null {
+        return describeEdcbRecentSummary(this.activity?.recent);
     }
 
     get tuners(): TunerRow[] {
@@ -176,6 +194,23 @@ export default toNative(EdcbActivityWidget);
 <style lang="sass" scoped>
 .tuner-name
     word-break: break-all
+
+.recent-list
+    list-style: none
+    padding: 0
+    margin: 0
+
+.recent-item
+    display: flex
+    flex-wrap: wrap
+    align-items: center
+    gap: 4px 8px
+    padding: 2px 0
+
+.recent-title
+    min-width: 0
+    overflow-wrap: anywhere
+    font-size: 0.8125rem
 
 .event-list
     list-style: none

@@ -541,7 +541,39 @@ export const readRecFileInfo = (r: CtrlCmdReader): EdcbRecFileInfo => {
     };
 };
 
-/** EDCB の自動予約 (EPG 自動予約) の検索条件のうち、画面に出すもの (参照: SearchKeyInfo) */
+/**
+ * 録画済み情報を書く (参照: __writeRecFileInfo / __writeRecFileInfo2)。保護の変更 (CHG_PROTECT_RECINFO2) は
+ * 保護の印つきで、取得した情報をそのまま書き戻す
+ * @param w: CtrlCmdWriter
+ * @param v: EdcbRecFileInfo
+ * @param withProtectFlag: boolean
+ */
+export const writeRecFileInfo = (w: CtrlCmdWriter, v: EdcbRecFileInfo, withProtectFlag: boolean): void => {
+    const pos = w.reserveLengthPlaceholder();
+    w.writeInt(v.id);
+    w.writeString(v.recFilePath);
+    w.writeString(v.title);
+    w.writeSystemTime(v.startTime);
+    w.writeUint(v.durationSec);
+    w.writeString(v.serviceName);
+    w.writeUshort(v.onid);
+    w.writeUshort(v.tsid);
+    w.writeUshort(v.sid);
+    w.writeUshort(v.eid);
+    w.writeLong(v.drops);
+    w.writeLong(v.scrambles);
+    w.writeInt(v.recStatus);
+    w.writeSystemTime(v.startTimeEpg);
+    w.writeString(v.comment);
+    w.writeString(v.programInfo);
+    w.writeString(v.errInfo);
+    if (withProtectFlag === true) {
+        w.writeByte(v.protectFlag ? 1 : 0);
+    }
+    w.patchLength(pos, w.length - pos);
+};
+
+/** EDCB の自動予約 (EPG 自動予約) の検索条件のうち、画面に出すもの (参照: SearchKeyInfo)。書き戻し用に生の値も保持する */
 export interface EdcbAutoAddData {
     dataId: number;
     andKey: string;
@@ -559,6 +591,12 @@ export interface EdcbAutoAddData {
     recSetting: EdcbRecSettingData;
     /** この条件で予約した件数 */
     addCount: number;
+    /** 検索キーワードの文字列そのまま (無効・大文字小文字・番組の長さの接頭辞を含む)。書き戻しに使う */
+    rawAndKey: string;
+    /** キーワードの文字列より後ろの検索条件のバイト列 (除外キーワード以降。書き戻しにそのまま使う) */
+    rawKeyRest: Buffer;
+    /** 自動予約の構造体の末尾 (予約件数より後ろ) のバイト列 */
+    rawTrailingBytes: Buffer;
 }
 
 const skipStruct = (r: CtrlCmdReader): null => {
@@ -568,8 +606,11 @@ const skipStruct = (r: CtrlCmdReader): null => {
     return null;
 };
 
+/** 検索キーワードの先頭に付く「条件を無効にする」印 (参照: key_disabled) */
+export const EDCB_AUTO_ADD_DISABLED_PREFIX = '^!{999}';
+
 /**
- * 自動予約を読む (参照: __readAutoAddData / __readSearchKeyInfo)。画面に出さない条件は数だけ読み飛ばす
+ * 自動予約を読む (参照: __readAutoAddData / __readSearchKeyInfo)。画面に出さない条件はバイト列のまま保持する
  * @param r: CtrlCmdReader
  * @return EdcbAutoAddData
  */
@@ -578,35 +619,63 @@ export const readAutoAddData = (r: CtrlCmdReader): EdcbAutoAddData => {
     r.pushLimit(structEnd);
     const dataId = r.readInt();
 
-    // 検索条件
+    // 検索条件: キーワードの文字列だけ先に読み、残りはバイト列のまま持つ (書き戻しで一切変えない)
     const keyEnd = r.readStructIntro();
     r.pushLimit(keyEnd);
-    let andKey = r.readString();
-    const keyDisabled = andKey.startsWith('^!{999}');
-    andKey = keyDisabled ? andKey.slice('^!{999}'.length) : andKey;
+    const rawAndKey = r.readString();
+    const rawKeyRest = r.readRaw(keyEnd - r.position);
+    r.skipTo(keyEnd);
+    r.popLimit();
+
+    let andKey = rawAndKey;
+    const keyDisabled = andKey.startsWith(EDCB_AUTO_ADD_DISABLED_PREFIX);
+    andKey = keyDisabled ? andKey.slice(EDCB_AUTO_ADD_DISABLED_PREFIX.length) : andKey;
     const caseSensitive = andKey.startsWith('C!{999}');
     andKey = caseSensitive ? andKey.slice('C!{999}'.length) : andKey;
     // 番組の長さの条件 (D!{1xxxxxxxx}) は表示に使わないので外す
     if (/^D!\{1\d{8}\}/.test(andKey)) {
         andKey = andKey.slice(13);
     }
-    const notKey = r.readString();
-    const regExp = r.readInt() !== 0;
-    const titleOnly = r.readInt() !== 0;
-    const contentCount = r.readVector(skipStruct).length;
-    const dateCount = r.readVector(skipStruct).length;
-    const serviceKeys = r.readVector(rr => rr.readLong());
-    r.readVector(rr => rr.readUshort()); // 映像
-    r.readVector(rr => rr.readUshort()); // 音声
-    const aimai = r.readByte() !== 0;
-    r.skipTo(keyEnd);
-    r.popLimit();
+
+    const kr = new CtrlCmdReader(rawKeyRest);
+    const notKey = kr.readString();
+    const regExp = kr.readInt() !== 0;
+    const titleOnly = kr.readInt() !== 0;
+    const contentCount = kr.readVector(skipStruct).length;
+    const dateCount = kr.readVector(skipStruct).length;
+    const serviceKeys = kr.readVector(rr => rr.readLong());
+    kr.readVector(rr => rr.readUshort()); // 映像
+    kr.readVector(rr => rr.readUshort()); // 音声
+    const aimai = kr.readByte() !== 0;
 
     const recSetting = readRecSettingData(r);
     const addCount = r.readInt();
+    const rawTrailingBytes = r.readRaw(structEnd - r.position);
     r.skipTo(structEnd);
     r.popLimit();
-    return { dataId, andKey, notKey, keyDisabled, caseSensitive, regExp, titleOnly, serviceKeys, contentCount, dateCount, aimai, recSetting, addCount };
+    return {
+        dataId, andKey, notKey, keyDisabled, caseSensitive, regExp, titleOnly, serviceKeys, contentCount, dateCount, aimai,
+        recSetting, addCount, rawAndKey, rawKeyRest, rawTrailingBytes,
+    };
+};
+
+/**
+ * 自動予約を書く (参照: __writeAutoAddData)。読んだ構造の生の値をそのまま書き戻す。
+ * 検索条件を無効にする・戻すときは、キーワードの先頭の印だけを足し引きした rawAndKey を渡す
+ * @param w: CtrlCmdWriter
+ * @param v: EdcbAutoAddData
+ */
+export const writeAutoAddData = (w: CtrlCmdWriter, v: EdcbAutoAddData): void => {
+    const pos = w.reserveLengthPlaceholder();
+    w.writeInt(v.dataId);
+    const keyPos = w.reserveLengthPlaceholder();
+    w.writeString(v.rawAndKey);
+    w.writeRaw(v.rawKeyRest);
+    w.patchLength(keyPos, w.length - keyPos);
+    writeRecSettingData(w, v.recSetting);
+    w.writeInt(v.addCount);
+    w.writeRaw(v.rawTrailingBytes);
+    w.patchLength(pos, w.length - pos);
 };
 
 /** EDCB の自動予約 (プログラム。曜日・時刻を指定する自動予約) (参照: ManualAutoAddData) */

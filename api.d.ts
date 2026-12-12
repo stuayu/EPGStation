@@ -4216,6 +4216,18 @@ export interface EdcbControlReserveItem {
     startMarginSec: number | null;
     /** 録画終了マージン (秒)。既定設定に従うとき null */
     endMarginSec: number | null;
+    /** 録画モード (0 全サービス / 1 指定サービス / 2 全サービス (デコードなし) / 3 指定サービス (デコードなし) / 4 視聴)。有効・無効に関わらず元のモード */
+    recMode: number;
+    /** 連続録画動作 */
+    continueRec: boolean;
+    /** 部分受信 (ワンセグ) も録画するか */
+    partialRec: boolean;
+    /** 固定しているチューナーの ID (0 は自動) */
+    tunerId: number;
+    /** 録画後の動作 (0 既定 / 1 スタンバイ / 2 休止 / 3 シャットダウン / 4 何もしない) */
+    suspendMode: number;
+    /** 録画後に再起動するか */
+    reboot: boolean;
     comment: string;
     overlapMode: number;
 }
@@ -4272,6 +4284,45 @@ export interface EdcbRecResultItem {
     /** EDCB が付けたコメント (録画終了・チューナー不足のため失敗しました など) */
     comment: string;
     level: 'info' | 'warn' | 'error';
+    protect: boolean;
+}
+
+/** 予約の引き継ぎの指定 (POST /api/edcb/control/takeover) */
+export interface EdcbTakeoverOption {
+    /** toEpgstation = EDCB の予約を EPGStation へ / toEdcb = EPGStation の予約を EDCB へ */
+    direction: 'toEpgstation' | 'toEdcb';
+    /** 引き継ぐ元の予約 ID (toEpgstation は EDCB 側、toEdcb は EPGStation 側) */
+    reserveId: number;
+}
+
+/** 予約の引き継ぎの結果 */
+export interface EdcbTakeoverResult {
+    /** 引き継ぎが完了した (元の予約を無効にした・取り消した) */
+    takenOver: boolean;
+    /** 引き継ぎ先に作られた予約 ID (EPGStation への引き継ぎは EPGStation の予約 ID、EDCB への引き継ぎは EDCB の予約 ID) */
+    createdReserveId: number | null;
+    /**
+     * 失敗したときの状態。
+     * ImportFailed / AddFailed = 引き継ぎ先を作れなかった (元の予約はそのまま) /
+     * RolledBack = 元の予約を無効・取り消しできなかったため引き継ぎ先を削除して元に戻した /
+     * DuplicateRisk = 元に戻すことにも失敗し、同じ番組が両方に残っている (手動で片方を消す必要がある)
+     */
+    failure: 'ImportFailed' | 'AddFailed' | 'RolledBack' | 'DuplicateRisk' | null;
+    /** 失敗の理由 */
+    reason?: string;
+}
+
+/** EDCB の自動予約の変更 (PUT /api/edcb/control/autoadds/{id})。指定した項目だけ変える */
+export interface EdcbAutoAddChgOption {
+    /** 自動予約を有効にするか (false は EDCB の「検索を無効にする」) */
+    enabled?: boolean;
+    /** 優先度 (1〜5) */
+    priority?: number;
+}
+
+/** EDCB の録画結果の変更 (PUT /api/edcb/control/results/{id}) */
+export interface EdcbRecResultChgOption {
+    /** 保護するか (保護すると EDCB は削除を受け付けない) */
     protect: boolean;
 }
 
@@ -4342,8 +4393,52 @@ export interface EdcbAutoAdds {
     manualAdds: EdcbManualAddItem[];
 }
 
+/** EDCB の録画結果の直近の要約 (直近 24 時間) */
+export interface EdcbActivityRecent {
+    /** 直近 24 時間の失敗の件数 */
+    errorCount: number;
+    /** 直近 24 時間の注意の件数 */
+    warnCount: number;
+    /** 直近 24 時間の失敗・注意のうち新しいもの (最大 5 件。新しい順) */
+    items: EdcbRecResultItem[];
+}
+
+/** EDCB のチューナー 1 台の予約の時間割 */
+export interface EdcbTunerTimelineTuner {
+    tunerId: number;
+    /** チューナー名 (BonDriver 名) */
+    name: string;
+    /** 割り当てられている予約の総数 (時間割の範囲外を含む) */
+    reserveCount: number;
+    /** いま録画・EPG 取得をしているか */
+    inUse: boolean;
+    /** 時間割の範囲にかかる予約 (開始が早い順) */
+    reserves: EdcbTunerTimelineReserve[];
+}
+
+export interface EdcbTunerTimelineReserve {
+    reserveId: number;
+    title: string;
+    startAt: UnixtimeMS;
+    endAt: UnixtimeMS;
+    stationName: string;
+    enabled: boolean;
+    /** 0 = 正常 / 1 = 一部のみ録画 / 2 = 録画不可 (チューナー不足) */
+    overlapMode: number;
+}
+
+/** チューナー別の予約の時間割 (GET /api/edcb/control/tuners) */
+export interface EdcbTunerTimeline {
+    now: UnixtimeMS;
+    /** 時間割の範囲 (現在から何時間先まで) */
+    hours: number;
+    tuners: EdcbTunerTimelineTuner[];
+}
+
 /** EDCB の動作状況 (GET /api/edcb/control/activity) */
 export interface EdcbActivity {
+    /** 録画結果の直近の要約。取得できなければ null */
+    recent: EdcbActivityRecent | null;
     /** 更新通知を受け取れているか (false のあいだは通知が欠けている可能性がある) */
     watching: boolean;
     serverStatus: 'normal' | 'recording' | 'epgcap' | 'unknown';
@@ -4385,4 +4480,16 @@ export interface EdcbControlReserveChgOption {
     endMarginSec?: number;
     /** true ならマージンを既定設定に従う (useMarginFlag=false) */
     useDefaultMargin?: boolean;
+    /** 録画モード (0 全サービス / 1 指定サービス / 2 全サービス (デコードなし) / 3 指定サービス (デコードなし) / 4 視聴)。有効・無効の状態は変えない */
+    recMode?: number;
+    /** 連続録画動作 (同じ番組の続きを別のファイルに続ける) */
+    continueRec?: boolean;
+    /** 部分受信 (ワンセグ) も録画するか */
+    partialRec?: boolean;
+    /** チューナーを固定する ID (0 は自動。EDCB が把握しているチューナーの ID だけ指定できる) */
+    tunerId?: number;
+    /** 録画後の動作 (0 既定 / 1 スタンバイ / 2 休止 / 3 シャットダウン / 4 何もしない) */
+    suspendMode?: number;
+    /** 録画後に再起動するか */
+    reboot?: boolean;
 }

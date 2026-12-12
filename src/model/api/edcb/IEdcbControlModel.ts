@@ -35,6 +35,38 @@ export default interface IEdcbControlModel {
      */
     getAutoAdds(): Promise<apid.EdcbAutoAdds>;
     /**
+     * チューナー別の予約の時間割 (現在から hours 時間先まで。1〜72、既定 24)。読み取り専用
+     * @param hours: number
+     * @return Promise<apid.EdcbTunerTimeline>
+     */
+    getTunerTimeline(hours?: number): Promise<apid.EdcbTunerTimeline>;
+    /**
+     * 自動予約を変更する (有効/無効・優先度)。指定した項目だけ書き換える
+     * @param id: number
+     * @param option: apid.EdcbAutoAddChgOption
+     */
+    chgAutoAdd(id: number, option: apid.EdcbAutoAddChgOption): Promise<void>;
+    /**
+     * 自動予約を削除する (この自動予約で作られた予約は残る)
+     * @param id: number
+     */
+    delAutoAdd(id: number): Promise<void>;
+    /**
+     * 録画結果の保護を変更する
+     * @param id: number
+     * @param option: apid.EdcbRecResultChgOption
+     */
+    chgRecResult(id: number, option: apid.EdcbRecResultChgOption): Promise<void>;
+    /**
+     * 録画結果を削除する (EDCB の一覧から外すだけ。録画ファイルは削除しない。保護中は 409)
+     * @param id: number
+     */
+    delRecResult(id: number): Promise<void>;
+    /**
+     * EDCB に EPG 取得の開始を要求する
+     */
+    epgCapNow(): Promise<void>;
+    /**
      * EDCB の更新通知の監視を始める (サービス起動時に呼ぶ)。制御が無効・未設定なら何もしない
      */
     startNotifyWatch(): void;

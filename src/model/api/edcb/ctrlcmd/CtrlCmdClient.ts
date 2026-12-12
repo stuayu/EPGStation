@@ -16,6 +16,8 @@ import {
     EdcbTunerProcessStatusInfo,
     EdcbTunerReserveInfo,
     readAutoAddData,
+    writeAutoAddData,
+    writeRecFileInfo,
     readManualAutoAddData,
     readNotifySrvInfo,
     readRecFileInfo,
@@ -46,6 +48,11 @@ const CMD_EPG_SRV_ENUM_TUNER_PROCESS = 1066;
 const CMD_EPG_SRV_ENUM_SERVICE = 1021;
 const CMD_EPG_SRV_ENUM_PG_INFO_EX = 1029;
 const CMD_EPG_SRV_ENUM_RESERVE2 = 2011;
+const CMD_EPG_SRV_DEL_RECINFO = 1018;
+const CMD_EPG_SRV_DEL_AUTO_ADD = 1033;
+const CMD_EPG_SRV_EPG_CAP_NOW = 1053;
+const CMD_EPG_SRV_CHG_PROTECT_RECINFO2 = 2019;
+const CMD_EPG_SRV_CHG_AUTO_ADD2 = 2134;
 const CMD_EPG_SRV_ENUM_RECINFO_BASIC2 = 2020;
 const CMD_EPG_SRV_GET_RECINFO2 = 2024;
 const CMD_EPG_SRV_ENUM_AUTO_ADD2 = 2131;
@@ -324,6 +331,52 @@ export class CtrlCmdClient implements ICtrlCmdClient {
             throw new CtrlCmdError(`CtrlCmd EnumAutoAdd の応答版 ${ver} が ${EDCB_CTRL_CMD_VER} 未満`);
         }
         return r.readVector(readAutoAddData);
+    }
+
+    /**
+     * 自動予約を変更する (参照: sendChgAutoAdd)。読んだ構造をそのまま使い、変えた項目だけ書き換えたものを渡す
+     * @param list: EdcbAutoAddData[]
+     */
+    public async chgAutoAdd(list: EdcbAutoAddData[]): Promise<void> {
+        const { ret } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_CHG_AUTO_ADD2, true, w => { w.writeVector(writeAutoAddData, list); }));
+        this.assertSuccess(CMD_EPG_SRV_CHG_AUTO_ADD2, ret);
+    }
+
+    /**
+     * 自動予約を削除する (参照: sendDelAutoAdd)
+     * @param ids: number[] 自動予約の ID
+     */
+    public async delAutoAdd(ids: number[]): Promise<void> {
+        const { ret } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_DEL_AUTO_ADD, false, w => { w.writeVector((w2, id) => w2.writeInt(id), ids); }));
+        this.assertSuccess(CMD_EPG_SRV_DEL_AUTO_ADD, ret);
+    }
+
+    /**
+     * 録画済み情報の保護を変更する (参照: sendChgProtectRecInfo)。getRecInfo で取った情報の protectFlag を変えて渡す
+     * @param list: EdcbRecFileInfo[]
+     */
+    public async chgProtectRecInfo(list: EdcbRecFileInfo[]): Promise<void> {
+        const { ret } = await this.sendAndReceive(
+            this.buildRequest(CMD_EPG_SRV_CHG_PROTECT_RECINFO2, true, w => { w.writeVector((w2, v) => writeRecFileInfo(w2, v, true), list); }),
+        );
+        this.assertSuccess(CMD_EPG_SRV_CHG_PROTECT_RECINFO2, ret);
+    }
+
+    /**
+     * 録画済み情報 (一覧の項目) を削除する (参照: sendDelRecInfo)。録画ファイルは削除しない (EDCB が持つ一覧から外すだけ)
+     * @param ids: number[] 録画済み情報の ID
+     */
+    public async delRecInfo(ids: number[]): Promise<void> {
+        const { ret } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_DEL_RECINFO, false, w => { w.writeVector((w2, id) => w2.writeInt(id), ids); }));
+        this.assertSuccess(CMD_EPG_SRV_DEL_RECINFO, ret);
+    }
+
+    /**
+     * EPG 取得の開始を要求する (参照: sendEpgCapNow)
+     */
+    public async epgCapNow(): Promise<void> {
+        const { ret } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_EPG_CAP_NOW, false));
+        this.assertSuccess(CMD_EPG_SRV_EPG_CAP_NOW, ret);
     }
 
     /**

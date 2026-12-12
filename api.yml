@@ -8824,7 +8824,7 @@ components:
                     items: { $ref: '#/components/schemas/EdcbDropSyncResultItem' }
         EdcbControlReserveItem:
             type: object
-            required: [reserveId, title, startAt, endAt, stationName, channelId, programId, enabled, priority, tuijyuu, pittari, startMarginSec, endMarginSec, comment, overlapMode]
+            required: [reserveId, title, startAt, endAt, stationName, channelId, programId, enabled, priority, tuijyuu, pittari, startMarginSec, endMarginSec, comment, overlapMode, recMode, continueRec, partialRec, tunerId, suspendMode, reboot]
             properties:
                 reserveId: { type: integer, description: EDCB 側予約 ID }
                 title: { type: string }
@@ -8841,6 +8841,12 @@ components:
                 endMarginSec: { type: integer, minimum: -3600, maximum: 3600, nullable: true, description: '録画終了マージン (秒)。既定設定に従うとき null' }
                 comment: { type: string }
                 overlapMode: { type: integer }
+                recMode: { type: integer, minimum: 0, maximum: 4, description: '録画モード (0 全サービス / 1 指定サービス / 2 全サービス (デコードなし) / 3 指定サービス (デコードなし) / 4 視聴)。有効・無効に関わらず元のモード' }
+                continueRec: { type: boolean }
+                partialRec: { type: boolean }
+                tunerId: { type: integer, minimum: 0, description: '固定しているチューナーの ID (0 は自動)' }
+                suspendMode: { type: integer, minimum: 0, maximum: 4 }
+                reboot: { type: boolean }
         EdcbControlReserves:
             type: object
             required: [reserves]
@@ -8864,6 +8870,33 @@ components:
                 statusLabel: { type: string }
                 comment: { type: string }
                 level: { type: string, enum: [info, warn, error] }
+                protect: { type: boolean }
+        EdcbTakeoverOption:
+            type: object
+            required: [direction, reserveId]
+            properties:
+                direction: { type: string, enum: [toEpgstation, toEdcb] }
+                reserveId: { type: integer, minimum: 1 }
+        EdcbTakeoverResult:
+            type: object
+            required: [takenOver, createdReserveId, failure]
+            properties:
+                takenOver: { type: boolean }
+                createdReserveId: { type: integer, nullable: true }
+                failure:
+                    type: string
+                    nullable: true
+                    enum: [ImportFailed, AddFailed, RolledBack, DuplicateRisk]
+                reason: { type: string }
+        EdcbAutoAddChgOption:
+            type: object
+            properties:
+                enabled: { type: boolean }
+                priority: { type: integer, minimum: 1, maximum: 5 }
+        EdcbRecResultChgOption:
+            type: object
+            required: [protect]
+            properties:
                 protect: { type: boolean }
         EdcbRecResults:
             type: object
@@ -8952,10 +8985,54 @@ components:
                 stationName: { type: string, nullable: true }
                 startAt: { type: integer, nullable: true }
                 endAt: { type: integer, nullable: true }
+        EdcbActivityRecent:
+            type: object
+            required: [errorCount, warnCount, items]
+            properties:
+                errorCount: { type: integer }
+                warnCount: { type: integer }
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbRecResultItem' }
+        EdcbTunerTimelineReserve:
+            type: object
+            required: [reserveId, title, startAt, endAt, stationName, enabled, overlapMode]
+            properties:
+                reserveId: { type: integer }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                stationName: { type: string }
+                enabled: { type: boolean }
+                overlapMode: { type: integer }
+        EdcbTunerTimelineTuner:
+            type: object
+            required: [tunerId, name, reserveCount, inUse, reserves]
+            properties:
+                tunerId: { type: integer }
+                name: { type: string }
+                reserveCount: { type: integer }
+                inUse: { type: boolean }
+                reserves:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbTunerTimelineReserve' }
+        EdcbTunerTimeline:
+            type: object
+            required: [now, hours, tuners]
+            properties:
+                now: { $ref: '#/components/schemas/UnixtimeMS' }
+                hours: { type: integer }
+                tuners:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbTunerTimelineTuner' }
         EdcbActivity:
             type: object
-            required: [watching, serverStatus, events, tuners]
+            required: [watching, serverStatus, events, tuners, recent]
             properties:
+                recent:
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/EdcbActivityRecent'
                 watching: { type: boolean }
                 serverStatus: { type: string, enum: [normal, recording, epgcap, unknown] }
                 events:
@@ -8989,6 +9066,12 @@ components:
                 startMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画開始マージン (秒)。終了マージンと両方指定か両方なし' }
                 endMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画終了マージン (秒)。開始マージンと両方指定か両方なし' }
                 useDefaultMargin: { type: boolean, description: 'true ならマージンを既定設定に従う (useMarginFlag=false)' }
+                recMode: { type: integer, minimum: 0, maximum: 4, description: '録画モード (0 全サービス / 1 指定サービス / 2 全サービス (デコードなし) / 3 指定サービス (デコードなし) / 4 視聴)。有効・無効の状態は変えない' }
+                continueRec: { type: boolean }
+                partialRec: { type: boolean }
+                tunerId: { type: integer, minimum: 0, description: 'チューナーを固定する ID (0 は自動)。EDCB が把握しているチューナーの ID だけ指定できる' }
+                suspendMode: { type: integer, minimum: 0, maximum: 4, description: '録画後の動作 (0 既定 / 1 スタンバイ / 2 休止 / 3 シャットダウン / 4 何もしない)' }
+                reboot: { type: boolean, description: '録画後に再起動するか' }
 
     parameters:
         PlaybackSessionId:

@@ -54,6 +54,45 @@ export default interface IEdcbApiModel {
      */
     getControlAutoAdds(): Promise<apid.EdcbAutoAdds>;
     /**
+     * EDCB の自動予約の有効/無効・優先度を変える。指定した項目だけ。404 = 無い、403 = 未許可
+     * @param id: number
+     * @param option: apid.EdcbAutoAddChgOption
+     */
+    chgControlAutoAdd(id: number, option: apid.EdcbAutoAddChgOption): Promise<void>;
+    /**
+     * EDCB の自動予約を削除する (この自動予約で作られた予約は残る)。404 = 無い
+     * @param id: number
+     */
+    delControlAutoAdd(id: number): Promise<void>;
+    /**
+     * EDCB の録画結果の保護を変える。404 = 無い
+     * @param id: number
+     * @param option: apid.EdcbRecResultChgOption
+     */
+    chgControlResult(id: number, option: apid.EdcbRecResultChgOption): Promise<void>;
+    /**
+     * EDCB の録画結果を一覧から外す (録画ファイルは消さない)。404 = 無い、409 = 保護中
+     * @param id: number
+     */
+    delControlResult(id: number): Promise<void>;
+    /**
+     * EDCB に EPG 取得の開始を要求する
+     */
+    requestControlEpgCap(): Promise<void>;
+    /**
+     * 予約を EDCB と EPGStation のあいだで引き継ぐ。結果は常に 200 で、takenOver / failure で判断する。
+     * 403 = 未許可、404 = 予約が無い、400 = 番組を指定していない予約は EDCB へ引き継げない
+     * @param option: apid.EdcbTakeoverOption
+     * @return Promise<apid.EdcbTakeoverResult>
+     */
+    takeoverControlReserve(option: apid.EdcbTakeoverOption): Promise<apid.EdcbTakeoverResult>;
+    /**
+     * EDCB のチューナー別の予約の時間割 (現在から hours 時間先まで。1〜72、既定 24)。読み取り専用
+     * @param hours: number
+     * @return Promise<apid.EdcbTunerTimeline>
+     */
+    getControlTunerTimeline(hours?: number): Promise<apid.EdcbTunerTimeline>;
+    /**
      * EDCB の動作状況 (通常 / 録画中 / EPG 取得中)・直近の通知 (チューナーのオープン失敗などのメッセージ)・
      * 起動中のチューナーの状態を取得する (読み取り専用)。edcb.allowControl が false のときは 403、通信失敗は 502
      * @return Promise<apid.EdcbActivity>

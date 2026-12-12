@@ -1,11 +1,14 @@
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../../api';
 import IConfiguration from '../../IConfiguration';
+import INotificationDispatcher from '../../notification/INotificationDispatcher';
+import { buildEdcbRecNotifyPayload, pickNewEdcbRecFailures } from '../../../util/EdcbRecNotify';
 import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
 import IChannelDB from '../../db/IChannelDB';
 import IProgramDB from '../../db/IProgramDB';
 import {
+    EDCB_AUTO_ADD_DISABLED_PREFIX,
     EDCB_NOTIFY_UPDATE_AUTOADD_EPG,
     EDCB_NOTIFY_UPDATE_AUTOADD_MANUAL,
     EDCB_NOTIFY_UPDATE_REC_INFO,
@@ -65,6 +68,13 @@ const toServiceKey = (onid: number, tsid: number, sid: number): bigint =>
  * @return boolean
  */
 const isRecModeEnabled = (recMode: number): boolean => recMode >= 0 && recMode <= 4;
+
+/**
+ * 録画モードを有効・無効に関わらず元の有効な値 (0..4) に直す。未知の値はそのまま返す
+ * @param recMode: number
+ * @return number
+ */
+const baseRecMode = (recMode: number): number => (recMode >= 5 && recMode <= 9 ? ENABLE_REC_MODE[recMode] ?? recMode : recMode);
 
 /** 無効化の書き換え表 (有効な recMode → 無効な recMode) */
 const DISABLE_REC_MODE: Readonly<Record<number, number>> = { 0: 9, 1: 5, 2: 6, 3: 7, 4: 8 };
@@ -183,6 +193,9 @@ export default class EdcbControlModel implements IEdcbControlModel {
     private channelDB: IChannelDB;
     private programDB: IProgramDB;
     private clientProvider: IEdcbCtrlCmdClientProvider;
+    private notification?: INotificationDispatcher;
+    /** 録画結果の通知の基準 (これまでに見た最大の ID。null = まだ見ていない) */
+    private recNotifyBaseline: number | null = null;
     private readonly log: ILogger;
     // 追加・変更・削除を直列化する (同時実行による二重予約を防ぐ)
     private writeQueue: Promise<unknown> = Promise.resolve();
@@ -229,7 +242,9 @@ export default class EdcbControlModel implements IEdcbControlModel {
         @inject('IProgramDB') programDB: IProgramDB,
         @inject('IEdcbCtrlCmdClientProvider') clientProvider: IEdcbCtrlCmdClientProvider,
         @inject('ILoggerModel') logger: ILoggerModel,
+        @inject('INotificationDispatcher') notification?: INotificationDispatcher,
     ) {
+        this.notification = notification;
         this.configuration = configuration;
         this.channelDB = channelDB;
         this.programDB = programDB;
@@ -261,10 +276,12 @@ export default class EdcbControlModel implements IEdcbControlModel {
         const result = this.writeQueue.then(async () => {
             // 書き込みの前後でキャッシュを破棄する (失敗しても EDCB の状態は変わっている可能性があるため)
             this.invalidateReservesCache();
+            this.invalidateInfoCache();
             try {
                 return await task();
             } finally {
                 this.invalidateReservesCache();
+                this.invalidateInfoCache();
             }
         });
         this.writeQueue = result.catch(() => undefined);
@@ -396,6 +413,7 @@ export default class EdcbControlModel implements IEdcbControlModel {
                     watcher.healthy = true;
                     this.invalidateReservesCache(); // 同期前に取った一覧は信用しない
                     this.invalidateInfoCache();
+                    void this.notifyNewRecResults(); // 起動時の基準 (過去の結果は通知しない)
                     continue;
                 }
                 const info = await client.getNotifySrvInfo(count, EdcbControlModel.NOTIFY_POLL_TIMEOUT_MS);
@@ -409,8 +427,10 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 this.recordNotify(info);
                 if (info.notifyId === EDCB_NOTIFY_UPDATE_RESERVE_INFO) {
                     this.invalidateReservesCache();
+                    this.invalidateInfoCache('tunerReserve');
                 } else if (info.notifyId === EDCB_NOTIFY_UPDATE_REC_INFO) {
                     this.invalidateInfoCache('recinfo');
+                    void this.notifyNewRecResults();
                 } else if (info.notifyId === EDCB_NOTIFY_UPDATE_AUTOADD_EPG || info.notifyId === EDCB_NOTIFY_UPDATE_AUTOADD_MANUAL) {
                     this.invalidateInfoCache('autoadd');
                 }
@@ -481,11 +501,7 @@ export default class EdcbControlModel implements IEdcbControlModel {
      */
     public async getRecResults(option: { filter?: 'all' | 'problem' | 'error'; limit?: number; offset?: number } = {}): Promise<apid.EdcbRecResults> {
         this.assertControlEnabled();
-        const all = await this.getInfoCached('recinfo', async () => {
-            const list = await this.withClient(client => client.enumRecInfoBasic());
-
-            return list.map(info => this.toRecResultItem(info)).sort((a, b) => b.startAt - a.startAt || b.id - a.id);
-        });
+        const all = await this.getAllRecResults();
 
         const filter = option.filter ?? 'all';
         const filtered = filter === 'all' ? all : all.filter(item => (filter === 'error' ? item.level === 'error' : item.level !== 'info'));
@@ -498,6 +514,90 @@ export default class EdcbControlModel implements IEdcbControlModel {
             warnCount: all.filter(item => item.level === 'warn').length,
             allCount: all.length,
             results: filtered.slice(offset, offset + limit),
+        };
+    }
+
+    /** 録画結果の全件 (新しい順)。キャッシュ越し */
+    private getAllRecResults(): Promise<apid.EdcbRecResultItem[]> {
+        return this.getInfoCached('recinfo', async () => {
+            const list = await this.withClient(client => client.enumRecInfoBasic());
+
+            return list.map(info => this.toRecResultItem(info)).sort((a, b) => b.startAt - a.startAt || b.id - a.id);
+        });
+    }
+
+    /**
+     * 録画結果に新しく増えた失敗・注意を、設定済みの通知先へ通知する。初回は基準を決めるだけで通知しない。
+     * 失敗しても監視や一覧に影響しない
+     */
+    private async notifyNewRecResults(): Promise<void> {
+        const edcb = this.configuration.getConfig().edcb;
+        if (edcb?.notifyRecResults === false) {
+            return;
+        }
+        try {
+            const all = await this.getAllRecResults();
+            const picked = pickNewEdcbRecFailures(all, this.recNotifyBaseline, Date.now());
+            this.recNotifyBaseline = picked.nextBaseline;
+            for (const item of picked.notable) {
+                const type = item.level === 'error' ? 'edcb.recordingFailed' : 'edcb.recordingWarning';
+                this.log.system.info(`edcb rec result notify: ${type} id=${item.id} ${item.statusLabel}`);
+                if (typeof this.notification !== 'undefined') {
+                    await this.notification.dispatch(type, buildEdcbRecNotifyPayload(item));
+                }
+            }
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : String(err);
+            this.log.system.error(`edcb rec result notify failed: ${message}`);
+        }
+    }
+
+    /**
+     * チューナー別の予約の時間割 (現在から hours 時間先まで)。割り当てが無いチューナーも並べる。読み取り専用
+     * @param hours: number 1〜72 (既定 24)
+     * @return Promise<apid.EdcbTunerTimeline>
+     */
+    public async getTunerTimeline(hours: number = 24): Promise<apid.EdcbTunerTimeline> {
+        this.assertControlEnabled();
+        const span = Math.min(Math.max(Math.trunc(hours), 1), 72);
+        const now = Date.now();
+        const until = now + span * 3600 * 1000;
+
+        const [assignments, processes, reserveList] = await Promise.all([
+            this.getInfoCached('tunerReserve', () => this.withClient(client => client.enumTunerReserve())),
+            this.withClient(client => client.enumTunerProcess()),
+            this.getReserves(),
+        ]);
+        const reserveById = new Map(reserveList.reserves.map(reserve => [reserve.reserveId, reserve]));
+        const inUse = new Set(processes.map(process => process.tunerId));
+
+        return {
+            now,
+            hours: span,
+            tuners: assignments.map(assignment => {
+                const reserves = assignment.reserveIds
+                    .map(id => reserveById.get(id))
+                    .filter((reserve): reserve is apid.EdcbControlReserveItem => typeof reserve !== 'undefined')
+                    .filter(reserve => reserve.endAt > now && reserve.startAt < until)
+                    .sort((a, b) => a.startAt - b.startAt)
+                    .map(reserve => ({
+                        reserveId: reserve.reserveId,
+                        title: reserve.title,
+                        startAt: reserve.startAt,
+                        endAt: reserve.endAt,
+                        stationName: reserve.stationName,
+                        enabled: reserve.enabled,
+                        overlapMode: reserve.overlapMode,
+                    }));
+
+                return {
+                    tunerId: assignment.tunerId,
+                    name: assignment.tunerName,
+                    reserveCount: assignment.reserveIds.length,
+                    inUse: inUse.has(assignment.tunerId),
+                    reserves,
+                };
+            }),
         };
     }
 
@@ -590,6 +690,160 @@ export default class EdcbControlModel implements IEdcbControlModel {
         });
     }
 
+    // -------------------------------------------------------------------------
+    // 自動予約・録画結果・EPG 取得の操作 (書き込み。追加・変更・削除と同じ直列キューで実行する)
+    // -------------------------------------------------------------------------
+
+    /**
+     * 書き込みの共通処理: 成否をシステムログに残す
+     * @param label: string
+     * @param task: () => Promise<void>
+     */
+    private async logged(label: string, task: () => Promise<void>): Promise<void> {
+        try {
+            await task();
+            this.log.system.info(`edcb control ${label}`);
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : String(err);
+            this.log.system.error(`edcb control ${label} failed: ${message}`);
+            throw err;
+        }
+    }
+
+    /**
+     * 自動予約を変更する (有効/無効・優先度)。指定した項目だけを書き換え、ほかの条件は読んだバイト列のまま書き戻す
+     * @param id: number 自動予約の ID
+     * @param option: apid.EdcbAutoAddChgOption
+     * @return Promise<void>
+     */
+    public chgAutoAdd(id: number, option: apid.EdcbAutoAddChgOption): Promise<void> {
+        return this.serialize(() =>
+            this.logged(`autoadd changed: id=${id}`, async () => {
+                this.assertControlEnabled();
+                if (option.enabled === undefined && option.priority === undefined) {
+                    throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: 変更する項目 (enabled / priority) がありません`);
+                }
+                const enabled = option.enabled === undefined ? undefined : assertBoolean(option.enabled, 'enabled');
+                const priority = option.priority === undefined ? undefined : assertIntegerInRange(option.priority, 'priority', PRIORITY_MIN, PRIORITY_MAX);
+
+                await this.withClient(async client => {
+                    const item = (await client.enumAutoAdd()).find(auto => auto.dataId === id);
+                    if (item === undefined) {
+                        throw new Error(`${EDCB_CONTROL_NOT_FOUND}: autoadd ${id} が見つかりません`);
+                    }
+                    const next = { ...item, recSetting: { ...item.recSetting } };
+                    let changed = false;
+                    if (enabled !== undefined && enabled === item.keyDisabled) {
+                        // 無効 = キーワードの先頭に印を付ける。有効に戻すときは印だけを外す
+                        next.rawAndKey = enabled ? item.rawAndKey.slice(EDCB_AUTO_ADD_DISABLED_PREFIX.length) : `${EDCB_AUTO_ADD_DISABLED_PREFIX}${item.rawAndKey}`;
+                        changed = true;
+                    }
+                    if (priority !== undefined && priority !== item.recSetting.priority) {
+                        next.recSetting.priority = priority;
+                        changed = true;
+                    }
+                    if (changed === true) {
+                        await client.chgAutoAdd([next]);
+                    }
+                });
+            }),
+        );
+    }
+
+    /**
+     * 自動予約を削除する (無ければ EdcbControlNotFound)。この自動予約で作られた予約は残る
+     * @param id: number
+     * @return Promise<void>
+     */
+    public delAutoAdd(id: number): Promise<void> {
+        return this.serialize(() =>
+            this.logged(`autoadd deleted: id=${id}`, async () => {
+                this.assertControlEnabled();
+                await this.withClient(async client => {
+                    if ((await client.enumAutoAdd()).some(auto => auto.dataId === id) === false) {
+                        throw new Error(`${EDCB_CONTROL_NOT_FOUND}: autoadd ${id} が見つかりません`);
+                    }
+                    await client.delAutoAdd([id]);
+                });
+            }),
+        );
+    }
+
+    /**
+     * 録画済み情報を 1 件取る (無ければ EdcbControlNotFound)。EDCB は存在しない ID に失敗を返す
+     * @param client: ICtrlCmdClient
+     * @param id: number
+     * @return Promise<EdcbRecFileInfo>
+     */
+    private async getRecInfoOrNotFound(client: ICtrlCmdClient, id: number): Promise<EdcbRecFileInfo> {
+        if (Number.isInteger(id) === false || id < 0) {
+            throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: id ${id}`);
+        }
+        try {
+            return await client.getRecInfo(id);
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : String(err);
+            if (/ret=\d+/.test(message) === true) {
+                throw new Error(`${EDCB_CONTROL_NOT_FOUND}: recinfo ${id} が見つかりません`);
+            }
+            throw err;
+        }
+    }
+
+    /**
+     * 録画結果の保護を変更する。すでに同じ状態なら EDCB へ書かない
+     * @param id: number
+     * @param option: apid.EdcbRecResultChgOption
+     * @return Promise<void>
+     */
+    public chgRecResult(id: number, option: apid.EdcbRecResultChgOption): Promise<void> {
+        return this.serialize(() =>
+            this.logged(`recinfo protect changed: id=${id}`, async () => {
+                this.assertControlEnabled();
+                const protect = assertBoolean(option.protect, 'protect');
+                await this.withClient(async client => {
+                    const info = await this.getRecInfoOrNotFound(client, id);
+                    if (info.protectFlag !== protect) {
+                        await client.chgProtectRecInfo([{ ...info, protectFlag: protect }]);
+                    }
+                });
+            }),
+        );
+    }
+
+    /**
+     * 録画結果を削除する (EDCB が持つ一覧から外すだけで、録画ファイルは削除しない)。保護されているものは 409
+     * @param id: number
+     * @return Promise<void>
+     */
+    public delRecResult(id: number): Promise<void> {
+        return this.serialize(() =>
+            this.logged(`recinfo deleted: id=${id}`, async () => {
+                this.assertControlEnabled();
+                await this.withClient(async client => {
+                    const info = await this.getRecInfoOrNotFound(client, id);
+                    if (info.protectFlag === true) {
+                        throw new Error(`${EDCB_CONTROL_CONFLICT}: recinfo ${id} は保護されています`);
+                    }
+                    await client.delRecInfo([id]);
+                });
+            }),
+        );
+    }
+
+    /**
+     * EDCB に EPG 取得の開始を要求する
+     * @return Promise<void>
+     */
+    public epgCapNow(): Promise<void> {
+        return this.serialize(() =>
+            this.logged('epg capture requested', async () => {
+                this.assertControlEnabled();
+                await this.withClient(client => client.epgCapNow());
+            }),
+        );
+    }
+
     /**
      * EDCB の動作状況 (録画中など)・直近の通知・起動中のチューナーの状態を返す。読み取り専用
      * @return Promise<apid.EdcbActivity>
@@ -610,7 +864,29 @@ export default class EdcbControlModel implements IEdcbControlModel {
             serverStatus = 'epgcap';
         }
 
-        return { watching, serverStatus, events: [...this.activityEvents].reverse(), tuners };
+        return { watching, serverStatus, events: [...this.activityEvents].reverse(), tuners, recent: await this.getRecentSummary() };
+    }
+
+    /**
+     * 録画結果の直近 24 時間の要約。取得できなくても動作状況の表示を止めないよう null を返す
+     * @return Promise<apid.EdcbActivityRecent | null>
+     */
+    private async getRecentSummary(): Promise<apid.EdcbActivityRecent | null> {
+        try {
+            const since = Date.now() - 24 * 3600 * 1000;
+            const recent = (await this.getAllRecResults()).filter(item => item.startAt >= since);
+            const problems = recent.filter(item => item.level !== 'info');
+
+            return {
+                errorCount: recent.filter(item => item.level === 'error').length,
+                warnCount: recent.filter(item => item.level === 'warn').length,
+                items: problems.slice(0, 5),
+            };
+        } catch (err: unknown) {
+            console.error(err);
+
+            return null;
+        }
     }
 
     /**
@@ -786,6 +1062,12 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 endMarginSec: reserve.recSetting.useMarginFlag ? reserve.recSetting.endMargin : null,
                 comment: reserve.comment,
                 overlapMode: reserve.overlapMode,
+                recMode: baseRecMode(reserve.recSetting.recMode),
+                continueRec: reserve.recSetting.continueRecFlag,
+                partialRec: reserve.recSetting.partialRecFlag !== 0,
+                tunerId: reserve.recSetting.tunerId,
+                suspendMode: reserve.recSetting.suspendMode,
+                reboot: reserve.recSetting.rebootFlag,
             });
         }
 
@@ -970,8 +1252,21 @@ export default class EdcbControlModel implements IEdcbControlModel {
             ? undefined
             : assertBoolean(option.useDefaultMargin, 'useDefaultMargin');
         const margins = resolveMargins(option);
+        const recMode = option.recMode === undefined ? undefined : assertIntegerInRange(option.recMode, 'recMode', 0, 4);
+        const continueRec = option.continueRec === undefined ? undefined : assertBoolean(option.continueRec, 'continueRec');
+        const partialRec = option.partialRec === undefined ? undefined : assertBoolean(option.partialRec, 'partialRec');
+        const tunerId = option.tunerId === undefined ? undefined : assertIntegerInRange(option.tunerId, 'tunerId', 0, 0xffffffff);
+        const suspendMode = option.suspendMode === undefined ? undefined : assertIntegerInRange(option.suspendMode, 'suspendMode', 0, 4);
+        const reboot = option.reboot === undefined ? undefined : assertBoolean(option.reboot, 'reboot');
 
         await this.withClient(async client => {
+            // チューナーを固定するときは、EDCB が把握しているチューナーの ID だけを許す (存在しない ID で録画が失敗するのを防ぐ)
+            if (tunerId !== undefined && tunerId !== 0) {
+                const known = (await client.enumTunerReserve()).some(tuner => tuner.tunerId === tunerId);
+                if (known === false) {
+                    throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: tunerId ${tunerId} は EDCB に無いチューナーです`);
+                }
+            }
             const reserves = await client.enumReserve();
             const reserve = reserves.find(item => item.reserveId === reserveId);
             if (reserve === undefined) {
@@ -993,6 +1288,25 @@ export default class EdcbControlModel implements IEdcbControlModel {
                         recSetting.recMode = mapped;
                     }
                 }
+            }
+            if (recMode !== undefined) {
+                // 有効・無効の状態は変えず、モードだけ変える (無効な予約は無効側の対応する値にする)
+                recSetting.recMode = isRecModeEnabled(recSetting.recMode) === true ? recMode : DISABLE_REC_MODE[recMode];
+            }
+            if (continueRec !== undefined) {
+                recSetting.continueRecFlag = continueRec;
+            }
+            if (partialRec !== undefined) {
+                recSetting.partialRecFlag = partialRec ? 1 : 0;
+            }
+            if (tunerId !== undefined) {
+                recSetting.tunerId = tunerId;
+            }
+            if (suspendMode !== undefined) {
+                recSetting.suspendMode = suspendMode;
+            }
+            if (reboot !== undefined) {
+                recSetting.rebootFlag = reboot;
             }
             if (priority !== undefined) {
                 recSetting.priority = priority;

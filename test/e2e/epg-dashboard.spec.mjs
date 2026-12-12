@@ -138,6 +138,7 @@ const edcbBusyActivity = {
         { count: 12, kind: '録画の終了', time: initialTime - 60000, message: 'チューナーのオープンに失敗しました', level: 'error', minor: false },
         { count: 11, kind: '予約情報の更新', time: initialTime - 120000, message: '予約情報の更新', level: 'info', minor: true },
     ],
+    recent: { errorCount: 2, warnCount: 0, items: [{ id: 9, title: '失敗した番組', startAt: initialTime - 3600000, endAt: initialTime - 1800000, stationName: '局', fileName: 'x.ts', drops: 0, scrambles: 0, recStatus: 12, statusLabel: '録画開始に失敗', comment: '録画開始処理に失敗しました', level: 'error', protect: false }] },
     tuners: [
         { tunerId: 65537, tunerName: 'BonDriver_X.dll', recording: true, epgCap: false, drop: 3, scramble: 0, signalLevel: 20, reserveId: 1, title: '録画中の番組', stationName: '試験局', startAt: initialTime - 1000, endAt: initialTime + 600000 },
     ],
@@ -164,6 +165,9 @@ test('ダッシュボードの EDCB の状況: 録画中・チューナー・失
     await expect(widget.getByText('ドロップ 3 / スクランブル 0 / 信号 20.0')).toBeVisible();
     await expect(widget.getByText('チューナーのオープンに失敗しました')).toBeVisible();
     await expect(widget.getByText('予約情報の更新', { exact: true })).toHaveCount(0);
+    // 直近 24 時間の失敗の要約
+    await expect(widget.getByTestId('edcb-recent-widget').getByText('直近 24 時間: 失敗 2')).toBeVisible();
+    await expect(widget.getByTestId('edcb-recent-widget').getByText('失敗した番組')).toBeVisible();
 });
 
 test('ダッシュボードの EDCB の状況: EDCB の操作が許可されていなければ利用できない旨を出し、取りに行かない', async ({ page, mockApi }) => {

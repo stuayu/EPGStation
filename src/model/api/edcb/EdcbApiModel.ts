@@ -256,14 +256,24 @@ export default class EdcbApiModel implements IEdcbApiModel {
     }
 
     public importReserves(ids: number[]): Promise<apid.EdcbReserveImportResult> {
-        return this.serialize(() => this.importReservesOnce(ids));
+        return this.serialize(() => this.importReservesOnce(ids, false));
     }
 
-    private async importReservesOnce(ids: number[]): Promise<apid.EdcbReserveImportResult> {
+    /**
+     * 予約の引き継ぎ用の取り込み。allowImport の許可なしで取り込む (呼び出し側が EDCB の予約を無効にして二重録画を避ける
+     * 前提のため)。API からは直接呼べない。引き継ぎ (EdcbTakeoverModel) だけが使う
+     * @param ids: number[]
+     * @return Promise<apid.EdcbReserveImportResult>
+     */
+    public takeoverImport(ids: number[]): Promise<apid.EdcbReserveImportResult> {
+        return this.serialize(() => this.importReservesOnce(ids, true));
+    }
+
+    private async importReservesOnce(ids: number[], skipImportGate: boolean): Promise<apid.EdcbReserveImportResult> {
         // allowImport が true でない限り取り込みは拒否する (何も書かずに専用エラーで拒否)。
         // 既存ツールが EDCB の録画完了時にファイルを登録しているため、予約を取り込むと
         // 同じ番組が二重録画になる。引き継ぎ用として明示的に有効化した場合のみ許可する
-        if (this.configuration.getConfig().edcb?.allowImport !== true) {
+        if (skipImportGate === false && this.configuration.getConfig().edcb?.allowImport !== true) {
             throw new Error(EDCB_IMPORT_NOT_ALLOWED);
         }
 

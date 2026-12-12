@@ -55,6 +55,30 @@ export default interface ICtrlCmdClient {
      */
     enumAutoAdd(): Promise<EdcbAutoAddData[]>;
     /**
+     * 自動予約を変更する (参照: sendChgAutoAdd / CMD_EPG_SRV_CHG_AUTO_ADD2)。読んだ構造の生の値をそのまま書き戻す
+     * @param list: EdcbAutoAddData[]
+     */
+    chgAutoAdd(list: EdcbAutoAddData[]): Promise<void>;
+    /**
+     * 自動予約を削除する (参照: sendDelAutoAdd / CMD_EPG_SRV_DEL_AUTO_ADD)
+     * @param ids: number[]
+     */
+    delAutoAdd(ids: number[]): Promise<void>;
+    /**
+     * 録画済み情報の保護を変更する (参照: sendChgProtectRecInfo / CMD_EPG_SRV_CHG_PROTECT_RECINFO2)
+     * @param list: EdcbRecFileInfo[]
+     */
+    chgProtectRecInfo(list: EdcbRecFileInfo[]): Promise<void>;
+    /**
+     * 録画済み情報 (一覧の項目) を削除する (参照: sendDelRecInfo / CMD_EPG_SRV_DEL_RECINFO)。録画ファイルは削除しない
+     * @param ids: number[]
+     */
+    delRecInfo(ids: number[]): Promise<void>;
+    /**
+     * EPG 取得の開始を要求する (参照: sendEpgCapNow / CMD_EPG_SRV_EPG_CAP_NOW)
+     */
+    epgCapNow(): Promise<void>;
+    /**
      * 自動予約 (プログラム) の一覧 (参照: sendEnumManualAdd)。読み取り専用
      * @return Promise<EdcbManualAutoAddData[]>
      */

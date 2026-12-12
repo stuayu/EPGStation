@@ -44,6 +44,34 @@ export default class EdcbApiModel implements IEdcbApiModel {
         return (await this.repository.get('/edcb/control/autoadds')).data;
     }
 
+    public async chgControlAutoAdd(id: number, option: apid.EdcbAutoAddChgOption): Promise<void> {
+        await this.repository.put(`/edcb/control/autoadds/${id}`, option);
+    }
+
+    public async delControlAutoAdd(id: number): Promise<void> {
+        await this.repository.delete(`/edcb/control/autoadds/${id}`);
+    }
+
+    public async chgControlResult(id: number, option: apid.EdcbRecResultChgOption): Promise<void> {
+        await this.repository.put(`/edcb/control/results/${id}`, option);
+    }
+
+    public async delControlResult(id: number): Promise<void> {
+        await this.repository.delete(`/edcb/control/results/${id}`);
+    }
+
+    public async requestControlEpgCap(): Promise<void> {
+        await this.repository.post('/edcb/control/epgcap');
+    }
+
+    public async takeoverControlReserve(option: apid.EdcbTakeoverOption): Promise<apid.EdcbTakeoverResult> {
+        return (await this.repository.post('/edcb/control/takeover', option)).data;
+    }
+
+    public async getControlTunerTimeline(hours?: number): Promise<apid.EdcbTunerTimeline> {
+        return (await this.repository.get('/edcb/control/tuners', { params: typeof hours === 'undefined' ? {} : { hours } })).data;
+    }
+
     public async getControlActivity(): Promise<apid.EdcbActivity> {
         return (await this.repository.get('/edcb/control/activity')).data;
     }

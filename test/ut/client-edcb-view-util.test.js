@@ -550,3 +550,11 @@ test('録画結果・自動予約の欄は制御が許可されているとき�
     assert.equal(util.shouldShowEdcbInfoPanels({ configured: true, showReserves: false, allowImport: false, allowControl: false }), false);
     assert.equal(util.shouldShowEdcbInfoPanels(undefined), false);
 });
+
+test('直近 24 時間の要約: 取得できなければ出さず、問題なし / 注意のみ / 失敗ありを分ける', () => {
+    assert.equal(util.describeEdcbRecentSummary(null), null);
+    assert.equal(util.describeEdcbRecentSummary(undefined), null);
+    assert.deepEqual(util.describeEdcbRecentSummary({ errorCount: 0, warnCount: 0, items: [] }), { text: '直近 24 時間の録画に問題はありません', color: 'success', hasProblem: false });
+    assert.deepEqual(util.describeEdcbRecentSummary({ errorCount: 0, warnCount: 3, items: [] }), { text: '直近 24 時間: 注意 3', color: 'warning', hasProblem: true });
+    assert.deepEqual(util.describeEdcbRecentSummary({ errorCount: 1, warnCount: 1200, items: [] }), { text: '直近 24 時間: 失敗 1 / 注意 1,200', color: 'error', hasProblem: true });
+});

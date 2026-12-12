@@ -491,7 +491,7 @@ const captureRequests = (page, method, pathPrefix) => {
 };
 
 /** EDCB の動作状況 (何もしていない) */
-const idleActivity = { watching: true, serverStatus: 'normal', events: [], tuners: [] };
+const idleActivity = { watching: true, serverStatus: 'normal', events: [], tuners: [], recent: { errorCount: 0, warnCount: 0, items: [] } };
 
 /** 録画中・失敗の通知・目立たない通知を含む動作状況 */
 const busyActivity = {
@@ -502,6 +502,13 @@ const busyActivity = {
         { count: 11, kind: '予約情報の更新', time: now - 120000, message: '予約情報の更新', level: 'info', minor: true },
         { count: 10, kind: '録画の開始', time: now - 3600000, message: '録画開始 ニュース', level: 'info', minor: false },
     ],
+    recent: {
+        errorCount: 1,
+        warnCount: 2,
+        items: [
+            { id: 9, title: '直近で失敗した番組', startAt: now - 3600000, endAt: now - 1800000, stationName: '試験用テレビ', fileName: 'x.ts', drops: 0, scrambles: 0, recStatus: 7, statusLabel: 'チューナー不足', comment: 'チューナー不足のため失敗しました', level: 'error', protect: false },
+        ],
+    },
     tuners: [
         { tunerId: 65537, tunerName: 'BonDriver_NetworkProxy_00_Fukushima.dll', recording: true, epgCap: false, drop: 12, scramble: 3, signalLevel: 23.4, reserveId: 101, title: '制御できる番組', stationName: '試験用テレビ', startAt: now - 600000, endAt: now + 3000000 },
     ],
@@ -610,6 +617,42 @@ const stubGuidePage = (mockApi, { status, reserves, schedule }) => {
     mockApi.set('GET /api/edcb/status', { json: status });
     mockApi.set('GET /api/edcb/control/reserves', { json: reserves });
 };
+
+test('番組表: EDCB で予約済み (有効) の番組に印が付き、無効な予約や allowControl:false では付かない', async ({ page, mockApi }) => {
+    await page.clock.install({ time: now });
+    const schedule = [
+        {
+            channel: { id: 101, serviceId: 101, networkId: 1, name: '試験用チャンネル', channelType: 'GR', type: 0x01, hasLogoData: false },
+            programs: [
+                { id: 4001, channelId: 101, startAt: now + 30 * 60000, endAt: now + 60 * 60000, name: '有効に予約', genre1: 0, genre2: null },
+                { id: 4002, channelId: 101, startAt: now + 60 * 60000, endAt: now + 90 * 60000, name: '無効な予約', genre1: 0, genre2: null },
+                { id: 4003, channelId: 101, startAt: now + 90 * 60000, endAt: now + 120 * 60000, name: '予約なし', genre1: 0, genre2: null },
+            ],
+        },
+    ];
+    const reserveItem = (reserveId, programId, enabled) => ({ reserveId, title: `r${reserveId}`, startAt: now, endAt: now + 1, stationName: 'x', channelId: 101, programId, enabled, priority: 2, tuijyuu: true, pittari: false, startMarginSec: null, endMarginSec: null, comment: '', overlapMode: 0 });
+    stubGuidePage(mockApi, { status: controlStatus, reserves: { reserves: [reserveItem(1, 4001, true), reserveItem(2, 4002, false)] }, schedule });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/guide');
+
+    await expect(page.locator('[data-program-id="4001"]')).toHaveClass(/has-edcb/);
+    await expect(page.locator('[data-program-id="4002"]')).not.toHaveClass(/has-edcb/);
+    await expect(page.locator('[data-program-id="4003"]')).not.toHaveClass(/has-edcb/);
+});
+
+test('番組表: allowControl:false では EDCB の印を出さず、予約一覧も取りに行かない', async ({ page, mockApi }) => {
+    await page.clock.install({ time: now });
+    stubGuidePage(mockApi, { status: { configured: true, showReserves: true, allowImport: true, allowControl: false }, reserves: { reserves: [] }, schedule: guideSchedule(4010) });
+    const requests = [];
+    page.on('request', request => {
+        if (new URL(request.url()).pathname === '/api/edcb/control/reserves') requests.push(request.url());
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/#/guide');
+    await expect(page.locator('[data-program-id="4010"]')).toBeVisible();
+    await expect(page.locator('.has-edcb')).toHaveCount(0);
+    expect(requests.length).toBe(0);
+});
 
 test('番組ダイアログ: allowControl で録画先を選べる。EDCB を選ぶと POST は {programId}', async ({ page, mockApi }) => {
     await page.clock.install({ time: now });
@@ -765,6 +808,10 @@ test('予約画面: EDCB の状況に、録画中の状態・チューナー・�
     await expect(card.getByText('チューナーのオープンに失敗しました')).toBeVisible();
     await expect(card.getByText('録画開始 ニュース')).toBeVisible();
     await expect(card.getByText('予約情報の更新', { exact: true })).toHaveCount(0);
+    // 直近 24 時間の録画結果の要約と、失敗した番組
+    const recent = card.getByTestId('edcb-recent');
+    await expect(recent.getByText('直近 24 時間: 失敗 1 / 注意 2')).toBeVisible();
+    await expect(recent.getByText('直近で失敗した番組')).toBeVisible();
     // スイッチで出せる
     await card.getByLabel('予約情報の更新も表示').click();
     await expect(card.locator('.event-message', { hasText: '予約情報の更新' })).toBeVisible();

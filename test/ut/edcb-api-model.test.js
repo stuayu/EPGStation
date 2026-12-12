@@ -270,6 +270,18 @@ test('allowImport 未設定の取り込みは EdcbImportNotAllowed で拒否さ�
     assert.equal(deps.edcbClient.getReserveInfos.calls.length, 0);
 });
 
+test('引き継ぎ用の取り込み (takeoverImport) は allowImport が無効でも動き、通常の取り込みは拒否されたまま', async () => {
+    const { model, deps } = createModel({ config: { edcb: { url: 'http://127.0.0.1:5510', allowImport: false } } });
+    await assert.rejects(model.importReserves([100]), /EdcbImportNotAllowed/);
+    assert.equal(deps.edcbClient.getReserveInfos.calls.length, 0);
+
+    const result = await model.takeoverImport([100]);
+    // 許可の確認を通り、計画の取得 (EDCB の予約の読み取り) まで進む
+    assert.ok(deps.edcbClient.getReserveInfos.calls.length > 0);
+    assert.equal(result.results.length, 1);
+    assert.equal(result.results[0].reserveId, 100);
+});
+
 test('allowImport false の取り込みも EdcbImportNotAllowed で拒否される', async () => {
     const { model, deps } = createModel({
         config: { edcb: { url: 'http://127.0.0.1:5510', allowImport: false } },

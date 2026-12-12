@@ -11,6 +11,19 @@
                 EDCB の通知を受け取れていません。録画の開始・終了やエラーが表示に遅れる、または欠ける場合があります
             </div>
 
+            <!-- 直近 24 時間の録画結果 (失敗・注意があれば新しいものを数件) -->
+            <div v-if="recentView !== null" class="mb-3" data-testid="edcb-recent">
+                <v-chip size="small" variant="tonal" :color="recentView.color" :prepend-icon="recentView.hasProblem === true ? 'mdi-alert-circle-outline' : 'mdi-check-circle-outline'">
+                    {{ recentView.text }}
+                </v-chip>
+                <ul v-if="activity !== null && activity.recent !== null && activity.recent.items.length > 0" class="recent-list mt-1">
+                    <li v-for="item in activity.recent.items" :key="item.id" class="recent-item" :class="`level-${item.level}`">
+                        <v-chip size="x-small" variant="flat" :color="item.level === 'error' ? 'error' : 'warning'" class="flex-shrink-0">{{ item.statusLabel }}</v-chip>
+                        <span class="recent-title">{{ item.title }}</span>
+                    </li>
+                </ul>
+            </div>
+
             <!-- 起動中のチューナー (録画・EPG 取得をしている EDCB の子プロセス) -->
             <div v-if="tuners.length > 0" class="mb-3">
                 <div v-for="item in tuners" :key="item.tuner.tunerId" class="tuner-row mb-2">
@@ -49,6 +62,8 @@ import IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import {
     describeEdcbEventColor,
+    describeEdcbRecentSummary,
+    EdcbRecentSummaryView,
     describeEdcbServerStatus,
     describeEdcbTuner,
     EDCB_ACTIVITY_EVENT_LIMIT,
@@ -96,6 +111,10 @@ class EdcbActivityCard extends Vue {
 
     get statusView(): EdcbServerStatusView {
         return describeEdcbServerStatus(this.activity?.serverStatus ?? 'unknown');
+    }
+
+    get recentView(): EdcbRecentSummaryView | null {
+        return describeEdcbRecentSummary(this.activity?.recent);
     }
 
     get tuners(): TunerRow[] {
@@ -185,6 +204,23 @@ export default toNative(EdcbActivityCard);
 
 .tuner-name
     word-break: break-all
+
+.recent-list
+    list-style: none
+    padding: 0
+    margin: 0
+
+.recent-item
+    display: flex
+    flex-wrap: wrap
+    align-items: center
+    gap: 4px 8px
+    padding: 2px 0
+
+.recent-title
+    min-width: 0
+    overflow-wrap: anywhere
+    font-size: 0.8125rem
 
 .event-list
     list-style: none

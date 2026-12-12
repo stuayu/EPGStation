@@ -898,6 +898,10 @@ test('enumAutoAdd は検索条件 (キーワード・除外・無効・正規表
     try {
         const autos = await client.enumAutoAdd();
         assert.equal(autos.length, 1);
+        // 読んだ構造を書き戻すと、元のバイト列と完全に一致する (検索条件の読み飛ばした部分も保持)
+        const rt = new CtrlCmdWriter();
+        rt.writeVector(writeAutoAddData, autos);
+        assert.equal(rt.toBuffer().toString('hex'), autoOne.length > 0 ? Buffer.concat([(() => { const h = Buffer.alloc(8); h.writeIntLE(8 + autoOne.length, 0, 4); h.writeIntLE(1, 4, 4); return h; })(), autoOne]).toString('hex') : '');
         assert.deepEqual(
             { id: autos[0].dataId, and: autos[0].andKey, not: autos[0].notKey, dis: autos[0].keyDisabled, cs: autos[0].caseSensitive, re: autos[0].regExp, title: autos[0].titleOnly, svc: autos[0].serviceKeys.map(String), content: autos[0].contentCount, aimai: autos[0].aimai, count: autos[0].addCount },
             { id: 33, and: 'ニュース', not: '再', dis: true, cs: true, re: true, title: true, svc: ['1', '2', '3'], content: 2, aimai: true, count: 12 },
@@ -908,6 +912,114 @@ test('enumAutoAdd は検索条件 (キーワード・除外・無効・正規表
             { id: manuals[0].dataId, dow: manuals[0].dayOfWeekFlag, st: manuals[0].startTime, d: manuals[0].durationSecond, title: manuals[0].title, station: manuals[0].stationName, sid: manuals[0].sid },
             { id: 44, dow: 6, st: 7200, d: 1800, title: '定例', station: '局', sid: 3 },
         );
+    } finally {
+        server.close();
+    }
+});
+
+// --- 書き込み系のコマンド (自動予約の変更・削除、録画結果の保護・削除、EPG 取得) ---
+
+const { readAutoAddData, writeAutoAddData, readRecFileInfo, writeRecFileInfo } = require('../../dist/model/api/edcb/ctrlcmd/CtrlCmdStructs');
+
+const okServer = (capture) => startCtrlServer((req, socket) => {
+    capture.push(req);
+    socket.end(frameResponse(1, Buffer.alloc(0)));
+});
+
+test('delAutoAdd (1033) と delRecInfo (1018) は版なしで ID のベクトルを送る。epgCapNow (1053) は本文なし', async () => {
+    const seen = [];
+    const server = await okServer(seen);
+    const client = new CtrlCmdClient({ host: '127.0.0.1', port: portOf(server) }, 2000);
+    try {
+        await client.delAutoAdd([5, 6]);
+        await client.delRecInfo([9]);
+        await client.epgCapNow();
+        const ids = (cmd, list) => {
+            const w = new CtrlCmdWriter();
+            w.writeVector((w2, id) => w2.writeInt(id), list);
+            const body = w.toBuffer();
+            const head = Buffer.alloc(8);
+            head.writeIntLE(cmd, 0, 4);
+            head.writeIntLE(body.length, 4, 4);
+            return Buffer.concat([head, body]).toString('hex');
+        };
+        assert.equal(seen[0].toString('hex'), ids(1033, [5, 6]));
+        assert.equal(seen[1].toString('hex'), ids(1018, [9]));
+        assert.equal(seen[2].toString('hex'), expectedRequest(1053, false).toString('hex'));
+    } finally {
+        server.close();
+    }
+});
+
+test('chgAutoAdd (2134) は読んだ構造をそのまま書き戻す (生の値を保持)。失敗の応答は例外', async () => {
+    const recSetting = toReserve(FIXTURE.cases[0].input, '').recSetting;
+    const original = {
+        dataId: 33,
+        andKey: 'ニュース',
+        notKey: '再',
+        keyDisabled: false,
+        caseSensitive: false,
+        regExp: true,
+        titleOnly: true,
+        serviceKeys: [],
+        contentCount: 0,
+        dateCount: 0,
+        aimai: false,
+        recSetting,
+        addCount: 7,
+        rawAndKey: '^!{999}ニュース',
+        rawKeyRest: Buffer.from([0xde, 0xad, 0xbe, 0xef, 0x01, 0x02]),
+        rawTrailingBytes: Buffer.from([0xaa, 0xbb]),
+    };
+    const seen = [];
+    const server = await okServer(seen);
+    const client = new CtrlCmdClient({ host: '127.0.0.1', port: portOf(server) }, 2000);
+    try {
+        await client.chgAutoAdd([original]);
+        const req = seen[0];
+        assert.equal(req.readIntLE(0, 4), 2134);
+        const r = new CtrlCmdReader(req.subarray(8));
+        assert.equal(r.readUshort(), EDCB_CTRL_CMD_VER);
+        // 要求の本文を、読み取り側で読み戻して同じ値になる
+        const body = req.subarray(8 + 2);
+        const raw = body;
+        const w = new CtrlCmdWriter();
+        w.writeVector(writeAutoAddData, [original]);
+        assert.equal(raw.toString('hex'), w.toBuffer().toString('hex'));
+        // 生の値 (キーワードの接頭辞・読み飛ばした検索条件・末尾) がそのまま入っている
+        assert.ok(raw.includes(Buffer.from([0xde, 0xad, 0xbe, 0xef, 0x01, 0x02])));
+        assert.ok(raw.includes(Buffer.from([0xaa, 0xbb])));
+    } finally {
+        server.close();
+    }
+    const failing = await startCtrlServer((req, socket) => socket.end(frameResponse(0, Buffer.alloc(0))));
+    const c2 = new CtrlCmdClient({ host: '127.0.0.1', port: portOf(failing) }, 2000);
+    try {
+        await assert.rejects(() => c2.chgAutoAdd([original]), CtrlCmdError);
+    } finally {
+        failing.close();
+    }
+});
+
+test('chgProtectRecInfo (2019) は保護の印つきの録画済み情報を送る。writeRecFileInfo と readRecFileInfo は往復する', async () => {
+    const start = Date.UTC(2026, 11, 12, 1, 0, 0);
+    const info = { id: 7, recFilePath: 'F:\\EDCB\\a.ts', title: 'あ', startTime: start, durationSec: 1800, serviceName: 'NHK', onid: 1, tsid: 2, sid: 3, eid: 4, drops: 5n, scrambles: 1n, recStatus: 1, startTimeEpg: start, comment: '録画終了', programInfo: '番組', errInfo: 'ログ', protectFlag: true };
+    const w = new CtrlCmdWriter();
+    writeRecFileInfo(w, info, true);
+    assert.deepEqual(readRecFileInfo(new CtrlCmdReader(w.toBuffer())), info);
+
+    const seen = [];
+    const server = await okServer(seen);
+    const client = new CtrlCmdClient({ host: '127.0.0.1', port: portOf(server) }, 2000);
+    try {
+        await client.chgProtectRecInfo([info]);
+        assert.equal(seen[0].readIntLE(0, 4), 2019);
+        const r = new CtrlCmdReader(seen[0].subarray(8));
+        assert.equal(r.readUshort(), EDCB_CTRL_CMD_VER);
+        const list = r.readVector(readRecFileInfo);
+        assert.equal(list.length, 1);
+        assert.equal(list[0].protectFlag, true);
+        assert.equal(list[0].errInfo, 'ログ');
     } finally {
         server.close();
     }

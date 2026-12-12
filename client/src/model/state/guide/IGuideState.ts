@@ -58,6 +58,8 @@ export default interface IGuideState {
     createProgramDoms(isSingleStation: boolean): void;
     getProgramPosition(programId: apid.ProgramId): ProgramPosition | null;
     setReminderProgramIds(programIds: number[]): void;
+    /** EDCB で予約済み (有効) の番組の印を更新する */
+    setEdcbProgramIds(programIds: number[]): void;
     updateVisible(content: HTMLElement): void;
     updateGenre(): void;
     updateReserves(): void;
