@@ -74,7 +74,11 @@ class EdcbAutoAddMatches extends Vue {
             this.stale = false;
         } catch (err) {
             console.error(err);
-            if (generation === this.generation) this.errorMessage = describeEdcbControlError(err).message;
+            if (generation === this.generation) {
+                const view = describeEdcbControlError(err);
+                // 汎用の文言 (予約の操作に失敗…) は、この確認には合わないので言い換える
+                this.errorMessage = view.kind === 'other' ? '選ばれる番組を確認できませんでした。' : view.message;
+            }
         } finally {
             if (generation === this.generation) this.loading = false;
         }

@@ -8,7 +8,7 @@
         </v-card-title>
         <v-card-text>
             <div class="text-body-2 text-medium-emphasis mb-2">
-                EPGStation のルールとは別に、EDCB が録画している自動予約です。EDCB を開かなくても、ここで有効/無効・編集・削除・ルールへのコピーができます。
+                EPGStation のルールとは別に、EDCB が録画している自動予約です。EDCB を開かなくても、ここで有効/無効・編集・削除・ルールへのコピーができます。有効にする・条件を変えると、EDCB が条件に合う番組をすぐ予約します。
             </div>
             <v-text-field v-model="keyword" density="compact" hide-details clearable label="キーワードで絞り込み" prepend-inner-icon="mdi-magnify" class="mb-2" aria-label="EDCB の自動予約を絞り込み"></v-text-field>
             <v-alert v-if="errorMessage !== ''" type="warning" density="compact" variant="tonal" class="mb-2" role="status">{{ errorMessage }}</v-alert>
@@ -172,7 +172,7 @@ class EdcbRuleAutoAdds extends Vue {
         try {
             await this.apiModel.chgControlAutoAdd(item.id, { enabled: item.disabled === true });
             await this.load();
-            this.snackbarState.open({ text: item.disabled === true ? '自動予約を有効にしました' : '自動予約を無効にしました' });
+            this.snackbarState.open({ text: item.disabled === true ? '自動予約を有効にしました (条件に合う番組は EDCB がすぐ予約します)' : '自動予約を無効にしました' });
         } catch (err) {
             console.error(err);
             this.snackbarState.open({ color: 'error', text: describeEdcbControlError(err).message });
@@ -202,7 +202,7 @@ class EdcbRuleAutoAdds extends Vue {
     }
 
     public async onSaved(): Promise<void> {
-        this.snackbarState.open({ text: 'EDCB の自動予約を更新しました' });
+        this.snackbarState.open({ text: 'EDCB の自動予約を更新しました (条件に合う番組は EDCB が再評価して予約します)' });
         await this.load();
     }
 

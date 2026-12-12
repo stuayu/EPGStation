@@ -4,7 +4,7 @@
             <v-card-title class="text-subtitle-1">EDCB の自動予約を編集</v-card-title>
             <v-card-text>
                 <v-alert type="info" density="compact" variant="tonal" class="mb-3">
-                    変更は EDCB の自動予約にそのまま反映されます (EDCB を操作する必要はありません)。変更した項目だけが送られます。
+                    変更は EDCB の自動予約にそのまま反映されます (EDCB を操作する必要はありません)。変更した項目だけが送られます。保存すると EDCB が自動予約を再評価し、条件に合う番組をすぐ予約することがあります (下の「この条件で予約される番組」で、先に確認できます)。
                 </v-alert>
 
                 <v-switch v-model="form.enabled" color="primary" density="compact" hide-details label="自動予約を有効にする"></v-switch>
