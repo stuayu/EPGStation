@@ -12,11 +12,12 @@ import IWorkDictionary from './IWorkDictionary';
 import ISeriesRecordingRepairer, { SeriesRepairOutcome } from './ISeriesRecordingRepairer';
 import ISeriesResolver, { SeriesResolveTrace } from './ISeriesResolver';
 import { parseSeriesInfo } from './SeriesNormalizer';
+import { hasOneExplicitEpisode, syobocalTitleProof } from './SyobocalEpisodeTitleProof';
 import { classifyFailureReason, evaluateLinkCompleteness, SeriesRepairReason } from './SeriesRepairPolicy';
 import { programConfidence } from './SeriesResolver';
 
 // 補完の判定に使う話数の値 (SeriesEpisode の一部)
-type EpisodeState = Pick<SeriesEpisode, 'id' | 'episodeNumber' | 'title'>;
+type EpisodeState = Pick<SeriesEpisode, 'id' | 'seriesId' | 'seasonNumber' | 'episodeNumber' | 'title'>;
 
 /**
  * 録画 1 件の自動メタデータ補完 (SERIES-04)。
@@ -163,9 +164,18 @@ export default class SeriesRecordingRepairer implements ISeriesRecordingRepairer
             } catch (err) {
                 return this.transient(err instanceof Error ? err.message : String(err));
             }
-            if (subTitle !== null) {
-                await this.seriesDB.fillEpisodeMetadata(episode.id, { title: subTitle }, Date.now());
-                episode = { ...episode, title: subTitle };
+            if (subTitle !== null && subTitle.trim() !== '') {
+                const proof = sameWork && program?.viaKeyStation !== true && program?.exactStart === true &&
+                    program.count === episode.episodeNumber && episode.seriesId === series.id &&
+                    parseSeriesInfo(series.title).seasonNumber === episode.seasonNumber &&
+                    !parsed.isSpecial && hasOneExplicitEpisode(recorded.name) && parsed.episodeNumber === episode.episodeNumber
+                    ? syobocalTitleProof(series.syobocalTid, episode.seasonNumber, episode.episodeNumber)
+                    : null;
+                const value = proof === null
+                    ? { title: subTitle.trim() }
+                    : { title: subTitle.trim(), titleSyobocalKey: proof };
+                await this.seriesDB.fillEpisodeMetadata(episode.id, value, Date.now());
+                episode = (await this.seriesDB.findEpisodeById(episode.id)) ?? episode;
             }
         }
 
