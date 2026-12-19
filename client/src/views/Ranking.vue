@@ -2,7 +2,7 @@
     <v-main>
         <TitleBar title="人気番組ランキング"></TitleBar>
         <v-container class="ranking-page">
-            <RankingFilter :filter="rankingState.getFilter()" :regions="regions" v-on:change="onChangeFilter"></RankingFilter>
+            <RankingFilter :filter="rankingState.getFilter()" :regions="regions" v-on:change="onChangeFilter" v-on:reset="onResetFilter"></RankingFilter>
 
             <v-alert v-if="isToruDisabled === true" type="info" variant="tonal" density="compact" class="my-3">
                 <div class="d-flex align-center flex-wrap ga-2">
@@ -63,8 +63,11 @@ import { toDialogReserve } from '@/util/ToruDisplayUtil.mjs';
 import { resolveToruErrorLink, resolveToruSetupGuide } from '@/util/ToruSetupUtil.mjs';
 import type { ToruSetupGuide } from '@/util/ToruSetupUtil.mjs';
 import { canOpenServerSettings } from '@/util/ServerSettingsAccessUtil';
+import IAuthApiModel from '@/model/api/auth/IAuthApiModel';
+import { rankingStorageKey, restoreRankingPageFilter, saveRankingPageFilter } from '@/util/RankingPagePreferences.mjs';
+import { withTimeout } from '@/util/AsyncTimeoutUtil';
 import * as apid from '../../../api';
-import { Component, Vue, toNative } from 'vue-facing-decorator';
+import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 
 /**
  * 人気番組ランキング (/ranking)。絞り込み・並び替え・ページングはすべてサーバ側
@@ -73,6 +76,16 @@ import { Component, Vue, toNative } from 'vue-facing-decorator';
     components: { ProgramDialog, RankingFilter, RankingItemCard, TitleBar },
 })
 class Ranking extends Vue {
+    private authApi = container.get<IAuthApiModel>('IAuthApiModel');
+    private preferencesKey: string | null = null;
+    private preferencesReady = false;
+
+    private getPreferencesStorage(): Storage | null {
+        try { return window.localStorage; } catch { return null; }
+    }
+
+    private disposed = false;
+
     public pageSize: number = RANKING_PAGE_SIZE;
     public maxItems: number = RANKING_MAX_ITEMS;
     public regions: number[] = [];
@@ -91,11 +104,11 @@ class Ranking extends Vue {
     private socketIoModel: ISocketIOModel = container.get<ISocketIOModel>('ISocketIOModel');
 
     get items(): ToruRankingItem[] {
-        return this.rankingState.getItems();
+        return this.preferencesReady ? this.rankingState.getItems() : [];
     }
 
     get total(): number | null {
-        return this.rankingState.getTotal();
+        return this.preferencesReady ? this.rankingState.getTotal() : null;
     }
 
     get hasMore(): boolean {
@@ -125,6 +138,10 @@ class Ranking extends Vue {
         this.socketIoModel.onConnect(this.onSocketConnect);
         document.addEventListener('visibilitychange', this.onVisibilityChange, false);
 
+        const auth = await withTimeout(this.authApi.getStatus(), 3000).catch(() => null);
+        if (this.disposed) return;
+        const scope = auth?.user ? `user-${auth.user.id}` : auth?.enabled === false ? 'local' : null;
+        this.preferencesKey = rankingStorageKey(scope);
         const status = await this.toruState.fetchStatus();
         if (status !== null) {
             this.regions = status.regions;
@@ -139,12 +156,13 @@ class Ranking extends Vue {
             console.error(err);
         }
 
-        if (this.isToruDisabled === false && this.items.length === 0) {
-            await this.load(() => this.rankingState.fetchFirst());
-        }
+        if (this.disposed) return;
+        this.preferencesReady = true;
+        if (!this.isToruDisabled) await this.applySavedFilter();
     }
 
     public beforeUnmount(): void {
+        this.disposed = true;
         this.socketIoModel.offUpdateState(this.onUpdateStatus);
         this.socketIoModel.offConnect(this.onSocketConnect);
         document.removeEventListener('visibilitychange', this.onVisibilityChange, false);
@@ -155,7 +173,22 @@ class Ranking extends Vue {
      * @param partial: Partial<RankingFilter>
      */
     public async onChangeFilter(partial: Partial<RankingFilterType>): Promise<void> {
-        await this.load(() => this.rankingState.setFilter(partial));
+        const request = this.rankingState.setFilter(partial);
+        saveRankingPageFilter(this.getPreferencesStorage(), this.preferencesKey, this.rankingState.getFilter(), this.$route.query);
+        await this.load(() => request);
+    }
+
+    public async onResetFilter(): Promise<void> {
+        saveRankingPageFilter(this.getPreferencesStorage(), this.preferencesKey, null, this.$route.query);
+        const defaults = restoreRankingPageFilter(null, null, this.$route.query);
+        await this.load(() => this.rankingState.setFilter(defaults));
+    }
+
+    @Watch('$route.query', { deep: true })
+    public async applySavedFilter(): Promise<void> {
+        if (!this.preferencesReady || this.isToruDisabled) return;
+        const filter = restoreRankingPageFilter(this.getPreferencesStorage(), this.preferencesKey, this.$route.query);
+        await this.load(() => this.rankingState.setFilter(filter));
     }
 
     public async loadMore(): Promise<void> {
@@ -197,7 +230,7 @@ class Ranking extends Vue {
     }
 
     private async refreshReservations(): Promise<void> {
-        if (this.items.length === 0 || this.isToruDisabled === true) return;
+        if (!this.preferencesReady || this.isToruDisabled) return;
         try {
             await this.rankingState.refreshLoaded();
         } catch (err) {

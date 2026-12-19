@@ -1,6 +1,7 @@
 <template>
-    <div class="search-option mx-auto">
-        <v-switch :model-value="searchState.isTimeSpecification" label="時刻指定" class="my-3" @update:model-value="(value: boolean | null) => searchState.setTimeSpecification(value)"></v-switch>
+    <div class="search-option mx-auto" :class="{ 'rule-editor-conditions': ruleEditor }">
+        <h2 v-if="ruleEditor" class="rule-step-heading">1. 録画する番組の条件</h2>
+        <v-switch :model-value="searchState.isTimeSpecification" label="時刻を指定するルール" class="my-3" @update:model-value="(value: boolean | null) => searchState.setTimeSpecification(value)"></v-switch>
         <v-select
             v-if="searchState.isTimeSpecification === false"
             class="toru-sort-select my-2"
@@ -15,7 +16,9 @@
         <v-card v-if="searchState.isTimeSpecification === false">
             <div class="pa-4">
                 <SearchOptionRow title="キーワード">
-                    <v-text-field v-model="searchOptionValue.keyword" label="keyword" clearable v-on:keydown.enter="onKeywordEnter" ref="keyword"></v-text-field>
+                    <v-text-field v-model="searchOptionValue.keyword" label="番組名・キーワード" clearable v-on:keydown.enter="onKeywordEnter" ref="keyword"></v-text-field>
+                    <details class="rule-disclosure" :open="!ruleEditor">
+                        <summary v-show="ruleEditor">キーワードの詳細設定</summary>
                     <div class="d-flex flex-wrap">
                         <v-checkbox v-model="searchOptionValue.keywordOption.keyCS" class="mx-1 my-0" label="大小区別"></v-checkbox>
                         <v-checkbox v-model="searchOptionValue.keywordOption.keyRegExp" class="mx-1 my-0" label="正規表現"></v-checkbox>
@@ -26,9 +29,12 @@
                     <v-alert v-if="searchOptionValue.keywordOption.keyRegExp && ruleSearchCapabilities?.regexp === false" type="warning" density="compact">この SQLite では正規表現検索を利用できません。</v-alert>
                     <v-alert v-if="searchOptionValue.keywordOption.keyCS && ruleSearchCapabilities?.caseSensitive === false" type="warning" density="compact">この SQLite では大小文字を区別できません。</v-alert>
                     <v-checkbox v-model="searchOptionValue.isFuzzy" class="mx-1 my-0" label="あいまい検索"></v-checkbox>
+                    </details>
                 </SearchOptionRow>
+                <details class="rule-disclosure" :open="!ruleEditor">
+                    <summary v-show="ruleEditor">除外キーワード</summary>
                 <SearchOptionRow title="除外キーワード">
-                    <v-text-field v-model="searchOptionValue.ignoreKeyword" label="ignore keyword" clearable v-on:keydown.enter="onKeywordEnter"></v-text-field>
+                    <v-text-field v-model="searchOptionValue.ignoreKeyword" label="除外するキーワード" clearable v-on:keydown.enter="onKeywordEnter"></v-text-field>
                     <div class="d-flex flex-wrap">
                         <v-checkbox v-model="searchOptionValue.ignoreKeywordOption.keyCS" class="mx-1 my-0" label="大小区別"></v-checkbox>
                         <v-checkbox v-model="searchOptionValue.ignoreKeywordOption.keyRegExp" class="mx-1 my-0" label="正規表現"></v-checkbox>
@@ -40,15 +46,18 @@
                     <v-alert v-if="searchOptionValue.ignoreKeywordOption.keyRegExp && ruleSearchCapabilities?.regexp === false" type="warning" density="compact">この SQLite では正規表現検索を利用できません。</v-alert>
                     <v-alert v-if="searchOptionValue.ignoreKeywordOption.keyCS && ruleSearchCapabilities?.caseSensitive === false" type="warning" density="compact">この SQLite では大小文字を区別できません。</v-alert>
                 </SearchOptionRow>
+                </details>
                 <SearchOptionRow title="放送局">
                     <v-checkbox v-model="searchOptionValue.isChannelExclusion" class="mx-1 my-0" label="選択した放送局を除外"></v-checkbox>
                     <v-select
                         :items="searchState.getChannelItems()"
                         v-model="searchOptionValue.channels"
-                        label="channel"
+                        label="対象の放送局"
                         multiple
                         clearable
                     ></v-select>
+                    <details class="rule-disclosure" :open="!ruleEditor">
+                        <summary v-show="ruleEditor">放送波の詳細設定</summary>
                     <div class="d-flex flex-wrap">
                         <v-checkbox
                             v-if="searchOptionValue.broadcastWave.GR.isShow"
@@ -327,7 +336,10 @@
                             label="CS4K"
                         ></v-checkbox>
                     </div>
+                    </details>
                 </SearchOptionRow>
+                <details class="rule-disclosure" :open="!ruleEditor">
+                    <summary v-show="ruleEditor">ジャンル・曜日・時間帯など</summary>
                 <SearchOptionRow title="ジャンル">
                     <v-checkbox v-model="searchOptionValue.isGenreExclusion" class="mx-1 my-0" label="選択したジャンルを除外"></v-checkbox>
                     <SearchGenreOption></SearchGenreOption>
@@ -427,12 +439,13 @@
                         <v-checkbox v-model="searchOptionValue.isFree" class="mx-1 my-0" label="無料放送"></v-checkbox>
                     </div>
                 </SearchOptionRow>
+                </details>
             </div>
             <v-divider></v-divider>
             <v-card-actions>
                 <v-spacer></v-spacer>
                 <v-btn v-on:click="onClickClear" variant="text" color="error">クリア</v-btn>
-                <v-btn v-on:click="onClickSearch" variant="text" color="primary">検索</v-btn>
+                <v-btn v-on:click="onClickSearch" :variant="ruleEditor ? 'flat' : 'text'" color="primary">{{ ruleEditor ? '対象番組を確認' : '検索' }}</v-btn>
             </v-card-actions>
         </v-card>
         <v-card v-else>
@@ -503,6 +516,9 @@ import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
     },
 })
 class SearchOption extends Vue {
+    @Prop({ default: false })
+    public ruleEditor!: boolean;
+
     public serverConfig: IServerConfigModel = container.get<IServerConfigModel>('IServerConfigModel');
     public ignoreKeywordMatchItems = [
         { title: 'すべて含む場合に除外', value: 'all' },
@@ -622,4 +638,38 @@ export default toNative(SearchOption);
             margin: 0 !important
         .v-messages
             display: none
+</style>
+
+<style lang="sass" scoped>
+.rule-step-heading
+    font-size: clamp(1.05rem, 2vw, 1.25rem)
+    line-height: 1.4
+    padding-top: 12px
+
+.rule-editor-conditions
+    .rule-disclosure
+        margin-top: 8px
+        border: 1px solid rgba(var(--v-theme-on-surface), .16)
+        padding: 0 10px
+        border-radius: 8px
+
+        summary
+            min-height: 44px
+            line-height: 1.35
+            padding-block: 12px
+            cursor: pointer
+
+        &[open]
+            padding-bottom: 10px
+
+    .v-btn
+        min-height: 44px
+
+    @media screen and (max-width: 800px)
+        :deep(.wrap)
+            display: block
+
+            > .title, > .content
+                width: auto
+                min-width: 0
 </style>

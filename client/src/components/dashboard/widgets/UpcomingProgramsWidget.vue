@@ -13,19 +13,33 @@
                 {{ tab.title }}<span class="schedule-tab__count">{{ tab.count }}</span>
             </v-tab>
         </v-tabs>
-        <WidgetStatus v-if="status === 'ready' && rows.length === 0" state="empty" message="この放送波の放送予定の番組はありません"></WidgetStatus>
-        <v-list v-else-if="status === 'ready'" lines="two" density="compact" class="py-0">
-            <v-list-item v-for="row in rows" :key="row.key" class="px-2 schedule-row" v-on:click="gotoGuide">
-                <template #prepend>
-                    <span class="schedule-logo" aria-hidden="true">
-                        <img v-if="row.logoSrc !== null" :src="row.logoSrc" loading="lazy" decoding="async" alt="" class="schedule-logo__img">
-                        <v-icon v-else size="18" class="schedule-logo__fallback">mdi-television</v-icon>
-                    </span>
-                </template>
-                <v-list-item-title class="text-body-2 schedule-name">{{ row.programName }}</v-list-item-title>
-                <v-list-item-subtitle class="text-caption">{{ channelLabel(row) }} ・ {{ row.timeText }}</v-list-item-subtitle>
-            </v-list-item>
-        </v-list>
+        <WidgetStatus v-if="status === 'ready' && visibleRows.length === 0" state="empty" message="この放送波の放送予定の番組はありません"></WidgetStatus>
+        <div v-else-if="status === 'ready'" class="schedule-timeline">
+            <section v-for="group in groups" :key="group.day" :aria-label="group.label">
+                <h3 class="schedule-day">{{ group.label }}</h3>
+                <ul class="schedule-list">
+                    <li v-for="row in group.rows" :key="row.key">
+                        <button type="button" class="schedule-row" @click="gotoProgram(row)">
+                            <span class="schedule-time">{{ row.timeText }}</span>
+                            <span class="schedule-main">
+                                <span class="schedule-name">{{ row.programName }}</span>
+                                <span class="schedule-meta">
+                                    <span>{{ channelLabel(row) }}</span>
+                                    <span v-if="row.reserveLabel !== null" class="schedule-reserve">{{ row.reserveLabel }}</span>
+                                    <span v-if="countsEnabled" class="schedule-count">{{ countLabel(row) }}</span>
+                                </span>
+                            </span>
+                        </button>
+                    </li>
+                </ul>
+            </section>
+            <div v-if="visibleRows.length > previewCount" class="schedule-more">
+                <v-btn size="small" variant="text" color="primary" min-height="42" :aria-expanded="expanded" @click="expanded = !expanded">
+                    {{ expanded ? '折りたたむ' : 'すべて見る' }}
+                </v-btn>
+                <v-btn v-if="expanded && visibleRows.length > settings.limit" size="small" variant="text" min-height="42" @click="gotoGuide">番組表を開く</v-btn>
+            </div>
+        </div>
     </div>
 </template>
 
@@ -38,12 +52,14 @@ import {
     getBroadcastWaveGroup,
     matchesChannelType,
 } from '@/components/dashboard/widgets/widgetScheduleFlags';
-import { isNonProgramTitle, isDisplayableScheduleService, isUpcomingProgramInRange, mergeSameProgramRows } from '@/components/dashboard/widgets/widgetScheduleFilter';
+import { isNonProgramTitle, isDisplayableScheduleService, isUpcomingProgramInRange } from '@/components/dashboard/widgets/widgetScheduleFilter';
 import container from '@/model/ModelContainer';
 import IScheduleApiModel from '@/model/api/schedule/IScheduleApiModel';
 import ISocketIOModel from '@/model/socketio/ISocketIOModel';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import DateUtil from '@/util/DateUtil';
+import IToruState from '@/model/state/toru/IToruState';
+import { upcomingGroups } from './upcomingProgramPresentation';
 import Util from '@/util/Util';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../../api';
@@ -51,7 +67,9 @@ import { ChannelTypeFilter, UpcomingProgramsSettings } from './widgetSettings';
 
 interface ScheduleRow {
     key: string;
-    logoSrc: string | null;
+    programIds: apid.ProgramId[];
+    channelId: apid.ChannelId;
+    channelType: string;
     channelName: string;
     programName: string;
     startAt: number;
@@ -64,6 +82,8 @@ interface ScheduleRow {
 
 const HOUR_MS = 60 * 60 * 1000;
 const REFRESH_INTERVAL_MS = 60 * 1000;
+const PREVIEW_ROWS = 5;
+const MAX_TORU_LOOKUPS = 250;
 
 /**
  * 放送予定の番組ウィジェット: これから放送される番組を期間・放送波・ジャンルで絞って時刻順に出す
@@ -77,12 +97,19 @@ class UpcomingProgramsWidget extends Vue {
     @Prop({ required: true })
     public settings!: UpcomingProgramsSettings;
 
+    @Prop({ default: null })
+    public dashboardData!: apid.DashboardData | null;
+
+    public expanded: boolean = false;
+    public toruRevision: number = 0;
+
     public status: 'loading' | 'ready' | 'empty' | 'error' = 'loading';
     public message: string = '';
     /** 絞り込み前 (件数制限前) の全行。タブの件数と切り替えに使う */
     public allRows: ScheduleRow[] = [];
     public selectedTab: ChannelTypeFilter = 'all';
 
+    private toruState: IToruState = container.get<IToruState>('IToruState');
     private scheduleApiModel: IScheduleApiModel = container.get<IScheduleApiModel>('IScheduleApiModel');
     private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
     private socketIoModel: ISocketIOModel = container.get<ISocketIOModel>('ISocketIOModel');
@@ -95,6 +122,7 @@ class UpcomingProgramsWidget extends Vue {
     public created(): void {
         this.isDestroyed = false;
         this.socketIoModel.onUpdateProgram(this.onScheduleUpdated);
+        this.toruState.addChangeListener(this.onToruChanged);
         document.addEventListener('visibilitychange', this.onVisibilityChanged);
         this.refreshTimer = window.setInterval(this.onRefreshTimer, REFRESH_INTERVAL_MS);
         void this.fetchData();
@@ -105,6 +133,7 @@ class UpcomingProgramsWidget extends Vue {
         this.refreshRequested = false;
         this.requestGeneration += 1;
         this.socketIoModel.offUpdateProgram(this.onScheduleUpdated);
+        this.toruState.removeChangeListener(this.onToruChanged);
         document.removeEventListener('visibilitychange', this.onVisibilityChanged);
         if (this.refreshTimer !== null) {
             window.clearInterval(this.refreshTimer);
@@ -133,12 +162,78 @@ class UpcomingProgramsWidget extends Vue {
         return tabs;
     }
 
-    /** 選択中のタブに合う行を、件数制限までに絞って出す */
-    public get rows(): ScheduleRow[] {
+    public get visibleRows(): ScheduleRow[] {
         const selected = this.tabs.length === 0 ? 'all' : this.selectedTab;
-        const rows = selected === 'all' ? this.allRows : this.allRows.filter((row) => row.wave === selected);
+        return selected === 'all' ? this.allRows : this.allRows.filter(row => row.wave === selected);
+    }
 
-        return rows.slice(0, this.settings.limit);
+    public get previewCount(): number {
+        return Math.min(PREVIEW_ROWS, this.settings.limit);
+    }
+
+    public get countsEnabled(): boolean {
+        void this.toruRevision;
+        return this.toruState.isEnabled();
+    }
+
+    public get groups() {
+        void this.toruRevision;
+        const reserved = new Map<apid.ProgramId, string>();
+        for (const item of this.dashboardData?.upcomingReserves.reserves ?? []) {
+            if (item.programId === undefined || item.isSkip) continue;
+            const label = item.isConflict ? '予約競合' : '予約済み';
+            if (label === '予約済み' || !reserved.has(item.programId)) reserved.set(item.programId, label);
+        }
+        const view = this.visibleRows.map(row => {
+            let current: number | null = null;
+            let previous: number | null = null;
+            const labels: string[] = [];
+            for (const id of row.programIds) {
+                const label = reserved.get(id);
+                if (label !== undefined) labels.push(label);
+                if (!this.countsEnabled) continue;
+                const count = this.toruState.getCount(id);
+                if (count === undefined || !Number.isFinite(count.count) || count.count < 0) continue;
+                if (count.stale || this.toruState.isStale(id)) previous = Math.max(previous ?? 0, count.count);
+                else current = Math.max(current ?? 0, count.count);
+            }
+            return {
+                ...row,
+                toruCount: current ?? previous,
+                toruStale: current === null && previous !== null,
+                reserveLabel: labels.includes('予約済み') ? '予約済み' : labels[0] ?? null,
+            };
+        });
+        return upcomingGroups(view, this.settings.sortBy, this.expanded ? this.settings.limit : this.previewCount, Date.now());
+    }
+
+    public countLabel(row: { toruCount: number | null; toruStale: boolean }): string {
+        if (row.toruCount === null) return 'トル未取得';
+        return `${row.toruStale ? '旧 ' : ''}${row.toruCount}トル`;
+    }
+
+    public onToruChanged(ids: apid.ProgramId[]): void {
+        const changed = new Set(ids);
+        if (this.allRows.some(row => row.programIds.some(id => changed.has(id)))) this.toruRevision++;
+    }
+
+    @Watch('selectedTab')
+    public onTabChanged(): void {
+        this.expanded = false;
+        void this.fetchVisibleCounts();
+    }
+
+    private async fetchVisibleCounts(): Promise<void> {
+        if (this.isDestroyed || this.visibleRows.length === 0) return;
+        try {
+            await this.toruState.fetchStatus();
+            if (this.isDestroyed) return;
+            this.toruRevision++;
+            const ids = Array.from(new Set(this.visibleRows.flatMap(row => row.programIds))).slice(0, MAX_TORU_LOOKUPS);
+            if (this.toruState.isEnabled() && ids.length > 0) await this.toruState.fetchCounts(ids);
+        } catch {
+            // トル数は付加情報。未取得でも放送予定を表示する。
+        }
     }
 
     public onScheduleUpdated(): void {
@@ -173,7 +268,7 @@ class UpcomingProgramsWidget extends Vue {
         }
 
         this.isFetching = true;
-        this.status = 'loading';
+        if (this.allRows.length === 0) this.status = 'loading';
         try {
             const isHalfWidth = this.setting.getSavedValue().isHalfWidthDisplayed;
             const now = Date.now();
@@ -208,20 +303,33 @@ class UpcomingProgramsWidget extends Vue {
                     }
                     rows.push({
                         key: `${schedule.channel.id}-${program.id}`,
-                        logoSrc: schedule.channel.hasLogoData === true ? `./api/channels/${schedule.channel.id}/logo` : null,
+                        programIds: [program.id],
+                        channelId: schedule.channel.id,
+                        channelType: schedule.channel.channelType,
                         channelName: schedule.channel.name,
                         programName: program.name,
                         startAt: program.startAt,
                         endAt: program.endAt,
                         channelCount: 1,
                         wave: getBroadcastWaveGroup(schedule.channel),
-                        timeText: `${DateUtil.format(DateUtil.getJaDate(new Date(program.startAt)), 'MM/dd hh:mm')}`,
+                        timeText: `${DateUtil.format(DateUtil.getJaDate(new Date(program.startAt)), 'hh:mm')}`,
                     });
                 }
             }
 
             rows.sort((a, b) => a.startAt - b.startAt);
-            const mergedRows = mergeSameProgramRows(rows);
+            const bySimulcast = new Map<string, ScheduleRow>();
+            for (const row of rows) {
+                const key = JSON.stringify([row.wave, row.programName, row.startAt, row.endAt]);
+                const first = bySimulcast.get(key);
+                if (first) {
+                    first.channelCount++;
+                    first.programIds.push(...row.programIds);
+                } else {
+                    bySimulcast.set(key, row);
+                }
+            }
+            const mergedRows = [...bySimulcast.values()];
             if (this.isDestroyed || requestGeneration !== this.requestGeneration) {
                 return;
             }
@@ -232,6 +340,7 @@ class UpcomingProgramsWidget extends Vue {
             }
             this.status = mergedRows.length === 0 ? 'empty' : 'ready';
             this.message = mergedRows.length === 0 ? '条件に合う放送予定の番組はありません' : '';
+            void this.fetchVisibleCounts();
         } catch (err) {
             if (this.isDestroyed || requestGeneration !== this.requestGeneration) {
                 return;
@@ -267,6 +376,15 @@ class UpcomingProgramsWidget extends Vue {
         return program.genre1 === this.settings.genre || program.genre2 === this.settings.genre;
     }
 
+    public gotoProgram(row: ScheduleRow): void {
+        const query: Record<string, string> = {
+            time: DateUtil.format(DateUtil.getJaDate(new Date(row.startAt)), 'YYMMddhh'),
+            programId: String(row.programIds[0]),
+        };
+        if (this.setting.getSavedValue().isEnableDisplayForEachBroadcastWave === true) query.type = row.channelType;
+        void Util.move(this.$router, { path: '/guide', query });
+    }
+
     public gotoGuide(): void {
         Util.move(this.$router, { path: '/guide' });
     }
@@ -276,40 +394,61 @@ export default toNative(UpcomingProgramsWidget);
 </script>
 
 <style lang="sass" scoped>
-// 局ロゴを左に置く。ロゴが無い局は汎用アイコンで同じ幅を保つ (行の文字位置をそろえる)
+.schedule-day
+    font-size: .82rem
+    font-weight: 700
+    margin: .4rem .35rem .12rem
+.schedule-list
+    list-style: none
+    padding: 0
 .schedule-row
-    min-height: 56px
-    border-radius: 10px
-    margin-bottom: 2px
-    @media (hover: none)
+    width: 100%
+    min-width: 0
+    min-height: 48px
+    display: grid
+    grid-template-columns: 3.2rem minmax(0, 1fr)
+    gap: .35rem
+    align-items: start
+    text-align: start
+    padding: .38rem .4rem
+    border-radius: .45rem
+    &:focus-visible
+        outline: 2px solid rgb(var(--v-theme-primary))
+        outline-offset: -2px
+    @media (hover: hover)
         &:hover
-            background: transparent
-.schedule-logo
-    display: inline-flex
-    align-items: center
-    justify-content: center
-    flex: 0 0 auto
-    width: 36px
-    height: 36px
-    margin-right: 8px
-    border-radius: 8px
-    background: rgb(var(--v-theme-surface-variant))
-    overflow: hidden
-    &__img
-        width: 100%
-        height: 100%
-        object-fit: contain
-    &__fallback
-        opacity: 0.6
+            background: rgb(var(--v-theme-surface-variant))
+.schedule-time
+    font-variant-numeric: tabular-nums
+    font-weight: 700
+    font-size: .83rem
+.schedule-main
+    display: grid
+    gap: .15rem
+    min-width: 0
+.schedule-meta
+    display: flex
+    flex-wrap: wrap
+    column-gap: .45rem
+    font-size: .72rem
+    overflow-wrap: anywhere
+.schedule-reserve
+    color: rgb(var(--v-theme-primary))
+    font-weight: 600
+.schedule-count
+    white-space: nowrap
+.schedule-more
+    display: flex
+    flex-wrap: wrap
+    gap: .15rem
+    justify-content: flex-end
 .schedule-tab__count
     margin-left: 4px
-    opacity: 0.7
-    font-size: 0.7rem
+    opacity: .7
+    font-size: .7rem
 .schedule-name
-    white-space: normal
-    display: -webkit-box
-    -webkit-line-clamp: 2
-    -webkit-box-orient: vertical
-    overflow: hidden
+    font-size: .86rem
+    line-height: 1.3
+    font-weight: 600
     overflow-wrap: anywhere
 </style>

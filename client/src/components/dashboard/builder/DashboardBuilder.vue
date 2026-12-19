@@ -62,6 +62,7 @@
                     :definition="selectedDefinition"
                     :device="device"
                     :can-duplicate="canDuplicateSelected"
+                    :settings-only="isWidgetSettingsShortcut"
                     v-on:title="onTitle"
                     v-on:update-rect="onUpdateRect"
                     v-on:toggle-hidden="onToggleHidden"
@@ -128,7 +129,7 @@
                 <v-card class="sheet-card">
                     <div class="sheet-grip d-flex justify-center pt-2"><span class="grip"></span></div>
                     <div class="d-flex align-center px-3 pb-1">
-                        <span class="text-subtitle-1 font-weight-medium flex-grow-1 min-w-0 sheet-title">ウィジェットの編集</span>
+                        <span class="text-subtitle-1 font-weight-medium flex-grow-1 min-w-0 sheet-title">{{ isWidgetSettingsShortcut ? '表示の設定' : 'ウィジェットの編集' }}</span>
                         <v-btn icon="mdi-close" variant="text" aria-label="閉じる" min-width="44" min-height="44" v-on:click="propertiesOpen = false"></v-btn>
                     </div>
                     <div class="sheet-body overflow-y-auto">
@@ -137,6 +138,7 @@
                             :definition="selectedDefinition"
                             :device="device"
                             :can-duplicate="canDuplicateSelected"
+                            :settings-only="isWidgetSettingsShortcut"
                             v-on:title="onTitle"
                             v-on:update-rect="onUpdateRect"
                             v-on:toggle-hidden="onToggleHidden"
@@ -149,6 +151,10 @@
                             </template>
                         </WidgetProperties>
                     </div>
+                    <v-card-actions v-if="isWidgetSettingsShortcut" class="justify-end ga-2">
+                        <v-btn variant="text" min-height="44" :disabled="saving" @click="onCancel">キャンセル</v-btn>
+                        <v-btn color="primary" min-height="44" :loading="saving" :disabled="!dirty || saving" @click="onSave">設定を保存</v-btn>
+                    </v-card-actions>
                 </v-card>
             </v-bottom-sheet>
         </div>
@@ -301,6 +307,9 @@ class DashboardBuilder extends Vue {
     @Prop({ default: null })
     public initialDevice!: DashboardDevice | null;
 
+    @Prop({ default: null })
+    public initialSelectedWidgetId!: string | null;
+
     /** 端末ごとの適用元の表示 (任意) */
     @Prop({ default: null })
     public inheritance!: Partial<Record<DashboardDevice, DashboardInheritance>> | null;
@@ -365,6 +374,10 @@ class DashboardBuilder extends Vue {
         return this.widgets.find(widget => widget.id === this.selectedId) ?? null;
     }
 
+    public get isWidgetSettingsShortcut(): boolean {
+        return this.initialSelectedWidgetId !== null && this.selectedId === this.initialSelectedWidgetId;
+    }
+
     public get selectedDefinition(): DashboardWidgetDefinition | null {
         const widget = this.selectedWidget;
         return widget ? (this.definitionList.find(def => def.type === widget.type) ?? null) : null;
@@ -404,6 +417,10 @@ class DashboardBuilder extends Vue {
         this.session = markRaw(new DashboardEditSession(this.layouts));
         this.draft = this.session.layouts;
         this.device = this.initialDevice ?? (this.isNarrow ? 'mobile' : 'desktop');
+        if (this.initialSelectedWidgetId !== null && this.widgets.some(widget => widget.id === this.initialSelectedWidgetId)) {
+            this.selectedId = this.initialSelectedWidgetId;
+            this.propertiesOpen = this.isNarrow;
+        }
     }
 
     public mounted(): void {
