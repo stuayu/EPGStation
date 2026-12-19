@@ -75,6 +75,6 @@ export default interface IGuideState {
     getTimes(): number[];
     getTimesLength(): number;
     getProgramDoms(): ProgramDomItem[];
-    getTitle(type?: string): string;
+    getTitle(type?: string, includeDate?: boolean): string;
     getSingleStationTitle(): string;
 }
