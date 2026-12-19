@@ -2,7 +2,7 @@
     <div class="dashboard-widget-renderer" :class="`device-${device}`" :style="{ '--dashboard-columns': columns }">
         <div class="dashboard-grid">
             <div v-for="item in items" :key="item.id" class="dashboard-grid-item" :data-widget-id="item.id" :data-widget-type="item.type" :style="item.style">
-                <DashboardWidgetItem :type="item.type" :settings="item.settings" :dashboard-data="dashboardData"></DashboardWidgetItem>
+                <DashboardWidgetItem :type="item.type" :settings="item.settings" :dashboard-data="dashboardData" :settings-shortcut="settingsAvailable" @configure="$emit('configure', item.id)"></DashboardWidgetItem>
             </div>
         </div>
     </div>
@@ -27,6 +27,7 @@ interface RenderItem {
  * 非表示 (hidden) のウィジェットは描かない。未知の種別も削除せず、保存値は変更しない。
  */
 @Component({
+    emits: ['configure'],
     components: {
         DashboardWidgetItem,
     },
@@ -37,6 +38,9 @@ class DashboardWidgetRenderer extends Vue {
 
     @Prop({ default: 'desktop' })
     public device!: DashboardGridDevice;
+
+    @Prop({ default: false })
+    public settingsAvailable!: boolean;
 
     @Prop({ default: null })
     public dashboardData!: apid.DashboardData | null;

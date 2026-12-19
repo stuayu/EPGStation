@@ -1,13 +1,19 @@
 <template>
     <v-main>
-        <TitleBar ref="title" :title="searchState.isEditingRule() === true ? 'ルール編集' : '検索'"></TitleBar>
+        <TitleBar ref="title" :title="isRuleEditor ? (typeof $route.query.rule === 'string' ? 'ルールを編集' : 'ルールを作成') : '検索'"></TitleBar>
         <transition name="page">
-            <div ref="appContent" class="app-content pa-3" v-bind:style="{ visibility: isVisible === true ? 'visible' : 'hidden' }" v-if="isShow === true">
-                <SearchOptionComponent ref="searchOption" v-if="searchState.searchOption !== null" v-on:search="search" v-on:clear="clear"></SearchOptionComponent>
+            <div ref="appContent" class="app-content pa-3" :inert="isRuleEditor && savingRule ? true : undefined" v-bind:style="{ visibility: isVisible === true ? 'visible' : 'hidden' }" v-if="isShow === true">
+                <nav v-if="isRuleEditor" class="rule-editor-nav mx-auto" aria-label="ルールを作成・編集する操作">
+                    <v-btn variant="text" prepend-icon="mdi-arrow-left" :disabled="savingRule" @click="cancel">戻る</v-btn>
+                    <v-btn v-if="hasRuleSettings" variant="tonal" color="primary" prepend-icon="mdi-tune-variant" @click="scrollToRuleOption">録画設定と保存へ</v-btn>
+                    <span v-else class="rule-editor-note">条件を入力して対象番組を確認すると、録画設定と保存に進めます。</span>
+                </nav>
+                <SearchOptionComponent ref="searchOption" v-if="searchState.searchOption !== null" :rule-editor="isRuleEditor" v-on:search="search" v-on:clear="clear"></SearchOptionComponent>
                 <SearchReserves v-if="searchState.isTimeSpecification === true" :reserves="searchState.getRuleReservesResult()"></SearchReserves>
                 <SearchResult ref="searchResult" v-if="searchState.isTimeSpecification === false" v-on:ruleOption="scrollToRuleOption"></SearchResult>
-                <SearchRuleOption ref="ruleOption" v-on:cancel="cancel" v-on:add="add" v-on:update="update"></SearchRuleOption>
-                <v-btn v-on:click="scrollToTop" icon size="large" class="position-fixed right-0 bottom-0 ma-4" color="pink">
+                <SearchRuleOption ref="ruleOption" :rule-editor="isRuleEditor" :saving="savingRule"
+                    v-on:cancel="cancel" v-on:add="add" v-on:update="update"></SearchRuleOption>
+                <v-btn v-if="!isRuleEditor" v-on:click="scrollToTop" icon size="large" class="position-fixed right-0 bottom-0 ma-4" color="pink" aria-label="画面上部へ">
                     <v-icon>mdi-chevron-up</v-icon>
                 </v-btn>
                 <div class="fab-space"></div>
@@ -31,6 +37,7 @@ import ISearchState, { EncodedOption, QuerySearchOption, ReserveOption, SaveOpti
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISettingStorageModel';
 import Util from '@/util/Util';
+import { hasRuleEditorBack, hasUnsavedRuleChanges, isRuleEditorQuery, ruleDraftKey } from '@/util/RuleEditorPresentation';
 import { cloneDeep } from 'lodash';
 import type { ComponentPublicInstance } from 'vue';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
@@ -62,6 +69,32 @@ interface PageInfo {
 class Search extends Vue {
     public isShow: boolean = false;
     public isVisible: boolean = false;
+    public savingRule = false;
+    private originalRuleDraft: string | null = null;
+
+    get isRuleEditor(): boolean {
+        return isRuleEditorQuery(this.$route.query);
+    }
+
+    get hasRuleSettings(): boolean {
+        return this.searchState.getSearchResult() !== null || this.searchState.isTimeSpecification;
+    }
+
+    private captureRuleDraft(): string {
+        const s = this.searchState;
+        return ruleDraftKey([s.isTimeSpecification, s.searchOption, s.timeReserveOption, s.reserveOption, s.saveOption, s.encodeOption]);
+    }
+
+    private hasDirtyRule(): boolean {
+        return this.isRuleEditor && hasUnsavedRuleChanges(this.originalRuleDraft, this.captureRuleDraft());
+    }
+
+    public onBeforeUnload(event: BeforeUnloadEvent): void {
+        if (this.savingRule || this.hasDirtyRule()) {
+            event.preventDefault();
+            event.returnValue = '';
+        }
+    }
 
     public searchState: ISearchState = container.get<ISearchState>('ISearchState');
     private scrollState: IScrollPositionState = container.get<IScrollPositionState>('IScrollPositionState');
@@ -76,11 +109,13 @@ class Search extends Vue {
     public created(): void {
         // socket.io イベント
         this.socketIoModel.onUpdateState(this.onUpdateStatus);
+        window.addEventListener('beforeunload', this.onBeforeUnload);
     }
 
     public beforeUnmount(): void {
         // socket.io イベント
         this.socketIoModel.offUpdateState(this.onUpdateStatus);
+        window.removeEventListener('beforeunload', this.onBeforeUnload);
 
         this.isShow = false;
     }
@@ -154,45 +189,39 @@ class Search extends Vue {
         this.clearPeriodState();
     }
 
-    public cancel() {
-        this.$router.back();
+    public cancel(): void {
+        if (this.savingRule) return;
+        this.leaveEditor();
     }
 
-    public async add(): Promise<void> {
-        try {
-            await this.searchState.addRule();
-            this.snackbarState.open({
-                color: 'success',
-                text: 'ルール追加に成功',
-            });
-
-            await Util.sleep(1000);
-            this.$router.back();
-        } catch (err) {
-            console.error(err);
-            this.snackbarState.open({
-                color: 'error',
-                text: 'ルール追加に失敗',
-            });
-        }
+    private leaveEditor(): void {
+        if (!this.isRuleEditor || hasRuleEditorBack(window.history.state?.back)) this.$router.back();
+        else void this.$router.replace({ path: '/rule' });
     }
 
-    public async update(): Promise<void> {
-        try {
-            await this.searchState.updateRule();
-            this.snackbarState.open({
-                color: 'success',
-                text: 'ルール更新に成功',
-            });
+    public async add(): Promise<void> { await this.saveRule(false); }
+    public async update(): Promise<void> { await this.saveRule(true); }
 
+    private async saveRule(update: boolean): Promise<void> {
+        if (this.savingRule) return;
+        this.savingRule = true;
+        const verb = update ? '更新' : '追加';
+        const submitted = this.isRuleEditor ? this.captureRuleDraft() : null;
+        try {
+            if (update) await this.searchState.updateRule();
+            else await this.searchState.addRule();
+            this.snackbarState.open({ color: 'success', text: `ルール${verb}に成功` });
             await Util.sleep(1000);
-            this.$router.back();
+            // A successful save is not an unsaved exit. The caller has not changed routes yet.
+            this.originalRuleDraft = submitted;
+            this.savingRule = false;
+            // If anything changed during the request, do not silently discard it.
+            if (!this.hasDirtyRule()) this.leaveEditor();
         } catch (err) {
             console.error(err);
-            this.snackbarState.open({
-                color: 'error',
-                text: 'ルール更新に失敗',
-            });
+            this.snackbarState.open({ color: 'error', text: `ルール${verb}に失敗` });
+        } finally {
+            this.savingRule = false;
         }
     }
 
@@ -233,7 +262,11 @@ class Search extends Vue {
     /**
      * ページ更新時に呼ばれる
      */
-    public handleBeforeRouteUpdate(to: Route, from: Route, next: () => void): void {
+    public handleBeforeRouteUpdate(to: Route, from: Route, next: (allow?: false) => void): void {
+        if (this.savingRule || (this.hasDirtyRule() && !window.confirm('ルールに未保存の変更があります。変更を破棄して移動しますか？'))) {
+            next(false);
+            return;
+        }
         this.savePageInfo();
         next();
     }
@@ -241,7 +274,11 @@ class Search extends Vue {
     /**
      * ページ離脱時に呼ばれる
      */
-    public handleBeforeRouteLeave(to: Route, from: Route, next: () => void): void {
+    public handleBeforeRouteLeave(to: Route, from: Route, next: (allow?: false) => void): void {
+        if (this.savingRule || (this.hasDirtyRule() && !window.confirm('ルールに未保存の変更があります。変更を破棄して移動しますか？'))) {
+            next(false);
+            return;
+        }
         this.savePageInfo();
         next();
     }
@@ -275,6 +312,7 @@ class Search extends Vue {
 
     @Watch('$route', { immediate: true, deep: true })
     public onUrlChange(): void {
+        this.originalRuleDraft = null;
         this.searchState.clear();
         this.isVisible = false;
         this.isShow = false;
@@ -399,6 +437,7 @@ class Search extends Vue {
             });
 
             // 初期化が完了してから描画させる
+            if (this.isRuleEditor) this.originalRuleDraft = this.captureRuleDraft();
             this.isVisible = true;
 
             // データ取得完了を通知
@@ -410,10 +449,10 @@ class Search extends Vue {
 }
 
 export default Object.assign(toNative(Search), {
-    beforeRouteUpdate(this: Search, to: Route, from: Route, next: () => void): void {
+    beforeRouteUpdate(this: Search, to: Route, from: Route, next: (allow?: false) => void): void {
             this.handleBeforeRouteUpdate(to, from, next);
         },
-    beforeRouteLeave(this: Search, to: Route, from: Route, next: () => void): void {
+    beforeRouteLeave(this: Search, to: Route, from: Route, next: (allow?: false) => void): void {
             this.handleBeforeRouteLeave(to, from, next);
         },
 });
@@ -425,4 +464,22 @@ export default Object.assign(toNative(Search), {
         .fab-space
             width: 100%
             height: 80px
+</style>
+
+<style lang="sass" scoped>
+.rule-editor-nav
+    display: flex
+    flex-wrap: wrap
+    align-items: center
+    gap: 6px
+    max-width: 800px
+    padding: 4px 0
+
+    .v-btn
+        min-height: 44px
+
+.rule-editor-note
+    flex: 1 1 220px
+    font-size: .875rem
+    color: rgba(var(--v-theme-on-surface), .82)
 </style>

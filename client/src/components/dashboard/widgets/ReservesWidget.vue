@@ -1,9 +1,21 @@
 <template>
     <div class="reserves-widget">
-        <WidgetStatus v-if="status !== 'ready'" :state="status" :message="message"></WidgetStatus>
-        <template v-else>
-            <ReservesCard :reserves="reserves" :flat="true" :isEditMode="false"></ReservesCard>
-            <div v-if="total > reserves.length" class="px-2 pb-2">
+        <WidgetStatus v-if="status === 'error' || (status !== 'ready' && rows.length === 0)" :state="status" :message="message"></WidgetStatus>
+        <template v-if="rows.length > 0">
+            <div v-for="row in rows" :key="row.kind + '-' + row.id">
+                <template v-if="row.kind === 'local'">
+                    <div v-if="row.edcb" class="px-3 pt-1"><v-chip size="x-small" color="primary" variant="tonal">EDCBにも予約</v-chip></div>
+                    <ReservesCard :reserves="[row.local]" :flat="true" :isEditMode="false"></ReservesCard>
+                </template>
+                <div v-else class="px-3 py-2" data-testid="dashboard-edcb-reserve">
+                    <v-chip size="x-small" color="primary" variant="tonal" class="me-1">EDCB</v-chip>
+                    <span class="text-body-2 font-weight-medium">{{ row.edcb.title }}</span>
+                    <div class="text-caption text-medium-emphasis">
+                        {{ row.edcb.stationName ? row.edcb.stationName + ' · ' : '' }}{{ formatEdcbTime(row.startAt) }}
+                    </div>
+                </div>
+            </div>
+            <div v-if="total > rows.length" class="px-2 pb-2">
                 <v-btn variant="text" block color="primary" size="small" @click="gotoReserves">もっと見る</v-btn>
             </div>
         </template>
@@ -13,6 +25,8 @@
 <script lang="ts">
 import ReservesCard from '@/components/reserves/ReservesCard.vue';
 import WidgetStatus from '@/components/dashboard/widgets/WidgetStatus.vue';
+import type IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
+import { EDCB_DASHBOARD_REFRESH_MS, mergeEdcbDashboardReserves, readEdcbReserves, type DashboardEdcbReserve } from './dashboardEdcb';
 import container from '@/model/ModelContainer';
 import IReservesApiModel from '@/model/api/reserves/IReservesApiModel';
 import ISocketIOModel from '@/model/socketio/ISocketIOModel';
@@ -45,7 +59,44 @@ class ReservesWidget extends Vue {
     public status: 'loading' | 'ready' | 'empty' | 'error' = 'loading';
     public message: string = '';
     public reserves: ReserveStateData[] = [];
-    public total: number = 0;
+    private edcbReserves: DashboardEdcbReserve[] = [];
+    private edcbApi = container.get<IEdcbApiModel>('IEdcbApiModel');
+    private edcbReadGeneration = 0;
+    private edcbTimer?: ReturnType<typeof setInterval>;
+
+    private get merged() {
+        const now = Date.now();
+        return mergeEdcbDashboardReserves(
+            this.reserves.map(local => ({ ...local.reserveItem, data: local })),
+            this.settings.status === 'normal' ? this.edcbReserves : [],
+            now,
+            now + this.settings.rangeDays * DAY_MS,
+        );
+    }
+
+    public get rows() {
+        return this.merged.slice(0, this.settings.limit).map(row => row.kind === 'local' ? { ...row, local: row.local.data } : row);
+    }
+
+    public get total(): number { return this.merged.length; }
+
+    public formatEdcbTime(at: number): string {
+        return new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(at);
+    }
+
+    private async fetchEdcb(): Promise<void> {
+        const generation = ++this.edcbReadGeneration;
+        if (this.settings.status !== 'normal') {
+            this.edcbReserves = [];
+            return;
+        }
+        try {
+            const rows = await readEdcbReserves(this.edcbApi);
+            if (generation === this.edcbReadGeneration) this.edcbReserves = rows;
+        } catch {
+            if (generation === this.edcbReadGeneration) this.edcbReserves = [];
+        }
+    }
 
     private reservesApiModel: IReservesApiModel = container.get<IReservesApiModel>('IReservesApiModel');
     private reserveStateUtil: IReserveStateUtil = container.get<IReserveStateUtil>('IReserveStateUtil');
@@ -55,15 +106,20 @@ class ReservesWidget extends Vue {
     public created(): void {
         this.socketIoModel.onUpdateState(this.onUpdateState);
         void this.fetchData();
+        void this.fetchEdcb();
+        this.edcbTimer = setInterval(() => { if (!document.hidden) void this.fetchEdcb(); }, EDCB_DASHBOARD_REFRESH_MS);
     }
 
     public beforeUnmount(): void {
         this.socketIoModel.offUpdateState(this.onUpdateState);
+        clearInterval(this.edcbTimer);
+        this.edcbReadGeneration++;
     }
 
     @Watch('settings', { deep: true })
     public onSettingsChanged(): void {
         void this.fetchData();
+        void this.fetchEdcb();
     }
 
     /**
@@ -71,6 +127,7 @@ class ReservesWidget extends Vue {
      */
     public onUpdateState(): void {
         if (this.dashboardData === null) void this.fetchData();
+        void this.fetchEdcb();
     }
 
     @Watch('dashboardData', { deep: true })
@@ -100,14 +157,12 @@ class ReservesWidget extends Vue {
             const until = now + this.settings.rangeDays * DAY_MS;
             const inRange = result.reserves.filter(r => r.endAt >= now && r.startAt <= until);
 
-            this.total = inRange.length;
-            this.reserves = this.reserveStateUtil.convertReserveItemsToStateDatas(inRange.slice(0, this.settings.limit), isHalfWidth);
+            this.reserves = this.reserveStateUtil.convertReserveItemsToStateDatas(inRange, isHalfWidth);
             this.status = this.reserves.length === 0 ? 'empty' : 'ready';
             this.message = this.reserves.length === 0 ? '対象の予約はありません' : '';
         } catch (err) {
             console.error(err);
             this.reserves = [];
-            this.total = 0;
             this.status = 'error';
             this.message = '予約情報を取得できませんでした';
         }
@@ -118,8 +173,7 @@ class ReservesWidget extends Vue {
         const now = Date.now();
         const until = now + this.settings.rangeDays * DAY_MS;
         const inRange = (this.dashboardData?.upcomingReserves.reserves ?? []).filter(r => r.endAt >= now && r.startAt <= until);
-        this.total = inRange.length;
-        this.reserves = this.reserveStateUtil.convertReserveItemsToStateDatas(inRange.slice(0, this.settings.limit), isHalfWidth);
+        this.reserves = this.reserveStateUtil.convertReserveItemsToStateDatas(inRange, isHalfWidth);
         this.status = this.reserves.length === 0 ? 'empty' : 'ready';
         this.message = this.reserves.length === 0 ? '対象の予約はありません' : '';
     }
