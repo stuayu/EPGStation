@@ -1231,6 +1231,9 @@ export default class RecordedDB implements IRecordedDB {
             durationMs: Number(item.recorded?.duration ?? 0),
             channelId: Number(item.recorded?.channelId ?? 0),
             channelName: item.recorded?.channelName ?? null,
+            description: item.recorded?.description ?? null,
+            extended: item.recorded?.extended ?? null,
+            genre1: item.recorded?.genre1 ?? null,
             thumbnailId: best.get(item.recordedId)?.id ?? null,
         }));
     }

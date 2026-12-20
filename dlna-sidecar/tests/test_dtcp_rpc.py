@@ -82,6 +82,12 @@ def test_start_register_stop(monkeypatch, tmp_path):
             with pytest.raises(RPCError) as invalid_live:
                 await rpc._register_dtcp_content(4, {'items': [{'contentId': 'live-2', 'liveUrl': bad_url}]})
             assert invalid_live.value.code == 'INVALID_PARAMS'
+        recorded = await rpc._register_dtcp_content(4, {'items': [{'contentId': '12', 'mediaUrl': 'http://127.0.0.1:8200/media/12.m2ts'}]})
+        assert recorded == {'registered': 1}
+        for bad_url in ('http://8.8.8.8:8200/media/12.m2ts', 'http://127.0.0.1:8200/live/12.m2ts', 'http://127.0.0.1:8200/media/12.ts', 'http://127.0.0.1:8200/media/../12.m2ts'):
+            with pytest.raises(RPCError) as invalid_media:
+                await rpc._register_dtcp_content(4, {'items': [{'contentId': '13', 'mediaUrl': bad_url}]})
+            assert invalid_media.value.code == 'INVALID_PARAMS'
         assert rpc.dtcp_source.content_url('rec-1').endswith('/dtcp/rec-1')
         assert await rpc._stop_dtcp_source(5, {}) == {'stopped': True}
         assert rpc.dtcp_contents == {}

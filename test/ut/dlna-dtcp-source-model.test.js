@@ -113,3 +113,17 @@ test('ライブは Browse の Host ではなく待受アドレスの /live/{id}.
     const register = sidecar.calls.filter(c => c.method === 'registerDtcpContent');
     assert.deepEqual(register[0].params.items, [{ contentId: 'live-9', liveUrl: 'http://192.168.1.10:8200/live/9.ts' }]);
 });
+
+test('録画は Browse の Host ではなく待受アドレスの /media/{id}.m2ts として登録し、PN 付きの protocolInfo を返す', async () => {
+    const sidecar = makeSidecar();
+    const model = new DlnaDtcpSourceModel(logger, () => settings({ enabled: true, interface: '192.168.1.10' }), sidecar);
+    assert.equal(model.getRecordedProtocolInfo(), null);
+    await model.start();
+    assert.match(model.getRecordedProtocolInfo(), /CONTENTFORMAT="video\/vnd\.dlna\.mpeg-tts":DLNA\.ORG_PN=DTCP_MPEG_TS_JP_T;DLNA\.ORG_OP=01;DLNA\.ORG_CI=1;DLNA\.ORG_FLAGS=0171/);
+    model.trackMedia('12', 'http://100.100.164.86:8200/media/12.m2ts');
+    model.trackMedia('bad id', 'http://100.100.164.86:8200/media/13.m2ts');
+    model.trackMedia('14', 'not a url');
+    await model.flush();
+    const register = sidecar.calls.filter(c => c.method === 'registerDtcpContent');
+    assert.deepEqual(register[0].params.items, [{ contentId: '12', mediaUrl: 'http://192.168.1.10:8200/media/12.m2ts' }]);
+});

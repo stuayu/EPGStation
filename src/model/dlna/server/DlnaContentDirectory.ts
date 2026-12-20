@@ -1,7 +1,7 @@
 import IDlnaLibrary, { DlnaLibraryItem } from './IDlnaLibrary';
 import IDlnaDtcpSource from './IDlnaDtcpSource';
 import { escapeXmlAttribute, escapeXmlText } from './DlnaXml';
-import { buildDidlContainer, buildDidlItem, buildDidlBroadcast, DlnaDidlFilter, parseDidlFilter, wrapDidl } from './DlnaDidl';
+import { DLNA_RECORDED_TTS_PROTOCOL_INFO, buildDidlContainer, buildDidlItem, buildDidlBroadcast, DlnaDidlFilter, parseDidlFilter, wrapDidl } from './DlnaDidl';
 import {
     DlnaObject,
     formatChannelObjectId,
@@ -11,6 +11,7 @@ import {
 } from './DlnaObjectId';
 import { DLNA_FAULT, DlnaSoapFaultError } from './DlnaSoapResponse';
 import { BrowseChannel, channelGroup, groupTitle, regionKey, regionTitle, sortedGroups, sortedRegions, liveChannels, recordedRegions } from './DlnaBrowseCatalog';
+import { createTtsLayout } from './DlnaTtsFile';
 import { dlnaMimeTypeForPath, dlnaUriExtensionForPath } from './DlnaMediaType';
 
 /** 1 回の Browse で返す件数の上限 (RequestedCount が 0 のときもこの件数) */
@@ -185,7 +186,7 @@ export default class DlnaContentDirectory {
                 if (item === null || item.channelId !== object.channelId) throw noSuchObject();
                 const parentId = `recorded-region-channel-${object.region}-${object.channelId}`;
                 const id = `recorded-region-item-${object.region}-${object.channelId}-${object.videoFileId}`;
-                return { metadata: buildItemXml(item, parentId, request.baseUrl, request.selection, this.dtcp, id), children: [] };
+                return { metadata: buildItemXml(item, parentId, request.baseUrl, request.selection, this.dtcp, this.showUnencrypted, id), children: [] };
             }
             case 'recorded-region-channel': {
                 const channel = (await recordedRegions(this.library)).get(object.region)?.find(c => c.channelId === object.channelId);
@@ -272,7 +273,7 @@ export default class DlnaContentDirectory {
             case 'item': {
                 const item = await this.library.findItem(object.videoFileId);
                 if (item === null) throw noSuchObject();
-                xml = buildItemXml(item, 'all', request.baseUrl, request.selection, this.dtcp);
+                xml = buildItemXml(item, 'all', request.baseUrl, request.selection, this.dtcp, this.showUnencrypted);
                 break;
             }
             default:
@@ -414,7 +415,7 @@ export default class DlnaContentDirectory {
         const total = await this.library.countItems(filter);
         const items = await this.library.findItemPage(filter, start, count);
         return pageOf(
-            items.map(item => buildItemXml(item, parentId, baseUrl, selection, this.dtcp, alias?.(item))),
+            items.map(item => buildItemXml(item, parentId, baseUrl, selection, this.dtcp, this.showUnencrypted, alias?.(item))),
             total,
         );
     }
@@ -427,20 +428,37 @@ export default class DlnaContentDirectory {
  * @param baseUrl: string
  * @return string
  */
+/** 番組の説明 (概要の後ろに詳細を続ける)。どちらも無ければ null */
+const describeItem = (item: DlnaLibraryItem): string | null => {
+    const parts = [item.description, item.extended].filter((v): v is string => typeof v === 'string' && v.length > 0);
+    return parts.length === 0 ? null : parts.join('\n');
+};
+
 const buildItemXml = (
     item: DlnaLibraryItem,
     parentId: string,
     baseUrl: string,
     selection: DlnaDidlFilter,
     source: IDlnaDtcpSource | undefined,
+    showUnencrypted: boolean,
     aliasId?: string,
 ): string => {
     const id = formatItemObjectId(item.videoFileId);
-    const protocolInfo = source?.getProtocolInfo() ?? null;
+    // TS の録画は、REGZA が一覧に出す条件 (DLNA.ORG_PN) を満たす 192 バイトの TS (.m2ts) として出す。MP4 は従来のまま
+    const tts = dlnaMimeTypeForPath(item.filePath) !== 'video/mp4';
     let dtcp: { protocolInfo: string; url: string } | undefined;
-    if (source !== undefined && protocolInfo !== null) {
-        source.track(id, item.filePath);
-        dtcp = { protocolInfo, url: source.contentUrl(id) };
+    if (tts) {
+        const info = source?.getRecordedProtocolInfo() ?? null;
+        if (source !== undefined && info !== null) {
+            source.trackMedia(id, `${baseUrl}/media/${id}.m2ts`);
+            dtcp = { protocolInfo: info, url: source.contentUrl(id) };
+        }
+    } else {
+        const protocolInfo = source?.getProtocolInfo() ?? null;
+        if (source !== undefined && protocolInfo !== null) {
+            source.track(id, item.filePath);
+            dtcp = { protocolInfo, url: source.contentUrl(id) };
+        }
     }
     return buildDidlItem({
         id: aliasId ?? id,
@@ -449,11 +467,17 @@ const buildItemXml = (
         title: item.name.length > 0 ? item.name : `録画 ${item.videoFileId}`,
         startAt: item.startAt,
         channelName: item.channelName,
+        description: describeItem(item),
+        genre1: item.genre1,
+        channelId: item.channelId,
         albumArtUri: item.thumbnailId === null ? null : `${baseUrl}/thumb/${item.thumbnailId}`,
-        resourceUrl: `${baseUrl}/media/${id}${dlnaUriExtensionForPath(item.filePath)}`,
+        resourceUrl: `${baseUrl}/media/${id}${tts ? '.m2ts' : dlnaUriExtensionForPath(item.filePath)}`,
         mimeType: dlnaMimeTypeForPath(item.filePath),
+        plainProtocolInfo: tts ? DLNA_RECORDED_TTS_PROTOCOL_INFO : undefined,
+        includePlain: tts ? dtcp === undefined || showUnencrypted : true,
+        dtcpFirst: tts,
         dtcp,
-        size: item.size,
+        size: tts ? createTtsLayout(item.size, item.durationMs).virtualSize : item.size,
         durationMs: item.durationMs,
         width: item.width,
         height: item.height,

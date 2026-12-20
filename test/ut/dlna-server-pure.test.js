@@ -202,9 +202,10 @@ test('経路の解決は表どおり (未定義は null、ID は数字だけ)', 
     assert.deepEqual(resolveDlnaRoute('/description.xml'), { kind: 'description' });
     assert.deepEqual(resolveDlnaRoute('/control/cm'), { kind: 'control', service: 'cm' });
     assert.deepEqual(resolveDlnaRoute('/event/cd'), { kind: 'event' });
-    assert.deepEqual(resolveDlnaRoute('/media/12'), { kind: 'media', videoFileId: 12 });
+    assert.deepEqual(resolveDlnaRoute('/media/12'), { kind: 'media', videoFileId: 12, tts: false });
+    assert.deepEqual(resolveDlnaRoute('/media/12.m2ts'), { kind: 'media', videoFileId: 12, tts: true });
     for (const extension of ['.ts', '.mp4', '.m4v']) {
-        assert.deepEqual(resolveDlnaRoute(`/media/12${extension}`), { kind: 'media', videoFileId: 12 });
+        assert.deepEqual(resolveDlnaRoute(`/media/12${extension}`), { kind: 'media', videoFileId: 12, tts: false });
     }
     for (const bad of ['/media/12.', '/media/12.exe', '/media/12.ts.ts', '/media/.ts', '/media/012.ts']) {
         assert.equal(resolveDlnaRoute(bad), null, bad);

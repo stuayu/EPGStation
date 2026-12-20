@@ -11,6 +11,7 @@ import ipaddress
 import logging
 import re
 import socket
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -23,10 +24,20 @@ from pydtcpip.errors import DTCPError
 from .ake import serve_ake
 from .keys import ExchangeKeyStore, RttRegistry
 from .state import load_state, save_state
-from .pcp import EMI_COPY_ONE_GEN, ENCRYPTED_EMIS, PcpEncoder, PcpUr, new_initial_nc, new_initial_snc
+from .pcp import DEFAULT_PACKET_CONTENT, EMI_COPY_ONE_GEN, ENCRYPTED_EMIS, PcpEncoder, PcpUr, new_initial_nc, new_initial_snc
+
+# ======================================================================================
+# AKE (認証) 用の TCP 接続の IP TTL。DTCP-IP Supplement E 10.2 の規定値で、3 以下にしなければならない。
+#
+# - 待受ソケットで、接続を受ける前に設定する (SYN-ACK から TTL 3 にするため。REGZA レコーダーはこれを確かめる)。
+#   受け付けた後の接続にも設定する。使っている場所は DtcpSourceServer.start と _on_ake の 2 か所。
+# - TTL 3 では、間にルーターを 2 台まで挟んだ機器に届く。3 台目で破棄される (これが宅内判定の距離制限)。
+# - 3 を超える値にしてはならない。受信機ごとに測って上げる、設定で変えられるようにする、といった変更もしない
+#   (規格違反で、認証情報のライセンス条件にも反する)。遠い機器には、ネットワーク側でルーターの数を減らす。
+# ======================================================================================
+AKE_TTL = 3
 
 _LOG = logging.getLogger(__name__)
-AKE_TTL = 3
 READ_SIZE = 1024 * 1024
 _RANGE = re.compile(r'^bytes=(\d+)-(\d*)$')
 LIVE_PACKET_CONTENT = 188 * 1024  # ライブは遅延を抑えるため小さな PCP にする (16 の倍数)
@@ -57,6 +68,18 @@ class LiveSource:
     url: str
 
 
+@dataclass(frozen=True)
+class MediaSource:
+    """録画を EPGStation が 192 バイトの TS に変えて返す URL (/media/{id}.m2ts)。Range と長さは EPGStation が決め、sidecar は読みに行って暗号化するだけ。"""
+
+    url: str
+
+
+_UPSTREAM_CONTENT_RANGE = re.compile(rb'(?im)^content-range:\s*bytes\s+(\d+)-(\d+)/(\d+)\s*$')
+_UPSTREAM_CONTENT_LENGTH = re.compile(rb'(?im)^content-length:\s*(\d+)\s*$')
+_UPSTREAM_TOTAL_ONLY = re.compile(rb'(?im)^content-range:\s*bytes\s+\*/(\d+)\s*$')
+
+
 @dataclass
 class _Session:
     label: int
@@ -68,7 +91,7 @@ class DtcpSourceServer:
         self,
         credentials: DeviceCredentials,
         *,
-        resolve: Callable[[str], Path | LiveSource | None],
+        resolve: Callable[[str], Path | LiveSource | MediaSource | None],
         advertise_host: str,
         srm: SRM | None = None,
         emi: int = EMI_COPY_ONE_GEN,
@@ -100,7 +123,19 @@ class DtcpSourceServer:
                 self._sessions[ip] = _Session(label, time.monotonic())
             if self._sessions:
                 _LOG.info('DTCP 状態を引き継ぎました (認証済み受信機 %d 台)', len(self._sessions))
-        self._ake_server = await asyncio.start_server(self._on_ake, bind, ake_port)
+        # AKE 用の待受は、接続を受ける前から TTL を 3 にする (SYN-ACK から Supplement E 10.2 の TTL になる)。
+        # 受け付けた後に変えるだけだと SYN-ACK は既定の TTL で出るため、これを確かめる受信機 (REGZA レコーダー) が接続を切る
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            if sys.platform != 'win32':  # Windows の SO_REUSEADDR は他のプロセスとの共有を許すので付けない
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, AKE_TTL)
+            listener.bind((bind, ake_port))
+            listener.setblocking(False)
+        except OSError:
+            listener.close()
+            raise
+        self._ake_server = await asyncio.start_server(self._on_ake, sock=listener)
         self._http_server = await asyncio.start_server(self._on_http, bind, http_port)
         self.ake_port = self._ake_server.sockets[0].getsockname()[1]
         self.http_port = self._http_server.sockets[0].getsockname()[1]
@@ -178,6 +213,8 @@ class DtcpSourceServer:
             path = self._resolve(match.group(1)) if match else None
             if isinstance(path, LiveSource):
                 return await self._serve_live(writer, parts[0], path, key, session)
+            if isinstance(path, MediaSource):
+                return await self._serve_media(writer, parts[0], path, headers.get('range.dtcp.com'), key, session)
             if path is None or not path.is_file():
                 return await self._reply(writer, '404 Not Found')
             total = path.stat().st_size
@@ -216,6 +253,75 @@ class DtcpSourceServer:
                 self.rtt.consume(time.monotonic() - began)
         finally:
             self.keys.end_transmission()
+
+    async def _serve_media(self, writer: asyncio.StreamWriter, method: str, source: MediaSource, spec: str | None, key: bytes, session: _Session) -> None:
+        """EPGStation が 192 バイトにした録画を Range 付きで読みに行き、PCP にして返す。総バイト数は上流の応答から得る。"""
+        target = re.fullmatch(r'http://([0-9.]+):(\d{1,5})(/media/[0-9]{1,20}\.m2ts)', source.url)
+        if target is None:
+            return await self._reply(writer, '404 Not Found')
+        host, port, upstream_path = target.group(1), int(target.group(2)), target.group(3)
+        range_line = ''
+        if spec is not None:
+            found = _RANGE.match(spec)
+            if not found:
+                return await self._reply(writer, '400 Bad Request')
+            range_line = f'Range: bytes={found.group(1)}-{found.group(2)}\r\n'
+        try:
+            async with asyncio.timeout(_LIVE_HEAD_TIMEOUT):
+                up_reader, up_writer = await asyncio.open_connection(host, port)
+                up_writer.write(f'GET {upstream_path} HTTP/1.0\r\nHost: {host}:{port}\r\n{range_line}\r\n'.encode('ascii'))
+                await up_writer.drain()
+                raw = await up_reader.readuntil(b'\r\n\r\n')
+        except (OSError, TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+            return await self._reply(writer, '502 Bad Gateway')
+        try:
+            status = raw[9:12]
+            if not raw.startswith(b'HTTP/1.') or status not in (b'200', b'206', b'416', b'404'):
+                return await self._reply(writer, '502 Bad Gateway')
+            if status == b'404':
+                return await self._reply(writer, '404 Not Found')
+            if status == b'416':
+                total_only = _UPSTREAM_TOTAL_ONLY.search(raw)
+                return await self._reply(writer, '416 Range Not Satisfiable', {'Content-Range.dtcp.com': f'bytes */{total_only.group(1).decode()}'} if total_only else None)
+            length_match = _UPSTREAM_CONTENT_LENGTH.search(raw)
+            if length_match is None:
+                return await self._reply(writer, '502 Bad Gateway')
+            length = int(length_match.group(1))
+            if status == b'206':
+                span = _UPSTREAM_CONTENT_RANGE.search(raw)
+                if span is None:
+                    return await self._reply(writer, '502 Bad Gateway')
+                start, end, total = int(span.group(1)), int(span.group(2)), int(span.group(3))
+            else:
+                start, end, total = 0, length - 1, length
+            initial = new_initial_nc(self._last_nc) if self._ur is None else new_initial_snc(self._last_nc)
+            encoder = PcpEncoder(key, session.label, self._emi, nc=initial, ur=self._ur)
+            self._last_nc = initial
+            response = [
+                'HTTP/1.1 206 Partial Content' if status == b'206' else 'HTTP/1.1 200 OK',
+                f'Content-Type: {dtcp_content_type(self._host, self.ake_port, self._format)}',
+                f'Content-Length: {encoder.wire_length(length)}',
+                'transferMode.dlna.org: Streaming',
+                'Connection: close',
+            ]
+            if status == b'206':
+                response.append(f'Content-Range.dtcp.com: bytes {start}-{end}/{total}')
+            _LOG.info('DTCP HTTP -> %s (media)', response[0][9:])
+            writer.write(('\r\n'.join(response) + '\r\n\r\n').encode('ascii'))
+            if method == 'HEAD':
+                return await writer.drain()
+            began = time.monotonic()
+            remaining = length
+            try:
+                while remaining > 0:
+                    data = await up_reader.readexactly(min(DEFAULT_PACKET_CONTENT, remaining))
+                    remaining -= len(data)
+                    writer.write(encoder.packet(data))
+                    await writer.drain()
+            finally:
+                self.rtt.consume(time.monotonic() - began)
+        finally:
+            up_writer.close()
 
     async def _serve_live(self, writer: asyncio.StreamWriter, method: str, source: LiveSource, key: bytes, session: _Session) -> None:
         """ライブ映像を読みに行き、PCP にして返す。長さ不明なので Content-Length は付けず、接続を閉じて終わりにする。"""

@@ -345,8 +345,8 @@ export interface DlnaSidecarParams {
     stopPlayback: { playbackId: string };
     /** DTCP-IP 送出 (Source) を開始する。認証情報は sidecar の環境変数 (DTCP_SOURCE_CERTIFICATE / DTCP_SOURCE_PRIVATE_KEY) から読む */
     startDtcpSource: { interface: string; akePort?: number; httpPort?: number; liveUpstreamPort?: number; stateFile?: string };
-    /** 配信するファイルを登録する (contentId は英数字・_・- のみ、path は絶対パス、liveUrl は EPGStation 自身の /live/{id}.ts。最大 1000 件) */
-    registerDtcpContent: { items: Array<{ contentId: string } & ({ path: string } | { liveUrl: string })> };
+    /** 配信するファイルを登録する (contentId は英数字・_・- のみ、path は絶対パス、liveUrl は EPGStation 自身の /live/{id}.ts、mediaUrl は /media/{id}.m2ts。最大 1000 件) */
+    registerDtcpContent: { items: Array<{ contentId: string } & ({ path: string } | { liveUrl: string } | { mediaUrl: string })> };
     stopDtcpSource: Record<string, never>;
 }
 

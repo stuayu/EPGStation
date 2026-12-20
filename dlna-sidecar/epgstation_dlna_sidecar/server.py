@@ -38,7 +38,7 @@ from .plain_copy import save_plain
 from . import params as p
 from .clients import SafeDLNAClient, SafeDTCPClient, credentials, file_result
 from .dtcp_source.credentials import SourceCredentialsError, load_source_credentials
-from .dtcp_source.server import DtcpSourceServer, LiveSource
+from .dtcp_source.server import DtcpSourceServer, LiveSource, MediaSource
 from .logs import configure_logging
 from .protocol import PROGRESS_NOTIFY_STEP, PROTOCOL_VERSION, RPCError, encode_line, error_body
 from .security import (
@@ -152,7 +152,7 @@ class RPCServer:
         self.playbacks: dict[str, asyncio.Task] = {}
         # DTCP-IP 送出 (Source)。録画 ID → ファイルの対応は EPGStation が登録する
         self.dtcp_source: DtcpSourceServer | None = None
-        self.dtcp_contents: dict[str, Path | LiveSource] = {}
+        self.dtcp_contents: dict[str, Path | LiveSource | MediaSource] = {}
         self.dtcp_host = ''
         self.handlers: dict[str, Handler] = {
             'ping': self._ping,
@@ -1101,12 +1101,15 @@ class RPCServer:
             raise RPCError('NOT_CONFIGURED', 'DTCP-IP source credentials are not configured') from None
         live_port = p.get_int(params, 'liveUpstreamPort', minimum=0, maximum=65535, default=0)
 
-        def resolve(content_id: str) -> Path | LiveSource | None:
+        def resolve(content_id: str) -> Path | LiveSource | MediaSource | None:
             registered = self.dtcp_contents.get(content_id)
             if registered is not None or live_port == 0:
                 return registered
             # ライブは登録なしで解決する (EPGStation が再起動しても、テレビが覚えている一覧のままで再生できるように)
             # live-<番号> は素の TS (188 バイト)、livet-<番号> はタイムスタンプ付き (192 バイト、.m2ts)
+            if re.fullmatch(r'[0-9]{1,20}', content_id):
+                # 録画 (TS) も同様。EPGStation が 192 バイトに変えて返す /media/{id}.m2ts を読みに行く
+                return MediaSource(f'http://{interface}:{live_port}/media/{content_id}.m2ts')
             found = re.fullmatch(r'live(t?)-([0-9]{1,20})', content_id)
             if found is None:
                 return None
@@ -1146,7 +1149,7 @@ class RPCServer:
         items = params.get('items')
         if not isinstance(items, list) or len(items) > 1000:
             raise RPCError('INVALID_PARAMS', 'items must be a list of at most 1000 entries')
-        parsed: dict[str, Path] = {}
+        parsed: dict[str, Path | LiveSource | MediaSource] = {}
         for item in items:
             if not isinstance(item, dict):
                 raise RPCError('INVALID_PARAMS', 'items entry is invalid')
@@ -1160,6 +1163,14 @@ class RPCServer:
                 if found is None or found.group(1) not in (self.dtcp_host, '127.0.0.1'):
                     raise RPCError('INVALID_PARAMS', 'liveUrl is invalid')
                 parsed[content_id] = LiveSource(live_url)
+                continue
+            media_url = p.get_str(item, 'mediaUrl', max_length=512, nullable=True)
+            if media_url is not None:
+                # 録画の 192 バイト変換は EPGStation 自身の DLNA 配信 (この機器の LAN アドレスかループバック) だけから読む
+                found = re.fullmatch(r'http://([0-9.]+):\d{1,5}/media/[0-9]{1,20}\.m2ts', media_url)
+                if found is None or found.group(1) not in (self.dtcp_host, '127.0.0.1'):
+                    raise RPCError('INVALID_PARAMS', 'mediaUrl is invalid')
+                parsed[content_id] = MediaSource(media_url)
                 continue
             path = Path(p.get_str(item, 'path', max_length=4096))
             if not path.is_absolute() or '..' in path.parts:

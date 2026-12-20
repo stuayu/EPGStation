@@ -78,7 +78,7 @@ export const createDlnaHttpHandler = (options: DlnaHttpHandlerOptions): http.Req
                     return await options.streamer.live.serve(req, res, route.channelId, route.tts);
                 case 'media':
                     if (isRead === false) return sendText(req, res, 404, 'Not Found');
-                    return await options.streamer.serveMedia(req, res, route.videoFileId);
+                    return await options.streamer.serveMedia(req, res, route.videoFileId, route.tts);
                 case 'thumb':
                     if (isRead === false) return sendText(req, res, 404, 'Not Found');
                     return await options.streamer.serveThumbnail(res, route.thumbnailId, method === 'HEAD');

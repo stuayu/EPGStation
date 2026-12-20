@@ -15,7 +15,7 @@ const START_TIMEOUT_MS = 15000;
 const REGISTER_TIMEOUT_MS = 10000;
 const MAX_BATCH = 1000;
 
-type DtcpContentItem = { contentId: string } & ({ path: string } | { liveUrl: string });
+type DtcpContentItem = { contentId: string } & ({ path: string } | { liveUrl: string } | { mediaUrl: string });
 
 /**
  * DTCP-IP 保護配信 (Source)。Service プロセスで専用の Python sidecar を立て、AKE 受付と暗号化 HTTP 配信を任せる。
@@ -29,7 +29,7 @@ export default class DlnaDtcpSourceModel implements IDlnaDtcpSource {
     private interfaceAddress = '';
     private protocolInfo: string | null = null;
     private httpPort = 0;
-    private pending = new Map<string, { path: string } | { liveUrl: string }>();
+    private pending = new Map<string, { path: string } | { liveUrl: string } | { mediaUrl: string }>();
     private chain: Promise<void> = Promise.resolve();
 
     constructor(
@@ -94,6 +94,15 @@ export default class DlnaDtcpSourceModel implements IDlnaDtcpSource {
         );
     }
 
+    public getRecordedProtocolInfo(): string | null {
+        const found = /DTCP1HOST=([0-9.]+);DTCP1PORT=(\d+)/.exec(this.protocolInfo ?? '');
+        if (found === null) return null;
+        return (
+            `http-get:*:application/x-dtcp1;DTCP1HOST=${found[1]};DTCP1PORT=${found[2]};CONTENTFORMAT="video/vnd.dlna.mpeg-tts":` +
+            'DLNA.ORG_PN=DTCP_MPEG_TS_JP_T;DLNA.ORG_OP=01;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01710000000000000000000000000000'
+        );
+    }
+
     public contentUrl(contentId: string): string {
         return `http://${this.interfaceAddress}:${this.httpPort}/dtcp/${encodeURIComponent(contentId)}`;
     }
@@ -113,6 +122,18 @@ export default class DlnaDtcpSourceModel implements IDlnaDtcpSource {
         }
         const port = parsed.port === '' ? '80' : parsed.port;
         this.pending.set(contentId, { liveUrl: `http://${this.interfaceAddress}:${port}${parsed.pathname}` });
+    }
+
+    public trackMedia(contentId: string, upstreamUrl: string): void {
+        if (this.protocolInfo === null || !/^[A-Za-z0-9_-]+$/.test(contentId)) return;
+        let parsed: URL;
+        try {
+            parsed = new URL(upstreamUrl);
+        } catch {
+            return;
+        }
+        const port = parsed.port === '' ? '80' : parsed.port;
+        this.pending.set(contentId, { mediaUrl: `http://${this.interfaceAddress}:${port}${parsed.pathname}` });
     }
 
     public flush(): Promise<void> {

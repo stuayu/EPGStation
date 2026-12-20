@@ -16,7 +16,7 @@ export type DlnaRoute =
     | { kind: 'event' }
     // tts: 192 バイト (4 バイトのタイムスタンプ付き) の TS (.m2ts)。false は 188 バイトの素の TS (.ts)
     | { kind: 'live'; channelId: number; tts: boolean }
-    | { kind: 'media'; videoFileId: number }
+    | { kind: 'media'; videoFileId: number; tts: boolean }
     | { kind: 'thumb'; thumbnailId: number };
 
 const ID_PATTERN = /^[1-9][0-9]{0,15}$/;
@@ -48,9 +48,9 @@ export const resolveDlnaRoute = (pathname: string): DlnaRoute | null => {
     if (live && Number.isSafeInteger(Number(live[1]))) return { kind: 'live', channelId: Number(live[1]), tts: live[2] === 'm2ts' };
 
     // 録画も拡張子付きの URI を返す (ライブと同じく、ファイル型の機器向け)。拡張子なしの旧 URI も有効のままにする。
-    const media = /^\/media\/([^/.]+)(?:\.(?:ts|mp4|m4v))?$/.exec(pathname);
+    const media = /^\/media\/([^/.]+)(?:\.(ts|mp4|m4v|m2ts))?$/.exec(pathname);
     if (media !== null && ID_PATTERN.test(media[1]) && Number.isSafeInteger(Number(media[1]))) {
-        return { kind: 'media', videoFileId: Number(media[1]) };
+        return { kind: 'media', videoFileId: Number(media[1]), tts: media[2] === 'm2ts' };
     }
     const thumb = /^\/thumb\/([^/]+)$/.exec(pathname);
     if (thumb !== null && ID_PATTERN.test(thumb[1]) && Number.isSafeInteger(Number(thumb[1]))) {

@@ -1,5 +1,5 @@
 import IDlnaDtcpSource from './IDlnaDtcpSource';
-import { DLNA_LIVE_PROTOCOL_INFO } from './DlnaDidl';
+import { DLNA_LIVE_PROTOCOL_INFO, DLNA_RECORDED_TTS_PROTOCOL_INFO } from './DlnaDidl';
 import DlnaContentDirectory from './DlnaContentDirectory';
 import { parseDlnaSoapRequest, parseSoapActionHeader, DlnaSoapRequest } from './DlnaSoapRequest';
 import {
@@ -141,7 +141,7 @@ export default class DlnaSoapController {
         switch (soap.action) {
             case 'GetProtocolInfo':
                 return [
-                    ['Source', ['http-get:*:video/mpeg:*', 'http-get:*:video/mp4:*', DLNA_LIVE_PROTOCOL_INFO, this.dtcpSource?.getProtocolInfo() ?? '', this.dtcpSource?.getLiveProtocolInfo() ?? ''].filter(v => v !== '').join(',')],
+                    ['Source', ['http-get:*:video/mpeg:*', 'http-get:*:video/mp4:*', DLNA_LIVE_PROTOCOL_INFO, DLNA_RECORDED_TTS_PROTOCOL_INFO, this.dtcpSource?.getProtocolInfo() ?? '', this.dtcpSource?.getLiveProtocolInfo() ?? '', this.dtcpSource?.getRecordedProtocolInfo() ?? ''].filter(v => v !== '').join(',')],
                     ['Sink', ''],
                 ];
             case 'GetCurrentConnectionIDs':

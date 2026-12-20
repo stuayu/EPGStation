@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 import io
 
 import pytest
@@ -174,7 +175,7 @@ def test_pcp_refuses_copy_free_and_bad_inputs():
 
 
 # ---- HTTP 配信 ----
-from epgstation_dlna_sidecar.dtcp_source.server import DtcpSourceServer, LiveSource, build_protocol_info
+from epgstation_dlna_sidecar.dtcp_source.server import MediaSource, DtcpSourceServer, LiveSource, build_protocol_info
 
 
 async def _http(port, request: bytes):
@@ -359,6 +360,86 @@ async def test_live_source_upstream_failure_is_bad_gateway(world):
     finally:
         await server.stop()
         upstream.close()
+
+
+async def _media_upstream(payload: bytes):
+    """EPGStation の /media/{id}.m2ts の代わり。Range に答える (Content-Length 付き、200 / 206 / 416)。"""
+    import re as _re
+
+    async def handle(reader, writer):
+        raw = (await reader.readuntil(b'\r\n\r\n')).decode('latin-1')
+        spec = _re.search(r'(?im)^range:\s*bytes=(\d+)-(\d*)', raw)
+        total = len(payload)
+        if spec is None:
+            writer.write(f'HTTP/1.0 200 OK\r\nContent-Length: {total}\r\n\r\n'.encode() + payload)
+        else:
+            start = int(spec.group(1))
+            end = min(int(spec.group(2)), total - 1) if spec.group(2) else total - 1
+            if start >= total:
+                writer.write(f'HTTP/1.0 416 Range Not Satisfiable\r\nContent-Range: bytes */{total}\r\nContent-Length: 0\r\n\r\n'.encode())
+            else:
+                body = payload[start : end + 1]
+                writer.write(f'HTTP/1.0 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{total}\r\nContent-Length: {len(body)}\r\n\r\n'.encode() + body)
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handle, '127.0.0.1', 0)
+    return server, server.sockets[0].getsockname()[1]
+
+
+async def test_ake_listener_uses_ttl_3_before_any_connection(world):
+    """SYN-ACK の TTL まで確かめる受信機のため、待受ソケット自体の TTL を 3 にする。"""
+    _, source, _ = world
+    server = DtcpSourceServer(source, resolve=lambda cid: None, advertise_host='127.0.0.1')
+    await server.start('127.0.0.1')
+    try:
+        listener = server._ake_server.sockets[0]
+        assert listener.getsockopt(socket.IPPROTO_IP, socket.IP_TTL) == 3
+    finally:
+        await server.stop()
+
+
+async def test_media_source_proxies_ranges_of_the_converted_recording(world):
+    _, source, sink = world
+    payload = bytes(i % 241 for i in range(192 * 9000))
+    upstream, port = await _media_upstream(payload)
+    server = DtcpSourceServer(source, resolve=lambda cid: MediaSource(f'http://127.0.0.1:{port}/media/7.m2ts') if cid == '7' else None, advertise_host='127.0.0.1')
+    await server.start('127.0.0.1')
+    reader, writer = await asyncio.open_connection('127.0.0.1', server.ake_port)
+    try:
+        auth = await authenticate(reader, writer, sink, SRM(), is_move=False, transfer_id='t', host='127.0.0.1', port=server.ake_port)
+    finally:
+        writer.close()
+    await asyncio.sleep(0.05)
+    try:
+        head, body = await _http(server.http_port, b'GET /dtcp/7 HTTP/1.1\r\nHost: x\r\n\r\n')
+        assert head.startswith('HTTP/1.1 200') and 'Content-Length' in head
+        assert await _decrypt(body, auth.exchange_key.value) == payload
+        head, body = await _http(server.http_port, b'GET /dtcp/7 HTTP/1.1\r\nRange.dtcp.com: bytes=1000-2999\r\n\r\n')
+        assert head.startswith('HTTP/1.1 206') and f'Content-Range.dtcp.com: bytes 1000-2999/{len(payload)}' in head
+        assert await _decrypt(body, auth.exchange_key.value) == payload[1000:3000]
+        head, _ = await _http(server.http_port, f'GET /dtcp/7 HTTP/1.1\r\nRange.dtcp.com: bytes={len(payload)}-\r\n\r\n'.encode())
+        assert head.startswith('HTTP/1.1 416') and f'bytes */{len(payload)}' in head
+    finally:
+        await server.stop()
+        upstream.close()
+
+
+async def test_media_source_rejects_unknown_upstream_urls(world):
+    _, source, sink = world
+    server = DtcpSourceServer(source, resolve=lambda cid: MediaSource('http://127.0.0.1:1/other/7.ts'), advertise_host='127.0.0.1')
+    await server.start('127.0.0.1')
+    reader, writer = await asyncio.open_connection('127.0.0.1', server.ake_port)
+    try:
+        await authenticate(reader, writer, sink, SRM(), is_move=False, transfer_id='t', host='127.0.0.1', port=server.ake_port)
+    finally:
+        writer.close()
+    await asyncio.sleep(0.05)
+    try:
+        head, _ = await _http(server.http_port, b'GET /dtcp/7 HTTP/1.1\r\n\r\n')
+        assert head.startswith('HTTP/1.1 404')
+    finally:
+        await server.stop()
 
 
 async def test_unknown_commands_before_challenge_get_not_implemented_and_ake_continues(world):

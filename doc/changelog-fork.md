@@ -7,6 +7,15 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## REGZA に TS の録画を出す (Panasonic のレコーダーの形式に合わせる)
+
+- **背景**: ensei の録画が REGZA の一覧に出なかった。res が `http-get:*:video/mpeg:*` で `DLNA.ORG_PN` が無く、REGZA はこの項目を隠す。Panasonic のレコーダー (DMR-BRW) の録画一覧を DLNA で取って比べると、録画も `video/vnd.dlna.mpeg-tts` (192 バイトのタイムスタンプ付き TS) を DTCP-IP で包んだ res で、`DLNA.ORG_PN` と `DLNA.ORG_OP` を持つ。
+- **何をしたか**: TS (MP4 以外) の録画を、配信時に 188 → 192 バイトへ変換する `/media/{id}.m2ts` を足した (`DlnaTtsFile.ts`、`DlnaMediaStreamer.serveMedia`)。見せる大きさは `floor(元の大きさ / 188) * 192`。到着時刻は録画の平均ビットレート (大きさ ÷ 長さ) で一定として、パケット番号から決める。同じ番号なら Range 要求でも同じ値になるため、シークしても食い違わない。res は `DLNA.ORG_PN=MPEG_TS_JP_T` (暗号化では `DTCP_MPEG_TS_JP_T`) を付け、保護付きを先頭に並べ、暗号化なしは `showUnencrypted` のときだけ出す (ライブと同じ)。`GetProtocolInfo` の Source にも足した。
+- **DTCP-IP**: sidecar に `registerDtcpContent` の `mediaUrl` を足した。sidecar は EPGStation 自身の `/media/{id}.m2ts` (この機器の LAN アドレスかループバックだけ) を Range 付きで読みに行き、PCP にして返す。変換は Node 側の 1 か所だけ。EPGStation の再起動後も、テレビが覚えている数字の ID はそのまま解決する。
+- **番組情報**: 録画の item に、Panasonic のレコーダーの録画一覧と同じ属性を足した。`dc:date` は放送開始の時刻まで (`YYYY-MM-DDTHH:MM:SS`)、`upnp:genre` は ARIB の大分類の文言 (「アニメ／特撮」など)、`arib:objectType` (ARIB_TB / ARIB_BS / ARIB_CS) と `regza:network_id` / `regza:service_id` は channelId (ネットワーク ID × 100000 + サービス ID) から、`upnp:writeStatus` は NOT_WRITABLE。Panasonic には無いが標準の `dc:description` に、番組の概要と詳細を載せる (`DlnaDidl.ts`、DB の取得は `RecordedDB.toDlnaVideoFileRows`)。映像の中の SI (SIT) は、録画では書き換えない (サイズと Range の対応を変えないため)。REGZA レコーダーの配信との突き合わせは未了。
+- **MP4 の録画**は従来どおり (通常の res、`.mp4`、実サイズ)。REGZA には引き続き出ない見込み。
+- **未確認**: `DLNA.ORG_FLAGS` の値は実機で確かめていない。REGZA での一覧表示・再生・シークは実機確認が要る。到着時刻は一定ビットレートの近似で、放送時の実際の到着時刻ではない。
+
 ## 宅内テレビのライブ・地域別録画
 
 内蔵 MediaServer を拡張し、「ライブ → 地上波 → 地域 → 局」「録画 → 地域別／シリーズ別」から選べるようにした。既定 ON を維持し、HTTP と SSDP は選択した宅内インターフェースに限定する。従来のワイルドカード待受は廃止。実機互換性は機種・形式ごとに異なる。設定と更新時の注意は [マニュアル](conf-manual.md#dlnamediaserver)。

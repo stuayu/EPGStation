@@ -6,6 +6,11 @@ import IDlnaLibrary from './IDlnaLibrary';
 import DlnaStreamLimiter from './DlnaStreamLimiter';
 import { parseByteRangeHeader } from '../../../util/HttpRangeUtil';
 import { dlnaMimeTypeForPath } from './DlnaMediaType';
+import { createTtsLayout, mapTtsRange, TtsTransform } from './DlnaTtsFile';
+
+/** 録画を 192 バイトの TS として返すときの MIME と、REGZA が一覧に出す条件 (DLNA.ORG_PN) */
+export const DLNA_RECORDED_TTS_MIME = 'video/vnd.dlna.mpeg-tts';
+export const DLNA_RECORDED_TTS_FEATURES = 'DLNA.ORG_PN=MPEG_TS_JP_T;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000';
 
 /** ファイル読み出しの差し替え口 (テスト用) */
 export interface DlnaFileSystem {
@@ -57,11 +62,16 @@ export default class DlnaMediaStreamer {
      * @param req: http.IncomingMessage
      * @param res: http.ServerResponse
      * @param videoFileId: number
+     * @param tts: true なら 188 バイトの TS を 192 バイト (タイムスタンプ付き) にして返す。MP4 は 404
      * @return Promise<void>
      */
-    public async serveMedia(req: http.IncomingMessage, res: http.ServerResponse, videoFileId: number): Promise<void> {
+    public async serveMedia(req: http.IncomingMessage, res: http.ServerResponse, videoFileId: number, tts = false): Promise<void> {
         const item = await this.library.findItem(videoFileId);
         if (item === null) {
+            return sendText(res, 404, 'Not Found');
+        }
+
+        if (tts && dlnaMimeTypeForPath(item.filePath) === 'video/mp4') {
             return sendText(res, 404, 'Not Found');
         }
 
@@ -87,10 +97,16 @@ export default class DlnaMediaStreamer {
             return sendText(res, 404, 'Not Found');
         }
 
-        res.setHeader('Content-Type', dlnaMimeTypeForPath(item.filePath));
+        const layout = tts ? createTtsLayout(size, item.durationMs) : null;
+        if (layout !== null) size = layout.virtualSize;
+        if (size === 0) {
+            return sendText(res, 404, 'Not Found');
+        }
+
+        res.setHeader('Content-Type', layout === null ? dlnaMimeTypeForPath(item.filePath) : DLNA_RECORDED_TTS_MIME);
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('transferMode.dlna.org', 'Streaming');
-        res.setHeader('contentFeatures.dlna.org', 'DLNA.ORG_OP=01;DLNA.ORG_CI=0');
+        res.setHeader('contentFeatures.dlna.org', layout === null ? 'DLNA.ORG_OP=01;DLNA.ORG_CI=0' : DLNA_RECORDED_TTS_FEATURES);
 
         const range = parseByteRangeHeader(req.headers.range, size);
         const headOnly = req.method === 'HEAD';
@@ -110,7 +126,7 @@ export default class DlnaMediaStreamer {
                 res.end();
                 return;
             }
-            return this.pipeFile(res, item.filePath, undefined);
+            return layout === null ? this.pipeFile(res, item.filePath, undefined) : this.pipeTts(res, item.filePath, layout, 0, size - 1);
         }
 
         const { start, end } = range.range;
@@ -121,7 +137,36 @@ export default class DlnaMediaStreamer {
             res.end();
             return;
         }
-        return this.pipeFile(res, item.filePath, { start, end });
+        return layout === null ? this.pipeFile(res, item.filePath, { start, end }) : this.pipeTts(res, item.filePath, layout, start, end);
+    }
+
+    /**
+     * 録画 (188 バイトの TS) を 192 バイトにして流す。virtualStart..virtualEnd は変換後のバイト範囲 (両端を含む)
+     */
+    private pipeTts(
+        res: http.ServerResponse,
+        filePath: string,
+        layout: { sourceSize: number; virtualSize: number; bitrate: number },
+        virtualStart: number,
+        virtualEnd: number,
+    ): void {
+        if (res.destroyed === true || res.closed === true) return;
+        const mapped = mapTtsRange(virtualStart, virtualEnd);
+        const stream = this.fileSystem.createReadStream(filePath, { start: mapped.start, end: mapped.end });
+        const converter = new TtsTransform(layout.bitrate, mapped);
+        const destroy = (): void => {
+            stream.destroy();
+            converter.destroy();
+        };
+        res.on('close', destroy);
+        const fail = (): void => {
+            destroy();
+            if (res.headersSent) res.destroy();
+            else sendText(res, 500, 'Read error');
+        };
+        stream.on('error', fail);
+        converter.on('error', fail);
+        stream.pipe(converter).pipe(res);
     }
 
     /**
