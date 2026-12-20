@@ -1,5 +1,8 @@
 <template>
     <DashboardWidgetFrame :widgetType="type" :defaultTitle="defaultTitle" :customTitle="customTitle" :showTitle="showTitle">
+        <template v-if="type === 'upcomingPrograms' && settingsShortcut" #tools>
+            <v-btn icon="mdi-tune" variant="text" size="small" min-width="44" min-height="44" aria-label="放送予定の表示設定" @click="$emit('configure')"></v-btn>
+        </template>
         <component :is="component" v-if="component !== null && normalized !== null" :settings="normalized" :dashboard-data="dashboardData"></component>
         <WidgetStatus v-else state="disabled" message="この表示は利用できません"></WidgetStatus>
     </DashboardWidgetFrame>
@@ -20,6 +23,7 @@ import * as apid from '../../../../api';
  * 未知の種別は本体を描かず「利用できません」を出す (保存値は触らない)。
  */
 @Component({
+    emits: ['configure'],
     components: {
         DashboardWidgetFrame,
         WidgetStatus,
@@ -32,6 +36,9 @@ class DashboardWidgetItem extends Vue {
     /** 保存値のまま受ける (未検証) */
     @Prop({ default: null })
     public settings!: unknown;
+
+    @Prop({ default: false })
+    public settingsShortcut!: boolean;
 
     @Prop({ default: null })
     public dashboardData!: apid.DashboardData | null;

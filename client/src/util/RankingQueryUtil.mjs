@@ -28,25 +28,22 @@ export const DEFAULT_RANKING_FILTER = Object.freeze({
 /**
  * 期間の開始・終了時刻を求める
  * - today / 3days / week: 現在時刻から
- * - tomorrow: 翌日 0 時から 1 日分
+ * - today の終了 / tomorrow の開始は、端末のタイムゾーンではなく日本の 0 時
  * @param {string} range RANKING_RANGES のいずれか
  * @param {number} now ms
  * @return {{ startAt: number, endAt: number }}
  */
 export function resolveRankingRange(range, now) {
+    const jstOffsetMs = 9 * 60 * 60 * 1000;
+    const today = Math.floor((now + jstOffsetMs) / DAY_MS) * DAY_MS - jstOffsetMs;
     if (range === 'tomorrow') {
-        const d = new Date(now);
-        d.setHours(0, 0, 0, 0);
-        const startAt = d.getTime() + DAY_MS;
+        const startAt = today + DAY_MS;
         return { startAt, endAt: startAt + DAY_MS };
     }
-    const days = range === 'today' ? 1 : range === '3days' ? 3 : 7;
-    const endDate = new Date(now);
     if (range === 'today') {
-        endDate.setHours(24, 0, 0, 0);
-        return { startAt: now, endAt: endDate.getTime() };
+        return { startAt: now, endAt: today + DAY_MS };
     }
-    return { startAt: now, endAt: now + days * DAY_MS };
+    return { startAt: now, endAt: now + (range === '3days' ? 3 : 7) * DAY_MS };
 }
 
 /**

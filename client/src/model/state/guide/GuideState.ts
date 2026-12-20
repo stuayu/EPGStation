@@ -943,7 +943,7 @@ class GuideState implements IGuideState {
      * @param type?: string 放送波種別
      * @return string
      */
-    public getTitle(type?: string): string {
+    public getTitle(type?: string, includeDate = true): string {
         let title = '番組表';
 
         if (typeof type !== 'undefined') {
@@ -954,7 +954,7 @@ class GuideState implements IGuideState {
             title += this.regionName;
         }
 
-        if (this.startAt > 0) {
+        if (includeDate && this.startAt > 0) {
             title += DateUtil.format(DateUtil.getJaDate(new Date(this.startAt)), ' MM/dd(w)');
         }
 

@@ -5,7 +5,7 @@
         </div>
 
         <template v-else>
-            <div class="pa-4 pb-2">
+            <div v-if="!settingsOnly" class="pa-4 pb-2">
                 <div class="d-flex align-center">
                     <v-icon :icon="definition?.icon ?? 'mdi-help-box-outline'" class="mr-2"></v-icon>
                     <div class="text-subtitle-1 font-weight-medium prop-name">{{ definition?.name ?? '非対応のウィジェット' }}</div>
@@ -16,7 +16,7 @@
             </div>
 
             <div class="px-4 pb-4">
-                <section class="prop-section">
+                <section v-if="!settingsOnly" class="prop-section">
                     <v-text-field
                         v-model="titleDraft"
                         label="表示名"
@@ -33,7 +33,7 @@
                     ></v-text-field>
                 </section>
 
-                <section class="prop-section">
+                <section v-if="!settingsOnly" class="prop-section">
                     <div class="text-subtitle-2 mb-2">移動</div>
                     <div class="d-flex align-center flex-wrap ga-3">
                         <div class="move-pad">
@@ -49,7 +49,7 @@
                     </div>
                 </section>
 
-                <section class="prop-section">
+                <section v-if="!settingsOnly" class="prop-section">
                     <div class="text-subtitle-2 mb-2">サイズ</div>
                     <div class="size-row d-flex align-center mb-2">
                         <span class="text-body-2 size-label">幅</span>
@@ -65,7 +65,7 @@
                     </div>
                 </section>
 
-                <section class="prop-section">
+                <section v-if="!settingsOnly" class="prop-section">
                     <v-switch
                         :model-value="!isHidden(widget)"
                         color="primary"
@@ -80,7 +80,7 @@
 
                 <section class="prop-section">
                     <div class="text-subtitle-2 mb-2">ウィジェットの設定</div>
-                    <slot name="settings" :widget="widget" :definition="definition" :device="device">
+                    <slot name="settings" :widget="widget" :definition="definition" :device="device" :apply="applySettings">
                         <div v-if="genericFields.length === 0" class="text-body-2 text-medium-emphasis">
                             この種類に編集できる項目はありません。
                         </div>
@@ -110,7 +110,7 @@
                     </slot>
                 </section>
 
-                <section class="prop-section d-flex flex-wrap ga-2">
+                <section v-if="!settingsOnly" class="prop-section d-flex flex-wrap ga-2">
                     <v-btn variant="tonal" prepend-icon="mdi-content-copy" :disabled="!canDuplicate" v-on:click="$emit('duplicate')">複製</v-btn>
                     <v-btn variant="tonal" color="error" prepend-icon="mdi-delete-outline" v-on:click="$emit('remove')">削除</v-btn>
                 </section>
@@ -152,6 +152,9 @@ class WidgetProperties extends Vue {
     @Prop({ default: true, type: Boolean })
     public canDuplicate!: boolean;
 
+    @Prop({ default: false, type: Boolean })
+    public settingsOnly!: boolean;
+
     public titleDraft: string = '';
     public settingDrafts: Record<string, string> = {};
 
@@ -189,6 +192,11 @@ class WidgetProperties extends Vue {
             }
         }
         return fields;
+    }
+
+    /** カスタム設定フォームも汎用設定と同じ下書きの更新へ渡す。 */
+    public applySettings(settings: WidgetSettings): void {
+        if (this.widget !== null) this.$emit('settings', settings);
     }
 
     /** 選択が変わったら下書きを作り直す */

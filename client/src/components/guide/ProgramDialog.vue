@@ -1,8 +1,8 @@
 <template>
     <div class="program-dialog">
-        <v-dialog v-if="isRemove === false" v-model="dialogState.isOpen" max-width="500" scrollable>
-            <v-card v-if="dialogState.displayData !== null">
-                <v-card-text class="pa-4">
+        <v-dialog v-if="isRemove === false" v-model="dialogState.isOpen" max-width="500" content-class="epgs-program-overlay" scrollable>
+            <v-card v-if="dialogState.displayData !== null" class="epgs-program-card">
+                <v-card-text class="epgs-program-body pa-4" tabindex="0" aria-label="番組の内容と録画設定">
                     <div class="text-subtitle-1 font-weight-black mb-1">{{ dialogState.displayData.programName }}</div>
                     <div class="sub-text">{{ dialogState.displayData.channelName }}</div>
                     <div class="sub-text">{{ dialogState.displayData.time }}</div>
@@ -41,9 +41,8 @@
                         </div>
                     </div>
                     <div class="sub-text">{{ dialogState.displayData.isFree === true ? '無料放送' : '有料放送' }}</div>
-                </v-card-text>
-                <v-divider></v-divider>
-                <div class="pa-2 encode-action">
+                    <v-divider class="my-2"></v-divider>
+                    <div class="program-secondary-options">
                     <div class="d-flex align-center flex-wrap ga-2 px-2">
                         <v-btn
                             :icon="true"
@@ -69,41 +68,9 @@
                         ></v-select>
                     </div>
                     <div v-if="dialogState.reserve === null" class="overflow-x-hidden">
-                        <div class="d-flex align-center justify-end">
+                        <div class="program-encode-options">
                             <v-checkbox class="mx-1 my-0 pr-2" label="元ファイル削除" v-model="dialogSetting.tmp.isDeleteOriginalAfterEncode"></v-checkbox>
                             <v-select :items="dialogState.getEncodeList()" v-model="dialogSetting.tmp.encode" class="encode-selector"></v-select>
-                        </div>
-                    </div>
-                    <div>
-                        <div class="d-flex justify-end">
-                            <!-- 閉じる -->
-                            <v-btn color="blue-darken-1" variant="text" v-on:click="dialogState.isOpen = false">閉じる</v-btn>
-                            <!-- 詳細予約 or 手動予約編集 or ルール編集 -->
-                            <v-btn v-if="dialogState.reserve === null" color="blue-darken-1" variant="text" v-on:click="manualReserve">詳細</v-btn>
-                            <v-btn v-else-if="typeof dialogState.reserve.ruleId !== 'undefined'" color="blue-darken-1" variant="text" v-on:click="editRule">ルール</v-btn>
-                            <v-btn v-else color="blue-darken-1" variant="text" v-on:click="editManualReserve">編集</v-btn>
-                            <v-btn v-if="isEnabledProgramSeriesMapping === true" color="blue-darken-1" variant="text" v-on:click="gotoSeries">シリーズ</v-btn>
-                            <!-- 検索 -->
-                            <v-btn color="blue-darken-1" variant="text" v-on:click="search">検索</v-btn>
-                            <!-- 予約 or 削除 or 除外 or 除外解除 or 重複解除 -->
-                            <!-- EPGStation の予約を EDCB へ引き継ぐ (EDCB の操作が許可されている手動予約だけ) -->
-                            <v-btn
-                                v-if="canTakeoverToEdcb === true"
-                                v-on:click="openTakeover"
-                                color="blue-darken-1"
-                                variant="text"
-                                aria-label="EDCB へ引き継ぐ"
-                                data-testid="takeover-to-edcb"
-                            >
-                                EDCB へ引き継ぐ
-                            </v-btn>
-                            <v-btn v-if="dialogState.reserve === null" v-on:click="addReserve" color="blue-darken-1" variant="text" :disabled="isEdcbAdding === true || (recorder === 'edcb' && isEdcbReserved === true)">{{
-                                edcbAllowControl !== true ? '予約' : recorder === 'edcb' ? 'EDCB で予約' : 'EPGStation で予約'
-                            }}</v-btn>
-                            <v-btn v-else-if="typeof dialogState.reserve.ruleId === 'undefined'" v-on:click="cancelReserve" color="blue-darken-1" variant="text">削除</v-btn>
-                            <v-btn v-else-if="dialogState.reserve.type === 'skip'" v-on:click="removeReserveSkip" color="blue-darken-1" variant="text">除外解除</v-btn>
-                            <v-btn v-else-if="dialogState.reserve.type === 'overlap'" v-on:click="removeReserveOverlap" color="blue-darken-1" variant="text">重複解除</v-btn>
-                            <v-btn v-else color="blue-darken-1" variant="text" v-on:click="cancelReserve">除外</v-btn>
                         </div>
                     </div>
                     <!-- 録画先の選択 (予約するのは未予約のときだけ)。EDCB の操作が許可されているときだけ出す -->
@@ -122,7 +89,39 @@
                         :program-end-at="dialogState.getProgram()?.endAt ?? 0"
                         v-on:matched-change="isEdcbReserved = $event"
                     ></EdcbProgramControl>
-                </div>
+                    </div>
+                </v-card-text>
+                <v-divider></v-divider>
+                <v-card-actions class="program-primary-actions">
+                    <!-- 閉じる -->
+                    <v-btn color="blue-darken-1" variant="text" v-on:click="dialogState.isOpen = false">閉じる</v-btn>
+                    <!-- 詳細予約 or 手動予約編集 or ルール編集 -->
+                    <v-btn v-if="dialogState.reserve === null" color="blue-darken-1" variant="text" v-on:click="manualReserve">詳細</v-btn>
+                    <v-btn v-else-if="typeof dialogState.reserve.ruleId !== 'undefined'" color="blue-darken-1" variant="text" v-on:click="editRule">ルール</v-btn>
+                    <v-btn v-else color="blue-darken-1" variant="text" v-on:click="editManualReserve">編集</v-btn>
+                    <v-btn v-if="isEnabledProgramSeriesMapping === true" color="blue-darken-1" variant="text" v-on:click="gotoSeries">シリーズ</v-btn>
+                    <!-- 検索 -->
+                    <v-btn color="blue-darken-1" variant="text" v-on:click="search">検索</v-btn>
+                    <!-- 予約 or 削除 or 除外 or 除外解除 or 重複解除 -->
+                    <!-- EPGStation の予約を EDCB へ引き継ぐ (EDCB の操作が許可されている手動予約だけ) -->
+                    <v-btn
+                        v-if="canTakeoverToEdcb === true"
+                        v-on:click="openTakeover"
+                        color="blue-darken-1"
+                        variant="text"
+                        aria-label="EDCB へ引き継ぐ"
+                        data-testid="takeover-to-edcb"
+                    >
+                        EDCB へ引き継ぐ
+                    </v-btn>
+                    <v-btn v-if="dialogState.reserve === null" v-on:click="addReserve" color="blue-darken-1" variant="text" :disabled="isEdcbAdding === true || (recorder === 'edcb' && isEdcbReserved === true)">{{
+                        edcbAllowControl !== true ? '予約' : recorder === 'edcb' ? 'EDCB で予約' : 'EPGStation で予約'
+                    }}</v-btn>
+                    <v-btn v-else-if="typeof dialogState.reserve.ruleId === 'undefined'" v-on:click="cancelReserve" color="blue-darken-1" variant="text">削除</v-btn>
+                    <v-btn v-else-if="dialogState.reserve.type === 'skip'" v-on:click="removeReserveSkip" color="blue-darken-1" variant="text">除外解除</v-btn>
+                    <v-btn v-else-if="dialogState.reserve.type === 'overlap'" v-on:click="removeReserveOverlap" color="blue-darken-1" variant="text">重複解除</v-btn>
+                    <v-btn v-else color="blue-darken-1" variant="text" v-on:click="cancelReserve">除外</v-btn>
+                </v-card-actions>
             </v-card>
         </v-dialog>
 
@@ -678,10 +677,42 @@ export default toNative(ProgramDialog);
 </script>
 
 <style lang="sass" scoped>
+.epgs-program-card
+    min-height: 0
+    max-height: calc(100vh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom))
+    max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom))
+    overflow: hidden
+
+.epgs-program-body
+    min-height: 0
+    overflow-y: auto
+    overflow-wrap: anywhere
+    overscroll-behavior: contain
+
+.program-primary-actions
+    flex: 0 0 auto
+    flex-wrap: wrap
+    justify-content: flex-end
+    gap: 2px
+    padding: 4px 8px
+
+    :deep(.v-btn)
+        min-width: 44px
+        min-height: 44px
+        margin-inline-start: 0
+        padding-inline: 8px
+
+.program-encode-options
+    display: flex
+    flex-wrap: wrap
+    align-items: center
+    justify-content: flex-end
+
 .recorder-select
     display: flex
     align-items: center
     margin-top: 8px
+    flex-wrap: wrap
 
 .v-theme--light.v-card
     .v-card__text
@@ -697,6 +728,14 @@ export default toNative(ProgramDialog);
 
 .encode-selector
     max-width: 120px
+</style>
+
+<style lang="sass">
+.v-overlay__content.epgs-program-overlay
+    width: min(500px, calc(100% - 16px - env(safe-area-inset-left) - env(safe-area-inset-right)))
+    max-height: calc(100vh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom))
+    max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom))
+    margin: 0
 </style>
 
 <style lang="sass">

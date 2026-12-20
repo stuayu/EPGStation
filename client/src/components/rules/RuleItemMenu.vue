@@ -2,7 +2,7 @@
     <div>
         <v-menu location="bottom start">
             <template v-slot:activator="{ props }">
-                <v-btn icon variant="text" size="small" class="menu-button" v-bind="props">
+                <v-btn icon variant="text" size="small" class="menu-button" aria-label="その他のルール操作" v-bind="props">
                     <v-icon>mdi-dots-vertical</v-icon>
                 </v-btn>
             </template>
@@ -12,7 +12,7 @@
                         <v-icon>mdi-filmstrip-box-multiple</v-icon>
                     </template>
                     <div class="v-list-item-content">
-                        <v-list-item-title>recorded</v-list-item-title>
+                        <v-list-item-title>録画一覧</v-list-item-title>
                     </div>
                 </v-list-item>
                 <v-list-item v-on:click="onEdit" slim>
@@ -20,7 +20,7 @@
                         <v-icon>mdi-pencil</v-icon>
                     </template>
                     <div class="v-list-item-content">
-                        <v-list-item-title>edit</v-list-item-title>
+                        <v-list-item-title>編集</v-list-item-title>
                     </div>
                 </v-list-item>
                 <v-list-item v-on:click="onDuplicate" slim>
@@ -37,7 +37,7 @@
                         <v-icon>mdi-delete</v-icon>
                     </template>
                     <div class="v-list-item-content">
-                        <v-list-item-title>delete</v-list-item-title>
+                        <v-list-item-title>削除</v-list-item-title>
                     </div>
                 </v-list-item>
             </v-list>

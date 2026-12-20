@@ -1,7 +1,11 @@
 <template>
-    <div v-if="searchState.getSearchResult() !== null || searchState.isTimeSpecification === true" class="search-rule-option">
+    <div v-if="searchState.getSearchResult() !== null || searchState.isTimeSpecification === true" class="search-rule-option" :class="{ 'rule-editor-settings': ruleEditor }">
         <v-card class="mx-auto" max-width="800">
             <div class="pa-4">
+                <header v-if="ruleEditor" class="rule-settings-heading">
+                    <h2>2. 録画設定と保存</h2>
+                    <v-checkbox v-model="reserveOptionValue.enable" label="このルールを有効にする" hide-details></v-checkbox>
+                </header>
                 <div class="d-flex flex-wrap align-center ga-2 mb-3">
                     <v-select
                         v-model="selectedPresetId"
@@ -12,11 +16,11 @@
                         class="preset-select"
                     ></v-select>
                     <v-btn variant="outlined" :disabled="selectedPresetId === null" @click="applySelectedPreset">読み込む</v-btn>
-                    <v-btn variant="outlined" @click="isSavePresetDialogOpen = true">現在の設定を保存</v-btn>
+                    <v-btn variant="outlined" @click="isSavePresetDialogOpen = true">プリセットとして保存</v-btn>
                 </div>
                 <v-expansion-panels v-model="searchState.optionPanel" accordion multiple flat class="option-panels">
                     <v-expansion-panel>
-                        <v-expansion-panel-title>オプション</v-expansion-panel-title>
+                        <v-expansion-panel-title>録画の前後・優先度・競合</v-expansion-panel-title>
                         <v-expansion-panel-text>
                             <SearchOptionRow>
                                 <div class="d-flex flex-wrap ga-3 mb-2">
@@ -43,7 +47,7 @@
                                         persistent-hint
                                     ></v-text-field>
                                 </div>
-                                <v-checkbox class="my-0" v-model="reserveOptionValue.enable" label="有効" hide-details></v-checkbox>
+                                <v-checkbox v-if="!ruleEditor" class="my-0" v-model="reserveOptionValue.enable" label="有効" hide-details></v-checkbox>
                                 <div class="d-flex flex-wrap ga-3 mb-2">
                                     <v-select class="policy-input" v-model="reserveOptionValue.priority" :items="priorityItems" label="優先度" hide-details></v-select>
                                     <v-select
@@ -60,7 +64,7 @@
                         </v-expansion-panel-text>
                     </v-expansion-panel>
                     <v-expansion-panel>
-                        <v-expansion-panel-title>重複</v-expansion-panel-title>
+                        <v-expansion-panel-title>重複録画の防止</v-expansion-panel-title>
                         <v-expansion-panel-text>
                             <SearchOptionRow>
                                 <v-text-field class="period" v-model="reserveOptionValue.periodToAvoidDuplicate" min="0" label="日数" type="number" clearable></v-text-field>
@@ -69,17 +73,17 @@
                         </v-expansion-panel-text>
                     </v-expansion-panel>
                     <v-expansion-panel>
-                        <v-expansion-panel-title>ディレクトリ</v-expansion-panel-title>
+                        <v-expansion-panel-title>録画の保存先</v-expansion-panel-title>
                         <v-expansion-panel-text>
                             <SearchOptionRow>
                                 <v-select
                                     class="directory"
                                     v-model="saveOptionValue.parentDirectoryName"
                                     :items="searchState.getPrentDirectoryItems()"
-                                    label="directory"
+                                    label="保存先"
                                     clearable
                                 ></v-select>
-                                <v-text-field v-model="saveOptionValue.directory" label="sub directory" clearable></v-text-field>
+                                <v-text-field v-model="saveOptionValue.directory" label="サブフォルダー" clearable></v-text-field>
                             </SearchOptionRow>
                         </v-expansion-panel-text>
                     </v-expansion-panel>
@@ -87,7 +91,7 @@
                         <v-expansion-panel-title>ファイル名形式</v-expansion-panel-title>
                         <v-expansion-panel-text>
                             <SearchOptionRow>
-                                <v-text-field v-model="saveOptionValue.recordedFormat" label="file format" clearable></v-text-field>
+                                <v-text-field v-model="saveOptionValue.recordedFormat" label="ファイル名形式" clearable></v-text-field>
                             </SearchOptionRow>
                         </v-expansion-panel-text>
                     </v-expansion-panel>
@@ -140,7 +144,7 @@
                         </v-expansion-panel-text>
                     </v-expansion-panel>
                     <v-expansion-panel v-if="searchState.isEnableEncodeMode() === true">
-                        <v-expansion-panel-title>ファイル削除</v-expansion-panel-title>
+                        <v-expansion-panel-title>元ファイルの扱い</v-expansion-panel-title>
                         <v-expansion-panel-text>
                             <SearchOptionRow>
                                 <v-checkbox class="mx-1 my-0" v-model="encodeOptionValue.isDeleteOriginalAfterEncode" label="元ファイルの自動削除"></v-checkbox>
@@ -150,11 +154,13 @@
                 </v-expansion-panels>
             </div>
             <v-divider></v-divider>
-            <v-card-actions>
+            <v-card-actions :class="{ 'rule-editor-actions': ruleEditor }">
                 <v-spacer></v-spacer>
-                <v-btn v-on:click="onClickCancel" variant="text" color="error">キャンセル</v-btn>
-                <v-btn v-if="searchState.isEditingRule() === true" v-on:click="onClickUpdate" variant="text" color="primary">更新</v-btn>
-                <v-btn v-else v-on:click="onClickAdd" variant="text" color="primary">追加</v-btn>
+                <v-btn v-on:click="onClickCancel" :disabled="saving" variant="text">{{ ruleEditor ? '戻る' : 'キャンセル' }}</v-btn>
+                <v-btn v-if="searchState.isEditingRule() === true" v-on:click="onClickUpdate" :loading="saving"
+                    :variant="ruleEditor ? 'flat' : 'text'" color="primary">{{ ruleEditor ? '変更を保存' : '更新' }}</v-btn>
+                <v-btn v-else v-on:click="onClickAdd" :loading="saving"
+                    :variant="ruleEditor ? 'flat' : 'text'" color="primary">{{ ruleEditor ? 'ルールを作成' : '追加' }}</v-btn>
             </v-card-actions>
             <v-dialog v-model="isSavePresetDialogOpen" max-width="420">
                 <v-card>
@@ -184,6 +190,12 @@ import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
     },
 })
 class SearchRuleOption extends Vue {
+    @Prop({ default: false })
+    public ruleEditor!: boolean;
+
+    @Prop({ default: false })
+    public saving!: boolean;
+
     public presets: import('@/model/api/recordingPreset/IRecordingPresetApiModel').RecordingPresetItem[] = [];
     public selectedPresetId: number | null = null;
     public isSavePresetDialogOpen: boolean = false;
@@ -355,4 +367,39 @@ export default toNative(SearchRuleOption);
     .v-input__control
         .v-input__slot
             margin: 0 !important
+</style>
+
+<style lang="sass" scoped>
+.rule-editor-settings
+    .rule-settings-heading
+        margin-bottom: 8px
+
+        h2
+            font-size: clamp(1.05rem, 2vw, 1.25rem)
+            line-height: 1.4
+
+    .rule-editor-actions
+        display: flex
+        flex-wrap: wrap
+        gap: 8px
+        background: rgb(var(--v-theme-surface))
+        padding: 10px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left))
+
+        .v-btn
+            min-height: 44px
+
+    @media screen and (max-width: 800px)
+        .preset-select, .margin-input, .policy-input, .finish-command-input, .directory, .encode-mode
+            min-width: 0
+            width: 100%
+            max-width: none
+
+        :deep(.v-expansion-panel-text__wrapper)
+            padding-inline: 10px
+
+    @media screen and (max-width: 800px) and (min-height: 520px)
+        .rule-editor-actions
+            position: sticky
+            bottom: 0
+            z-index: 1
 </style>

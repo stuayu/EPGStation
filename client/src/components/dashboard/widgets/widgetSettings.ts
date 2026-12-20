@@ -175,6 +175,7 @@ export interface OnAirProgramsSettings extends WidgetCommonSettings {
 
 export interface UpcomingProgramsSettings extends WidgetCommonSettings {
     kind: 'upcomingPrograms';
+    sortBy: 'toru' | 'startAt';
     limit: number;
     /** 何時間先までの番組を出すか */
     hours: number;
@@ -250,6 +251,11 @@ const CHANNEL_TYPE_OPTIONS: readonly WidgetSettingOption[] = [
     { value: 'NW', title: '県外地上波 (NW)' },
     { value: 'BS4K', title: 'BS4K' },
     { value: 'CS4K', title: 'CS4K' },
+];
+
+const UPCOMING_SORT_OPTIONS: readonly WidgetSettingOption[] = [
+    { value: 'toru', title: 'トル数が多い順' },
+    { value: 'startAt', title: '放送開始が早い順' },
 ];
 
 const CONTINUE_THUMBNAIL_OPTIONS: readonly WidgetSettingOption[] = [
@@ -365,6 +371,7 @@ export const WIDGET_SETTINGS_SCHEMA: { [K in DashboardWidgetKind]: readonly Widg
         { key: 'channelType', label: '放送波', type: 'select', options: CHANNEL_TYPE_OPTIONS },
     ],
     upcomingPrograms: [
+        { key: 'sortBy', label: '並び順', type: 'select', options: UPCOMING_SORT_OPTIONS },
         LIMIT_FIELD,
         { key: 'hours', label: '期間 (時間)', type: 'number', min: 1, max: 168 },
         { key: 'genre', label: 'ジャンル', type: 'select', options: GENRE_OPTIONS },
@@ -415,7 +422,7 @@ export function defaultWidgetSettings(kind: DashboardWidgetKind): WidgetSettings
         case 'onAirPrograms':
             return { kind, customTitle: '', limit: 8, genre: -1, channelType: 'all' };
         case 'upcomingPrograms':
-            return { kind, customTitle: '', limit: 10, hours: 24, genre: -1, channelType: 'all' };
+            return { kind, customTitle: '', sortBy: 'toru', limit: 10, hours: 24, genre: -1, channelType: 'all' };
         case 'savedSearches':
             return { kind, customTitle: '', limit: 5, pinnedOnly: false };
     }
@@ -554,6 +561,7 @@ export function normalizeWidgetSettings(kind: DashboardWidgetKind, raw: unknown)
             return {
                 kind: base.kind,
                 customTitle,
+                sortBy: pickOption<UpcomingProgramsSettings['sortBy']>(src.sortBy, UPCOMING_SORT_OPTIONS, base.sortBy),
                 limit: clampInt(src.limit, 1, 50, base.limit),
                 hours: clampInt(src.hours, 1, 168, base.hours),
                 genre: pickOption(src.genre, GENRE_OPTIONS, base.genre),
