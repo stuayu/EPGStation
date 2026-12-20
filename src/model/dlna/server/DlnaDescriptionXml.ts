@@ -88,12 +88,12 @@ export const CONNECTION_MANAGER_SCPD: string =
     '</serviceStateTable></scpd>';
 
 /** 機器記述 (description.xml) を組み立てる。SCPD / control / event の URL は相対パスで書く */
-export const buildDeviceDescription = (options: { udn: string; friendlyName: string }): string => {
+export const buildDeviceDescription = (options: { udn: string; friendlyName: string; compatDeclarations?: boolean }): string => {
     const udn = escapeXmlText(options.udn);
     const name = escapeXmlText(options.friendlyName);
     return (
         '<?xml version="1.0" encoding="utf-8"?>' +
-        '<root xmlns="urn:schemas-upnp-org:device-1-0" xmlns:dlna="urn:schemas-dlna-org:device-1-0">' +
+        `<root xmlns="urn:schemas-upnp-org:device-1-0" xmlns:dlna="urn:schemas-dlna-org:device-1-0"${options.compatDeclarations === true ? ' xmlns:jlabs="urn:schemas-jlabs-or-jp:device-1-0"' : ''}>` +
         '<specVersion><major>1</major><minor>0</minor></specVersion>' +
         '<device>' +
         '<deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>' +
@@ -103,6 +103,11 @@ export const buildDeviceDescription = (options: { udn: string; friendlyName: str
         '<modelName>EPGStation</modelName>' +
         '<modelNumber>1</modelNumber>' +
         `<UDN>${udn}</UDN>` +
+        // REGZA の互換確認用 (設定 compatDeclarations)。Panasonic のレコーダーの宣言のうち、配信 (サーバー) に当たるものだけを書く。
+        // 録画・取り込み・Move などは提供しないので宣言しない
+        (options.compatDeclarations === true
+            ? '<dlna:X_DLNADOC>DMS-1.50</dlna:X_DLNADOC><jlabs:X_JLABSDOC>SERVER-1.0</jlabs:X_JLABSDOC><jlabs:X_JLABSCAP>serve-1.0</jlabs:X_JLABSCAP>'
+            : '') +
         '<serviceList>' +
         '<service>' +
         '<serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType>' +

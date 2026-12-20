@@ -101,6 +101,20 @@ test('DLNA 公開対象は録画完了・部分録画・旧 null だけで、録
     }
 });
 
+test('外部登録したファイルは一覧・件数・局・サムネイル・実体配信に出さない', async () => {
+    const { dataSource, db } = await openDb();
+    try {
+        const ext = await addRecorded(dataSource, {}, 'external-only');
+        await dataSource.getRepository(VideoFile).update(ext.videoFileId, { isExternalFile: true });
+        const thumb = await dataSource.getRepository(Thumbnail).save({ filePath:'hidden.jpg', variant:'poster', format:'jpeg', recordedId:ext.recordedId });
+        assert.deepEqual(await db.findDlnaVideoFilePage({}, 0, 10), []);
+        assert.equal(await db.countDlnaVideoFiles({}), 0);
+        assert.equal(await db.findDlnaVideoFile(ext.videoFileId), null);
+        assert.equal(await db.countDlnaChannelFolders(), 0);
+        assert.equal(await db.findDlnaThumbnail(thumb.id), null);
+    } finally { await dataSource.destroy(); }
+});
+
 test('シリーズ別・局別のフォルダは公開対象の録画だけを数え、タイトル・局 ID 順に並ぶ', async () => {
     const { dataSource, db } = await openDb();
     try {
@@ -181,7 +195,7 @@ test('件数の多い階層も DB のページングで全件を重複なく辿�
         await addRecorded(dataSource, { startAt: 2, isRecording: true, recordingStatus: null }, 'excluded-recording');
 
         const videoUtil = { getParentDirPath: name => (name === 'recorded' ? dir : null) };
-        const config = { getConfig: () => ({ thumbnailStorageRoot: '', thumbnail: dir }) };
+        const config = { getConfig: () => ({ recorded: [{ name: 'recorded', path: dir }], thumbnailStorageRoot: '', thumbnail: dir }) };
         const library = new DlnaLibrary(db, videoUtil, config);
         const directory = new DlnaContentDirectory(library);
 

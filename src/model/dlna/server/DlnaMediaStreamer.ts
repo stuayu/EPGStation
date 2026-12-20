@@ -1,3 +1,4 @@
+import DlnaLiveStreamer, { DlnaLiveSiFormat } from './DlnaLiveStreamer';
 import * as fs from 'fs';
 import * as http from 'http';
 import { Readable } from 'stream';
@@ -16,6 +17,14 @@ export interface DlnaMediaStreamerOptions {
     library: IDlnaLibrary;
     limiter: DlnaStreamLimiter;
     fileSystem?: DlnaFileSystem;
+    /** ライブの TS に、覚えた番組情報・局名・ロゴ・時刻の表を差し込む (既定 true) */
+    liveSi?: boolean;
+    /** 覚えた表の保存先 (省略時は保存しない) */
+    siCachePath?: string;
+    /** 配信する SI を 1 サービスだけの TS の形に整える (既定 true) */
+    liveSiNormalize?: boolean;
+    /** 配信する SI の形 (既定 sit) */
+    liveSiFormat?: DlnaLiveSiFormat;
 }
 
 const DEFAULT_FILE_SYSTEM: DlnaFileSystem = {
@@ -28,6 +37,7 @@ const DEFAULT_FILE_SYSTEM: DlnaFileSystem = {
  * Range は parseByteRangeHeader で検証して 200 / 206 / 416 を返し、切断時は読み出しを止める
  */
 export default class DlnaMediaStreamer {
+    public readonly live: DlnaLiveStreamer;
     private readonly library: IDlnaLibrary;
     private readonly limiter: DlnaStreamLimiter;
     private readonly fileSystem: DlnaFileSystem;
@@ -37,6 +47,7 @@ export default class DlnaMediaStreamer {
      */
     constructor(options: DlnaMediaStreamerOptions) {
         this.library = options.library;
+        this.live = new DlnaLiveStreamer(options.library, options.limiter, options.liveSi ?? true, options.siCachePath, options.liveSiNormalize ?? true, options.liveSiFormat ?? 'sit');
         this.limiter = options.limiter;
         this.fileSystem = options.fileSystem ?? DEFAULT_FILE_SYSTEM;
     }

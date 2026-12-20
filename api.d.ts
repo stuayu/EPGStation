@@ -4096,3 +4096,20 @@ export interface CaptureUploadResult {
     /** false なら同じ画像が既に登録されていて、既存のものを返している */
     isNew: boolean;
 }
+
+/** Opaque, non-secret reference returned by the Source-specific profile registry. */
+export interface DtcpSourceProfileReference {
+    mode: 'shared' | 'individual';
+    profileRef: string;
+}
+export interface DtcpSourceProfileSelection {
+    deviceAuthentication: DtcpSourceProfileReference | null;
+    protectedOutput: DtcpSourceProfileReference | null;
+}
+export interface DtcpSourceSettings {
+    enabled: false;
+    sourceStatus: 'unavailable';
+    selection: DtcpSourceProfileSelection;
+    options: { deviceAuthentication: DtcpSourceProfileReference[]; protectedOutput: DtcpSourceProfileReference[] };
+    hasUnavailableSelection: boolean;
+}

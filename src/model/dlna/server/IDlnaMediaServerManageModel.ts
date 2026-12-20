@@ -4,6 +4,7 @@ export default interface IDlnaMediaServerManageModel {
      * @return Promise<void>
      */
     start(): Promise<void>;
+    getActivity(): { live: number; recorded: number };
     /**
      * byebye を告知して待受を閉じる。未開始なら何もしない
      * @return Promise<void>

@@ -7,6 +7,10 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## 宅内テレビのライブ・地域別録画
+
+内蔵 MediaServer を拡張し、「ライブ → 地上波 → 地域 → 局」「録画 → 地域別／シリーズ別」から選べるようにした。既定 ON を維持し、HTTP と SSDP は選択した宅内インターフェースに限定する。従来のワイルドカード待受は廃止。実機互換性は機種・形式ごとに異なる。設定と更新時の注意は [マニュアル](conf-manual.md#dlnamediaserver)。
+
 ## 読み方
 
 - 全体を通読する必要はない。**下の索引で項目名を探し、その文字列でファイル内を検索**する (エディタの検索 / `grep -n "<項目名>" doc/changelog-fork.md`)
@@ -15,6 +19,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 ### 索引
 
+- REGZA でライブを見られるようにし、DTCP-IP の暗号化配信 (ライブ) を足した → 2026-12-20
 - 番組表を「番組」を指定して開いたとき、その番組へスクロールして目印を付けるようにした → 2026-12-03
 - ホームの「放送予定の番組」を放送波別のタブで切り替えられるようにし、同じ番組を 1 行にまとめた → 2026-12-03
 - 録画一覧 (小カード) でサムネイルが上端へ寄る表示を直した → 2026-12-03
@@ -178,6 +183,21 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - オフライン original-hevc の offset 再生成シーク・位置復元 → 2026-09-17
 - iOS / iPadOS のオフライン original-hevc fMP4 保存 → 2026-09-17
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
+
+## 2026-12-20
+
+### REGZA でライブを見られるようにし、DTCP-IP の暗号化配信 (ライブ) を足した
+
+- **背景**: DLNA のライブを REGZA で開くと一覧が空で、再生もできなかった。REGZA の実機の応答と、Panasonic / REGZA のレコーダーの応答を取って比べた。
+- **一覧が空だった原因**: REGZA は、`res` の第 4 フィールドに `DLNA.ORG_PN` が無い項目を一覧から外す (MIME の種類は関係しない)。`video/mpeg:*` の形だったため、ライブも録画も出ていなかった。
+- **再生できなかった原因**: ① ライブは 188 バイトの TS だったが、REGZA が受け付けるのはタイムスタンプ付き 192 バイトの形式 (`video/vnd.dlna.mpeg-tts`)。② 同じ URL を短い間隔で 2 回取りに来る (1 本しか許さない枠で 2 回目が 503 になっていた)。③ 映像の取得に成功してからヘッダーを返していたため、選局に 1〜2 秒かかる間に REGZA が諦めていた。
+- **やったこと**: ライブの `res` を PN 付きの TTS (`/live/<局 ID>.m2ts`) にし、同時配信を 2 本、ヘッダーを先に返す。SOAP の `SortCriteria` は 709 で拒否せず無視する。DIDL に `arib` と `regza` の名前空間を宣言し、ライブの項目を放送番組の形 (`videoBroadcast`、チャンネル番号、`arib:objectType`) にした。ライブの TS の表 (番組情報・局名・ロゴ・時刻) を覚えて先頭へ差し込む (`liveSi`、`DlnaTsSi.ts`)。
+- **DTCP-IP (ライブ)**: Python sidecar に Source を実装し (`dlna-sidecar/epgstation_dlna_sidecar/dtcp_source/`)、REGZA との認証 (AKE)・暗号化配信を実機で確認した。実機で分かった要点: 送出側のコマンドの `role` は 0、AKE の前後に REGZA が送る `0x20` は未実装、`0x80` は認証の記録の有無で受理/拒否、配信中の `0x13` (受信した PCP の nonce を含む 26 バイト) は受理する。認証済みの鍵は `data/dtcpSourceState.json` に保存して再起動後も引き継ぐ (REGZA は鍵を覚えていて認証をやり直さないため)。
+- **番組情報・ロゴ (REGZA)**: Panasonic のレコーダーでは出る番組情報 (番組名・概要・詳細・ジャンル・映像形式) が EPGStation では出なかった。REGZA の画面は EIT の記述子から作られているため、配信する TS の SI を Panasonic の「1 サービスだけの TS」に近づけた。ライブの TS から PAT・PMT・SDT・NIT・EIT (現在と次、番組表)・BIT・CDT を覚え (`DlnaSiTracker`、`data/dlnaSiCache.json` へ保存)、新しい接続の先頭と、ロゴが流れてこない間に差し込む (`liveSi`)。さらに SDT・EIT から他のサービス・他の TS の分を除き、現在の番組を実行中 (4)、次を未実行 (1) にして CRC を付け直す (`liveSiNormalize`)。時刻は保管せず、そのときの TDT を作る。DIDL は Panasonic と同じ放送番組の形 (`videoBroadcast`、`channelNr`、`arib:objectType`、`regza:network_id`/`service_id`) にし、機器記述の JLabs 宣言は `compatDeclarations` で足せる。
+- **REGZA の番組情報は SIT から作られる**: pydtcpip の `stream` で Panasonic のライブ (NHK 総合1・仙台) の TS を取って構造を比べた。Panasonic の TS は 192 バイトの TTS で、PID は PAT・SIT (`0x1f`)・PMT・PCR・H.264・AAC×2・字幕の 8 本だけ。**SDT・EIT・NIT・TOT・CDT は無く**、PAT のプログラム 0 が SIT を指す。SIT (table_id `0x7f`) の送出情報ループに部分 TS 記述子 (`0x63`)・ネットワーク識別 (`0xc2`、`JPNTB` + ネットワーク ID)・TS 情報 (`0xcd`)、サービスのループに部分 TS 時刻 (`0xc3`)・サービス記述子 (`0x48`) と現在の番組の記述子 (短形式・拡張形式・コンポーネント・音声・内容など) が入っている。そこで既定 (`liveSiFormat: sit`) で、放送波の EIT・SDT・NIT から同じ SIT を作って 0.5 秒おきに PID `0x1f` へ入れ、PAT を付け替え、NIT・SDT・EIT・時刻・BIT・CDT を外す (`DlnaTsSi.ts`)。従来の形は `liveSiFormat: broadcast`。
+- **暗号化なしの res**: DTCP-IP が使えるときは出さない (既定。`showUnencrypted: true` で出す)。使えないときは、再生できるよう常に出す。
+- **未対応・未確認**: 録画の暗号化配信 (188→192 バイトの変換とシークの換算が必要)、`0x13` の内容の検証、ロゴ (CDT) を放送波から一度も受けていないときの表示。
+- **注意**: `dtcpSource` の認証情報は環境変数で渡し、設定ファイル・ログへ出さない。許諾の範囲は利用者が確認する。
 
 ## 2026-12-07
 

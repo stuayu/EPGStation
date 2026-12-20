@@ -1130,13 +1130,21 @@ export default class RecordedDB implements IRecordedDB {
      * @return SelectQueryBuilder<Recorded>
      */
     private createDlnaEligibleRecordedQuery(connection: DataSource, alias: string): SelectQueryBuilder<Recorded> {
-        return connection
+        const q = connection
             .getRepository(Recorded)
             .createQueryBuilder(alias)
             .where(`${alias}.isRecording = :dlnaIsRecording`, { dlnaIsRecording: false })
             .andWhere(`(${alias}.recordingStatus IS NULL OR ${alias}.recordingStatus IN (:...dlnaStatuses))`, {
                 dlnaStatuses: RecordedDB.DLNA_PUBLISHABLE_STATUSES,
             });
+        return q.andWhereExists(
+            connection
+                .createQueryBuilder()
+                .select('1')
+                .from(VideoFile, 'localFile')
+                .where('localFile.recordedId = ' + alias + '.id')
+                .andWhere('localFile.isExternalFile = :dlnaExternal', { dlnaExternal: false }),
+        );
     }
 
     /**
@@ -1153,7 +1161,8 @@ export default class RecordedDB implements IRecordedDB {
             .getRepository(VideoFile)
             .createQueryBuilder('videoFile')
             .innerJoinAndSelect('videoFile.recorded', 'recorded')
-            .where('recorded.isRecording = :dlnaIsRecording', { dlnaIsRecording: false })
+            .where('videoFile.isExternalFile = :dlnaExternal', { dlnaExternal: false })
+            .andWhere('recorded.isRecording = :dlnaIsRecording', { dlnaIsRecording: false })
             .andWhere('(recorded.recordingStatus IS NULL OR recorded.recordingStatus IN (:...dlnaStatuses))', {
                 dlnaStatuses: RecordedDB.DLNA_PUBLISHABLE_STATUSES,
             });
@@ -1237,7 +1246,15 @@ export default class RecordedDB implements IRecordedDB {
             .createQueryBuilder('link')
             .innerJoin(Recorded, 'recorded', 'recorded.id = link.recordedId')
             .innerJoin(Series, 'series', 'series.id = link.seriesId')
-            .where('recorded.isRecording = :dlnaIsRecording', { dlnaIsRecording: false })
+            .whereExists(
+                connection
+                    .createQueryBuilder()
+                    .select('1')
+                    .from(VideoFile, 'localFile')
+                    .where('localFile.recordedId = recorded.id')
+                    .andWhere('localFile.isExternalFile = :dlnaExternal', { dlnaExternal: false }),
+            )
+            .andWhere('recorded.isRecording = :dlnaIsRecording', { dlnaIsRecording: false })
             .andWhere('(recorded.recordingStatus IS NULL OR recorded.recordingStatus IN (:...dlnaStatuses))', {
                 dlnaStatuses: RecordedDB.DLNA_PUBLISHABLE_STATUSES,
             });

@@ -22,6 +22,7 @@ export const DLNA_FAULT = {
     invalidArgs: 402,
     noSuchObject: 701,
     invalidConnectionReference: 706,
+    unsupportedSortCriteria: 709,
 } as const;
 
 /**

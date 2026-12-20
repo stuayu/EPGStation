@@ -1,3 +1,14 @@
+import type { Readable } from 'stream';
+
+export interface DlnaLiveChannel {
+    id: number;
+    name: string;
+    type: string;
+    region: string;
+    /** リモコン番号 (分からなければ null / 省略) */
+    remoteControlKeyId?: number | null;
+}
+
 /**
  * DLNA で公開する録画 1 件 (実ファイルが存在するものだけが返る)
  */
@@ -6,6 +17,7 @@ export interface DlnaLibraryItem {
     name: string;
     startAt: number;
     durationMs: number;
+    channelId?: number;
     channelName: string | null;
     size: number;
     width: number | null;
@@ -39,6 +51,9 @@ export interface DlnaLibraryItemFilter {
  * ContentDirectory の論理はこの口だけに依存し、テストでは差し替えて使う
  */
 export default interface IDlnaLibrary {
+    findLiveChannels?(): Promise<DlnaLiveChannel[]>;
+    hasLiveChannel?(id: number): Promise<boolean>;
+    openLive?(id: number, signal: AbortSignal): Promise<Readable>;
     /** 録画 (実ファイルあり) を startAt 降順で取得する */
     findItemPage(filter: DlnaLibraryItemFilter, offset: number, limit: number): Promise<DlnaLibraryItem[]>;
     /** findItemPage の件数 (DB 基準。実ファイルの欠落は含む) */

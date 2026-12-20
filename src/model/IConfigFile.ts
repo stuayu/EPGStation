@@ -844,8 +844,32 @@ export default interface IConfigFile {
         port?: number;
         // 機器一覧に出す名前 (既定 EPGStation)
         friendlyName?: string;
-        // 待受する LAN 側 IPv4 (任意)。省略 (null) で非ループバックのプライベート IPv4 すべて。
-        // 0.0.0.0 で全アドレス
+        // 宅内側のローカル IPv4。省略時は安全な候補が一つの場合のみ起動。0.0.0.0 は不可。
         interface?: string | null;
+        // true で DLNA の要求 (経路・Host・UA・SOAP 本文・応答状態) を system.log に出す診断モード。既定 false
+        trace?: boolean;
+        // ライブの TS に、覚えた番組情報・局名・ロゴ・時刻の表を差し込む。既定 true (テレビの番組情報・ロゴ表示を早める)。false で映像をそのまま渡す
+        liveSi?: boolean;
+        // DTCP-IP が使えるときにも、暗号化なしの res を一覧へ出す。既定 false (保護付きだけ)。DTCP-IP が使えないときは、再生できるよう常に出す
+        // liveSi が有効なとき、配信する SDT・EIT を「1 サービスだけの TS」の形に整える (他のサービスを除き、現在の番組を実行中にする)。既定 true
+        liveSiNormalize?: boolean;
+        // liveSi が有効なとき、配信する SI の形。sit (既定) は Panasonic のレコーダーと同じ部分 TS (番組情報を SIT に入れ、NIT・SDT・EIT・時刻を除く)。
+        // broadcast は放送波の SI を整えて渡す (liveSiNormalize が効く)
+        liveSiFormat?: 'sit' | 'broadcast';
+        showUnencrypted?: boolean;
+        // 機器記述へ DMS-1.50 / JLabs SERVER-1.0 の宣言を足す (REGZA で番組情報などが出るかの互換確認用)。既定 false。規格の適合試験は行っていません
+        compatDeclarations?: boolean;
+        // DTCP-IP 保護配信 (Source)。許諾済みの認証情報を環境変数 DTCP_SOURCE_CERTIFICATE / DTCP_SOURCE_PRIVATE_KEY に
+        // 設定したときだけ動く (値は設定ファイルへ書かない)。未設定・失敗時は通常の DLNA 配信だけを続ける。dlna.pythonPath を使う
+        dtcpSource?: {
+            // true で保護配信を開始する。既定 false
+            enabled?: boolean;
+            // テレビへ広告する宅内 IPv4 (DLNA MediaServer の待受と同じアドレス)。必須
+            interface?: string;
+            // AKE (認証) の待受ポート。省略時は空きポート
+            akePort?: number;
+            // 暗号化ストリームの HTTP 待受ポート。省略時は空きポート
+            httpPort?: number;
+        };
     };
 }
