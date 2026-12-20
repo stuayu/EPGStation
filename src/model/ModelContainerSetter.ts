@@ -31,6 +31,18 @@ import DashboardApiModel from './api/dashboard/DashboardApiModel';
 import IDashboardApiModel from './api/dashboard/IDashboardApiModel';
 import DropLogApiModel from './api/dropLog/DropLogApiModel';
 import IDropLogApiModel from './api/dropLog/IDropLogApiModel';
+import EdcbApiModel from './api/edcb/EdcbApiModel';
+import EdcbClient from './api/edcb/EdcbClient';
+import EdcbControlModel from './api/edcb/EdcbControlModel';
+import EdcbRuleSyncModel from './api/edcb/EdcbRuleSyncModel';
+import IEdcbRuleSyncModel from './api/edcb/IEdcbRuleSyncModel';
+import EdcbTakeoverModel from './api/edcb/EdcbTakeoverModel';
+import IEdcbTakeoverModel from './api/edcb/IEdcbTakeoverModel';
+import EdcbCtrlCmdClientProvider from './api/edcb/EdcbCtrlCmdClientProvider';
+import IEdcbApiModel from './api/edcb/IEdcbApiModel';
+import IEdcbClient from './api/edcb/IEdcbClient';
+import IEdcbControlModel from './api/edcb/IEdcbControlModel';
+import IEdcbCtrlCmdClientProvider from './api/edcb/IEdcbCtrlCmdClientProvider';
 import EncodeApiModel from './api/encode/EncodeApiModel';
 import IEncodeApiModel from './api/encode/IEncodeApiModel';
 import IApiUtil from './api/IApiUtil';
@@ -325,6 +337,8 @@ import SeriesCommentRepairJournal from './series/SeriesCommentRepairJournal';
 import ISeriesStartupPipeline from './operator/series/ISeriesStartupPipeline';
 import SeriesStartupPipeline from './operator/series/SeriesStartupPipeline';
 import IImportWatchManageModel from './operator/recorded/IImportWatchManageModel';
+import EdcbDropAutoSyncModel from './operator/edcb/EdcbDropAutoSyncModel';
+import IEdcbDropAutoSyncModel from './operator/edcb/IEdcbDropAutoSyncModel';
 import ImportWatchManageModel from './operator/recorded/ImportWatchManageModel';
 import IRecordedManageModel from './operator/recorded/IRecordedManageModel';
 import RecordedManageModel from './operator/recorded/RecordedManageModel';
@@ -722,6 +736,7 @@ export const set = (container: Container): void => {
 
     container.bind<ISeriesStartupPipeline>('ISeriesStartupPipeline').to(SeriesStartupPipeline).inSingletonScope();
     container.bind<IImportWatchManageModel>('IImportWatchManageModel').to(ImportWatchManageModel).inSingletonScope();
+    container.bind<IEdcbDropAutoSyncModel>('IEdcbDropAutoSyncModel').to(EdcbDropAutoSyncModel).inSingletonScope();
 
     container.bind<IRecordingManageModel>('IRecordingManageModel').to(RecordingManageModel).inSingletonScope();
     container.bind<IPowerManageModel>('IPowerManageModel').to(PowerManageModel).inSingletonScope();
@@ -890,6 +905,16 @@ export const set = (container: Container): void => {
     container.bind<IThumbnailApiModel>('IThumbnailApiModel').to(ThumbnailApiModel).inSingletonScope();
 
     container.bind<IDropLogApiModel>('IDropLogApiModel').to(DropLogApiModel).inSingletonScope();
+
+    container.bind<IEdcbClient>('IEdcbClient').to(EdcbClient).inSingletonScope();
+    container.bind<IEdcbApiModel>('IEdcbApiModel').to(EdcbApiModel).inSingletonScope();
+    container
+        .bind<IEdcbCtrlCmdClientProvider>('IEdcbCtrlCmdClientProvider')
+        .to(EdcbCtrlCmdClientProvider)
+        .inSingletonScope();
+    container.bind<IEdcbControlModel>('IEdcbControlModel').to(EdcbControlModel).inSingletonScope();
+    container.bind<IEdcbTakeoverModel>('IEdcbTakeoverModel').to(EdcbTakeoverModel).inSingletonScope();
+    container.bind<IEdcbRuleSyncModel>('IEdcbRuleSyncModel').to(EdcbRuleSyncModel).inSingletonScope();
 
     container.bind<IVideoUtil>('IVideoUtil').to(VideoUtil).inSingletonScope();
 

@@ -14,6 +14,8 @@ namespace NotificationRequestConst {
         'recording.dropped',
         'recording.missed',
         'storage.lowSpace',
+        'edcb.recordingFailed',
+        'edcb.recordingWarning',
     ]);
 }
 export function createNotificationEvent(
@@ -70,6 +72,10 @@ function eventTitle(type: NotificationEventType): string {
             return '録画に失敗し断念しました (録り逃し)';
         case 'series.newEpisode':
             return 'シリーズに新しい話数が追加されました';
+        case 'edcb.recordingFailed':
+            return 'EDCB の録画に失敗しました';
+        case 'edcb.recordingWarning':
+            return 'EDCB の録画に注意が必要です';
         case 'storage.lowSpace':
             return 'ディスク残量が低下しています';
         case 'recording.failed':

@@ -347,6 +347,15 @@
                                 <v-spacer></v-spacer>
                                 <v-select :items="reservesLengthItems" v-model="storageModel.tmp.reservesLength" class="guide-time"></v-select>
                             </div>
+                            <div class="my-2">
+                                <v-select
+                                    v-model="storageModel.tmp.defaultRecorder"
+                                    :items="defaultRecorderItems"
+                                    label="既定の録画先"
+                                    hint="番組表などから予約するときに最初に選ばれる録画先です。EDCB は config.yml の edcb.ctrlUrl を設定していて EDCB の予約操作が許可されているときだけ選べます。予約のたびに変更もできます。"
+                                    persistent-hint
+                                ></v-select>
+                            </div>
                         </SettingsSection>
 
                         <SettingsSection title="録画中">
@@ -928,6 +937,10 @@ class Settings extends Vue {
         return items;
     }
 
+    public readonly defaultRecorderItems = [
+        { title: 'EPGStation', value: 'epgstation' },
+        { title: 'EDCB', value: 'edcb' },
+    ];
     public readonly liveBufferProfileItems = [
         { title: '低遅延', value: 'low-latency' },
         { title: 'バランス', value: 'balanced' },

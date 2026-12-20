@@ -18,6 +18,7 @@ export const CLIENT_SETTINGS_SYNC_KEYS: Record<string, readonly string[]> = {
         'recordedLength',
         'isShowTableMode',
         'isShowDropInfoInsteadOfDescription',
+        'defaultRecorder',
         'deleteRecordedDefaultValue',
         'searchLength',
         'isEnableAutoScrollWhenEditingRule',

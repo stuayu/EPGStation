@@ -227,6 +227,25 @@ export default class RecordedDB implements IRecordedDB {
     }
 
     /**
+     * 指定した録画のドロップログ ID を設定する
+     * @param recordedId: apid.RecordedId
+     * @param dropLogFileId: apid.DropLogFileId
+     */
+    public async updateDropLogFileId(recordedId: apid.RecordedId, dropLogFileId: apid.DropLogFileId): Promise<void> {
+        const connection = await this.op.getConnection();
+        const queryBuilder = connection
+            .createQueryBuilder()
+            .update(Recorded)
+            .set({
+                dropLogFileId: dropLogFileId,
+            })
+            .where({ id: recordedId });
+        await this.promieRetry.run(() => {
+            return queryBuilder.execute();
+        });
+    }
+
+    /**
      * 指定した ruleId を削除する
      * @param ruleId: apid.RuleId
      * @return Promise<void>

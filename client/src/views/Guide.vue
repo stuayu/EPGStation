@@ -61,6 +61,7 @@ import OnAirSelectStream from '@/components/onair/OnAirSelectStream.vue';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
 import container from '@/model/ModelContainer';
 import ISocketIOModel, { ProgramUpdatePayload } from '@/model/socketio/ISocketIOModel';
+import IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
 import IReminderApiModel from '@/model/api/reminder/IReminderApiModel';
 import IGuideState, { FetchGuideOption } from '@/model/state/guide/IGuideState';
 import IScrollPositionState from '@/model/state/IScrollPositionState';
@@ -75,6 +76,7 @@ import UaUtil from '@/util/UaUtil';
 import { isOfflineStartup, isOfflineApiCacheUnavailable } from '@/util/OfflineStartup';
 import Util from '@/util/Util';
 import { shouldShowOfflineNoData } from '../../../src/util/OfflineUxUtil';
+import { shouldShowEdcbControl } from '@/util/EdcbViewUtil';
 import { debounce } from 'lodash';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 import type { RouteLocationNormalized as Route } from 'vue-router';
@@ -121,10 +123,14 @@ class Guide extends Vue {
     private toruState: IToruState = container.get<IToruState>('IToruState');
     private toruDisplaySetting: IToruDisplaySettingStorageModel = container.get<IToruDisplaySettingStorageModel>('IToruDisplaySettingStorageModel');
     private reminderApi: IReminderApiModel = container.get<IReminderApiModel>('IReminderApiModel');
+    private edcbApi: IEdcbApiModel = container.get<IEdcbApiModel>('IEdcbApiModel');
+    private edcbMarkTimer: ReturnType<typeof setInterval> | null = null;
+    private isEdcbMarkEnabled: boolean = false;
     // socket.io の通知はメソッドで受ける (クラスフィールドのコールバックだと this が Vue インスタンスにならず、画面へ反映されない)
     public onUpdateStatus(): void {
         this.guideState.updateReserves();
         void this.updateReminderIndicators();
+        void this.updateEdcbIndicators();
     }
 
     /**
@@ -201,6 +207,36 @@ class Guide extends Vue {
         }
     }
 
+    /**
+     * EDCB で予約している番組の印を出し始める。EDCB の操作が許可されているときだけ。EDCB 側の予約の変化にも追従するよう
+     * 一定間隔で更新する (サーバー側は更新通知で入れ替えるキャッシュなので軽い)。失敗しても番組表は壊さない
+     */
+    private async startEdcbIndicators(): Promise<void> {
+        try {
+            if (shouldShowEdcbControl(await this.edcbApi.getStatus()) === false) return;
+        } catch (err) {
+            console.error(err);
+
+            return;
+        }
+        this.isEdcbMarkEnabled = true;
+        await this.updateEdcbIndicators();
+        this.edcbMarkTimer = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden === true) return;
+            void this.updateEdcbIndicators();
+        }, 60 * 1000);
+    }
+
+    private async updateEdcbIndicators(): Promise<void> {
+        if (this.isEdcbMarkEnabled === false) return; // 許可されていない (開始前を含む)
+        try {
+            const reserves = (await this.edcbApi.getControlReserves()).reserves;
+            this.guideState.setEdcbProgramIds(reserves.filter(item => item.enabled === true && item.programId !== null).map(item => item.programId as number));
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
     private async updateReminderIndicators(): Promise<void> {
         try {
             const reminders = await this.reminderApi.getAll();
@@ -264,6 +300,7 @@ class Guide extends Vue {
         this.settingValue = this.setting.getSavedValue();
         this.isiOS = UaUtil.isiOS();
         void this.updateReminderIndicators();
+        void this.startEdcbIndicators();
 
         // リサイズイベント追加
         window.addEventListener('resize', this.windowResizeCallback, false);
@@ -287,6 +324,10 @@ class Guide extends Vue {
     }
 
     public beforeUnmount(): void {
+        if (this.edcbMarkTimer !== null) {
+            clearInterval(this.edcbMarkTimer);
+            this.edcbMarkTimer = null;
+        }
         // リサイズイベント追加
         window.removeEventListener('resize', this.windowResizeCallback, false);
 
@@ -954,6 +995,9 @@ $window-width: 600px
             &.has-reminder
                 .guide-reminder-icon
                     display: block
+            &.has-edcb
+                .guide-edcb-mark
+                    display: block
             position: absolute
             max-width: var(--channel-width)
             min-width: var(--channel-width)
@@ -992,6 +1036,18 @@ $window-width: 600px
                 top: 2px
                 font-size: 14px
                 line-height: 1
+            .guide-edcb-mark
+                display: none
+                position: absolute
+                right: 2px
+                bottom: 2px
+                padding: 0 3px
+                border-radius: 3px
+                background: rgb(var(--v-theme-primary))
+                color: #fff
+                font-size: 10px
+                font-weight: bold
+                line-height: 14px
             > div
                 pointer-events: none
             &.following

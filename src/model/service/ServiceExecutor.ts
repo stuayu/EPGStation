@@ -74,6 +74,12 @@ process.on('disconnect', () => void stopDlnaMediaServer());
         .catch(err => log.system.error(err));
     await telemetry.initialize(container.get<IConfiguration>('IConfiguration').getConfig(), 'service');
     await container.get<IHardwareEncoderDetector>('IHardwareEncoderDetector').detect();
+    // EDCB の更新通知の監視を始める (edcb.ctrlUrl 設定済みで edcb.allowControl が false でないときだけ動作する)
+    try {
+        container.get<import('../api/edcb/IEdcbControlModel').default>('IEdcbControlModel').startNotifyWatch();
+    } catch (err) {
+        log.system.error(err);
+    }
     await container
         .get<ILogLevelApplier>('ILogLevelApplier')
         .apply()

@@ -52,6 +52,7 @@ class GuideState implements IGuideState {
     // 番組の位置 (left は列、top と height は分) と要素を programId で引くための変数。番組表へ番組を指定して開くときに使う
     private programPositionIndex: { [programId: number]: ProgramPosition } = {};
     private reminderProgramIds: Set<number> = new Set<number>();
+    private edcbProgramIds: Set<number> = new Set<number>();
 
     private startTime: string | null = null;
     private timeLength: number = 0;
@@ -431,6 +432,19 @@ class GuideState implements IGuideState {
     }
 
     /**
+     * EDCB で予約済み (有効) の番組の印を更新する
+     * @param programIds: number[] EDCB で予約している番組の id
+     */
+    public setEdcbProgramIds(programIds: number[]): void {
+        this.edcbProgramIds = new Set(programIds);
+        for (const programId in this.programDomIndex) {
+            for (const element of this.programDomIndex[programId]) {
+                element.classList.toggle('has-edcb', this.edcbProgramIds.has(Number(programId)));
+            }
+        }
+    }
+
+    /**
      * 番組表 DOM 生成
      * @param option: CreateProgramDomOption
      * @param isHidden: boolean
@@ -442,6 +456,7 @@ class GuideState implements IGuideState {
         child.push(this.createTextElement('div', { class: 'name' }, option.program.name));
         child.push(this.createTextElement('div', { class: 'time' }, DateUtil.format(DateUtil.getJaDate(new Date(option.program.startAt)), 'hh:mm')));
         child.push(this.createTextElement('i', { class: 'mdi mdi-bell-outline guide-reminder-icon', 'aria-hidden': 'true' }, ''));
+        child.push(this.createTextElement('span', { class: 'guide-edcb-mark', 'aria-hidden': 'true' }, 'EDCB'));
         if (typeof option.program.description !== 'undefined') {
             child.push(this.createTextElement('div', { class: 'description' }, option.program.description));
         }
@@ -474,6 +489,10 @@ class GuideState implements IGuideState {
 
         if (this.reminderProgramIds.has(option.program.id) === true) {
             classStr += ' has-reminder';
+        }
+
+        if (this.edcbProgramIds.has(option.program.id) === true) {
+            classStr += ' has-edcb';
         }
 
         if (option.isHidden === true) {

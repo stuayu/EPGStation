@@ -733,6 +733,51 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         ],
     },
     {
+        key: 'edcb',
+        label: 'EDCB 連携',
+        hint: 'EDCB の WebAPI を読み取り専用 (GET だけ) と、予約の制御 (追加・変更・削除、TCP の CtrlCmd) で利用する設定。未設定のままにすると EDCB API (/api/edcb/*) は 503 を返します。変更は再起動なしで反映されます',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [
+            {
+                path: 'edcb.url',
+                label: 'EDCB サーバの URL',
+                type: 'string',
+                hint: '例: http://192.168.0.10:5510。http / https のみ。末尾のスラッシュはあってもよい',
+            },
+            {
+                path: 'edcb.showReserves',
+                label: 'EDCB の予約を表示する',
+                type: 'boolean',
+                hint: '画面に EDCB の予約の一覧を出す (既定 false)。表示は GET /api/edcb/reserves の計画を使う',
+            },
+            {
+                path: 'edcb.allowImport',
+                label: 'EDCB の予約の取り込みを許可する',
+                type: 'boolean',
+                hint: '許可すると POST /api/edcb/reserves/import が実行できる (既定 false)。取り込むと同じ番組が二重録画になるため、EDCB の予約を EPGStation に引き継ぐ用途のみで有効にする',
+            },
+            {
+                path: 'edcb.ctrlUrl',
+                label: 'EDCB の CtrlCmd 接続先',
+                type: 'string',
+                hint: '例: tcp://127.0.0.1:4510。予約の制御 (追加・変更・削除) でのみ使う。EDCB 側 (EpgTimerSrv) で TCP/IP サーバを有効にする必要がある',
+            },
+            {
+                path: 'edcb.allowControl',
+                label: 'EDCB の予約操作を許可する',
+                type: 'boolean',
+                hint: '許可すると /api/edcb/control/reserves の追加・変更・削除が実行できる (既定 true。ctrlUrl が設定されているときだけ有効)。false のとき制御 API は EDCB へ一切接続せず 403 を返す。制御は本番の予約に直接影響する',
+            },
+            {
+                path: 'edcb.dropSyncIntervalMin',
+                label: 'ドロップ情報を自動で同期する間隔 (分)',
+                type: 'number',
+                hint: '0 または空欄で無効 (既定)。1 以上で EDCB のドロップ情報を定期的に録画へ同期する (5〜1440 分に丸める)。既にあるドロップ情報は上書きしない。変更は再起動なしで反映される',
+            },
+        ],
+    },
+    {
         key: 'thumbnail',
         label: 'サムネイルの保存先',
         requiresRestart: true,
