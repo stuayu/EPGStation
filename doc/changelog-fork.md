@@ -17,6 +17,26 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 
 - DTCP-IP の外部録画を Web 画面で再生できない不具合 (動画 MIME 型の取り出し漏れ) → 2026-12-02
 - DTCP-IP 再生の開始失敗の理由を Service のログへ残す → 2026-12-02
+- EDCB の自動予約の条件で選ばれる番組を、EDCB 自身の番組検索で確認できるようにした (保存前の編集も確認可) → 2026-12-12
+- ルール一覧に EDCB の自動予約を表示し、EPGStation の画面だけで編集・有効/無効・削除・ルールへのコピーができるようにした → 2026-12-12
+- EDCB 連携の画面拡張 (チューナー時間割・録画ログの整形・録画結果の保護と削除・予約の詳細設定・引き継ぎ・EPG 取得・番組表の差・ルールのコピー) → 2026-12-12
+- EDCB 連携の拡張 (段階 1・3 のサーバー側): 失敗の要約と通知、チューナー時間割 API、番組表の予約印、自動予約・録画結果の操作、EPG 取得の要求、予約の引き継ぎ、予約の詳細設定 → 2026-12-12
+- EDCB の録画結果 (失敗の理由・ドロップ・ログ) と自動予約を EDCB 連携ページに表示する → 2026-12-12
+- ダッシュボードに「EDCB の状況」ウィジェットを追加した → 2026-12-12
+- EDCB の動作状況 (録画中・EPG 取得中)・チューナーの状態・通知メッセージ (チューナーのオープン失敗など) を予約画面に表示する (GET /api/edcb/control/activity) → 2026-12-12
+- EDCB の予約一覧を、EDCB の更新通知で破棄するキャッシュにした (連続リクエストで問い合わせ直さない) → 2026-12-12
+- EDCB のドロップ情報を定期的に自動同期できるようにした (edcb.dropSyncIntervalMin、既定無効) → 2026-12-12
+- 番組ダイアログで予約する録画先 (EPGStation / EDCB) を選べるようにし、既定の録画先を設定画面で変えられるようにした → 2026-12-12
+- EDCB の予約を予約画面と番組ダイアログから操作できるようにした (クライアント。edcb.allowControl) → 2026-12-12
+- EDCB の予約制御 API を追加した (CtrlCmd 経由の予約の追加・変更・削除。既定無効) → 2026-12-12
+- EDCB の予約を予約画面 (表示のみ) と EDCB 連携画面の取り込みゲートへ反映した (クライアント) → 2026-12-10
+- EDCB 連携に showReserves / allowImport を追加し、GET /api/edcb/status を追加した (予約の取り込みは既定無効) → 2026-12-10
+- EDCB 連携の画面を追加した (予約の取り込み・ドロップ情報の同期。管理者限定で一覧はページ分割) → 2026-12-09
+- EDCB 連携のサーバー API を追加した (予約の取り込み・ドロップログの同期。読み取り専用で EDCB へは GET だけ) → 2026-12-09
+- DTCP-IP の外部録画を Web 画面で再生できない不具合 (動画 MIME 型の取り出し漏れ) → 2026-12-02
+- DTCP-IP 再生の開始失敗の理由を Service のログへ残す → 2026-12-02
+- ホームの「放送予定の番組」を放送波別のタブで切り替えられるようにし、同じ番組を 1 行にまとめた → 2026-12-03
+- 番組表を「番組」を指定して開いたとき、その番組へスクロールして目印を付けるようにした → 2026-12-03
 - ホームの「放送予定の番組」を放送波別のタブで切り替えられるようにし、同じ番組を 1 行にまとめた → 2026-12-03
 - 番組表を「番組」を指定して開いたとき、その番組へスクロールして目印を付けるようにした → 2026-12-03
 - 録画一覧 (小カード) でサムネイルが上端へ寄る表示を直した → 2026-12-03
@@ -182,6 +202,176 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - オフライン original-hevc の offset 再生成シーク・位置復元 → 2026-09-17
 - iOS / iPadOS のオフライン original-hevc fMP4 保存 → 2026-09-17
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
+
+## 2026-12-12
+
+### EDCB の予約制御 API を追加した (CtrlCmd 経由の予約の追加・変更・削除。既定無効)
+
+- **背景**: EDCB が本番の録画機として動いているため、EPGStation からの予約の追加・変更・削除は安全側に倒す必要があった。通信層 (`src/model/api/edcb/ctrlcmd/` の CtrlCmdClient: enumReserve / addReserve / chgReserve / delReserve / enumService / enumPgInfoEx / parseCtrlUrl) は実機検証済みなので変更せず、その上にビジネスロジックを載せた
+- **設定**: `edcb.ctrlUrl` (例: `tcp://127.0.0.1:4510`。EDCB 側 EpgTimerSrv で TCP/IP サーバを有効にする必要がある) と `edcb.allowControl` (既定 false) を追加。`IConfigFile`・設定スキーマ (`ConfigSchema.ts`)・両テンプレート・設定マニュアル (`conf-manual.md` の `### edcb`) を揃えた。値は実行のたびに読み直すため再起動は要らない
+- **モデル**: `src/model/api/edcb/EdcbControlModel.ts` + `IEdcbControlModel.ts` を追加し DI 登録した。クライアント生成は `EdcbCtrlCmdClientProvider` (`IEdcbCtrlCmdClientProvider`) に隔離し、設定の読み直しとテストでの差し替えを可能にした。**追加・変更・削除は 1 本の直列キューで実行する** (同時実行による二重予約を防ぐ。既存の `EdcbApiModel` の書き込みキューと同じ形)
+- **許可ゲート**: `edcb.allowControl` が true でない限り 4 つの制御 API は EDCB へ一切接続せず 403 (`EdcbControlNotAllowed`)。許可されていても `ctrlUrl` が空なら 503 (`EdcbIsNotConfigured`)。`GET /api/edcb/status` に `allowControl` (allowControl === true かつ ctrlUrl 非空) を追加した
+- **追加** (`POST /api/edcb/control/reserves`): programId の番組を DB (`IProgramDB`) から引き (無ければ 404、終了済みは 400)、局 (`IChannelDB`) の networkId / serviceId を得る。`enumService()` で tsid と serviceName を引き (無ければ 404)、`enumPgInfoEx` で番組開始の前後 5 分の FILETIME 窓 (`BigInt(unixMs + 9h) * 10000n + 116444736000000000n`) を検索し、**eid === 番組の eventId かつ開始時刻差 5 分以内**のイベントを必須にする (無ければ 404。別の番組へのフェイルオーバーはしない)。同じ onid/tsid/sid/eid の予約が `enumReserve()` にあれば 409。予約は EDCB のイベントの値 (無ければ番組の値) で組み立て、recSetting の既定は recMode=1 / priority=2 / tuijyuu=true / serviceMode=0 / pittari=false / batFilePath='' / recFolderList=[] / suspendMode=0 / reboot=false / useMarginFlag=false (マージン指定時 true) / startMargin=0 / endMargin=0 / continueRec=false / partialRecFlag=0 / tunerId=0 / partialRecFolder=[]。生値フィールド (raw*) は参照実装の書き込みと同じ 0/空。追加後に同じ局・イベントの予約を探して reserveId を返す (無ければ null)
+- **変更** (`PUT /api/edcb/control/reserves/{reserveId}`): `enumReserve()` で予約を引き (無ければ 404)、**取得したオブジェクトをそのまま使い指定された項目だけを書き換えて** `chgReserve`。他のフィールドは一切変えない。enabled の表現: 有効な recMode は 0..4、無効は 0→9 / 1→5 / 2→6 / 3→7 / 4→8 (逆変換で元のモードに戻す)。指定された enabled が現状と同じなら recMode は変えない。`useDefaultMargin: true` は useMarginFlag=false
+- **削除** (`DELETE /api/edcb/control/reserves/{reserveId}`): `enumReserve()` で存在確認 (無ければ 404) してから `delReserve([id])`
+- **一覧** (`GET /api/edcb/control/reserves`): `enumReserve()` を制御用形式 (reserveId / title / startAt / endAt / stationName / channelId / programId / enabled / priority / tuijyuu / pittari / startMarginSec / endMarginSec / comment / overlapMode) で返す。channelId は EPGStation の局 (networkId/serviceId 一致)、programId は eid が 65535 でなく同じ局・同じ eventId で開始時刻差 5 分以内の番組があるときだけ
+- **入力検証**: priority は 1〜5、マージンは -3600〜3600 の整数、開始・終了マージンは両方指定か両方なし。api.yml のスキーマ (minimum / maximum) とモデル (`EdcbControlModel` 内の検証) の両方で拒否する
+- **エラー**: `EdcbApiErrors.ts` に `EdcbControlNotAllowed` (403) / `EdcbControlBadRequest:` (400) / `EdcbControlNotFound:` (404) / `EdcbControlConflict:` (409) を追加し、`resolveEdcbErrorStatus` の振り分けに組み込んだ。通信層の `CtrlCmdError` は `EdcbRequestFailed: ...` に包んで 502 へ振り分ける。未許可 403・不正 ctrlUrl 503・通信失敗 502
+- **ログ**: 追加・変更・削除の成功と失敗をシステムログに reserveId / programId 付きで残す
+- **型・配線**: `api.yml` にパスとスキーマ (`EdcbControlReserveItem` ほか) を、`api.d.ts` に型を追加。`/edcb` は既に管理者限定の prefix のため制御 API も管理者限定
+- **テスト**: `test/ut/edcb-control-model.test.js` に偽の CtrlCmdClient で — 未許可時にクライアントが一切呼ばれないこと、追加の各拒否条件 (番組なし・終了済み・局なし・イベント不一致・重複) で addReserve が呼ばれないこと、正常追加の送信内容 (探索窓の FILETIME・recSetting 既定・生値フィールド・返り値) 、変更が指定項目以外を変えないこと (元オブジェクトとの差分検査)、enabled の往復 (全モード)、削除の 404、入力検証、直列キュー、ログ、一覧のマッピング、プロバイダの検証を追加。既存の `edcb-api-model.test.js` の getStatus 期待値に allowControl を追加
+- 注意: 実 EDCB 機器での確認は未実施 (通信層は実機検証済みだが、この層の組み合わせは未確認)。クライアントは未変更 (制御 API はサーバー側のみの機能)。制御は本番の予約に直接影響するため、既定では無効
+
+### 福島の実機での書き込み試験の結果 (2026-12-12)
+
+- **方法**: 数日先の予約・予約件数 0 の自動予約・古い録画結果を 1 件ずつ使い、EPGStation の API で変更 → EDCB から CtrlCmd で読み直してバイト列を比較 → 元に戻して再比較した (予約 292 件・自動予約 53 件・録画結果の全体を試験前後で比較)。
+- **成功**: 自動予約の優先度の変更と復元 (変わったのは対象 1 件だけ、復元後は全件一致)。録画結果の保護と解除 (復元後に一致)。予約の詳細設定 (連続録画・録画後の動作) の変更と復元 (対象 1 件だけが変わり、復元後に一致。存在しないチューナーの指定は 400 で拒否)。自動予約の検索条件の編集 (除外キーワード・あいまい検索) と復元。条件で選ばれる番組の確認 (読み取り専用) が、実際の予約件数と一致。
+- **分かったこと (EDCB の挙動)**: 自動予約を**有効にする・検索条件を変える**と、EDCB が自動予約を再評価し、条件に合う番組をすぐ予約する (試験では「EPG 自動予約(PS純金)」の予約が 1 件作られた。優先度だけの変更や無効化では作られない)。作られた予約は削除して試験前の状態に戻した。EDCB が数える自動予約の「予約件数」(addCount) は、予約を削除しても戻らない (表示上の件数のみで、条件や優先度には影響しない)。画面の説明と通知文にこの挙動を追記した。
+- **試験で行わなかったこと**: 保護中の録画結果の削除 (拒否はテストで確認済み)、予約の引き継ぎ・ルールのコピー・EPG 取得の要求・自動予約の削除は、実機に影響が残るため実施していない。
+
+### EDCB の自動予約の条件で選ばれる番組を確認できるようにした (2026-12-12)
+
+- **目的**: EPGStation のルール編集画面が条件に合う番組を出すのと同様に、EDCB の自動予約でも「この条件で何が予約されるか」を、保存する前に確かめられるようにする。
+- **取得元**: EDCB 自身の番組検索 (CtrlCmd `CMD_EPG_SRV_SEARCH_PG` = 1025)。EPGStation の検索への変換ではなく EDCB の結果そのものなので、EDCB が実際に選ぶ番組と一致する。福島の実機で、自動予約の条件を検索した結果の件数が、その自動予約の予約件数 (50 件・9 件) と一致することを確認済み (応答は 73 ミリ秒以内)。
+- **API**: `POST /api/edcb/control/autoadd-preview` `{ id, ...編集 }`。id の自動予約の条件に、保存前の編集 (キーワード・除外・フラグ・局・ジャンル) を重ねて検索し、これから放送される (放送中を含む) 番組を開始が早い順に最大 50 件と総数で返す。何も書き込まない。無効な自動予約も調べられる。録画済みの確認 (重複の除外) は反映されない。
+- **画面**: ルール一覧の EDCB の自動予約の各行に「対象番組」、編集ダイアログに「この条件で予約される番組」(「確認する」を押したときだけ検索。条件を変えたら結果を薄くして「もう一度確認してください」)。
+- **テスト**: `test/ut/edcb-control-model.test.js`、`test/ut/edcb-ctrlcmd.test.js`、`test/ut/client-edcb-view-util.test.js`、`test/e2e/edcb-rules.spec.mjs`。
+
+### ルール一覧で EDCB の自動予約を編集・反映できるようにした (2026-12-12)
+
+- **目的**: EDCB を直接操作しなくても、EPGStation の画面だけで EDCB の自動予約を見て・直して・反映できるようにする。
+- **画面**: ルール一覧 (`/rule`) の下に「EDCB に登録されている自動予約」(`EdcbRuleAutoAdds.vue`)。キーワードで絞り込み、各行に 有効化/無効化・編集・ルールにコピー・削除。EDCB の操作が許可されているとき (`edcb.allowControl`) だけ出し、取得に失敗したら出さない。EDCB 連携ページの自動予約の欄からここへ案内する。
+- **編集 (`EdcbAutoAddEditDialog.vue`)**: キーワード・除外キーワード・正規表現・番組名のみ・大文字小文字・あいまい検索・優先度・有効/無効・放送局 (EPGStation の局から選ぶ)・ジャンル (大分類と任意の中分類)。変更した項目だけを `PUT /api/edcb/control/autoadds/{id}` に送り、変更がなければ保存できない。EPGStation に無い局が条件に含まれているときは、局を変更しない限り局の条件は送らない (それらを外してしまわないため)。時間帯・番組の長さなど編集できない条件は読み取り専用で表示し、EDCB の値のまま保つ。
+- **サーバー**: `PUT /api/edcb/control/autoadds/{id}` が `keyword` `notKeyword` `regExp` `titleOnly` `caseSensitive` `aimai` `channelIds` `genres` を受ける。読んだ検索条件から組み立て直し (組み立て関数は福島の実機の自動予約 53 件すべてで元のバイト列と一致することを確認済み)、指定された項目だけを差し替えて書き戻す。日時・長さ・映像/音声・重複確認などは読んだ値のまま。局は EPGStation の局 ID → EDCB のサービス (onid/tsid/sid)、ジャンルは ARIB の大分類/中分類 (中分類なしは 0xFF) へ変換する。条件がすべて空になる編集は 400。一覧 (`GET /api/edcb/control/autoadds`) の各項目に `channelIds` `unmappedServiceCount` `genres` `notContent` `times` `timesComplex` `notDate` `durationMinSec` `durationMaxSec` を追加した。
+- **ルール ⇄ 自動予約のコピー**: `GET/POST /api/edcb/control/rule-copy` (`EdcbRuleSyncModel`、変換は `src/util/EdcbRuleConvert.ts`)。ルール → EDCB と EDCB → ルールの両方向で、変換できる条件 (キーワード・除外・正規表現・番組名のみ・大文字小文字・あいまい・局・ジャンル・時間帯 (曜日ごとの窓に展開。日をまたぐ窓も)・番組の長さ・優先度・マージン) だけをコピーし、変換できない条件 (時刻指定・無料のみ・局の除外・除外を「すべて含む」で除く指定・検索期間・24 時間以上の時間帯など) があるときはコピーせず理由を返す。下見 (GET) で内容と理由を確認でき、コピー元を無効にする指定 (既定) で二重録画を避ける。コピー元を無効にできなければコピー先を削除して元に戻し (`RolledBack`)、それにも失敗したら `DuplicateRisk`。同じ検索条件がすでに EDCB にあれば 409。
+- **ルール一覧のメニュー**: 各ルールのメニューに「EDCB へコピー」(EDCB の操作が許可されているときだけ)。
+- **テスト**: `test/e2e/edcb-rules.spec.mjs`、`test/e2e/edcb-takeover.spec.mjs`、`test/ut/edcb-rule-convert.test.js`、`test/ut/edcb-rule-sync-model.test.js`、`test/ut/edcb-control-model.test.js`、`test/ut/client-edcb-view-util.test.js`。
+
+### EDCB 連携ページの拡張 (画面) (2026-12-12)
+
+- **チューナー時間割 (`EdcbTunerTimeline.vue`)**: チューナーごとの予約を 12/24/48 時間の横軸のバーで出し、地域 (BonDriver 名) ごとの使用中の台数と重なり (一部のみ録画・チューナー不足) を要約する。30 秒おきに更新。
+- **録画ログの整形 (`EdcbRecLogView.vue`、`util/EdcbRecLogParser.ts`)**: 録画結果の詳細で、ドロップ・スクランブル・信号レベルの要約、時間経過 (サンプルごとの増加量)、ドロップのある PID、使用 BonDriver、そのほかのメッセージに分けて出す。原文は折りたたみで残す。
+- **録画結果の保護と削除**: 詳細ダイアログで保護の切替と「一覧から削除」(確認つき。EDCB の一覧から外すだけで録画ファイルは削除されないことを明記。保護中は削除できない)。
+- **番組表の差 (`EdcbEpgDiffPanel.vue`)**: `GET /api/edcb/control/epg-diff` (局を 10 局ずつ順に EDCB へ問い合わせ、一度に比べるのは最大 40 局・最大 12 時間先まで)。ボタンを押したときだけ調べる。
+- **予約の詳細設定・引き継ぎ・EPG 取得**: 予約画面の設定ダイアログに 録画モード・連続録画・部分受信・チューナー固定・録画後の動作・再起動を追加 (変更した項目だけを送る。録画後バッチと録画フォルダは変更できない旨を明記)。各行に「EPGStation へ引き継ぐ」(確認 → 結果の文)。番組ダイアログの EPGStation の手動予約には「EDCB へ引き継ぐ」。「EDCB の状況」に「EPG を取得」(確認つき。EPG 取得中は押せない)。
+- **テスト**: `test/e2e/edcb-manage.spec.mjs`。
+
+### EDCB 連携の拡張: 失敗の通知・チューナー時間割・自動予約と録画結果の操作・引き継ぎ・詳細設定 (2026-12-12)
+
+- **失敗の要約と通知 (A1)**: `GET /api/edcb/control/activity` に `recent` (直近 24 時間の失敗・注意の件数と新しい失敗・注意 5 件) を追加し、予約画面の「EDCB の状況」とダッシュボードのウィジェットに出す。さらに、EDCB の録画結果に失敗・注意が**増えたとき**、既存の通知の仕組み (`notification.targets`。Discord / Webhook、リトライ・SSRF ガード付き) へ `edcb.recordingFailed` / `edcb.recordingWarning` を送る。起動時は基準を決めるだけで過去の結果は通知せず、開始が 24 時間より前のもの・一度に 10 件を超える分は通知しない。`edcb.notifyRecResults: false` で止められ、通知先の `events` で種類を選べる。通知先が無ければ何もしない。
+- **チューナー時間割 (A3・A7 の API)**: `GET /api/edcb/control/tuners?hours=1..72` — チューナーごとに割り当て予約 (開始が早い順、範囲内のみ)、使用中か、重なり (overlapMode) を返す。割り当ては更新通知で入れ替えるキャッシュ。
+- **番組表の印 (A4)**: EDCB で予約済み (有効) の番組のセルに小さな「EDCB」の印を出す (`edcb.allowControl` のときだけ。60 秒おきに更新、予約が変わる操作のたびにも更新)。
+- **自動予約の操作 (B1)**: `PUT /api/edcb/control/autoadds/{id}` (有効/無効・優先度) と `DELETE`。EDCB の自動予約の検索条件は、キーワードの文字列と**生のバイト列**をそのまま保持して書き戻す (福島の実機の自動予約 53 件 = 51,670 バイトで、読んだものを書き戻すと元と完全に一致することを確認済み)。無効は EDCB の「検索を無効にする」(キーワード先頭の `^!{999}` の印) の付け外しだけで行う。
+- **録画結果の操作 (B5)**: `PUT /api/edcb/control/results/{id}` (保護の変更)、`DELETE` (EDCB の一覧から外すだけで、**録画ファイルは削除しない**。保護中は 409)。実機の録画結果の書き戻しも元と一致することを確認済み。
+- **EPG 取得 (B6)**: `POST /api/edcb/control/epgcap`。
+- **予約の引き継ぎ (B3)**: `POST /api/edcb/control/takeover` `{ direction: 'toEpgstation' | 'toEdcb', reserveId }`。引き継ぎ先を先に作り、成功してから元の予約を片づける (EDCB → EPGStation は取り込み後に EDCB 側を無効に、EPGStation → EDCB は EDCB に追加後に EPGStation 側を取り消し)。片づけに失敗したら引き継ぎ先を削除して元に戻し (`RolledBack`)、それにも失敗したら `DuplicateRisk` (同じ番組が両方に残る) を返す。EDCB → EPGStation の取り込みは `edcb.allowImport` の許可なしで動く (EDCB 側を無効にするので二重録画にならない前提) が、通常の取り込み API は従来どおり許可が必要。
+- **予約の詳細設定 (B4)**: `PUT /api/edcb/control/reserves/{id}` に `recMode` (0〜4。有効・無効の状態は保つ)・`continueRec`・`partialRec`・`tunerId` (0 = 自動。EDCB が把握しているチューナーのみ)・`suspendMode`・`reboot` を追加。一覧にも同じ項目を返す。**録画後バッチ (batFilePath) と録画フォルダは変更できない** (任意のプログラム実行・任意のフォルダへの書き込みを防ぐため。読んだ値はそのまま書き戻す)。
+- **許可**: 書き込み系はすべて `edcb.allowControl` が false のとき EDCB へ接続せず 403。追加・変更・削除と同じ直列キューで実行し、書き込みのあとは録画結果・自動予約のキャッシュを破棄する。
+- **テスト**: `test/ut/edcb-control-model.test.js`、`test/ut/edcb-ctrlcmd.test.js`、`test/ut/edcb-takeover-model.test.js`、`test/ut/edcb-rec-notify.test.js`、`test/ut/edcb-api-model.test.js`、`test/e2e/edcb.spec.mjs`、`test/e2e/epg-dashboard.spec.mjs`。
+
+### EDCB の録画結果と自動予約を表示する (2026-12-12)
+
+- **API (すべて読み取り専用。`edcb.allowControl` が false のときは EDCB へ接続せず 403)**
+  - `GET /api/edcb/control/results?filter=all|problem|error&limit&offset`: EDCB の録画済み情報 (CtrlCmd `ENUM_RECINFO_BASIC2` = 2020) を新しい順に返す。状態を 正常 / 注意 / 失敗 に分類し (`describeEdcbRecStatus`)、全件の失敗・注意の件数も返す。録画ファイルはファイル名だけ返す (フォルダは返さない)。
+  - `GET /api/edcb/control/results/{id}`: 1 件の詳細 (`GET_RECINFO2` = 2024)。録画中のドロップ・スクランブル・信号レベルのログ (`errInfo`) と番組情報を含む。無ければ 404。
+  - `GET /api/edcb/control/autoadds`: EDCB の自動予約 (`ENUM_AUTO_ADD2` = 2131) と曜日・時刻指定の自動予約 (`ENUM_MANU_ADD2` = 2141)。キーワード・除外キーワード・条件の数・予約した件数・優先度・無効の印。
+- **状態の分類**: 福島の実機 (録画結果 44,676 件) で確認した 11 種類の状態 — 1 録画終了 / 3 録画中にキャンセル / 4 次の予約のためキャンセル / 5 録画時間に未起動 / 6 開始時間変更 / 7 チューナー不足 / 9 番組情報を確認できず / 11 空き容量不足で別フォルダへ保存 / 12 録画開始処理に失敗 / 13 一部のみ録画 / 15 ファイル保存で致命的エラー。7・12・15 を失敗 (error)、3・4・5・9・11・13 を注意 (warn) にする。「空き容量不足」を含む 11 は別フォルダへ保存できているので失敗にしない。未知の状態はコメントの語で判定する。
+- **キャッシュ**: 一覧 (4 万件超でも約 1.4 秒) は EDCB の更新通知 (録画済み情報の更新 = 3、自動予約の更新 = 4/5) で破棄し、通知の監視が正常なあいだは 10 分、そうでなければ 30 秒保持する。同時の取得は 1 回の問い合わせを共有する。
+- **画面**: EDCB 連携ページの上部に「EDCB の録画結果」(失敗・注意・全件の件数、絞り込み、20 件ずつのページ、行を開くとログと番組情報) と「EDCB の自動予約」(キーワード・検索方法・条件・予約件数、除外キーワードは折りたたみ、曜日指定の自動予約) を追加。`edcb.allowControl` が true のときだけ出し、取得に失敗したら欄を出さない。
+- **テスト**: `test/ut/edcb-ctrlcmd.test.js` (CMD 2020/2024/2131/2141 の要求と解析)、`test/ut/edcb-control-model.test.js` (分類・件数・絞り込み・ページング・キャッシュ・通知での破棄・404/400)、`test/ut/edcb-notify.test.js` (状態の分類)、`test/ut/client-edcb-view-util.test.js`、`test/e2e/edcb.spec.mjs`。
+
+### ダッシュボードに「EDCB の状況」ウィジェットを追加した (2026-12-12)
+
+- **内容**: 予約画面の「EDCB の状況」と同じ情報 (待機中 / 録画中 / EPG 取得中、起動中のチューナーの番組・ドロップ・スクランブル・信号、最近の通知。失敗は赤) を、ダッシュボードのウィジェット (種別 `edcbActivity`、設定は通知の件数 1〜20・既定 5) として出す。予約情報の更新など目立たない通知は出さない。10 秒おきに更新、開いたあとの失敗はスナックバーでも知らせる。
+- **標準レイアウト**: 組み込み初期レイアウト (クライアントの `builtinDashboardLayout.ts` と、サーバーが共通の既定として返す `src/shared/dashboard/BuiltinDashboardLayout.ts` の両方) の最下段 (desktop / tablet / mobile) に入れた。保存済みのレイアウト (利用者・共通の既定) には自動で追加されないので、ビルダーの「システム」から追加する。
+- **許可**: `edcb.allowControl` が true でない (または `edcb.ctrlUrl` 未設定) ときは「EDCB の操作が許可されていません」を出し、EDCB の状況は取りに行かない。
+- **変更箇所**: `src/shared/dashboard` (種別・レジストリ)、`api.yml` (種別の enum)、`client/.../widgets` (本体・設定の正規化・登録)。
+- **テスト**: `test/ut/dashboard-widget-settings.test.js`、`test/e2e/epg-dashboard.spec.mjs`。
+
+### EDCB の動作状況・チューナーの状態・通知メッセージを表示する (2026-12-12)
+
+- **取得元**: すべて EDCB 本体 (EpgTimerSrv) の CtrlCmd から読む (読み取り専用)。録画を回している子プロセス (EpgDataCap_Bon) へ直接つながず、EDCB が把握している状態を使う。
+  - 動作状態 (待機中 / 録画中 / EPG 取得中) と通知メッセージ: 通知取得 (CMD 2200。更新通知の監視と同じ接続) で受けた通知を、サービス起動時から常時メモリに最新 100 件保持する (再起動で消える)。録画の準備・開始・終了・追従・EPG 取得の通知に付く EDCB のログ用メッセージをそのまま出し、「失敗・エラー・できません・見つかりません・開けません」などを含むものは error (赤、システムログにも残す)、追従などは warn にする。予約情報の更新など頻繁なものは minor として既定で隠す (失敗を含むなら隠さない)。
+  - 起動中のチューナー: `CMD_EPG_SRV_ENUM_TUNER_PROCESS` (1066) でドロップ・スクランブル・信号レベル・録画中/EPG 取得中フラグを、`CMD_EPG_SRV_ENUM_TUNER_RESERVE` (1016) でチューナー名と割り当ての予約を取り、今録画している予約 (番組名・局) を付ける。3 秒の短時間キャッシュ。
+- **API**: `GET /api/edcb/control/activity` (`edcb.allowControl` が false のときは EDCB へ接続せず 403)。応答は `{ watching, serverStatus, events (新しい順), tuners }`。
+- **画面**: 予約画面の一覧の上に「EDCB の状況」欄 (`EdcbActivityCard.vue`)。状態のチップ、起動中のチューナー (名前・番組・ドロップ/スクランブル/信号)、最近の通知 (失敗は赤)、「予約情報の更新も表示」スイッチ。10 秒おきに更新 (非表示のタブでは更新しない)。取得に失敗したら前回の内容を残して「更新できません」を出し、画面を開いたあとに起きた失敗はスナックバーでも知らせる。通知を受け取れていないとき (`watching: false`) は注意を出す。
+- **未確認**: 実際に録画中のチューナーの情報 (ドロップ数・信号レベルの単位) と、「チューナーのオープンに失敗」の通知がどの種類に載って届くかは、実機に録画がない時間帯に実装したため未確認。
+- **テスト**: `test/ut/edcb-notify.test.js` (通知の分類)、`test/ut/edcb-ctrlcmd.test.js` (CMD 1066/1016 の解析)、`test/ut/edcb-control-model.test.js` (通知の記録・状態・チューナーへの予約の付与)、`test/ut/client-edcb-view-util.test.js`、`test/e2e/edcb.spec.mjs`。
+
+### EDCB の予約一覧を更新通知で破棄するキャッシュにした (2026-12-12)
+
+- **背景**: 番組ダイアログを開くたび・予約画面を開くたびに EDCB の全予約を問い合わせ直していた。予約一覧の取得を高速化 (番組の主キー一括検索) したうえで、問い合わせ自体を減らす。
+- **キャッシュ**: `EdcbControlModel` が予約一覧を保持する。同時に来た取得は 1 回の問い合わせを共有し、追加・変更・削除の前後で必ず破棄する。
+- **更新通知**: EDCB の CtrlCmd `CMD_EPG_SRV_GET_STATUS_NOTIFY2` (2200。KonomiTV の sendGetNotifySrvInfo と同じ。ロングポーリング) で「予約情報が更新された」通知 (種類 2) を待ち、来たらキャッシュを破棄する。EPGStation を通さない EDCB 側の変更もすぐ反映される。監視が正常なあいだの有効期限は 5 分、通知が取れないあいだは 10 秒に戻る。接続先が変わった・制御が無効になった・30 分使われなかったときは監視をやめ、次の取得で再開する。失敗しても一覧の取得は止めず、10 秒おきに再試行する。
+- **注意**: EDCB に差分だけを返す機能はない。「変更があったか」を知らせる通知なので、変更があれば一覧は全件取り直す。
+- **テスト**: `test/ut/edcb-control-model.test.js` (キャッシュ・通知で破棄・予約以外の通知では破棄しない・失敗時の TTL)、`test/ut/edcb-ctrlcmd.test.js` (CMD 2200 の要求・解析・タイムアウトは null)。
+
+### EDCB のドロップ情報を定期的に自動同期できるようにした (2026-12-12)
+
+- **設定**: `edcb.dropSyncIntervalMin` (分。既定 0 = 無効、1 以上で有効、5〜1440 分に丸める)。設定は実行のたびに読み直し、再起動なしで有効・無効や間隔を変えられる。
+- **動作**: Operator プロセスのタイマー (`src/model/operator/edcb/EdcbDropAutoSyncModel.ts`) が、起動の 1 分後と以降は設定した間隔で、手動の同期と同じ `syncDrops` を呼ぶ。ファイル名が一致しドロップ情報が無い録画にだけ書き、既存は上書きしない。EDCB へは GET しか送らない。失敗しても止めず次の周期で再試行する。何か同期した・失敗したときだけログに出す。
+- **テスト**: `test/ut/edcb-drop-auto-sync.test.js` (間隔の丸め、無効時は呼ばない、周期の入れ直し、失敗しても継続)。
+
+### 番組ダイアログで予約する録画先を選べるようにした (2026-12-12)
+
+- **操作**: EDCB の予約操作が許可されている (`edcb.allowControl` が有効かつ `edcb.ctrlUrl` 設定済み) とき、番組ダイアログに「録画先」(EPGStation / EDCB) の切替が出る。予約ボタンは選んだ録画先に応じて「EPGStation で予約」/「EDCB で予約」になる。EDCB を選んで予約すると `POST /api/edcb/control/reserves` を呼ぶ。失敗 (重複 409 など) は理由つきのスナックバーで、ダイアログは開いたままにする。
+- **既定値**: 設定画面の「予約」に「既定の録画先」を追加した (`defaultRecorder`、既定 `epgstation`。クライアント設定の同期対象)。ダイアログを開くたびにこの値から始まる。EDCB の操作が許可されていないときは設定が EDCB でも EPGStation の「予約」だけを出す。
+- **整理**: 以前の「EDCB で予約」ボタンは録画先の選択に統合した。EDCB で予約済みの番組では、従来どおり予約済みの表示・無効化・削除を出し、EDCB 側の予約ボタンは無効にする。
+- **テスト**: `test/e2e/edcb.spec.mjs` に録画先の切替・既定が EDCB・許可なしの各ケースを追加した。
+
+### EDCB の予約を予約画面と番組ダイアログから操作できるようにした (クライアント。edcb.allowControl)
+
+- **背景**: 前項で完成した EDCB 予約制御 API (`GET`/`POST`/`PUT`/`DELETE /api/edcb/control/reserves`) をクライアントから使う。既存の表示専用 (`showReserves`) はそのままに残し、操作は `edcb.allowControl` が true のときだけ出す
+- **API モデル**: `client/src/model/api/edcb/` の `IEdcbApiModel` / `EdcbApiModel` に `getControlReserves` / `addControlReserve` / `chgControlReserve` / `delControlReserve` を追加 (パスは api.yml のルートと一致)。型は `api.d.ts` の `apid.EdcbControl*`
+- **予約画面**: `client/src/components/edcb/EdcbReservesOverview.vue` が `GET /api/edcb/status` の `allowControl` を読み、true のときだけ `GET /api/edcb/control/reserves` の一覧を「EDCB の予約」(説明「EDCB が録画します」) として出す。終了済み (`endAt <= now`) を除き開始日時の昇順、無効は薄表示 +「無効」チップ、`overlapMode` 1/2 は「一部録画」「チューナー不足」のチップ。各行に 有効/無効切替・設定・削除。設定ダイアログは 優先度 (1〜5)・追従・ぴったり・マージン (「EDCB の既定を使う」チェックまたは開始/終了の秒 -3600〜3600) で、**変更した項目だけを PUT** (マージンは開始・終了の両方指定か両方なし)。削除は番組名と日時を出して確認。操作後は一覧を取り直す。先頭 20 件 +「すべて表示」は表示専用と同じ。`allowControl` が false なら従来の表示専用 (`showReserves`) のまま。取得失敗では何も出さずページを壊さない。`showReserves` が false でも `allowControl` が true なら出す
+- **番組ダイアログ**: `client/src/components/edcb/EdcbProgramControl.vue` を追加し、`ProgramDialog.vue` が `allowControl` のときだけ描画する。開いたとき (と番組が変わったとき) に一覧を取り、`programId` が一致する予約があれば「EDCB で予約済み」(無効なら「EDCB で予約済み (無効)」) + 有効化/無効化 + 「EDCB の予約を削除」、なければ「EDCB で予約」。終了済みの番組には予約ボタンを出さない。`allowControl` のときは既存の「予約」ボタンを「EPGStation で予約」に変えてどちらで録画するか分かるようにする (false なら従来どおり「予約」)。操作の失敗は既存のスナックバーに理由を出す (409/404/502/403/400 は `describeEdcbControlError` の日本語)。実行中はボタンを無効にして二重送信しない。削除は確認ダイアログ。操作後は一覧を取り直し、番組が変わったときの古い応答で表示を上書きしないよう世代番号を持つ。状態・一覧の取得失敗では EDCB の部分だけ何も出さず、ダイアログの既存機能を壊さない
+- **純粋関数**: `client/src/util/EdcbViewUtil.ts` に `shouldShowEdcbControl` / `isEdcbControlReserveEnded` / `describeEdcbControlChips` / `buildEdcbControlOverviewRows` / `findEdcbControlReserve` / `buildEdcbControlChgOption` (変更差分の組み立て) / `describeEdcbControlError` を追加。表示判定・整形・差分・エラーの振り分けを 1 か所に揃えた
+- **テスト**: `test/ut/client-edcb-view-util.test.js` に判定・チップ・行の絞り込み/並び替え・番組 ID 引き・差分・エラーのテストを、`test/e2e/edcb.spec.mjs` に 予約画面の制御 (無効化の PUT 本文 `{enabled:false}`・削除の確認とキャンセルなら未送信・設定の差分送信・`allowControl:false` で操作なし・320/390px の横はみ出し) と 番組ダイアログ (「EPGStation で予約」+「EDCB で予約」の POST 本文 `{programId}`・予約済みの表示・`allowControl:false` で従来どおり・409 のスナックバー) を追加。既存スタブ (`edcb.spec` / `mobile` / `screen-audit`) の status に `allowControl` を明示
+- 注意: 実 EDCB 機器での確認は未実施 (サーバー側と同じく未確認)。制御は本番の予約に直接影響するため `edcb.allowControl` の既定は false
+
+## 2026-12-10
+
+### EDCB の予約を予約画面 (表示のみ) と EDCB 連携画面の取り込みゲートへ反映した (クライアント)
+
+- **予約画面**: `client/src/views/Reserves.vue` の一覧表示の下に `client/src/components/edcb/EdcbReservesOverview.vue` を追加 (編集モード中は出さない)。マウント時に `GET /api/edcb/status` を 1 回呼び、`configured && showReserves` のときだけ `GET /api/edcb/reserves` の結果 (終了 = ended を除き開始日時の昇順、先頭 20 件 + 「すべて表示」) を「EDCB の予約 (表示のみ)」として出す。各行は EDCB バッジ・日時・局名 (`IChannelModel` から引く)・番組名で、duplicate は「EPGStation でも予約済み」、disabled は「EDCB 側で無効」のチップ。取得失敗 (403 = 管理者でない、503、502、ネットワーク) では何も描画せずページを壊さず、エラーも画面に出さない。オフライン起動 (`isOfflineStartup()`) では呼ばない。ポーリングしない。表示判定と行の絞り込み・並び替え・チップ種別は `client/src/util/EdcbViewUtil.ts` の純粋関数 (`shouldShowEdcbReserves` / `buildEdcbOverviewRows` / `EDCB_OVERVIEW_LIMIT`)
+- **EDCB 連携画面**: `client/src/views/Edcb.vue` がマウント時に `GET /api/edcb/status` を読み (`IEdcbApiModel` / `EdcbApiModel` に `getStatus` を追加)、`allowImport === true` が確認できたときだけ予約の選択チェックボックス・「すべて選択」「取り込む」ボタン・確認ダイアログを出し (取得失敗でも取り込みを出さない安全側)、「取り込んでも二重録画になる」注意を 1 行出す。無効なときは警告 v-alert「予約の取り込みは無効です。…引き継ぐ場合のみ config.yml の edcb.allowImport: true で有効にしてください」を出し、予約一覧のプレビュー (状態ラベル付き) は残す。既存の 503 / 502 の未設定案内はそのまま
+- **テスト**: `test/ut/client-edcb-view-util.test.js` に表示判定・行の絞り込み/並び替え/チップ・先頭 20 件のテストを、`test/e2e/edcb.spec.mjs` に `GET /api/edcb/status` のスタブ (既定 allowImport:true, showReserves:true) と allowImport:false の警告・予約画面の概要 (ended 除く・昇順・チップ・局名)・20 件制限・showReserves:false と 403 で出ないこと・320 / 390px の横はみ出しのテストを追加。`mobile.spec.mjs` と `screen-audit.spec.mjs` のスタブにも status を追加
+
+### EDCB 連携に showReserves / allowImport を追加し、GET /api/edcb/status を追加した (予約の取り込みは既定無効)
+
+- **背景**: 既存ツールが EDCB の録画完了時に録画ファイルを EPGStation へ登録しているため、EDCB の予約を取り込むと同じ番組が二重録画になる。予約の取り込みを既定で無効にし、「引き継ぎ用」として明示的に有効化しない限り使えないようにする。EDCB の予約を表示だけする機能 (showReserves) はクライアントが `GET /api/edcb/reserves` を使って実現する
+- **設定**: `edcb.showReserves` / `edcb.allowImport` を追加 (どちらも既定 false)。`IConfigFile`・設定スキーマ (`ConfigSchema.ts`)・両テンプレート・設定マニュアル (`conf-manual.md` の `### edcb`) を揃えた。値は実行のたびに読み直すため再起動は要らない
+- **API**: `GET /api/edcb/status` を追加 (`src/model/service/api/edcb/status.ts`)。`{ configured, showReserves, allowImport }` (`api.d.ts` / `api.yml` の `EdcbStatus`) を返す。`configured` は `edcb.url` が設定されていること (空文字・空白のみは EdcbClient と同じく未設定扱い)。未設定でも 200 で `configured: false` を返す。`/edcb` は既に `ADMIN_API_PREFIXES` に含まれるため、既存の EDCB API と同じく管理者限定
+- **取り込みゲート**: `POST /api/edcb/reserves/import` は `edcb.allowImport` が true でないとき、何も書かずに `EdcbImportNotAllowed` (`EdcbApiErrors.ts` の `EDCB_IMPORT_NOT_ALLOWED`) を投げる。`resolveEdcbErrorStatus` は 403 に解決し、ハンドラ (`reserves/import.ts`) が 403 を返す。api.yml と apiDoc に 403 を追記
+- **テスト**: `test/ut/edcb-api-model.test.js` に getStatus (未設定・設定済み・各フラグ・空文字 URL・ホットリロードで読み直し)、allowImport 未設定 / false の拒否 (予約の追加も EDCB 取得も発生しない)、allowImport true での従来どおりの取り込みを追加。既存の取り込みテストは config スタブに `allowImport: true` を足して通す
+- 注意: クライアントは未変更 (表示制御はクライアント側で `GET /api/edcb/reserves` を使う現有の経路のまま)。ゲートはサーバー側で効くため、クライアントが何を送っても `allowImport` が無ければ取り込みは 403 になる
+
+## 2026-12-09
+
+### EDCB 連携の画面を追加した (予約の取り込み・ドロップ情報の同期)
+
+- **画面**: `client/src/views/Edcb.vue` を追加し、ルーティングは `/#/edcb` (`client/src/router.ts`)、ナビゲーションは「転送管理」の直後に「EDCB 連携」(`mdi-video-box`) を追加 (`client/src/model/state/navigation/NavigationState.ts`)。2 つの区画にした — (1) 予約の取り込み、(2) ドロップ情報の同期
+- **管理者限定**: 転送管理 (`client/src/views/Transfers.vue`) と同じ扱いで、最初に `IAuthApiModel.getStatus()` を読み、認証が有効で管理者でなければ警告を出して API を呼ばない。サーバー設定を開けるかは既存の `canOpenServerSettings()` (`client/src/util/ServerSettingsAccessUtil.ts`) で判定する
+- **予約の取り込み**: 「EDCB から読み込む」で `GET /api/edcb/reserves` の計画を一覧する (開始日時・番組名・局名・状態)。状態は `importable` / `duplicate` / `unknownChannel` / `ended` / `disabled` を「取り込み可 / 重複 / 局が不明 / 終了 / 無効」のチップで出し、**選べるのは importable の行だけ** (それ以外の行はチェックボックスと行クリックの両方が無効)。「すべて選択」「選択を解除」があり、**初期状態は何も選択しない**。「選択した N 件を取り込む」は確認ダイアログを出し、中に「EDCB 側の予約は残るので、両方で録画されます。チューナー数と空き容量を確認してください。」とそのまま表示する。実行後は成功 / 失敗の件数と失敗理由 (ID と理由文) を結果パネルへ出し、一覧を読み直して選択を初期状態へ戻す
+- **ドロップ情報の同期**: 「確認」で `GET /api/edcb/drops` の対応づけ予定を (番組名・drops・scrambles、補足として録画 ID とベースネーム) と件数で一覧する。「N 件を同期」は確認ダイアログ付きで `POST /api/edcb/drops/sync` を呼び、保存件数と未保存の理由を表示する。`synced: false` はスキップと失敗の区別が API 上で返らないため、文言を「未保存」にして理由文をそのまま並べた
+- **ページ分割**: 件数が数百〜数千になるため表示は 50 件 / ページ (`EDCB_PAGE_SIZE`)。`v-pagination` を使い、狭い画面では表示ボタン数を 3 に減らす (`client/src/views/SeriesPending.vue` と同じ形)。送られてきた配列は並べ替えも切り出しもせず、予約は開始日時の昇順で安定化してから切り出す
+- **二重実行**: 読み込み・取り込み・同期すべてを `busy` にまとめ、実行中は両区画の操作ボタンと確認ダイアログの送信ボタンを無効にする。取得は世代番号を持っており、古い応答が新しい一覧を上書きしない (`client/src/model/state/edcb/EdcbState.ts`)
+- **未設定の案内**: 503 (`EdcbIsNotConfigured`) と URL 不正 (`EdcbUrlIsInvalid`) は `client/src/util/EdcbViewUtil.ts` の `describeEdcbApiError` で振り分け、`client/src/components/edcb/EdcbUnconfiguredGuide.vue` が config.yml の `edcb.url` の書き方 (例・http/https 制限・再起動不要) と「サーバー設定を開く」導線 (`/settings/system?tab=config&keyword=edcb`) を出す。502 (`EdcbRequestFailed` / ページング途中打ち切り) は再試行を促す文言へ分ける
+- **狭い画面**: 表は `client/src/components/reserves/ReservesTableItems.vue` と同じ作りで、`smAndDown` では日付・時間・局名列を隠し、番組名の下に 1 行へまとめて出す。列は `min-width: 0` と `word-break` で折り返し、320 / 390 / 768 / 1280px で横はみ出しがないことを検証した
+- **型・DI**: `client/src/model/api/edcb/` (`IEdcbApiModel` / `EdcbApiModel`) と `client/src/model/state/edcb/` (`IEdcbState` / `EdcbState`) を追加し、`client/src/model/ModelContainerSetter.ts` に登録。表示用の行モデルは `client/src/model/api/edcb/EdcbViewTypes.ts`。局名はクライアント側の `IChannelModel` から半角表示設定に従って引く
+- **テスト**: `test/ut/client-edcb-view-util.test.js` (状態の文言・エラーの振り分け・結果の集計・ページ分割・日時整形)。`test/e2e/edcb.spec.mjs` (読み込み・選択制限・確認文言・結果と読み直し・同期・503 と 502・二重実行・4 幅ではみ出し)。`test/e2e/mobile.spec.mjs` に WebKit (iPhone SE / iPhone 14 Pro / iPad) での操作確認を 1 件追加。`test/e2e/screen-audit.spec.mjs` の画面一覧とスタブに `/edcb` を加えた
+- 注意: 実 EDCB 機器での確認は未実施 (サーバー API と同じく応答 XML とドロップ数値の意味は EDCB 側の仕様に依存)。局名は EPGStation の局情報から引くため、EDCB 側の局が EPGStation に無ければ「局不明」となる (その行は取り込み不可)。ドロップ同期のスキップと失敗は API が区別しないため、画面上も区別できない
+
+### EDCB 連携のサーバー API を追加した (予約の取り込み・ドロップログの同期)
+
+- **設定**: `edcb.url` (例: `http://192.168.0.10:5510`) を追加。任意項目で、未設定なら EDCB API は 503 相当の明確なエラーを返す。http / https 以外の URL は拒否する。設定スキーマ (`ConfigSchema.ts`)・`IConfigFile`・両テンプレート・設定マニュアル (`conf-manual.md` の `### edcb`) を揃えた
+- **EDCB 取得**: `IEdcbClient` / `EdcbClient` (`src/model/api/edcb/`) が **GET だけ**を送る (POST は実装しない)。`GET {url}/api/EnumReserveInfo` と `GET {url}/api/EnumRecInfo?index=N&count=500` (total まで繰り返す。ページが空のまま total に届かなければ途中打ち切りをエラーにする)。タイムアウト 30 秒、応答サイズ上限 64MiB、リダイレクトは追わない (`maxRedirects: 0`)。XML は既存の `parseEdcbReserves` / `parseEdcbRecInfos` (`src/util/EdcbXml.ts`) でパースする
+- **API**: `GET /api/edcb/reserves` (取り込み計画。DB は変更しない)、`POST /api/edcb/reserves/import` (実行時に取得し直して計画を再計算し、指定 ID のうち importable のものだけを手動予約追加 `ReserveApiModel` → IPC で登録。eventId があり同じ局の番組が DB にあれば programId 指定、なければ時刻指定予約。EDCB のマージンが null でなければ秒を引き継ぐ。1 件の失敗で残りを止めず ID ごとに成否と理由を返す。同一 ID の重複指定は 1 回だけ処理する)、`GET /api/edcb/drops` (対応づけ予定。DB は変更しない)、`POST /api/edcb/drops/sync` (予定の保存)
+- **ドロップの対応づけ**: 時刻ではなくファイル名。EDCB の filePath のベースネーム (`\` と `/` の両方を区切り) と登録済み video file のベースネームが一致する録画だけ。同じベースネームが EDCB 側か EPGStation 側で複数ある場合は対象外。`EdcbMatcher.ts` の `matchRecInfos` / `RecordedKey` をファイル名ベースの `matchRecInfosByFileName` / `RecordedFileKey` (+ `getFileNameBasename`) に置き換えた (テストも置き換えた)
+- **保存方法**: 既存のドロップログ出力先 (`config.dropLog`) に `edcb-{recordedId}.log` (EDCB の情報を記した短いテキスト) を作り、`DropLogFile` (errorCnt=0, dropCnt=drops, scramblingCnt=scrambles, filePath はベースネームのみ。RecorderModel の保存形式に合わせる) を挿入して `recorded.dropLogFileId` に紐づける (`IRecordedDB.updateDropLogFileId` を追加)。dropLogFileId が既にある録画は上書きしない。途中で失敗したら作ったファイルと行を戻す
+- **型・仕様**: `api.d.ts` に `EdcbReserves` / `EdcbReserveImportOption` / `EdcbReserveImportResult` / `EdcbDrops` / `EdcbDropSyncResult` ほか、`api.yml` にパスとスキーマを追加。DI は `ModelContainerSetter.ts` に `IEdcbClient` / `IEdcbApiModel` を登録
+- **テスト**: `test/ut/edcb-api-model.test.js` (HTTP と DB はスタブ。未設定・重複実行・部分失敗・dropLogFileId ありはスキップ・同名複数はスキップ・保存とロールバック)。`test/ut/edcb-matcher.test.js` のマッチャ部を `matchRecInfosByFileName` へ置き換えた
+- 注意: 実 EDCB 機器での確認は未実施 (応答 XML・ページング・ドロップ数値の意味は EDCB 側の仕様に依存)。ベースネーム的一致は大文字小文字を区別する
 
 ## 2026-12-07
 

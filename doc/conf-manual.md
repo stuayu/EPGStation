@@ -1323,6 +1323,40 @@ importWatchOnDirRemoved: keep
 - プロテクトされた録画は削除せず、印のまま残す。
 - 書き込み中のファイル (最後の更新から 30 秒未満) は取り込まず、落ち着いてから取り込む。
 
+### edcb
+
+#### EDCB 連携のベース URL (読み取り専用)
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| object | -            | no   |
+
+- `url`: EDCB サーバのベース URL (例: `http://192.168.0.10:5510`)。`http` / `https` のみ許可し、それ以外は拒否する。
+- `showReserves`: EDCB の予約を画面に表示するか (既定 `false`)。表示はクライアントが `GET /api/edcb/reserves` の計画を使う。
+- `allowImport`: EDCB の予約を EPGStation に取り込むかを許可するか (既定 `false`)。`true` でない限り `POST /api/edcb/reserves/import` は何も書かずに 403 (`EdcbImportNotAllowed`) で拒否する。既存ツールが EDCB の録画完了時に録画ファイルを EPGStation へ登録しているため、予約を取り込むと同じ番組が二重録画になる。**EDCB の予約を EPGStation に引き継ぐ用途のみ**で有効にする。
+- `ctrlUrl`: EDCB の TCP 接続先 (例: `tcp://127.0.0.1:4510`)。予約の制御 (追加・変更・削除) でのみ使う。`tcp://` 以外・解析不能は拒否する。EDCB 側 (EpgTimerSrv) で TCP/IP サーバを有効にする必要がある。
+- `allowControl`: EDCB の予約の操作 (追加・変更・削除) を許可するか (既定 `true`)。`ctrlUrl` 設定時だけ `/api/edcb/control/*` が実行できる。`false` のときは制御 API は EDCB へ一切接続せず 403 (`EdcbControlNotAllowed`) で拒否する。**制御は本番の予約に直接影響する**ため、`ctrlUrl` を設定するのは EDCB を操作させたいときだけにし、外部公開する場合は認証や接続元制限を行うこと。
+- `dropSyncIntervalMin`: EDCB のドロップ情報を定期的に EPGStation の録画へ同期する間隔 (分、既定 `0` = 無効)。1 以上で有効 (5〜1440 分に丸める)。同期の中身は `POST /api/edcb/drops/sync` と同じで、録画ファイル名が一致し、まだドロップ情報が無い録画にだけ書く (既にあるものは上書きしない)。EDCB へは読み取り (GET) しか送らない。起動の 1 分後に最初の同期を行い、以降は設定した間隔で行う。設定は実行のたびに読み直す。何か同期した・失敗したときだけシステムログに出る。
+- `notifyRecResults`: EDCB の録画結果に失敗・注意が増えたとき、`notification.targets` へ通知するか (既定 `true`)。通知先が無ければ何もしない。通知の種類は `edcb.recordingFailed` (チューナー不足・録画開始に失敗・保存でエラーなど) と `edcb.recordingWarning` (一部のみ録画・別フォルダへ保存など) で、通知先の `events` に書けば選べる。起動時は過去の結果を通知せず、以降に増えたものだけを通知する (開始が 24 時間より前のもの、一度に 11 件目以降は通知しない)。
+- EDCB API (`/api/edcb/status`・`/api/edcb/reserves`・`/api/edcb/reserves/import`・`/api/edcb/drops`・`/api/edcb/drops/sync`) は、この URL に対して EDCB の `/api/EnumReserveInfo` と `/api/EnumRecInfo` へ **GET だけ** (読み取り専用) を送る。POST は送らない。予約の制御 API (`/api/edcb/control/reserves`・`/api/edcb/control/reserves/{reserveId}`) は `ctrlUrl` に対して CtrlCmd (TCP) の予約一覧・追加・変更・削除・サービス一覧・番組表取得を送る。
+- `edcb` 未設定なら EDCB API は 503 を返す。URL が http/https 以外でも 503 で拒否する。ただし `GET /api/edcb/status` は未設定でも 200 で `configured: false` を返す (表示・取り込み・制御の許可の実効値も一緒に返す)。
+- リクエストのタイムアウトは 30 秒、応答サイズの上限は 64MiB、リダイレクトは追わない。
+- 予約の取り込み (`/api/edcb/reserves/import`) は実行時に EDCB から取得し直して計画を再計算し、取り込み可能なものだけを手動予約として登録する。eventId があり同じ局の番組が DB にあれば programId 指定、なければ時刻指定予約。EDCB のマージンが null でなければ秒をそのまま引き継ぐ。1 件の失敗で残りを止めず、ID ごとに成否と理由を返す。
+- 予約の制御 (`/api/edcb/control/reserves`) は EDCB の予約を直接追加・変更・削除する。追加は EPGStation の DB の番組を基準に EDCB のサービス一覧・番組表 (開始の前後 5 分) と突き合わせ、同じイベント ID かつ開始時刻差 5 分以内のイベントが必須 (一致しなければ 404)。同じ局・同じイベントの予約が既にあれば 409。終了済み番組は 400。変更は取得した予約オブジェクトをそのまま使い指定項目だけを置き換える (有効な recMode は 0〜4、無効は 0→9 / 1→5 / 2→6 / 3→7 / 4→8)。削除は存在確認 (無ければ 404) してから削除する。追加・変更・削除は 1 本の直列キューで実行するため、同時実行による二重予約が起きない。優先度は 1〜5、マージンは -3600〜3600 秒 (開始と終了は両方指定か両方なし)。成功と失敗はシステムログに reserveId / programId 付きで残る。
+- ドロップの同期 (`/api/edcb/drops/sync`) は **ファイル名** (EDCB の filePath のベースネームと登録済み動画ファイルのベースネーム。`\` と `/` の両方を区切りとする) で対応づける。時刻は使わない。同じベースネームが EDCB 側・EPGStation 側のどちらかで複数ある場合は対象外。dropLogFileId が既にある録画は上書きせずスキップする。
+- 保存されるドロップログは `dropLog` ディレクトリの `edcb-{recordedId}.log` (EDCB の情報を記した短いテキスト) で、DropLogFile (errorCnt=0, dropCnt=drops, scramblingCnt=scrambles) として録画に紐づく。途中で失敗したら作ったファイルと行を戻す。
+- 値は実行のたびに読み直すため、再起動は要らない。
+
+```yaml
+edcb:
+    url: 'http://192.168.0.10:5510'
+    showReserves: false
+    allowImport: false
+    ctrlUrl: 'tcp://127.0.0.1:4510'
+    allowControl: true
+    dropSyncIntervalMin: 60
+```
+
 ### dlnaMediaServer
 
 EPGStation の録画を DLNA MediaServer として LAN の機器 (テレビ・DLNA プレイヤー等) へ公開する設定。**既定で有効**。止めるときは `enabled: false` を書く (socket を 1 つも開かなくなる)。**認証はない**ため LAN の全端末から録画が見える。待受ポートを外部へ公開しない。設定変更には EPGStation の再起動が必要。`dlna` (録画機からの取り込み) とは独立している。

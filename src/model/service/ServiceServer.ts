@@ -178,7 +178,8 @@ class ServiceServer implements IServiceServer {
                 if (payload === null) {
                     // 匿名許可時も読み取り系メソッドだけを通し、書き込み系 API は認証を要求する
                     // 管理者 API と、ログイン必須の API (外部機器の録画など) は、匿名許可でも通さない
-                    const requiresLogin = isAdminRequest === true || (apiPath !== null && isLoginRequiredApiPath(apiPath));
+                    const requiresLogin =
+                        isAdminRequest === true || (apiPath !== null && isLoginRequiredApiPath(apiPath));
                     if (isAnonymousApiRequestAllowed(req.method, authModel.isAnonymousAllowed(), requiresLogin)) {
                         next();
 

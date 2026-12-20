@@ -1,7 +1,7 @@
 <template>
     <v-main>
         <TitleBar
-            :title="typeof $route.query.channelId === 'undefined' ? guideState.getTitle(guideType) : guideState.getSingleStationTitle()"
+            :title="viewportTitle"
             :needsTitleClickEvent="true"
             v-on:click="onTitle"
         >
@@ -59,8 +59,11 @@ import TimeLine from '@/components/guide/TimeLine.vue';
 import TimeScale from '@/components/guide/TimeScale.vue';
 import OnAirSelectStream from '@/components/onair/OnAirSelectStream.vue';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
+import DateUtil from '@/util/DateUtil';
+import { guideViewportDay } from '@/util/GuideViewportDay.mjs';
 import container from '@/model/ModelContainer';
 import ISocketIOModel, { ProgramUpdatePayload } from '@/model/socketio/ISocketIOModel';
+import IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
 import IReminderApiModel from '@/model/api/reminder/IReminderApiModel';
 import IGuideState, { FetchGuideOption } from '@/model/state/guide/IGuideState';
 import IScrollPositionState from '@/model/state/IScrollPositionState';
@@ -75,6 +78,7 @@ import UaUtil from '@/util/UaUtil';
 import { isOfflineStartup, isOfflineApiCacheUnavailable } from '@/util/OfflineStartup';
 import Util from '@/util/Util';
 import { shouldShowOfflineNoData } from '../../../src/util/OfflineUxUtil';
+import { shouldShowEdcbControl } from '@/util/EdcbViewUtil';
 import { debounce } from 'lodash';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 import type { RouteLocationNormalized as Route } from 'vue-router';
@@ -121,10 +125,14 @@ class Guide extends Vue {
     private toruState: IToruState = container.get<IToruState>('IToruState');
     private toruDisplaySetting: IToruDisplaySettingStorageModel = container.get<IToruDisplaySettingStorageModel>('IToruDisplaySettingStorageModel');
     private reminderApi: IReminderApiModel = container.get<IReminderApiModel>('IReminderApiModel');
+    private edcbApi: IEdcbApiModel = container.get<IEdcbApiModel>('IEdcbApiModel');
+    private edcbMarkTimer: ReturnType<typeof setInterval> | null = null;
+    private isEdcbMarkEnabled: boolean = false;
     // socket.io の通知はメソッドで受ける (クラスフィールドのコールバックだと this が Vue インスタンスにならず、画面へ反映されない)
     public onUpdateStatus(): void {
         this.guideState.updateReserves();
         void this.updateReminderIndicators();
+        void this.updateEdcbIndicators();
     }
 
     /**
@@ -201,6 +209,36 @@ class Guide extends Vue {
         }
     }
 
+    /**
+     * EDCB で予約している番組の印を出し始める。EDCB の操作が許可されているときだけ。EDCB 側の予約の変化にも追従するよう
+     * 一定間隔で更新する (サーバー側は更新通知で入れ替えるキャッシュなので軽い)。失敗しても番組表は壊さない
+     */
+    private async startEdcbIndicators(): Promise<void> {
+        try {
+            if (shouldShowEdcbControl(await this.edcbApi.getStatus()) === false) return;
+        } catch (err) {
+            console.error(err);
+
+            return;
+        }
+        this.isEdcbMarkEnabled = true;
+        await this.updateEdcbIndicators();
+        this.edcbMarkTimer = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden === true) return;
+            void this.updateEdcbIndicators();
+        }, 60 * 1000);
+    }
+
+    private async updateEdcbIndicators(): Promise<void> {
+        if (this.isEdcbMarkEnabled === false) return; // 許可されていない (開始前を含む)
+        try {
+            const reserves = (await this.edcbApi.getControlReserves()).reserves;
+            this.guideState.setEdcbProgramIds(reserves.filter(item => item.enabled === true && item.programId !== null).map(item => item.programId as number));
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
     private async updateReminderIndicators(): Promise<void> {
         try {
             const reminders = await this.reminderApi.getAll();
@@ -231,6 +269,7 @@ class Guide extends Vue {
     private programBaseWidth: number = 140;
     private programBaseHeight: number = 180;
 
+    private viewportDay: number | null = null;
     private scrollAnimationFrame: number | null = null;
 
     private windowResizeCallback = debounce(() => {
@@ -241,6 +280,13 @@ class Guide extends Vue {
 
     private isiOS: boolean = false;
     public isLoadingMore: boolean = false;
+
+    get viewportTitle(): string {
+        const single = typeof this.$route.query.channelId !== 'undefined';
+        const title = single ? this.guideState.getSingleStationTitle() : this.guideState.getTitle(this.guideType, false);
+        const timestamp = this.viewportDay ?? this.guideState.getStartAt();
+        return timestamp > 0 ? title + DateUtil.format(DateUtil.getJaDate(new Date(timestamp)), ' MM/dd(w)') : title;
+    }
 
     get darkClassList(): any {
         return {
@@ -266,6 +312,7 @@ class Guide extends Vue {
         this.settingValue = this.setting.getSavedValue();
         this.isiOS = UaUtil.isiOS();
         void this.updateReminderIndicators();
+        void this.startEdcbIndicators();
 
         // リサイズイベント追加
         window.addEventListener('resize', this.windowResizeCallback, false);
@@ -289,6 +336,10 @@ class Guide extends Vue {
     }
 
     public beforeUnmount(): void {
+        if (this.edcbMarkTimer !== null) {
+            clearInterval(this.edcbMarkTimer);
+            this.edcbMarkTimer = null;
+        }
         // リサイズイベント追加
         window.removeEventListener('resize', this.windowResizeCallback, false);
 
@@ -370,17 +421,13 @@ class Guide extends Vue {
         (this.$refs.channels as HTMLElement).scrollLeft = element.scrollLeft;
         (this.$refs.times as HTMLElement).scrollTop = element.scrollTop;
 
-        // スクロールバーサイズ
-        const scrollBarLeft = element.offsetWidth - element.clientWidth;
-        const scrollBarTop = element.offsetHeight - element.clientHeight;
-
-        // iOS 端末で scroll 値がマイナス or 要素より大きい場合に描画を更新するとブルブルすためスクロール値を見る
+        // 1 局だけなど横方向にスクロールできない場合も、scrollLeft = 0 は正常。
+        // iOS の弾性スクロールだけを除くため、推定した番組表の寸法ではなく実際のスクロール範囲を使う。
+        const maxScrollLeft = Math.max(0, element.scrollWidth - element.clientWidth);
+        const maxScrollTop = Math.max(0, element.scrollHeight - element.clientHeight);
         if (
             this.isiOS === false ||
-            (element.scrollLeft >= 0 &&
-                element.scrollTop >= 0 &&
-                element.scrollLeft <= this.programBaseWidth * this.guideState.getChannelsLength() - element.offsetWidth + scrollBarLeft &&
-                element.scrollTop <= this.programBaseHeight * this.guideState.getTimesLength() - element.offsetHeight + scrollBarTop)
+            (element.scrollLeft >= 0 && element.scrollLeft <= maxScrollLeft && element.scrollTop >= 0 && element.scrollTop <= maxScrollTop)
         ) {
             this.scheduleScrollUpdate();
         }
@@ -526,6 +573,7 @@ class Guide extends Vue {
                 if (target === null) return;
                 target.scrollLeft = left;
                 target.scrollTop = top;
+                this.setDisplayRange();
             });
         } catch (err) {
             if (generation !== this.guideRenderGeneration) return;
@@ -544,6 +592,7 @@ class Guide extends Vue {
         }
         this.isLoading = true;
         this.guideState.clearDate();
+        this.viewportDay = null;
         this.$nextTick(async () => {
             if (generation !== this.guideRenderGeneration) return;
             this.setSizeSetting();
@@ -847,6 +896,8 @@ class Guide extends Vue {
             return;
         }
 
+        const day = guideViewportDay(this.guideState.getStartAt(), scroller.scrollTop, this.programBaseHeight, this.guideState.getTimesLength());
+        if (day !== this.viewportDay) this.viewportDay = day;
         this.guideState.setDisplayRange({
             baseWidth: this.programBaseWidth,
             baseHeight: this.programBaseHeight,
@@ -989,6 +1040,16 @@ $window-width: 600px
             &.has-reminder
                 .guide-reminder-icon
                     display: block
+            &.has-edcb
+                &::after
+                    content: ''
+                    position: absolute
+                    inset: 0
+                    z-index: 2
+                    border: 2px dashed var(--edcb-reserved-outline, #c00025)
+                    pointer-events: none
+                .guide-edcb-mark
+                    display: block
             position: absolute
             max-width: var(--channel-width)
             min-width: var(--channel-width)
@@ -1027,6 +1088,18 @@ $window-width: 600px
                 top: 2px
                 font-size: 14px
                 line-height: 1
+            .guide-edcb-mark
+                display: none
+                position: absolute
+                right: 2px
+                bottom: 2px
+                padding: 0 3px
+                border-radius: 3px
+                background: rgb(var(--v-theme-primary))
+                color: #fff
+                font-size: 10px
+                font-weight: bold
+                line-height: 14px
             > div
                 pointer-events: none
             &.following
@@ -1072,6 +1145,7 @@ $window-width: 600px
                 box-shadow: inset 4px 0 0 #ef6c00
 
         &.is-dark
+            --edcb-reserved-outline: #ff666d
             .item
                 border: 1px solid #443737
                 color: #f3f3f3

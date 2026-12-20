@@ -3,6 +3,7 @@ import IToruApiModel from '../../api/toru/IToruApiModel';
 import { ToruRankingItem } from '../../api/toru/ToruTypes';
 import IToruState from '../toru/IToruState';
 import { buildRankingQuery, DEFAULT_RANKING_FILTER, nextRankingOffset, normalizeRankingFilter, RANKING_PAGE_SIZE, RankingFilter } from '../../../util/RankingQueryUtil.mjs';
+import { rankingJapanDay, rankingPageCalendarRange } from '../../../util/RankingPagePreferences.mjs';
 import IRankingState from './IRankingState';
 
 /**
@@ -36,6 +37,9 @@ export default class RankingState implements IRankingState {
      * @param filter: Partial<RankingFilter>
      */
     public async setFilter(filter: Partial<RankingFilter>): Promise<void> {
+        // A page entry may belong to another session; do not show its previous results while loading.
+        this.items = [];
+        this.total = null;
         this.filter = normalizeRankingFilter({ ...this.filter, ...filter });
         await this.fetchFirst();
     }
@@ -61,6 +65,11 @@ export default class RankingState implements IRankingState {
      * 読み込み済みの範囲を 1 回の要求で取り直す (予約状態の同期用)
      */
     public async refreshLoaded(): Promise<void> {
+        if ((this.filter.range === 'today' || this.filter.range === 'tomorrow') && this.queryNow !== null &&
+            rankingJapanDay(this.queryNow) !== rankingJapanDay(Date.now())) {
+            await this.fetchFirst();
+            return;
+        }
         if (this.items.length === 0) return;
         await this.load(0, this.items.length, false);
     }
@@ -75,7 +84,10 @@ export default class RankingState implements IRankingState {
         const seq = ++this.requestSeq;
         this.loading = true;
         try {
-            const query = buildRankingQuery(this.filter, this.queryNow ?? Date.now(), offset, limit);
+            const now = this.queryNow ?? Date.now();
+            const query = buildRankingQuery(this.filter, now, offset, limit);
+            const jst = rankingPageCalendarRange(this.filter.range, now);
+            if (jst !== null) Object.assign(query, jst);
             const result = await this.apiModel.getRanking(query);
             if (seq !== this.requestSeq) return; // 古い応答は捨てる
             const newItems = result.items;

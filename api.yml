@@ -442,6 +442,249 @@ paths:
                 '401': { description: 認証またはパスワードが不正 }
                 '403': { description: 認証無効または管理者権限がない }
                 '404': { description: 存在しない }
+    /edcb/status:
+        get:
+            summary: EDCB 連携の実効状態を取得
+            description: 'EDCB 連携が設定されているか (edcb.url) と、予約の表示 (edcb.showReserves)・予約の取り込みの許可 (edcb.allowImport) の実効値を返す。設定は実行のたびに読み直す。edcb.url 未設定でも 200 で configured: false を返す'
+            tags: [edcb]
+            responses:
+                '200':
+                    description: EDCB 連携の実効状態
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbStatus' }
+    /edcb/reserves:
+        get:
+            summary: EDCB の予約取り込み計画を取得
+            description: EDCB の予約リストを取得して取り込み計画を返す。DB は変更しない。読み取り専用で EDCB へは GET だけを送る
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 取り込み計画
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbReserves' }
+                '502':
+                    description: EDCB との通信・応答パースに失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.url) または URL が http/https 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+    /edcb/reserves/import:
+        post:
+            summary: EDCB の予約を取り込む
+            description: 指定した EDCB 予約 ID を実行時に取得し直して計画を再計算し、importable のものだけを手動予約として登録する。1 件の失敗で残りを止めず、ID ごとに成否と理由を返す。edcb.allowImport が true でないときは何も書かずに 403 で拒否する
+            tags: [edcb]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/EdcbReserveImportOption' }
+            responses:
+                '200':
+                    description: ID ごとの取り込み結果
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbReserveImportResult' }
+                '403':
+                    description: edcb.allowImport が true でない (取り込みは明示的に許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    description: EDCB との通信・応答パースに失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.url) または URL が http/https 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+    /edcb/drops:
+        get:
+            summary: EDCB 録画情報のドロップ対応づけ予定を取得
+            description: EDCB の録画情報を登録済み動画ファイルのベースネームと突き合わせた対応づけ予定を返す。同じベースネームが片側に複数あるものは対象外。DB は変更しない
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 対応づけ予定
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbDrops' }
+                '502':
+                    description: EDCB との通信・応答パースに失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.url) または URL が http/https 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+    /edcb/drops/sync:
+        post:
+            summary: EDCB のドロップ情報をドロップログとして保存
+            description: 対応づけ予定を保存する。dropLogFileId が既にある録画は上書きせずスキップし、失敗したものは作ったファイルと行を戻す。録画 ID ごとに成否と理由を返す
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 録画 ID ごとの保存結果
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbDropSyncResult' }
+                '502':
+                    description: EDCB との通信・応答パースに失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.url) または URL が http/https 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+    /edcb/control/reserves:
+        get:
+            summary: EDCB の予約一覧を制御用形式で取得
+            description: 'EDCB (CtrlCmd) の予約一覧を取得して返す。channelId は EPGStation の局 (networkId/serviceId 一致)、programId は同じ局・同じイベント ID で開始時刻差 5 分以内の番組があるときだけ。読み取り専用。edcb.allowControl が false のときは EDCB へ一切接続せず 403 で拒否する'
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 予約一覧
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbControlReserves' }
+                '403':
+                    description: edcb.allowControl が false (予約制御を許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    description: EDCB との通信・応答に失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.ctrlUrl) または接続先が tcp:// 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+        post:
+            summary: EDCB に予約を追加
+            description: '指定した番組を EDCB (CtrlCmd) の予約として追加する。番組は EPGStation の DB から引き、EDCB のサービス一覧と番組表 (開始の前後 5 分) と突き合わせ、同じイベント ID かつ開始時刻差 5 分以内のイベントが必須。同じ局・同じイベントの予約が既にあれば 409。追加後に同じ局・同じイベントの予約 ID を返す (見つからなければ null)。追加・変更・削除は 1 本の直列キューで実行する。edcb.allowControl が false のときは EDCB へ一切接続せず 403 で拒否する'
+            tags: [edcb]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/EdcbControlReserveAddOption' }
+            responses:
+                '201':
+                    description: 追加した予約の ID (見つからなければ null)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbControlReserveAddResult' }
+                '400':
+                    description: 入力が不正 (優先度・マージンの範囲外、片側だけのマージン) または番組が終了済み
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '403':
+                    description: edcb.allowControl が false (予約制御を許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '404':
+                    description: 番組・局・EDCB 側の局・番組表イベントが見つからない
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '409':
+                    description: 同じ局・同じイベントの予約が既に存在する
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    description: EDCB との通信・応答に失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.ctrlUrl) または接続先が tcp:// 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+    /edcb/control/reserves/{reserveId}:
+        parameters:
+            - { name: reserveId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        put:
+            summary: EDCB の予約を変更
+            description: '指定した EDCB 予約を変更する。取得した予約オブジェクトをそのまま使い、指定された項目だけを置き換える (他のフィールドは一切変えない)。有効な recMode は 0〜4、無効は 0→9 / 1→5 / 2→6 / 3→7 / 4→8 の対応で、逆変換で元のモードに戻る。指定された enabled が現状と同じなら recMode は変えない。useDefaultMargin: true はマージンを既定設定に従う。追加・変更・削除は 1 本の直列キューで実行する。edcb.allowControl が false のときは EDCB へ一切接続せず 403 で拒否する'
+            tags: [edcb]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/EdcbControlReserveChgOption' }
+            responses:
+                '200':
+                    description: 変更しました
+                '400':
+                    description: 入力が不正 (優先度・マージンの範囲外、片側だけのマージン)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '403':
+                    description: edcb.allowControl が false (予約制御を許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '404':
+                    description: 指定した予約が見つからない
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    description: EDCB との通信・応答に失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.ctrlUrl) または接続先が tcp:// 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+        delete:
+            summary: EDCB の予約を削除
+            description: '指定した EDCB 予約を削除する。存在確認 (無ければ 404) してから削除する。追加・変更・削除は 1 本の直列キューで実行する。edcb.allowControl が false のときは EDCB へ一切接続せず 403 で拒否する'
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 削除しました
+                '403':
+                    description: edcb.allowControl が false (予約制御を許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '404':
+                    description: 指定した予約が見つからない
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    description: EDCB との通信・応答に失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.ctrlUrl) または接続先が tcp:// 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
     /series/{seriesId}/episodes:
         get:
             summary: シリーズの話数別録画候補
@@ -1358,7 +1601,7 @@ components:
                 id: { type: string, minLength: 1, maxLength: 128 }
                 type:
                     type: string
-                    enum: [continueWatching, featuredPrograms, toruRanking, recording, recentRecordings, reserves, reserveConflicts, onAirPrograms, upcomingPrograms, storage, missingEpisodes, followedSeries, savedSearches, quickAccess, systemStatus, section]
+                    enum: [continueWatching, featuredPrograms, toruRanking, recording, recentRecordings, reserves, reserveConflicts, onAirPrograms, upcomingPrograms, storage, missingEpisodes, followedSeries, savedSearches, quickAccess, systemStatus, edcbActivity, section]
                 x: { type: integer, minimum: 0, maximum: 11 }
                 y: { type: integer, minimum: 0, maximum: 100 }
                 w: { type: integer, minimum: 1, maximum: 12 }
@@ -8498,6 +8741,458 @@ components:
                 videoFileId: { type: integer, nullable: true }
                 playbackPosition: { type: number, nullable: true, description: '位置が確定できたときだけ秒。確定できなければ null' }
                 matchedBy: { type: string, enum: [capture, program] }
+
+        EdcbStatus:
+            type: object
+            required: [configured, showReserves, allowImport, allowControl]
+            properties:
+                configured: { type: boolean, description: 'edcb.url が設定されているか' }
+                showReserves: { type: boolean, description: 'EDCB の予約を表示するか (edcb.showReserves。既定 false)' }
+                allowImport: { type: boolean, description: 'EDCB の予約の取り込みを許可するか (edcb.allowImport。既定 false)' }
+                allowControl: { type: boolean, description: 'EDCB の予約の操作 (追加・変更・削除) を許可するか (edcb.allowControl が false でなく (既定 true) edcb.ctrlUrl が非空)' }
+        EdcbReservePlanItem:
+            type: object
+            required: [reserveId, title, startAt, endAt, channelId, status]
+            properties:
+                reserveId: { type: integer, description: EDCB 側予約 ID }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                channelId: { allOf: [{ $ref: '#/components/schemas/ChannelId' }], nullable: true, description: '引けた EPGStation の局 ID。引けなければ null' }
+                status: { type: string, enum: [importable, duplicate, unknownChannel, ended, disabled] }
+        EdcbReserves:
+            type: object
+            required: [reserves]
+            properties:
+                reserves:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbReservePlanItem' }
+        EdcbReserveImportOption:
+            type: object
+            required: [ids]
+            properties:
+                ids:
+                    type: array
+                    description: 取り込む EDCB 側予約 ID。重複は 1 回だけ処理する
+                    items: { type: integer }
+        EdcbReserveImportResultItem:
+            type: object
+            required: [reserveId, imported]
+            properties:
+                reserveId: { type: integer, description: EDCB 側予約 ID }
+                imported: { type: boolean }
+                addedReserveId: { allOf: [{ $ref: '#/components/schemas/ReserveId' }], nullable: true, description: '取り込み時に作られた EPGStation 側予約 ID (成功時のみ)' }
+                reason: { type: string, nullable: true, description: '失敗・スキップの理由 (計画状態・NotFound・エラーメッセージ)' }
+        EdcbReserveImportResult:
+            type: object
+            required: [results]
+            properties:
+                results:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbReserveImportResultItem' }
+        EdcbDropPlanItem:
+            type: object
+            required: [recordedId, title, drops, scrambles, edcbRecInfoId, fileName]
+            properties:
+                recordedId: { $ref: '#/components/schemas/RecordedId' }
+                title: { type: string, description: EDCB 側の番組名 }
+                drops: { type: integer }
+                scrambles: { type: integer }
+                edcbRecInfoId: { type: integer, description: EDCB 側録画情報 ID }
+                fileName: { type: string, description: 対応づけに使ったファイルのベースネーム }
+        EdcbDrops:
+            type: object
+            required: [drops]
+            properties:
+                drops:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbDropPlanItem' }
+        EdcbDropSyncResultItem:
+            type: object
+            required: [recordedId, synced]
+            properties:
+                recordedId: { $ref: '#/components/schemas/RecordedId' }
+                synced: { type: boolean }
+                dropLogFileId: { allOf: [{ $ref: '#/components/schemas/DropLogFileId' }], nullable: true, description: '作成されたドロップログ ID (成功時のみ)' }
+                reason: { type: string, nullable: true, description: 'スキップ・失敗の理由' }
+        EdcbDropSyncResult:
+            type: object
+            required: [results]
+            properties:
+                results:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbDropSyncResultItem' }
+        EdcbControlReserveItem:
+            type: object
+            required: [reserveId, title, startAt, endAt, stationName, channelId, programId, enabled, priority, tuijyuu, pittari, startMarginSec, endMarginSec, comment, overlapMode, recMode, continueRec, partialRec, tunerId, suspendMode, reboot]
+            properties:
+                reserveId: { type: integer, description: EDCB 側予約 ID }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                stationName: { type: string, description: EDCB 側の局名 }
+                channelId: { allOf: [{ $ref: '#/components/schemas/ChannelId' }], nullable: true, description: '引けた EPGStation の局 ID (networkId/serviceId 一致)。引けなければ null' }
+                programId: { allOf: [{ $ref: '#/components/schemas/ProgramId' }], nullable: true, description: '同じ局・同じイベント ID で開始時刻差 5 分以内の番組 ID。無ければ null' }
+                enabled: { type: boolean, description: '予約が有効か (有効な recMode は 0〜4)' }
+                priority: { type: integer, minimum: 1, maximum: 5 }
+                tuijyuu: { type: boolean, description: 'イベントリレーの追従を行うか' }
+                pittari: { type: boolean, description: 'ぴったり録画を行うか' }
+                startMarginSec: { type: integer, minimum: -3600, maximum: 3600, nullable: true, description: '録画開始マージン (秒)。既定設定に従うとき null' }
+                endMarginSec: { type: integer, minimum: -3600, maximum: 3600, nullable: true, description: '録画終了マージン (秒)。既定設定に従うとき null' }
+                comment: { type: string }
+                overlapMode: { type: integer }
+                recMode: { type: integer, minimum: 0, maximum: 4, description: '録画モード (0 全サービス / 1 指定サービス / 2 全サービス (デコードなし) / 3 指定サービス (デコードなし) / 4 視聴)。有効・無効に関わらず元のモード' }
+                continueRec: { type: boolean }
+                partialRec: { type: boolean }
+                tunerId: { type: integer, minimum: 0, description: '固定しているチューナーの ID (0 は自動)' }
+                suspendMode: { type: integer, minimum: 0, maximum: 4 }
+                reboot: { type: boolean }
+        EdcbControlReserves:
+            type: object
+            required: [reserves]
+            properties:
+                reserves:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbControlReserveItem' }
+        EdcbRecResultItem:
+            type: object
+            required: [id, title, startAt, endAt, stationName, fileName, drops, scrambles, recStatus, statusLabel, comment, level, protect]
+            properties:
+                id: { type: integer }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                stationName: { type: string }
+                fileName: { type: string }
+                drops: { type: integer }
+                scrambles: { type: integer }
+                recStatus: { type: integer }
+                statusLabel: { type: string }
+                comment: { type: string }
+                level: { type: string, enum: [info, warn, error] }
+                protect: { type: boolean }
+        EdcbEpgDiffEvent:
+            type: object
+            required: [eventId, title, startAt]
+            properties:
+                eventId: { type: integer }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+        EdcbEpgDiffService:
+            type: object
+            required: [channelId, name, edcbCount, epgstationCount, onlyEdcb, onlyEpgstation, onlyEdcbCount, onlyEpgstationCount]
+            properties:
+                channelId: { $ref: '#/components/schemas/ChannelId' }
+                name: { type: string }
+                edcbCount: { type: integer }
+                epgstationCount: { type: integer }
+                onlyEdcb:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbEpgDiffEvent' }
+                onlyEpgstation:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbEpgDiffEvent' }
+                onlyEdcbCount: { type: integer }
+                onlyEpgstationCount: { type: integer }
+        EdcbEpgDiff:
+            type: object
+            required: [checkedAt, hours, checkedChannels, skippedChannels, services]
+            properties:
+                checkedAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                hours: { type: integer }
+                checkedChannels: { type: integer }
+                skippedChannels: { type: integer }
+                services:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbEpgDiffService' }
+        EdcbRuleCopyPreview:
+            type: object
+            required: [ok, unsupported, keyword, notKeyword, serviceCount, genreCount, timeCount, priority, enabled]
+            properties:
+                ok: { type: boolean }
+                unsupported:
+                    type: array
+                    items: { type: string }
+                keyword: { type: string }
+                notKeyword: { type: string }
+                serviceCount: { type: integer }
+                genreCount: { type: integer }
+                timeCount: { type: integer }
+                priority: { type: integer }
+                enabled: { type: boolean }
+        EdcbRuleCopyOption:
+            type: object
+            required: [direction, id]
+            properties:
+                direction: { type: string, enum: [ruleToEdcb, edcbToRule] }
+                id: { type: integer, minimum: 0 }
+                disableSource: { type: boolean }
+        EdcbRuleCopyResult:
+            type: object
+            required: [copied, createdId, failure]
+            properties:
+                copied: { type: boolean }
+                createdId: { type: integer, nullable: true }
+                failure:
+                    type: string
+                    nullable: true
+                    enum: [CopyFailed, RolledBack, DuplicateRisk]
+                reason: { type: string }
+        EdcbTakeoverOption:
+            type: object
+            required: [direction, reserveId]
+            properties:
+                direction: { type: string, enum: [toEpgstation, toEdcb] }
+                reserveId: { type: integer, minimum: 1 }
+        EdcbTakeoverResult:
+            type: object
+            required: [takenOver, createdReserveId, failure]
+            properties:
+                takenOver: { type: boolean }
+                createdReserveId: { type: integer, nullable: true }
+                failure:
+                    type: string
+                    nullable: true
+                    enum: [ImportFailed, AddFailed, RolledBack, DuplicateRisk]
+                reason: { type: string }
+        EdcbAutoAddChgOption:
+            type: object
+            properties:
+                enabled: { type: boolean }
+                priority: { type: integer, minimum: 1, maximum: 5 }
+                keyword: { type: string, maxLength: 1000 }
+                notKeyword: { type: string, maxLength: 4000 }
+                note: { type: string, maxLength: 1000 }
+                regExp: { type: boolean }
+                titleOnly: { type: boolean }
+                caseSensitive: { type: boolean }
+                aimai: { type: boolean }
+                channelIds:
+                    type: array
+                    items: { $ref: '#/components/schemas/ChannelId' }
+                genres:
+                    type: array
+                    items: { $ref: '#/components/schemas/Genre' }
+        EdcbAutoAddPreviewOption:
+            allOf:
+                - $ref: '#/components/schemas/EdcbAutoAddChgOption'
+                - type: object
+                  required: [id]
+                  properties:
+                      id: { type: integer, minimum: 0 }
+        EdcbAutoAddMatchItem:
+            type: object
+            required: [eventId, title, startAt, endAt, stationName, channelId]
+            properties:
+                eventId: { type: integer }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                stationName: { type: string }
+                channelId: { allOf: [{ $ref: '#/components/schemas/ChannelId' }], nullable: true }
+        EdcbAutoAddMatches:
+            type: object
+            required: [total, items]
+            properties:
+                total: { type: integer }
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbAutoAddMatchItem' }
+        EdcbRecResultChgOption:
+            type: object
+            required: [protect]
+            properties:
+                protect: { type: boolean }
+        EdcbRecResults:
+            type: object
+            required: [total, errorCount, warnCount, allCount, results]
+            properties:
+                total: { type: integer }
+                errorCount: { type: integer }
+                warnCount: { type: integer }
+                allCount: { type: integer }
+                results:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbRecResultItem' }
+        EdcbRecResultDetail:
+            allOf:
+                - $ref: '#/components/schemas/EdcbRecResultItem'
+                - type: object
+                  required: [errInfo, programInfo]
+                  properties:
+                      errInfo: { type: string }
+                      programInfo: { type: string }
+        EdcbAutoAddItem:
+            type: object
+            required: [id, keyword, notKeyword, note, disabled, regExp, titleOnly, caseSensitive, aimai, serviceCount, contentCount, dateCount, addCount, priority, recEnabled, channelIds, unmappedServiceCount, genres, notContent, times, timesComplex, notDate, durationMinSec, durationMaxSec]
+            properties:
+                id: { type: integer }
+                keyword: { type: string }
+                notKeyword: { type: string }
+                note: { type: string }
+                disabled: { type: boolean }
+                regExp: { type: boolean }
+                titleOnly: { type: boolean }
+                caseSensitive: { type: boolean }
+                aimai: { type: boolean }
+                serviceCount: { type: integer }
+                contentCount: { type: integer }
+                dateCount: { type: integer }
+                addCount: { type: integer }
+                priority: { type: integer }
+                recEnabled: { type: boolean }
+                channelIds:
+                    type: array
+                    items: { $ref: '#/components/schemas/ChannelId' }
+                unmappedServiceCount: { type: integer }
+                genres:
+                    type: array
+                    items: { $ref: '#/components/schemas/Genre' }
+                notContent: { type: boolean }
+                times:
+                    type: array
+                    items: { $ref: '#/components/schemas/SearchTime' }
+                timesComplex: { type: boolean }
+                notDate: { type: boolean }
+                durationMinSec: { type: integer }
+                durationMaxSec: { type: integer }
+        EdcbManualAddItem:
+            type: object
+            required: [id, title, stationName, daysOfWeek, startSec, durationSec, priority, recEnabled]
+            properties:
+                id: { type: integer }
+                title: { type: string }
+                stationName: { type: string }
+                daysOfWeek:
+                    type: array
+                    items: { type: integer }
+                startSec: { type: integer }
+                durationSec: { type: integer }
+                priority: { type: integer }
+                recEnabled: { type: boolean }
+        EdcbAutoAdds:
+            type: object
+            required: [autoAdds, manualAdds]
+            properties:
+                autoAdds:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbAutoAddItem' }
+                manualAdds:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbManualAddItem' }
+        EdcbActivityEvent:
+            type: object
+            required: [count, kind, time, message, level, minor]
+            properties:
+                count: { type: integer }
+                kind: { type: string }
+                time: { $ref: '#/components/schemas/UnixtimeMS' }
+                message: { type: string }
+                level: { type: string, enum: [info, warn, error] }
+                minor: { type: boolean }
+        EdcbActivityTuner:
+            type: object
+            required: [tunerId, tunerName, recording, epgCap, drop, scramble, signalLevel, reserveId, title, stationName, startAt, endAt]
+            properties:
+                tunerId: { type: integer }
+                tunerName: { type: string, nullable: true }
+                recording: { type: boolean }
+                epgCap: { type: boolean }
+                drop: { type: integer }
+                scramble: { type: integer }
+                signalLevel: { type: number }
+                reserveId: { type: integer, nullable: true }
+                title: { type: string, nullable: true }
+                stationName: { type: string, nullable: true }
+                startAt: { type: integer, nullable: true }
+                endAt: { type: integer, nullable: true }
+        EdcbActivityRecent:
+            type: object
+            required: [errorCount, warnCount, items]
+            properties:
+                errorCount: { type: integer }
+                warnCount: { type: integer }
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbRecResultItem' }
+        EdcbTunerTimelineReserve:
+            type: object
+            required: [reserveId, title, startAt, endAt, stationName, enabled, overlapMode]
+            properties:
+                reserveId: { type: integer }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                stationName: { type: string }
+                enabled: { type: boolean }
+                overlapMode: { type: integer }
+        EdcbTunerTimelineTuner:
+            type: object
+            required: [tunerId, name, reserveCount, inUse, reserves]
+            properties:
+                tunerId: { type: integer }
+                name: { type: string }
+                reserveCount: { type: integer }
+                inUse: { type: boolean }
+                reserves:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbTunerTimelineReserve' }
+        EdcbTunerTimeline:
+            type: object
+            required: [now, hours, tuners]
+            properties:
+                now: { $ref: '#/components/schemas/UnixtimeMS' }
+                hours: { type: integer }
+                tuners:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbTunerTimelineTuner' }
+        EdcbActivity:
+            type: object
+            required: [watching, serverStatus, events, tuners, recent]
+            properties:
+                recent:
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/EdcbActivityRecent'
+                watching: { type: boolean }
+                serverStatus: { type: string, enum: [normal, recording, epgcap, unknown] }
+                events:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbActivityEvent' }
+                tuners:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbActivityTuner' }
+        EdcbControlReserveAddOption:
+            type: object
+            required: [programId]
+            properties:
+                programId: { $ref: '#/components/schemas/ProgramId' }
+                priority: { type: integer, minimum: 1, maximum: 5, description: '優先度 (既定 2)' }
+                tuijyuu: { type: boolean, description: 'イベントリレーの追従 (既定 true)' }
+                pittari: { type: boolean, description: 'ぴったり録画 (既定 false)' }
+                startMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画開始マージン (秒)。終了マージンと両方指定か両方なし' }
+                endMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画終了マージン (秒)。開始マージンと両方指定か両方なし' }
+        EdcbControlReserveAddResult:
+            type: object
+            required: [reserveId]
+            properties:
+                reserveId: { type: integer, nullable: true, description: '追加後に引いた EDCB 側予約 ID。見つからなければ null' }
+        EdcbControlReserveChgOption:
+            type: object
+            properties:
+                enabled: { type: boolean, description: '予約の有効/無効。現状と同じなら何も変えない' }
+                priority: { type: integer, minimum: 1, maximum: 5 }
+                tuijyuu: { type: boolean }
+                pittari: { type: boolean }
+                startMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画開始マージン (秒)。終了マージンと両方指定か両方なし' }
+                endMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画終了マージン (秒)。開始マージンと両方指定か両方なし' }
+                useDefaultMargin: { type: boolean, description: 'true ならマージンを既定設定に従う (useMarginFlag=false)' }
+                recMode: { type: integer, minimum: 0, maximum: 4, description: '録画モード (0 全サービス / 1 指定サービス / 2 全サービス (デコードなし) / 3 指定サービス (デコードなし) / 4 視聴)。有効・無効の状態は変えない' }
+                continueRec: { type: boolean }
+                partialRec: { type: boolean }
+                tunerId: { type: integer, minimum: 0, description: 'チューナーを固定する ID (0 は自動)。EDCB が把握しているチューナーの ID だけ指定できる' }
+                suspendMode: { type: integer, minimum: 0, maximum: 4, description: '録画後の動作 (0 既定 / 1 スタンバイ / 2 休止 / 3 シャットダウン / 4 何もしない)' }
+                reboot: { type: boolean, description: '録画後に再起動するか' }
 
     parameters:
         PlaybackSessionId:

@@ -196,6 +196,8 @@ export type NotificationEventType =
     | 'program.starting' // 番組開始前リマインダー
     | 'series.newEpisode' // シリーズ新話追加
     | 'storage.lowSpace' // ディスク残量低下
+    | 'edcb.recordingFailed' // EDCB の録画結果に失敗 (チューナー不足・録画開始に失敗など) が増えた
+    | 'edcb.recordingWarning' // EDCB の録画結果に注意 (一部のみ録画・別フォルダへ保存など) が増えた
     | 'power.suspending'; // 省電力移行前
 export interface NotificationTargetConfig {
     name: string;
@@ -465,6 +467,34 @@ export default interface IConfigFile {
     importWatchMissingGraceSec?: number;
     // 取り込みフォルダーの設定から外れたときの扱い (既定 keep)。keep: 「設定から外れた」の印を付けて残す / delete: 猶予の後に登録だけを削除する
     importWatchOnDirRemoved?: 'keep' | 'delete';
+
+    // EDCB 連携 (読み取り専用。EDCB へは GET だけを送る)。
+    // 未設定なら EDCB API (/api/edcb/*) は 503 相当のエラーを返す
+    edcb?: {
+        // EDCB サーバのベース URL (例: http://192.168.0.10:5510)。http/https 以外は拒否する
+        url: string;
+        // EDCB の予約を画面に表示するか (既定 false)。表示はクライアントが
+        // GET /api/edcb/reserves の計画を使う
+        showReserves?: boolean;
+        // EDCB の予約を EPGStation に取り込むかを許可するか (既定 false)。
+        // false (未設定含む) では POST /api/edcb/reserves/import が 403 で拒否される
+        allowImport?: boolean;
+        // EDCB の TCP 接続先 (例: tcp://127.0.0.1:4510)。予約の制御 (追加・変更・削除)
+        // でのみ使う。EDCB 側 (EpgTimerSrv) で TCP/IP サーバを有効にする必要がある
+        ctrlUrl?: string;
+        // EDCB の予約の操作 (追加・変更・削除) を許可するか (既定 false)。
+        // true かつ ctrlUrl 設定時だけ /api/edcb/control/* が実行できる。
+        // false (未設定含む) では制御 API は EDCB へ一切接続せず 403 で拒否される
+        allowControl?: boolean;
+        // EDCB のドロップ情報を定期的に EPGStation の録画へ同期する間隔 (分)。
+        // 未設定・0 は無効 (既定)。1 以上で有効 (5〜1440 分に丸める)。手動の同期と同じ処理で、既にある
+        // ドロップ情報は上書きしない。EDCB へは読み取り (GET) しか送らない
+        dropSyncIntervalMin?: number;
+        // EDCB の録画結果に失敗・注意が増えたとき、設定済みの通知先 (notification.targets) へ通知するか (既定 true)。
+        // 通知先が無ければ何もしない。通知先の events に edcb.recordingFailed / edcb.recordingWarning を入れると種類を選べる。
+        // 起動時は過去の結果を通知せず、以降に増えたものだけを通知する
+        notifyRecResults?: boolean;
+    };
 
     // 録画開始のリトライ方針。
     // 前番組の延長 (放送時刻未定) で開始が遅れている場合と、チューナー異常とを分けて扱う

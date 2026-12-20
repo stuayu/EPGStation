@@ -25,6 +25,7 @@ export type DashboardWidgetKind =
     | 'section'
     | 'quickAccess'
     | 'systemStatus'
+    | 'edcbActivity'
     | 'onAirPrograms'
     | 'upcomingPrograms'
     | 'savedSearches';
@@ -43,6 +44,7 @@ export const DASHBOARD_WIDGET_KINDS: readonly DashboardWidgetKind[] = [
     'section',
     'quickAccess',
     'systemStatus',
+    'edcbActivity',
     'onAirPrograms',
     'upcomingPrograms',
     'savedSearches',
@@ -157,6 +159,12 @@ export interface SystemStatusSettings extends WidgetCommonSettings {
     items: SystemStatusItem[];
 }
 
+export interface EdcbActivitySettings extends WidgetCommonSettings {
+    kind: 'edcbActivity';
+    /** 出す通知の件数 (予約情報の更新など目立たないものは除く) */
+    limit: number;
+}
+
 export interface OnAirProgramsSettings extends WidgetCommonSettings {
     kind: 'onAirPrograms';
     limit: number;
@@ -167,6 +175,7 @@ export interface OnAirProgramsSettings extends WidgetCommonSettings {
 
 export interface UpcomingProgramsSettings extends WidgetCommonSettings {
     kind: 'upcomingPrograms';
+    sortBy: 'toru' | 'startAt';
     limit: number;
     /** 何時間先までの番組を出すか */
     hours: number;
@@ -194,6 +203,7 @@ export interface WidgetSettingsByKind {
     section: SectionSettings;
     quickAccess: QuickAccessSettings;
     systemStatus: SystemStatusSettings;
+    edcbActivity: EdcbActivitySettings;
     onAirPrograms: OnAirProgramsSettings;
     upcomingPrograms: UpcomingProgramsSettings;
     savedSearches: SavedSearchesSettings;
@@ -241,6 +251,11 @@ const CHANNEL_TYPE_OPTIONS: readonly WidgetSettingOption[] = [
     { value: 'NW', title: '県外地上波 (NW)' },
     { value: 'BS4K', title: 'BS4K' },
     { value: 'CS4K', title: 'CS4K' },
+];
+
+const UPCOMING_SORT_OPTIONS: readonly WidgetSettingOption[] = [
+    { value: 'toru', title: 'トル数が多い順' },
+    { value: 'startAt', title: '放送開始が早い順' },
 ];
 
 const CONTINUE_THUMBNAIL_OPTIONS: readonly WidgetSettingOption[] = [
@@ -349,12 +364,14 @@ export const WIDGET_SETTINGS_SCHEMA: { [K in DashboardWidgetKind]: readonly Widg
     ],
     quickAccess: [{ key: 'items', label: '表示する機能', type: 'multiselect', options: QUICK_ACCESS_OPTIONS }],
     systemStatus: [{ key: 'items', label: '表示する項目', type: 'multiselect', options: SYSTEM_STATUS_OPTIONS }],
+    edcbActivity: [{ ...LIMIT_FIELD, label: '通知の件数', max: 20 }],
     onAirPrograms: [
         { ...LIMIT_FIELD, max: 20 },
         { key: 'genre', label: 'ジャンル', type: 'select', options: GENRE_OPTIONS },
         { key: 'channelType', label: '放送波', type: 'select', options: CHANNEL_TYPE_OPTIONS },
     ],
     upcomingPrograms: [
+        { key: 'sortBy', label: '並び順', type: 'select', options: UPCOMING_SORT_OPTIONS },
         LIMIT_FIELD,
         { key: 'hours', label: '期間 (時間)', type: 'number', min: 1, max: 168 },
         { key: 'genre', label: 'ジャンル', type: 'select', options: GENRE_OPTIONS },
@@ -400,10 +417,12 @@ export function defaultWidgetSettings(kind: DashboardWidgetKind): WidgetSettings
             return { kind, customTitle: '', items: ['onair', 'guide', 'recording', 'recorded', 'reserves', 'search'] };
         case 'systemStatus':
             return { kind, customTitle: '', items: ['backend', 'tuner', 'encode'] };
+        case 'edcbActivity':
+            return { kind, customTitle: '', limit: 5 };
         case 'onAirPrograms':
             return { kind, customTitle: '', limit: 8, genre: -1, channelType: 'all' };
         case 'upcomingPrograms':
-            return { kind, customTitle: '', limit: 10, hours: 24, genre: -1, channelType: 'all' };
+            return { kind, customTitle: '', sortBy: 'toru', limit: 10, hours: 24, genre: -1, channelType: 'all' };
         case 'savedSearches':
             return { kind, customTitle: '', limit: 5, pinnedOnly: false };
     }
@@ -528,6 +547,8 @@ export function normalizeWidgetSettings(kind: DashboardWidgetKind, raw: unknown)
             return { kind: base.kind, customTitle, items: pickMulti<QuickAccessTarget>(src.items, QUICK_ACCESS_OPTIONS, base.items) };
         case 'systemStatus':
             return { kind: base.kind, customTitle, items: pickMulti<SystemStatusItem>(src.items, SYSTEM_STATUS_OPTIONS, base.items) };
+        case 'edcbActivity':
+            return { kind: base.kind, customTitle, limit: clampInt(src.limit, 1, 20, base.limit) };
         case 'onAirPrograms':
             return {
                 kind: base.kind,
@@ -540,6 +561,7 @@ export function normalizeWidgetSettings(kind: DashboardWidgetKind, raw: unknown)
             return {
                 kind: base.kind,
                 customTitle,
+                sortBy: pickOption<UpcomingProgramsSettings['sortBy']>(src.sortBy, UPCOMING_SORT_OPTIONS, base.sortBy),
                 limit: clampInt(src.limit, 1, 50, base.limit),
                 hours: clampInt(src.hours, 1, 168, base.hours),
                 genre: pickOption(src.genre, GENRE_OPTIONS, base.genre),

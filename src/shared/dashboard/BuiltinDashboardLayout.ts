@@ -20,6 +20,7 @@ const BUILTIN: Record<DashboardDevice, readonly Placement[]> = {
         { id: 'builtin-storage', type: 'storage', x: 0, y: 10, w: 4, h: 2 },
         { id: 'builtin-missing', type: 'missingEpisodes', x: 4, y: 10, w: 4, h: 2 },
         { id: 'builtin-conflicts', type: 'reserveConflicts', x: 8, y: 10, w: 4, h: 2 },
+        { id: 'builtin-edcb', type: 'edcbActivity', x: 0, y: 12, w: 12, h: 3 },
     ],
     tablet: [
         { id: 'builtin-continue', type: 'continueWatching', x: 0, y: 0, w: 8, h: 2 },
@@ -30,6 +31,7 @@ const BUILTIN: Record<DashboardDevice, readonly Placement[]> = {
         { id: 'builtin-storage', type: 'storage', x: 0, y: 9, w: 4, h: 2 },
         { id: 'builtin-missing', type: 'missingEpisodes', x: 4, y: 9, w: 4, h: 2 },
         { id: 'builtin-conflicts', type: 'reserveConflicts', x: 0, y: 11, w: 8, h: 2 },
+        { id: 'builtin-edcb', type: 'edcbActivity', x: 0, y: 13, w: 8, h: 3 },
     ],
     mobile: [
         { id: 'builtin-continue', type: 'continueWatching', x: 0, y: 0, w: 4, h: 2 },
@@ -40,6 +42,7 @@ const BUILTIN: Record<DashboardDevice, readonly Placement[]> = {
         { id: 'builtin-storage', type: 'storage', x: 0, y: 13, w: 4, h: 2 },
         { id: 'builtin-missing', type: 'missingEpisodes', x: 0, y: 15, w: 4, h: 2 },
         { id: 'builtin-conflicts', type: 'reserveConflicts', x: 0, y: 17, w: 4, h: 2 },
+        { id: 'builtin-edcb', type: 'edcbActivity', x: 0, y: 19, w: 4, h: 3 },
     ],
 };
 

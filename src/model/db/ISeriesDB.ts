@@ -235,7 +235,7 @@ export default interface ISeriesDB {
      */
     fillEpisodeMetadata(
         episodeId: number,
-        value: { title?: string | null; comment?: string | null },
+        value: { title?: string | null; titleSyobocalKey?: string; comment?: string | null },
         updatedAt: number,
     ): Promise<void>;
     /**

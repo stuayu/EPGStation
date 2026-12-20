@@ -20,16 +20,37 @@ test('ランキングの初期条件は今後1週間・総合・トル数順・�
     assert.equal('regionId' in query, false);
 });
 
-test('明日は翌日0時から1日分、今日は翌日0時まで', async () => {
+test('明日と今日は、実行環境にかかわらず日本時間の午前0時を境にする', async () => {
     const q = await import('../../client/src/util/RankingQueryUtil.mjs');
-    const now = new Date(2026, 10, 29, 12, 0, 0).getTime();
-    const tomorrow = q.resolveRankingRange('tomorrow', now);
-    assert.equal(tomorrow.startAt, new Date(2026, 10, 30, 0, 0, 0).getTime());
-    assert.equal(tomorrow.endAt, new Date(2026, 11, 1, 0, 0, 0).getTime());
-    const today = q.resolveRankingRange('today', now);
-    assert.equal(today.startAt, now);
-    assert.equal(today.endAt, new Date(2026, 10, 30, 0, 0, 0).getTime());
+    const now = Date.parse('2026-11-29T12:00:00+09:00');
+    const midnight = Date.parse('2026-11-30T00:00:00+09:00');
+    assert.deepEqual(q.resolveRankingRange('tomorrow', now), { startAt: midnight, endAt: midnight + DAY });
+    assert.deepEqual(q.resolveRankingRange('today', now), { startAt: now, endAt: midnight });
     assert.equal(q.resolveRankingRange('3days', now).endAt, now + 3 * DAY);
+});
+
+test('ランキング画面は日本の深夜境界と、保存した条件・URL指定を区別する', async () => {
+    const q = await import('../../client/src/util/RankingQueryUtil.mjs');
+    const p = await import('../../client/src/util/RankingPagePreferences.mjs');
+    const midnight = Date.parse('2026-11-30T00:00:00+09:00');
+    for (const time of [midnight - 1, midnight, midnight + 1]) {
+        for (const range of ['today', 'tomorrow']) {
+            assert.deepEqual(p.rankingPageCalendarRange(range, time), q.resolveRankingRange(range, time));
+        }
+    }
+    assert.equal(q.resolveRankingRange('today', midnight - 1).endAt, midnight);
+    assert.equal(q.resolveRankingRange('today', midnight).endAt, midnight + DAY);
+    const key = p.rankingStorageKey('local');
+    const map = new Map();
+    const storage = { getItem: k => map.get(k), setItem: (k, v) => map.set(k, v), removeItem: k => map.delete(k) };
+    assert.equal(p.restoreRankingPageFilter(storage, key, {}).range, 'today');
+    p.saveRankingPageFilter(storage, key, { range: 'tomorrow', regionId: 17 }, {});
+    assert.equal(p.restoreRankingPageFilter(storage, key, {}).range, 'tomorrow');
+    const linked = p.restoreRankingPageFilter(storage, key, { regionId: '21', range: 'today' });
+    assert.equal(linked.regionId, 21);
+    assert.equal(linked.range, 'today');
+    p.saveRankingPageFilter(storage, key, linked, { regionId: '21', range: 'today' });
+    assert.equal(p.restoreRankingPageFilter(storage, key, {}).regionId, 17);
 });
 
 test('不正な条件は既定値へ戻し、放送波・地域・ジャンルを安全に絞る', async () => {

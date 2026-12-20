@@ -11,7 +11,7 @@
         <TitleBar v-else title="ルール">
             <template v-slot:menu>
                 <RuleSearchMenu></RuleSearchMenu>
-                <v-btn icon variant="text" v-on:click="onEdit">
+                <v-btn icon variant="text" aria-label="ルールを一括選択" v-on:click="onEdit">
                     <v-icon>mdi-pencil</v-icon>
                 </v-btn>
             </template>
@@ -19,15 +19,18 @@
         <transition name="page">
             <div ref="appContent" class="app-content">
                 <v-container>
+                    <div v-if="!isEditMode" class="rule-list-intro">
+                        <span class="rule-list-count" aria-live="polite">{{ isLoading ? '読み込み中…' : `${ruleState.getTotal()} 件のルール` }}</span>
+                        <v-btn v-on:click="addRule" prepend-icon="mdi-plus" color="primary" variant="flat">ルールを作成</v-btn>
+                    </div>
                     <div v-if="ruleState.getRules().length > 0" v-bind:style="contentWrapStyle">
                         <RuleItems :rules="ruleState.getRules()" v-model:isEditMode="isEditMode" v-on:selected="selectItem"></RuleItems>
                         <Pagination :total="ruleState.getTotal()" :pageSize="settingValue?.rulesLength ?? 0"></Pagination>
                     </div>
                     <v-alert v-else-if="showOfflineNoData" type="info" variant="tonal">オフラインのため表示できません (保存データなし)</v-alert>
-                    <v-btn v-on:click="addRule" icon size="large" class="position-fixed right-0 bottom-0 ma-4" color="pink">
-                        <v-icon>mdi-plus</v-icon>
-                    </v-btn>
-                    <div class="fab-space"></div>
+                    <v-alert v-else-if="!isLoading" type="info" variant="tonal">条件に合うルールがありません。</v-alert>
+                    <!-- EDCB に登録されている自動予約 (EDCB の操作が許可されているときだけ出る。ルールと同じ画面で編集・反映できる) -->
+                    <EdcbRuleAutoAdds v-if="isEditMode === false"></EdcbRuleAutoAdds>
                 </v-container>
             </div>
         </transition>
@@ -40,6 +43,7 @@
 </template>
 
 <script lang="ts">
+import EdcbRuleAutoAdds from '@/components/edcb/EdcbRuleAutoAdds.vue';
 import Pagination from '@/components/pagination/Pagination.vue';
 import RuleItems from '@/components/rules/RuleItems.vue';
 import RuleMultipleDeletionDialog from '@/components/rules/RuleMultipleDeletionDialog.vue';
@@ -61,6 +65,7 @@ import { shouldShowOfflineNoData } from '../../../src/util/OfflineUxUtil';
 
 @Component({
     components: {
+        EdcbRuleAutoAdds,
         EditTitleBar,
         TitleBar,
         RuleSearchMenu,
@@ -125,6 +130,7 @@ class Reserves extends Vue {
     public addRule(): void {
         Util.move(this.$router, {
             path: '/search',
+            query: { newRule: '1' },
         });
     }
 
@@ -219,8 +225,17 @@ export default Object.assign(toNative(Reserves), {
 </script>
 
 <style lang="sass" scoped>
-.app-content
-    .fab-space
-        width: 100%
-        height: 80px
+.rule-list-intro
+    display: flex
+    align-items: center
+    justify-content: space-between
+    flex-wrap: wrap
+    gap: 8px
+    margin: 0 auto 12px
+
+    .v-btn
+        min-height: 44px
+
+.rule-list-count
+    color: rgba(var(--v-theme-on-surface), .82)
 </style>

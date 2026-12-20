@@ -1511,8 +1511,9 @@ class RecorderModel implements IRecorderModel {
                 this.log.system.warn(
                     `get program info warn channelId: ${this.reserve.channelId}, startAt: ${this.reserve.startAt}`,
                 );
-                recorded.name = '';
-                recorded.halfWidthName = '';
+                // A time-specified recording may deliberately have no EPG; retain the user's reservation label.
+                recorded.name = this.reserve.name ?? '';
+                recorded.halfWidthName = this.reserve.halfWidthName ?? recorded.name;
             } else {
                 recorded.name = program.name;
                 recorded.halfWidthName = program.halfWidthName;
