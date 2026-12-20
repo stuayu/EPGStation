@@ -912,8 +912,12 @@ export default class SeriesResolver implements ISeriesResolver {
             const subTitle = (await this.lookupEpisodeTitle(series, parsed.episodeNumber))?.trim() || null;
             const source = parseSeriesInfo(recording.title);
             const proof =
-                subTitle !== null && matchMethod === 'syobocal' && !source.isSpecial && hasOneExplicitEpisode(recording.title) &&
-                source.episodeNumber === parsed.episodeNumber && source.seasonNumber === parsed.seasonNumber
+                subTitle !== null &&
+                matchMethod === 'syobocal' &&
+                !source.isSpecial &&
+                hasOneExplicitEpisode(recording.title) &&
+                source.episodeNumber === parsed.episodeNumber &&
+                source.seasonNumber === parsed.seasonNumber
                     ? syobocalTitleProof(series.syobocalTid, parsed.seasonNumber, parsed.episodeNumber)
                     : null;
             episode = await this.db.findEpisode(series.id, parsed.seasonNumber, parsed.episodeNumber);

@@ -43,7 +43,10 @@ export default class SyobocalTitleDB implements ISyobocalTitleDB {
                 const existingTitles = await manager.getRepository(SyobocalTitle).find({ where: { tid: In(chunk) } });
                 for (const current of existingTitles) {
                     const next = incoming.get(current.tid)!;
-                    if (current.lastUpdate !== null && (next.title.lastUpdate === null || next.title.lastUpdate < current.lastUpdate)) {
+                    if (
+                        current.lastUpdate !== null &&
+                        (next.title.lastUpdate === null || next.title.lastUpdate < current.lastUpdate)
+                    ) {
                         incoming.delete(current.tid);
                     }
                 }
@@ -51,18 +54,38 @@ export default class SyobocalTitleDB implements ISyobocalTitleDB {
                 if (eligible.length === 0) continue;
                 await manager.getRepository(SyobocalTitleAlias).delete({ tid: In(eligible) });
                 const epRepo = manager.getRepository(SyobocalTitleEpisode);
-                const old = new Map((await epRepo.find({ where: { tid: In(eligible) } })).map(row => [`${row.tid}:${row.episodeNumber}`, row]));
+                const old = new Map(
+                    (await epRepo.find({ where: { tid: In(eligible) } })).map(row => [
+                        `${row.tid}:${row.episodeNumber}`,
+                        row,
+                    ]),
+                );
                 for (const tid of eligible) {
                     const deduped = new Map(incoming.get(tid)!.episodes.map(ep => [ep.episodeNumber, ep]));
                     for (const candidate of deduped.values()) {
                         const existing = old.get(`${tid}:${candidate.episodeNumber}`);
                         if (candidate.subTitle.trim() === '') continue;
                         if (existing === undefined) newEpisodes.push(candidate);
-                        else if (existing.subTitle !== candidate.subTitle || existing.lookupKey !== candidate.lookupKey) {
-                            await epRepo.update({ id: existing.id }, { subTitle: candidate.subTitle, lookupKey: candidate.lookupKey });
-                            if (existing.subTitle.trim() !== candidate.subTitle.trim() && candidate.subTitle.trim() !== '') {
-                                await this.refreshProvenEpisodeTitles(manager, tid, candidate.episodeNumber,
-                                    existing.subTitle, candidate.subTitle, incoming.get(tid)!.title.updatedAt);
+                        else if (
+                            existing.subTitle !== candidate.subTitle ||
+                            existing.lookupKey !== candidate.lookupKey
+                        ) {
+                            await epRepo.update(
+                                { id: existing.id },
+                                { subTitle: candidate.subTitle, lookupKey: candidate.lookupKey },
+                            );
+                            if (
+                                existing.subTitle.trim() !== candidate.subTitle.trim() &&
+                                candidate.subTitle.trim() !== ''
+                            ) {
+                                await this.refreshProvenEpisodeTitles(
+                                    manager,
+                                    tid,
+                                    candidate.episodeNumber,
+                                    existing.subTitle,
+                                    candidate.subTitle,
+                                    incoming.get(tid)!.title.updatedAt,
+                                );
                             }
                         }
                     }
@@ -82,38 +105,54 @@ export default class SyobocalTitleDB implements ISyobocalTitleDB {
                 accepted.flatMap(x => x.aliases),
                 false,
             );
-            await this.insertChunked(
-                manager,
-                SyobocalTitleEpisode,
-                newEpisodes,
-                false,
-            );
+            await this.insertChunked(manager, SyobocalTitleEpisode, newEpisodes, false);
         });
     }
 
     // Reconcile only changed, already-cached title rows. This adds no upstream request.
     private async refreshProvenEpisodeTitles(
-        manager: EntityManager, tid: number, episodeNumber: number, previous: string, next: string, updatedAt: number,
+        manager: EntityManager,
+        tid: number,
+        episodeNumber: number,
+        previous: string,
+        next: string,
+        updatedAt: number,
     ): Promise<void> {
-        const copies = await manager.getRepository(SeriesEpisode).createQueryBuilder('ep')
+        const copies = await manager
+            .getRepository(SeriesEpisode)
+            .createQueryBuilder('ep')
             .innerJoin(Series, 's', 's.id = ep.seriesId')
             .where('s.syobocalTid = :tid', { tid })
             .andWhere('ep.episodeNumber = :episodeNumber', { episodeNumber })
-            .andWhere('ep.titleSyobocalKey IS NOT NULL').getMany();
+            .andWhere('ep.titleSyobocalKey IS NOT NULL')
+            .getMany();
         const quote = (name: string) => manager.connection.driver.escape(name);
         const column = (table: string, name: string) => `${quote(table)}.${quote(name)}`;
         for (const current of copies) {
             if (!canRefreshSyobocalEpisodeTitle(current, tid, episodeNumber, previous, next)) continue;
-            const manual = manager.createQueryBuilder().select('1').from(RecordedSeriesLink, 'l')
+            const manual = manager
+                .createQueryBuilder()
+                .select('1')
+                .from(RecordedSeriesLink, 'l')
                 .where(`l.episodeId = ${column('series_episode', 'id')}`)
                 .andWhere('(l.manualLock = :locked OR l.matchMethod = :manual)');
-            const boundSeries = manager.createQueryBuilder().select('1').from(Series, 's')
-                .where(`s.id = ${column('series_episode', 'seriesId')}`).andWhere('s.syobocalTid = :tid');
-            await manager.createQueryBuilder().update(SeriesEpisode)
+            const boundSeries = manager
+                .createQueryBuilder()
+                .select('1')
+                .from(Series, 's')
+                .where(`s.id = ${column('series_episode', 'seriesId')}`)
+                .andWhere('s.syobocalTid = :tid');
+            await manager
+                .createQueryBuilder()
+                .update(SeriesEpisode)
                 .set({ title: next.trim(), updatedAt: Math.max(Number(current.updatedAt), updatedAt) })
                 .where({
-                    id: current.id, seriesId: current.seriesId, seasonNumber: current.seasonNumber,
-                    episodeNumber, titleSyobocalKey: current.titleSyobocalKey!, title: current.title!,
+                    id: current.id,
+                    seriesId: current.seriesId,
+                    seasonNumber: current.seasonNumber,
+                    episodeNumber,
+                    titleSyobocalKey: current.titleSyobocalKey!,
+                    title: current.title!,
                     updatedAt: current.updatedAt,
                 })
                 .andWhere(`NOT EXISTS (${manual.getQuery()})`, { locked: true, manual: 'manual' })

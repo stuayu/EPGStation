@@ -78,7 +78,9 @@ export default class StreamApiModel implements IStreamApiModel {
         @inject('ISourceAnalyzer') @optional() sourceAnalyzer?: ISourceAnalyzer,
         @inject('IVideoUtil') @optional() videoUtil?: IVideoUtil,
         @inject('IScheduleApiModel') @optional() private readonly scheduleApiModel?: IScheduleApiModel,
-        @inject('IExternalStreamSourceFactory') @optional() private readonly externalSourceFactory?: IExternalStreamSourceFactory,
+        @inject('IExternalStreamSourceFactory')
+        @optional()
+        private readonly externalSourceFactory?: IExternalStreamSourceFactory,
     ) {
         this.liveStreamProvider = liveStreamProvider;
         this.liveHLSStreamProvider = liveHLSStreamProvider;

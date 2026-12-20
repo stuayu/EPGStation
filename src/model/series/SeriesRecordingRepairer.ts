@@ -165,15 +165,20 @@ export default class SeriesRecordingRepairer implements ISeriesRecordingRepairer
                 return this.transient(err instanceof Error ? err.message : String(err));
             }
             if (subTitle !== null && subTitle.trim() !== '') {
-                const proof = sameWork && program?.viaKeyStation !== true && program?.exactStart === true &&
-                    program.count === episode.episodeNumber && episode.seriesId === series.id &&
+                const proof =
+                    sameWork &&
+                    program?.viaKeyStation !== true &&
+                    program?.exactStart === true &&
+                    program.count === episode.episodeNumber &&
+                    episode.seriesId === series.id &&
                     parseSeriesInfo(series.title).seasonNumber === episode.seasonNumber &&
-                    !parsed.isSpecial && hasOneExplicitEpisode(recorded.name) && parsed.episodeNumber === episode.episodeNumber
-                    ? syobocalTitleProof(series.syobocalTid, episode.seasonNumber, episode.episodeNumber)
-                    : null;
-                const value = proof === null
-                    ? { title: subTitle.trim() }
-                    : { title: subTitle.trim(), titleSyobocalKey: proof };
+                    !parsed.isSpecial &&
+                    hasOneExplicitEpisode(recorded.name) &&
+                    parsed.episodeNumber === episode.episodeNumber
+                        ? syobocalTitleProof(series.syobocalTid, episode.seasonNumber, episode.episodeNumber)
+                        : null;
+                const value =
+                    proof === null ? { title: subTitle.trim() } : { title: subTitle.trim(), titleSyobocalKey: proof };
                 await this.seriesDB.fillEpisodeMetadata(episode.id, value, Date.now());
                 episode = (await this.seriesDB.findEpisodeById(episode.id)) ?? episode;
             }

@@ -156,7 +156,9 @@ export default class SeriesDB implements ISeriesDB {
         const c = await this.op.getConnection();
         // 手動で付け直した値を自動補完で上書きしないため、未設定の項目だけを対象にする
         if (typeof value.title === 'string') {
-            const fill = c.createQueryBuilder().update(SeriesEpisode)
+            const fill = c
+                .createQueryBuilder()
+                .update(SeriesEpisode)
                 .set({ title: value.title, titleSyobocalKey: value.titleSyobocalKey ?? null, updatedAt })
                 .where('id = :id', { id: episodeId })
                 .andWhere('title IS NULL');
@@ -165,13 +167,19 @@ export default class SeriesDB implements ISeriesDB {
                 if (proof === null) throw new Error('Invalid Syobocal episode title provenance');
                 const quote = (name: string) => c.driver.escape(name);
                 const episodeSeries = `${quote('series_episode')}.${quote('seriesId')}`;
-                const current = c.createQueryBuilder().select('1').from(SyobocalTitleEpisode, 'source')
+                const current = c
+                    .createQueryBuilder()
+                    .select('1')
+                    .from(SyobocalTitleEpisode, 'source')
                     .innerJoin(Series, 's', 's.syobocalTid = source.tid')
                     .where(`s.id = ${episodeSeries}`)
                     .andWhere('source.tid = :tid')
                     .andWhere('source.episodeNumber = :episode')
                     .andWhere('source.subTitle = :expected');
-                const manual = c.createQueryBuilder().select('1').from(RecordedSeriesLink, 'l')
+                const manual = c
+                    .createQueryBuilder()
+                    .select('1')
+                    .from(RecordedSeriesLink, 'l')
                     .where('l.episodeId = :id')
                     .andWhere('(l.manualLock = :locked OR l.matchMethod = :manual)');
                 // Do not claim a stale dictionary value or a manual link.

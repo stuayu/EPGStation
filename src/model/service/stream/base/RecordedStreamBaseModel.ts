@@ -961,7 +961,10 @@ export default abstract class RecordedStreamBaseModel
         }
 
         const option: CreateProcessOption = {
-            input: this.isRecording === true || this.processOption.externalSource !== undefined ? null : this.videoFilePath,
+            input:
+                this.isRecording === true || this.processOption.externalSource !== undefined
+                    ? null
+                    : this.videoFilePath,
             output:
                 this.getStreamType() === 'RecordedHLS' && this.isMemoryHLS() === false
                     ? `${this.config.streamFilePath}\/stream${streamId.toString(10)}.m3u8`
