@@ -37,8 +37,11 @@ export type ProfileDecision =
     | { status: 'profile-not-configured' | 'profile-unavailable' | 'profile-denied' | 'profile-expired' };
 
 export const isOpaqueReference = (value: unknown): value is string =>
-    typeof value === 'string' && value.length >= 1 && value.length <= 128
-    && /^[A-Za-z0-9]/.test(value) && !/[^A-Za-z0-9_-]/.test(value);
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= 128 &&
+    /^[A-Za-z0-9]/.test(value) &&
+    !/[^A-Za-z0-9_-]/.test(value);
 
 export const readProfileReference = (selection: unknown): Readonly<ProfileSelection> | undefined => {
     if (typeof selection !== 'object' || selection === null) return undefined;
@@ -52,19 +55,21 @@ export const sourceProfileBindings = (
     profiles: SourceProfileSelections | undefined,
     owner: SourceBinding | undefined,
 ): Readonly<SourceProfileBindings> | undefined => {
-    if (!profiles || !owner || !isOpaqueReference(owner.productRef) || !isOpaqueReference(owner.instanceRef)) return undefined;
+    if (!profiles || !owner || !isOpaqueReference(owner.productRef) || !isOpaqueReference(owner.instanceRef))
+        return undefined;
     const authentication = readProfileReference(profiles.deviceAuthentication);
     const output = readProfileReference(profiles.protectedOutput);
     if (!authentication || !output) return undefined;
     if (authentication.profileRef === output.profileRef && authentication.mode !== output.mode) return undefined;
 
-    const bind = (selected: Readonly<ProfileSelection>, purpose: ProfilePurpose): Readonly<ProfileBinding> => Object.freeze({
-        purpose,
-        mode: selected.mode,
-        profileRef: selected.profileRef,
-        productRef: owner.productRef,
-        instanceRef: owner.instanceRef,
-    });
+    const bind = (selected: Readonly<ProfileSelection>, purpose: ProfilePurpose): Readonly<ProfileBinding> =>
+        Object.freeze({
+            purpose,
+            mode: selected.mode,
+            profileRef: selected.profileRef,
+            productRef: owner.productRef,
+            instanceRef: owner.instanceRef,
+        });
     return Object.freeze({
         deviceAuthentication: bind(authentication, 'device-authentication'),
         protectedOutput: bind(output, 'protected-output'),
@@ -87,10 +92,14 @@ export const authorizeProfiles = async (
         for (const binding of [bindings.deviceAuthentication, bindings.protectedOutput]) {
             const approval = await authority.authorizeSourceProfile(binding);
             if (
-                !approval || approval.capability !== 'authorized-source'
-                || approval.purpose !== binding.purpose || approval.mode !== binding.mode || approval.profileRef !== binding.profileRef
-                || approval.productRef !== binding.productRef || approval.instanceRef !== binding.instanceRef
-                || approval.usage !== (binding.mode === 'shared' ? 'approved-shared-use' : 'individual-only')
+                !approval ||
+                approval.capability !== 'authorized-source' ||
+                approval.purpose !== binding.purpose ||
+                approval.mode !== binding.mode ||
+                approval.profileRef !== binding.profileRef ||
+                approval.productRef !== binding.productRef ||
+                approval.instanceRef !== binding.instanceRef ||
+                approval.usage !== (binding.mode === 'shared' ? 'approved-shared-use' : 'individual-only')
             ) {
                 return { status: 'profile-denied' };
             }

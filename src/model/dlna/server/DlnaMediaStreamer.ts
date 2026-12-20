@@ -10,7 +10,8 @@ import { createTtsLayout, mapTtsRange, TtsTransform } from './DlnaTtsFile';
 
 /** 録画を 192 バイトの TS として返すときの MIME と、REGZA が一覧に出す条件 (DLNA.ORG_PN) */
 export const DLNA_RECORDED_TTS_MIME = 'video/vnd.dlna.mpeg-tts';
-export const DLNA_RECORDED_TTS_FEATURES = 'DLNA.ORG_PN=MPEG_TS_JP_T;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000';
+export const DLNA_RECORDED_TTS_FEATURES =
+    'DLNA.ORG_PN=MPEG_TS_JP_T;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000';
 
 /** ファイル読み出しの差し替え口 (テスト用) */
 export interface DlnaFileSystem {
@@ -52,7 +53,14 @@ export default class DlnaMediaStreamer {
      */
     constructor(options: DlnaMediaStreamerOptions) {
         this.library = options.library;
-        this.live = new DlnaLiveStreamer(options.library, options.limiter, options.liveSi ?? true, options.siCachePath, options.liveSiNormalize ?? true, options.liveSiFormat ?? 'sit');
+        this.live = new DlnaLiveStreamer(
+            options.library,
+            options.limiter,
+            options.liveSi ?? true,
+            options.siCachePath,
+            options.liveSiNormalize ?? true,
+            options.liveSiFormat ?? 'sit',
+        );
         this.limiter = options.limiter;
         this.fileSystem = options.fileSystem ?? DEFAULT_FILE_SYSTEM;
     }
@@ -65,7 +73,12 @@ export default class DlnaMediaStreamer {
      * @param tts: true なら 188 バイトの TS を 192 バイト (タイムスタンプ付き) にして返す。MP4 は 404
      * @return Promise<void>
      */
-    public async serveMedia(req: http.IncomingMessage, res: http.ServerResponse, videoFileId: number, tts = false): Promise<void> {
+    public async serveMedia(
+        req: http.IncomingMessage,
+        res: http.ServerResponse,
+        videoFileId: number,
+        tts = false,
+    ): Promise<void> {
         const item = await this.library.findItem(videoFileId);
         if (item === null) {
             return sendText(res, 404, 'Not Found');
@@ -106,7 +119,10 @@ export default class DlnaMediaStreamer {
         res.setHeader('Content-Type', layout === null ? dlnaMimeTypeForPath(item.filePath) : DLNA_RECORDED_TTS_MIME);
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('transferMode.dlna.org', 'Streaming');
-        res.setHeader('contentFeatures.dlna.org', layout === null ? 'DLNA.ORG_OP=01;DLNA.ORG_CI=0' : DLNA_RECORDED_TTS_FEATURES);
+        res.setHeader(
+            'contentFeatures.dlna.org',
+            layout === null ? 'DLNA.ORG_OP=01;DLNA.ORG_CI=0' : DLNA_RECORDED_TTS_FEATURES,
+        );
 
         const range = parseByteRangeHeader(req.method === 'GET' ? req.headers.range : undefined, size);
         const headOnly = req.method === 'HEAD';
@@ -126,14 +142,18 @@ export default class DlnaMediaStreamer {
                 res.end();
                 return;
             }
-            return layout === null ? this.pipeFile(res, item.filePath, undefined) : this.pipeTts(res, item.filePath, layout, 0, size - 1);
+            return layout === null
+                ? this.pipeFile(res, item.filePath, undefined)
+                : this.pipeTts(res, item.filePath, layout, 0, size - 1);
         }
 
         const { start, end } = range.range;
         res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
         res.setHeader('Content-Length', end - start + 1);
         res.statusCode = 206;
-        return layout === null ? this.pipeFile(res, item.filePath, { start, end }) : this.pipeTts(res, item.filePath, layout, start, end);
+        return layout === null
+            ? this.pipeFile(res, item.filePath, { start, end })
+            : this.pipeTts(res, item.filePath, layout, start, end);
     }
 
     /**

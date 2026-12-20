@@ -12,7 +12,15 @@ import { TrustedDeviceSessionAuthority } from './core/ProtectedOutputGate';
 export type { TrustedDeviceSessionAuthority, VerifiedDeviceLease } from './core/ProtectedOutputGate';
 
 export type { ProtectedSourceProvider } from './core/ProtectedSourceCoordinator';
-export type { ProfileBinding, ProfileSelection, ProfilePurpose, SourceProfileSelections, SourceBinding, SourceProfileApproval, SourceProfileAuthority } from './core/SourceProfile';
+export type {
+    ProfileBinding,
+    ProfileSelection,
+    ProfilePurpose,
+    SourceProfileSelections,
+    SourceBinding,
+    SourceProfileApproval,
+    SourceProfileAuthority,
+} from './core/SourceProfile';
 
 export type ProtectedRecording = Omit<ProtectedItem<number>, 'itemId'> & { recordedId: number };
 export interface ProtectedSourceCatalog {
@@ -30,8 +38,9 @@ export interface ProtectedSourceOptions {
     profileAuthority?: SourceProfileAuthority;
     clock?: () => number;
 }
-type RecordingListing = Exclude<ProtectedItemListing<number>, { status: 'ok' }> |
-    { status: 'ok'; items: { recordedId: number; title: string }[] };
+type RecordingListing =
+    | Exclude<ProtectedItemListing<number>, { status: 'ok' }>
+    | { status: 'ok'; items: { recordedId: number; title: string }[] };
 type RecordingStartStatus = Exclude<ProtectedSessionStart['status'], 'invalid-item' | 'accepted'> | 'invalid-recording';
 type RecordingStart = { status: RecordingStartStatus } | { status: 'accepted'; sessionId: number };
 
@@ -58,18 +67,25 @@ export default class ProtectedSourceBoundary {
             profileAuthority: options.profileAuthority,
             clock: options.clock,
             validateItemId: id => Number.isSafeInteger(id) && id > 0,
-            catalog: catalog ? {
-                listItems: async limit => (await catalog.listRecordings(limit))
-                    .slice(0, limit).map(item => item && copyRecording(item)),
-                getItem: async id => {
-                    const item = await catalog.getRecording(id);
-                    return item ? copyRecording(item) : null;
-                },
-            } : undefined,
+            catalog: catalog
+                ? {
+                      listItems: async limit =>
+                          (await catalog.listRecordings(limit))
+                              .slice(0, limit)
+                              .map(item => item && copyRecording(item)),
+                      getItem: async id => {
+                          const item = await catalog.getRecording(id);
+                          return item ? copyRecording(item) : null;
+                      },
+                  }
+                : undefined,
         });
     }
 
-    public static fromGui(input: unknown, integrations: Omit<ProtectedSourceOptions, 'enabled' | 'profiles'>): ProtectedSourceBoundary {
+    public static fromGui(
+        input: unknown,
+        integrations: Omit<ProtectedSourceOptions, 'enabled' | 'profiles'>,
+    ): ProtectedSourceBoundary {
         const { catalog, provider, deviceSessions, receiverRef, sourceBinding, profileAuthority, clock } = integrations;
         return new ProtectedSourceBoundary({
             catalog,

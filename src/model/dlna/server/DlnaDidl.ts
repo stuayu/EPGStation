@@ -26,7 +26,9 @@ const ARIB_GENRE_NAMES: Record<number, string> = {
 };
 
 /** EPGStation の channelId (ネットワーク ID × 100000 + サービス ID) から、放送の種別 (ARIB_TB / ARIB_BS / ARIB_CS) とネットワーク・サービス ID を出す */
-export const broadcastOfChannelId = (channelId: number): { objectType: string; networkId: number; serviceId: number } | null => {
+export const broadcastOfChannelId = (
+    channelId: number,
+): { objectType: string; networkId: number; serviceId: number } | null => {
     if (!Number.isSafeInteger(channelId) || channelId < 100000) return null;
     const networkId = Math.floor(channelId / 100000);
     const serviceId = channelId % 100000;
@@ -53,7 +55,12 @@ const ALL_DIDL_FIELDS: DlnaDidlFilter = { includes: () => true };
 
 export const parseDidlFilter = (value = '*'): DlnaDidlFilter => {
     if (value.trim() === '*') return ALL_DIDL_FIELDS;
-    const requested = new Set(value.split(',').map(field => field.trim()).filter(Boolean));
+    const requested = new Set(
+        value
+            .split(',')
+            .map(field => field.trim())
+            .filter(Boolean),
+    );
     return { includes: field => requested.has(field) };
 };
 
@@ -98,16 +105,21 @@ export const formatDlnaDateTime = (epochMs: number): string => {
  * @param options: コンテナの属性と表示名
  * @return string
  */
-export const buildDidlContainer = (options: {
-    id: string;
-    parentId: string;
-    title: string;
-    childCount: number;
-}, filter: DlnaDidlFilter = ALL_DIDL_FIELDS): string => {
+export const buildDidlContainer = (
+    options: {
+        id: string;
+        parentId: string;
+        title: string;
+        childCount: number;
+    },
+    filter: DlnaDidlFilter = ALL_DIDL_FIELDS,
+): string => {
     return (
         `<container id="${escapeXmlAttribute(options.id)}" parentID="${escapeXmlAttribute(options.parentId)}" ` +
         'restricted="1"' +
-        (filter.includes('@childCount') || filter.includes('container@childCount') ? ` childCount="${options.childCount}"` : '') +
+        (filter.includes('@childCount') || filter.includes('container@childCount')
+            ? ` childCount="${options.childCount}"`
+            : '') +
         '>' +
         `<dc:title>${escapeXmlText(options.title)}</dc:title>` +
         '<upnp:class>object.container</upnp:class>' +
@@ -164,20 +176,31 @@ export const buildDidlItem = (options: DlnaDidlItemOptions, filter: DlnaDidlFilt
         resAttributes.push(`resolution="${options.width}x${options.height}"`);
     }
     const includeRes = filter.includes('res') || filter.includes('res@protocolInfo') || resAttributes.length > 1;
-    const refId = options.refId === undefined || (!filter.includes('@refID') && !filter.includes('item@refID'))
-        ? ''
-        : ` refID="${escapeXmlAttribute(options.refId)}"`;
+    const refId =
+        options.refId === undefined || (!filter.includes('@refID') && !filter.includes('item@refID'))
+            ? ''
+            : ` refID="${escapeXmlAttribute(options.refId)}"`;
     let xml =
         `<item id="${escapeXmlAttribute(options.id)}" parentID="${escapeXmlAttribute(options.parentId)}" restricted="1"${refId}>` +
         `<dc:title>${escapeXmlText(options.title)}</dc:title>`;
     if (filter.includes('upnp:writeStatus')) xml += '<upnp:writeStatus>NOT_WRITABLE</upnp:writeStatus>';
-    if (filter.includes('dc:description') && options.description !== undefined && options.description !== null && options.description.length > 0) {
+    if (
+        filter.includes('dc:description') &&
+        options.description !== undefined &&
+        options.description !== null &&
+        options.description.length > 0
+    ) {
         xml += `<dc:description>${escapeXmlText(options.description)}</dc:description>`;
     }
     // Panasonic のレコーダーと同じく、日付には放送開始の時刻まで載せる
     if (filter.includes('dc:date')) xml += `<dc:date>${formatDlnaDateTime(options.startAt)}</dc:date>`;
     xml += '<upnp:class>object.item.videoItem</upnp:class>';
-    if (filter.includes('upnp:genre') && options.genre1 !== undefined && options.genre1 !== null && ARIB_GENRE_NAMES[options.genre1] !== undefined) {
+    if (
+        filter.includes('upnp:genre') &&
+        options.genre1 !== undefined &&
+        options.genre1 !== null &&
+        ARIB_GENRE_NAMES[options.genre1] !== undefined
+    ) {
         xml += `<upnp:genre>${escapeXmlText(ARIB_GENRE_NAMES[options.genre1])}</upnp:genre>`;
     }
     if (filter.includes('upnp:channelName') && options.channelName !== null && options.channelName.length > 0) {
@@ -186,19 +209,28 @@ export const buildDidlItem = (options: DlnaDidlItemOptions, filter: DlnaDidlFilt
     if (filter.includes('upnp:albumArtURI') && options.albumArtUri !== null) {
         xml += `<upnp:albumArtURI>${escapeXmlText(options.albumArtUri)}</upnp:albumArtURI>`;
     }
-    const plainXml = includeRes && options.includePlain !== false ? `<res ${resAttributes.join(' ')}>${escapeXmlText(options.resourceUrl)}</res>` : '';
+    const plainXml =
+        includeRes && options.includePlain !== false
+            ? `<res ${resAttributes.join(' ')}>${escapeXmlText(options.resourceUrl)}</res>`
+            : '';
     // 保護付きを先に並べるのは REGZA 向け (ライブと同じく先頭の res で再生される)。それ以外は従来どおり通常 res が先
     if (options.dtcpFirst !== true) xml += plainXml;
     if (includeRes && options.dtcp !== undefined) {
-        const dtcpAttributes = [`protocolInfo="${escapeXmlAttribute(options.dtcp.protocolInfo)}"`, ...resAttributes.slice(1).filter(a => !a.startsWith('size='))];
+        const dtcpAttributes = [
+            `protocolInfo="${escapeXmlAttribute(options.dtcp.protocolInfo)}"`,
+            ...resAttributes.slice(1).filter(a => !a.startsWith('size=')),
+        ];
         xml += `<res ${dtcpAttributes.join(' ')}>${escapeXmlText(options.dtcp.url)}</res>`;
     }
     if (options.dtcpFirst === true) xml += plainXml;
-    const broadcast = options.channelId === undefined || options.channelId === null ? null : broadcastOfChannelId(options.channelId);
+    const broadcast =
+        options.channelId === undefined || options.channelId === null ? null : broadcastOfChannelId(options.channelId);
     if (broadcast !== null) {
         if (filter.includes('arib:objectType')) xml += `<arib:objectType>${broadcast.objectType}</arib:objectType>`;
-        if (filter.includes('regza:network_id')) xml += `<regza:network_id>${broadcast.networkId.toString(16)}</regza:network_id>`;
-        if (filter.includes('regza:service_id')) xml += `<regza:service_id>${broadcast.serviceId.toString(16)}</regza:service_id>`;
+        if (filter.includes('regza:network_id'))
+            xml += `<regza:network_id>${broadcast.networkId.toString(16)}</regza:network_id>`;
+        if (filter.includes('regza:service_id'))
+            xml += `<regza:service_id>${broadcast.serviceId.toString(16)}</regza:service_id>`;
     }
     return xml + '</item>';
 };
@@ -250,12 +282,16 @@ export const buildDidlBroadcast = (
             xml += `<res protocolInfo="${escapeXmlAttribute(DLNA_LIVE_PROTOCOL_INFO)}">${escapeXmlText(options.resourceUrl)}</res>`;
         }
     }
-    if (filter.includes('upnp:channelName')) xml += `<upnp:channelName>${escapeXmlText(options.title)}</upnp:channelName>`;
-    if (options.channelNr !== undefined && filter.includes('upnp:channelNr')) xml += `<upnp:channelNr>${options.channelNr}</upnp:channelNr>`;
+    if (filter.includes('upnp:channelName'))
+        xml += `<upnp:channelName>${escapeXmlText(options.title)}</upnp:channelName>`;
+    if (options.channelNr !== undefined && filter.includes('upnp:channelNr'))
+        xml += `<upnp:channelNr>${options.channelNr}</upnp:channelNr>`;
     if (options.objectType !== undefined && filter.includes('arib:objectType')) {
         xml += `<arib:objectType>${escapeXmlText(options.objectType)}</arib:objectType>`;
     }
-    if (options.networkId !== undefined && filter.includes('regza:network_id')) xml += `<regza:network_id>${options.networkId.toString(16)}</regza:network_id>`;
-    if (options.serviceId !== undefined && filter.includes('regza:service_id')) xml += `<regza:service_id>${options.serviceId.toString(16)}</regza:service_id>`;
+    if (options.networkId !== undefined && filter.includes('regza:network_id'))
+        xml += `<regza:network_id>${options.networkId.toString(16)}</regza:network_id>`;
+    if (options.serviceId !== undefined && filter.includes('regza:service_id'))
+        xml += `<regza:service_id>${options.serviceId.toString(16)}</regza:service_id>`;
     return xml + '</item>';
 };

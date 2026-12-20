@@ -23,7 +23,10 @@ const SI_SAVE_INTERVAL_MS = 5 * 60 * 1000;
 const SI_SAVE_MAX_CHANNELS = 20;
 const SI_CACHE_VERSION = 1;
 
-type PersistedSi = Record<string, { serviceId: number; pmtPid: number | null; sections: Array<{ key: string; at: number; hex: string }> }>;
+type PersistedSi = Record<
+    string,
+    { serviceId: number; pmtPid: number | null; sections: Array<{ key: string; at: number; hex: string }> }
+>;
 
 /** Pass through only complete, unscrambled MPEG-TS packets; no conversion or decoding. */
 async function* clearTransport(stream: Readable): AsyncGenerator<Buffer> {
@@ -95,7 +98,8 @@ async function* withSi(
     }
 }
 
-const TTS_FEATURES = 'DLNA.ORG_PN=MPEG_TS_JP_T;DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01110000000000000000000000000000';
+const TTS_FEATURES =
+    'DLNA.ORG_PN=MPEG_TS_JP_T;DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01110000000000000000000000000000';
 
 function liveHeaders(res: ServerResponse, tts = false): void {
     res.setHeader('Content-Type', tts ? 'video/vnd.dlna.mpeg-tts' : 'video/mpeg');
@@ -134,7 +138,12 @@ export default class DlnaLiveStreamer {
     private loadSiCache(file: string): void {
         try {
             const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as { version?: number; channels?: PersistedSi };
-            if (parsed.version === SI_CACHE_VERSION && parsed.channels !== undefined && typeof parsed.channels === 'object') this.persisted = parsed.channels;
+            if (
+                parsed.version === SI_CACHE_VERSION &&
+                parsed.channels !== undefined &&
+                typeof parsed.channels === 'object'
+            )
+                this.persisted = parsed.channels;
         } catch {
             this.persisted = {}; // 無い・壊れている場合は、覚え直す
         }
@@ -226,7 +235,14 @@ export default class DlnaLiveStreamer {
             res.flushHeaders();
             let received = false;
             const transport = this.injectSi
-                ? withSi(clearTransport(source), this.trackerFor(id), id % SERVICE_ID_MODULO, this.siFormat, this.normalizeSi, now => this.maybeSaveSiCache(now))
+                ? withSi(
+                      clearTransport(source),
+                      this.trackerFor(id),
+                      id % SERVICE_ID_MODULO,
+                      this.siFormat,
+                      this.normalizeSi,
+                      now => this.maybeSaveSiCache(now),
+                  )
                 : clearTransport(source);
             for await (const bytes of tts ? toTimestamped(transport) : transport) {
                 if (controller.signal.aborted || res.destroyed) return;

@@ -141,7 +141,20 @@ export default class DlnaSoapController {
         switch (soap.action) {
             case 'GetProtocolInfo':
                 return [
-                    ['Source', ['http-get:*:video/mpeg:*', 'http-get:*:video/mp4:*', DLNA_LIVE_PROTOCOL_INFO, DLNA_RECORDED_TTS_PROTOCOL_INFO, this.dtcpSource?.getProtocolInfo() ?? '', this.dtcpSource?.getLiveProtocolInfo() ?? '', this.dtcpSource?.getRecordedProtocolInfo() ?? ''].filter(v => v !== '').join(',')],
+                    [
+                        'Source',
+                        [
+                            'http-get:*:video/mpeg:*',
+                            'http-get:*:video/mp4:*',
+                            DLNA_LIVE_PROTOCOL_INFO,
+                            DLNA_RECORDED_TTS_PROTOCOL_INFO,
+                            this.dtcpSource?.getProtocolInfo() ?? '',
+                            this.dtcpSource?.getLiveProtocolInfo() ?? '',
+                            this.dtcpSource?.getRecordedProtocolInfo() ?? '',
+                        ]
+                            .filter(v => v !== '')
+                            .join(','),
+                    ],
                     ['Sink', ''],
                 ];
             case 'GetCurrentConnectionIDs':

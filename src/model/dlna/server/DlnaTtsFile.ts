@@ -24,7 +24,8 @@ export interface TtsLayout {
  */
 export const createTtsLayout = (sourceSize: number, durationMs: number): TtsLayout => {
     const packets = Math.floor(sourceSize / TS_PACKET);
-    const bitrate = durationMs > 0 && sourceSize > 0 ? Math.max(1, Math.round((sourceSize * 8000) / durationMs)) : DEFAULT_BITRATE;
+    const bitrate =
+        durationMs > 0 && sourceSize > 0 ? Math.max(1, Math.round((sourceSize * 8000) / durationMs)) : DEFAULT_BITRATE;
     return { sourceSize, virtualSize: packets * TTS_PACKET, bitrate };
 };
 

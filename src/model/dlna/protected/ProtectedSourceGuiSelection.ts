@@ -23,11 +23,19 @@ export const protectedSourceGuiView = (input: unknown): ProtectedSourceGuiView =
 };
 
 /** This wiring adapter never returns raw GUI input. The trusted provider still authorizes each requested purpose. */
-export const protectedSourceGuiSelection = (input: unknown): { enabled: boolean; profiles?: SourceProfileSelections } => {
+export const protectedSourceGuiSelection = (
+    input: unknown,
+): { enabled: boolean; profiles?: SourceProfileSelections } => {
     const view = protectedSourceGuiView(input);
     if (!view.enabled || !view.deviceAuthentication || !view.protectedOutput) return { enabled: false };
-    if (view.deviceAuthentication.profileRef === view.protectedOutput.profileRef
-        && view.deviceAuthentication.mode !== view.protectedOutput.mode) return { enabled: false };
+    if (
+        view.deviceAuthentication.profileRef === view.protectedOutput.profileRef &&
+        view.deviceAuthentication.mode !== view.protectedOutput.mode
+    )
+        return { enabled: false };
 
-    return { enabled: true, profiles: { deviceAuthentication: view.deviceAuthentication, protectedOutput: view.protectedOutput } };
+    return {
+        enabled: true,
+        profiles: { deviceAuthentication: view.deviceAuthentication, protectedOutput: view.protectedOutput },
+    };
 };

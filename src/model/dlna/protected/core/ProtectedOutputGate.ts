@@ -34,9 +34,10 @@ export interface TrustedProtectedOutput {
      * protect the output independently and stop on invalidation or cancellation.
      * A refused result guarantees that no transfer exists; an exception does not.
      */
-    openProtected(lease: VerifiedDeviceLease, cancellation: AbortSignal): Promise<
-        { status: 'refused' } | { status: 'opened'; transfer: ProtectedTransferHandle }
-    >;
+    openProtected(
+        lease: VerifiedDeviceLease,
+        cancellation: AbortSignal,
+    ): Promise<{ status: 'refused' } | { status: 'opened'; transfer: ProtectedTransferHandle }>;
 }
 
 export interface SourceGateOptions {
@@ -88,8 +89,13 @@ export class ProtectedOutputGate {
         if (slot.controller.signal.aborted || !slot.lease || slot.deadline === undefined) return false;
         try {
             const now = this.now();
-            return Number.isSafeInteger(now) && now >= 0 && now < slot.deadline &&
-                !slot.lease.invalidation.aborted && slot.lease.isCurrent() === true;
+            return (
+                Number.isSafeInteger(now) &&
+                now >= 0 &&
+                now < slot.deadline &&
+                !slot.lease.invalidation.aborted &&
+                slot.lease.isCurrent() === true
+            );
         } catch {
             return false;
         }
@@ -99,7 +105,11 @@ export class ProtectedOutputGate {
         slot.controller.abort();
         // Remove local resources even if one cleanup action fails.
         for (const cleanup of [slot.removeWatcher, slot.cancelTimer, () => slot.lease?.release()]) {
-            try { cleanup?.(); } catch { confirmed = false; }
+            try {
+                cleanup?.();
+            } catch {
+                confirmed = false;
+            }
         }
         slot.removeWatcher = undefined;
         slot.cancelTimer = undefined;
@@ -148,7 +158,11 @@ export class ProtectedOutputGate {
         const transfer = slot.transfer;
         slot.stopped = Promise.resolve().then(async () => {
             let confirmed = false;
-            try { confirmed = (await transfer.stop()) === true; } catch { /* fail closed */ }
+            try {
+                confirmed = (await transfer.stop()) === true;
+            } catch {
+                /* fail closed */
+            }
             return this.retire(slot, confirmed);
         });
         return slot.stopped;
@@ -163,7 +177,8 @@ export class ProtectedOutputGate {
             installationRef: request?.installationRef,
             productRef: request?.productRef,
         });
-        if (Object.values(target).some(value => typeof value !== 'string' || !SHALLOW_REFERENCE.test(value))) return 'invalid-request';
+        if (Object.values(target).some(value => typeof value !== 'string' || !SHALLOW_REFERENCE.test(value)))
+            return 'invalid-request';
         if (this.slot !== undefined) return this.slot.phase === 'quarantined' ? 'stop-unconfirmed' : 'busy';
         const slot: Slot = { controller: new AbortController(), phase: 'acquiring' };
         this.slot = slot;
@@ -173,12 +188,20 @@ export class ProtectedOutputGate {
             const bound = slot.lease?.target;
             const leaseExpiry = slot.lease?.expiresAtMs;
             const profileExpiry = this.options.admissionExpiresAtMs ?? leaseExpiry;
-            slot.deadline = Number.isSafeInteger(leaseExpiry) && Number.isSafeInteger(profileExpiry)
-                ? Math.min(leaseExpiry as number, profileExpiry as number) : undefined;
-            if (!bound || bound.receiverRef !== target.receiverRef || bound.assetRef !== target.assetRef ||
-                bound.installationRef !== target.installationRef || bound.productRef !== target.productRef ||
+            slot.deadline =
+                Number.isSafeInteger(leaseExpiry) && Number.isSafeInteger(profileExpiry)
+                    ? Math.min(leaseExpiry as number, profileExpiry as number)
+                    : undefined;
+            if (
+                !bound ||
+                bound.receiverRef !== target.receiverRef ||
+                bound.assetRef !== target.assetRef ||
+                bound.installationRef !== target.installationRef ||
+                bound.productRef !== target.productRef ||
                 !Number.isSafeInteger(slot.deadline) ||
-                slot.lease === undefined || !this.watch(slot)) {
+                slot.lease === undefined ||
+                !this.watch(slot)
+            ) {
                 return this.retire(slot, true) ? 'denied' : 'stop-unconfirmed';
             }
         } catch {

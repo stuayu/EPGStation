@@ -51,8 +51,7 @@ export interface ProtectedSessionHandle {
 }
 
 export type ProtectedSessionAdmission =
-    | { status: 'accepted'; handle: ProtectedSessionHandle }
-    | { status: 'refused' | 'unavailable' };
+    { status: 'accepted'; handle: ProtectedSessionHandle } | { status: 'refused' | 'unavailable' };
 
 export interface ProtectedSourceProvider {
     /** This boundary cannot validate a provider's licensed or operational status by itself. */
@@ -70,15 +69,32 @@ type ConfigurationStatus = 'disabled' | 'not-configured';
 type ProfileFailureStatus = Exclude<ProfileDecision['status'], 'authorized'>;
 export type ProtectedItemListing<Id extends LocalItemId> =
     | { status: 'ok'; items: { itemId: Id; title: string }[] }
-    | { status: ConfigurationStatus | ProfileFailureStatus | 'provider-unavailable' | 'catalog-unavailable' | 'provider-outcome-unknown' };
+    | {
+          status:
+              | ConfigurationStatus
+              | ProfileFailureStatus
+              | 'provider-unavailable'
+              | 'catalog-unavailable'
+              | 'provider-outcome-unknown';
+      };
 
 export type ProtectedSessionStart =
     | { status: 'accepted'; sessionId: number }
-    | { status: ConfigurationStatus | ProfileFailureStatus | 'invalid-item' | 'busy' | 'not-eligible' | 'catalog-unavailable'
-        | 'provider-unavailable' | 'provider-refused' | 'provider-outcome-unknown' | 'device-session-denied' };
+    | {
+          status:
+              | ConfigurationStatus
+              | ProfileFailureStatus
+              | 'invalid-item'
+              | 'busy'
+              | 'not-eligible'
+              | 'catalog-unavailable'
+              | 'provider-unavailable'
+              | 'provider-refused'
+              | 'provider-outcome-unknown'
+              | 'device-session-denied';
+      };
 
-export type ProtectedSessionStop =
-    | 'stopped' | 'no-such-session' | 'busy' | 'stop-unconfirmed' | ConfigurationStatus;
+export type ProtectedSessionStop = 'stopped' | 'no-such-session' | 'busy' | 'stop-unconfirmed' | ConfigurationStatus;
 
 const MAX_LIST_ITEMS = 100;
 const TITLE_LIMIT = 512;
@@ -104,10 +120,12 @@ export default class ProtectedSourceCoordinator<Id extends LocalItemId> {
         this.provider = options.provider;
         this.deviceSessions = options.deviceSessions;
         this.receiverRef = options.receiverRef;
-        this.sourceBinding = options.sourceBinding ? Object.freeze({
-            productRef: options.sourceBinding.productRef,
-            instanceRef: options.sourceBinding.instanceRef,
-        }) : undefined;
+        this.sourceBinding = options.sourceBinding
+            ? Object.freeze({
+                  productRef: options.sourceBinding.productRef,
+                  instanceRef: options.sourceBinding.instanceRef,
+              })
+            : undefined;
         this.profileBindings = sourceProfileBindings(options.profiles, options.sourceBinding);
         this.profileAuthority = options.profileAuthority;
         this.clock = options.clock ?? Date.now;
@@ -115,8 +133,13 @@ export default class ProtectedSourceCoordinator<Id extends LocalItemId> {
     }
 
     private isEligible(entry: ProtectedItem<Id> | null | undefined): entry is ProtectedItem<Id> {
-        return !!entry && this.validateItemId(entry.itemId) && entry.protection === 'protected'
-            && entry.publication === 'allowed' && isOpaqueReference(entry.sourceAssetId);
+        return (
+            !!entry &&
+            this.validateItemId(entry.itemId) &&
+            entry.protection === 'protected' &&
+            entry.publication === 'allowed' &&
+            isOpaqueReference(entry.sourceAssetId)
+        );
     }
 
     private async getProfile(): Promise<ProfileDecision> {
@@ -131,7 +154,10 @@ export default class ProtectedSourceCoordinator<Id extends LocalItemId> {
         }
     }
 
-    private async isProviderReady(provider: ProtectedSourceProvider, binding: Readonly<SourceProfileBindings>): Promise<boolean> {
+    private async isProviderReady(
+        provider: ProtectedSourceProvider,
+        binding: Readonly<SourceProfileBindings>,
+    ): Promise<boolean> {
         try {
             return (await provider.getReadiness(binding)) === 'ready';
         } catch {
@@ -142,7 +168,8 @@ export default class ProtectedSourceCoordinator<Id extends LocalItemId> {
     public async listItems(): Promise<ProtectedItemListing<Id>> {
         if (!this.enabled) return { status: 'disabled' };
         if (!this.catalog || !this.provider) return { status: 'not-configured' };
-        if (this.admissionUnknown || this.active?.gate.state() === 'stop-unconfirmed') return { status: 'provider-outcome-unknown' };
+        if (this.admissionUnknown || this.active?.gate.state() === 'stop-unconfirmed')
+            return { status: 'provider-outcome-unknown' };
         const approved = await this.getProfile();
         if (approved.status !== 'authorized') return { status: approved.status };
         if (!(await this.isProviderReady(this.provider, approved.bindings))) return { status: 'provider-unavailable' };
@@ -157,7 +184,8 @@ export default class ProtectedSourceCoordinator<Id extends LocalItemId> {
                 seen.add(entry.itemId);
                 items.push({ itemId: entry.itemId, title: entry.title.slice(0, TITLE_LIMIT) });
             }
-            if (this.admissionUnknown || this.active?.gate.state() === 'stop-unconfirmed') return { status: 'provider-outcome-unknown' };
+            if (this.admissionUnknown || this.active?.gate.state() === 'stop-unconfirmed')
+                return { status: 'provider-outcome-unknown' };
             if (!this.approvalIsCurrent(approved.expiresAtMs)) return { status: 'profile-expired' };
             return { status: 'ok', items };
         } catch {
@@ -209,7 +237,10 @@ export default class ProtectedSourceCoordinator<Id extends LocalItemId> {
                 output: {
                     openProtected: async (lease, cancellation) => {
                         const opened = await provider.beginWithVerifiedDeviceSession(
-                            sourceAssetId, approved.bindings, lease, cancellation,
+                            sourceAssetId,
+                            approved.bindings,
+                            lease,
+                            cancellation,
                         );
                         if (opened.status === 'refused' || opened.status === 'unavailable') {
                             refusal = opened.status === 'refused' ? 'provider-refused' : 'provider-unavailable';
@@ -218,7 +249,10 @@ export default class ProtectedSourceCoordinator<Id extends LocalItemId> {
                         if (opened.status !== 'accepted' || typeof opened.handle?.stop !== 'function') {
                             throw new Error('ProtectedOutputAdmissionUnconfirmed');
                         }
-                        return { status: 'opened', transfer: { stop: async () => (await opened.handle.stop()) === 'stopped' } };
+                        return {
+                            status: 'opened',
+                            transfer: { stop: async () => (await opened.handle.stop()) === 'stopped' },
+                        };
                     },
                 },
             });
@@ -234,7 +268,7 @@ export default class ProtectedSourceCoordinator<Id extends LocalItemId> {
             }
             if (status !== 'started') return { status: refusal ?? 'device-session-denied' };
             if (gate.state() !== 'active') {
-                if (await gate.stop() === 'stop-unconfirmed') {
+                if ((await gate.stop()) === 'stop-unconfirmed') {
                     this.admissionUnknown = true;
                     return { status: 'provider-outcome-unknown' };
                 }

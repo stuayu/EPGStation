@@ -91,7 +91,12 @@ export default class DlnaMediaServer {
             return 0;
         }
 
-        const directory = new DlnaContentDirectory(this.deps.library, this.deps.dtcpSource, this.deps.trace === true, this.deps.showUnencrypted === true);
+        const directory = new DlnaContentDirectory(
+            this.deps.library,
+            this.deps.dtcpSource,
+            this.deps.trace === true,
+            this.deps.showUnencrypted === true,
+        );
         const soap = new DlnaSoapController(directory, this.deps.systemUpdateId, this.deps.dtcpSource);
         const streamer = new DlnaMediaStreamer({
             library: this.deps.library,
@@ -188,7 +193,8 @@ export default class DlnaMediaServer {
                         soap,
                         streamer,
                         compatDeclarations: this.deps.compatDeclarations === true,
-                        trace: this.deps.trace === true ? (message: string) => this.deps.log('info', message) : undefined,
+                        trace:
+                            this.deps.trace === true ? (message: string) => this.deps.log('info', message) : undefined,
                     }),
                 );
                 this.deps.log('info', `DLNA MediaServer listening on ${address}:${actualPort}`);

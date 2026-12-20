@@ -57,8 +57,9 @@ export const parseDlnaObjectId = (objectId: string): DlnaObject | null => {
     if (recordedItem !== null) {
         const channelId = parsePositiveInteger(recordedItem[2]);
         const videoFileId = parsePositiveInteger(recordedItem[3]);
-        return channelId === null || videoFileId === null ? null :
-            { kind: 'recorded-region-item', region: recordedItem[1], channelId, videoFileId };
+        return channelId === null || videoFileId === null
+            ? null
+            : { kind: 'recorded-region-item', region: recordedItem[1], channelId, videoFileId };
     }
     const recordedChannel = /^recorded-region-channel-([a-z_]{1,32})-([0-9]{1,16})$/.exec(objectId);
     if (recordedChannel !== null) {

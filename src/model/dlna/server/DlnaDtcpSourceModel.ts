@@ -48,7 +48,9 @@ export default class DlnaDtcpSourceModel implements IDlnaDtcpSource {
         if (settings?.enabled !== true) return;
         const address = settings.interface;
         if (typeof address !== 'string' || ipv4ToInt(address) === null) {
-            this.log.system.error('dlnaMediaServer.dtcpSource.interface に宅内の IPv4 アドレスを指定してください (DTCP-IP 送出は無効)');
+            this.log.system.error(
+                'dlnaMediaServer.dtcpSource.interface に宅内の IPv4 アドレスを指定してください (DTCP-IP 送出は無効)',
+            );
             return;
         }
         this.settings = settings;
@@ -108,7 +110,8 @@ export default class DlnaDtcpSourceModel implements IDlnaDtcpSource {
     }
 
     public track(contentId: string, filePath: string): void {
-        if (this.protocolInfo !== null && /^[A-Za-z0-9_-]+$/.test(contentId)) this.pending.set(contentId, { path: filePath });
+        if (this.protocolInfo !== null && /^[A-Za-z0-9_-]+$/.test(contentId))
+            this.pending.set(contentId, { path: filePath });
     }
 
     public trackLive(contentId: string, upstreamUrl: string): void {

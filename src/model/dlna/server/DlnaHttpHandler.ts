@@ -29,15 +29,25 @@ export interface DlnaHttpHandlerOptions {
  * @return http.RequestListener
  */
 export const createDlnaHttpHandler = (options: DlnaHttpHandlerOptions): http.RequestListener => {
-    const description = buildDeviceDescription({ udn: options.udn, friendlyName: options.friendlyName, compatDeclarations: options.compatDeclarations });
+    const description = buildDeviceDescription({
+        udn: options.udn,
+        friendlyName: options.friendlyName,
+        compatDeclarations: options.compatDeclarations,
+    });
 
     return (req, res) => {
         const trace = options.trace;
         if (trace !== undefined) {
             const agent = String(req.headers['user-agent'] ?? '').slice(0, 80);
-            trace(`DLNA ${req.socket.remoteAddress} ${req.method} ${req.url} host=${req.headers.host} ua=${agent} range=${req.headers.range ?? '-'}`);
+            trace(
+                `DLNA ${req.socket.remoteAddress} ${req.method} ${req.url} host=${req.headers.host} ua=${agent} range=${req.headers.range ?? '-'}`,
+            );
             res.on('finish', () => trace(`DLNA -> ${res.statusCode} ${req.method} ${(req.url ?? '').split('?')[0]}`));
-            res.on('close', () => trace(`DLNA closed ${req.method} ${(req.url ?? '').split('?')[0]} after ${req.socket.bytesWritten} bytes`));
+            res.on('close', () =>
+                trace(
+                    `DLNA closed ${req.method} ${(req.url ?? '').split('?')[0]} after ${req.socket.bytesWritten} bytes`,
+                ),
+            );
         }
         const handle = async (): Promise<void> => {
             const host = req.headers.host;
@@ -125,7 +135,9 @@ const handleControl = async (
         baseUrl: `http://${req.headers.host}`,
     });
     res.statusCode = reply.status;
-    options.trace?.(`DLNA SOAP reply ${reply.status} ${reply.body.length}B ${(/<errorCode>(\d+)</.exec(reply.body) ?? [])[1] ?? ''}`);
+    options.trace?.(
+        `DLNA SOAP reply ${reply.status} ${reply.body.length}B ${(/<errorCode>(\d+)</.exec(reply.body) ?? [])[1] ?? ''}`,
+    );
     // UPnP 1.0 の制御応答は EXT ヘッダー (値なし) を必ず含む。SERVER は SSDP と同じ値にする
     res.setHeader('EXT', '');
     res.setHeader('SERVER', SSDP_SERVER_HEADER);

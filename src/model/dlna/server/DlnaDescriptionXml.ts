@@ -88,7 +88,11 @@ export const CONNECTION_MANAGER_SCPD: string =
     '</serviceStateTable></scpd>';
 
 /** 機器記述 (description.xml) を組み立てる。SCPD / control / event の URL は相対パスで書く */
-export const buildDeviceDescription = (options: { udn: string; friendlyName: string; compatDeclarations?: boolean }): string => {
+export const buildDeviceDescription = (options: {
+    udn: string;
+    friendlyName: string;
+    compatDeclarations?: boolean;
+}): string => {
     const udn = escapeXmlText(options.udn);
     const name = escapeXmlText(options.friendlyName);
     return (

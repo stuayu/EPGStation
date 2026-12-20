@@ -81,7 +81,15 @@ export class DlnaSiTracker {
     ) {}
 
     private isWanted(pid: number): boolean {
-        return pid === PID_PAT || pid === PID_NIT || pid === PID_SDT || pid === PID_EIT || pid === PID_BIT || pid === PID_CDT || pid === this.pmtPid;
+        return (
+            pid === PID_PAT ||
+            pid === PID_NIT ||
+            pid === PID_SDT ||
+            pid === PID_EIT ||
+            pid === PID_BIT ||
+            pid === PID_CDT ||
+            pid === this.pmtPid
+        );
     }
 
     /**
@@ -104,7 +112,8 @@ export class DlnaSiTracker {
                 const pointer = payload[0];
                 if (1 + pointer > payload.length) continue;
                 const tail = payload.subarray(1, 1 + pointer);
-                if (tail.length > 0 && this.buffers.has(pid)) this.buffers.set(pid, Buffer.concat([this.buffers.get(pid) as Buffer, tail]));
+                if (tail.length > 0 && this.buffers.has(pid))
+                    this.buffers.set(pid, Buffer.concat([this.buffers.get(pid) as Buffer, tail]));
                 this.drain(pid, now);
                 this.buffers.set(pid, Buffer.from(payload.subarray(1 + pointer)));
             } else if (this.buffers.has(pid)) {
@@ -141,17 +150,25 @@ export class DlnaSiTracker {
         let key: string | null = null;
         if (pid === PID_PAT && table === TABLE_PAT) {
             for (let pos = 8; pos + 4 <= section.length - 4; pos += 4) {
-                if (((section[pos] << 8) | section[pos + 1]) === this.serviceId) this.pmtPid = ((section[pos + 2] & 0x1f) << 8) | section[pos + 3];
+                if (((section[pos] << 8) | section[pos + 1]) === this.serviceId)
+                    this.pmtPid = ((section[pos + 2] & 0x1f) << 8) | section[pos + 3];
             }
             key = 'pat';
         } else if (pid === this.pmtPid && table === TABLE_PMT && extension === this.serviceId) key = 'pmt';
         else if (pid === PID_NIT && table === TABLE_NIT_ACTUAL) key = `nit-${sectionNumber}`;
         else if (pid === PID_SDT && table === TABLE_SDT_ACTUAL) key = `sdt-${sectionNumber}`;
-        else if (pid === PID_EIT && table === TABLE_EIT_PRESENT_FOLLOWING && extension === this.serviceId) key = `eit-${sectionNumber}`;
-        else if (pid === PID_EIT && table >= TABLE_EIT_SCHEDULE_FIRST && table <= TABLE_EIT_SCHEDULE_LAST && extension === this.serviceId) {
+        else if (pid === PID_EIT && table === TABLE_EIT_PRESENT_FOLLOWING && extension === this.serviceId)
+            key = `eit-${sectionNumber}`;
+        else if (
+            pid === PID_EIT &&
+            table >= TABLE_EIT_SCHEDULE_FIRST &&
+            table <= TABLE_EIT_SCHEDULE_LAST &&
+            extension === this.serviceId
+        ) {
             key = `eits-${table.toString(16)}-${sectionNumber.toString(16).padStart(2, '0')}`;
         } else if (pid === PID_BIT && table === TABLE_BIT) key = `bit-${sectionNumber}`;
-        else if (pid === PID_CDT && table === TABLE_CDT) key = `cdt-${extension}-${sectionNumber}-${section.subarray(8, 24).toString('hex')}`;
+        else if (pid === PID_CDT && table === TABLE_CDT)
+            key = `cdt-${extension}-${sectionNumber}-${section.subarray(8, 24).toString('hex')}`;
         if (key === null) return;
         const previous = this.sections.get(key);
         this.totalBytes += section.length - (previous?.data.length ?? 0);
@@ -188,11 +205,19 @@ export class DlnaSiTracker {
     }
 
     /** ファイルへ保存する内容。再起動後の最初の再生から、覚えた表を使えるようにする */
-    public exportState(): { serviceId: number; pmtPid: number | null; sections: Array<{ key: string; at: number; hex: string }> } {
+    public exportState(): {
+        serviceId: number;
+        pmtPid: number | null;
+        sections: Array<{ key: string; at: number; hex: string }>;
+    } {
         return {
             serviceId: this.serviceId,
             pmtPid: this.pmtPid,
-            sections: [...this.sections].map(([key, value]) => ({ key, at: value.at, hex: value.data.toString('hex') })),
+            sections: [...this.sections].map(([key, value]) => ({
+                key,
+                at: value.at,
+                hex: value.data.toString('hex'),
+            })),
         };
     }
 
@@ -201,7 +226,8 @@ export class DlnaSiTracker {
         if (typeof state.pmtPid === 'number') this.pmtPid = state.pmtPid;
         if (!Array.isArray(state.sections)) return;
         for (const entry of state.sections as Array<{ key?: unknown; at?: unknown; hex?: unknown }>) {
-            if (typeof entry.key !== 'string' || typeof entry.at !== 'number' || typeof entry.hex !== 'string') continue;
+            if (typeof entry.key !== 'string' || typeof entry.at !== 'number' || typeof entry.hex !== 'string')
+                continue;
             const data = Buffer.from(entry.hex, 'hex');
             if (data.length < 8 || data.length > 4096 || crc32Mpeg(data) !== 0) continue;
             if (this.sections.size >= MAX_SECTIONS || this.totalBytes + data.length > MAX_TOTAL_BYTES) break;
@@ -241,7 +267,12 @@ export class DlnaSiTracker {
         let scheduleBytes = 0;
         for (const key of pick('eits-')) {
             const stored = this.sections.get(key);
-            if (stored === undefined || now - stored.at > EIT_SCHEDULE_MAX_AGE_MS || scheduleBytes + stored.data.length > MAX_SCHEDULE_PREFIX_BYTES) continue;
+            if (
+                stored === undefined ||
+                now - stored.at > EIT_SCHEDULE_MAX_AGE_MS ||
+                scheduleBytes + stored.data.length > MAX_SCHEDULE_PREFIX_BYTES
+            )
+                continue;
             scheduleBytes += stored.data.length;
             addStored(key);
         }
@@ -255,10 +286,12 @@ export class DlnaSiTracker {
             if (!key.startsWith('sdt-')) continue;
             const section = stored.data;
             const originalNetworkId = (section[8] << 8) | section[9];
-            for (let pos = 11; pos + 5 <= section.length - 4; ) {
+            for (let pos = 11; pos + 5 <= section.length - 4;) {
                 const loop = 5 + (((section[pos + 3] & 0x0f) << 8) | section[pos + 4]);
                 if (((section[pos] << 8) | section[pos + 1]) === this.serviceId) {
-                    const found = splitDescriptors(section.subarray(pos + 5, pos + loop)).find(d => d.tag === DESC_SERVICE);
+                    const found = splitDescriptors(section.subarray(pos + 5, pos + loop)).find(
+                        d => d.tag === DESC_SERVICE,
+                    );
                     if (found !== undefined) return { whole: found.whole, originalNetworkId };
                 }
                 pos += loop;
@@ -276,7 +309,9 @@ export class DlnaSiTracker {
             let pos = 10 + networkLoop + 2;
             while (pos + 6 <= section.length - 4) {
                 const loop = ((section[pos + 4] & 0x0f) << 8) | section[pos + 5];
-                const found = splitDescriptors(section.subarray(pos + 6, pos + 6 + loop)).find(d => d.tag === DESC_TS_INFORMATION);
+                const found = splitDescriptors(section.subarray(pos + 6, pos + 6 + loop)).find(
+                    d => d.tag === DESC_TS_INFORMATION,
+                );
                 if (found !== undefined) return found.whole;
                 pos += 6 + loop;
             }
@@ -311,14 +346,25 @@ export class DlnaSiTracker {
         // 部分 TS の時刻記述子: 版 0、番組の開始時刻 (5)、長さ (3)、オフセット 0 (3)、フラグ (他の記述子あり、JST 時刻なし)
         const partialTime = descriptor(
             DESC_PARTIAL_TS_TIME,
-            Buffer.concat([Buffer.from([0x00]), event.subarray(16, 21), event.subarray(21, 24), Buffer.from([0x00, 0x00, 0x00, 0xfa])]),
+            Buffer.concat([
+                Buffer.from([0x00]),
+                event.subarray(16, 21),
+                event.subarray(21, 24),
+                Buffer.from([0x00, 0x00, 0x00, 0xfa]),
+            ]),
         );
         const withoutCopyControl = eventDescriptors.filter(d => d.tag !== DESC_DIGITAL_COPY_CONTROL).map(d => d.whole); // コピー制御は PMT にある
-        let serviceLoop = Buffer.concat([partialTime, ...(service === null ? [] : [service.whole]), ...withoutCopyControl]);
+        let serviceLoop = Buffer.concat([
+            partialTime,
+            ...(service === null ? [] : [service.whole]),
+            ...withoutCopyControl,
+        ]);
         const fixed = 10 + transmission.length + 4 + 4;
         if (fixed + serviceLoop.length > SIT_MAX_BYTES) {
             // 大きすぎるときは、拡張形式イベント (長い説明) から減らす
-            const smaller = eventDescriptors.filter(d => d.tag !== DESC_DIGITAL_COPY_CONTROL && d.tag !== 0x4e).map(d => d.whole);
+            const smaller = eventDescriptors
+                .filter(d => d.tag !== DESC_DIGITAL_COPY_CONTROL && d.tag !== 0x4e)
+                .map(d => d.whole);
             const kept = [partialTime, ...(service === null ? [] : [service.whole]), ...smaller];
             serviceLoop = Buffer.concat(kept);
             if (fixed + serviceLoop.length > SIT_MAX_BYTES) return null;
@@ -329,7 +375,12 @@ export class DlnaSiTracker {
                 Buffer.from([TABLE_SIT, 0xf0 | ((length >> 8) & 0x0f), length & 0xff, 0xff, 0xff, 0xc1, 0x00, 0x00]),
                 Buffer.from([0xf0 | ((transmission.length >> 8) & 0x0f), transmission.length & 0xff]),
                 transmission,
-                Buffer.from([this.serviceId >> 8, this.serviceId & 0xff, 0x80 | ((serviceLoop.length >> 8) & 0x0f), serviceLoop.length & 0xff]),
+                Buffer.from([
+                    this.serviceId >> 8,
+                    this.serviceId & 0xff,
+                    0x80 | ((serviceLoop.length >> 8) & 0x0f),
+                    serviceLoop.length & 0xff,
+                ]),
                 serviceLoop,
             ]),
         );
@@ -390,7 +441,7 @@ const descriptor = (tag: number, data: Buffer): Buffer => Buffer.concat([Buffer.
 /** 記述子の並び (tag, length, data...) を取り出す。壊れていたら、そこまでを返す */
 const splitDescriptors = (bytes: Buffer): Array<{ tag: number; whole: Buffer }> => {
     const out: Array<{ tag: number; whole: Buffer }> = [];
-    for (let pos = 0; pos + 2 <= bytes.length; ) {
+    for (let pos = 0; pos + 2 <= bytes.length;) {
         const end = pos + 2 + bytes[pos + 1];
         if (end > bytes.length) break;
         out.push({ tag: bytes[pos], whole: bytes.subarray(pos, end) });
@@ -400,7 +451,8 @@ const splitDescriptors = (bytes: Buffer): Array<{ tag: number; whole: Buffer }> 
 };
 
 /** original_network_id から、ネットワーク識別記述子の種別 (TB: 地上波、BS、CS) */
-const mediaTypeOf = (originalNetworkId: number): string => (originalNetworkId === 4 ? 'BS' : [6, 7, 10].includes(originalNetworkId) ? 'CS' : 'TB');
+const mediaTypeOf = (originalNetworkId: number): string =>
+    originalNetworkId === 4 ? 'BS' : [6, 7, 10].includes(originalNetworkId) ? 'CS' : 'TB';
 
 const RUNNING_STATUS_NOT_RUNNING = 1;
 const RUNNING_STATUS_RUNNING = 4;
@@ -428,7 +480,8 @@ export const normalizeSection = (pid: number, section: Buffer, serviceId: number
         while (pos + 5 <= section.length - 4) {
             const loopLength = 5 + (((section[pos + 3] & 0x0f) << 8) | section[pos + 4]);
             if (pos + loopLength > section.length - 4) return null;
-            if (((section[pos] << 8) | section[pos + 1]) === serviceId) loops.push(section.subarray(pos, pos + loopLength));
+            if (((section[pos] << 8) | section[pos + 1]) === serviceId)
+                loops.push(section.subarray(pos, pos + loopLength));
             pos += loopLength;
         }
         if (loops.length === 0) return null;
@@ -451,7 +504,12 @@ export const normalizeSection = (pid: number, section: Buffer, serviceId: number
             }
             return sealSection(body);
         }
-        if (table >= TABLE_EIT_SCHEDULE_FIRST && table <= TABLE_EIT_SCHEDULE_LAST && ((section[3] << 8) | section[4]) === serviceId) return section;
+        if (
+            table >= TABLE_EIT_SCHEDULE_FIRST &&
+            table <= TABLE_EIT_SCHEDULE_LAST &&
+            ((section[3] << 8) | section[4]) === serviceId
+        )
+            return section;
         return null; // 別の TS (0x4f, 0x60〜) や別のサービスの EIT は付けない
     }
     return section;
@@ -461,12 +519,22 @@ export const normalizeSection = (pid: number, section: Buffer, serviceId: number
 export const buildSitPat = (section: Buffer, serviceId: number): Buffer | null => {
     let pmtPid: number | null = null;
     for (let pos = 8; pos + 4 <= section.length - 4; pos += 4) {
-        if (((section[pos] << 8) | section[pos + 1]) === serviceId) pmtPid = ((section[pos + 2] & 0x1f) << 8) | section[pos + 3];
+        if (((section[pos] << 8) | section[pos + 1]) === serviceId)
+            pmtPid = ((section[pos + 2] & 0x1f) << 8) | section[pos + 3];
     }
     if (pmtPid === null) return null;
     const body = Buffer.concat([
         section.subarray(0, 8),
-        Buffer.from([0x00, 0x00, 0xe0 | (PID_SIT >> 8), PID_SIT & 0xff, serviceId >> 8, serviceId & 0xff, 0xe0 | (pmtPid >> 8), pmtPid & 0xff]),
+        Buffer.from([
+            0x00,
+            0x00,
+            0xe0 | (PID_SIT >> 8),
+            PID_SIT & 0xff,
+            serviceId >> 8,
+            serviceId & 0xff,
+            0xe0 | (pmtPid >> 8),
+            pmtPid & 0xff,
+        ]),
     ]);
     const length = body.length - 3 + 4;
     body[1] = (section[1] & 0xf0) | ((length >> 8) & 0x0f);
@@ -502,7 +570,9 @@ export class DlnaSiRewriter {
             copyFrom = offset + TS_PACKET_SIZE;
             if (this.sit && pid !== PID_PAT) continue; // 取り除くだけ
             for (const section of this.collect(pid, bytes, offset)) {
-                const normalized = this.sit ? buildSitPat(section, this.serviceId) : normalizeSection(pid, section, this.serviceId);
+                const normalized = this.sit
+                    ? buildSitPat(section, this.serviceId)
+                    : normalizeSection(pid, section, this.serviceId);
                 if (normalized !== null) out.push(...packetizeSection(pid, normalized, this.counters));
             }
         }
@@ -570,7 +640,7 @@ export const packetizeSection = (pid: number, section: Buffer, counters: Map<num
     return packets;
 };
 
-const toBcd = (value: number): number => ((Math.floor(value / 10) % 10) << 4) | value % 10;
+const toBcd = (value: number): number => ((Math.floor(value / 10) % 10) << 4) | (value % 10);
 
 /** 現在時刻 (日本時間) の TDT (時刻日付表)。CRC は持たない短い形式 */
 export const buildTdt = (nowMs: number): Buffer => {

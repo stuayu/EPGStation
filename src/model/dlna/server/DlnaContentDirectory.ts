@@ -1,7 +1,15 @@
 import IDlnaLibrary, { DlnaLibraryItem } from './IDlnaLibrary';
 import IDlnaDtcpSource from './IDlnaDtcpSource';
 import { escapeXmlAttribute, escapeXmlText } from './DlnaXml';
-import { DLNA_RECORDED_TTS_PROTOCOL_INFO, buildDidlContainer, buildDidlItem, buildDidlBroadcast, DlnaDidlFilter, parseDidlFilter, wrapDidl } from './DlnaDidl';
+import {
+    DLNA_RECORDED_TTS_PROTOCOL_INFO,
+    buildDidlContainer,
+    buildDidlItem,
+    buildDidlBroadcast,
+    DlnaDidlFilter,
+    parseDidlFilter,
+    wrapDidl,
+} from './DlnaDidl';
 import {
     DlnaObject,
     formatChannelObjectId,
@@ -10,7 +18,17 @@ import {
     parseDlnaObjectId,
 } from './DlnaObjectId';
 import { DLNA_FAULT, DlnaSoapFaultError } from './DlnaSoapResponse';
-import { BrowseChannel, channelGroup, groupTitle, regionKey, regionTitle, sortedGroups, sortedRegions, liveChannels, recordedRegions } from './DlnaBrowseCatalog';
+import {
+    BrowseChannel,
+    channelGroup,
+    groupTitle,
+    regionKey,
+    regionTitle,
+    sortedGroups,
+    sortedRegions,
+    liveChannels,
+    recordedRegions,
+} from './DlnaBrowseCatalog';
 import { createTtsLayout } from './DlnaTtsFile';
 import { dlnaMimeTypeForPath, dlnaUriExtensionForPath } from './DlnaMediaType';
 
@@ -81,9 +99,10 @@ export default class DlnaContentDirectory {
         // SortCriteria は未対応。多くのクライアント (REGZA 等) は dc:title などの並べ替えを付けて Browse するため、
         // 709 で拒否すると一覧が空になる。指定は無視して固定順 (サーバー側の既定順) で返す。
         const resolved = { ...request, selection: parseDidlFilter(request.filter) };
-        const response = request.browseFlag === 'BrowseMetadata'
-            ? await this.browseMetadata(object, resolved)
-            : await this.browseChildren(object, resolved);
+        const response =
+            request.browseFlag === 'BrowseMetadata'
+                ? await this.browseMetadata(object, resolved)
+                : await this.browseChildren(object, resolved);
         await this.dtcp?.flush();
         return response;
     }
@@ -97,32 +116,70 @@ export default class DlnaContentDirectory {
             // livet-<番号> は sidecar が登録なしで解決する (EPGStation の /live/<番号>.m2ts を暗号化して返す)
             dtcp = { protocolInfo, url: this.dtcp.contentUrl(`livet-${channel.id}`) };
         }
-        return buildDidlBroadcast({
-            id: `live-item-${channel.id}`,
-            parentId: group === 'gr' ? `live-region-${regionKey(channel)}` : `live-type-${group}`,
-            title: channel.name,
-            resourceUrl,
-            dtcp,
-            includePlain: dtcp === undefined || this.showUnencrypted,
-            objectType: { gr: 'ARIB_TB', bs: 'ARIB_BS', cs: 'ARIB_CS' }[group],
-            channelNr: group === 'gr' ? terrestrialChannelNr(channel) : undefined,
-            // EPGStation のチャンネル ID は「ネットワーク ID × 100000 + サービス ID」
-            networkId: Math.floor(channel.id / 100000),
-            serviceId: channel.id % 100000,
-        }, selection);
+        return buildDidlBroadcast(
+            {
+                id: `live-item-${channel.id}`,
+                parentId: group === 'gr' ? `live-region-${regionKey(channel)}` : `live-type-${group}`,
+                title: channel.name,
+                resourceUrl,
+                dtcp,
+                includePlain: dtcp === undefined || this.showUnencrypted,
+                objectType: { gr: 'ARIB_TB', bs: 'ARIB_BS', cs: 'ARIB_CS' }[group],
+                channelNr: group === 'gr' ? terrestrialChannelNr(channel) : undefined,
+                // EPGStation のチャンネル ID は「ネットワーク ID × 100000 + サービス ID」
+                networkId: Math.floor(channel.id / 100000),
+                serviceId: channel.id % 100000,
+            },
+            selection,
+        );
     }
 
     private async recordedFolders(selection: DlnaDidlFilter): Promise<string[]> {
         return [
-            buildDidlContainer({ id: 'all', parentId: 'recorded', title: 'すべての録画', childCount: await this.library.countItems({}) }, selection),
-            buildDidlContainer({ id: 'series', parentId: 'recorded', title: 'シリーズ別', childCount: await this.library.countSeriesFolders() }, selection),
-            buildDidlContainer({ id: 'channel', parentId: 'recorded', title: '局別', childCount: await this.library.countChannelFolders() }, selection),
-            buildDidlContainer({ id: 'recorded-regions', parentId: 'recorded', title: '地域別', childCount: (await recordedRegions(this.library)).size }, selection),
+            buildDidlContainer(
+                {
+                    id: 'all',
+                    parentId: 'recorded',
+                    title: 'すべての録画',
+                    childCount: await this.library.countItems({}),
+                },
+                selection,
+            ),
+            buildDidlContainer(
+                {
+                    id: 'series',
+                    parentId: 'recorded',
+                    title: 'シリーズ別',
+                    childCount: await this.library.countSeriesFolders(),
+                },
+                selection,
+            ),
+            buildDidlContainer(
+                {
+                    id: 'channel',
+                    parentId: 'recorded',
+                    title: '局別',
+                    childCount: await this.library.countChannelFolders(),
+                },
+                selection,
+            ),
+            buildDidlContainer(
+                {
+                    id: 'recorded-regions',
+                    parentId: 'recorded',
+                    title: '地域別',
+                    childCount: (await recordedRegions(this.library)).size,
+                },
+                selection,
+            ),
         ];
     }
 
     /** Build one small catalog level for both BrowseMetadata and BrowseDirectChildren. */
-    private async catalog(object: DlnaObject, request: BrowseWithFilter): Promise<{ metadata: string; children: string[] } | null> {
+    private async catalog(
+        object: DlnaObject,
+        request: BrowseWithFilter,
+    ): Promise<{ metadata: string; children: string[] } | null> {
         const container = (id: string, parentId: string, title: string, childCount: number) =>
             buildDidlContainer({ id, parentId, title, childCount }, request.selection);
         switch (object.kind) {
@@ -139,22 +196,39 @@ export default class DlnaContentDirectory {
                 };
             }
             case 'recorded':
-                return { metadata: container('recorded', '0', '録画', 4), children: await this.recordedFolders(request.selection) };
+                return {
+                    metadata: container('recorded', '0', '録画', 4),
+                    children: await this.recordedFolders(request.selection),
+                };
             case 'live-type': {
                 const channels = (await liveChannels(this.library)).filter(c => channelGroup(c.type) === object.group);
                 if (channels.length === 0) throw noSuchObject();
                 const id = `live-type-${object.group}`;
-                const children = object.group === 'gr'
-                    ? sortedRegions(channels.map(regionKey)).map(region =>
-                        container(`live-region-${region}`, id, regionTitle(region), channels.filter(c => regionKey(c) === region).length))
-                    : channels.map(c => this.liveItem(c, request));
+                const children =
+                    object.group === 'gr'
+                        ? sortedRegions(channels.map(regionKey)).map(region =>
+                              container(
+                                  `live-region-${region}`,
+                                  id,
+                                  regionTitle(region),
+                                  channels.filter(c => regionKey(c) === region).length,
+                              ),
+                          )
+                        : channels.map(c => this.liveItem(c, request));
                 return { metadata: container(id, 'live', groupTitle(object.group), children.length), children };
             }
             case 'live-region': {
-                const channels = (await liveChannels(this.library)).filter(c => channelGroup(c.type) === 'gr' && regionKey(c) === object.region);
+                const channels = (await liveChannels(this.library)).filter(
+                    c => channelGroup(c.type) === 'gr' && regionKey(c) === object.region,
+                );
                 if (channels.length === 0) throw noSuchObject();
                 return {
-                    metadata: container(`live-region-${object.region}`, 'live-type-gr', regionTitle(object.region), channels.length),
+                    metadata: container(
+                        `live-region-${object.region}`,
+                        'live-type-gr',
+                        regionTitle(object.region),
+                        channels.length,
+                    ),
                     children: channels.map(c => this.liveItem(c, request)),
                 };
             }
@@ -168,7 +242,13 @@ export default class DlnaContentDirectory {
                 return {
                     metadata: container('recorded-regions', 'recorded', '地域別', regions.size),
                     children: sortedRegions([...regions.keys()]).map(region =>
-                        container(`recorded-region-${region}`, 'recorded-regions', regionTitle(region), (regions.get(region) ?? []).length)),
+                        container(
+                            `recorded-region-${region}`,
+                            'recorded-regions',
+                            regionTitle(region),
+                            (regions.get(region) ?? []).length,
+                        ),
+                    ),
                 };
             }
             case 'recorded-region': {
@@ -177,19 +257,41 @@ export default class DlnaContentDirectory {
                 const id = `recorded-region-${object.region}`;
                 return {
                     metadata: container(id, 'recorded-regions', regionTitle(object.region), channels.length),
-                    children: channels.map(c => container(`recorded-region-channel-${object.region}-${c.channelId}`, id, c.name ?? `局 ${c.channelId}`, c.count)),
+                    children: channels.map(c =>
+                        container(
+                            `recorded-region-channel-${object.region}-${c.channelId}`,
+                            id,
+                            c.name ?? `局 ${c.channelId}`,
+                            c.count,
+                        ),
+                    ),
                 };
             }
             case 'recorded-region-item': {
-                const channel = (await recordedRegions(this.library)).get(object.region)?.find(c => c.channelId === object.channelId);
+                const channel = (await recordedRegions(this.library))
+                    .get(object.region)
+                    ?.find(c => c.channelId === object.channelId);
                 const item = channel === undefined ? null : await this.library.findItem(object.videoFileId);
                 if (item === null || item.channelId !== object.channelId) throw noSuchObject();
                 const parentId = `recorded-region-channel-${object.region}-${object.channelId}`;
                 const id = `recorded-region-item-${object.region}-${object.channelId}-${object.videoFileId}`;
-                return { metadata: buildItemXml(item, parentId, request.baseUrl, request.selection, this.dtcp, this.showUnencrypted, id), children: [] };
+                return {
+                    metadata: buildItemXml(
+                        item,
+                        parentId,
+                        request.baseUrl,
+                        request.selection,
+                        this.dtcp,
+                        this.showUnencrypted,
+                        id,
+                    ),
+                    children: [],
+                };
             }
             case 'recorded-region-channel': {
-                const channel = (await recordedRegions(this.library)).get(object.region)?.find(c => c.channelId === object.channelId);
+                const channel = (await recordedRegions(this.library))
+                    .get(object.region)
+                    ?.find(c => c.channelId === object.channelId);
                 if (channel === undefined) throw noSuchObject();
                 return {
                     metadata: container(
@@ -219,55 +321,76 @@ export default class DlnaContentDirectory {
         switch (object.kind) {
             case 'diag':
                 if (!this.diagnostic) throw noSuchObject();
-                xml = buildDidlContainer({ id: 'diag', parentId: '0', title: '診断', childCount: DIAG_VARIANTS.length }, request.selection);
+                xml = buildDidlContainer(
+                    { id: 'diag', parentId: '0', title: '診断', childCount: DIAG_VARIANTS.length },
+                    request.selection,
+                );
                 break;
             case 'root':
-                xml = buildDidlContainer({ id: '0', parentId: '-1', title: ROOT_TITLE, childCount: this.diagnostic ? 3 : 2 }, request.selection);
+                xml = buildDidlContainer(
+                    { id: '0', parentId: '-1', title: ROOT_TITLE, childCount: this.diagnostic ? 3 : 2 },
+                    request.selection,
+                );
                 break;
             case 'all':
-                xml = buildDidlContainer({
-                    id: 'all',
-                    parentId: 'recorded',
-                    title: 'すべての録画',
-                    childCount: await this.library.countItems({}),
-                }, request.selection);
+                xml = buildDidlContainer(
+                    {
+                        id: 'all',
+                        parentId: 'recorded',
+                        title: 'すべての録画',
+                        childCount: await this.library.countItems({}),
+                    },
+                    request.selection,
+                );
                 break;
             case 'series':
-                xml = buildDidlContainer({
-                    id: 'series',
-                    parentId: 'recorded',
-                    title: 'シリーズ別',
-                    childCount: await this.library.countSeriesFolders(),
-                }, request.selection);
+                xml = buildDidlContainer(
+                    {
+                        id: 'series',
+                        parentId: 'recorded',
+                        title: 'シリーズ別',
+                        childCount: await this.library.countSeriesFolders(),
+                    },
+                    request.selection,
+                );
                 break;
             case 'channel':
-                xml = buildDidlContainer({
-                    id: 'channel',
-                    parentId: 'recorded',
-                    title: '局別',
-                    childCount: await this.library.countChannelFolders(),
-                }, request.selection);
+                xml = buildDidlContainer(
+                    {
+                        id: 'channel',
+                        parentId: 'recorded',
+                        title: '局別',
+                        childCount: await this.library.countChannelFolders(),
+                    },
+                    request.selection,
+                );
                 break;
             case 'series-items': {
                 const title = await this.library.findSeriesTitle(object.seriesId);
                 if (title === null) throw noSuchObject();
-                xml = buildDidlContainer({
-                    id: formatSeriesObjectId(object.seriesId),
-                    parentId: 'series',
-                    title,
-                    childCount: await this.library.countItems({ seriesId: object.seriesId }),
-                }, request.selection);
+                xml = buildDidlContainer(
+                    {
+                        id: formatSeriesObjectId(object.seriesId),
+                        parentId: 'series',
+                        title,
+                        childCount: await this.library.countItems({ seriesId: object.seriesId }),
+                    },
+                    request.selection,
+                );
                 break;
             }
             case 'channel-items': {
                 const name = await this.library.findChannelName(object.channelId);
                 if (name === undefined) throw noSuchObject();
-                xml = buildDidlContainer({
-                    id: formatChannelObjectId(object.channelId),
-                    parentId: 'channel',
-                    title: name ?? `局 ${object.channelId}`,
-                    childCount: await this.library.countItems({ channelId: object.channelId }),
-                }, request.selection);
+                xml = buildDidlContainer(
+                    {
+                        id: formatChannelObjectId(object.channelId),
+                        parentId: 'channel',
+                        title: name ?? `局 ${object.channelId}`,
+                        childCount: await this.library.countItems({ channelId: object.channelId }),
+                    },
+                    request.selection,
+                );
                 break;
             }
             case 'item': {
@@ -300,8 +423,12 @@ export default class DlnaContentDirectory {
         if (catalog !== null) {
             if (object.kind === 'recorded-region-channel') {
                 return await this.itemsPage(
-                    { channelId: object.channelId }, `recorded-region-channel-${object.region}-${object.channelId}`,
-                    start, count, request.baseUrl, request.selection,
+                    { channelId: object.channelId },
+                    `recorded-region-channel-${object.region}-${object.channelId}`,
+                    start,
+                    count,
+                    request.baseUrl,
+                    request.selection,
                     item => `recorded-region-item-${object.region}-${object.channelId}-${item.videoFileId}`,
                 );
             }
@@ -311,21 +438,39 @@ export default class DlnaContentDirectory {
             case 'root': {
                 const channels = await liveChannels(this.library);
                 const children = [
-                    buildDidlContainer({ id: 'live', parentId: '0', title: 'ライブ', childCount: sortedGroups(channels).length }, request.selection),
-                    buildDidlContainer({ id: 'recorded', parentId: '0', title: '録画', childCount: 4 }, request.selection),
-                    ...(this.diagnostic ? [buildDidlContainer({ id: 'diag', parentId: '0', title: '診断', childCount: DIAG_VARIANTS.length }, request.selection)] : []),
+                    buildDidlContainer(
+                        { id: 'live', parentId: '0', title: 'ライブ', childCount: sortedGroups(channels).length },
+                        request.selection,
+                    ),
+                    buildDidlContainer(
+                        { id: 'recorded', parentId: '0', title: '録画', childCount: 4 },
+                        request.selection,
+                    ),
+                    ...(this.diagnostic
+                        ? [
+                              buildDidlContainer(
+                                  { id: 'diag', parentId: '0', title: '診断', childCount: DIAG_VARIANTS.length },
+                                  request.selection,
+                              ),
+                          ]
+                        : []),
                 ];
                 return pageOf(children.slice(start, start + count), children.length);
             }
             case 'diag': {
                 if (!this.diagnostic) throw noSuchObject();
                 const channels = await liveChannels(this.library);
-                const channel = channels.find(c => channelGroup(c.type) === 'gr' && regionKey(c) === 'miyagi') ?? channels.find(c => channelGroup(c.type) === 'gr') ?? channels[0];
+                const channel =
+                    channels.find(c => channelGroup(c.type) === 'gr' && regionKey(c) === 'miyagi') ??
+                    channels.find(c => channelGroup(c.type) === 'gr') ??
+                    channels[0];
                 if (channel === undefined) throw noSuchObject();
                 const liveUrl = `${request.baseUrl}/live/${channel.id}.ts`;
                 const dtcpInfo = this.dtcp?.getProtocolInfo() ?? null;
                 const dtcpUrl = this.dtcp?.contentUrl(`live-${channel.id}`) ?? null;
-                const items = DIAG_VARIANTS.map((variant, index) => buildDiagItem(index + 1, variant, channel.name, liveUrl, dtcpInfo, dtcpUrl));
+                const items = DIAG_VARIANTS.map((variant, index) =>
+                    buildDiagItem(index + 1, variant, channel.name, liveUrl, dtcpInfo, dtcpUrl),
+                );
                 return pageOf(items.slice(start, start + count), items.length);
             }
             case 'all':
@@ -335,12 +480,15 @@ export default class DlnaContentDirectory {
                 const folders = await this.library.findSeriesFolderPage(start, count);
                 return pageOf(
                     folders.map(folder =>
-                        buildDidlContainer({
-                            id: formatSeriesObjectId(folder.seriesId),
-                            parentId: 'series',
-                            title: folder.title,
-                            childCount: folder.count,
-                        }, request.selection),
+                        buildDidlContainer(
+                            {
+                                id: formatSeriesObjectId(folder.seriesId),
+                                parentId: 'series',
+                                title: folder.title,
+                                childCount: folder.count,
+                            },
+                            request.selection,
+                        ),
                     ),
                     total,
                 );
@@ -350,12 +498,15 @@ export default class DlnaContentDirectory {
                 const folders = await this.library.findChannelFolderPage(start, count);
                 return pageOf(
                     folders.map(folder =>
-                        buildDidlContainer({
-                            id: formatChannelObjectId(folder.channelId),
-                            parentId: 'channel',
-                            title: folder.name ?? `局 ${folder.channelId}`,
-                            childCount: folder.count,
-                        }, request.selection),
+                        buildDidlContainer(
+                            {
+                                id: formatChannelObjectId(folder.channelId),
+                                parentId: 'channel',
+                                title: folder.name ?? `局 ${folder.channelId}`,
+                                childCount: folder.count,
+                            },
+                            request.selection,
+                        ),
                     ),
                     total,
                 );
@@ -415,7 +566,9 @@ export default class DlnaContentDirectory {
         const total = await this.library.countItems(filter);
         const items = await this.library.findItemPage(filter, start, count);
         return pageOf(
-            items.map(item => buildItemXml(item, parentId, baseUrl, selection, this.dtcp, this.showUnencrypted, alias?.(item))),
+            items.map(item =>
+                buildItemXml(item, parentId, baseUrl, selection, this.dtcp, this.showUnencrypted, alias?.(item)),
+            ),
             total,
         );
     }
@@ -460,28 +613,31 @@ const buildItemXml = (
             dtcp = { protocolInfo, url: source.contentUrl(id) };
         }
     }
-    return buildDidlItem({
-        id: aliasId ?? id,
-        refId: aliasId === undefined ? undefined : id,
-        parentId,
-        title: item.name.length > 0 ? item.name : `録画 ${item.videoFileId}`,
-        startAt: item.startAt,
-        channelName: item.channelName,
-        description: describeItem(item),
-        genre1: item.genre1,
-        channelId: item.channelId,
-        albumArtUri: item.thumbnailId === null ? null : `${baseUrl}/thumb/${item.thumbnailId}`,
-        resourceUrl: `${baseUrl}/media/${id}${tts ? '.m2ts' : dlnaUriExtensionForPath(item.filePath)}`,
-        mimeType: dlnaMimeTypeForPath(item.filePath),
-        plainProtocolInfo: tts ? DLNA_RECORDED_TTS_PROTOCOL_INFO : undefined,
-        includePlain: tts ? dtcp === undefined || showUnencrypted : true,
-        dtcpFirst: tts,
-        dtcp,
-        size: tts ? createTtsLayout(item.size, item.durationMs).virtualSize : item.size,
-        durationMs: item.durationMs,
-        width: item.width,
-        height: item.height,
-    }, selection);
+    return buildDidlItem(
+        {
+            id: aliasId ?? id,
+            refId: aliasId === undefined ? undefined : id,
+            parentId,
+            title: item.name.length > 0 ? item.name : `録画 ${item.videoFileId}`,
+            startAt: item.startAt,
+            channelName: item.channelName,
+            description: describeItem(item),
+            genre1: item.genre1,
+            channelId: item.channelId,
+            albumArtUri: item.thumbnailId === null ? null : `${baseUrl}/thumb/${item.thumbnailId}`,
+            resourceUrl: `${baseUrl}/media/${id}${tts ? '.m2ts' : dlnaUriExtensionForPath(item.filePath)}`,
+            mimeType: dlnaMimeTypeForPath(item.filePath),
+            plainProtocolInfo: tts ? DLNA_RECORDED_TTS_PROTOCOL_INFO : undefined,
+            includePlain: tts ? dtcp === undefined || showUnencrypted : true,
+            dtcpFirst: tts,
+            dtcp,
+            size: tts ? createTtsLayout(item.size, item.durationMs).virtualSize : item.size,
+            durationMs: item.durationMs,
+            width: item.width,
+            height: item.height,
+        },
+        selection,
+    );
 };
 
 /**
@@ -505,7 +661,7 @@ const pageOf = (children: string[], totalMatches: number): DlnaBrowseResponse =>
  */
 export const terrestrialChannelNr = (channel: BrowseChannel): number | undefined => {
     if (channel.remoteControlKeyId == null || channel.remoteControlKeyId < 1) return undefined;
-    const branch = (channel.id % 100000) % 8 + 1;
+    const branch = ((channel.id % 100000) % 8) + 1;
     return (channel.remoteControlKeyId * 10 + branch) * 10;
 };
 
@@ -519,8 +675,16 @@ const DIAG_FLAGS = 'DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=0111000000000000
 const DTCP_LIVE_TAIL = 'DLNA.ORG_PN=DTCP_MPEG_TS_JP_T;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=85110000000000000000000000000000';
 // ext: 配信 URL の拡張子 (m2ts は 192 バイトのタイムスタンプ付き TS、ts は 188 バイトの素の TS)
 const DIAG_VARIANTS = [
-    { label: '通常 TTS(m2ts) + PN', ext: 'm2ts', info: `http-get:*:video/vnd.dlna.mpeg-tts:DLNA.ORG_PN=MPEG_TS_JP_T;${DIAG_FLAGS}` },
-    { label: '通常 TS + mpeg-tts宣言', ext: 'ts', info: `http-get:*:video/vnd.dlna.mpeg-tts:DLNA.ORG_PN=MPEG_TS_JP_T;${DIAG_FLAGS}` },
+    {
+        label: '通常 TTS(m2ts) + PN',
+        ext: 'm2ts',
+        info: `http-get:*:video/vnd.dlna.mpeg-tts:DLNA.ORG_PN=MPEG_TS_JP_T;${DIAG_FLAGS}`,
+    },
+    {
+        label: '通常 TS + mpeg-tts宣言',
+        ext: 'ts',
+        info: `http-get:*:video/vnd.dlna.mpeg-tts:DLNA.ORG_PN=MPEG_TS_JP_T;${DIAG_FLAGS}`,
+    },
     { label: '通常 TS + mpeg + PN', ext: 'ts', info: `http-get:*:video/mpeg:DLNA.ORG_PN=MPEG_TS_JP_T;${DIAG_FLAGS}` },
     { label: 'DTCP TTS(m2ts)', ext: 'm2ts', dtcp: '"video/vnd.dlna.mpeg-tts"', tail: DTCP_LIVE_TAIL },
     { label: 'DTCP TS + mpeg-tts宣言', ext: 'ts', dtcp: '"video/vnd.dlna.mpeg-tts"', tail: DTCP_LIVE_TAIL },

@@ -45,7 +45,8 @@ export const resolveDlnaRoute = (pathname: string): DlnaRoute | null => {
 
     // File-oriented television clients get a .ts URI. Keep the original URI valid for cached lists.
     const live = /^\/live\/([1-9][0-9]{0,15})(?:\.(ts|m2ts))?$/.exec(pathname);
-    if (live && Number.isSafeInteger(Number(live[1]))) return { kind: 'live', channelId: Number(live[1]), tts: live[2] === 'm2ts' };
+    if (live && Number.isSafeInteger(Number(live[1])))
+        return { kind: 'live', channelId: Number(live[1]), tts: live[2] === 'm2ts' };
 
     // 録画も拡張子付きの URI を返す (ライブと同じく、ファイル型の機器向け)。拡張子なしの旧 URI も有効のままにする。
     const media = /^\/media\/([^/.]+)(?:\.(ts|mp4|m4v|m2ts))?$/.exec(pathname);
