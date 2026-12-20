@@ -4638,6 +4638,7 @@ export interface EdcbControlReserveChgOption {
     suspendMode?: number;
     /** 録画後に再起動するか */
     reboot?: boolean;
+}
 
 /** Opaque, non-secret reference returned by the Source-specific profile registry. */
 export interface DtcpSourceProfileReference {
