@@ -181,9 +181,23 @@ export const readRecSettingData = (r: CtrlCmdReader): EdcbRecSettingData => {
     r.skipTo(structEnd);
     r.popLimit();
     return {
-        recMode, priority, tuijyuuFlag, serviceMode, pittariFlag, batFilePath,
-        recFolderList, suspendMode, rebootFlag, useMarginFlag, startMargin, endMargin,
-        continueRecFlag, partialRecFlag, tunerId, partialRecFolder, rawTrailingBytes,
+        recMode,
+        priority,
+        tuijyuuFlag,
+        serviceMode,
+        pittariFlag,
+        batFilePath,
+        recFolderList,
+        suspendMode,
+        rebootFlag,
+        useMarginFlag,
+        startMargin,
+        endMargin,
+        continueRecFlag,
+        partialRecFlag,
+        tunerId,
+        partialRecFolder,
+        rawTrailingBytes,
     };
 };
 
@@ -244,10 +258,25 @@ export const readReserveData = (r: CtrlCmdReader): EdcbReserveData => {
     r.skipTo(structEnd);
     r.popLimit();
     return {
-        title, startTime, durationSecond, stationName, onid, tsid, sid, eid, comment,
-        reserveId, overlapMode, startTimeEpg, recSetting, recFileNameList,
-        rawByteAfterReserveId, rawStringAfterOverlapMode, rawIntAfterRecSetting,
-        rawTrailingInt, rawTrailingBytes,
+        title,
+        startTime,
+        durationSecond,
+        stationName,
+        onid,
+        tsid,
+        sid,
+        eid,
+        comment,
+        reserveId,
+        overlapMode,
+        startTimeEpg,
+        recSetting,
+        recFileNameList,
+        rawByteAfterReserveId,
+        rawStringAfterOverlapMode,
+        rawIntAfterRecSetting,
+        rawTrailingInt,
+        rawTrailingBytes,
     };
 };
 
@@ -301,8 +330,16 @@ export const readServiceInfo = (r: CtrlCmdReader): EdcbServiceInfo => {
     r.skipTo(structEnd);
     r.popLimit();
     return {
-        onid, tsid, sid, serviceType, partialReceptionFlag,
-        serviceProviderName, serviceName, networkName, tsName, remoteControlKeyId,
+        onid,
+        tsid,
+        sid,
+        serviceType,
+        partialReceptionFlag,
+        serviceProviderName,
+        serviceName,
+        networkName,
+        tsName,
+        remoteControlKeyId,
     };
 };
 
@@ -350,7 +387,10 @@ export const readEventInfo = (r: CtrlCmdReader): EdcbEventInfo => {
     r.skipTo(structEnd);
     r.popLimit();
     return {
-        onid, tsid, sid, eid,
+        onid,
+        tsid,
+        sid,
+        eid,
         hasStartTime: startTimeFlag !== 0,
         startTime,
         hasDuration: durationFlag !== 0,
@@ -536,8 +576,24 @@ export const readRecFileInfo = (r: CtrlCmdReader): EdcbRecFileInfo => {
     r.skipTo(structEnd);
     r.popLimit();
     return {
-        id, recFilePath, title, startTime, durationSec, serviceName, onid, tsid, sid, eid,
-        drops, scrambles, recStatus, startTimeEpg, comment, programInfo, errInfo, protectFlag,
+        id,
+        recFilePath,
+        title,
+        startTime,
+        durationSec,
+        serviceName,
+        onid,
+        tsid,
+        sid,
+        eid,
+        drops,
+        scrambles,
+        recStatus,
+        startTimeEpg,
+        comment,
+        programInfo,
+        errInfo,
+        protectFlag,
     };
 };
 
@@ -697,7 +753,10 @@ export const joinEdcbNotKey = (note: string, exclude: string): string => {
     if (note === '') {
         return exclude;
     }
-    const escaped = note.replace(/\\/g, '\\\\').replace(/ /g, '\\s').replace(/\u3000/g, '\\m');
+    const escaped = note
+        .replace(/\\/g, '\\\\')
+        .replace(/ /g, '\\s')
+        .replace(/\u3000/g, '\\m');
 
     return `:note:${escaped}${exclude === '' ? '' : ` ${exclude}`}`;
 };
@@ -754,9 +813,33 @@ export const readAutoAddData = (r: CtrlCmdReader): EdcbAutoAddData => {
     r.skipTo(structEnd);
     r.popLimit();
     return {
-        dataId, andKey, notKey, keyDisabled, caseSensitive, regExp, titleOnly, serviceKeys, contentCount, dateCount, aimai,
-        contents, dates, videoList, audioList, notContent, notDate, freeCa, durationMin, durationMax, chkRecEnd, chkRecDay,
-        recSetting, addCount, rawAndKey, rawKeyRest, rawTrailingBytes,
+        dataId,
+        andKey,
+        notKey,
+        keyDisabled,
+        caseSensitive,
+        regExp,
+        titleOnly,
+        serviceKeys,
+        contentCount,
+        dateCount,
+        aimai,
+        contents,
+        dates,
+        videoList,
+        audioList,
+        notContent,
+        notDate,
+        freeCa,
+        durationMin,
+        durationMax,
+        chkRecEnd,
+        chkRecDay,
+        recSetting,
+        addCount,
+        rawAndKey,
+        rawKeyRest,
+        rawTrailingBytes,
     };
 };
 

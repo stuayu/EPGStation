@@ -14,7 +14,10 @@ export const post: Operation = async (req, res) => {
     try {
         const model = container.get<IEdcbTakeoverModel>('IEdcbTakeoverModel');
         const option = <apid.EdcbTakeoverOption>req.body;
-        const result = option.direction === 'toEdcb' ? await model.takeoverToEdcb(option.reserveId) : await model.takeoverToEpgstation(option.reserveId);
+        const result =
+            option.direction === 'toEdcb'
+                ? await model.takeoverToEdcb(option.reserveId)
+                : await model.takeoverToEpgstation(option.reserveId);
         api.responseJSON(res, 200, result);
     } catch (err: unknown) {
         const message = api.getErrorMessage(err);

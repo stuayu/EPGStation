@@ -117,7 +117,8 @@ export interface ConvToEdcbResult {
     endMarginSec: number | null;
 }
 
-const clampPriority = (value: unknown): number => (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 5 ? value : 2);
+const clampPriority = (value: unknown): number =>
+    typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 5 ? value : 2;
 
 /**
  * ルールの時間帯 (SearchTime) を EDCB の曜日・時間帯の条件へ。曜日ごとに、その曜日の開始時刻から指定の長さの窓を作る
@@ -125,13 +126,21 @@ const clampPriority = (value: unknown): number => (typeof value === 'number' && 
  * @param times: ConvRuleSearchOption['times']
  * @return { dates: ConvDate[]; unsupported: string[] }
  */
-export const convertRuleTimesToEdcbDates = (times: ConvRuleSearchOption['times']): { dates: ConvDate[]; unsupported: string[] } => {
+export const convertRuleTimesToEdcbDates = (
+    times: ConvRuleSearchOption['times'],
+): { dates: ConvDate[]; unsupported: string[] } => {
     const dates: ConvDate[] = [];
     const unsupported: string[] = [];
     for (const time of times ?? []) {
         const startMinutes = (time.start ?? 0) * 60 + (time.startMinute ?? 0);
         const rangeMinutes = typeof time.rangeMinute === 'number' ? time.rangeMinute : (time.range ?? 0) * 60;
-        if (startMinutes < 0 || startMinutes >= 24 * 60 || rangeMinutes <= 0 || rangeMinutes >= 24 * 60 || (time.week & 0x7f) === 0) {
+        if (
+            startMinutes < 0 ||
+            startMinutes >= 24 * 60 ||
+            rangeMinutes <= 0 ||
+            rangeMinutes >= 24 * 60 ||
+            (time.week & 0x7f) === 0
+        ) {
             unsupported.push('時間帯の指定 (範囲が 24 時間以上など)');
             continue;
         }
@@ -158,12 +167,18 @@ export const convertRuleTimesToEdcbDates = (times: ConvRuleSearchOption['times']
  * @param dates: ConvDate[]
  * @return { times: NonNullable<ConvRuleSearchOption['times']>; unsupported: string[] }
  */
-export const convertEdcbDatesToRuleTimes = (dates: readonly ConvDate[]): { times: NonNullable<ConvRuleSearchOption['times']>; unsupported: string[] } => {
+export const convertEdcbDatesToRuleTimes = (
+    dates: readonly ConvDate[],
+): { times: NonNullable<ConvRuleSearchOption['times']>; unsupported: string[] } => {
     const groups = new Map<string, { start: number; range: number; week: number }>();
     const unsupported: string[] = [];
     for (const date of dates) {
         const startMinutes = date.startHour * 60 + date.startMin;
-        let rangeMinutes = (date.endDayOfWeek - date.startDayOfWeek + 7) % 7 * 24 * 60 + date.endHour * 60 + date.endMin - startMinutes;
+        let rangeMinutes =
+            ((date.endDayOfWeek - date.startDayOfWeek + 7) % 7) * 24 * 60 +
+            date.endHour * 60 +
+            date.endMin -
+            startMinutes;
         if (rangeMinutes <= 0 && date.endDayOfWeek === date.startDayOfWeek) rangeMinutes += 7 * 24 * 60;
         if (rangeMinutes <= 0 || rangeMinutes >= 24 * 60) {
             unsupported.push('24 時間以上の時間帯の条件');
@@ -196,25 +211,39 @@ export const convertEdcbDatesToRuleTimes = (dates: readonly ConvDate[]): { times
  * @param services: ConvService[] EDCB のサービス (tsid を引く)
  * @return ConvToEdcbResult
  */
-export const convertRuleToEdcb = (rule: ConvRule, channels: readonly ConvChannel[], services: readonly ConvService[]): ConvToEdcbResult => {
+export const convertRuleToEdcb = (
+    rule: ConvRule,
+    channels: readonly ConvChannel[],
+    services: readonly ConvService[],
+): ConvToEdcbResult => {
     const unsupported: string[] = [];
     const so = rule.searchOption;
     const ro = rule.reserveOption;
 
     if (rule.isTimeSpecification === true) unsupported.push('時刻指定のルール (番組の検索ではない)');
     if (typeof so.keyword !== 'string' || so.keyword.trim() === '') {
-        if ((so.genres?.length ?? 0) === 0 && (so.channelIds?.length ?? 0) === 0) unsupported.push('検索キーワードもジャンルも局も指定がない');
+        if ((so.genres?.length ?? 0) === 0 && (so.channelIds?.length ?? 0) === 0)
+            unsupported.push('検索キーワードもジャンルも局も指定がない');
     }
-    if (so.ignoreKeywordMatch === 'all' && (so.ignoreKeyword ?? '') !== '') unsupported.push('除外キーワードを「すべて含む」で除く指定 (EDCB はいずれか含むものを除く)');
+    if (so.ignoreKeywordMatch === 'all' && (so.ignoreKeyword ?? '') !== '')
+        unsupported.push('除外キーワードを「すべて含む」で除く指定 (EDCB はいずれか含むものを除く)');
     if ((so.ignoreKeyword ?? '') !== '') {
-        if (so.ignoreKeyCS === true && so.keyCS !== true) unsupported.push('除外キーワードだけ大文字小文字を区別する指定');
-        if ((so.ignoreKeyRegExp === true) !== (so.keyRegExp === true)) unsupported.push('検索キーワードと除外キーワードで正規表現の指定が違う');
-        if (so.ignoreDescription === true || so.ignoreExtended === true) unsupported.push('除外キーワードを概要・詳細にも適用する指定');
+        if (so.ignoreKeyCS === true && so.keyCS !== true)
+            unsupported.push('除外キーワードだけ大文字小文字を区別する指定');
+        if ((so.ignoreKeyRegExp === true) !== (so.keyRegExp === true))
+            unsupported.push('検索キーワードと除外キーワードで正規表現の指定が違う');
+        if (so.ignoreDescription === true || so.ignoreExtended === true)
+            unsupported.push('除外キーワードを概要・詳細にも適用する指定');
     }
     if (so.isFree === true) unsupported.push('無料放送のみの指定');
     if ((so.searchPeriods?.length ?? 0) > 0) unsupported.push('検索期間の指定');
     if (so.isChannelExclusion === true) unsupported.push('放送局を除外する指定');
-    if (typeof so.keyword === 'string' && so.keyword !== '' && so.name !== true && (so.description === true || so.extended === true)) {
+    if (
+        typeof so.keyword === 'string' &&
+        so.keyword !== '' &&
+        so.name !== true &&
+        (so.description === true || so.extended === true)
+    ) {
         unsupported.push('概要・詳細だけを検索する指定 (EDCB は番組名を含めて検索する)');
     }
 
@@ -231,7 +260,9 @@ export const convertRuleToEdcb = (rule: ConvRule, channels: readonly ConvChannel
             }
         }
     } else {
-        const flagged = Object.keys(so).filter(key => (FIXED_TYPE_FLAGS.includes(key) || isNetworkTypeFlag(key)) && so[key] === true);
+        const flagged = Object.keys(so).filter(
+            key => (FIXED_TYPE_FLAGS.includes(key) || isNetworkTypeFlag(key)) && so[key] === true,
+        );
         const all = Object.keys(so).filter(key => FIXED_TYPE_FLAGS.includes(key) || isNetworkTypeFlag(key));
         if (flagged.length > 0 && flagged.length < all.length) {
             chosen.push(...channels.filter(channel => flagged.includes(channel.channelType)));
@@ -250,7 +281,8 @@ export const convertRuleToEdcb = (rule: ConvRule, channels: readonly ConvChannel
     unsupported.push(...timeUnsupported);
 
     const contents: ConvContent[] = (so.genres ?? []).map(genre => ({
-        contentNibble: ((genre.genre & 0xff) << 8) | (typeof genre.subGenre === 'number' ? genre.subGenre & 0xff : 0xff),
+        contentNibble:
+            ((genre.genre & 0xff) << 8) | (typeof genre.subGenre === 'number' ? genre.subGenre & 0xff : 0xff),
         userNibble: 0xffff,
     }));
 
@@ -270,7 +302,14 @@ export const convertRuleToEdcb = (rule: ConvRule, channels: readonly ConvChannel
     if (durationMin > 9999 || durationMax > 9999) unsupported.push('番組の長さの指定が大きすぎる');
 
     if (unsupported.length > 0) {
-        return { ok: false, unsupported: [...new Set(unsupported)], key: null, priority: 2, startMarginSec: null, endMarginSec: null };
+        return {
+            ok: false,
+            unsupported: [...new Set(unsupported)],
+            key: null,
+            priority: 2,
+            startMarginSec: null,
+            endMarginSec: null,
+        };
     }
 
     const hasMargins = typeof ro.startMarginSec === 'number' && typeof ro.endMarginSec === 'number';
@@ -323,9 +362,11 @@ export const convertEdcbToRule = (
     channels: readonly ConvChannel[],
 ): ConvToRuleResult => {
     const unsupported: string[] = [];
-    if (key.chkRecEnd === true) unsupported.push('録画済みの同じ番組を除く指定 (EPGStation の重複排除とは仕組みが違う)');
+    if (key.chkRecEnd === true)
+        unsupported.push('録画済みの同じ番組を除く指定 (EPGStation の重複排除とは仕組みが違う)');
     if (key.freeCa !== 0) unsupported.push('無料・有料の指定');
-    if (key.andKey === '' && key.contents.length === 0 && key.serviceKeys.length === 0) unsupported.push('検索キーワードもジャンルも局も指定がない');
+    if (key.andKey === '' && key.contents.length === 0 && key.serviceKeys.length === 0)
+        unsupported.push('検索キーワードもジャンルも局も指定がない');
 
     const channelIds: number[] = [];
     for (const serviceKey of key.serviceKeys) {

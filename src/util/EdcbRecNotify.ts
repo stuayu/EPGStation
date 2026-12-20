@@ -35,7 +35,11 @@ export const EDCB_REC_NOTIFY_MAX = 10;
  * @param now: number
  * @return EdcbRecNotifyPick
  */
-export const pickNewEdcbRecFailures = (items: readonly EdcbRecNotifyItem[], baseline: number | null, now: number): EdcbRecNotifyPick => {
+export const pickNewEdcbRecFailures = (
+    items: readonly EdcbRecNotifyItem[],
+    baseline: number | null,
+    now: number,
+): EdcbRecNotifyPick => {
     const maxId = items.reduce((max, item) => Math.max(max, item.id), baseline ?? 0);
     if (baseline === null) {
         return { notable: [], nextBaseline: maxId };

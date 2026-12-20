@@ -97,7 +97,9 @@ export default class EdcbRuleSyncModel implements IEdcbRuleSyncModel {
         const [channels, services] = await Promise.all([this.loadChannels(), this.control.getServiceList()]);
         const converted = convertRuleToEdcb(rule as unknown as ConvRule, channels, services);
         if (converted.ok === false || converted.key === null) {
-            throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: 変換できない条件があります: ${converted.unsupported.join(' / ')}`);
+            throw new Error(
+                `${EDCB_CONTROL_BAD_REQUEST}: 変換できない条件があります: ${converted.unsupported.join(' / ')}`,
+            );
         }
 
         // 1. EDCB に自動予約を作る。失敗したらルールには何もしない (重複・許可なしなどはそのまま上位へ)
@@ -111,7 +113,11 @@ export default class EdcbRuleSyncModel implements IEdcbRuleSyncModel {
             });
         } catch (err: unknown) {
             const message = this.errorMessage(err);
-            if (/^Edcb(ControlNotAllowed|IsNotConfigured|UrlInvalid|ControlConflict|ControlBadRequest)/.test(message) === true) {
+            if (
+                /^Edcb(ControlNotAllowed|IsNotConfigured|UrlInvalid|ControlConflict|ControlBadRequest)/.test(
+                    message,
+                ) === true
+            ) {
                 throw err;
             }
             this.log.system.error(`edcb rule copy to edcb failed (add): ruleId=${option.id} ${message}`);
@@ -128,14 +134,24 @@ export default class EdcbRuleSyncModel implements IEdcbRuleSyncModel {
                 const reason = this.errorMessage(err);
                 this.log.system.error(`edcb rule copy: disable rule failed: ruleId=${option.id} ${reason}`);
                 if (createdId === null) {
-                    return { copied: false, createdId: null, failure: 'DuplicateRisk', reason: `${reason} / 作った EDCB の自動予約を特定できませんでした` };
+                    return {
+                        copied: false,
+                        createdId: null,
+                        failure: 'DuplicateRisk',
+                        reason: `${reason} / 作った EDCB の自動予約を特定できませんでした`,
+                    };
                 }
                 try {
                     await this.control.delAutoAdd(createdId);
 
                     return { copied: false, createdId: null, failure: 'RolledBack', reason };
                 } catch (rollbackErr: unknown) {
-                    return { copied: false, createdId, failure: 'DuplicateRisk', reason: `${reason} / 削除にも失敗: ${this.errorMessage(rollbackErr)}` };
+                    return {
+                        copied: false,
+                        createdId,
+                        failure: 'DuplicateRisk',
+                        reason: `${reason} / 削除にも失敗: ${this.errorMessage(rollbackErr)}`,
+                    };
                 }
             }
         }
@@ -147,7 +163,9 @@ export default class EdcbRuleSyncModel implements IEdcbRuleSyncModel {
         const source = await this.control.getAutoAddKey(option.id);
         const converted = convertEdcbToRule(source.key, source, await this.loadChannels());
         if (converted.ok === false || converted.rule === null) {
-            throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: 変換できない条件があります: ${converted.unsupported.join(' / ')}`);
+            throw new Error(
+                `${EDCB_CONTROL_BAD_REQUEST}: 変換できない条件があります: ${converted.unsupported.join(' / ')}`,
+            );
         }
 
         // 1. ルールを作る。失敗したら EDCB には何もしない
@@ -174,7 +192,12 @@ export default class EdcbRuleSyncModel implements IEdcbRuleSyncModel {
 
                     return { copied: false, createdId: null, failure: 'RolledBack', reason };
                 } catch (rollbackErr: unknown) {
-                    return { copied: false, createdId, failure: 'DuplicateRisk', reason: `${reason} / 削除にも失敗: ${this.errorMessage(rollbackErr)}` };
+                    return {
+                        copied: false,
+                        createdId,
+                        failure: 'DuplicateRisk',
+                        reason: `${reason} / 削除にも失敗: ${this.errorMessage(rollbackErr)}`,
+                    };
                 }
             }
         }

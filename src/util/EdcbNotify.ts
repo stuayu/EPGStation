@@ -65,7 +65,8 @@ const SERVER_STATUS_TEXT: { [status in EdcbServerStatus]: string } = {
 };
 
 /** 失敗・異常を表す語 (チューナーのオープン失敗など。EDCB のメッセージは日本語) */
-const ERROR_PATTERN = /失敗|エラー|できません|できなかった|見つかりません|開けません|不足|異常|error|fail|cannot|unable/i;
+const ERROR_PATTERN =
+    /失敗|エラー|できません|できなかった|見つかりません|開けません|不足|異常|error|fail|cannot|unable/i;
 /** 注意すべきだが失敗ではない語 */
 const WARN_PATTERN = /警告|遅延|ドロップ|中断|キャンセル|スキップ|延長|warn/i;
 
@@ -77,7 +78,8 @@ const WARN_PATTERN = /警告|遅延|ドロップ|中断|キャンセル|スキ�
 export const describeEdcbNotify = (info: EdcbNotifyInput): EdcbNotifyDescription => {
     const known = EDCB_NOTIFY_KINDS[info.notifyId];
     const kind = known?.kind ?? `通知 (${info.notifyId})`;
-    const rawMessage = [info.param4, info.param5, info.param6].map(text => (text ?? '').trim()).find(text => text !== '') ?? '';
+    const rawMessage =
+        [info.param4, info.param5, info.param6].map(text => (text ?? '').trim()).find(text => text !== '') ?? '';
 
     let message = rawMessage;
     if (info.notifyId === 100) {
@@ -144,6 +146,9 @@ export const describeEdcbRecStatus = (recStatus: number, comment: string): EdcbR
         case 15:
             return { level: 'error', label: '保存でエラー' };
         default:
-            return { level: ERROR_PATTERN.test(comment) === true ? 'error' : 'info', label: comment !== '' ? comment : `状態 ${recStatus}` };
+            return {
+                level: ERROR_PATTERN.test(comment) === true ? 'error' : 'info',
+                label: comment !== '' ? comment : `状態 ${recStatus}`,
+            };
     }
 };

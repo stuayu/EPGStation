@@ -62,9 +62,18 @@ export const edcbUnixMsToSystemTime = (unixMs: number): EdcbSystemTime => {
 /** 月ごとの日数 (うるう年を含む)。不正な年は 31 として扱う検証用に返す */
 const daysInMonth = (year: number, month: number): number => {
     switch (month) {
-        case 1: case 3: case 5: case 7: case 8: case 10: case 12:
+        case 1:
+        case 3:
+        case 5:
+        case 7:
+        case 8:
+        case 10:
+        case 12:
             return 31;
-        case 4: case 6: case 9: case 11:
+        case 4:
+        case 6:
+        case 9:
+        case 11:
             return 30;
         case 2:
             return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
@@ -82,8 +91,17 @@ const daysInMonth = (year: number, month: number): number => {
 export const edcbSystemTimeToUnixMs = (parts: EdcbSystemTimeParts): number => {
     const { year, month, day, hour, minute, second } = parts;
     const maxDay = daysInMonth(year, month);
-    if (year < 1 || year > 9999 || month < 1 || month > 12 ||
-        day < 1 || day > maxDay || hour > 23 || minute > 59 || second > 59) {
+    if (
+        year < 1 ||
+        year > 9999 ||
+        month < 1 ||
+        month > 12 ||
+        day < 1 ||
+        day > maxDay ||
+        hour > 23 ||
+        minute > 59 ||
+        second > 59
+    ) {
         return EDCB_UNIX_EPOCH_MS;
     }
     // Date.UTC は年 0～99 を 1900+年 と誤認するため、必要なら補正する
@@ -242,7 +260,10 @@ export class CtrlCmdReader {
      * @param data: Buffer 読み取り対象
      * @param end: number 有効範囲の終端 (省略時はバッファ全体)
      */
-    constructor(private readonly data: Buffer, end?: number) {
+    constructor(
+        private readonly data: Buffer,
+        end?: number,
+    ) {
         this.end = end ?? data.length;
     }
 

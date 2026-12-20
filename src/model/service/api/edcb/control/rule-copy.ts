@@ -37,11 +37,19 @@ get.apiDoc = {
     description:
         'コピーはせず、変換できるか・できない理由・コピー内容の要約を返す。ruleToEdcb は EPGStation のルール ID、edcbToRule は EDCB の自動予約 ID を id に指定する。読み取り専用。edcb.allowControl が false のときは EDCB へ一切接続せず 403 で拒否する',
     parameters: [
-        { name: 'direction', in: 'query', required: true, schema: { type: 'string', enum: ['ruleToEdcb', 'edcbToRule'] } },
+        {
+            name: 'direction',
+            in: 'query',
+            required: true,
+            schema: { type: 'string', enum: ['ruleToEdcb', 'edcbToRule'] },
+        },
         { name: 'id', in: 'query', required: true, schema: { type: 'integer', minimum: 0 } },
     ],
     responses: {
-        200: { description: 'コピーの下見', content: { 'application/json': { schema: { $ref: '#/components/schemas/EdcbRuleCopyPreview' } } } },
+        200: {
+            description: 'コピーの下見',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/EdcbRuleCopyPreview' } } },
+        },
         400: errorResponse('値が不正'),
         403: errorResponse('edcb.allowControl が false (EDCB の操作を許可していない)'),
         404: errorResponse('コピー元が見つからない'),
@@ -70,7 +78,10 @@ post.apiDoc = {
         content: { 'application/json': { schema: { $ref: '#/components/schemas/EdcbRuleCopyOption' } } },
     },
     responses: {
-        200: { description: 'コピーの結果', content: { 'application/json': { schema: { $ref: '#/components/schemas/EdcbRuleCopyResult' } } } },
+        200: {
+            description: 'コピーの結果',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/EdcbRuleCopyResult' } } },
+        },
         400: errorResponse('値が不正・変換できない条件がある'),
         403: errorResponse('edcb.allowControl が false (EDCB の操作を許可していない)'),
         404: errorResponse('コピー元が見つからない'),

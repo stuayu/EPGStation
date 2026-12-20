@@ -36,7 +36,10 @@ get.apiDoc = {
         { name: 'channelId', in: 'query', required: false, schema: { type: 'integer', minimum: 0 } },
     ],
     responses: {
-        200: { description: '番組表の差', content: { 'application/json': { schema: { $ref: '#/components/schemas/EdcbEpgDiff' } } } },
+        200: {
+            description: '番組表の差',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/EdcbEpgDiff' } } },
+        },
         403: errorResponse('edcb.allowControl が false (EDCB の操作を許可していない)'),
         502: errorResponse('EDCB との通信・応答に失敗'),
         503: errorResponse('EDCB 未設定 (edcb.ctrlUrl) または接続先が tcp:// 以外'),

@@ -65,21 +65,32 @@ export default class EdcbTakeoverModel implements IEdcbTakeoverModel {
         // 2. EDCB 側の予約を無効にする (二重録画を避ける)。失敗したら取り込んだ予約を取り消して元に戻す
         try {
             await this.control.chgReserve(reserveId, { enabled: false });
-            this.log.system.info(`edcb takeover to epgstation: edcbReserveId=${reserveId} epgstationReserveId=${createdReserveId}`);
+            this.log.system.info(
+                `edcb takeover to epgstation: edcbReserveId=${reserveId} epgstationReserveId=${createdReserveId}`,
+            );
 
             return { takenOver: true, createdReserveId, failure: null };
         } catch (err: unknown) {
             const reason = this.errorMessage(err);
-            this.log.system.error(`edcb takeover to epgstation failed (disable edcb): reserveId=${reserveId} ${reason}`);
+            this.log.system.error(
+                `edcb takeover to epgstation failed (disable edcb): reserveId=${reserveId} ${reason}`,
+            );
             try {
                 await this.reserveApi.cancel(createdReserveId);
 
                 return { takenOver: false, createdReserveId: null, failure: 'RolledBack', reason };
             } catch (rollbackErr: unknown) {
                 const rollbackReason = this.errorMessage(rollbackErr);
-                this.log.system.error(`edcb takeover rollback failed: epgstationReserveId=${createdReserveId} ${rollbackReason}`);
+                this.log.system.error(
+                    `edcb takeover rollback failed: epgstationReserveId=${createdReserveId} ${rollbackReason}`,
+                );
 
-                return { takenOver: false, createdReserveId, failure: 'DuplicateRisk', reason: `${reason} / 取り消しにも失敗: ${rollbackReason}` };
+                return {
+                    takenOver: false,
+                    createdReserveId,
+                    failure: 'DuplicateRisk',
+                    reason: `${reason} / 取り消しにも失敗: ${rollbackReason}`,
+                };
             }
         }
     }
@@ -105,7 +116,11 @@ export default class EdcbTakeoverModel implements IEdcbTakeoverModel {
         } catch (err: unknown) {
             const message = this.errorMessage(err);
             // 許可なし・入力不正・EDCB に見つからない・重複などは、そのまま上位 (HTTP の状態) へ返す
-            if (message === 'EdcbControlNotAllowed' || message === 'EdcbIsNotConfigured' || message === 'EdcbUrlInvalid') {
+            if (
+                message === 'EdcbControlNotAllowed' ||
+                message === 'EdcbIsNotConfigured' ||
+                message === 'EdcbUrlInvalid'
+            ) {
                 throw err;
             }
             this.log.system.error(`edcb takeover to edcb failed (add): reserveId=${reserveId} ${message}`);
@@ -116,7 +131,9 @@ export default class EdcbTakeoverModel implements IEdcbTakeoverModel {
         // 2. EPGStation 側の予約を取り消す。失敗したら追加した EDCB の予約を削除して元に戻す
         try {
             await this.reserveApi.cancel(reserveId);
-            this.log.system.info(`edcb takeover to edcb: epgstationReserveId=${reserveId} edcbReserveId=${createdReserveId}`);
+            this.log.system.info(
+                `edcb takeover to edcb: epgstationReserveId=${reserveId} edcbReserveId=${createdReserveId}`,
+            );
 
             return { takenOver: true, createdReserveId, failure: null };
         } catch (err: unknown) {
@@ -124,7 +141,12 @@ export default class EdcbTakeoverModel implements IEdcbTakeoverModel {
             this.log.system.error(`edcb takeover to edcb failed (cancel epgstation): reserveId=${reserveId} ${reason}`);
             if (createdReserveId === null) {
                 // 追加した予約の ID を引けなかったので元に戻せない
-                return { takenOver: false, createdReserveId: null, failure: 'DuplicateRisk', reason: `${reason} / 追加した EDCB の予約を特定できませんでした` };
+                return {
+                    takenOver: false,
+                    createdReserveId: null,
+                    failure: 'DuplicateRisk',
+                    reason: `${reason} / 追加した EDCB の予約を特定できませんでした`,
+                };
             }
             try {
                 await this.control.delReserve(createdReserveId);
@@ -132,9 +154,16 @@ export default class EdcbTakeoverModel implements IEdcbTakeoverModel {
                 return { takenOver: false, createdReserveId: null, failure: 'RolledBack', reason };
             } catch (rollbackErr: unknown) {
                 const rollbackReason = this.errorMessage(rollbackErr);
-                this.log.system.error(`edcb takeover rollback failed: edcbReserveId=${createdReserveId} ${rollbackReason}`);
+                this.log.system.error(
+                    `edcb takeover rollback failed: edcbReserveId=${createdReserveId} ${rollbackReason}`,
+                );
 
-                return { takenOver: false, createdReserveId, failure: 'DuplicateRisk', reason: `${reason} / 削除にも失敗: ${rollbackReason}` };
+                return {
+                    takenOver: false,
+                    createdReserveId,
+                    failure: 'DuplicateRisk',
+                    reason: `${reason} / 削除にも失敗: ${rollbackReason}`,
+                };
             }
         }
     }

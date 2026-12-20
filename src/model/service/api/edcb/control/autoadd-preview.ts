@@ -35,7 +35,10 @@ post.apiDoc = {
         content: { 'application/json': { schema: { $ref: '#/components/schemas/EdcbAutoAddPreviewOption' } } },
     },
     responses: {
-        200: { description: '選ばれる番組', content: { 'application/json': { schema: { $ref: '#/components/schemas/EdcbAutoAddMatches' } } } },
+        200: {
+            description: '選ばれる番組',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/EdcbAutoAddMatches' } } },
+        },
         400: errorResponse('値が不正'),
         403: errorResponse('edcb.allowControl が false (EDCB の操作を許可していない)'),
         404: errorResponse('指定した自動予約が EDCB に無い'),

@@ -22,7 +22,11 @@ export default interface IEdcbControlModel {
      * @param option: { filter?: 'all' | 'problem' | 'error'; limit?: number; offset?: number }
      * @return Promise<apid.EdcbRecResults>
      */
-    getRecResults(option?: { filter?: 'all' | 'problem' | 'error'; limit?: number; offset?: number }): Promise<apid.EdcbRecResults>;
+    getRecResults(option?: {
+        filter?: 'all' | 'problem' | 'error';
+        limit?: number;
+        offset?: number;
+    }): Promise<apid.EdcbRecResults>;
     /**
      * EDCB の録画結果 1 件の詳細 (ドロップログと番組情報を含む)。無ければ EdcbControlNotFound
      * @param id: number

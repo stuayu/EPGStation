@@ -83,7 +83,10 @@ export default class EdcbDropAutoSyncModel implements IEdcbDropAutoSyncModel {
     public async tick(): Promise<void> {
         this.timer = null;
         const edcb = this.configuration.getConfig().edcb;
-        const intervalMin = typeof edcb?.url === 'string' && edcb.url.trim() !== '' ? resolveDropSyncIntervalMin(edcb.dropSyncIntervalMin) : null;
+        const intervalMin =
+            typeof edcb?.url === 'string' && edcb.url.trim() !== ''
+                ? resolveDropSyncIntervalMin(edcb.dropSyncIntervalMin)
+                : null;
         if (intervalMin === null) {
             this.schedule(EdcbDropAutoSyncModel.IDLE_CHECK_MS);
             return;
@@ -92,7 +95,12 @@ export default class EdcbDropAutoSyncModel implements IEdcbDropAutoSyncModel {
         try {
             const { results } = await this.edcbApi.syncDrops();
             const synced = results.filter(r => r.synced === true).length;
-            const failed = results.filter(r => r.synced === false && r.reason !== 'DropLogFileAlreadyExists' && r.reason !== 'AlreadySyncedInThisRun').length;
+            const failed = results.filter(
+                r =>
+                    r.synced === false &&
+                    r.reason !== 'DropLogFileAlreadyExists' &&
+                    r.reason !== 'AlreadySyncedInThisRun',
+            ).length;
             if (synced > 0 || failed > 0) {
                 this.log.system.info(`edcb drop auto sync: synced=${synced} failed=${failed}`);
             }

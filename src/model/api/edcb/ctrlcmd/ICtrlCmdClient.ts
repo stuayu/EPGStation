@@ -1,7 +1,19 @@
 // KonomiTV (MIT, Copyright (c) 2021-2026 tsukumi) の CtrlCmdUtil を移植した
 // EDCB (EpgTimerSrv) CtrlCmd バイナリプロトコルクライアントのインターフェース。
 
-import { EdcbAutoAddData, EdcbAutoAddKeySpec, EdcbEventInfo, EdcbManualAutoAddData, EdcbRecFileInfo, EdcbNotifySrvInfo, EdcbTunerProcessStatusInfo, EdcbTunerReserveInfo, EdcbReserveData, EdcbServiceEventInfo, EdcbServiceInfo } from './CtrlCmdStructs';
+import {
+    EdcbAutoAddData,
+    EdcbAutoAddKeySpec,
+    EdcbEventInfo,
+    EdcbManualAutoAddData,
+    EdcbRecFileInfo,
+    EdcbNotifySrvInfo,
+    EdcbTunerProcessStatusInfo,
+    EdcbTunerReserveInfo,
+    EdcbReserveData,
+    EdcbServiceEventInfo,
+    EdcbServiceInfo,
+} from './CtrlCmdStructs';
 
 export default interface ICtrlCmdClient {
     /**

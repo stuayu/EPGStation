@@ -19,9 +19,20 @@ import {
     EDCB_NOTIFY_UPDATE_REC_INFO,
     EDCB_NOTIFY_UPDATE_RESERVE_INFO,
     EdcbRecFileInfo,
-    EdcbEventInfo, EdcbNotifySrvInfo, joinEdcbNotKey, splitEdcbNotKey, EdcbReserveData, EdcbServiceEventInfo } from './ctrlcmd/CtrlCmdStructs';
+    EdcbEventInfo,
+    EdcbNotifySrvInfo,
+    joinEdcbNotKey,
+    splitEdcbNotKey,
+    EdcbReserveData,
+    EdcbServiceEventInfo,
+} from './ctrlcmd/CtrlCmdStructs';
 import ICtrlCmdClient from './ctrlcmd/ICtrlCmdClient';
-import { describeEdcbNotify, describeEdcbRecStatus, resolveEdcbServerStatus, EdcbServerStatus } from '../../../util/EdcbNotify';
+import {
+    describeEdcbNotify,
+    describeEdcbRecStatus,
+    resolveEdcbServerStatus,
+    EdcbServerStatus,
+} from '../../../util/EdcbNotify';
 import { EDCB_NOT_CONFIGURED, EDCB_REQUEST_FAILED } from './EdcbClient';
 import {
     EDCB_CONTROL_BAD_REQUEST,
@@ -79,7 +90,8 @@ const isRecModeEnabled = (recMode: number): boolean => recMode >= 0 && recMode <
  * @param recMode: number
  * @return number
  */
-const baseRecMode = (recMode: number): number => (recMode >= 5 && recMode <= 9 ? ENABLE_REC_MODE[recMode] ?? recMode : recMode);
+const baseRecMode = (recMode: number): number =>
+    recMode >= 5 && recMode <= 9 ? (ENABLE_REC_MODE[recMode] ?? recMode) : recMode;
 
 /** 無効化の書き換え表 (有効な recMode → 無効な recMode) */
 const DISABLE_REC_MODE: Readonly<Record<number, number>> = { 0: 9, 1: 5, 2: 6, 3: 7, 4: 8 };
@@ -122,13 +134,16 @@ const assertBoolean = (value: unknown, name: string): boolean => {
  * @param option: { startMarginSec?: number; endMarginSec?: number }
  * @return { specified: boolean; startMarginSec: number; endMarginSec: number }
  */
-const resolveMargins = (
-    option: { startMarginSec?: number; endMarginSec?: number },
-): { specified: boolean; startMarginSec: number; endMarginSec: number } => {
+const resolveMargins = (option: {
+    startMarginSec?: number;
+    endMarginSec?: number;
+}): { specified: boolean; startMarginSec: number; endMarginSec: number } => {
     const hasStart = option.startMarginSec !== undefined;
     const hasEnd = option.endMarginSec !== undefined;
     if (hasStart !== hasEnd) {
-        throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: startMarginSec と endMarginSec は両方指定するか両方なしで指定してください`);
+        throw new Error(
+            `${EDCB_CONTROL_BAD_REQUEST}: startMarginSec と endMarginSec は両方指定するか両方なしで指定してください`,
+        );
     }
     if (hasStart === false) {
         return { specified: false, startMarginSec: 0, endMarginSec: 0 };
@@ -156,10 +171,7 @@ const findMatchedEvent = (
 ): EdcbEventInfo | null => {
     for (const serviceEventInfo of serviceEventInfos) {
         for (const event of serviceEventInfo.eventList) {
-            if (
-                event.eid === eventId &&
-                Math.abs(event.startTime - programStartAt) <= EPG_MATCH_TOLERANCE_MS
-            ) {
+            if (event.eid === eventId && Math.abs(event.startTime - programStartAt) <= EPG_MATCH_TOLERANCE_MS) {
                 return event;
             }
         }
@@ -177,13 +189,8 @@ const findMatchedEvent = (
  * @param eid: number
  * @return boolean
  */
-const isSameReserveTarget = (
-    reserve: EdcbReserveData,
-    onid: number,
-    tsid: number,
-    sid: number,
-    eid: number,
-): boolean => reserve.onid === onid && reserve.tsid === tsid && reserve.sid === sid && reserve.eid === eid;
+const isSameReserveTarget = (reserve: EdcbReserveData, onid: number, tsid: number, sid: number, eid: number): boolean =>
+    reserve.onid === onid && reserve.tsid === tsid && reserve.sid === sid && reserve.eid === eid;
 
 /**
  * EDCB の予約制御 (追加・変更・削除) のビジネスロジック。
@@ -341,8 +348,12 @@ export default class EdcbControlModel implements IEdcbControlModel {
 
         const key = String(this.configuration.getConfig().edcb?.ctrlUrl ?? '').trim();
         this.ensureNotifyWatcher(key);
-        const watched = this.notifyWatcher !== null && this.notifyWatcher.key === key && this.notifyWatcher.healthy === true;
-        const ttl = watched === true ? Math.max(this.reservesCacheTtlMs, EdcbControlModel.RESERVES_CACHE_WATCHED_TTL_MS) : this.reservesCacheTtlMs;
+        const watched =
+            this.notifyWatcher !== null && this.notifyWatcher.key === key && this.notifyWatcher.healthy === true;
+        const ttl =
+            watched === true
+                ? Math.max(this.reservesCacheTtlMs, EdcbControlModel.RESERVES_CACHE_WATCHED_TTL_MS)
+                : this.reservesCacheTtlMs;
         const cache = this.reservesCache;
         if (cache !== null && cache.key === key && Date.now() - cache.at < ttl) {
             return { reserves: [...cache.value.reserves] };
@@ -439,7 +450,10 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 } else if (info.notifyId === EDCB_NOTIFY_UPDATE_REC_INFO) {
                     this.invalidateInfoCache('recinfo');
                     void this.notifyNewRecResults();
-                } else if (info.notifyId === EDCB_NOTIFY_UPDATE_AUTOADD_EPG || info.notifyId === EDCB_NOTIFY_UPDATE_AUTOADD_MANUAL) {
+                } else if (
+                    info.notifyId === EDCB_NOTIFY_UPDATE_AUTOADD_EPG ||
+                    info.notifyId === EDCB_NOTIFY_UPDATE_AUTOADD_MANUAL
+                ) {
                     this.invalidateInfoCache('autoadd');
                 }
             } catch (err: unknown) {
@@ -507,12 +521,17 @@ export default class EdcbControlModel implements IEdcbControlModel {
      * @param option: { filter?: 'all' | 'problem' | 'error'; limit?: number; offset?: number }
      * @return Promise<apid.EdcbRecResults>
      */
-    public async getRecResults(option: { filter?: 'all' | 'problem' | 'error'; limit?: number; offset?: number } = {}): Promise<apid.EdcbRecResults> {
+    public async getRecResults(
+        option: { filter?: 'all' | 'problem' | 'error'; limit?: number; offset?: number } = {},
+    ): Promise<apid.EdcbRecResults> {
         this.assertControlEnabled();
         const all = await this.getAllRecResults();
 
         const filter = option.filter ?? 'all';
-        const filtered = filter === 'all' ? all : all.filter(item => (filter === 'error' ? item.level === 'error' : item.level !== 'info'));
+        const filtered =
+            filter === 'all'
+                ? all
+                : all.filter(item => (filter === 'error' ? item.level === 'error' : item.level !== 'info'));
         const limit = Math.min(Math.max(Math.trunc(option.limit ?? 50), 1), 500);
         const offset = Math.max(Math.trunc(option.offset ?? 0), 0);
 
@@ -665,7 +684,9 @@ export default class EdcbControlModel implements IEdcbControlModel {
         this.assertControlEnabled();
 
         return this.getInfoCached('autoadd', async () => {
-            const [autoAdds, manualAdds] = await this.withClient(async client => [await client.enumAutoAdd(), await client.enumManualAdd()] as const);
+            const [autoAdds, manualAdds] = await this.withClient(
+                async client => [await client.enumAutoAdd(), await client.enumManualAdd()] as const,
+            );
             const channelByService = new Map<string, number>();
             for (const channel of await this.channelDB.findAll()) {
                 channelByService.set(`${channel.networkId}:${channel.serviceId}`, channel.id);
@@ -675,41 +696,43 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 autoAdds: autoAdds.map(item => {
                     const channelIds: number[] = [];
                     for (const key of item.serviceKeys) {
-                        const channelId = channelByService.get(`${Number((key >> 32n) & 0xffffn)}:${Number(key & 0xffffn)}`);
+                        const channelId = channelByService.get(
+                            `${Number((key >> 32n) & 0xffffn)}:${Number(key & 0xffffn)}`,
+                        );
                         if (typeof channelId === 'number') channelIds.push(channelId);
                     }
                     const converted = convertEdcbDatesToRuleTimes(item.dates);
 
                     return {
-                    id: item.dataId,
-                    keyword: item.andKey,
-                    notKeyword: splitEdcbNotKey(item.notKey).exclude,
-                    note: splitEdcbNotKey(item.notKey).note,
-                    disabled: item.keyDisabled,
-                    regExp: item.regExp,
-                    titleOnly: item.titleOnly,
-                    caseSensitive: item.caseSensitive,
-                    aimai: item.aimai,
-                    serviceCount: item.serviceKeys.length,
-                    contentCount: item.contentCount,
-                    dateCount: item.dateCount,
-                    addCount: item.addCount,
-                    priority: item.recSetting.priority,
-                    recEnabled: isRecModeEnabled(item.recSetting.recMode),
-                    channelIds,
-                    unmappedServiceCount: item.serviceKeys.length - channelIds.length,
-                    genres: item.contents.map(content => {
-                        const lv1 = (content.contentNibble >> 8) & 0xff;
-                        const lv2 = content.contentNibble & 0xff;
+                        id: item.dataId,
+                        keyword: item.andKey,
+                        notKeyword: splitEdcbNotKey(item.notKey).exclude,
+                        note: splitEdcbNotKey(item.notKey).note,
+                        disabled: item.keyDisabled,
+                        regExp: item.regExp,
+                        titleOnly: item.titleOnly,
+                        caseSensitive: item.caseSensitive,
+                        aimai: item.aimai,
+                        serviceCount: item.serviceKeys.length,
+                        contentCount: item.contentCount,
+                        dateCount: item.dateCount,
+                        addCount: item.addCount,
+                        priority: item.recSetting.priority,
+                        recEnabled: isRecModeEnabled(item.recSetting.recMode),
+                        channelIds,
+                        unmappedServiceCount: item.serviceKeys.length - channelIds.length,
+                        genres: item.contents.map(content => {
+                            const lv1 = (content.contentNibble >> 8) & 0xff;
+                            const lv2 = content.contentNibble & 0xff;
 
-                        return lv2 === 0xff ? { genre: lv1 } : { genre: lv1, subGenre: lv2 };
-                    }),
-                    notContent: item.notContent,
-                    times: converted.times,
-                    timesComplex: converted.unsupported.length > 0,
-                    notDate: item.notDate,
-                    durationMinSec: item.durationMin * 60,
-                    durationMaxSec: item.durationMax * 60,
+                            return lv2 === 0xff ? { genre: lv1 } : { genre: lv1, subGenre: lv2 };
+                        }),
+                        notContent: item.notContent,
+                        times: converted.times,
+                        timesComplex: converted.unsupported.length > 0,
+                        notDate: item.notDate,
+                        durationMinSec: item.durationMin * 60,
+                        durationMaxSec: item.durationMax * 60,
                     };
                 }),
                 manualAdds: manualAdds.map(item => ({
@@ -773,13 +796,16 @@ export default class EdcbControlModel implements IEdcbControlModel {
         if (option.note !== undefined) edit.note = text(option.note, 'note', 1000);
         if (option.regExp !== undefined) edit.regExp = assertBoolean(option.regExp, 'regExp');
         if (option.titleOnly !== undefined) edit.titleOnly = assertBoolean(option.titleOnly, 'titleOnly');
-        if (option.caseSensitive !== undefined) edit.caseSensitive = assertBoolean(option.caseSensitive, 'caseSensitive');
+        if (option.caseSensitive !== undefined)
+            edit.caseSensitive = assertBoolean(option.caseSensitive, 'caseSensitive');
         if (option.aimai !== undefined) edit.aimai = assertBoolean(option.aimai, 'aimai');
         if (option.channelIds !== undefined) {
             if (Array.isArray(option.channelIds) === false || option.channelIds.length > 500) {
                 throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: channelIds は 500 件以内の配列で指定してください`);
             }
-            edit.channelIds = option.channelIds.map(channelId => assertIntegerInRange(channelId, 'channelIds', 0, Number.MAX_SAFE_INTEGER));
+            edit.channelIds = option.channelIds.map(channelId =>
+                assertIntegerInRange(channelId, 'channelIds', 0, Number.MAX_SAFE_INTEGER),
+            );
         }
         if (option.genres !== undefined) {
             if (Array.isArray(option.genres) === false || option.genres.length > 100) {
@@ -787,7 +813,10 @@ export default class EdcbControlModel implements IEdcbControlModel {
             }
             edit.genres = option.genres.map(genre => {
                 const lv1 = assertIntegerInRange(genre?.genre, 'genres.genre', 0, 15);
-                const lv2 = genre?.subGenre === undefined ? undefined : assertIntegerInRange(genre.subGenre, 'genres.subGenre', 0, 15);
+                const lv2 =
+                    genre?.subGenre === undefined
+                        ? undefined
+                        : assertIntegerInRange(genre.subGenre, 'genres.subGenre', 0, 15);
 
                 return lv2 === undefined ? { genre: lv1 } : { genre: lv1, subGenre: lv2 };
             });
@@ -824,13 +853,21 @@ export default class EdcbControlModel implements IEdcbControlModel {
         const contents =
             edit.genres === undefined
                 ? item.contents
-                : edit.genres.map(genre => ({ contentNibble: ((genre.genre & 0xff) << 8) | (typeof genre.subGenre === 'number' ? genre.subGenre & 0xff : 0xff), userNibble: 0xffff }));
+                : edit.genres.map(genre => ({
+                      contentNibble:
+                          ((genre.genre & 0xff) << 8) |
+                          (typeof genre.subGenre === 'number' ? genre.subGenre & 0xff : 0xff),
+                      userNibble: 0xffff,
+                  }));
         const spec: EdcbAutoAddKeySpec = {
             andKey: edit.keyword ?? item.andKey,
             notKey:
                 edit.notKeyword === undefined && edit.note === undefined
                     ? item.notKey
-                    : joinEdcbNotKey(edit.note ?? splitEdcbNotKey(item.notKey).note, edit.notKeyword ?? splitEdcbNotKey(item.notKey).exclude),
+                    : joinEdcbNotKey(
+                          edit.note ?? splitEdcbNotKey(item.notKey).note,
+                          edit.notKeyword ?? splitEdcbNotKey(item.notKey).exclude,
+                      ),
             keyDisabled: enabled === undefined ? item.keyDisabled : enabled === false,
             caseSensitive: edit.caseSensitive ?? item.caseSensitive,
             regExp: edit.regExp ?? item.regExp,
@@ -850,7 +887,9 @@ export default class EdcbControlModel implements IEdcbControlModel {
             audioList: item.audioList,
         };
         if (spec.andKey === '' && spec.contents.length === 0 && spec.serviceKeys.length === 0) {
-            throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: 検索キーワードもジャンルも局も指定がない自動予約にはできません`);
+            throw new Error(
+                `${EDCB_CONTROL_BAD_REQUEST}: 検索キーワードもジャンルも局も指定がない自動予約にはできません`,
+            );
         }
 
         return spec;
@@ -870,7 +909,10 @@ export default class EdcbControlModel implements IEdcbControlModel {
                     throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: 変更する項目がありません`);
                 }
                 const enabled = option.enabled === undefined ? undefined : assertBoolean(option.enabled, 'enabled');
-                const priority = option.priority === undefined ? undefined : assertIntegerInRange(option.priority, 'priority', PRIORITY_MIN, PRIORITY_MAX);
+                const priority =
+                    option.priority === undefined
+                        ? undefined
+                        : assertIntegerInRange(option.priority, 'priority', PRIORITY_MIN, PRIORITY_MAX);
                 const keyEdit = this.validateAutoAddKeyEdit(option);
 
                 await this.withClient(async client => {
@@ -894,7 +936,9 @@ export default class EdcbControlModel implements IEdcbControlModel {
                         }
                     } else if (enabled !== undefined && enabled === item.keyDisabled) {
                         // 無効 = キーワードの先頭に印を付ける。有効に戻すときは印だけを外す
-                        next.rawAndKey = enabled ? item.rawAndKey.slice(EDCB_AUTO_ADD_DISABLED_PREFIX.length) : `${EDCB_AUTO_ADD_DISABLED_PREFIX}${item.rawAndKey}`;
+                        next.rawAndKey = enabled
+                            ? item.rawAndKey.slice(EDCB_AUTO_ADD_DISABLED_PREFIX.length)
+                            : `${EDCB_AUTO_ADD_DISABLED_PREFIX}${item.rawAndKey}`;
                         changed = true;
                     }
                     if (priority !== undefined && priority !== item.recSetting.priority) {
@@ -922,11 +966,19 @@ export default class EdcbControlModel implements IEdcbControlModel {
         const start = Date.now();
         const end = start + hours * 3600 * 1000;
 
-        const channels = (await this.channelDB.findAll()).filter(channel => typeof option.channelId === 'undefined' || channel.id === option.channelId);
+        const channels = (await this.channelDB.findAll()).filter(
+            channel => typeof option.channelId === 'undefined' || channel.id === option.channelId,
+        );
         const services = await this.withClient(client => client.enumService());
         const pairs = channels
-            .map(channel => ({ channel, service: services.find(s => s.onid === channel.networkId && s.sid === channel.serviceId) }))
-            .filter((pair): pair is { channel: (typeof channels)[number]; service: (typeof services)[number] } => typeof pair.service !== 'undefined');
+            .map(channel => ({
+                channel,
+                service: services.find(s => s.onid === channel.networkId && s.sid === channel.serviceId),
+            }))
+            .filter(
+                (pair): pair is { channel: (typeof channels)[number]; service: (typeof services)[number] } =>
+                    typeof pair.service !== 'undefined',
+            );
         const skippedChannels = channels.length - pairs.length;
         const targets = pairs.slice(0, EdcbControlModel.EPG_DIFF_MAX_CHANNELS);
 
@@ -935,18 +987,31 @@ export default class EdcbControlModel implements IEdcbControlModel {
             const batch = targets.slice(i, i + EdcbControlModel.EPG_DIFF_BATCH);
             const request: bigint[] = [];
             for (const { channel, service } of batch) {
-                request.push(0n, toServiceKey(channel.networkId, service.tsid, channel.serviceId), toFileTime(start), toFileTime(end));
+                request.push(
+                    0n,
+                    toServiceKey(channel.networkId, service.tsid, channel.serviceId),
+                    toFileTime(start),
+                    toFileTime(end),
+                );
             }
             const edcbInfos = await this.withClient(client => client.enumPgInfoEx(request));
 
             for (const { channel, service } of batch) {
                 const edcbEvents = edcbInfos
-                    .filter(info => info.serviceInfo.onid === channel.networkId && info.serviceInfo.sid === channel.serviceId)
+                    .filter(
+                        info =>
+                            info.serviceInfo.onid === channel.networkId && info.serviceInfo.sid === channel.serviceId,
+                    )
                     .flatMap(info => info.eventList)
                     .filter(event => event.hasStartTime === true && event.startTime >= start && event.startTime < end);
-                const programs = (await this.programDB.findSchedule({ channelId: channel.id, startAt: start, endAt: end, isHalfWidth: false })).filter(
-                    program => program.startAt >= start && program.startAt < end,
-                );
+                const programs = (
+                    await this.programDB.findSchedule({
+                        channelId: channel.id,
+                        startAt: start,
+                        endAt: end,
+                        isHalfWidth: false,
+                    })
+                ).filter(program => program.startAt >= start && program.startAt < end);
                 results.push(this.compareEpg(channel.id, service.serviceName || channel.name, edcbEvents, programs));
             }
         }
@@ -967,7 +1032,10 @@ export default class EdcbControlModel implements IEdcbControlModel {
         const onlyEdcb: apid.EdcbEpgDiffEvent[] = [];
         for (const event of edcbEvents) {
             const index = programs.findIndex(
-                (program, i) => usedPrograms.has(i) === false && program.eventId === event.eid && Math.abs(program.startAt - event.startTime) <= EPG_MATCH_TOLERANCE_MS,
+                (program, i) =>
+                    usedPrograms.has(i) === false &&
+                    program.eventId === event.eid &&
+                    Math.abs(program.startAt - event.startTime) <= EPG_MATCH_TOLERANCE_MS,
             );
             if (index >= 0) {
                 usedPrograms.add(index);
@@ -1010,7 +1078,13 @@ export default class EdcbControlModel implements IEdcbControlModel {
      * @param id: number
      * @return Promise<{ key: ConvEdcbKey; priority: number; startMarginSec: number | null; endMarginSec: number | null; recEnabled: boolean }>
      */
-    public async getAutoAddKey(id: number): Promise<{ key: ConvEdcbKey; priority: number; startMarginSec: number | null; endMarginSec: number | null; recEnabled: boolean }> {
+    public async getAutoAddKey(id: number): Promise<{
+        key: ConvEdcbKey;
+        priority: number;
+        startMarginSec: number | null;
+        endMarginSec: number | null;
+        recEnabled: boolean;
+    }> {
         this.assertControlEnabled();
         const item = (await this.withClient(client => client.enumAutoAdd())).find(auto => auto.dataId === id);
         if (item === undefined) {
@@ -1050,7 +1124,12 @@ export default class EdcbControlModel implements IEdcbControlModel {
      * @param spec: { key: ConvEdcbKey; priority: number; startMarginSec: number | null; endMarginSec: number | null }
      * @return Promise<number | null> 作られた自動予約の ID
      */
-    public addAutoAdd(spec: { key: ConvEdcbKey; priority: number; startMarginSec: number | null; endMarginSec: number | null }): Promise<number | null> {
+    public addAutoAdd(spec: {
+        key: ConvEdcbKey;
+        priority: number;
+        startMarginSec: number | null;
+        endMarginSec: number | null;
+    }): Promise<number | null> {
         return this.serialize(async () => {
             let created: number | null = null;
             await this.logged('autoadd added', async () => {
@@ -1072,7 +1151,9 @@ export default class EdcbControlModel implements IEdcbControlModel {
                             auto.serviceKeys.every((service, index) => service === spec.key.serviceKeys[index]),
                     );
                     if (same !== undefined) {
-                        throw new Error(`${EDCB_CONTROL_CONFLICT}: 同じ検索条件の自動予約 ${same.dataId} がすでにあります`);
+                        throw new Error(
+                            `${EDCB_CONTROL_CONFLICT}: 同じ検索条件の自動予約 ${same.dataId} がすでにあります`,
+                        );
                     }
                     const hasMargins = spec.startMarginSec !== null && spec.endMarginSec !== null;
                     const data: EdcbAutoAddData = {
@@ -1158,8 +1239,12 @@ export default class EdcbControlModel implements IEdcbControlModel {
             const events = await client.searchPg(spec);
 
             const now = Date.now();
-            const serviceName = new Map(services.map(service => [`${service.onid}:${service.sid}`, service.serviceName]));
-            const channelByService = new Map(channels.map(channel => [`${channel.networkId}:${channel.serviceId}`, channel.id]));
+            const serviceName = new Map(
+                services.map(service => [`${service.onid}:${service.sid}`, service.serviceName]),
+            );
+            const channelByService = new Map(
+                channels.map(channel => [`${channel.networkId}:${channel.serviceId}`, channel.id]),
+            );
             const upcoming = events
                 .filter(event => event.hasStartTime === true && event.startTime + event.durationSec * 1000 > now)
                 .sort((a, b) => a.startTime - b.startTime);
@@ -1282,7 +1367,8 @@ export default class EdcbControlModel implements IEdcbControlModel {
         this.ensureNotifyWatcher(key);
 
         const tuners = await this.getActivityTuners(key);
-        const watching = this.notifyWatcher !== null && this.notifyWatcher.key === key && this.notifyWatcher.healthy === true;
+        const watching =
+            this.notifyWatcher !== null && this.notifyWatcher.key === key && this.notifyWatcher.healthy === true;
 
         // 起動中のチューナーがあるのに状態が通常のままなら、実際の状態を優先する
         let serverStatus = this.serverStatus;
@@ -1292,7 +1378,13 @@ export default class EdcbControlModel implements IEdcbControlModel {
             serverStatus = 'epgcap';
         }
 
-        return { watching, serverStatus, events: [...this.activityEvents].reverse(), tuners, recent: await this.getRecentSummary() };
+        return {
+            watching,
+            serverStatus,
+            events: [...this.activityEvents].reverse(),
+            tuners,
+            recent: await this.getRecentSummary(),
+        };
     }
 
     /**
@@ -1346,7 +1438,13 @@ export default class EdcbControlModel implements IEdcbControlModel {
             const running =
                 assignment === undefined
                     ? undefined
-                    : reserves.find(reserve => assignment.reserveIds.includes(reserve.reserveId) && reserve.enabled === true && reserve.startAt <= now && now < reserve.endAt);
+                    : reserves.find(
+                          reserve =>
+                              assignment.reserveIds.includes(reserve.reserveId) &&
+                              reserve.enabled === true &&
+                              reserve.startAt <= now &&
+                              now < reserve.endAt,
+                      );
 
             return {
                 tunerId: process.tunerId,
@@ -1402,7 +1500,8 @@ export default class EdcbControlModel implements IEdcbControlModel {
     private async getInfoCached<T>(name: string, fetcher: () => Promise<T>): Promise<T> {
         const key = String(this.configuration.getConfig().edcb?.ctrlUrl ?? '').trim();
         this.ensureNotifyWatcher(key);
-        const watched = this.notifyWatcher !== null && this.notifyWatcher.key === key && this.notifyWatcher.healthy === true;
+        const watched =
+            this.notifyWatcher !== null && this.notifyWatcher.key === key && this.notifyWatcher.healthy === true;
         const ttl = watched === true ? EdcbControlModel.INFO_CACHE_WATCHED_TTL_MS : EdcbControlModel.INFO_CACHE_TTL_MS;
 
         const cache = this.infoCache.get(name);
@@ -1436,7 +1535,6 @@ export default class EdcbControlModel implements IEdcbControlModel {
      * EDCB へ問い合わせて予約一覧を組み立てる (キャッシュなし)
      */
     private async fetchReserves(): Promise<apid.EdcbControlReserves> {
-
         const [reserves, channels] = await Promise.all([
             this.withClient(client => client.enumReserve()),
             this.channelDB.findAll(),
@@ -1469,7 +1567,10 @@ export default class EdcbControlModel implements IEdcbControlModel {
             if (channelId !== null && reserve.eid !== 65535) {
                 const id = channelId * 100000 + reserve.eid;
                 const program = programById.get(id);
-                if (typeof program !== 'undefined' && Math.abs(program.startAt - reserve.startTime) <= EPG_MATCH_TOLERANCE_MS) {
+                if (
+                    typeof program !== 'undefined' &&
+                    Math.abs(program.startAt - reserve.startTime) <= EPG_MATCH_TOLERANCE_MS
+                ) {
                     programId = id;
                 }
             }
@@ -1533,9 +1634,10 @@ export default class EdcbControlModel implements IEdcbControlModel {
         if (typeof option.programId !== 'number' || !Number.isSafeInteger(option.programId) || option.programId < 1) {
             throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: programId は正の整数で指定してください`);
         }
-        const priority = option.priority === undefined
-            ? DEFAULT_PRIORITY
-            : assertIntegerInRange(option.priority, 'priority', PRIORITY_MIN, PRIORITY_MAX);
+        const priority =
+            option.priority === undefined
+                ? DEFAULT_PRIORITY
+                : assertIntegerInRange(option.priority, 'priority', PRIORITY_MIN, PRIORITY_MAX);
         const tuijyuu = option.tuijyuu === undefined ? DEFAULT_TUIJYUU : assertBoolean(option.tuijyuu, 'tuijyuu');
         const pittari = option.pittari === undefined ? DEFAULT_PITTARI : assertBoolean(option.pittari, 'pittari');
         const margins = resolveMargins(option);
@@ -1671,20 +1773,28 @@ export default class EdcbControlModel implements IEdcbControlModel {
         if (option.enabled !== undefined) {
             assertBoolean(option.enabled, 'enabled');
         }
-        const priority = option.priority === undefined
-            ? undefined
-            : assertIntegerInRange(option.priority, 'priority', PRIORITY_MIN, PRIORITY_MAX);
+        const priority =
+            option.priority === undefined
+                ? undefined
+                : assertIntegerInRange(option.priority, 'priority', PRIORITY_MIN, PRIORITY_MAX);
         const tuijyuu = option.tuijyuu === undefined ? undefined : assertBoolean(option.tuijyuu, 'tuijyuu');
         const pittari = option.pittari === undefined ? undefined : assertBoolean(option.pittari, 'pittari');
-        const useDefaultMargin = option.useDefaultMargin === undefined
-            ? undefined
-            : assertBoolean(option.useDefaultMargin, 'useDefaultMargin');
+        const useDefaultMargin =
+            option.useDefaultMargin === undefined
+                ? undefined
+                : assertBoolean(option.useDefaultMargin, 'useDefaultMargin');
         const margins = resolveMargins(option);
-        const recMode = option.recMode === undefined ? undefined : assertIntegerInRange(option.recMode, 'recMode', 0, 4);
-        const continueRec = option.continueRec === undefined ? undefined : assertBoolean(option.continueRec, 'continueRec');
+        const recMode =
+            option.recMode === undefined ? undefined : assertIntegerInRange(option.recMode, 'recMode', 0, 4);
+        const continueRec =
+            option.continueRec === undefined ? undefined : assertBoolean(option.continueRec, 'continueRec');
         const partialRec = option.partialRec === undefined ? undefined : assertBoolean(option.partialRec, 'partialRec');
-        const tunerId = option.tunerId === undefined ? undefined : assertIntegerInRange(option.tunerId, 'tunerId', 0, 0xffffffff);
-        const suspendMode = option.suspendMode === undefined ? undefined : assertIntegerInRange(option.suspendMode, 'suspendMode', 0, 4);
+        const tunerId =
+            option.tunerId === undefined ? undefined : assertIntegerInRange(option.tunerId, 'tunerId', 0, 0xffffffff);
+        const suspendMode =
+            option.suspendMode === undefined
+                ? undefined
+                : assertIntegerInRange(option.suspendMode, 'suspendMode', 0, 4);
         const reboot = option.reboot === undefined ? undefined : assertBoolean(option.reboot, 'reboot');
 
         await this.withClient(async client => {
@@ -1719,7 +1829,8 @@ export default class EdcbControlModel implements IEdcbControlModel {
             }
             if (recMode !== undefined) {
                 // 有効・無効の状態は変えず、モードだけ変える (無効な予約は無効側の対応する値にする)
-                recSetting.recMode = isRecModeEnabled(recSetting.recMode) === true ? recMode : DISABLE_REC_MODE[recMode];
+                recSetting.recMode =
+                    isRecModeEnabled(recSetting.recMode) === true ? recMode : DISABLE_REC_MODE[recMode];
             }
             if (continueRec !== undefined) {
                 recSetting.continueRecFlag = continueRec;

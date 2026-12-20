@@ -191,7 +191,10 @@ export class CtrlCmdClient implements ICtrlCmdClient {
      * @return Promise<{ ret: number; body: Buffer }>
      * @throws CtrlCmdError
      */
-    private sendAndReceive(request: Buffer, timeoutMs: number = this.timeoutMs): Promise<{ ret: number; body: Buffer }> {
+    private sendAndReceive(
+        request: Buffer,
+        timeoutMs: number = this.timeoutMs,
+    ): Promise<{ ret: number; body: Buffer }> {
         return new Promise<{ ret: number; body: Buffer }>((resolve, reject) => {
             const socket = net.connect({ host: this.endpoint.host, port: this.endpoint.port });
             const chunks: Buffer[] = [];
@@ -222,7 +225,11 @@ export class CtrlCmdClient implements ICtrlCmdClient {
             };
 
             const timer = setTimeout(() => {
-                fail(new CtrlCmdTimeoutError(`CtrlCmd タイムアウト (${timeoutMs}ms): ${this.endpoint.host}:${this.endpoint.port}`));
+                fail(
+                    new CtrlCmdTimeoutError(
+                        `CtrlCmd タイムアウト (${timeoutMs}ms): ${this.endpoint.host}:${this.endpoint.port}`,
+                    ),
+                );
             }, timeoutMs);
 
             socket.on('connect', () => {
@@ -243,7 +250,9 @@ export class CtrlCmdClient implements ICtrlCmdClient {
                 chunks.push(chunk);
                 received += chunk.length;
                 if (received > 8 + EDCB_CTRL_CMD_MAX_RESPONSE_BYTES) {
-                    fail(new CtrlCmdError(`CtrlCmd 応答が大きすぎる (上限 ${EDCB_CTRL_CMD_MAX_RESPONSE_BYTES} バイト)`));
+                    fail(
+                        new CtrlCmdError(`CtrlCmd 応答が大きすぎる (上限 ${EDCB_CTRL_CMD_MAX_RESPONSE_BYTES} バイト)`),
+                    );
                     return;
                 }
                 if (header === null) {
@@ -254,7 +263,11 @@ export class CtrlCmdClient implements ICtrlCmdClient {
                     const ret = head.readIntLE(0, 4);
                     const size = head.readIntLE(4, 4);
                     if (size < 0 || size > EDCB_CTRL_CMD_MAX_RESPONSE_BYTES) {
-                        fail(new CtrlCmdError(`CtrlCmd 応答サイズ ${size} が上限 ${EDCB_CTRL_CMD_MAX_RESPONSE_BYTES} を超える`));
+                        fail(
+                            new CtrlCmdError(
+                                `CtrlCmd 応答サイズ ${size} が上限 ${EDCB_CTRL_CMD_MAX_RESPONSE_BYTES} を超える`,
+                            ),
+                        );
                         return;
                     }
                     header = { ret, size };
@@ -315,7 +328,11 @@ export class CtrlCmdClient implements ICtrlCmdClient {
      * @return Promise<EdcbRecFileInfo>
      */
     public async getRecInfo(id: number): Promise<EdcbRecFileInfo> {
-        const { ret, body } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_GET_RECINFO2, true, w => { w.writeInt(id); }));
+        const { ret, body } = await this.sendAndReceive(
+            this.buildRequest(CMD_EPG_SRV_GET_RECINFO2, true, w => {
+                w.writeInt(id);
+            }),
+        );
         this.assertSuccess(CMD_EPG_SRV_GET_RECINFO2, ret);
         const r = new CtrlCmdReader(body);
         const ver = r.readUshort();
@@ -349,12 +366,15 @@ export class CtrlCmdClient implements ICtrlCmdClient {
     public async searchPg(spec: EdcbAutoAddKeySpec): Promise<EdcbEventInfo[]> {
         const { ret, body } = await this.sendAndReceive(
             this.buildRequest(CMD_EPG_SRV_SEARCH_PG, false, w => {
-                w.writeVector((w2, key: EdcbAutoAddKeySpec) => {
-                    const pos = w2.reserveLengthPlaceholder();
-                    w2.writeString(buildAutoAddRawAndKey(key));
-                    w2.writeRaw(buildAutoAddKeyRest(key, false));
-                    w2.patchLength(pos, w2.length - pos);
-                }, [spec]);
+                w.writeVector(
+                    (w2, key: EdcbAutoAddKeySpec) => {
+                        const pos = w2.reserveLengthPlaceholder();
+                        w2.writeString(buildAutoAddRawAndKey(key));
+                        w2.writeRaw(buildAutoAddKeyRest(key, false));
+                        w2.patchLength(pos, w2.length - pos);
+                    },
+                    [spec],
+                );
             }),
         );
         this.assertSuccess(CMD_EPG_SRV_SEARCH_PG, ret);
@@ -366,7 +386,11 @@ export class CtrlCmdClient implements ICtrlCmdClient {
      * @param list: EdcbAutoAddData[]
      */
     public async addAutoAdd(list: EdcbAutoAddData[]): Promise<void> {
-        const { ret } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_ADD_AUTO_ADD2, true, w => { w.writeVector(writeAutoAddData, list); }));
+        const { ret } = await this.sendAndReceive(
+            this.buildRequest(CMD_EPG_SRV_ADD_AUTO_ADD2, true, w => {
+                w.writeVector(writeAutoAddData, list);
+            }),
+        );
         this.assertSuccess(CMD_EPG_SRV_ADD_AUTO_ADD2, ret);
     }
 
@@ -375,7 +399,11 @@ export class CtrlCmdClient implements ICtrlCmdClient {
      * @param list: EdcbAutoAddData[]
      */
     public async chgAutoAdd(list: EdcbAutoAddData[]): Promise<void> {
-        const { ret } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_CHG_AUTO_ADD2, true, w => { w.writeVector(writeAutoAddData, list); }));
+        const { ret } = await this.sendAndReceive(
+            this.buildRequest(CMD_EPG_SRV_CHG_AUTO_ADD2, true, w => {
+                w.writeVector(writeAutoAddData, list);
+            }),
+        );
         this.assertSuccess(CMD_EPG_SRV_CHG_AUTO_ADD2, ret);
     }
 
@@ -384,7 +412,11 @@ export class CtrlCmdClient implements ICtrlCmdClient {
      * @param ids: number[] 自動予約の ID
      */
     public async delAutoAdd(ids: number[]): Promise<void> {
-        const { ret } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_DEL_AUTO_ADD, false, w => { w.writeVector((w2, id) => w2.writeInt(id), ids); }));
+        const { ret } = await this.sendAndReceive(
+            this.buildRequest(CMD_EPG_SRV_DEL_AUTO_ADD, false, w => {
+                w.writeVector((w2, id) => w2.writeInt(id), ids);
+            }),
+        );
         this.assertSuccess(CMD_EPG_SRV_DEL_AUTO_ADD, ret);
     }
 
@@ -394,7 +426,9 @@ export class CtrlCmdClient implements ICtrlCmdClient {
      */
     public async chgProtectRecInfo(list: EdcbRecFileInfo[]): Promise<void> {
         const { ret } = await this.sendAndReceive(
-            this.buildRequest(CMD_EPG_SRV_CHG_PROTECT_RECINFO2, true, w => { w.writeVector((w2, v) => writeRecFileInfo(w2, v, true), list); }),
+            this.buildRequest(CMD_EPG_SRV_CHG_PROTECT_RECINFO2, true, w => {
+                w.writeVector((w2, v) => writeRecFileInfo(w2, v, true), list);
+            }),
         );
         this.assertSuccess(CMD_EPG_SRV_CHG_PROTECT_RECINFO2, ret);
     }
@@ -404,7 +438,11 @@ export class CtrlCmdClient implements ICtrlCmdClient {
      * @param ids: number[] 録画済み情報の ID
      */
     public async delRecInfo(ids: number[]): Promise<void> {
-        const { ret } = await this.sendAndReceive(this.buildRequest(CMD_EPG_SRV_DEL_RECINFO, false, w => { w.writeVector((w2, id) => w2.writeInt(id), ids); }));
+        const { ret } = await this.sendAndReceive(
+            this.buildRequest(CMD_EPG_SRV_DEL_RECINFO, false, w => {
+                w.writeVector((w2, id) => w2.writeInt(id), ids);
+            }),
+        );
         this.assertSuccess(CMD_EPG_SRV_DEL_RECINFO, ret);
     }
 
@@ -463,7 +501,9 @@ export class CtrlCmdClient implements ICtrlCmdClient {
         let result: { ret: number; body: Buffer };
         try {
             result = await this.sendAndReceive(
-                this.buildRequest(CMD_EPG_SRV_GET_STATUS_NOTIFY2, true, w => { w.writeUint(targetCount); }),
+                this.buildRequest(CMD_EPG_SRV_GET_STATUS_NOTIFY2, true, w => {
+                    w.writeUint(targetCount);
+                }),
                 timeoutMs,
             );
         } catch (err: unknown) {
@@ -487,7 +527,9 @@ export class CtrlCmdClient implements ICtrlCmdClient {
      */
     public async addReserve(list: EdcbReserveData[]): Promise<void> {
         const { ret } = await this.sendAndReceive(
-            this.buildRequest(CMD_EPG_SRV_ADD_RESERVE2, true, w => { w.writeVector(writeReserveData, list); }),
+            this.buildRequest(CMD_EPG_SRV_ADD_RESERVE2, true, w => {
+                w.writeVector(writeReserveData, list);
+            }),
         );
         this.assertSuccess(CMD_EPG_SRV_ADD_RESERVE2, ret);
     }
@@ -498,7 +540,9 @@ export class CtrlCmdClient implements ICtrlCmdClient {
      */
     public async chgReserve(list: EdcbReserveData[]): Promise<void> {
         const { ret } = await this.sendAndReceive(
-            this.buildRequest(CMD_EPG_SRV_CHG_RESERVE2, true, w => { w.writeVector(writeReserveData, list); }),
+            this.buildRequest(CMD_EPG_SRV_CHG_RESERVE2, true, w => {
+                w.writeVector(writeReserveData, list);
+            }),
         );
         this.assertSuccess(CMD_EPG_SRV_CHG_RESERVE2, ret);
     }
@@ -509,7 +553,11 @@ export class CtrlCmdClient implements ICtrlCmdClient {
      */
     public async delReserve(ids: number[]): Promise<void> {
         const { ret } = await this.sendAndReceive(
-            this.buildRequest(CMD_EPG_SRV_DEL_RESERVE, false, w => { w.writeVector((w2, id) => { w2.writeInt(id); }, ids); }),
+            this.buildRequest(CMD_EPG_SRV_DEL_RESERVE, false, w => {
+                w.writeVector((w2, id) => {
+                    w2.writeInt(id);
+                }, ids);
+            }),
         );
         this.assertSuccess(CMD_EPG_SRV_DEL_RESERVE, ret);
     }
@@ -532,7 +580,11 @@ export class CtrlCmdClient implements ICtrlCmdClient {
      */
     public async enumPgInfoEx(serviceTimeList: bigint[]): Promise<EdcbServiceEventInfo[]> {
         const { ret, body } = await this.sendAndReceive(
-            this.buildRequest(CMD_EPG_SRV_ENUM_PG_INFO_EX, false, w => { w.writeVector((w2, v) => { w2.writeLong(v); }, serviceTimeList); }),
+            this.buildRequest(CMD_EPG_SRV_ENUM_PG_INFO_EX, false, w => {
+                w.writeVector((w2, v) => {
+                    w2.writeLong(v);
+                }, serviceTimeList);
+            }),
         );
         this.assertSuccess(CMD_EPG_SRV_ENUM_PG_INFO_EX, ret);
         const r = new CtrlCmdReader(body);
