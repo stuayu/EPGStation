@@ -995,7 +995,7 @@ stream:
 #     # ダビング受信の待受ポート
 #     receivePort: 57000
 
-# DLNA MediaServer (録画を LAN の DLNA 機器へ公開する)。**既定で有効**です。止めるときは enabled: false を書いてください。
+# DLNA MediaServer (録画と非暗号化ライブを宅内のテレビへ配信する)。**既定で有効**です。止めるときは enabled: false を書いてください。
 # 認証はありません。LAN 内だけで使い、外部へ公開しないでください。Service の再起動で反映します。
 # dlnaMediaServer:
 #     # 公開するか。既定 true (専用 HTTP サーバと SSDP を起動します)
@@ -1004,8 +1004,31 @@ stream:
 #     port: 8200
 #     # 機器一覧に出す名前
 #     friendlyName: EPGStation
-#     # 待受する LAN 側 IPv4 (省略時は非ループバックのプライベート IPv4 すべて。0.0.0.0 で全アドレス)
+#     # 待受する LAN 側 IPv4 (省略時は安全な宅内 IPv4 が一つのときだけ起動。0.0.0.0 は不可)
 #     # interface: 192.168.0.10
+#     # ライブの TS に、覚えた番組情報・局名・ロゴ・時刻の表を差し込む。既定 true (テレビの番組情報・ロゴ表示を早める)。
+#     # false で放送波の TS をそのまま渡します
+#     # liveSi: true
+#     # liveSi 有効時、配信する SDT・EIT を「1 サービスだけの TS」の形に整える (他のサービスを除き、現在の番組を実行中にする)。既定 true
+#     # liveSiNormalize: true
+#     # liveSi 有効時の SI の形。sit (既定) は Panasonic のレコーダーと同じ部分 TS (番組情報を SIT に入れ、NIT・SDT・EIT・時刻を除く)。
+#     # broadcast は放送波の SI を整えて渡す (上の liveSiNormalize が効く)
+#     # liveSiFormat: sit
+#     # DTCP-IP が使えるときにも、暗号化なしの res を一覧へ出す。既定 false (保護付きだけを出す)。
+#     # DTCP-IP が使えないとき (無効・認証情報なし・起動失敗) は、再生できるよう暗号化なしを常に出します
+#     # showUnencrypted: false
+#     # 機器記述へ DMS-1.50 / JLabs SERVER-1.0 の宣言を足す (REGZA の互換確認用)。既定 false。規格の適合試験は行っていません
+#     # compatDeclarations: false
+#     # DLNA の要求 (経路・Host・UA・SOAP 本文・応答) を system.log に出す診断モード。既定 false
+#     # trace: false
+#     # DTCP-IP 保護配信。許諾済みの認証情報を、EPGStation を動かすプロセスの環境変数
+#     # DTCP_SOURCE_CERTIFICATE / DTCP_SOURCE_PRIVATE_KEY (16 進) に設定したときだけ動きます (設定ファイルへは書きません)。
+#     # 既定 false。false か認証情報が無いときは、暗号化なしの配信 (タイムスタンプ付き TS) だけを出します
+#     # dtcpSource:
+#     #     enabled: false
+#     #     interface: 192.168.0.10  # テレビへ広告する宅内 IPv4 (必須)
+#     #     akePort: 8300            # 認証の待受ポート (省略時は空きポート。ファイアウォールの許可には固定を推奨)
+#     #     httpPort: 8301           # 暗号化ストリームの待受ポート (同上)
 
 # 機能フラグ。**未指定の項目は有効**として扱われます。
 # 止めたい機能だけ false を書いてください (featureFlags 自体を省略すると全機能が有効)。

@@ -132,8 +132,10 @@ export default class DlnaLibrary implements IDlnaLibrary {
         const row = await this.recordedDB.findDlnaThumbnail(thumbnailId);
         if (row === null) return null;
         const config = this.config.getConfig();
+        const filePath = await resolveContainedFile(config.thumbnailStorageRoot || config.thumbnail, row.filePath);
+        if (filePath === null) return null;
         return {
-            filePath: path.join(config.thumbnailStorageRoot || config.thumbnail, row.filePath),
+            filePath,
             contentType: dlnaImageMimeType(row.format),
         };
     }
@@ -148,15 +150,29 @@ export default class DlnaLibrary implements IDlnaLibrary {
         const items: DlnaLibraryItem[] = [];
         for (const row of rows) {
             const parentDir = this.videoUtil.getParentDirPath(row.parentDirectoryName);
-            if (parentDir === null && checkFile === true) continue;
-            const filePath = path.join(parentDir ?? '', row.filePath);
-            if (checkFile === true && (await isRegularFile(filePath)) === false) continue;
+            const knownRecordingRoot = this.config
+                .getConfig()
+                .recorded.some(dir => dir.name === row.parentDirectoryName);
+            // importDirs / tmp は対象外。Browse は DB のページ境界を維持して再生要求を拒否する。
+            const safePath =
+                parentDir !== null && knownRecordingRoot
+                    ? checkFile
+                        ? await resolveContainedFile(parentDir, row.filePath)
+                        : lexicalContainedPath(parentDir, row.filePath)
+                    : null;
+            if (checkFile && safePath === null) continue;
+            // 一覧でパスが無い場合は MIME 判定に使う無害な拡張子だけを渡す。
+            const filePath = safePath ?? path.basename(row.filePath);
             items.push({
                 videoFileId: row.videoFileId,
                 name: row.name,
                 startAt: row.startAt,
                 durationMs: row.durationMs,
+                channelId: row.channelId,
                 channelName: row.channelName,
+                description: row.description,
+                extended: row.extended,
+                genre1: row.genre1,
                 size: row.size,
                 width: row.width,
                 height: row.height,
@@ -168,15 +184,31 @@ export default class DlnaLibrary implements IDlnaLibrary {
     }
 }
 
-/**
- * 通常ファイルとして存在するか (例外は false)
- * @param filePath: string
- * @return Promise<boolean>
- */
-const isRegularFile = async (filePath: string): Promise<boolean> => {
+/** ルート外を指す絶対パス・親参照・NTFS ADS 等を拒否する。 */
+const lexicalContainedPath = (root: string, relative: string): string | null => {
+    if (!root || !relative || path.isAbsolute(relative) || path.win32.isAbsolute(relative) || relative.includes(':'))
+        return null;
+    const candidate = path.resolve(root, relative);
+    return isWithin(root, candidate) ? candidate : null;
+};
+
+const isWithin = (root: string, candidate: string): boolean => {
+    const distance = path.relative(path.resolve(root), candidate);
+    return distance !== '' && distance !== '..' && !distance.startsWith(`..${path.sep}`) && !path.isAbsolute(distance);
+};
+
+/** 実体が設定済みのルート内の通常ファイルで、サービス利用者から読み取れることを確認する。 */
+export const resolveContainedFile = async (root: string, relative: string): Promise<string | null> => {
+    const candidate = lexicalContainedPath(root, relative);
+    if (candidate === null) return null;
     try {
-        return (await fs.promises.stat(filePath)).isFile();
+        const realRoot = await fs.promises.realpath(root);
+        const realFile = await fs.promises.realpath(candidate);
+        if (!isWithin(realRoot, realFile)) return null;
+        if (!(await fs.promises.stat(realFile)).isFile()) return null;
+        await fs.promises.access(realFile, fs.constants.R_OK);
+        return realFile;
     } catch {
-        return false;
+        return null;
     }
 };

@@ -117,6 +117,10 @@ export interface DlnaVideoFileRow {
     durationMs: number;
     channelId: number;
     channelName: string | null;
+    // 番組情報 (テレビの詳細表示用)
+    description: string | null;
+    extended: string | null;
+    genre1: number | null;
     // 録画に紐付くポスター系サムネイルの id (無ければ null)
     thumbnailId: number | null;
 }

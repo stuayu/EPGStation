@@ -4638,4 +4638,20 @@ export interface EdcbControlReserveChgOption {
     suspendMode?: number;
     /** 録画後に再起動するか */
     reboot?: boolean;
+
+/** Opaque, non-secret reference returned by the Source-specific profile registry. */
+export interface DtcpSourceProfileReference {
+    mode: 'shared' | 'individual';
+    profileRef: string;
+}
+export interface DtcpSourceProfileSelection {
+    deviceAuthentication: DtcpSourceProfileReference | null;
+    protectedOutput: DtcpSourceProfileReference | null;
+}
+export interface DtcpSourceSettings {
+    enabled: false;
+    sourceStatus: 'unavailable';
+    selection: DtcpSourceProfileSelection;
+    options: { deviceAuthentication: DtcpSourceProfileReference[]; protectedOutput: DtcpSourceProfileReference[] };
+    hasUnavailableSelection: boolean;
 }

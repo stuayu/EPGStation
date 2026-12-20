@@ -103,15 +103,23 @@ export default class DlnaSsdpResponder {
                 settled = true;
                 this.running = true;
                 try {
-                    socket.setMulticastTtl(4);
+                    socket.setMulticastTtl(1);
                 } catch (err: unknown) {
                     this.options.log('warn', `SSDP TTL failed: ${String(err)}`);
+                    this.running = false;
+                    this.closeSocketQuietly();
+                    resolve(false);
+                    return;
                 }
                 for (const item of served) {
                     try {
                         socket.addMembership(SSDP_MULTICAST_ADDRESS, item.address);
                     } catch (err: unknown) {
                         this.options.log('warn', `SSDP membership failed on ${item.address}: ${String(err)}`);
+                        this.running = false;
+                        this.closeSocketQuietly();
+                        resolve(false);
+                        return;
                     }
                 }
                 this.options.log(

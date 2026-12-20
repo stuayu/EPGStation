@@ -118,6 +118,7 @@ const startServer = async (handlerOptions) => {
         'request',
         createDlnaHttpHandler({
             host: `127.0.0.1:${port}`,
+            servedAddress: { address: '127.0.0.1', netmask: '255.0.0.0' },
             udn: UDN,
             friendlyName: 'EPG <テスト>',
             soap,
@@ -201,6 +202,9 @@ test('SOAP: 正しい要求は 200、SOAPAction なし・Content-Type 違い・D
         const ok = await request(srv.port, { method: 'POST', pathname: '/control/cd', headers, body: soapBody('GetSystemUpdateID') });
         assert.equal(ok.status, 200);
         assert.match(ok.body, /<Id>1<\/Id>/);
+        // UPnP 1.0: 制御応答には EXT ヘッダー (値なし) と SERVER を付ける
+        assert.ok('ext' in ok.headers && ok.headers.ext === '');
+        assert.match(ok.headers.server, /UPnP\/1\.0/);
 
         const noAction = await request(srv.port, { method: 'POST', pathname: '/control/cd', headers: { 'content-type': 'text/xml' }, body: soapBody('GetSystemUpdateID') });
         assert.equal(noAction.status, 400);
@@ -257,6 +261,8 @@ test('録画は Range を 200 / 206 / 416 で返し、HEAD は本文を送らな
         const srv = await startServer({ library, streamer });
         try {
             const full = await request(srv.port, { pathname: '/media/1' });
+            // 拡張子付きの URI でも同じ録画を返す (旧 URI も有効)
+            assert.equal((await request(srv.port, { pathname: '/media/1.ts' })).body.length, 1000);
             assert.equal(full.status, 200);
             assert.equal(full.body.length, 1000);
             assert.equal(full.headers['content-type'], 'video/mpeg');
