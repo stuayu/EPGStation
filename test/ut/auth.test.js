@@ -6,6 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { hashPassword, verifyPassword, assertValidPassword } = require('../../dist/model/auth/PasswordHash');
 const { createSessionToken, verifySessionToken, readCookie } = require('../../dist/model/auth/SessionToken');
+const { createOAuthState, verifyOAuthState } = require('../../dist/model/auth/OAuthProviders');
 const {
     isAdminApiPath,
     isAnonymousApiRequestAllowed,
@@ -60,6 +61,45 @@ test('session tokens are rejected when tampered with, expired or signed by anoth
     assert.equal(verifySessionToken(expired, 'secret'), null);
     assert.equal(verifySessionToken(undefined, 'secret'), null);
     assert.equal(verifySessionToken('garbage', 'secret'), null);
+});
+
+test('malformed session signatures are rejected without throwing (the comparison only sees canonical base64url)', () => {
+    const payload = { uid: 1, name: 'admin', role: 'admin', exp: Date.now() + 60000, ver: 1 };
+    const token = createSessionToken(payload, 'secret');
+    const [body, signature] = [token.slice(0, token.lastIndexOf('.')), token.slice(token.lastIndexOf('.') + 1)];
+    assert.equal(signature.length, 43);
+
+    // 長さが違う署名 (短い・長い・パディング付き)
+    assert.equal(verifySessionToken(`${body}.${signature.slice(0, -1)}`, 'secret'), null);
+    assert.equal(verifySessionToken(`${body}.${signature}A`, 'secret'), null);
+    assert.equal(verifySessionToken(`${body}.${signature}=`, 'secret'), null);
+    // base64url 以外の文字 (標準 base64 の + や /) や空の署名
+    assert.equal(verifySessionToken(`${body}.${signature.slice(0, -1)}+`, 'secret'), null);
+    assert.equal(verifySessionToken(`${body}.${signature.slice(0, -1)}/`, 'secret'), null);
+    assert.equal(verifySessionToken(`${body}.`, 'secret'), null);
+    // 区切りが無い・先頭が区切り
+    assert.equal(verifySessionToken(signature, 'secret'), null);
+    assert.equal(verifySessionToken(`.${token}`, 'secret'), null);
+
+    // 正規の形式のまま発行されたトークンは従来どおり通る
+    assert.deepEqual(verifySessionToken(token, 'secret', Date.now()), payload);
+});
+
+test('state signatures are checked in the same canonical form before comparison', () => {
+    const state = createOAuthState('google', 'secret', 60000);
+    const separator = state.lastIndexOf('.');
+    const body = state.slice(0, separator);
+    const signature = state.slice(separator + 1);
+    assert.equal(signature.length, 43);
+
+    assert.equal(verifyOAuthState(`${body}.${signature.slice(0, -1)}`, 'google', 'secret'), null);
+    assert.equal(verifyOAuthState(`${body}.${signature}=`, 'google', 'secret'), null);
+    assert.equal(verifyOAuthState(`${body}.${signature.slice(0, -1)}+`, 'google', 'secret'), null);
+    assert.equal(verifyOAuthState(`${body}.`, 'google', 'secret'), null);
+    assert.equal(verifyOAuthState(`.${state}`, 'google', 'secret'), null);
+
+    // 発行直後の正規の state は従来どおり通る (コールバックの動作を変えない)
+    assert.notEqual(verifyOAuthState(state, 'google', 'secret'), null);
 });
 
 test('cookies are read without pulling in a parser dependency', () => {

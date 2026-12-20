@@ -22,7 +22,19 @@ const logger = {
 };
 
 // DI する依存はどれも isValidOutputFile() からは呼ばれないため空実装でよい
-const createEncoder = () => new EncoderModel(logger, {}, {}, {}, {}, {}, {}, {}, {}, {});
+const createEncoder = (overrides = []) => new EncoderModel(
+    logger,
+    {},
+    {},
+    { release: () => {} },
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    ...overrides,
+);
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'epgstation-encoder-'));
 const writeFile = (name, size) => {
@@ -58,6 +70,33 @@ test('下限を超えた出力は成功として扱う', async () => {
     const encoder = createEncoder();
 
     assert.equal(await encoder.isValidOutputFile(writeFile('ok.ts', EncoderModel.MIN_OUTPUT_FILE_SIZE)), true);
+});
+
+test('出力が元ファイルと同じ inode なら失敗扱いにしてそのファイルを削除しない', async () => {
+    const source = writeFile('source.ts', EncoderModel.MIN_OUTPUT_FILE_SIZE);
+    const reportedOutput = path.join(tmpDir, 'reported-output.ts');
+    fs.linkSync(source, reportedOutput);
+
+    const encoder = createEncoder([]);
+    encoder.setOption({
+        encodeId: 1,
+        recordedId: 2,
+        sourceVideoFileId: 3,
+        parentDir: 'recorded',
+        mode: 'test',
+        removeOriginal: true,
+    });
+    encoder.inputFilePath = source;
+
+    let completion = null;
+    encoder.setOnFinish((isError, outputFilePath) => {
+        completion = { isError, outputFilePath };
+    });
+    await encoder.childEndProcessing(0, null, reportedOutput);
+
+    assert.deepEqual(completion, { isError: true, outputFilePath: reportedOutput });
+    assert.equal(fs.readFileSync(source).length, EncoderModel.MIN_OUTPUT_FILE_SIZE);
+    assert.equal(fs.readFileSync(reportedOutput).length, EncoderModel.MIN_OUTPUT_FILE_SIZE);
 });
 
 test('出力ファイルを作らないエンコード (null) は判定対象外', async () => {

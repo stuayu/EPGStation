@@ -1,3 +1,4 @@
+import type { QueryRunner } from 'typeorm';
 import RecordedSeriesLink, { SeriesAirType } from '../../db/entities/RecordedSeriesLink';
 import SeriesBroadcast from '../../db/entities/SeriesBroadcast';
 import type { SaveSeriesLink } from './ISeriesDB';
@@ -102,7 +103,7 @@ export default interface ISeriesBroadcastDB {
 
     // --- バックアップ / リストア (DBTools 用) ---
     findAll(): Promise<SeriesBroadcast[]>;
-    restore(items: SeriesBroadcast[]): Promise<void>;
+    restore(items: SeriesBroadcast[], queryRunner?: QueryRunner): Promise<void>;
 }
 
 // 修復の書き込み入力。expected は読み取り時点の録画リンク

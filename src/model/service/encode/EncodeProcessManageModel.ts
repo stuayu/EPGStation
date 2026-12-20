@@ -19,6 +19,8 @@ class EncodeProcessManageModel implements IEncodeProcessManageModel {
     private log: ILogger;
     private maxEncode: number;
     private childs: ChildProcessInfo[] = [];
+    private nextProcessId = 0;
+    private readonly childTermination = new Map<ChildProcessInfo, Promise<void>>();
 
     constructor(@inject('ILoggerModel') logeer: ILoggerModel, @inject('IConfiguration') configure: IConfiguration) {
         this.log = logeer.getLogger();
@@ -74,28 +76,26 @@ class EncodeProcessManageModel implements IEncodeProcessManageModel {
      * @return Promise<void>
      */
     private async killChild(processId: number, isRemoveOnly: boolean = false): Promise<void> {
-        let isError = true;
+        const childInfo = this.childs.find(child => child.processId === processId);
+        if (childInfo === undefined) {
+            if (isRemoveOnly === false) throw new Error('EncodeProcessManageModelKillChildError');
+            return;
+        }
 
-        for (let i = 0; i < this.childs.length; i++) {
-            if (this.childs[i].processId === processId) {
-                isError = false;
-                try {
-                    if (isRemoveOnly === false) {
-                        this.log.encode.info(`kill child: ${processId}`);
-                        await ProcessUtil.kill(this.childs[i].child);
-                    }
-                } catch (err: any) {
-                    this.log.encode.error(err);
-                }
-
-                this.childs.splice(i, 1);
-                break;
+        if (isRemoveOnly === false) {
+            this.log.encode.info(`kill child: ${processId}`);
+            try {
+                await this.terminateChild(childInfo);
+            } catch (err: unknown) {
+                this.log.encode.error(err);
+                // 終了を確認できなかったプロセスは管理対象に残し、再起動や診断で追跡できるようにする。
+                throw err;
             }
         }
 
-        if (isError && isRemoveOnly === false) {
-            throw new Error('EncodeProcessManageModelKillChildError');
-        }
+        // kill() を待つ間に exit handler が先に配列から外しても、隣のプロセスを誤削除しない。
+        const currentIndex = this.childs.indexOf(childInfo);
+        if (currentIndex !== -1) this.childs.splice(currentIndex, 1);
     }
 
     /**
@@ -103,6 +103,20 @@ class EncodeProcessManageModel implements IEncodeProcessManageModel {
      * @param option: CreateProcessOption
      * @return ChildProcessInfo
      */
+    /** 同じ子に対する stop と exit handler の木単位停止をまとめる。 */
+    private async terminateChild(childInfo: ChildProcessInfo): Promise<void> {
+        const current = this.childTermination.get(childInfo);
+        if (current !== undefined) return current;
+
+        const termination = ProcessUtil.kill(childInfo.child);
+        this.childTermination.set(childInfo, termination);
+        try {
+            await termination;
+        } finally {
+            if (this.childTermination.get(childInfo) === termination) this.childTermination.delete(childInfo);
+        }
+    }
+
     private buildProcess(option: CreateProcessOption): ChildProcessInfo {
         // パイプライン (例: tsreadex | ffmpeg) を含むコマンドはシェル経由で実行する
         // (Windows では cmd.exe、その他では /bin/sh が使われる)
@@ -157,10 +171,14 @@ class EncodeProcessManageModel implements IEncodeProcessManageModel {
         // プロセス生成
         let child: ChildProcess;
         if (useShell === true) {
+            // POSIX では shell pipeline 全体を process group に入れ、終了時に全段へ signal を送る。
+            // Windows では detached console を作らず、既存の shell 終了動作を維持する。
+            const processGroupOption = process.platform === 'win32' ? {} : { detached: true };
             child =
                 typeof option.spawnOption === 'undefined'
-                    ? spawn(shellCmd, { shell: true })
-                    : spawn(shellCmd, { ...option.spawnOption, shell: true });
+                    ? spawn(shellCmd, { ...processGroupOption, shell: true })
+                    : spawn(shellCmd, { ...option.spawnOption, ...processGroupOption, shell: true });
+            if (process.platform !== 'win32') ProcessUtil.trackProcessGroup(child);
         } else {
             const parsedCmds = cmds as ProcessUtil.Cmds;
             child =
@@ -168,7 +186,7 @@ class EncodeProcessManageModel implements IEncodeProcessManageModel {
                     ? spawn(parsedCmds.bin, parsedCmds.args)
                     : spawn(parsedCmds.bin, parsedCmds.args, option.spawnOption);
         }
-        const processId = new Date().getTime();
+        const processId = ++this.nextProcessId;
 
         if (child.stdin !== null) {
             ProcessUtil.attachStdinErrorHandler(child.stdin, error => {
@@ -177,14 +195,15 @@ class EncodeProcessManageModel implements IEncodeProcessManageModel {
             });
         }
 
-        // エラー発生時にプロセスを停止して this.childs から削除する
-        child.on('error', async () => {
-            await this.killChild(processId, true).catch(err => {
+        // shell の正常終了でも、バックグラウンド子プロセスが残る場合は process group を止める。
+        // 普通の単体プロセスは従来どおり exit 時に管理一覧から外す。
+        child.on('error', () => {
+            void this.killChild(processId, !(useShell === true && process.platform !== 'win32')).catch(err => {
                 this.log.encode.error(err);
             });
         });
-        child.on('exit', async () => {
-            await this.killChild(processId, true).catch(err => {
+        child.on('exit', () => {
+            void this.killChild(processId, !(useShell === true && process.platform !== 'win32')).catch(err => {
                 this.log.encode.error(err);
             });
         });

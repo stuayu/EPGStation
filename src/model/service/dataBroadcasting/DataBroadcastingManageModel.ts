@@ -16,7 +16,6 @@ import { loadDecodeTS, ResponseMessage } from './webBml';
 
 interface DataBroadcastingStream {
     id: string;
-    registeredAt: Date;
     ws: WebSocket;
     // 元データ (mirakurun のライブストリーム or 録画ファイルの ReadStream)
     readStream: internal.Readable;
@@ -41,6 +40,7 @@ export default class DataBroadcastingManageModel implements IDataBroadcastingMan
     private channelDB: IChannelDB;
     private backendRouter: IBackendRouter;
     private videoUtil: IVideoUtil;
+    private startingCount = 0;
     private streams: Map<string, DataBroadcastingStream> = new Map();
 
     constructor(
@@ -67,68 +67,66 @@ export default class DataBroadcastingManageModel implements IDataBroadcastingMan
      * @return Promise<void>
      */
     public async start(ws: WebSocket, param: DataBroadcastingParam): Promise<void> {
-        const decodeTS = loadDecodeTS();
-
-        let readStream: internal.Readable;
-        try {
-            readStream = await this.createSourceStream(param);
-        } catch (err: any) {
-            this.log.system.error('DataBroadcastingManageModel: failed to create source stream');
-            this.log.system.error(err);
-            this.sendError(ws, 'DataBroadcastingSourceError');
-            ws.close(1011);
-
-            return;
-        }
+        if (ws.readyState !== ws.OPEN || !this.reserveSlot(ws)) return;
 
         const id = randomUUID();
-        // decodeTS は Transform を返すだけでこの時点では sendCallback を呼ばないが、
-        // 万一同期的に呼ばれても壊れないよう entry は後から差し込む
+        let readStream: internal.Readable | undefined;
         let entry: DataBroadcastingStream | null = null;
-        const tsStream = decodeTS({
-            sendCallback: msg => {
-                if (entry === null) {
-                    return;
-                }
-                this.send(entry, msg);
-            },
-            serviceId: param.demultiplexServiceId,
-            parsePES: false,
-        });
-
-        entry = {
-            id,
-            registeredAt: new Date(),
-            ws,
-            readStream,
-            tsStream,
-            closed: false,
+        let disconnected = false;
+        const onClose = (): void => {
+            disconnected = true;
+            if (entry !== null) this.close(entry);
         };
-
-        this.register(entry);
-
-        readStream.pause();
-        readStream.pipe(tsStream);
-        // tsStream は下流を持たない Transform なので、resume しないと内部バッファが詰まって読み出しが止まる
-        tsStream.resume();
-
-        readStream.on('error', err => {
-            this.log.system.error(`DataBroadcastingManageModel: read stream error: ${id}`);
-            this.log.system.error(err);
-            this.close(entry);
-        });
-        readStream.on('close', () => {
-            this.close(entry);
-        });
-
+        ws.once('close', onClose);
         ws.on('error', err => {
             this.log.system.error(`DataBroadcastingManageModel: ws error: ${id}`);
             this.log.system.error(err);
-            this.close(entry);
+            onClose();
+            if (entry === null && ws.readyState === ws.OPEN) ws.close(1011);
         });
-        ws.on('close', () => {
-            this.close(entry);
-        });
+
+        try {
+            readStream = await this.createSourceStream(param);
+            if (disconnected || ws.readyState !== ws.OPEN) {
+                readStream.destroy();
+                return;
+            }
+
+            const tsStream = loadDecodeTS()({
+                sendCallback: msg => {
+                    if (entry !== null) this.send(entry, msg);
+                },
+                serviceId: param.demultiplexServiceId,
+                parsePES: false,
+            });
+            const stream = { id, ws, readStream, tsStream, closed: false };
+            entry = stream;
+            this.streams.set(id, stream);
+            const onStreamError = (err: Error): void => {
+                this.log.system.error(`DataBroadcastingManageModel: stream error: ${id}`);
+                this.log.system.error(err);
+                this.close(stream);
+            };
+            readStream.on('error', onStreamError);
+            readStream.once('close', () => this.close(stream));
+            tsStream.on('error', onStreamError);
+            readStream.pause();
+            readStream.pipe(tsStream);
+            // 下流を持たない Transform 側を流し、内部バッファの詰まりを防ぐ。
+            tsStream.resume();
+        } catch (error) {
+            this.log.system.error('DataBroadcastingManageModel: failed to initialize stream');
+            this.log.system.error(error);
+            if (entry !== null) this.close(entry);
+            else readStream?.destroy();
+            if (!disconnected && ws.readyState === ws.OPEN) {
+                this.sendError(ws, 'DataBroadcastingSourceError');
+                ws.close(1011);
+            }
+        } finally {
+            this.startingCount -= 1;
+            if (entry === null) ws.off('close', onClose);
+        }
     }
 
     /**
@@ -160,27 +158,27 @@ export default class DataBroadcastingManageModel implements IDataBroadcastingMan
     }
 
     /**
-     * ストリームを登録する。上限を超えている場合は最も古いものを閉じる
-     * (web-bml の registerDataBroadcastingStream と同じ挙動)
-     * @param entry: DataBroadcastingStream
+     * ソースの取得を始める前に枠を確保する。稼働中の最古の接続を優先して閉じる。
+     * 準備中の要求だけで満席なら、次の要求でソースを追加取得しない。
      */
-    private register(entry: DataBroadcastingStream): void {
+    private reserveSlot(ws: WebSocket): boolean {
         const maxStreams = this.config.dataBroadcasting?.maxStreams ?? DataBroadcastingManageModel.DEFAULT_MAX_STREAMS;
-
-        if (this.streams.size >= maxStreams) {
-            const oldest = [...this.streams.values()].sort(
-                (a, b) => a.registeredAt.getTime() - b.registeredAt.getTime(),
-            )[0];
-            if (typeof oldest !== 'undefined') {
-                this.log.system.warn(
-                    `DataBroadcastingManageModel: max streams (${maxStreams}) exceeded. closing oldest: ${oldest.id}`,
-                );
-                this.sendError(oldest.ws, 'The maximum number of streams has been exceeded.');
-                this.close(oldest);
+        const limitMessage = 'The maximum number of streams has been exceeded.';
+        if (this.streams.size + this.startingCount >= maxStreams) {
+            const oldest = this.streams.values().next().value;
+            if (oldest === undefined) {
+                this.sendError(ws, limitMessage);
+                ws.close(4000);
+                return false;
             }
+            this.log.system.warn(
+                `DataBroadcastingManageModel: max streams (${maxStreams}) exceeded. closing oldest: ${oldest.id}`,
+            );
+            this.sendError(oldest.ws, limitMessage);
+            this.close(oldest);
         }
-
-        this.streams.set(entry.id, entry);
+        this.startingCount += 1;
+        return true;
     }
 
     /**
@@ -252,7 +250,6 @@ export default class DataBroadcastingManageModel implements IDataBroadcastingMan
         entry.readStream.unpipe();
         entry.readStream.destroy();
         entry.tsStream.unpipe();
-        entry.tsStream.removeAllListeners();
         entry.tsStream.destroy();
 
         if (entry.ws.readyState === entry.ws.OPEN || entry.ws.readyState === entry.ws.CONNECTING) {

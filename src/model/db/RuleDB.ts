@@ -1,3 +1,5 @@
+import type { EntityManager, QueryRunner } from 'typeorm';
+import { withRestoreTransaction } from '../../DBRestoreUtil';
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../api';
 import Rule from '../../db/entities/Rule';
@@ -30,38 +32,18 @@ export default class RuleDB implements IRuleDB {
      * @param items: RuleWithCnt[]
      * @return Promise<void>
      */
-    public async restore(items: RuleWithCnt[]): Promise<void> {
-        // get queryRunner
-        const connection = await this.op.getConnection();
-        const queryRunner = connection.createQueryRunner();
-
-        // start transaction
-        await queryRunner.startTransaction();
-
-        let hasError = false;
+    public async restore(items: RuleWithCnt[], sharedRunner?: QueryRunner): Promise<void> {
         try {
-            // 削除
-            await queryRunner.manager.createQueryBuilder().delete().from(Rule).execute();
-
-            // 挿入処理
-            for (const item of items) {
-                await queryRunner.manager.insert(Rule, this.convertRuleToDBRule(item));
-            }
-            await queryRunner.commitTransaction();
-        } catch (err: any) {
+            await withRestoreTransaction(this.op, sharedRunner, async queryRunner => {
+                await queryRunner.manager.createQueryBuilder().delete().from(Rule).execute();
+                for (const item of items) await queryRunner.manager.insert(Rule, this.convertRuleToDBRule(item));
+            });
+        } catch (error) {
             this.log.system.error(`RuleDB.restore error: failed to restore ${items.length} items`);
-            this.log.system.error(err);
-            hasError = err;
-            await queryRunner.rollbackTransaction();
-        } finally {
-            await queryRunner.release();
-        }
-
-        if (hasError) {
-            throw new Error('restore error');
+            this.log.system.error(error);
+            throw new Error('restore error', { cause: error });
         }
     }
-
     /**
      * ルールを1件挿入
      * @param rule apid.Rule | apid.AddRuleOption
@@ -561,8 +543,12 @@ export default class RuleDB implements IRuleDB {
      * @param option: apid.GetRuleOption
      * @return Promise<[apid.Rule[], number]>
      */
-    public async findAll(option: apid.GetRuleOption, isNeedCnt: boolean = false): Promise<[apid.Rule[], number]> {
-        const connection = await this.op.getConnection();
+    public async findAll(
+        option: apid.GetRuleOption,
+        isNeedCnt: boolean = false,
+        manager?: EntityManager,
+    ): Promise<[apid.Rule[], number]> {
+        const connection = manager ?? (await this.op.getConnection());
 
         let queryBuilder = connection.getRepository(Rule).createQueryBuilder('rule');
 

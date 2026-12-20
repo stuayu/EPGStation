@@ -333,16 +333,16 @@ class RecordedManageModel implements IRecordedManageModel {
             try {
                 recordedId = await this.createRecordedFromUploadedTsFile(option);
                 isNewRecorded = true;
-            } catch (err: any) {
-                await RecordedManageModel.unlinkUploadedFile(option);
-                throw err;
+            } catch (error) {
+                await RecordedManageModel.unlinkRejectedUpload(option);
+                throw error;
             }
         }
 
         // 指定された番組情報を取得
         const recorded = await this.recordedDB.findId(recordedId);
         if (recorded === null) {
-            await RecordedManageModel.unlinkUploadedFile(option);
+            await RecordedManageModel.unlinkRejectedUpload(option);
             throw new Error('RecordedIdIsNull');
         }
 
@@ -350,9 +350,7 @@ class RecordedManageModel implements IRecordedManageModel {
         const parentDirPath = this.videoUtil.getParentDirPath(option.parentDirectoryName);
         if (parentDirPath === null) {
             this.log.system.error(`parent directory is null: ${option.parentDirectoryName}`);
-            if (typeof option.filePath !== 'undefined') {
-                await FileUtil.unlink(option.filePath).catch(() => {});
-            }
+            await RecordedManageModel.unlinkRejectedUpload(option);
             throw new Error('ParentDirectoryIsNull');
         }
 
@@ -388,81 +386,50 @@ class RecordedManageModel implements IRecordedManageModel {
             throw new Error('File path could not be determined');
         }
 
-        if (typeof option.localFilePath !== 'undefined') {
-            // アップロードファイルのローカルデータを直接EPGStationファイル内の録画管理フォルダに移動
-            try {
-                this.log.system.info(`move file ${option.localFilePath} -> ${filePath}`);
-                await FileUtil.rename(option.localFilePath, filePath);
-            } catch (error) {
-                // move を試す
-                try {
-                    await FileUtil.move(option.localFilePath, filePath);
-                } catch (e: any) {
-                    this.log.system.error('move file error');
-                    this.log.system.error(e);
-                    await FileUtil.unlink(option.localFilePath).catch(() => {});
-
-                    throw new Error('FileMoveError');
-                }
-            }
-        } else {
-            // アップロードされたファイルを保存先へ移動する
-            if (typeof option.filePath === 'undefined') {
-                throw new Error('File path could not be determined');
-            }
-            try {
-                this.log.system.info(`move file ${option.filePath} -> ${filePath}`);
-                await FileUtil.rename(option.filePath, filePath);
-            } catch (err: any) {
-                // move を試す
-                try {
-                    await FileUtil.move(option.filePath, filePath);
-                } catch (e: any) {
-                    this.log.system.error('move file error');
-                    this.log.system.error(e);
-                    await FileUtil.unlink(option.filePath).catch(() => {});
-
-                    throw new Error('FileMoveError');
-                }
-            }
+        const uploadSourcePath = option.localFilePath ?? option.filePath;
+        if (typeof uploadSourcePath === 'undefined') {
+            throw new Error('File path could not be determined');
         }
 
-        // CM検出の判定JSONがある動画だけ、EPGStation所有のチャプターと判定材料も一緒に移動する。
-        const sourceVideoPath = option.localFilePath ?? option.filePath;
-        if (typeof sourceVideoPath === 'string') {
-            const sourceSidecars = CmDetectionFileUtil.getOwnedSidecarPaths(sourceVideoPath);
-            for (const sidecarPath of sourceSidecars) {
-                const destinationPath =
-                    sidecarPath === CmDetectionFileUtil.getEvidencePath(sourceVideoPath)
-                        ? CmDetectionFileUtil.getEvidencePath(filePath)
-                        : ChapterFileUtil.getChapterFilePath(filePath);
-                try {
-                    await FileUtil.rename(sidecarPath, destinationPath);
-                } catch (error) {
-                    try {
-                        await FileUtil.move(sidecarPath, destinationPath);
-                    } catch (moveError) {
-                        this.log.system.warn(`failed to move CM detection sidecar: ${sidecarPath}`);
-                        this.log.system.warn(moveError);
-                    }
+        try {
+            this.log.system.info(`move file ${uploadSourcePath} -> ${filePath}`);
+            try {
+                await FileUtil.linkNoReplace(uploadSourcePath, filePath);
+            } catch (linkError) {
+                this.log.system.debug('hardlink unavailable, copying uploaded video');
+                this.log.system.debug(linkError);
+                await FileUtil.copyFileNoReplace(uploadSourcePath, filePath);
+            }
+        } catch (error) {
+            this.log.system.error('move file error');
+            this.log.system.error(error);
+            throw new Error('FileMoveError', { cause: error });
+        }
+
+        // 判定 JSON は録画名を書き換えるため、移動元と inode を共有しない。
+        const copiedSidecars: string[] = [];
+        const evidencePath = CmDetectionFileUtil.getEvidencePath(uploadSourcePath);
+        for (const sourcePath of CmDetectionFileUtil.getOwnedSidecarPaths(uploadSourcePath)) {
+            const isEvidence = sourcePath === evidencePath;
+            const destinationPath = isEvidence
+                ? CmDetectionFileUtil.getEvidencePath(filePath)
+                : ChapterFileUtil.getChapterFilePath(filePath);
+            try {
+                await FileUtil.copyFileNoReplace(sourcePath, destinationPath);
+                if (isEvidence) {
+                    const evidence = JSON.parse(await fs.promises.readFile(destinationPath, 'utf8'));
+                    evidence.videoFileName = path.basename(filePath);
+                    await fs.promises.writeFile(destinationPath, JSON.stringify(evidence, null, 2), 'utf8');
                 }
-                if (
-                    sidecarPath === CmDetectionFileUtil.getEvidencePath(sourceVideoPath) &&
-                    fs.existsSync(destinationPath)
-                ) {
-                    try {
-                        const evidence = JSON.parse(await fs.promises.readFile(destinationPath, 'utf8'));
-                        evidence.videoFileName = path.basename(filePath);
-                        await fs.promises.writeFile(destinationPath, JSON.stringify(evidence, null, 2), 'utf8');
-                    } catch (error) {
-                        this.log.system.warn(`failed to update CM detection sidecar owner: ${destinationPath}`);
-                        this.log.system.warn(error);
-                    }
-                }
+                copiedSidecars.push(sourcePath);
+            } catch (error) {
+                this.log.system.warn(`failed to copy CM detection sidecar: ${sourcePath}`);
+                this.log.system.warn(error);
             }
         }
 
         // DB に反映
+        let registeredVideoFileId: apid.VideoFileId | null = null;
         try {
             const fileName = path.basename(filePath);
             const videoFileId = await this.addVideoFile({
@@ -478,6 +445,17 @@ class RecordedManageModel implements IRecordedManageModel {
                 type: option.fileType,
                 name: option.viewName,
             });
+            registeredVideoFileId = videoFileId;
+            await FileUtil.unlink(uploadSourcePath).catch(err => {
+                this.log.system.warn(`uploaded source remains after registration: ${uploadSourcePath}`);
+                this.log.system.warn(err);
+            });
+            for (const sourcePath of copiedSidecars) {
+                await FileUtil.unlink(sourcePath).catch(err => {
+                    this.log.system.warn(`CM detection sidecar source remains after registration: ${sourcePath}`);
+                    this.log.system.warn(err);
+                });
+            }
 
             // TS の PSI/SI 解析 + ffprobe による実測メタデータの取得 (失敗しても登録は成功のまま)
             await this.videoFileAnalyzeModel.analyzeAll(videoFileId);
@@ -486,9 +464,10 @@ class RecordedManageModel implements IRecordedManageModel {
             const needsCreateThumbnail = typeof recorded.thumbnails === 'undefined' || recorded.thumbnails.length === 0;
             this.recordedEvent.emitAddUploadedVideoFile(videoFileId, needsCreateThumbnail, recordedId);
         } catch (err: any) {
-            await FileUtil.unlink(filePath).catch(() => {});
+            this.log.system.error(`uploaded video could not be registered; preserving file for recovery: ${filePath}`);
+            this.log.system.error(err);
             // 自動生成した番組情報は動画が登録できなければ残す意味が無い
-            if (isNewRecorded === true) {
+            if (isNewRecorded === true && registeredVideoFileId === null) {
                 await this.delete(recordedId, true).catch(() => {});
             }
             throw err;
@@ -623,11 +602,9 @@ class RecordedManageModel implements IRecordedManageModel {
         }
     }
 
-    /**
-     * アップロード済みの一時ファイルを削除する (登録に失敗した場合の後始末)
-     */
-    private static async unlinkUploadedFile(option: UploadedVideoFileOption): Promise<void> {
-        if (typeof option.filePath !== 'undefined') {
+    /** 事前検証で拒否した multipart 一時ファイルだけを削除する。 */
+    private static async unlinkRejectedUpload(option: UploadedVideoFileOption): Promise<void> {
+        if (option.localFilePath === undefined && option.filePath !== undefined) {
             await FileUtil.unlink(option.filePath).catch(() => {});
         }
     }

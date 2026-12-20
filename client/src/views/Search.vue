@@ -69,6 +69,8 @@ interface PageInfo {
 class Search extends Vue {
     public isShow: boolean = false;
     public isVisible: boolean = false;
+    // 画面の世代: URL 変更と破棄ごとに進め、古い画面の非同期処理・表示・通知・画面遷移を止める
+    private viewGeneration: number = 0;
     public savingRule = false;
     private originalRuleDraft: string | null = null;
 
@@ -115,12 +117,23 @@ class Search extends Vue {
     public beforeUnmount(): void {
         // socket.io イベント
         this.socketIoModel.offUpdateState(this.onUpdateStatus);
+        // 破棄後に残っている非同期処理・nextTick が画面に反映されないよう世代を進める
+        this.viewGeneration++;
         window.removeEventListener('beforeunload', this.onBeforeUnload);
 
         this.isShow = false;
     }
 
+    /**
+     * 開始時の世代がまだ現在の画面のものかを返す
+     * @param generation: number 処理開始時の viewGeneration
+     */
+    private isCurrentView(generation: number): boolean {
+        return generation === this.viewGeneration;
+    }
+
     public async search(needsScroll: boolean = true): Promise<void> {
+        const generation = this.viewGeneration;
         this.searchState.prepSearch();
         this.clearPeriodState();
 
@@ -128,18 +141,24 @@ class Search extends Vue {
         try {
             await this.searchState.fetchSearchResult();
         } catch (err) {
-            this.snackbarState.open({
-                color: 'error',
-                text: '検索に失敗',
-            });
             console.error(err);
+            // 古い画面の失敗は通知しない
+            if (this.isCurrentView(generation) === true) {
+                this.snackbarState.open({
+                    color: 'error',
+                    text: '検索に失敗',
+                });
+            }
 
             return;
         }
 
-        // 検索後にスクロール
-        if (needsScroll === true) {
+        // 検索後にスクロール (await 中に画面が変わっていれば行わない)
+        if (needsScroll === true && this.isCurrentView(generation) === true) {
             this.$nextTick(() => {
+                if (this.isCurrentView(generation) === false) {
+                    return;
+                }
                 this.scrollToElementHead(this.$refs.searchResult as ComponentPublicInstance);
             });
         }
@@ -179,6 +198,7 @@ class Search extends Vue {
 
     private clearPeriodState(): void {
         this.searchState.isShowPeriod = false;
+        // 世代に関係なく必ず戻す (isShowPeriod は画面をまたいで残る共有フラグのため、戻し損ねると期間入力が消えたままになる)
         this.$nextTick(() => {
             this.searchState.isShowPeriod = true;
         });
@@ -204,6 +224,7 @@ class Search extends Vue {
 
     private async saveRule(update: boolean): Promise<void> {
         if (this.savingRule) return;
+        const generation = this.viewGeneration;
         this.savingRule = true;
         const verb = update ? '更新' : '追加';
         const submitted = this.isRuleEditor ? this.captureRuleDraft() : null;
@@ -213,6 +234,11 @@ class Search extends Vue {
             this.snackbarState.open({ color: 'success', text: `ルール${verb}に成功` });
             await Util.sleep(1000);
             // A successful save is not an unsaved exit. The caller has not changed routes yet.
+            // 保存中に別の画面へ移った場合 (同じ URL へ戻った場合も含む) は、その画面から戻らない
+            if (this.isCurrentView(generation) === false) {
+                this.savingRule = false;
+                return;
+            }
             this.originalRuleDraft = submitted;
             this.savingRule = false;
             // If anything changed during the request, do not silently discard it.
@@ -240,9 +266,13 @@ class Search extends Vue {
      * socket.io による状態更新通知時呼ばれる
      */
     private async updateSocketIoState(): Promise<void> {
+        const generation = this.viewGeneration;
         if (this.searchState.isTimeSpecification === false) {
             // 検索情報更新
             await this.searchState.fetchSearchResult().catch(err => {
+                if (this.isCurrentView(generation) === false) {
+                    return;
+                }
                 this.snackbarState.open({
                     color: 'error',
                     text: '検索情報更新に失敗',
@@ -251,6 +281,9 @@ class Search extends Vue {
         } else if (this.searchState.isEditingRule() === true) {
             // 時刻予約ルールの予約情報更新
             await this.searchState.fetchRuleReserves().catch(err => {
+                if (this.isCurrentView(generation) === false) {
+                    return;
+                }
                 this.snackbarState.open({
                     color: 'error',
                     text: '予約情報更新に失敗',
@@ -317,7 +350,14 @@ class Search extends Vue {
         this.isVisible = false;
         this.isShow = false;
 
+        const generation = ++this.viewGeneration;
+
         this.$nextTick(async () => {
+            // 描画待ちの間に画面が変わった (別 URL へ移った / 破棄された) 場合は何もしない
+            if (this.isCurrentView(generation) === false) {
+                return;
+            }
+
             let ruleId: apid.RuleId | null = null;
             let isQuerySearch: boolean = false;
 
@@ -330,8 +370,15 @@ class Search extends Vue {
                     ruleId = parseInt(this.$route.query.rule as string, 10);
 
                     await this.searchState.init(ruleId);
+                    // 読み込み中に別の画面へ移った場合、古い画面の後続処理を行わない
+                    if (this.isCurrentView(generation) === false) {
+                        return;
+                    }
                 } else {
                     await this.searchState.init();
+                    if (this.isCurrentView(generation) === false) {
+                        return;
+                    }
 
                     // query による検索であれば値をセットする
                     const queryOption: QuerySearchOption = {};
@@ -354,11 +401,18 @@ class Search extends Vue {
                     }
                 }
             } catch (err) {
-                this.snackbarState.open({
-                    color: 'error',
-                    text: '初期化失敗',
-                });
                 console.error(err);
+                if (this.isCurrentView(generation) === true) {
+                    this.snackbarState.open({
+                        color: 'error',
+                        text: '初期化失敗',
+                    });
+                }
+            }
+
+            // init 失敗後も、画面が変わっていれば後続処理を行わない
+            if (this.isCurrentView(generation) === false) {
+                return;
             }
 
             // ページ情報の復元が必要か?
@@ -369,10 +423,12 @@ class Search extends Vue {
                         // 時刻ルール
                         await this.searchState.fetchRuleReserves().catch(err => {
                             console.error(err);
-                            this.snackbarState.open({
-                                color: 'error',
-                                text: '予約情報取得に失敗',
-                            });
+                            if (this.isCurrentView(generation) === true) {
+                                this.snackbarState.open({
+                                    color: 'error',
+                                    text: '予約情報取得に失敗',
+                                });
+                            }
                         });
                     } else {
                         // EPGルール
@@ -408,10 +464,12 @@ class Search extends Vue {
                         // 時刻ルール
                         await this.searchState.fetchRuleReserves().catch(err => {
                             console.error(err);
-                            this.snackbarState.open({
-                                color: 'error',
-                                text: '予約情報取得に失敗',
-                            });
+                            if (this.isCurrentView(generation) === true) {
+                                this.snackbarState.open({
+                                    color: 'error',
+                                    text: '予約情報取得に失敗',
+                                });
+                            }
                         });
                     } else {
                         // EPGルール
@@ -427,8 +485,16 @@ class Search extends Vue {
                 }
             }
 
+            // 検索・予約情報の読み込み後に画面が変わっていた場合は、表示・スクロール・完了通知を行わない
+            if (this.isCurrentView(generation) === false) {
+                return;
+            }
+
             // Genre の表示が更新されないので cloneDeep で描画を更新させる
             this.$nextTick(() => {
+                if (this.isCurrentView(generation) === false) {
+                    return;
+                }
                 if (this.searchState.searchOption === null || typeof this.searchState.searchOption.genres === 'undefined') {
                     return;
                 }
@@ -442,6 +508,9 @@ class Search extends Vue {
 
             // データ取得完了を通知
             this.$nextTick(async () => {
+                if (this.isCurrentView(generation) === false) {
+                    return;
+                }
                 await this.scrollState.emitDoneGetData();
             });
         });

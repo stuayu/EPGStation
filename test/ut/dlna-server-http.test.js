@@ -281,7 +281,7 @@ test('録画は Range を 200 / 206 / 416 で返し、HEAD は本文を送らな
             assert.equal(unsatisfiable.status, 416);
             assert.equal(unsatisfiable.headers['content-range'], 'bytes */1000');
 
-            const head = await request(srv.port, { method: 'HEAD', pathname: '/media/1' });
+            const head = await request(srv.port, { method: 'HEAD', pathname: '/media/1', headers: { range: 'bytes=0-99' } });
             assert.equal(head.status, 200);
             assert.equal(head.headers['content-length'], '1000');
             assert.equal(head.body, '');

@@ -96,11 +96,8 @@ class GuideState implements IGuideState {
     /**
      * 追いかけ中判定用のシリーズタイトル集合を取得する (簡易実装のため取得失敗時は握りつぶす)
      */
-    private async loadFollowingTitleSet(): Promise<void> {
-        if (this.isFollowingIndicatorEnabled() === false) {
-            this.followingTitleSet = null;
-            return;
-        }
+    private async loadFollowingTitleSet(): Promise<Set<string> | null> {
+        if (this.isFollowingIndicatorEnabled() === false) return null;
 
         try {
             // GET /api/series の limit には上限があるため、上限件数までページングして集める
@@ -112,11 +109,11 @@ class GuideState implements IGuideState {
                 offset += limit;
                 if (result.items.length < limit || offset >= result.total) break;
             }
-            this.followingTitleSet = titles;
+            return titles;
         } catch (err) {
             // インジケータはベストエフォート表示のため取得失敗時は非表示扱いにする
             console.error(err);
-            this.followingTitleSet = null;
+            return null;
         }
     }
 
@@ -136,6 +133,7 @@ class GuideState implements IGuideState {
      * データクリア
      */
     public clearDate(): void {
+        this.fetchGeneration++;
         this.displayRange = null;
         this.startAt = 0;
         this.endAt = 0;
@@ -161,35 +159,36 @@ class GuideState implements IGuideState {
      * 番組表データの取得
      * @param option
      */
-    public async fetchGuide(option: FetchGuideOption): Promise<void> {
-        this.regionName = null;
-
-        // 開始時刻設定
-        this.startTime = typeof option.time !== 'undefined' ? option.time : DateUtil.format(DateUtil.getJaDate(new Date()), 'YYMMddhh');
-        const startAt = this.getStartTime(this.startTime);
+    public async fetchGuide(option: FetchGuideOption): Promise<boolean> {
+        const generation = ++this.fetchGeneration;
+        const startTime = typeof option.time !== 'undefined' ? option.time : DateUtil.format(DateUtil.getJaDate(new Date()), 'YYMMddhh');
+        const startAt = this.getStartTime(startTime);
         let endAt: number;
+        let timeLength: number;
+        let schedules: apid.Schedule[];
+        let regionName: string | null = null;
 
         if (typeof option.channelId === 'undefined') {
             // 放送局指定ではない
             endAt = startAt + option.length * 60 * 60 * 1000;
 
             // 表示時刻長を記録
-            this.timeLength = option.length;
-
-            this.schedules = this.filterSchedules(await this.scheduleApiModel.getSchedules(this.createScheduleOption(option, startAt, endAt)), option);
+            timeLength = option.length;
+            schedules = this.filterSchedules(await this.scheduleApiModel.getSchedules(this.createScheduleOption(option, startAt, endAt)), option);
+            if (generation !== this.fetchGeneration) return false;
 
             // 地域別・系列別番組表のときはグループ名をタイトルに出す
-            this.regionName =
-                this.schedules.length === 0
+            regionName =
+                schedules.length === 0
                     ? null
                     : typeof option.affiliation !== 'undefined'
-                      ? (this.schedules[0].channel.affiliation?.name ?? null)
+                      ? (schedules[0].channel.affiliation?.name ?? null)
                       : typeof option.region !== 'undefined'
-                        ? (this.schedules[0].channel.region?.name ?? null)
+                        ? (schedules[0].channel.region?.name ?? null)
                         : null;
         } else {
             // 放送局指定
-            this.timeLength = GuideState.SINGLE_STATION_LENGTH;
+            timeLength = GuideState.SINGLE_STATION_LENGTH;
             endAt = startAt + 60 * 60 * GuideState.SINGLE_STATION_LENGTH * 1000 * GuideState.SINGLE_STATION_GET_DAYS;
 
             const scheduleOption: apid.ChannelScheduleOption = {
@@ -203,26 +202,33 @@ class GuideState implements IGuideState {
                 scheduleOption.isFree = true;
             }
 
-            this.schedules = await this.scheduleApiModel.getChannelSchedule(scheduleOption);
+            schedules = await this.scheduleApiModel.getChannelSchedule(scheduleOption);
+            if (generation !== this.fetchGeneration) return false;
         }
 
-        this.startAt = startAt;
-        this.endAt = endAt;
-
-        // 予約情報取得
+        let reserveIndex: ReserveStateItemIndex;
         try {
-            this.reserveIndex = await this.reserveUtil.getReserveIndex({
-                startAt,
-                endAt,
-            });
+            reserveIndex = await this.reserveUtil.getReserveIndex({ startAt, endAt });
         } catch (error) {
+            if (generation !== this.fetchGeneration) return false;
             if (isOfflineStartup() === false) throw error;
             // 予約情報は番組表の補助表示。オフラインでは保存済み番組を優先する。
-            this.reserveIndex = {};
+            reserveIndex = {};
         }
+        if (generation !== this.fetchGeneration) return false;
 
-        // 追いかけ中インジケータ用のシリーズタイトル取得 (機能フラグ・設定 OFF なら何もしない)
-        await this.loadFollowingTitleSet();
+        const followingTitleSet = await this.loadFollowingTitleSet();
+        if (generation !== this.fetchGeneration) return false;
+
+        this.regionName = regionName;
+        this.startTime = startTime;
+        this.timeLength = timeLength;
+        this.schedules = schedules;
+        this.startAt = startAt;
+        this.endAt = endAt;
+        this.reserveIndex = reserveIndex;
+        this.followingTitleSet = followingTitleSet;
+        return true;
     }
 
     /**
@@ -279,74 +285,74 @@ class GuideState implements IGuideState {
      * @return Promise<boolean> 追加できた場合は true
      */
     public async appendGuide(option: FetchGuideOption): Promise<boolean> {
-        if (this.endAt === 0 || this.schedules.length === 0) {
-            return false;
-        }
+        if (this.endAt === 0 || this.schedules.length === 0) return false;
+        const generation = this.fetchGeneration;
 
         if (typeof option.channelId !== 'undefined') {
             const startAt = this.endAt;
             const days = GuideState.SINGLE_STATION_GET_DAYS;
-            const scheduleOption: apid.ChannelScheduleOption = { startAt, days, isHalfWidth: option.isHalfWidth, channelId: option.channelId };
+            const scheduleOption: apid.ChannelScheduleOption = {
+                startAt,
+                days,
+                isHalfWidth: option.isHalfWidth,
+                channelId: option.channelId,
+            };
             if (this.settingModel.getSavedValue().isShowOnlyFreePrograms === true) scheduleOption.isFree = true;
-            const schedules = await this.scheduleApiModel.getChannelSchedule(scheduleOption);
+            const fetched = await this.scheduleApiModel.getChannelSchedule(scheduleOption);
+            if (generation !== this.fetchGeneration) return false;
+
             const existingIds = new Set(this.schedules.flatMap(schedule => schedule.programs.map(program => program.id)));
+            const additions: apid.Schedule[] = [];
             let added = 0;
-            for (const schedule of schedules) {
-                schedule.programs = schedule.programs.filter(program => !existingIds.has(program.id));
-                added += schedule.programs.length;
-                if (schedule.programs.length > 0) this.schedules.push(schedule);
+            for (const schedule of fetched) {
+                const programs = schedule.programs.filter(program => !existingIds.has(program.id));
+                added += programs.length;
+                if (programs.length > 0) additions.push({ ...schedule, programs });
             }
             const append = resolveSingleStationAppend({ startAt, days, added });
             if (append === null) return false;
+            const reserveIndex = await this.reserveUtil.getReserveIndex({
+                startAt: this.startAt,
+                endAt: append.endAt,
+            });
+            if (generation !== this.fetchGeneration) return false;
+            this.schedules.push(...additions);
             this.endAt = append.endAt;
             this.timeLength = append.timeLength;
-            this.reserveIndex = await this.reserveUtil.getReserveIndex({ startAt: this.startAt, endAt: this.endAt });
+            this.reserveIndex = reserveIndex;
             return added > 0;
         }
 
         // 上限を超えたら打ち切る (EPG は 8 日程度先までしか無いため無制限には伸ばさない)
-        if (this.timeLength >= GuideState.MAX_TIME_LENGTH) {
-            return false;
-        }
+        if (this.timeLength >= GuideState.MAX_TIME_LENGTH) return false;
 
         const startAt = this.endAt;
         const endAt = startAt + option.length * 60 * 60 * 1000;
+        const fetched = this.filterSchedules(await this.scheduleApiModel.getSchedules(this.createScheduleOption(option, startAt, endAt)), option);
+        if (generation !== this.fetchGeneration) return false;
 
-        const schedules = this.filterSchedules(await this.scheduleApiModel.getSchedules(this.createScheduleOption(option, startAt, endAt)), option);
-
-        // 表示中の放送局へ番組を追加する (並び順を変えないため新しい放送局は追加しない)
-        const index: { [channelId: number]: apid.Schedule } = {};
-        for (const schedule of this.schedules) {
-            index[schedule.channel.id] = schedule;
+        // 表示中の放送局だけをコピーし、予約情報が揃うまで共有状態を更新しない。
+        const additionsByChannel = new Map<number, apid.ScheduleProgramItem[]>();
+        for (const schedule of fetched) {
+            const existing = this.schedules.find(current => current.channel.id === schedule.channel.id);
+            if (existing === undefined) continue;
+            const programIds = new Set(existing.programs.map(program => program.id));
+            const additions = schedule.programs.filter(program => !programIds.has(program.id));
+            if (additions.length > 0) additionsByChannel.set(schedule.channel.id, additions);
         }
-
-        let addedCnt = 0;
-        for (const schedule of schedules) {
-            const target = index[schedule.channel.id];
-            if (typeof target === 'undefined') {
-                continue;
-            }
-
-            const programIds = new Set(target.programs.map(p => p.id));
-            for (const program of schedule.programs) {
-                // 境界をまたぐ番組は両方の取得結果に含まれるため重複を除く
-                if (programIds.has(program.id) === true) {
-                    continue;
-                }
-                target.programs.push(program);
-                addedCnt++;
-            }
-        }
-
-        this.endAt = endAt;
-        this.timeLength += option.length;
-
-        // 予約情報は表示範囲全体で取り直す
-        this.reserveIndex = await this.reserveUtil.getReserveIndex({
-            startAt: this.startAt,
-            endAt: this.endAt,
+        const addedCnt = [...additionsByChannel.values()].reduce((total, additions) => total + additions.length, 0);
+        const schedules = this.schedules.map(schedule => {
+            const additions = additionsByChannel.get(schedule.channel.id) ?? [];
+            return additions.length === 0 ? schedule : { ...schedule, programs: [...schedule.programs, ...additions] };
         });
+        const endTimeLength = this.timeLength + option.length;
+        const reserveIndex = await this.reserveUtil.getReserveIndex({ startAt: this.startAt, endAt });
+        if (generation !== this.fetchGeneration) return false;
 
+        this.schedules = schedules;
+        this.endAt = endAt;
+        this.timeLength = endTimeLength;
+        this.reserveIndex = reserveIndex;
         return addedCnt > 0;
     }
 
@@ -736,10 +742,10 @@ class GuideState implements IGuideState {
      * @reutn Promise<void>
      */
     public async updateReserves(): Promise<void> {
-        const newReserveIndex = await this.reserveUtil.getReserveIndex({
-            startAt: this.startAt,
-            endAt: this.endAt,
-        });
+        const generation = this.fetchGeneration;
+        const { startAt, endAt } = this;
+        const newReserveIndex = await this.reserveUtil.getReserveIndex({ startAt, endAt });
+        if (generation !== this.fetchGeneration) return;
 
         // 古い予約情報の class を削除
         for (const programId in this.reserveIndex) {

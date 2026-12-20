@@ -62,8 +62,11 @@ export default class WatchHistoryApiModel implements IWatchHistoryApiModel {
     }
     public async get(id: apid.VideoFileId): Promise<apid.WatchHistory | null> {
         this.enabled();
-        const h = await this.db.findByVideoFileId(id);
-        return h === null ? null : this.api(h);
+        const history = await this.db.findByVideoFileId(id);
+        if (history === null) return null;
+
+        const video = await this.videos.findId(id);
+        return video !== null && video.recordedId === history.recordedId ? this.api(history) : null;
     }
     public async update(id: apid.VideoFileId, o: apid.UpdatePlaybackPositionOption): Promise<apid.WatchHistory | null> {
         this.enabled();
@@ -79,7 +82,7 @@ export default class WatchHistoryApiModel implements IWatchHistoryApiModel {
         // watched への遷移をトリガーに Annict 視聴記録同期をキューへ積む (§5.5, opt-in)
         // enqueueFromWatchHistory() は annictSync フラグが無効なら何もせず、失敗しても
         // ここでは無視する (視聴履歴の更新自体は成功させる: 障害分離)
-        if (h.status === 'watched' && previous?.status !== 'watched') {
+        if (h.status === 'watched' && (previous?.recordedId !== v.recordedId || previous.status !== 'watched')) {
             this.annictSyncQueue.enqueueFromWatchHistory(h.recordedId);
         }
         return this.api(h);

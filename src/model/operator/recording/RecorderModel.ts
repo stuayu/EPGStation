@@ -724,7 +724,7 @@ class RecorderModel implements IRecorderModel {
         // 保存先を取得
         const recPath =
             this.resumeInfo === null
-                ? await this.recordingUtil.getRecPath(this.reserve, true)
+                ? await this.recordingUtil.getRecPath(this.reserve, true, true)
                 : {
                       parendDir: this.config.recorded.find(
                           dir => dir.name === this.resumeInfo!.videoFile.parentDirectoryName,

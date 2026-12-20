@@ -1,0 +1,299 @@
+baseline: f1e2a182
+source_audit: V14-V27
+source_url: https://chatgpt.com/share/6b0f5406-1e88-83ec-849d-d9611d6aa34e
+items:
+  - id: QC-001
+    priority: P0
+    severity: critical
+    status: VERIFIED
+    reported_ids: [BUG-030, BUG-108]
+    reported_candidates: [BUG-028, BUG-031]
+    trigger: 録画移動先の同名ファイル、DBパス更新の失敗、または副ファイルの衝突
+    impact: 既存ファイルの上書き、移動元の消失、DBと実ファイルの不整合
+    paths: [src/util/FileUtil.ts, src/model/operator/recording/RecordingUtilModel.ts, src/model/operator/recorded/RecordedManageModel.ts]
+    root_cause: 排他公開やDB更新前の移動元保持が徹底されていなかった
+    reproduction: 一時ディレクトリで同名ファイルを作成し、DB更新に拒否を注入する
+    fix: 確定済みファイルを排他的に公開し、DB確定後に元ファイルを削除する
+    verification: file-util、recording-util-model-move、recorded-upload-auto-detect
+    dependencies: []
+    commit: null
+  - id: QC-002
+    priority: P0
+    severity: critical
+    status: VERIFIED
+    trigger: エンコード結果の登録失敗または元録画と同じ inode の出力
+    impact: 元録画または唯一の映像ファイルの消失
+    paths: [src/model/service/encode/EncodeFinishModel.ts, src/model/service/encode/EncoderModel.ts]
+    root_cause: 入れ替え結果を確認する前に元データや同一物理ファイルを削除した
+    reproduction: 登録失敗を注入し、一時ファイルのハードリンクを出力として渡す
+    fix: 登録と解析の成功を確認し、元ファイルと同一なら削除しない
+    verification: encode-finish-model、encoder-output-validation
+    dependencies: []
+    commit: null
+  - id: QC-003
+    priority: P0
+    severity: critical
+    status: VERIFIED
+    reported_candidates: [BUG-068, BUG-069]
+    trigger: バックアップ復元中に後段のテーブルで失敗
+    impact: 既存DBと復元DBが混在する
+    paths: [src/DBTools.ts, src/DBRestoreUtil.ts]
+    root_cause: テーブルごとに確定し、全体でロールバックできなかった
+    reproduction: 一時SQLiteで複数のテーブルを変更し、後段の制約違反を注入する
+    fix: 共通トランザクションと事前検証を適用し、未収録の参照データがある既存DBを拒否する
+    verification: db-restore-util、db-restore-atomicity
+    dependencies: []
+    commit: null
+    unverified: [MySQLの実サーバーによる復元]
+  - id: QC-004
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_candidates: [BUG-004]
+    trigger: IndexedDBの個別要求成功後にトランザクションがabort
+    impact: 保存成功の誤表示、キャッシュ容量判定の競合
+    paths: [client/src/util/IndexedDbTransaction.ts, client/src/util/OfflineApiCache.ts, client/src/services/OfflineVideoStorage.ts]
+    root_cause: トランザクション確定前に成功を返していた
+    reproduction: テストで個別要求の成功後にabortを発火する
+    fix: completeを待ち、キャッシュの読み込みと保存を同じreadwriteにまとめる
+    verification: client-indexeddb-commit
+    dependencies: []
+    commit: null
+  - id: QC-005
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_ids: [BUG-096]
+    trigger: オフライン保存の待ち行列中にHTTP切断
+    impact: 使われないエンコード開始と枠消費
+    paths: [src/model/api/video/OfflineVideoApiModel.ts, 'src/model/service/api/videos/{videoFileId}/offline.ts']
+    root_cause: 待ち行列へHTTP切断を伝えていなかった
+    reproduction: 3枠を埋め、4件目をabortして1枠を開ける
+    fix: 待ち行列を取り消し可能にし、空き枠は先頭へ直接渡す
+    verification: offline-video-api-model、offline-route
+    dependencies: []
+    commit: null
+  - id: QC-006
+    priority: P0
+    severity: high
+    status: VERIFIED
+    trigger: stream1とstream10のディスクHLS配信が並行
+    impact: 他配信ファイルの削除と準備完了の誤判定
+    paths: [src/model/service/stream/base/StreamBaseModel.ts, src/model/service/stream/util/HLSFileOwnership.ts]
+    root_cause: 数字列全体ではなくファイル名部分一致で所有権を判定
+    reproduction: 一時領域に両IDのファイルを置き、stream1の停止を実行する
+    fix: ファイル名から配信IDを厳密に取り出し、古い準備確認とkeepを無効化する
+    verification: hls-file-ownership
+    dependencies: []
+    commit: null
+  - id: QC-007
+    priority: P1
+    severity: high
+    status: VERIFIED
+    trigger: DLNA受信の同一完了通知が登録中に二度届く
+    impact: 登録処理の二重実行
+    paths: [src/model/transfer/TransferJobManageModel.ts]
+    root_cause: VERIFYINGへの同一状態遷移が登録を再起動した
+    reproduction: 最初のregistrarを止めた状態で同じ完了通知を二度送る
+    fix: 同一ジョブの登録だけをまとめ、開始時と完了時に状態を確認する
+    verification: transfer-job-manage-model
+    dependencies: []
+    commit: null
+  - id: QC-008
+    priority: P1
+    severity: high
+    status: VERIFIED
+    trigger: 本番依存グラフに修正済みの既知アドバイザリが残る
+    impact: npm auditで指摘された依存経路
+    paths: [package.json, client/package.json]
+    root_cause: 旧版のAxios、Multer、Vue、Vite
+    reproduction: npm audit --omit=dev を両パッケージで実行する
+    fix: 修正版を同メジャー内で固定する
+    verification: npm audit、型検査、UT、ITA、ITB、Playwright
+    dependencies: []
+    commit: null
+  - id: QC-009
+    priority: P1
+    severity: high
+    status: VERIFIED
+    area: 話数の共有視聴状態のNULL一意制約
+    reported_ids: [BUG-074, BUG-135]
+    reported_candidates: [BUG-075]
+    trigger: 同じ話数を匿名の並行要求で更新する
+    impact: 一つの共有枠に重複行が残る
+    paths: [src/db/entities/EpisodeWatchState.ts, src/model/db/EpisodeWatchStateDB.ts, src/db/migrations/mysql/1794900020000-UniqueEpisodeWatchOwner.ts, src/db/migrations/sqlite/1794900000000-UniqueEpisodeWatchOwner.ts]
+    root_cause: NULLを含む複合UNIQUEが同一匿名ユーザーを重複と判定せず、読み取りと書き込みも分離していた
+    reproduction: 一時SQLiteで同じ話数にPromise.allで匿名状態を2回書き込む
+    fix: 非NULLの所有者キーと原子的なupsertを使用し、既存の重複は最新の行を残す
+    verification: episode-watch-null-unique、episode-watch-mysql-migration、SQLite全68マイグレーションの往復
+    dependencies: [QC-003]
+    commit: null
+    unverified: [MySQL実機でのDDLと同時書き込み、既存の他マイグレーションの中断再試行]
+  - id: QC-010
+    priority: P1
+    severity: high
+    status: BLOCKED
+    area: 物理DLNA・Android・iOSの再生、キャプチャ、実況
+    dependencies: [検証用機器、利用可能な録画素材、実機計測の個別承認]
+    commit: null
+  - id: QC-011
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_candidates: [BUG-070]
+    trigger: 履歴に残る動画IDが別の録画に再利用される
+    impact: 別番組の再生位置が継承され、視聴完了通知が抑制される
+    paths: [src/model/api/video/WatchHistoryApiModel.ts]
+    root_cause: 再生位置の照会と前回ステータス比較が録画IDを照合しなかった
+    reproduction: 同じ動画IDと異なる録画IDの履歴・動画をモックする
+    fix: 録画IDを照合して旧履歴の位置を返さず、現録画の視聴完了を独立に処理する
+    verification: watch-history-api ITA
+    dependencies: []
+    commit: null
+    unverified: [録画IDと動画IDの両方が同じ値で再利用される場合の同一性]
+  - id: QC-012
+    priority: P0
+    severity: high
+    status: VERIFIED
+    trigger: バックアップ採取中に別の接続がデータを更新する
+    impact: 同一バックアップ内で更新前後のデータが混在する
+    paths: [src/DBTools.ts, src/DBRestoreUtil.ts]
+    root_cause: テーブルを別々のトランザクションで取得していた
+    reproduction: SQLite WALで一つ目の読取後に別接続で2テーブルを更新し、二つ目を読む
+    fix: SQLiteとMySQLでそれぞれ同一スナップショットを張る
+    verification: db-restore-atomicity、db-tools-cli-restore
+    dependencies: [QC-003]
+    commit: null
+    unverified: [MySQL実サーバーでのスナップショット]
+
+  - id: QC-013
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_ids: [BUG-119, BUG-120, BUG-121]
+    reported_candidates: [BUG-124]
+    area: データ放送接続の準備・切断・デコーダ異常
+    paths: [src/model/service/dataBroadcasting/DataBroadcastingManageModel.ts]
+    verification: data-broadcasting-manage-model の遅延ソース、上限、デコーダの異常注入
+    commit: null
+  - id: QC-014
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_ids: [BUG-133, BUG-141]
+    area: ファイル配信、Range と HEAD
+    paths: [src/model/service/api.ts, src/util/HttpRangeUtil.ts, src/model/dlna/server/DlnaMediaStreamer.ts]
+    verification: original-mpeg2、dlna-server-http
+    commit: null
+  - id: QC-015
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_ids: [SEC-011]
+    area: キャプチャ画像と縮小版のキャッシュ禁止
+    verification: capture-file-cache
+    commit: null
+  - id: QC-016
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_ids: [BUG-127]
+    area: 子プロセス終了の待ち合わせ
+    paths: [src/util/ProcessUtil.ts]
+    verification: process-util-kill、process-termination
+    unverified: [Windows 実機、シェルを経由する孫プロセスまでの終了確認]
+    commit: null
+
+  - id: QC-017
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_ids: [BUG-131]
+    area: 直接配信の keep タイマー
+    paths: [src/model/service/stream/util/DirectStreamKeep.ts]
+    verification: stream-route-keep の10経路の配線、正常終了、切断、起動待ちの終了
+    commit: null
+  - id: QC-018
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_ids: [BUG-122, BUG-123]
+    area: 字幕 ID3 PES バッファと PID 切替
+    paths: [src/model/service/stream/llhls/AribId3Extractor.ts]
+    verification: 合成 TS によるバッファ上限、PAT と PMT の更新後の回復
+    unverified: [実放送と実機による字幕表示]
+    commit: null
+  - id: QC-019
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_ids: [SEC-002]
+    area: 認証署名の入力検証
+    paths: [src/model/auth/SessionToken.ts, src/model/auth/OAuthProviders.ts]
+    verification: auth と oauth-providers の形式・期限・署名検証
+    unverified: [外部 OAuth プロバイダーを含むログイン]
+    commit: null
+  - id: QC-020
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_ids: [BUG-136]
+    area: 録画ルール編集・検索結果の世代管理
+    paths: [client/src/model/state/search/SearchState.ts, client/src/views/Search.vue]
+    verification: client-search-state-async
+    commit: null
+  - id: QC-021
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_ids: [BUG-137]
+    area: 番組表と予約状態の世代混在
+    paths: [client/src/model/state/guide/GuideState.ts, client/src/views/Guide.vue]
+    verification: client-guide-concurrency
+    commit: null
+  - id: QC-022
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_ids: [BUG-138]
+    area: 録画詳細・セッション・ドロップログの遅延応答
+    paths: [client/src/model/state/recorded/detail/RecordedDetailState.ts, client/src/model/state/dropLog/DropLogDialogState.ts, client/src/views/RecordedDetail.vue]
+    verification: client-recorded-detail-state と録画詳細画面・ドロップログの世代テスト
+    commit: null
+  - id: QC-023
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_ids: [BUG-139]
+    area: シリーズ検索・ページ補正と統合先候補の応答競合
+    paths: [client/src/views/Series.vue]
+    verification: client-series-list-stale-response
+    commit: null
+  - id: QC-024
+    priority: P1
+    severity: high
+    status: VERIFIED
+    area: 同名録画の保存先競合
+    paths: [src/model/operator/recording/RecordingUtilModel.ts, src/model/operator/recording/RecorderModel.ts]
+    verification: recording-util-model-move の並行パス取得
+    commit: null
+  - id: QC-025
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_ids: [BUG-140]
+    area: 録画済み一覧の遅延応答
+    paths: [client/src/model/state/recorded/RecordedState.ts, client/src/views/Recorded.vue]
+    verification: client-recorded-list-request-order の並行要求・解除・socket 更新
+    unverified: [他の一覧への横断適用、実環境の誤操作]
+    commit: null
+  - id: QC-026
+    priority: P1
+    severity: high
+    status: VERIFIED
+    reported_ids: [BUG-127]
+    area: Unix シェルパイプラインの停止とエンコーダー管理
+    paths: [src/util/ProcessUtil.ts, src/model/service/encode/EncodeProcessManageModel.ts]
+    verification: 隔離プロセスの終了と停止競合の回帰試験
+    unverified: [Windows のプロセスツリー停止、実際の配信環境]
+    commit: null

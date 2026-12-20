@@ -38,6 +38,7 @@ class EncoderModel implements IEncoderModel {
     private listener: events.EventEmitter = new events.EventEmitter();
 
     private encodeOption: EncodeOption | null = null; // エンコード情報
+    private inputFilePath: string | null = null; // 元録画の実パス (出力との物理ファイル重複を判定する)
     private childProcess: ChildProcess | null = null; // エンコードプロセス
     private timerId: ReturnType<typeof setTimeout> | null = null; // タイムアウト検知用タイマーid
     private isCanceld: boolean = false; // キャンセルが呼び出されたか?
@@ -130,6 +131,7 @@ class EncoderModel implements IEncoderModel {
         if (inputFilePath === null) {
             throw new Error('VideoPathIsNotFound');
         }
+        this.inputFilePath = inputFilePath;
 
         // ソースビデオファイルの存在を確認
         try {
@@ -467,6 +469,7 @@ class EncoderModel implements IEncoderModel {
         }
 
         let isError = true;
+        const outputIsSourceFile = outputFilePath !== null ? await this.isSamePhysicalFile(outputFilePath) : false;
         if (this.isCanceld === true) {
             // キャンセルされた
             this.log.encode.info(`canceld encode: ${this.encodeOption.encodeId}`);
@@ -474,6 +477,8 @@ class EncoderModel implements IEncoderModel {
             // エンコードが正常終了しなかった
             this.log.encode.error(`encode failed: ${this.encodeOption.encodeId} ${outputFilePath}`);
             this.logStderr();
+        } else if (outputIsSourceFile === true) {
+            this.log.encode.error(`encode output resolves to the source video file; keeping it: ${outputFilePath}`);
         } else if ((await this.isValidOutputFile(outputFilePath)) === false) {
             // 終了コードは 0 だが出力ファイルが壊れている (下記 isValidOutputFile 参照)
             this.log.encode.error(`encode output is broken: ${this.encodeOption.encodeId} ${outputFilePath}`);
@@ -487,7 +492,7 @@ class EncoderModel implements IEncoderModel {
 
         if (isError === true) {
             // 出力ファイルを削除
-            if (outputFilePath !== null) {
+            if (outputFilePath !== null && outputIsSourceFile === false) {
                 this.log.encode.info(`delete encode output file: ${outputFilePath}`);
                 await Util.sleep(1000);
 
@@ -536,6 +541,33 @@ class EncoderModel implements IEncoderModel {
         }
 
         return true;
+    }
+
+    /**
+     * 出力先が元録画と同じパスまたは同じ inode を指すかを判定する。
+     * 同じ物理ファイルなら失敗扱いにして後段の出力掃除でも unlink しない。
+     * @param outputFilePath 出力先
+     * @return 元録画と同一の物理ファイルなら true
+     */
+    private async isSamePhysicalFile(outputFilePath: string): Promise<boolean> {
+        const sourceFilePath = this.inputFilePath;
+        if (sourceFilePath === null) return false;
+
+        const normalizePath = (filePath: string): string => {
+            const resolved = path.resolve(filePath);
+            return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+        };
+        if (normalizePath(sourceFilePath) === normalizePath(outputFilePath)) return true;
+
+        try {
+            const [sourceStats, outputStats] = await Promise.all([
+                FileUtil.stat(sourceFilePath),
+                FileUtil.stat(outputFilePath),
+            ]);
+            return sourceStats.dev === outputStats.dev && sourceStats.ino === outputStats.ino;
+        } catch {
+            return false;
+        }
     }
 
     /**

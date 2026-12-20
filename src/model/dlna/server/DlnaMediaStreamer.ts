@@ -81,7 +81,7 @@ export default class DlnaMediaStreamer {
         res.setHeader('transferMode.dlna.org', 'Streaming');
         res.setHeader('contentFeatures.dlna.org', 'DLNA.ORG_OP=01;DLNA.ORG_CI=0');
 
-        const range = parseByteRangeHeader(req.headers.range, size);
+        const range = parseByteRangeHeader(req.method === 'GET' ? req.headers.range : undefined, size);
         const headOnly = req.method === 'HEAD';
 
         if (range.kind === 'unsatisfiable') {
@@ -106,10 +106,6 @@ export default class DlnaMediaStreamer {
         res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
         res.setHeader('Content-Length', end - start + 1);
         res.statusCode = 206;
-        if (headOnly) {
-            res.end();
-            return;
-        }
         return this.pipeFile(res, item.filePath, { start, end });
     }
 

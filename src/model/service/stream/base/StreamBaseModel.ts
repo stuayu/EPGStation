@@ -1,3 +1,4 @@
+import { belongsToHlsStream } from '../util/HLSFileOwnership';
 import * as events from 'events';
 import * as fs from 'fs';
 import { inject, injectable } from 'inversify';
@@ -248,6 +249,7 @@ abstract class StreamBaseModel<T> implements IStreamBaseModel<T> {
 
         if (this.streamStopTimer !== null) {
             clearTimeout(this.streamStopTimer);
+            this.streamStopTimer = null;
         }
 
         this.emitExitStream();
@@ -285,68 +287,52 @@ abstract class StreamBaseModel<T> implements IStreamBaseModel<T> {
      * @param streamId: apid.StreamId
      */
     protected startCheckStreamEnable(streamId: apid.StreamId): void {
-        if (this.streamCheckTimer !== null && this.getStreamType().includes('HLS') === false) {
+        if (this.stopping || this.streamCheckTimer !== null || this.getStreamType().includes('HLS') === false) {
             return;
         }
 
         this.log.stream.info(`start check stream file: ${streamId}`);
-        this.streamCheckTimer = setInterval(async () => {
-            let fileList: string[];
+        let checking = false;
+        const timer = setInterval(async () => {
+            if (checking || this.streamCheckTimer !== timer) return;
+            checking = true;
             try {
-                fileList = await FileUtil.readDir(this.config.streamFilePath);
-            } catch (err: any) {
-                this.log.stream.error(`get stream files list error: ${streamId} ${this.config.streamFilePath}`);
-                if (this.streamCheckTimer !== null) {
-                    clearInterval(this.streamCheckTimer);
-                    this.streamCheckTimer = null;
-                }
+                const fileList = await FileUtil.readDir(this.config.streamFilePath);
+                if (this.streamCheckTimer !== timer) return;
 
-                return;
-            }
+                const parent = `stream${streamId}.m3u8`;
+                const child = `stream${streamId}-child.m3u8`;
+                const subtitle = `stream${streamId}-child_vtt.m3u8`;
+                const segmentCount = fileList.filter(
+                    file => belongsToHlsStream(file, streamId) && !file.endsWith('.m3u8') && !file.endsWith('.vtt'),
+                ).length;
+                if (!fileList.includes(parent) || segmentCount < 2) return;
 
-            const parentPlayListName = `stream${streamId}.m3u8`;
-            const childPlayListName = `stream${streamId}-child.m3u8`;
-            const subtitlePlayListName = `stream${streamId}-child_vtt.m3u8`;
-
-            let hasParentPlayList = false;
-            let hasChildPlayList = false;
-            let hasSubtitlePlayList = false;
-            let fileCnt = 0;
-            for (const f of fileList) {
-                if (f.match(`stream${streamId}`)) {
-                    if (f.match(/.m3u8/)) {
-                        if (f === parentPlayListName) {
-                            hasParentPlayList = true;
-                        } else if (f === childPlayListName) {
-                            hasChildPlayList = true;
-                        } else if (f === subtitlePlayListName) {
-                            hasSubtitlePlayList = true;
-                        }
-                    } else if (!!f.match(/.vtt/) === false) {
-                        fileCnt += 1;
-                    }
-                }
-            }
-
-            if (hasParentPlayList === true && fileCnt >= 2) {
-                if (hasChildPlayList === true && hasSubtitlePlayList) {
-                    // parentPlayList に字幕用のプレイリスト情報を追加する
-                    await this.addSubtitleInfoToParentPlaylist(parentPlayListName, subtitlePlayListName).catch(err => {
+                if (fileList.includes(child) && fileList.includes(subtitle)) {
+                    await this.addSubtitleInfoToParentPlaylist(parent, subtitle).catch(err => {
                         this.log.stream.error('failed to add subtitle info');
                         this.log.stream.error(err);
                     });
                 }
+                if (this.streamCheckTimer !== timer) return;
 
-                if (this.streamCheckTimer !== null) {
-                    clearInterval(this.streamCheckTimer);
-                    this.streamCheckTimer = null;
-                }
+                clearInterval(timer);
+                this.streamCheckTimer = null;
                 this.isEnableStream = true;
                 this.recordFirstOutput();
                 this.log.stream.info(`enable stream: ${streamId}`);
                 this.socketIO.notifyClient();
+            } catch (err: unknown) {
+                if (this.streamCheckTimer !== timer) return;
+                this.log.stream.error(`check stream files error: ${streamId} ${this.config.streamFilePath}`);
+                this.log.stream.error(err);
+                clearInterval(timer);
+                this.streamCheckTimer = null;
+            } finally {
+                checking = false;
             }
         }, 100);
+        this.streamCheckTimer = timer;
     }
 
     /**
@@ -468,6 +454,7 @@ abstract class StreamBaseModel<T> implements IStreamBaseModel<T> {
      * 一定時間内に stream 保持要求が来なかったら停止するようにタイマーをセットする
      */
     protected setStopTimer(): void {
+        if (this.stopping) return;
         if (this.streamStopTimer !== null) {
             clearTimeout(this.streamStopTimer);
         }

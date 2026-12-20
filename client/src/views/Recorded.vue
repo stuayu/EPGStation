@@ -196,6 +196,13 @@ class Recorded extends Vue {
     public seriesLimit = 30;
     public seriesLoading = false;
     public seriesKeyword = '';
+    // 遅れて届いた古い応答で新しい画面を上書きしないための要求番号 (ルート変更 / シリーズ一覧それぞれ)
+    private listRequestSeq = 0;
+    private seriesRequestSeq = 0;
+    // ルート変更による初回の一覧読込が進行中か
+    private isListLoading = false;
+    // 読込中に届いた socket 更新。読込完了後に一度だけ取り直す
+    private isRefreshQueued = false;
 
     /**
      * 外部機器 (DLNA) のタブを出すか。DLNA が無効 (または状態が取れない) ときは出さない
@@ -286,7 +293,40 @@ class Recorded extends Vue {
      * (データは新しいのに画面が古いまま = 再読み込みするまで消えない、という症状になる)
      */
     public async onUpdateStatus(): Promise<void> {
-        await this.recordedState.fetchData(this.createFetchDataOption());
+        await this.requestListRefresh();
+    }
+
+    /**
+     * 一覧の取り直しを要求する。ルート変更による初回の読込中は、その応答を追い越さず待ち行列に入れ、
+     * 読込完了後に一度だけ取り直す (追い越すと読込の結果が捨てられ、取り直しが失敗した時点で一覧が空のまま残るため)
+     */
+    private async requestListRefresh(): Promise<void> {
+        if (this.isListLoading === true) {
+            this.isRefreshQueued = true;
+
+            return;
+        }
+
+        await this.refreshList();
+    }
+
+    /**
+     * 一覧を取り直す。失敗しても表示中の一覧は消さず、例外も外へ出さない
+     */
+    private async refreshList(): Promise<void> {
+        const seq = this.listRequestSeq;
+        try {
+            await this.recordedState.fetchData(this.createFetchDataOption());
+        } catch (err) {
+            console.error(err);
+            // 取得中にルート変更や破棄があった場合は、新しい画面の状態に任せて通知しない
+            if (seq === this.listRequestSeq) {
+                this.snackbarState.open({
+                    color: 'error',
+                    text: '録画データ取得に失敗',
+                });
+            }
+        }
     }
 
     /**
@@ -305,17 +345,28 @@ class Recorded extends Vue {
         }
     }
 
+    /**
+     * シリーズ一覧を取得する。後から発行した取得があれば、この応答は画面へ反映しない
+     * (ページを続けて切り替えたとき、古いページが新しいページを上書きしないため)
+     */
     public async loadSeries(): Promise<void> {
+        const seq = ++this.seriesRequestSeq;
         this.seriesLoading = true;
         try {
             const x = await this.seriesApi.list({ keyword: this.seriesKeyword, offset: this.seriesOffset, limit: this.seriesLimit });
+            if (seq !== this.seriesRequestSeq) return;
             this.seriesItems = x.items;
             this.seriesTotal = x.total;
         } catch (err) {
             console.error(err);
-            this.snackbarState.open({ color: 'error', text: 'シリーズ一覧の取得に失敗しました' });
+            if (seq === this.seriesRequestSeq) {
+                this.snackbarState.open({ color: 'error', text: 'シリーズ一覧の取得に失敗しました' });
+            }
         } finally {
-            this.seriesLoading = false;
+            // 読込中は最新の取得が完了するまで保つ
+            if (seq === this.seriesRequestSeq) {
+                this.seriesLoading = false;
+            }
         }
     }
 
@@ -344,6 +395,14 @@ class Recorded extends Vue {
     public beforeUnmount(): void {
         // socket.io イベント
         this.socketIoModel.offUpdateState(this.onUpdateStatus);
+
+        // 破棄後に届いた応答で、表示解除・スクロール通知・通知・読込中表示を触らないよう世代を進める
+        this.listRequestSeq++;
+        this.seriesRequestSeq++;
+        this.isListLoading = false;
+        this.isRefreshQueued = false;
+        // 一覧の状態は RecordedState (singleton) が保持する。次回表示は route watcher が取り直すので、ここで空にしても再利用に支障はない
+        this.recordedState.clearData();
     }
 
     public handleBeforeRouteUpdate(to: Route, from: Route, next: () => void): void {
@@ -480,27 +539,49 @@ class Recorded extends Vue {
      * (表示名は RecordedUtil が設定を見て組み立てるため、再取得すれば反映される)
      */
     public async onChangedTitleDisplay(): Promise<void> {
-        await this.recordedState.fetchData(this.createFetchDataOption()).catch(err => {
-            console.error(err);
-        });
+        await this.requestListRefresh();
     }
 
+    /**
+     * ルートが変わったら一覧を取り直す。
+     * 後から別のルート変更があった場合、古い取得の失敗通知・表示解除・スクロール通知は行わず、最新の取得に任せる
+     */
     @Watch('$route', { immediate: true, deep: true })
     public onUrlChange(): void {
+        const seq = ++this.listRequestSeq;
+        this.isListLoading = true;
         this.recordedState.clearData();
         this.$nextTick(async () => {
-            await this.recordedState.fetchData(this.createFetchDataOption()).catch(err => {
-                this.snackbarState.open({
-                    color: 'error',
-                    text: '録画データ取得に失敗',
-                });
-                console.error(err);
-            });
+            if (seq !== this.listRequestSeq) return;
 
+            try {
+                await this.recordedState.fetchData(this.createFetchDataOption());
+            } catch (err) {
+                console.error(err);
+                if (seq === this.listRequestSeq) {
+                    this.snackbarState.open({
+                        color: 'error',
+                        text: '録画データ取得に失敗',
+                    });
+                }
+            }
+
+            if (seq !== this.listRequestSeq) return;
+
+            this.isListLoading = false;
             this.isVisibilityHidden = false;
 
             // データ取得完了を通知
             await this.scrollState.emitDoneGetData();
+
+            // 通知の完了中に別のルート変更が始まった場合、待ち行列は新しい読込に任せる
+            if (seq !== this.listRequestSeq) return;
+
+            // 読込中に届いた socket 更新を一度だけ反映する
+            if (this.isRefreshQueued === true) {
+                this.isRefreshQueued = false;
+                void this.refreshList();
+            }
         });
     }
 

@@ -1,3 +1,5 @@
+import type { QueryRunner } from 'typeorm';
+import { withRestoreTransaction } from '../../DBRestoreUtil';
 import { EntityManager, In, Not } from 'typeorm';
 import { inject, injectable } from 'inversify';
 import RecordedSeriesLink from '../../db/entities/RecordedSeriesLink';
@@ -352,19 +354,10 @@ export default class SeriesBroadcastDB implements ISeriesBroadcastDB {
         return await c.getRepository(SeriesBroadcast).find();
     }
 
-    public async restore(items: SeriesBroadcast[]): Promise<void> {
-        const c = await this.op.getConnection();
-        const queryRunner = c.createQueryRunner();
-        await queryRunner.startTransaction();
-        try {
+    public async restore(items: SeriesBroadcast[], sharedRunner?: QueryRunner): Promise<void> {
+        await withRestoreTransaction(this.op, sharedRunner, async queryRunner => {
             await queryRunner.manager.createQueryBuilder().delete().from(SeriesBroadcast).execute();
             for (const item of items) await queryRunner.manager.insert(SeriesBroadcast, item);
-            await queryRunner.commitTransaction();
-        } catch (err: any) {
-            await queryRunner.rollbackTransaction();
-            throw err;
-        } finally {
-            await queryRunner.release();
-        }
+        });
     }
 }
