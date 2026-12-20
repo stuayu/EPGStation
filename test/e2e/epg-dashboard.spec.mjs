@@ -80,6 +80,10 @@ test('放送予定の表示は開始時刻を過ぎると消え、非表示中�
     mockApi.set('GET /api/dashboard', { json: emptyDashboard });
     mockApi.set('GET /api/dashboard/layouts', { json: layoutSettings });
     mockApi.set('GET /api/schedules', { json: schedule });
+    mockApi.set('GET /api/schedules/toru-status', {
+        json: { enabled: true, setupState: 'ready', regions: [21], updatedAt: initialTime, stale: false, refreshing: false, lastError: null },
+    });
+    mockApi.set('GET /api/schedules/toru-counts', { json: { counts: [] } });
     mockApi.set('GET /api/watch-history', { json: { records: [], total: 0 } });
 
     let scheduleRequestCount = 0;
