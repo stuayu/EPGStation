@@ -4096,3 +4096,546 @@ export interface CaptureUploadResult {
     /** false なら同じ画像が既に登録されていて、既存のものを返している */
     isNew: boolean;
 }
+
+/**
+ * EDCB 連携 (読み取り専用。EDCB へは GET だけを送る)
+ */
+
+/** EDCB 連携の実効状態の応答 (GET /api/edcb/status) */
+export interface EdcbStatus {
+    /** edcb.url が設定されているか */
+    configured: boolean;
+    /** EDCB の予約を表示するか (edcb.showReserves。既定 false) */
+    showReserves: boolean;
+    /** EDCB の予約の取り込みを許可するか (edcb.allowImport。既定 false) */
+    allowImport: boolean;
+    /** EDCB の予約の操作 (追加・変更・削除) を許可するか (edcb.allowControl が false でなく (既定 true) edcb.ctrlUrl が非空) */
+    allowControl: boolean;
+}
+
+/** EDCB 予約の取り込み計画状態 (planReserveImport の判定結果) */
+export type EdcbReservePlanStatus = 'importable' | 'duplicate' | 'unknownChannel' | 'ended' | 'disabled';
+
+/** EDCB 予約 1 件ぶんの取り込み計画 */
+export interface EdcbReservePlanItem {
+    /** EDCB 側予約 ID */
+    reserveId: number;
+    title: string;
+    startAt: UnixtimeMS;
+    endAt: UnixtimeMS;
+    /** 引けた EPGStation の局 ID。引けなければ null */
+    channelId: ChannelId | null;
+    status: EdcbReservePlanStatus;
+}
+
+/** EDCB 予約取り込み計画の応答 */
+export interface EdcbReserves {
+    reserves: EdcbReservePlanItem[];
+}
+
+/** EDCB 予約取り込みオプション */
+export interface EdcbReserveImportOption {
+    /** 取り込む EDCB 側予約 ID。重複は 1 回だけ処理する */
+    ids: number[];
+}
+
+/** EDCB 予約取り込み結果 1 件分 */
+export interface EdcbReserveImportResultItem {
+    /** EDCB 側予約 ID */
+    reserveId: number;
+    imported: boolean;
+    /** 取り込み時に作られた EPGStation 側予約 ID (成功時のみ) */
+    addedReserveId?: ReserveId;
+    /** 失敗・スキップの理由 (計画状態・NotFound・エラーメッセージ) */
+    reason?: string;
+}
+
+/** EDCB 予約取り込み結果 */
+export interface EdcbReserveImportResult {
+    results: EdcbReserveImportResultItem[];
+}
+
+/** EDCB 録画情報のドロップ対応づけ予定 1 件分 */
+export interface EdcbDropPlanItem {
+    recordedId: RecordedId;
+    /** EDCB 側の番組名 */
+    title: string;
+    drops: number;
+    scrambles: number;
+    /** EDCB 側録画情報 ID */
+    edcbRecInfoId: number;
+    /** 対応づけに使ったファイルのベースネーム */
+    fileName: string;
+}
+
+/** EDCB ドロップ対応づけ予定の応答 */
+export interface EdcbDrops {
+    drops: EdcbDropPlanItem[];
+}
+
+/** EDCB ドロップログ保存結果 1 件分 */
+export interface EdcbDropSyncResultItem {
+    recordedId: RecordedId;
+    synced: boolean;
+    /** 作成されたドロップログ ID (成功時のみ) */
+    dropLogFileId?: DropLogFileId;
+    /** スキップ・失敗の理由 (DropLogFileAlreadyExists / AlreadySyncedInThisRun / エラーメッセージ) */
+    reason?: string;
+}
+
+/** EDCB ドロップログ保存結果 */
+export interface EdcbDropSyncResult {
+    results: EdcbDropSyncResultItem[];
+}
+
+/**
+ * EDCB 予約の制御 (追加・変更・削除。edcb.allowControl が true かつ edcb.ctrlUrl 設定時のみ)
+ */
+
+/** EDCB 予約 1 件分の制御用表現 (GET /api/edcb/control/reserves) */
+export interface EdcbControlReserveItem {
+    /** EDCB 側予約 ID */
+    reserveId: number;
+    title: string;
+    startAt: UnixtimeMS;
+    endAt: UnixtimeMS;
+    /** EDCB 側の局名 */
+    stationName: string;
+    /** 引けた EPGStation の局 ID (networkId/serviceId 一致)。引けなければ null */
+    channelId: ChannelId | null;
+    /** 同じ局・同じイベント ID で開始時刻差 5 分以内の番組 ID。無ければ null */
+    programId: ProgramId | null;
+    /** 予約が有効か (有効な recMode は 0〜4) */
+    enabled: boolean;
+    priority: number;
+    /** イベントリレーの追従を行うか */
+    tuijyuu: boolean;
+    /** ぴったり録画を行うか */
+    pittari: boolean;
+    /** 録画開始マージン (秒)。既定設定に従うとき null */
+    startMarginSec: number | null;
+    /** 録画終了マージン (秒)。既定設定に従うとき null */
+    endMarginSec: number | null;
+    /** 録画モード (0 全サービス / 1 指定サービス / 2 全サービス (デコードなし) / 3 指定サービス (デコードなし) / 4 視聴)。有効・無効に関わらず元のモード */
+    recMode: number;
+    /** 連続録画動作 */
+    continueRec: boolean;
+    /** 部分受信 (ワンセグ) も録画するか */
+    partialRec: boolean;
+    /** 固定しているチューナーの ID (0 は自動) */
+    tunerId: number;
+    /** 録画後の動作 (0 既定 / 1 スタンバイ / 2 休止 / 3 シャットダウン / 4 何もしない) */
+    suspendMode: number;
+    /** 録画後に再起動するか */
+    reboot: boolean;
+    comment: string;
+    overlapMode: number;
+}
+
+/** EDCB 予約一覧 (制御用) の応答 */
+export interface EdcbControlReserves {
+    reserves: EdcbControlReserveItem[];
+}
+
+/** EDCB から受けた通知 1 件 (録画の開始・終了、チューナーのオープン失敗などのメッセージ) */
+export interface EdcbActivityEvent {
+    /** 通知の巡回カウンタ */
+    count: number;
+    /** 通知の種類の名前 */
+    kind: string;
+    time: UnixtimeMS;
+    message: string;
+    level: 'info' | 'warn' | 'error';
+    /** 予約情報の更新など頻繁で目立たないもの (既定では隠す) */
+    minor: boolean;
+}
+
+/** EDCB の起動中のチューナー (録画・EPG 取得をしている子プロセス) の状態 */
+export interface EdcbActivityTuner {
+    tunerId: number;
+    tunerName: string | null;
+    recording: boolean;
+    epgCap: boolean;
+    drop: number;
+    scramble: number;
+    signalLevel: number;
+    reserveId: number | null;
+    title: string | null;
+    stationName: string | null;
+    startAt: UnixtimeMS | null;
+    endAt: UnixtimeMS | null;
+}
+
+/** EDCB の録画結果 1 件 (GET /api/edcb/control/results) */
+export interface EdcbRecResultItem {
+    id: number;
+    title: string;
+    startAt: UnixtimeMS;
+    endAt: UnixtimeMS;
+    stationName: string;
+    /** 録画ファイル名 (フォルダは含まない) */
+    fileName: string;
+    drops: number;
+    scrambles: number;
+    /** EDCB の状態コード */
+    recStatus: number;
+    /** 状態の短い名前 (正常・チューナー不足・録画開始に失敗 など) */
+    statusLabel: string;
+    /** EDCB が付けたコメント (録画終了・チューナー不足のため失敗しました など) */
+    comment: string;
+    level: 'info' | 'warn' | 'error';
+    protect: boolean;
+}
+
+/** 番組表の差の 1 件 (片方にしかない番組) */
+export interface EdcbEpgDiffEvent {
+    eventId: number;
+    title: string;
+    startAt: UnixtimeMS;
+}
+
+/** 局ごとの番組表の比較 */
+export interface EdcbEpgDiffService {
+    channelId: ChannelId;
+    name: string;
+    /** EDCB の番組表で範囲に始まる番組の数 */
+    edcbCount: number;
+    /** EPGStation の番組表で範囲に始まる番組の数 */
+    epgstationCount: number;
+    /** EDCB にあって EPGStation にない番組 (最大 5 件) */
+    onlyEdcb: EdcbEpgDiffEvent[];
+    /** EPGStation にあって EDCB にない番組 (最大 5 件) */
+    onlyEpgstation: EdcbEpgDiffEvent[];
+    /** onlyEdcb の総数 */
+    onlyEdcbCount: number;
+    /** onlyEpgstation の総数 */
+    onlyEpgstationCount: number;
+}
+
+/** EDCB と EPGStation の番組表の差の検証 (GET /api/edcb/control/epg-diff) */
+export interface EdcbEpgDiff {
+    checkedAt: UnixtimeMS;
+    /** 現在から何時間先までを比べたか */
+    hours: number;
+    /** 比べた局の数 (EDCB のサービスと対応づけられた局) */
+    checkedChannels: number;
+    /** EPGStation の局のうち、EDCB に対応するサービスがなく比べられなかった局の数 */
+    skippedChannels: number;
+    services: EdcbEpgDiffService[];
+}
+
+/** ルールと EDCB の自動予約のコピーの向き */
+export type EdcbRuleCopyDirection = 'ruleToEdcb' | 'edcbToRule';
+
+/** コピーの下見 (GET /api/edcb/control/rule-copy)。変換できない条件があれば ok が false で、理由を並べる */
+export interface EdcbRuleCopyPreview {
+    ok: boolean;
+    /** 変換できない条件の理由 */
+    unsupported: string[];
+    /** コピー元の検索キーワード */
+    keyword: string;
+    /** コピー元の除外キーワード */
+    notKeyword: string;
+    /** 局の条件の数 (0 は全局) */
+    serviceCount: number;
+    /** ジャンルの条件の数 */
+    genreCount: number;
+    /** 時間帯の条件の数 */
+    timeCount: number;
+    priority: number;
+    /** コピー元が有効か */
+    enabled: boolean;
+}
+
+/** コピーの指定 (POST /api/edcb/control/rule-copy) */
+export interface EdcbRuleCopyOption {
+    direction: EdcbRuleCopyDirection;
+    /** コピー元の ID (ruleToEdcb は EPGStation のルール ID、edcbToRule は EDCB の自動予約 ID) */
+    id: number;
+    /** コピーしたあと、コピー元を無効にする (同じ番組が両方で録画される二重録画を避ける) */
+    disableSource?: boolean;
+}
+
+/** コピーの結果 */
+export interface EdcbRuleCopyResult {
+    /** コピーが完了した (disableSource の指定があれば、コピー元の無効化まで) */
+    copied: boolean;
+    /** 作ったコピー先の ID (ruleToEdcb は EDCB の自動予約 ID。EDCB が採番を返さなければ null、edcbToRule は EPGStation のルール ID) */
+    createdId: number | null;
+    /**
+     * CopyFailed = コピー先を作れなかった (コピー元はそのまま) /
+     * RolledBack = コピー元を無効にできなかったため、作ったコピー先を削除して元に戻した /
+     * DuplicateRisk = 元に戻すことにも失敗し、同じ条件が両方で有効なまま残っている (手動で片方を無効にする必要がある)
+     */
+    failure: 'CopyFailed' | 'RolledBack' | 'DuplicateRisk' | null;
+    reason?: string;
+}
+
+/** 予約の引き継ぎの指定 (POST /api/edcb/control/takeover) */
+export interface EdcbTakeoverOption {
+    /** toEpgstation = EDCB の予約を EPGStation へ / toEdcb = EPGStation の予約を EDCB へ */
+    direction: 'toEpgstation' | 'toEdcb';
+    /** 引き継ぐ元の予約 ID (toEpgstation は EDCB 側、toEdcb は EPGStation 側) */
+    reserveId: number;
+}
+
+/** 予約の引き継ぎの結果 */
+export interface EdcbTakeoverResult {
+    /** 引き継ぎが完了した (元の予約を無効にした・取り消した) */
+    takenOver: boolean;
+    /** 引き継ぎ先に作られた予約 ID (EPGStation への引き継ぎは EPGStation の予約 ID、EDCB への引き継ぎは EDCB の予約 ID) */
+    createdReserveId: number | null;
+    /**
+     * 失敗したときの状態。
+     * ImportFailed / AddFailed = 引き継ぎ先を作れなかった (元の予約はそのまま) /
+     * RolledBack = 元の予約を無効・取り消しできなかったため引き継ぎ先を削除して元に戻した /
+     * DuplicateRisk = 元に戻すことにも失敗し、同じ番組が両方に残っている (手動で片方を消す必要がある)
+     */
+    failure: 'ImportFailed' | 'AddFailed' | 'RolledBack' | 'DuplicateRisk' | null;
+    /** 失敗の理由 */
+    reason?: string;
+}
+
+/** EDCB の自動予約の変更 (PUT /api/edcb/control/autoadds/{id})。指定した項目だけ変える */
+export interface EdcbAutoAddChgOption {
+    /** 自動予約を有効にするか (false は EDCB の「検索を無効にする」) */
+    enabled?: boolean;
+    /** 優先度 (1〜5) */
+    priority?: number;
+    /** 検索キーワード (空にもできる。ジャンルか局の条件が必要) */
+    keyword?: string;
+    /** 除外キーワード */
+    notKeyword?: string;
+    /** メモ (EDCB では除外キーワードの先頭の :note: に入る) */
+    note?: string;
+    /** 正規表現で検索する (キーワードと除外キーワードの両方に適用される) */
+    regExp?: boolean;
+    /** 番組名だけを検索する (false は概要・詳細も検索) */
+    titleOnly?: boolean;
+    /** 大文字小文字を区別する */
+    caseSensitive?: boolean;
+    /** あいまい検索 */
+    aimai?: boolean;
+    /** 放送局の条件 (EPGStation の局 ID。空配列は全局) */
+    channelIds?: ChannelId[];
+    /** ジャンルの条件 (空配列は指定なし) */
+    genres?: Genre[];
+}
+
+/** 自動予約の条件で選ばれる番組の確認 (POST /api/edcb/control/autoadd-preview)。id の自動予約に、指定した編集を重ねた条件で EDCB の番組検索を行う */
+export interface EdcbAutoAddPreviewOption extends EdcbAutoAddChgOption {
+    /** 条件の元にする EDCB の自動予約 ID */
+    id: number;
+}
+
+/** 選ばれる番組 1 件 */
+export interface EdcbAutoAddMatchItem {
+    eventId: number;
+    title: string;
+    startAt: UnixtimeMS;
+    endAt: UnixtimeMS;
+    /** EDCB 側の局名 */
+    stationName: string;
+    /** 引けた EPGStation の局 ID。引けなければ null */
+    channelId: ChannelId | null;
+}
+
+/** 自動予約の条件で選ばれる番組 (これから放送される番組。開始が早い順) */
+export interface EdcbAutoAddMatches {
+    /** 該当する番組の総数 */
+    total: number;
+    /** 先頭の最大 50 件 */
+    items: EdcbAutoAddMatchItem[];
+}
+
+/** EDCB の録画結果の変更 (PUT /api/edcb/control/results/{id}) */
+export interface EdcbRecResultChgOption {
+    /** 保護するか (保護すると EDCB は削除を受け付けない) */
+    protect: boolean;
+}
+
+/** EDCB の録画結果の一覧 (新しい順) */
+export interface EdcbRecResults {
+    /** 絞り込み後の件数 */
+    total: number;
+    /** 全件のうち失敗 (error) の件数 */
+    errorCount: number;
+    /** 全件のうち注意 (warn) の件数 */
+    warnCount: number;
+    /** 絞り込み前の全件数 */
+    allCount: number;
+    results: EdcbRecResultItem[];
+}
+
+/** EDCB の録画結果 1 件の詳細。ドロップログ (errInfo) と番組情報を含む */
+export interface EdcbRecResultDetail extends EdcbRecResultItem {
+    /** ドロップ・スクランブルのログ (EDCB の errInfo) */
+    errInfo: string;
+    /** 番組情報 (EDCB の programInfo) */
+    programInfo: string;
+}
+
+/** EDCB の自動予約 (EPG 自動予約) 1 件 */
+export interface EdcbAutoAddItem {
+    id: number;
+    /** 検索キーワード */
+    keyword: string;
+    /** 除外キーワード */
+    notKeyword: string;
+    /** メモ */
+    note: string;
+    /** 自動予約を止めている */
+    disabled: boolean;
+    regExp: boolean;
+    titleOnly: boolean;
+    caseSensitive: boolean;
+    aimai: boolean;
+    /** 放送局の条件の数 (0 は全局) */
+    serviceCount: number;
+    /** ジャンル条件の数 */
+    contentCount: number;
+    /** 曜日・時間帯の条件の数 */
+    dateCount: number;
+    /** この条件で予約した件数 */
+    addCount: number;
+    priority: number;
+    /** 録画モードが有効か (無効なら予約しても録画しない) */
+    recEnabled: boolean;
+    /** 局の条件のうち EPGStation の局に対応づけられたもの (局 ID) */
+    channelIds: ChannelId[];
+    /** 局の条件のうち EPGStation の局に対応づけられなかったものの数 */
+    unmappedServiceCount: number;
+    /** ジャンルの条件 (EPGStation のジャンルと同じ値。下位は 0xFF のとき省く) */
+    genres: Genre[];
+    /** ジャンルの条件を除外にする */
+    notContent: boolean;
+    /** 時間帯の条件 (ルールの SearchTime と同じ形)。変換できない時間帯があるときは timesComplex が true */
+    times: SearchTime[];
+    timesComplex: boolean;
+    /** 時間帯の条件を除外にする */
+    notDate: boolean;
+    /** 番組の長さの条件 (秒。0 は指定なし) */
+    durationMinSec: number;
+    durationMaxSec: number;
+}
+
+/** EDCB の自動予約 (プログラム。曜日・時刻を指定) 1 件 */
+export interface EdcbManualAddItem {
+    id: number;
+    title: string;
+    stationName: string;
+    /** 曜日 (0 = 日曜 〜 6 = 土曜) */
+    daysOfWeek: number[];
+    /** 開始時刻 (その日の 0 時からの秒) */
+    startSec: number;
+    durationSec: number;
+    priority: number;
+    recEnabled: boolean;
+}
+
+/** EDCB の自動予約の一覧 */
+export interface EdcbAutoAdds {
+    autoAdds: EdcbAutoAddItem[];
+    manualAdds: EdcbManualAddItem[];
+}
+
+/** EDCB の録画結果の直近の要約 (直近 24 時間) */
+export interface EdcbActivityRecent {
+    /** 直近 24 時間の失敗の件数 */
+    errorCount: number;
+    /** 直近 24 時間の注意の件数 */
+    warnCount: number;
+    /** 直近 24 時間の失敗・注意のうち新しいもの (最大 5 件。新しい順) */
+    items: EdcbRecResultItem[];
+}
+
+/** EDCB のチューナー 1 台の予約の時間割 */
+export interface EdcbTunerTimelineTuner {
+    tunerId: number;
+    /** チューナー名 (BonDriver 名) */
+    name: string;
+    /** 割り当てられている予約の総数 (時間割の範囲外を含む) */
+    reserveCount: number;
+    /** いま録画・EPG 取得をしているか */
+    inUse: boolean;
+    /** 時間割の範囲にかかる予約 (開始が早い順) */
+    reserves: EdcbTunerTimelineReserve[];
+}
+
+export interface EdcbTunerTimelineReserve {
+    reserveId: number;
+    title: string;
+    startAt: UnixtimeMS;
+    endAt: UnixtimeMS;
+    stationName: string;
+    enabled: boolean;
+    /** 0 = 正常 / 1 = 一部のみ録画 / 2 = 録画不可 (チューナー不足) */
+    overlapMode: number;
+}
+
+/** チューナー別の予約の時間割 (GET /api/edcb/control/tuners) */
+export interface EdcbTunerTimeline {
+    now: UnixtimeMS;
+    /** 時間割の範囲 (現在から何時間先まで) */
+    hours: number;
+    tuners: EdcbTunerTimelineTuner[];
+}
+
+/** EDCB の動作状況 (GET /api/edcb/control/activity) */
+export interface EdcbActivity {
+    /** 録画結果の直近の要約。取得できなければ null */
+    recent: EdcbActivityRecent | null;
+    /** 更新通知を受け取れているか (false のあいだは通知が欠けている可能性がある) */
+    watching: boolean;
+    serverStatus: 'normal' | 'recording' | 'epgcap' | 'unknown';
+    /** 新しい順 */
+    events: EdcbActivityEvent[];
+    tuners: EdcbActivityTuner[];
+}
+
+/** EDCB 予約追加オプション (POST /api/edcb/control/reserves) */
+export interface EdcbControlReserveAddOption {
+    programId: ProgramId;
+    /** 優先度 (既定 2) */
+    priority?: number;
+    /** イベントリレーの追従 (既定 true) */
+    tuijyuu?: boolean;
+    /** ぴったり録画 (既定 false) */
+    pittari?: boolean;
+    /** 録画開始マージン (秒)。終了マージンと両方指定か両方なし */
+    startMarginSec?: number;
+    /** 録画終了マージン (秒)。開始マージンと両方指定か両方なし */
+    endMarginSec?: number;
+}
+
+/** EDCB 予約追加結果 (追加後に引いた予約 ID。見つからなければ null) */
+export interface EdcbControlReserveAddResult {
+    reserveId: number | null;
+}
+
+/** EDCB 予約変更オプション (PUT /api/edcb/control/reserves/{reserveId}) */
+export interface EdcbControlReserveChgOption {
+    /** 予約の有効/無効。現状と同じなら何も変えない */
+    enabled?: boolean;
+    priority?: number;
+    tuijyuu?: boolean;
+    pittari?: boolean;
+    /** 録画開始マージン (秒)。終了マージンと両方指定か両方なし */
+    startMarginSec?: number;
+    /** 録画終了マージン (秒)。開始マージンと両方指定か両方なし */
+    endMarginSec?: number;
+    /** true ならマージンを既定設定に従う (useMarginFlag=false) */
+    useDefaultMargin?: boolean;
+    /** 録画モード (0 全サービス / 1 指定サービス / 2 全サービス (デコードなし) / 3 指定サービス (デコードなし) / 4 視聴)。有効・無効の状態は変えない */
+    recMode?: number;
+    /** 連続録画動作 (同じ番組の続きを別のファイルに続ける) */
+    continueRec?: boolean;
+    /** 部分受信 (ワンセグ) も録画するか */
+    partialRec?: boolean;
+    /** チューナーを固定する ID (0 は自動。EDCB が把握しているチューナーの ID だけ指定できる) */
+    tunerId?: number;
+    /** 録画後の動作 (0 既定 / 1 スタンバイ / 2 休止 / 3 シャットダウン / 4 何もしない) */
+    suspendMode?: number;
+    /** 録画後に再起動するか */
+    reboot?: boolean;
+}

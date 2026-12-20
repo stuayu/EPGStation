@@ -8,6 +8,8 @@ import SeriesAlias from '../../db/entities/SeriesAlias';
 import SeriesBroadcast from '../../db/entities/SeriesBroadcast';
 import SeriesChangeHistory from '../../db/entities/SeriesChangeHistory';
 import SeriesEpisode from '../../db/entities/SeriesEpisode';
+import SyobocalTitleEpisode from '../../db/entities/SyobocalTitleEpisode';
+import { syobocalTitleProofIdentity } from '../series/SyobocalEpisodeTitleProof';
 import SeriesPendingMatch from '../../db/entities/SeriesPendingMatch';
 import SeriesReservationHint from '../../db/entities/SeriesReservationHint';
 import Thumbnail from '../../db/entities/Thumbnail';
@@ -148,19 +150,44 @@ export default class SeriesDB implements ISeriesDB {
     }
     public async fillEpisodeMetadata(
         episodeId: number,
-        value: { title?: string | null; comment?: string | null },
+        value: { title?: string | null; titleSyobocalKey?: string; comment?: string | null },
         updatedAt: number,
     ): Promise<void> {
         const c = await this.op.getConnection();
         // 手動で付け直した値を自動補完で上書きしないため、未設定の項目だけを対象にする
         if (typeof value.title === 'string') {
-            await c
+            const fill = c
                 .createQueryBuilder()
                 .update(SeriesEpisode)
-                .set({ title: value.title, updatedAt })
+                .set({ title: value.title, titleSyobocalKey: value.titleSyobocalKey ?? null, updatedAt })
                 .where('id = :id', { id: episodeId })
-                .andWhere('title IS NULL')
-                .execute();
+                .andWhere('title IS NULL');
+            if (value.titleSyobocalKey !== undefined) {
+                const proof = syobocalTitleProofIdentity(value.titleSyobocalKey);
+                if (proof === null) throw new Error('Invalid Syobocal episode title provenance');
+                const quote = (name: string) => c.driver.escape(name);
+                const episodeSeries = `${quote('series_episode')}.${quote('seriesId')}`;
+                const current = c
+                    .createQueryBuilder()
+                    .select('1')
+                    .from(SyobocalTitleEpisode, 'source')
+                    .innerJoin(Series, 's', 's.syobocalTid = source.tid')
+                    .where(`s.id = ${episodeSeries}`)
+                    .andWhere('source.tid = :tid')
+                    .andWhere('source.episodeNumber = :episode')
+                    .andWhere('source.subTitle = :expected');
+                const manual = c
+                    .createQueryBuilder()
+                    .select('1')
+                    .from(RecordedSeriesLink, 'l')
+                    .where('l.episodeId = :id')
+                    .andWhere('(l.manualLock = :locked OR l.matchMethod = :manual)');
+                // Do not claim a stale dictionary value or a manual link.
+                fill.andWhere('seasonNumber = :season AND episodeNumber = :episode', proof)
+                    .andWhere(`EXISTS (${current.getQuery()})`, { ...proof, expected: value.title })
+                    .andWhere(`NOT EXISTS (${manual.getQuery()})`, { locked: true, manual: 'manual' });
+            }
+            await fill.execute();
         }
         if (typeof value.comment === 'string') {
             await c

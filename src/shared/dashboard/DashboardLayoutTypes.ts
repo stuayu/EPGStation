@@ -22,6 +22,7 @@ export const DASHBOARD_WIDGET_TYPES = [
     'savedSearches',
     'quickAccess',
     'systemStatus',
+    'edcbActivity',
     'section',
 ] as const;
 export type DashboardWidgetType = (typeof DASHBOARD_WIDGET_TYPES)[number];

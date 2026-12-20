@@ -32,6 +32,7 @@
                 v-for="item in items"
                 :key="item.program.id"
                 :item="item"
+                :edcb-program-ids="edcbProgramIds"
                 :channelName="channelName(item.program.channelId)"
                 v-on:detail="openDetail"
             ></RankingItemCard>
@@ -65,6 +66,9 @@ import type { ToruSetupGuide } from '@/util/ToruSetupUtil.mjs';
 import { canOpenServerSettings } from '@/util/ServerSettingsAccessUtil';
 import IAuthApiModel from '@/model/api/auth/IAuthApiModel';
 import { rankingStorageKey, restoreRankingPageFilter, saveRankingPageFilter } from '@/util/RankingPagePreferences.mjs';
+import IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
+import { shouldShowEdcbControl } from '@/util/EdcbViewUtil';
+import { enabledEdcbProgramIds } from '@/util/RankingEdcbDisplay.mjs';
 import { withTimeout } from '@/util/AsyncTimeoutUtil';
 import * as apid from '../../../api';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
@@ -84,7 +88,11 @@ class Ranking extends Vue {
         try { return window.localStorage; } catch { return null; }
     }
 
-    private disposed = false;
+    public edcbProgramIds: ReadonlySet<number> | null = null;
+    private edcbApi = container.get<IEdcbApiModel>('IEdcbApiModel');
+    private edcbPolling: ReturnType<typeof setInterval> | null = null;
+    private edcbPending = false;
+    private edcbDisposed = false;
 
     public pageSize: number = RANKING_PAGE_SIZE;
     public maxItems: number = RANKING_MAX_ITEMS;
@@ -137,9 +145,13 @@ class Ranking extends Vue {
         this.socketIoModel.onUpdateState(this.onUpdateStatus);
         this.socketIoModel.onConnect(this.onSocketConnect);
         document.addEventListener('visibilitychange', this.onVisibilityChange, false);
+        void this.refreshEdcb();
+        this.edcbPolling = setInterval(() => {
+            if (document.visibilityState === 'visible') void this.refreshEdcb();
+        }, 60000);
 
         const auth = await withTimeout(this.authApi.getStatus(), 3000).catch(() => null);
-        if (this.disposed) return;
+        if (this.edcbDisposed) return;
         const scope = auth?.user ? `user-${auth.user.id}` : auth?.enabled === false ? 'local' : null;
         this.preferencesKey = rankingStorageKey(scope);
         const status = await this.toruState.fetchStatus();
@@ -156,13 +168,35 @@ class Ranking extends Vue {
             console.error(err);
         }
 
-        if (this.disposed) return;
+        if (this.edcbDisposed) return;
         this.preferencesReady = true;
         if (!this.isToruDisabled) await this.applySavedFilter();
     }
 
+    private async refreshEdcb(): Promise<void> {
+        if (this.edcbPending || this.edcbDisposed) return;
+        this.edcbPending = true;
+        try {
+            const status = await withTimeout(this.edcbApi.getStatus(), 8000);
+            if (this.edcbDisposed) return;
+            if (!status.configured && !status.allowControl) {
+                this.edcbProgramIds = new Set();
+            } else if (shouldShowEdcbControl(status)) {
+                const { reserves } = await withTimeout(this.edcbApi.getControlReserves(), 8000);
+                if (!this.edcbDisposed) this.edcbProgramIds = new Set(enabledEdcbProgramIds(reserves));
+            } else {
+                this.edcbProgramIds = null;
+            }
+        } catch {
+            if (!this.edcbDisposed) this.edcbProgramIds = null;
+        } finally {
+            this.edcbPending = false;
+        }
+    }
+
     public beforeUnmount(): void {
-        this.disposed = true;
+        this.edcbDisposed = true;
+        if (this.edcbPolling !== null) clearInterval(this.edcbPolling);
         this.socketIoModel.offUpdateState(this.onUpdateStatus);
         this.socketIoModel.offConnect(this.onSocketConnect);
         document.removeEventListener('visibilitychange', this.onVisibilityChange, false);
@@ -217,15 +251,18 @@ class Ranking extends Vue {
      * 予約変更・復帰時に読み込み済みの範囲を取り直す
      */
     public async onUpdateStatus(): Promise<void> {
+        void this.refreshEdcb();
         await this.refreshReservations();
     }
 
     public async onSocketConnect(): Promise<void> {
+        void this.refreshEdcb();
         await this.refreshReservations();
     }
 
     public async onVisibilityChange(): Promise<void> {
         if (document.visibilityState !== 'visible') return;
+        void this.refreshEdcb();
         await this.refreshReservations();
     }
 

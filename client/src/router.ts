@@ -4,6 +4,7 @@ import container from './model/ModelContainer';
 import IScrollPositionState from './model/state/IScrollPositionState';
 import Affiliations from './views/Affiliations.vue';
 import Dashboard from './views/Dashboard.vue';
+import Edcb from './views/Edcb.vue';
 import Encode from './views/Encode.vue';
 import Guide from './views/Guide.vue';
 import GuideSizeSetting from './views/GuideSizeSetting.vue';
@@ -82,6 +83,7 @@ const router = createRouter({
         { path: '/storages', name: 'storages', component: Storages },
         { path: '/logs', name: 'logs', component: Logs },
         { path: '/transfers', name: 'transfers', component: Transfers },
+        { path: '/edcb', name: 'edcb', component: Edcb },
     ],
     scrollBehavior,
 });

@@ -337,6 +337,8 @@ export default abstract class BaseVideo extends Vue {
             this.virtualTimeline = new VirtualTimeline(this.dp, {
                 getDuration: () => this.getDuration(),
                 getCurrentTime: () => this.getCurrentTime(),
+                isPlaybackPaused: () => this.getVirtualTimelinePaused(),
+                canSeekInCurrentSource: (time: number) => this.canSeekInVirtualTimelineSource(time),
                 setCurrentTime: (time: number, resume: boolean) => this.setCurrentTime(time, resume),
                 onSeekStarted: () => {
                     this.beginRecordedJikkyoTransition();
@@ -2894,6 +2896,15 @@ export default abstract class BaseVideo extends Vue {
      */
     protected onLoadeddata(): void {
         this.$emit('loadeddata');
+    }
+
+    protected getVirtualTimelinePaused(): boolean {
+        return this.dp?.video.paused ?? true;
+    }
+
+    protected canSeekInVirtualTimelineSource(time: number): boolean {
+        const duration = this.dp?.video.duration ?? NaN;
+        return Number.isFinite(duration) && time >= 0 && time <= duration;
     }
 
     /**

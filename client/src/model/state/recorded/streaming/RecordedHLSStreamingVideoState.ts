@@ -49,26 +49,29 @@ class RecordedHLSStreamingVideoState extends RecordedStreamingVideoState impleme
 
         this.isStarting = true;
         try {
-            this.streamId = await this.streamApiModel.startRecordedHLS(videoFileId, playPosition, mode, audioTrack, profile);
+            this.streamId = await this.streamApiModel.startRecordedHLS(
+                videoFileId, playPosition, mode, audioTrack, profile, RecordedHLSStreamingVideoState.REQUEST_TIMEOUT_MS,
+            );
             this.isStarting = false;
         } catch (err) {
             this.isStarting = false;
             throw err;
         }
 
-        // ストリームを保持し続ける
+        // Keep the captured allocation only; a slow request must not pile up or keep its successor.
+        const id = this.streamId;
+        let keepInFlight = false;
         this.keepTimerId = setInterval(async () => {
-            if (this.streamId === null) {
-                return;
+            if (id === null || id !== this.streamId || keepInFlight) return;
+            keepInFlight = true;
+            try {
+                await this.streamApiModel.keep(id);
+            } catch (error) {
+                console.error(error);
+            } finally {
+                keepInFlight = false;
             }
-
-            // ストリームを作り直した直後は古い streamId が 404 になる。
-            // keep はベストエフォートなので握り潰す (未処理の Promise 拒否にしない)
-            await this.streamApiModel.keep(this.streamId).catch(err => {
-                console.error(err);
-            });
         }, RecordedHLSStreamingVideoState.KEEP_INTERVAL * 1000);
-
     }
 
     /**
@@ -81,9 +84,18 @@ class RecordedHLSStreamingVideoState extends RecordedStreamingVideoState impleme
             this.keepTimerId = undefined;
         }
 
-        if (this.streamId !== null) {
-            await this.streamApiModel.stop(this.streamId);
-            this.streamId = null;
+        const id = this.streamId;
+        this.streamId = null;
+        if (id !== null) {
+            try {
+                await this.streamApiModel.stop(id, RecordedHLSStreamingVideoState.REQUEST_TIMEOUT_MS);
+            } catch (error) {
+                // A vanished allocation is already stopped. On an ambiguous failure, do not
+                // retry a bare ID later: keep is off and the server lease will expire.
+                if (typeof error !== 'object' || error === null || (error as { response?: { status?: number } }).response?.status !== 404) {
+                    throw error;
+                }
+            }
         }
     }
 
@@ -114,6 +126,7 @@ class RecordedHLSStreamingVideoState extends RecordedStreamingVideoState impleme
 
 namespace RecordedHLSStreamingVideoState {
     export const KEEP_INTERVAL = 10;
+    export const REQUEST_TIMEOUT_MS = 30_000;
 }
 
 export default RecordedHLSStreamingVideoState;

@@ -6,14 +6,19 @@
                 <div class="text-subtitle-2 font-weight-bold program-name">{{ item.program.name }}</div>
                 <div class="d-flex flex-wrap align-center ga-2 mt-1">
                     <ToruBadge :item="item.toru" :compact="false"></ToruBadge>
-                    <ReserveStatusChip :summary="item.reservation"></ReserveStatusChip>
+                    <ReserveStatusChip v-if="rowReservation.summary !== null" :summary="rowReservation.summary"></ReserveStatusChip>
+                    <v-chip v-if="rowReservation.edcb" size="small" color="primary" variant="tonal">EDCB予約済み</v-chip>
                     <span v-if="onAirNow" class="text-caption text-success">放送中</span>
                 </div>
                 <div v-if="item.broadcasts && item.broadcasts.length > 1" class="broadcast-details mt-2">
                     <div v-for="broadcast in item.broadcasts" :key="broadcast.program.id" class="broadcast-row text-caption">
                         <span>{{ broadcastChannelName(broadcast.program.channelId) }}・{{ broadcastTimeText(broadcast.program.startAt, broadcast.program.endAt) }}</span>
                         <ToruBadge :item="broadcast.toru" :compact="true"></ToruBadge>
-                        <ReserveStatusChip :summary="broadcast.reservation"></ReserveStatusChip>
+                        <ReserveStatusChip
+                            v-if="broadcastReservation(broadcast).summary !== null"
+                            :summary="broadcastReservation(broadcast).summary"
+                        ></ReserveStatusChip>
+                        <v-chip v-if="broadcastReservation(broadcast).edcb" size="x-small" color="primary" variant="tonal">EDCB予約済み</v-chip>
                     </div>
                 </div>
             </div>
@@ -31,7 +36,8 @@
 <script lang="ts">
 import ReserveStatusChip from '@/components/toru/ReserveStatusChip.vue';
 import ToruBadge from '@/components/toru/ToruBadge.vue';
-import { ToruRankingItem } from '@/model/api/toru/ToruTypes';
+import { ToruRankingBroadcast, ToruRankingItem } from '@/model/api/toru/ToruTypes';
+import { rankingReservationDisplay } from '@/util/RankingEdcbDisplay.mjs';
 import container from '@/model/ModelContainer';
 import IChannelModel from '@/model/channels/IChannelModel';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
@@ -50,6 +56,19 @@ class RankingItemCard extends Vue {
     private channelModel = container.get<IChannelModel>('IChannelModel');
     private settingModel = container.get<ISettingStorageModel>('ISettingStorageModel');
     @Prop({ type: String, default: '' }) public channelName!: string;
+
+    @Prop({ default: null }) public edcbProgramIds!: ReadonlySet<number> | null;
+
+    get rowReservation() {
+        return rankingReservationDisplay(
+            this.item.reservation, this.edcbProgramIds,
+            [this.item.program.id, ...(this.item.broadcasts ?? []).map(row => row.program.id)],
+        );
+    }
+
+    public broadcastReservation(broadcast: ToruRankingBroadcast) {
+        return rankingReservationDisplay(broadcast.reservation, this.edcbProgramIds, [broadcast.program.id]);
+    }
 
     get timeText(): string {
         const start = DateUtil.getJaDate(new Date(this.item.program.startAt));

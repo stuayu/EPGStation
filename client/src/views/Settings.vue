@@ -81,13 +81,13 @@
                             <SettingsRow title="オフライン用に番組表などを保存する" description="通信失敗時に番組表・予約・ルールを表示します (端末内、最大30MB)" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isEnableOfflineApiCache"></v-switch>
                             </SettingsRow>
-                            <SettingsRow title="PWA" description="PWAを有効化する(※再読込後有効になります)" v-slot="{ label }">
+                            <SettingsRow title="PWA" description="再読み込み後に有効になります" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isEnablePWA"></v-switch>
                             </SettingsRow>
-                            <SettingsRow title="OSカラーテーマ" description="OSのカラーテーマに連動させる" v-slot="{ label }">
+                            <SettingsRow title="OSカラーテーマ" description="端末のテーマに連動" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="shouldUseOSColorTheme"></v-switch>
                             </SettingsRow>
-                            <SettingsRow title="ダークテーマ" description="ダークテーマを有効化する" v-slot="{ label }">
+                            <SettingsRow title="ダークテーマ" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="isForceDarkTheme" :disabled="shouldUseOSColorTheme"></v-switch>
                             </SettingsRow>
                             <div class="my-2 d-flex flex-row align-center">
@@ -98,7 +98,7 @@
                                 <v-spacer></v-spacer>
                                 <v-select v-model="themeColor" :items="themeColorItems" class="theme-color"></v-select>
                             </div>
-                            <SettingsRow title="半角表示" description="強制的に半角表示にする" v-slot="{ label }">
+                            <SettingsRow title="半角表示" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isHalfWidthDisplayed"></v-switch>
                             </SettingsRow>
                         </SettingsSection>
@@ -154,10 +154,10 @@
                                 <v-spacer></v-spacer>
                                 <v-select v-model="hdrMode" :items="hdrModeItems" class="playback-small-setting"></v-select>
                             </div>
-                            <SettingsRow title="再生前に画質を選ぶ" description="毎回、再生画質を確認します" v-slot="{ label }">
+                            <SettingsRow title="再生前に画質を選ぶ" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="chooseQualityBeforePlay"></v-switch>
                             </SettingsRow>
-                            <SettingsRow title="モバイル回線では画質を下げる" description="通信量を抑えるため自動選択を調整します" v-slot="{ label }">
+                            <SettingsRow title="モバイル回線では画質を下げる" description="自動画質で通信量を抑えます" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="lowerQualityOnMobile"></v-switch>
                             </SettingsRow>
                             <div class="mt-4 text-subtitle-2">この端末の再生能力</div>
@@ -269,7 +269,7 @@
                                 <v-spacer></v-spacer>
                                 <v-select :items="guideLengthItems" v-model="storageModel.tmp.guideLength" class="guide-time"></v-select>
                             </div>
-                            <SettingsRow title="ダークテーマの配色を無効化する" description="ダークテーマ使用時でも通常時と同じ配色設定になります" v-slot="{ label }">
+                            <SettingsRow title="ダークテーマの配色を無効化する" description="ダークテーマでも通常の配色を使用" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isForceDisableDarkThemeForGuide" :disabled="$vuetify.theme.global.current.dark === false"></v-switch>
                             </SettingsRow>
                             <SettingsRow title="無料放送だけ表示する" v-slot="{ label }">
@@ -347,6 +347,15 @@
                                 <v-spacer></v-spacer>
                                 <v-select :items="reservesLengthItems" v-model="storageModel.tmp.reservesLength" class="guide-time"></v-select>
                             </div>
+                            <div class="my-2">
+                                <v-select
+                                    v-model="storageModel.tmp.defaultRecorder"
+                                    :items="defaultRecorderItems"
+                                    label="既定の録画先"
+                                    hint="番組表などから予約するときに最初に選ばれる録画先です。EDCB は config.yml の edcb.ctrlUrl を設定していて EDCB の予約操作が許可されているときだけ選べます。予約のたびに変更もできます。"
+                                    persistent-hint
+                                ></v-select>
+                            </div>
                         </SettingsSection>
 
                         <SettingsSection title="録画中">
@@ -370,7 +379,7 @@
                             <SettingsRow title="テーブル表示" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isShowTableMode"></v-switch>
                             </SettingsRow>
-                            <SettingsRow title="ドロップ情報を表示する" description="概要の代わりにドロップとファイルサイズ情報を表示する" v-slot="{ label }">
+                            <SettingsRow title="ドロップ情報を表示する" description="概要をドロップ数とファイルサイズに置き換え" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isShowDropInfoInsteadOfDescription"></v-switch>
                             </SettingsRow>
                             <div v-if="isShowSeriesLibrarySetting === true" class="my-2 d-flex flex-row align-center">
@@ -418,7 +427,7 @@
                                 <v-spacer></v-spacer>
                                 <v-select :items="searchLengthItems" v-model="storageModel.tmp.searchLength" class="guide-time"></v-select>
                             </div>
-                            <SettingsRow title="自動スクロール" description="ルール編集時に検索結果へ自動スクロールする" v-slot="{ label }">
+                            <SettingsRow title="自動スクロール" description="ルール編集時、検索結果まで移動" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isEnableAutoScrollWhenEditingRule"></v-switch>
                             </SettingsRow>
                             <SettingsRow title="自動サブディレクトリ設定" description="ルール作成時にキーワードをサブディレクトリにコピーする" v-slot="{ label }">
@@ -928,6 +937,10 @@ class Settings extends Vue {
         return items;
     }
 
+    public readonly defaultRecorderItems = [
+        { title: 'EPGStation', value: 'epgstation' },
+        { title: 'EDCB', value: 'edcb' },
+    ];
     public readonly liveBufferProfileItems = [
         { title: '低遅延', value: 'low-latency' },
         { title: 'バランス', value: 'balanced' },

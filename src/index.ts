@@ -188,6 +188,9 @@ const runOperator = async () => {
     const importWatchManageModel = container.get<IImportWatchManageModel>('IImportWatchManageModel');
     importWatchManageModel.start();
 
+    // EDCB のドロップ情報の定期同期 (edcb.dropSyncIntervalMin が 1 以上の場合のみ動作する)
+    container.get<import('./model/operator/edcb/IEdcbDropAutoSyncModel').default>('IEdcbDropAutoSyncModel').start();
+
     // しょぼいカレンダーのアニメ作品タイトル辞書を定期的に取り込む
     // (featureFlags.metadataProviders + しょぼいカレンダー連携が有効な場合のみ実際に取得する)
     const syobocalTitleDictionary = container.get<ISyobocalTitleDictionary>('ISyobocalTitleDictionary');
