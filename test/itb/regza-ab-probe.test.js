@@ -73,7 +73,7 @@ test('REGZA切り分け用: 同じ合成TSで固定尺Aとライブ型B、制御
     const controller=new Soap(directory,123);
     const handler=createDlnaHttpHandler({
         host,servedAddress:{address:'127.0.0.1',netmask:'255.0.0.0'},udn:'uuid:acab168a-3739-45fe-9224-2221dff913ed',friendlyName:'EPGStation A/B Probe',
-        streamer:new Stream({library,limiter:new Limiter(4)}),
+        streamer:new Stream({library,limiter:new Limiter(4),liveSi:false}),
         soap:{async handle(req){const reply=await controller.handle(req); const signal=reduceTrace(req,reply); if(signal && trace.length<20)trace.push(signal);return reply;}}
     });
     server.on('request',(req,res)=>{

@@ -19,7 +19,7 @@ const rows = [{ id: 1701, name: 'テスト仙台', channelType: 'GR', networkId:
 const table = { findAll: async () => rows, findId: async id => rows.find(x => x.id === id) || null };
 const config = { getConfig: () => ({ streamingPriority: 0, recPriority: 5, conflictPriority: 1 }) };
 
-async function start(t, open) {
+async function start(t, open, streamerOptions = {}) {
     const state = { starts: 0, retains: 0, releases: 0, options: [] };
     const provider = {
         id: 'mock',
@@ -48,7 +48,7 @@ async function start(t, open) {
     };
     const library = new Library({}, {}, config, table, new Region(), router);
     const slots = new Limiter(8);
-    const streamer = new Streamer({ library, limiter: slots });
+    const streamer = new Streamer({ library, limiter: slots, ...streamerOptions });
     const server = http.createServer();
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const host = '127.0.0.1:' + server.address().port;
@@ -117,7 +117,8 @@ test('テレビの操作順: description → Browse 地上波/宮城/局 → HEA
     ]);
     assert.equal(ff.status, 0, String(ff.stderr || ff.error));
     const bytes = ff.stdout;
-    const { base, state, slots } = await start(t, () => Readable.from([bytes.subarray(0, 137), bytes.subarray(137)]));
+    // 実TSをそのまま返すことを確かめるため、SI の差し込み (既定は Panasonic 形式の SIT への書き換え) は止める
+    const { base, state, slots } = await start(t, () => Readable.from([bytes.subarray(0, 137), bytes.subarray(137)]), { liveSi: false });
     const desc = await (await fetch(base + '/description.xml')).text();
     assert.match(desc, /MediaServer:1/);
     for (const [id, title] of [
@@ -132,9 +133,11 @@ test('テレビの操作順: description → Browse 地上波/宮城/局 → HEA
         assert.ok(xml.includes(title), id);
         if (id === 'live-region-miyagi') {
             const didl = xml.replaceAll('&lt;', '<').replaceAll('&gt;', '>');
-            assert.ok(didl.includes(base + '/live/1701.ts'));
-            assert.match(didl, /<upnp:class>object\.item\.videoItem<\/upnp:class>/);
-            assert.doesNotMatch(didl, /videoBroadcast|duration=|size=/);
+            // REGZA は 192 バイトのタイムスタンプ付き TS (.m2ts) と放送番組のクラスを要求する (DLNA.ORG_PN 付き)
+            assert.ok(didl.includes(base + '/live/1701.m2ts'));
+            assert.match(didl, /<upnp:class name="videoBroadcast">object\.item\.videoItem\.videoBroadcast<\/upnp:class>/);
+            assert.match(didl, /DLNA\.ORG_PN=MPEG_TS_JP_T/);
+            assert.doesNotMatch(didl, /duration=|size=/);
         }
     }
     assert.equal((await fetch(base + '/live/17', { method: 'GET' })).status, 404);
@@ -164,7 +167,7 @@ test('テレビの操作順: description → Browse 地上波/宮城/局 → HEA
     assert.equal(slots.getActiveCount(), 0);
 });
 
-test('同時選局は1件、切断で上流と枠を解放し次の選局を受ける', async t => {
+test('同時選局は2件 (テレビは同じ URL を短い間隔で 2 回取りに来る)、切断で上流と枠を解放し次の選局を受ける', async t => {
     const open = () => {
         const stream = new PassThrough();
         stream.write(packet());
@@ -175,15 +178,20 @@ test('同時選局は1件、切断で上流と枠を解放し次の選局を受�
     const first = await fetch(base + '/live/1701', { signal: ac.signal });
     const reader = first.body.getReader();
     await reader.read();
+    const ac1 = new AbortController();
+    const second = await fetch(base + '/live/1701', { signal: ac1.signal });
+    assert.equal(second.status, 200);
+    await second.body.getReader().read();
     assert.equal((await fetch(base + '/live/1701')).status, 503);
-    assert.equal(state.starts, 1);
+    assert.equal(state.starts, 2);
     ac.abort();
+    ac1.abort();
     for (let i = 0; i < 100 && state.retains !== state.releases; i++) await delay(5);
     assert.equal(slots.getActiveCount(), 0);
     assert.equal(state.retains, state.releases);
     const ac2 = new AbortController();
-    const second = await fetch(base + '/live/1701', { signal: ac2.signal });
-    assert.equal(second.status, 200);
+    const third = await fetch(base + '/live/1701', { signal: ac2.signal });
+    assert.equal(third.status, 200);
     ac2.abort();
 });
 test('非TS・不完全なTS・スクランブル標識付き入力は初回の映像として返さない', async t => {
@@ -192,10 +200,12 @@ test('非TS・不完全なTS・スクランブル標識付き入力は初回の�
     const items = [Buffer.alloc(188), Buffer.from([0x47, 0]), bad];
     const { base, state, slots } = await start(t, () => Readable.from([items.shift()]));
     for (let i = 0; i < 3; i++) {
+        // 選局に時間がかかるため、最初の映像を待たずにヘッダーを返す。不正な入力は映像として 1 バイトも返さず、接続を切る
         const r = await fetch(base + '/live/1701');
-        assert.equal(r.status, 503);
-        assert.equal((await r.arrayBuffer()).byteLength, 0);
+        const body = await r.arrayBuffer().catch(() => new ArrayBuffer(0));
+        assert.equal(body.byteLength, 0);
     }
+    for (let i = 0; i < 100 && slots.getActiveCount(); i++) await delay(5);
     assert.equal(state.retains, state.releases);
     assert.equal(slots.getActiveCount(), 0);
 });
@@ -266,25 +276,29 @@ test('標準のSOAP Browse: 仮想フォルダ・必須属性・任意Filter・�
     assert.equal(filtered.didl.item['@_parentID'], id);
     assert.equal(filtered.didl.item['@_restricted'], '1');
     assert.equal(filtered.didl.item.title, 'テスト仙台');
-    assert.equal(filtered.didl.item.class, 'object.item.videoItem');
+    assert.equal(filtered.didl.item.class['#text'], 'object.item.videoItem.videoBroadcast');
+    assert.equal(filtered.didl.item.class['@_name'], 'videoBroadcast');
     assert.equal(filtered.didl.item.channelName, undefined);
     assert.equal(filtered.didl.item.res, undefined);
 
     for (const filter of ['res', 'res@protocolInfo', 'dc:title,res@protocolInfo']) {
         const r = await check(id, { filter });
-        assert.equal(r.didl.item.res['@_protocolInfo'], 'http-get:*:video/mpeg:*');
-        assert.equal(r.didl.item.res['#text'], base + '/live/1701.ts');
+        assert.match(r.didl.item.res['@_protocolInfo'], /^http-get:\*:video\/vnd\.dlna\.mpeg-tts:DLNA\.ORG_PN=MPEG_TS_JP_T;/);
+        assert.equal(r.didl.item.res['#text'], base + '/live/1701.m2ts');
         assert.equal(r.didl.item.channelName, undefined);
         assert.equal(r.didl.item.res['@_duration'], undefined);
         assert.equal(r.didl.item.res['@_size'], undefined);
     }
     const full = await check(id, { filter: null });
-    assert.equal(full.didl.item.res['#text'], base + '/live/1701.ts');
+    assert.equal(full.didl.item.res['#text'], base + '/live/1701.m2ts');
     assert.equal(full.didl.item.channelName, 'テスト仙台');
     const beyond = await check(id, { filter: '*', index: 1, count: 3 });
     assert.equal(beyond.result.NumberReturned, 0);
     assert.equal(beyond.result.TotalMatches, 1);
-    assert.deepEqual(await check(id, { sort: '+dc:title' }), { status: 500, fault: 709 });
+    // SortCriteria は 709 で拒否せず無視する (REGZA は dc:title の並べ替えを付けて Browse し、拒否すると一覧が空になる)
+    const sorted = await check(id, { sort: '+dc:title' });
+    assert.equal(sorted.status, 200);
+    assert.equal(sorted.result.NumberReturned, 1);
     assert.deepEqual(await check(id, { flag: 'BrowseMetadata', index: 1 }), { status: 500, fault: 402 });
     assert.deepEqual(await check(id, { count: 4294967296 }), { status: 500, fault: 402 });
     assert.deepEqual(await check(id, { index: 4294967296 }), { status: 500, fault: 402 });
