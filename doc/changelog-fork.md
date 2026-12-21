@@ -7,6 +7,12 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## sidecar の pydtcpip を非公式ミラーから取得するようにした
+
+- **背景**: `pydtcpip==1.0.3` を配布元から取得できず、sidecar の CI と新規インストールが失敗していた。
+- **何をしたか**: `dlna-sidecar/pyproject.toml` と `constraints.txt` を、`tototaku-k/pydtcpip_mirror` のコミット `3358a3bed6e78a4d497b2df9fbd0190123648e7d` への git 参照にした。パッケージの `.py` 56 ファイルは、稼働中の機器の 1.0.3 と一致した (改行コードを除いて比較)。
+- **注意点**: 第三者の非公式ミラーなので、SHA を固定し、更新するときは差分を読む。インストールには git が必要。ミラーが消えると取得できなくなる。
+
 ## ドキュメントを実装に合わせて更新した (README・設定マニュアル・概要)
 
 - `Readme.md`: DLNA MediaServer / DTCP-IP 送出、EDCB 連携、モバイルアプリを機能一覧へ追加。廃止した `test` ブランチのバッジを削除。

@@ -10,6 +10,8 @@ dlna-sidecar/.venv/bin/python -m epgstation_dlna_sidecar
 
 Windows では `py -3.13 -m venv dlna-sidecar\.venv` の後、`dlna-sidecar\.venv\Scripts\python.exe -m pip install -c dlna-sidecar\constraints.txt -e "dlna-sidecar[test]"` と `dlna-sidecar\.venv\Scripts\python.exe -m epgstation_dlna_sidecar` を使います。依存の版は `constraints.txt` で固定しており (CI と同じ)、`-c` を付けないと新しい版が入って CI や配布先と食い違います。Operator はこの Python の絶対パスを指定して子プロセスとして起動します。`py -3.13` が無い環境では Python 3.13 の `python.exe` を直接指定してください (3.12 以前では依存の pydtcpip が入りません)。
 
+依存の `pydtcpip` は本家の配布元から取得できないため、非公式ミラー [tototaku-k/pydtcpip_mirror](https://github.com/tototaku-k/pydtcpip_mirror) をコミット SHA で固定して取得します。インストールする機器には git が必要です。採用時に、パッケージ内の Python ソースが動作実績のある 1.0.3 と一致することを確認しています。
+
 標準入出力は JSON Lines RPC 専用です。仕様は [PROTOCOL.md](PROTOCOL.md) を参照してください (型の正は `src/model/dlna/sidecar/DlnaSidecarProtocol.ts`)。ログは標準エラーへ出力します。DTCP 認証情報は環境変数 `PYDTCPIP_CERTIFICATE` と `PYDTCPIP_PRIVATE_KEY` から渡します (16 進文字列)。機器の検索・閲覧には不要です。
 
 ## DTCP-IP 送出 (Source)
