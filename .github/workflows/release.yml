@@ -159,6 +159,10 @@ jobs:
   ios:
     needs: [validate, web]
     uses: ./.github/workflows/_ios.yml
+    # _ios.yml が actions: read を要求する。呼び出し側が許さないと、Release が起動しない (startup_failure)
+    permissions:
+      contents: read
+      actions: read
     with:
       ref: ${{ needs.validate.outputs.sha }}
       web-artifact: web-dist
