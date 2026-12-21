@@ -3,10 +3,9 @@
 | ブランチ | 状態                                                                                                                                                                                       |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | main     | [![build](https://github.com/stuayu/EPGStation/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/stuayu/EPGStation/actions/workflows/ci.yml) |
-| test     | [![build](https://github.com/stuayu/EPGStation/actions/workflows/ci.yml/badge.svg?branch=test)](https://github.com/stuayu/EPGStation/actions/workflows/ci.yml) |
 
 [Mirakurun](https://github.com/Chinachu/Mirakurun) を使用した録画管理ソフト [l3tnun/EPGStation](https://github.com/l3tnun/EPGStation) のフォーク版です。
-モバイルフレンドリーな Web インターフェイスはそのままに、**Windows 完全対応**・**県外地上波 (NW1〜NW40)**・**シリーズ管理**などを追加しています。
+モバイルフレンドリーな Web インターフェイスはそのままに、**Windows 完全対応**・**県外地上波 (NW1〜NW40)**・**シリーズ管理**・**DLNA / DTCP-IP 配信**・**EDCB 連携**などを追加しています。
 
 > [!NOTE]
 > 本フォークは[フォーク版 Mirakurun (stuayu/Mirakurun)](https://github.com/stuayu/Mirakurun) と組み合わせて動作させることを前提としています。
@@ -47,6 +46,9 @@
 - **ログイン認証と権限管理** — パスワード認証と SSO (Google / GitHub)。既定は無効
 - **ログ閲覧画面** — `/logs` でプロセス / カテゴリ別にログを閲覧・絞り込み・ダウンロードできます
 - **視聴履歴** — 続きから再生、視聴済み管理
+- **EDCB 連携** — EDCB の予約・自動予約・録画結果・ドロップ情報・チューナーの状態を画面で確認・操作できます (CtrlCmd 経由。予約の追加・変更・削除は `edcb.allowControl` を有効にしたときだけ。[設定マニュアル](doc/conf-manual.md#edcb))
+- **モバイルアプリ** — Capacitor による Android / iOS アプリ (`mobile/`)
+- **DLNA MediaServer と DTCP-IP 送出** — 宅内のテレビ・レコーダー (REGZA など) からライブと録画を見られます。ライブは「地上波 → 地域 → 局」、録画は「地域別／シリーズ別」で選べ、録画には番組情報 (放送日時・ジャンル・概要) を付けます。保護付き (DTCP-IP) の配信は Python の sidecar (`dlna-sidecar/`、[pydtcpip](https://pypi.org/project/pydtcpip/) が必要) が行い、機器ごとの証明書と秘密鍵は環境変数で渡します。AKE の TTL は仕様どおり 3 に固定です。設定は [マニュアル](doc/conf-manual.md#dlnamediaserver)、経緯は [変更ログ](doc/changelog-fork.md)
 - **依存関係のモダナイズ**
     - フロントエンド: Vue 3 + Vuetify 4、ビルドは Vite
     - 動画プレイヤー: [DPlayer (tsukumijima フォーク)](https://github.com/tsukumijima/DPlayer)

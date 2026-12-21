@@ -35,6 +35,8 @@
 
 宅内テレビへの提供は Service 内蔵の [DLNA MediaServer](conf-manual.md#dlnamediaserver) が担当する（既定 ON）。局台帳と地域判定を使い、ライブと録画を宅内専用ポートへ公開する。以下の外部機器取り込みとは独立し、サイドカーは不要。
 
+DLNA MediaServer の DTCP-IP 送出 (REGZA など保護付きの再生) は、Node 側 (`src/model/dlna/server/`: `DlnaDtcpSourceModel` / `DlnaSidecarProtocol`) と Python sidecar の `epgstation_dlna_sidecar/dtcp_source/` (pydtcpip) に分かれる。ライブは放送の TS を、録画は `/media/{id}.m2ts` (`DlnaTtsFile.ts` が 188 → 192 バイトのタイムスタンプ付き TS へ変換する。大きさは `floor(元 / 188) * 192`、到着時刻は録画の平均ビットレートからパケット番号で決めるため Range でも一定) を、sidecar が PCP に暗号化して返す。機器の証明書・秘密鍵は環境変数 (`DTCP_SOURCE_CERTIFICATE` / `DTCP_SOURCE_PRIVATE_KEY`) だけで渡し、設定ファイル・ログ・リポジトリへ置かない。**AKE の TTL は DTCP-IP の仕様 (近接性) のとおり 3 に固定** (`dtcp_source/server.py` の `AKE_TTL`。設定化・自動測定・引き上げは禁止)。
+
 DLNA 連携は既定で無効。有効時は Operator が Python sidecar を管理し、探索した機器と手動同期したコンテンツを DB にキャッシュする。Service はキャッシュを読み取り、探索と同期を IPC で Operator に依頼する。
 
 レコーダーとの転送ジョブ (DLNA の Move とダビング受信) は Operator の `TransferJobManageModel` が管理し、状態を `media_transfer_job` へ永続化する。同じ機器・同じ objectId の未完了ジョブは 1 件までで、FINALIZE 送信後は取り消さず、再起動後は機器へ再転送せず再開または確認待ち (`RECOVERY_REQUIRED`) にする。API は管理者限定。

@@ -896,6 +896,59 @@ seriesQualityInspection:
 
 ---
 
+### notifications
+
+#### Webhook / Discord への通知 (`featureFlags.notifications: true` のときだけ有効)
+
+| 子プロパティ名             | 種類    | 必須 | 説明                                                                                         |
+| -------------------------- | ------- | ---- | -------------------------------------------------------------------------------------------- |
+| targets                    | array   | yes  | 通知先の一覧。各項目は `name` / `type` (`webhook` か `discord`) / `url` / `secret` / `events` |
+| maxAttempts                | number  | no   | 送信の最大試行回数 (既定 5)                                                                  |
+| baseDelayMs                | number  | no   | 再試行の待ち時間の基準 (ms、既定 1000)                                                       |
+| timeoutMs                  | number  | no   | 1 回の送信のタイムアウト (ms、既定 10000)                                                    |
+| allowPrivateNetworkTargets | boolean | no   | `true` で、ローカル / プライベートアドレス宛の通知を許可する (SSRF ガードを外す。既定 `false`) |
+
+`events` に指定できるイベントは `recording.started` / `recording.completed` / `recording.partial` / `recording.failed` / `recording.startFailed` / `recording.dropped` (ドロップ検出) / `recording.missed` (録り逃し) / `program.starting` (番組開始前のリマインダー)。`secret` は Webhook の署名に使う。**`url` と `secret` は秘密情報なので、リポジトリへ入れない。**
+
+```yaml
+notifications:
+    targets:
+        - name: discord
+          type: discord
+          url: https://discord.com/api/webhooks/...
+          events: [recording.completed, recording.failed]
+```
+
+### metadataDefaults / metadataSharedDataUrl / metadataChannelMappingPath / seriesDefaults
+
+#### シリーズの作品辞書 (メタデータ) の既定値
+
+設定画面 (DB) に値がないときだけ使う既定値。トークンなどの秘密情報はここへ書かず、設定画面から入れる。
+
+- `metadataDefaults.annict` / `wikidata` / `syobocal`: `enabled` と自動同期の間隔 (`workSyncIntervalMs` 既定 7 日 / `syncIntervalMs` 既定 7 日 / `titleSyncIntervalMs` 既定 24 時間。0 以下で自動同期を止める)。Wikidata の取り込みは既定で有効。
+- `metadataDefaults.cacheTtlMs`: 外部サービスの応答のキャッシュ期限 (ms)。
+- `metadataDefaults.endpoints`: `syobocal` / `annict` / `wikidata` / `fxtwitter` / `sharedData` の URL。Cloudflare などを手前に置くときに差し替える (元サービスと同じインターフェースを保つこと)。
+- `metadataSharedDataUrl`: 共有静的データ (チャンネルマッピング表・エイリアス辞書) を取得する URL。起動時と `metadataSharedDataUpdateIntervalMs` (既定 24 時間、0 で起動時のみ) ごとに取得し、失敗時は前回のキャッシュ、同梱データの順に使う。
+- `metadataChannelMappingPath`: しょぼいカレンダーの ChID と Mirakurun の networkId / serviceId の対応表 (JSON)。同梱データを上書き・追加する。
+- `seriesDefaults.matchThreshold`: シリーズ自動マッピングの一致のしきい値 (例 0.6)。
+
+### seriesStartup
+
+#### 起動時のシリーズ照合 (`featureFlags.seriesLibrary` が有効なとき既定で動作)
+
+| 子プロパティ名  | 種類    | デフォルト値 | 説明                                                                         |
+| --------------- | ------- | ------------ | ---------------------------------------------------------------------------- |
+| enable          | boolean | true         | `false` で起動時の自動実行を止める                                           |
+| rescanUnlinked  | boolean | true         | `true`: 未リンクの録画を毎回先頭から再照合 / `false`: 前回の続きから新規分だけ |
+| delayMs         | number  | 420000       | 起動からパイプライン開始までの待ち時間 (ms、7 分)                            |
+| dictionaryWaitMs | number | 1800000      | 作品辞書の同期の完了を待つ上限 (ms、30 分)                                   |
+
+```yaml
+seriesStartup:
+    enable: true
+    rescanUnlinked: true
+```
+
 ### updateChecker
 
 #### 新しいバージョンの公開チェック
@@ -1308,6 +1361,7 @@ importWatchOnDirRemoved: keep
 
 - `importDirs`: 監視するフォルダーの一覧。`name` は英数字と `_ . -` の 64 文字まで (録画の登録に親ディレクトリ名として保存される。`tmp` と録画ディレクトリ名は使えない。名前を変えると、そのフォルダー由来の録画は「設定から外れた」扱いになる)、`path` は絶対パス。配下のサブフォルダーも対象。
 - `importDefaultMode`: `register` は元ファイルを動かさず登録だけを行う (既定)。`move` は録画ディレクトリへ移動する。**追加・削除への追従の対象は `register` で取り込んだファイルだけ** (`move` は録画ディレクトリへ移した時点で EPGStation の管理下になる)。
+- `importFileNamePatterns`: EDCB のファイル名から放送日時・番組名・局名を推定するときの、独自の正規表現の一覧 (既定 `[]`)。名前付きキャプチャグループ `year` / `month` / `day` / `hour` / `min` / `sec` / `name` / `channel` を使う。
 - `importWatch`: `true` にすると、フォルダーを自動で監視する (既定 `false`)。画面の「今すぐ再走査」は、これが `false` でも使える。
 - `importWatchIntervalSec`: 定期走査の間隔 (秒、30〜86400、既定 300)。
 - `importWatchRealtime`: ファイルの変更通知 (`fs.watch`) でも監視し、追加・削除をすぐ検知する (既定 `true`)。**NAS などの共有フォルダーでは変更通知が届かないことがある**が、定期走査が働くので追従できる。通知が使えないフォルダーは、「取り込み」タブに「定期走査のみ」と表示する。
@@ -1838,6 +1892,76 @@ thumbnailPosition: 30
 
 ```yaml
 thumbnailSearchDuration: 1200
+```
+
+### thumbnailFormat
+
+#### サムネイルの画像形式
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| string | `jpeg`       | no   |
+
+`jpeg` または `webp`。設定画面から変更でき、再起動不要。
+
+```yaml
+thumbnailFormat: jpeg
+```
+
+### thumbnailProfile
+
+#### サムネイルの品質プロファイル
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| string | `balanced`   | no   |
+
+`fast` / `balanced` / `quality`。`fast` は候補画像の解析をせず、候補を 5 枚にして速く作る。`quality` は候補を 50 枚にして選ぶ。`balanced` は `thumbnailCandidateCount` の枚数 (既定 20) で選ぶ。API で再生成するときにプロファイルを指定した場合は、そちらを優先する。設定画面から変更でき、再起動不要。
+
+```yaml
+thumbnailProfile: balanced
+```
+
+### thumbnailCandidateCount
+
+#### サムネイルの候補数 (`balanced` のとき)
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| number | 20           | no   |
+
+`thumbnailProfile` が `balanced` のときに、`thumbnailSearchDuration` の範囲から選ぶ候補画像の枚数。`fast` は 5、`quality` は 50 に固定される。設定画面から変更でき、再起動不要。
+
+```yaml
+thumbnailCandidateCount: 20
+```
+
+### thumbnailStorageRoot
+
+#### サムネイルの保存先
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| string | (空)         | no   |
+
+サムネイル画像の保存先ディレクトリ。空のときは `thumbnail` と同じ場所を使う。**変更には再起動が必要。** 既存のサムネイルは移動されないので、変えるときは手動で移す。
+
+```yaml
+thumbnailStorageRoot: '%ROOT%/thumbnail'
+```
+
+### thumbnailPosterWidth
+
+#### サムネイル (poster) を保存するときの横幅
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| number | 1280         | no   |
+
+録画一覧などに使う poster 画像の保存幅 (px)。設定画面から変更でき、再起動不要。
+
+```yaml
+thumbnailPosterWidth: 1280
 ```
 
 ### uploadTempDir

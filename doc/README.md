@@ -13,6 +13,8 @@ EPGStation (stuayu フォーク) のドキュメントの入口。**目的から
 | Windows で動かす | [windows-setup.md](windows-setup.md) (フォーク版 Mirakurun の導入手順を含む) |
 | Linux で動かす | [linux-setup.md](linux-setup.md) / [linux-nginx.md](linux-nginx.md) (リバースプロキシ) |
 | 設定を変える | [conf-manual.md](conf-manual.md) — `config.yml` の全項目マニュアル |
+| テレビ・レコーダー (REGZA など) へ DLNA / DTCP-IP で配信する | [conf-manual.md の dlnaMediaServer](conf-manual.md#dlnamediaserver) / [dlna-sidecar/README.md](../dlna-sidecar/README.md) |
+| EDCB と連携する | [conf-manual.md の edcb](conf-manual.md#edcb) / [取り込みフォルダーの監視](conf-manual.md#取り込みフォルダーの監視-importdirs--importwatch) |
 | ログ設定を変える | [log-manual.md](log-manual.md) |
 | WebAPI を叩く | [webapi.md](webapi.md) — 一覧は Swagger UI (`/api/debug`) にある |
 | ホーム画面を編集する・トル数と人気番組を見る | [customizable-dashboard.md](customizable-dashboard.md) — 第1部 利用者ガイド (実装途中のため一部は目標仕様) |
