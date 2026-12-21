@@ -16,6 +16,10 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - **MP4 の録画**は従来どおり (通常の res、`.mp4`、実サイズ)。REGZA には引き続き出ない見込み。
 - **未確認**: `DLNA.ORG_FLAGS` の値は実機で確かめていない。REGZA での一覧表示・再生・シークは実機確認が要る。到着時刻は一定ビットレートの近似で、放送時の実際の到着時刻ではない。
 
+### バージョンを 2.19.0-stuayu へ上げた (DTCP-IP 送出・REGZA 向け配信)
+
+内蔵 DLNA MediaServer の DTCP-IP 送出 (sidecar)、REGZA 向けのライブ (SIT 形式) と録画 (192 バイトの TS、番組情報) の配信、REGZA レコーダーの DTCP-IP 認証 (AKE の TTL 3) をまとめて main へ入れたため、マイナーを上げた。`package.json` / `package-lock.json` と `client/package.json` / `client/package-lock.json` の 4 ファイルだけを更新する。ネイティブアプリの版 (`mobile/app-version.xcconfig`) は本体の版と連動しないので変えない。
+
 ## 宅内テレビのライブ・地域別録画
 
 内蔵 MediaServer を拡張し、「ライブ → 地上波 → 地域 → 局」「録画 → 地域別／シリーズ別」から選べるようにした。既定 ON を維持し、HTTP と SSDP は選択した宅内インターフェースに限定する。従来のワイルドカード待受は廃止。実機互換性は機種・形式ごとに異なる。設定と更新時の注意は [マニュアル](conf-manual.md#dlnamediaserver)。
