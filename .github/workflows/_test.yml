@@ -79,6 +79,10 @@ jobs:
         uses: ./.github/actions/node-install
         with:
           directory: client
+      - name: Install ffmpeg for ITB
+        if: matrix.check == 'itb'
+        # DLNA の itb が、合成した MPEG-TS (ffmpeg) と ffprobe で実 TS のまま返ることを確かめる
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-dist
