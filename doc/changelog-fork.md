@@ -7,6 +7,13 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## ドキュメントを実装に合わせて更新した (README・設定マニュアル・概要)
+
+- `Readme.md`: DLNA MediaServer / DTCP-IP 送出、EDCB 連携、モバイルアプリを機能一覧へ追加。廃止した `test` ブランチのバッジを削除。
+- `doc/conf-manual.md`: 載っていなかった `thumbnailFormat` / `thumbnailProfile` / `thumbnailCandidateCount` / `thumbnailStorageRoot` / `thumbnailPosterWidth` と `importFileNamePatterns` を追加。
+- `doc/PROJECT_OVERVIEW.md`: DTCP-IP 送出の構成と、AKE の TTL 3 固定 (変更禁止) を追記。`doc/README.md` に DLNA / EDCB の入口を追加。`dlna-sidecar/README.md` に DTCP-IP 送出の節を追加。
+- 残り (設定マニュアルに節が無い `notifications` / `metadataDefaults` / `seriesDefaults` / `seriesStartup` / `postgres` / `metadata*`) は未着手。
+
 ## REGZA に TS の録画を出す (Panasonic のレコーダーの形式に合わせる)
 
 - **背景**: ensei の録画が REGZA の一覧に出なかった。res が `http-get:*:video/mpeg:*` で `DLNA.ORG_PN` が無く、REGZA はこの項目を隠す。Panasonic のレコーダー (DMR-BRW) の録画一覧を DLNA で取って比べると、録画も `video/vnd.dlna.mpeg-tts` (192 バイトのタイムスタンプ付き TS) を DTCP-IP で包んだ res で、`DLNA.ORG_PN` と `DLNA.ORG_OP` を持つ。

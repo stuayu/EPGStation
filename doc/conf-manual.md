@@ -1308,6 +1308,7 @@ importWatchOnDirRemoved: keep
 
 - `importDirs`: 監視するフォルダーの一覧。`name` は英数字と `_ . -` の 64 文字まで (録画の登録に親ディレクトリ名として保存される。`tmp` と録画ディレクトリ名は使えない。名前を変えると、そのフォルダー由来の録画は「設定から外れた」扱いになる)、`path` は絶対パス。配下のサブフォルダーも対象。
 - `importDefaultMode`: `register` は元ファイルを動かさず登録だけを行う (既定)。`move` は録画ディレクトリへ移動する。**追加・削除への追従の対象は `register` で取り込んだファイルだけ** (`move` は録画ディレクトリへ移した時点で EPGStation の管理下になる)。
+- `importFileNamePatterns`: EDCB のファイル名から放送日時・番組名・局名を推定するときの、独自の正規表現の一覧 (既定 `[]`)。名前付きキャプチャグループ `year` / `month` / `day` / `hour` / `min` / `sec` / `name` / `channel` を使う。
 - `importWatch`: `true` にすると、フォルダーを自動で監視する (既定 `false`)。画面の「今すぐ再走査」は、これが `false` でも使える。
 - `importWatchIntervalSec`: 定期走査の間隔 (秒、30〜86400、既定 300)。
 - `importWatchRealtime`: ファイルの変更通知 (`fs.watch`) でも監視し、追加・削除をすぐ検知する (既定 `true`)。**NAS などの共有フォルダーでは変更通知が届かないことがある**が、定期走査が働くので追従できる。通知が使えないフォルダーは、「取り込み」タブに「定期走査のみ」と表示する。
@@ -1838,6 +1839,76 @@ thumbnailPosition: 30
 
 ```yaml
 thumbnailSearchDuration: 1200
+```
+
+### thumbnailFormat
+
+#### サムネイルの画像形式
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| string | `jpeg`       | no   |
+
+`jpeg` または `webp`。設定画面から変更でき、再起動不要。
+
+```yaml
+thumbnailFormat: jpeg
+```
+
+### thumbnailProfile
+
+#### サムネイルの品質プロファイル
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| string | `balanced`   | no   |
+
+`fast` / `balanced` / `quality`。`fast` は候補画像の解析をせず、候補を 5 枚にして速く作る。`quality` は候補を 50 枚にして選ぶ。`balanced` は `thumbnailCandidateCount` の枚数 (既定 20) で選ぶ。API で再生成するときにプロファイルを指定した場合は、そちらを優先する。設定画面から変更でき、再起動不要。
+
+```yaml
+thumbnailProfile: balanced
+```
+
+### thumbnailCandidateCount
+
+#### サムネイルの候補数 (`balanced` のとき)
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| number | 20           | no   |
+
+`thumbnailProfile` が `balanced` のときに、`thumbnailSearchDuration` の範囲から選ぶ候補画像の枚数。`fast` は 5、`quality` は 50 に固定される。設定画面から変更でき、再起動不要。
+
+```yaml
+thumbnailCandidateCount: 20
+```
+
+### thumbnailStorageRoot
+
+#### サムネイルの保存先
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| string | (空)         | no   |
+
+サムネイル画像の保存先ディレクトリ。空のときは `thumbnail` と同じ場所を使う。**変更には再起動が必要。** 既存のサムネイルは移動されないので、変えるときは手動で移す。
+
+```yaml
+thumbnailStorageRoot: '%ROOT%/thumbnail'
+```
+
+### thumbnailPosterWidth
+
+#### サムネイル (poster) を保存するときの横幅
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| number | 1280         | no   |
+
+録画一覧などに使う poster 画像の保存幅 (px)。設定画面から変更でき、再起動不要。
+
+```yaml
+thumbnailPosterWidth: 1280
 ```
 
 ### uploadTempDir
