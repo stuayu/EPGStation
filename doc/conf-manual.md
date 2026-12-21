@@ -896,6 +896,59 @@ seriesQualityInspection:
 
 ---
 
+### notifications
+
+#### Webhook / Discord への通知 (`featureFlags.notifications: true` のときだけ有効)
+
+| 子プロパティ名             | 種類    | 必須 | 説明                                                                                         |
+| -------------------------- | ------- | ---- | -------------------------------------------------------------------------------------------- |
+| targets                    | array   | yes  | 通知先の一覧。各項目は `name` / `type` (`webhook` か `discord`) / `url` / `secret` / `events` |
+| maxAttempts                | number  | no   | 送信の最大試行回数 (既定 5)                                                                  |
+| baseDelayMs                | number  | no   | 再試行の待ち時間の基準 (ms、既定 1000)                                                       |
+| timeoutMs                  | number  | no   | 1 回の送信のタイムアウト (ms、既定 10000)                                                    |
+| allowPrivateNetworkTargets | boolean | no   | `true` で、ローカル / プライベートアドレス宛の通知を許可する (SSRF ガードを外す。既定 `false`) |
+
+`events` に指定できるイベントは `recording.started` / `recording.completed` / `recording.partial` / `recording.failed` / `recording.startFailed` / `recording.dropped` (ドロップ検出) / `recording.missed` (録り逃し) / `program.starting` (番組開始前のリマインダー)。`secret` は Webhook の署名に使う。**`url` と `secret` は秘密情報なので、リポジトリへ入れない。**
+
+```yaml
+notifications:
+    targets:
+        - name: discord
+          type: discord
+          url: https://discord.com/api/webhooks/...
+          events: [recording.completed, recording.failed]
+```
+
+### metadataDefaults / metadataSharedDataUrl / metadataChannelMappingPath / seriesDefaults
+
+#### シリーズの作品辞書 (メタデータ) の既定値
+
+設定画面 (DB) に値がないときだけ使う既定値。トークンなどの秘密情報はここへ書かず、設定画面から入れる。
+
+- `metadataDefaults.annict` / `wikidata` / `syobocal`: `enabled` と自動同期の間隔 (`workSyncIntervalMs` 既定 7 日 / `syncIntervalMs` 既定 7 日 / `titleSyncIntervalMs` 既定 24 時間。0 以下で自動同期を止める)。Wikidata の取り込みは既定で有効。
+- `metadataDefaults.cacheTtlMs`: 外部サービスの応答のキャッシュ期限 (ms)。
+- `metadataDefaults.endpoints`: `syobocal` / `annict` / `wikidata` / `fxtwitter` / `sharedData` の URL。Cloudflare などを手前に置くときに差し替える (元サービスと同じインターフェースを保つこと)。
+- `metadataSharedDataUrl`: 共有静的データ (チャンネルマッピング表・エイリアス辞書) を取得する URL。起動時と `metadataSharedDataUpdateIntervalMs` (既定 24 時間、0 で起動時のみ) ごとに取得し、失敗時は前回のキャッシュ、同梱データの順に使う。
+- `metadataChannelMappingPath`: しょぼいカレンダーの ChID と Mirakurun の networkId / serviceId の対応表 (JSON)。同梱データを上書き・追加する。
+- `seriesDefaults.matchThreshold`: シリーズ自動マッピングの一致のしきい値 (例 0.6)。
+
+### seriesStartup
+
+#### 起動時のシリーズ照合 (`featureFlags.seriesLibrary` が有効なとき既定で動作)
+
+| 子プロパティ名  | 種類    | デフォルト値 | 説明                                                                         |
+| --------------- | ------- | ------------ | ---------------------------------------------------------------------------- |
+| enable          | boolean | true         | `false` で起動時の自動実行を止める                                           |
+| rescanUnlinked  | boolean | true         | `true`: 未リンクの録画を毎回先頭から再照合 / `false`: 前回の続きから新規分だけ |
+| delayMs         | number  | 420000       | 起動からパイプライン開始までの待ち時間 (ms、7 分)                            |
+| dictionaryWaitMs | number | 1800000      | 作品辞書の同期の完了を待つ上限 (ms、30 分)                                   |
+
+```yaml
+seriesStartup:
+    enable: true
+    rescanUnlinked: true
+```
+
 ### updateChecker
 
 #### 新しいバージョンの公開チェック

@@ -12,7 +12,7 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - `Readme.md`: DLNA MediaServer / DTCP-IP 送出、EDCB 連携、モバイルアプリを機能一覧へ追加。廃止した `test` ブランチのバッジを削除。
 - `doc/conf-manual.md`: 載っていなかった `thumbnailFormat` / `thumbnailProfile` / `thumbnailCandidateCount` / `thumbnailStorageRoot` / `thumbnailPosterWidth` と `importFileNamePatterns` を追加。
 - `doc/PROJECT_OVERVIEW.md`: DTCP-IP 送出の構成と、AKE の TTL 3 固定 (変更禁止) を追記。`doc/README.md` に DLNA / EDCB の入口を追加。`dlna-sidecar/README.md` に DTCP-IP 送出の節を追加。
-- 残り (設定マニュアルに節が無い `notifications` / `metadataDefaults` / `seriesDefaults` / `seriesStartup` / `postgres` / `metadata*`) は未着手。
+- 設定マニュアルに `notifications` / `metadataDefaults` (`metadata*` と `seriesDefaults` を含む) / `seriesStartup` の節を追加。`postgres` は `dbtype` が `mysql` / `sqlite` だけを案内しているため触れていない。
 
 ## REGZA に TS の録画を出す (Panasonic のレコーダーの形式に合わせる)
 
