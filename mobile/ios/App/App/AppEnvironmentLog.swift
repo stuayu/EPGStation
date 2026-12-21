@@ -32,52 +32,78 @@ final class AppEnvironmentLog {
       (UIApplication.protectedDataDidBecomeAvailableNotification, "screenUnlocked"),
     ] {
       center.addObserver(forName: name, object: nil, queue: .main) { _ in
-        log.add(.info, "app", "\(label) state=\(Self.stateName(UIApplication.shared.applicationState))")
+        log.add(
+          .info, "app", "\(label) state=\(Self.stateName(UIApplication.shared.applicationState))")
       }
     }
     // メモリ不足。WebContent や再生が落ちる前触れになる
-    center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+    center.addObserver(
+      forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+    ) { _ in
       log.add(.error, "app", "memory warning \(Self.memoryText())")
     }
     // 発熱・省電力 (どちらも映像の復号や通信が遅くなる原因になる)
-    center.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { _ in
+    center.addObserver(
+      forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main
+    ) { _ in
       let state = ProcessInfo.processInfo.thermalState
-      log.add(state.rawValue >= 2 ? .warn : .info, "device", "thermalState=\(Self.thermalName(state))")
+      log.add(
+        state.rawValue >= 2 ? .warn : .info, "device", "thermalState=\(Self.thermalName(state))")
     }
     center.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { _ in
       log.add(.info, "device", "lowPowerMode=\(ProcessInfo.processInfo.isLowPowerModeEnabled)")
     }
     // 電池・向き
     UIDevice.current.isBatteryMonitoringEnabled = true
-    center.addObserver(forName: UIDevice.batteryStateDidChangeNotification, object: nil, queue: .main) { _ in
+    center.addObserver(
+      forName: UIDevice.batteryStateDidChangeNotification, object: nil, queue: .main
+    ) { _ in
       log.add(.info, "device", "battery \(Self.batteryText())")
     }
     UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-    center.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { _ in
+    center.addObserver(
+      forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main
+    ) { _ in
       log.add(.debug, "device", "orientation=\(UIDevice.current.orientation.rawValue)")
     }
     // 画面収録・ミラーリング (録画画面で映像が黒くなる原因になりうる)
-    center.addObserver(forName: UIScreen.capturedDidChangeNotification, object: nil, queue: .main) { _ in
+    center.addObserver(forName: UIScreen.capturedDidChangeNotification, object: nil, queue: .main) {
+      _ in
       log.add(.info, "device", "screenCaptured=\(UIScreen.main.isCaptured)")
     }
 
     // 音声セッション: 割り込み (通話・Siri・他アプリ)・経路の変化 (イヤホン・Bluetooth)・メディアサービスの再起動
     let session = AVAudioSession.sharedInstance()
-    center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { n in
+    center.addObserver(
+      forName: AVAudioSession.interruptionNotification, object: session, queue: .main
+    ) { n in
       let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) ?? 99
       let options = (n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
-      let reason = (n.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt).map(String.init) ?? "-"
-      log.add(.warn, "audio", "interruption type=\(type == 1 ? "began" : type == 0 ? "ended" : "?") shouldResume=\(options & 1 == 1) reason=\(reason)")
+      let reason =
+        (n.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt).map(String.init) ?? "-"
+      log.add(
+        .warn, "audio",
+        "interruption type=\(type == 1 ? "began" : type == 0 ? "ended" : "?") shouldResume=\(options & 1 == 1) reason=\(reason)"
+      )
     }
-    center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { n in
+    center.addObserver(
+      forName: AVAudioSession.routeChangeNotification, object: session, queue: .main
+    ) { n in
       let reason = (n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
       log.add(.info, "audio", "routeChange reason=\(reason) \(Self.routeText())")
     }
-    center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: .main) { _ in
+    center.addObserver(
+      forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: .main
+    ) { _ in
       log.add(.error, "audio", "mediaServicesWereReset")
     }
-    center.addObserver(forName: AVAudioSession.silenceSecondaryAudioHintNotification, object: session, queue: .main) { n in
-      log.add(.debug, "audio", "silenceSecondaryAudioHint type=\(String(describing: n.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey]))")
+    center.addObserver(
+      forName: AVAudioSession.silenceSecondaryAudioHintNotification, object: session, queue: .main
+    ) { n in
+      log.add(
+        .debug, "audio",
+        "silenceSecondaryAudioHint type=\(String(describing: n.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey]))"
+      )
     }
 
     // 回線 (Wi-Fi / モバイル / VPN の切り替わり)
@@ -100,7 +126,8 @@ final class AppEnvironmentLog {
     let info = Bundle.main.infoDictionary
     let version = info?["CFBundleShortVersionString"] as? String ?? "-"
     let build = info?["CFBundleVersion"] as? String ?? "-"
-    return "app=\(version)(\(build)) os=\(device.systemName) \(device.systemVersion) model=\(device.model) idiom=\(device.userInterfaceIdiom.rawValue) mem=\(ProcessInfo.processInfo.physicalMemory / 1_048_576)MB cores=\(ProcessInfo.processInfo.activeProcessorCount) thermal=\(Self.thermalName(ProcessInfo.processInfo.thermalState)) lowPower=\(ProcessInfo.processInfo.isLowPowerModeEnabled) locale=\(Locale.current.identifier)"
+    return
+      "app=\(version)(\(build)) os=\(device.systemName) \(device.systemVersion) model=\(device.model) idiom=\(device.userInterfaceIdiom.rawValue) mem=\(ProcessInfo.processInfo.physicalMemory / 1_048_576)MB cores=\(ProcessInfo.processInfo.activeProcessorCount) thermal=\(Self.thermalName(ProcessInfo.processInfo.thermalState)) lowPower=\(ProcessInfo.processInfo.isLowPowerModeEnabled) locale=\(Locale.current.identifier)"
   }
 
   private static func stateName(_ state: UIApplication.State) -> String {
@@ -141,10 +168,14 @@ final class AppEnvironmentLog {
 
   private static func pathText(_ path: NWPath) -> String {
     var interfaces: [String] = []
-    for (type, name) in [(NWInterface.InterfaceType.wifi, "wifi"), (.cellular, "cellular"), (.wiredEthernet, "ethernet"), (.other, "other")] where path.usesInterfaceType(type) {
+    for (type, name) in [
+      (NWInterface.InterfaceType.wifi, "wifi"), (.cellular, "cellular"),
+      (.wiredEthernet, "ethernet"), (.other, "other"),
+    ] where path.usesInterfaceType(type) {
       interfaces.append(name)
     }
-    return "status=\(path.status) interfaces=\(interfaces.joined(separator: ",")) expensive=\(path.isExpensive) constrained=\(path.isConstrained) ipv4=\(path.supportsIPv4) ipv6=\(path.supportsIPv6)"
+    return
+      "status=\(path.status) interfaces=\(interfaces.joined(separator: ",")) expensive=\(path.isExpensive) constrained=\(path.isConstrained) ipv4=\(path.supportsIPv4) ipv6=\(path.supportsIPv6)"
   }
 
   /// アプリの使用メモリ (おおよそ)

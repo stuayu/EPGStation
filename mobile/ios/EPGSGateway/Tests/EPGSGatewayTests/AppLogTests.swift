@@ -7,7 +7,8 @@ final class AppLogTests: XCTestCase {
     XCTAssertEqual(AppLog.redact("Cookie: epgs_gw=abc; x=1"), "Cookie: ***")
     XCTAssertEqual(AppLog.redact("x-epgs-gateway-secret: dead"), "x-epgs-gateway-secret: ***")
     XCTAssertEqual(AppLog.redact("GET /api?token=abc&x=1"), "GET /api?token=***&x=1")
-    XCTAssertEqual(AppLog.redact("begin GET /streamfiles/stream0v.m3u8"), "begin GET /streamfiles/stream0v.m3u8")
+    XCTAssertEqual(
+      AppLog.redact("begin GET /streamfiles/stream0v.m3u8"), "begin GET /streamfiles/stream0v.m3u8")
   }
 
   func testRingBufferKeepsNewestAndClears() {

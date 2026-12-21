@@ -19,10 +19,7 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
-/**
- * 接続先の設定画面で使う部品。外部ライブラリを足さずに、カード・ラベル付き入力欄・ボタン・システム余白の扱いをまとめる。
- * 画面は端末の明暗に合わせた配色で描く。
- */
+/** 接続先の設定画面で使う部品。外部ライブラリを足さずに、カード・ラベル付き入力欄・ボタン・システム余白の扱いをまとめる。 画面は端末の明暗に合わせた配色で描く。 */
 class SettingsUi(private val activity: Activity) {
     private val dark: Boolean =
         (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -42,7 +39,12 @@ class SettingsUi(private val activity: Activity) {
     fun dp(value: Int): Int = (value * density).toInt()
 
     /** 角丸の背景。 */
-    fun rounded(fill: Int, strokeColor: Int? = null, radiusDp: Int = 12, strokeDp: Int = 1): GradientDrawable =
+    fun rounded(
+        fill: Int,
+        strokeColor: Int? = null,
+        radiusDp: Int = 12,
+        strokeDp: Int = 1,
+    ): GradientDrawable =
         GradientDrawable().apply {
             setColor(fill)
             cornerRadius = dp(radiusDp).toFloat()
@@ -63,15 +65,19 @@ class SettingsUi(private val activity: Activity) {
         }
 
     /**
-     * 画面の枠。上にタイトル、中に縦スクロールの本文、下に固定の操作欄を置く。
-     * システムバーとキーボードの分だけ余白を取り、入力欄が隠れないようにする。
+     * 画面の枠。上にタイトル、中に縦スクロールの本文、下に固定の操作欄を置く。 システムバーとキーボードの分だけ余白を取り、入力欄が隠れないようにする。
      *
      * @param title 画面のタイトル
      * @param content 本文に並べる要素の入れ物 (呼び出し側が子を足す)
      * @param bottomBar 下に固定する操作欄 (null なら置かない)
      * @param onBack 戻る操作 (null なら戻るボタンを出さない)
      */
-    fun screen(title: String, content: LinearLayout, bottomBar: View?, onBack: (() -> Unit)?): View {
+    fun screen(
+        title: String,
+        content: LinearLayout,
+        bottomBar: View?,
+        onBack: (() -> Unit)?,
+    ): View {
         val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         root.setBackgroundColor(background)
 
@@ -96,8 +102,17 @@ class SettingsUi(private val activity: Activity) {
             header.setPadding(dp(16), dp(8), dp(16), dp(8))
         }
         header.addView(text(title, 20f, textPrimary, bold = true))
-        root.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(View(activity).apply { setBackgroundColor(outline) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
+        root.addView(
+            header,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        root.addView(
+            View(activity).apply { setBackgroundColor(outline) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1),
+        )
 
         val scroll =
             ScrollView(activity).apply {
@@ -105,19 +120,34 @@ class SettingsUi(private val activity: Activity) {
                 clipToPadding = false
                 addView(
                     content.apply { setPadding(dp(16), dp(16), dp(16), dp(24)) },
-                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ),
                 )
             }
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         if (bottomBar != null) {
-            root.addView(View(activity).apply { setBackgroundColor(outline) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
-            root.addView(bottomBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            root.addView(
+                View(activity).apply { setBackgroundColor(outline) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1),
+            )
+            root.addView(
+                bottomBar,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
         }
 
         // 端末の上下の余白 (ステータスバー・ナビゲーションバー・キーボード) を、枠の中身が避ける
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val bars =
+                insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                )
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
             insets
@@ -133,15 +163,15 @@ class SettingsUi(private val activity: Activity) {
                 background = rounded(surface, outline)
                 setPadding(dp(16), dp(14), dp(16), dp(16))
                 layoutParams =
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = dp(12)
-                    }
+                    LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                        )
+                        .apply { bottomMargin = dp(12) }
             }
         if (title != null) card.addView(text(title, 16f, textPrimary, bold = true))
         if (description != null) {
-            card.addView(
-                text(description, 13f, textSecondary).apply { setPadding(0, dp(4), 0, 0) }
-            )
+            card.addView(text(description, 13f, textSecondary).apply { setPadding(0, dp(4), 0, 0) })
         }
         return card
     }
@@ -158,14 +188,17 @@ class SettingsUi(private val activity: Activity) {
     ) {
         val edit: EditText
         private val helperView: TextView
-        val view: LinearLayout = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val view: LinearLayout =
+            LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         private val helperText = helper
 
         init {
             view.layoutParams =
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(14)
-                }
+                LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+                    .apply { topMargin = dp(14) }
             view.addView(
                 text(if (required) "$label *" else label, 13f, textSecondary, bold = true).apply {
                     setPadding(dp(2), 0, 0, dp(6))
@@ -174,15 +207,19 @@ class SettingsUi(private val activity: Activity) {
             edit =
                 EditText(activity).apply {
                     this.hint = hint
-                    setHintTextColor(if (dark) Color.parseColor("#6E7686") else Color.parseColor("#9AA2B1"))
+                    setHintTextColor(
+                        if (dark) Color.parseColor("#6E7686") else Color.parseColor("#9AA2B1")
+                    )
                     setTextColor(textPrimary)
                     textSize = 16f
                     this.inputType =
-                        if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        if (secret)
+                            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                         else inputType or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                     // パスワード型にすると等幅フォントへ変わるため、他の欄と同じ書体へ戻す
                     typeface = Typeface.DEFAULT
-                    imeOptions = if (imeNext) EditorInfo.IME_ACTION_NEXT else EditorInfo.IME_ACTION_DONE
+                    imeOptions =
+                        if (imeNext) EditorInfo.IME_ACTION_NEXT else EditorInfo.IME_ACTION_DONE
                     setSingleLine(true)
                     minimumHeight = dp(48)
                     setPadding(dp(14), dp(10), if (secret) dp(64) else dp(14), dp(10))
@@ -193,7 +230,13 @@ class SettingsUi(private val activity: Activity) {
                     }
                 }
             val row = android.widget.FrameLayout(activity)
-            row.addView(edit, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            row.addView(
+                edit,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
             if (secret) {
                 // 入力した文字を確認できるよう、表示の切り替えを付ける
                 val toggle =
@@ -209,24 +252,45 @@ class SettingsUi(private val activity: Activity) {
                     val selection = edit.selectionEnd
                     edit.inputType =
                         InputType.TYPE_CLASS_TEXT or
-                            (if (shown) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD)
+                            (if (shown) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                            else InputType.TYPE_TEXT_VARIATION_PASSWORD)
                     edit.typeface = Typeface.DEFAULT
                     edit.setSelection(selection.coerceAtLeast(0))
                     toggle.text = if (shown) "隠す" else "表示"
                 }
-                row.addView(toggle, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
+                row.addView(
+                    toggle,
+                    android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.END or Gravity.CENTER_VERTICAL,
+                    ),
+                )
             }
             view.addView(row)
-            helperView = text(helper ?: "", 12f, textSecondary).apply {
-                setPadding(dp(2), dp(4), 0, 0)
-                visibility = if (helper == null) View.GONE else View.VISIBLE
-            }
+            helperView =
+                text(helper ?: "", 12f, textSecondary).apply {
+                    setPadding(dp(2), dp(4), 0, 0)
+                    visibility = if (helper == null) View.GONE else View.VISIBLE
+                }
             view.addView(helperView)
             // 入力し直したらエラーを消す
             edit.addTextChangedListener(
                 object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                    override fun beforeTextChanged(
+                        s: CharSequence?,
+                        start: Int,
+                        count: Int,
+                        after: Int,
+                    ) {}
+
+                    override fun onTextChanged(
+                        s: CharSequence?,
+                        start: Int,
+                        before: Int,
+                        count: Int,
+                    ) {}
+
                     override fun afterTextChanged(s: android.text.Editable?) {
                         if (errorShown) setError(null)
                     }
@@ -342,9 +406,11 @@ class SettingsUi(private val activity: Activity) {
             buttons.forEachIndexed { index, button ->
                 addView(
                     button,
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        if (index > 0) topMargin = dp(8)
-                    },
+                    LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                        )
+                        .apply { if (index > 0) topMargin = dp(8) },
                 )
             }
         }

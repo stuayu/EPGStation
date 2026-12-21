@@ -136,9 +136,15 @@ class NativePlayerEngine(
                 eventTime: AnalyticsListener.EventTime,
                 videoSize: androidx.media3.common.VideoSize,
             ) {
-                AppLog.i("player", "videoSize=${videoSize.width}x${videoSize.height} par=${videoSize.pixelWidthHeightRatio}")
+                AppLog.i(
+                    "player",
+                    "videoSize=${videoSize.width}x${videoSize.height} par=${videoSize.pixelWidthHeightRatio}",
+                )
                 if (videoSize.width > 0 && videoSize.height > 0) {
-                    onVideoAspect(videoSize.width * videoSize.pixelWidthHeightRatio.toDouble() / videoSize.height)
+                    onVideoAspect(
+                        videoSize.width * videoSize.pixelWidthHeightRatio.toDouble() /
+                            videoSize.height
+                    )
                 }
             }
 

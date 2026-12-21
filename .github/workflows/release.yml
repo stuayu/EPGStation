@@ -137,6 +137,13 @@ jobs:
     with:
       ref: ${{ needs.validate.outputs.sha }}
 
+  sidecar:
+    needs: validate
+    if: needs.validate.outputs.reusable != 'true'
+    uses: ./.github/workflows/_sidecar.yml
+    with:
+      ref: ${{ needs.validate.outputs.sha }}
+
   build:
     # test と並行に進める。test の成功は verify が要求する
     needs: [validate, web]
@@ -195,8 +202,8 @@ jobs:
       digest-run-id: ${{ needs.validate.outputs.artifact_run_id }}
 
   verify:
-    needs: [validate, build, test, governance, ui-test]
-    if: always() && needs.validate.result == 'success' && (needs.validate.outputs.reusable == 'true' || (needs.build.result == 'success' && needs.test.result == 'success' && needs.governance.result == 'success' && needs.ui-test.result == 'success'))
+    needs: [validate, build, test, governance, ui-test, sidecar]
+    if: always() && needs.validate.result == 'success' && (needs.validate.outputs.reusable == 'true' || (needs.build.result == 'success' && needs.test.result == 'success' && needs.governance.result == 'success' && needs.ui-test.result == 'success' && needs.sidecar.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -235,9 +242,11 @@ jobs:
         run: node scripts/ci/release-reuse.js verify artifact "$OS_LABEL" "$SHA" "$GITHUB_WORKSPACE"
 
   # contents: write はここだけ。dry_run では起動しない。
+  # iOS の IPA は未署名の補助的な資産。macOS ランナーを確保できないことがあるため、失敗しても公開は止めない
+  # (そのときは IPA 無しで公開し、警告を残す。後から「Re-run failed jobs」で作り直せる)。
   publish:
     needs: [validate, verify, docker-publish, android, ios]
-    if: ${{ !cancelled() && needs.validate.outputs.dry_run != 'true' && needs.validate.result == 'success' && needs.verify.result == 'success' && needs.docker-publish.result == 'success' && needs.android.result == 'success' && needs.ios.result == 'success' }}
+    if: ${{ !cancelled() && needs.validate.outputs.dry_run != 'true' && needs.validate.result == 'success' && needs.verify.result == 'success' && needs.docker-publish.result == 'success' && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -262,6 +271,8 @@ jobs:
           path: apps
           merge-multiple: false
       - name: Prepare release assets
+        env:
+          IOS_RESULT: ${{ needs.ios.result }}
         run: |
           set -euo pipefail
           node scripts/ci/release-publish.js prepare downloads release-assets
@@ -269,8 +280,15 @@ jobs:
           [[ -n "$apk" ]] || { echo 'Release APK not found' >&2; exit 1; }
           cp "$apk" release-assets/EPGStation-android.apk
           ipa=$(find apps -name 'EPGStation-ios-unsigned.ipa' | head -n 1)
-          [[ -n "$ipa" ]] || { echo 'iOS IPA not found' >&2; exit 1; }
-          cp "$ipa" release-assets/EPGStation-ios-unsigned.ipa
+          if [[ -n "$ipa" ]]; then
+            cp "$ipa" release-assets/EPGStation-ios-unsigned.ipa
+          elif [[ "$IOS_RESULT" == success ]]; then
+            echo 'iOS job succeeded but the IPA is missing' >&2
+            exit 1
+          else
+            echo "::warning::The release has no iOS IPA (ios job: $IOS_RESULT)"
+            echo "- iOS IPA は含まれません (ios job: $IOS_RESULT)" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Create verified draft and publish
         env:
           GH_TOKEN: ${{ github.token }}

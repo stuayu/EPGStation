@@ -380,7 +380,8 @@ final class NativePlayerSession {
     let error = item.error.map { "\(($0 as NSError).domain)/\(($0 as NSError).code)" } ?? "-"
     AppLog.shared.add(
       event == "tick" ? .debug : .info, "player",
-      "\(event) tcs=\(player.timeControlStatus.rawValue) wait=\(reason) item=\(item.status.rawValue) empty=\(item.isPlaybackBufferEmpty) keepUp=\(item.isPlaybackLikelyToKeepUp) t=\(String(format: "%.2f", player.currentTime().seconds)) loaded=[\(ranges)] err=\(error)")
+      "\(event) tcs=\(player.timeControlStatus.rawValue) wait=\(reason) item=\(item.status.rawValue) empty=\(item.isPlaybackBufferEmpty) keepUp=\(item.isPlaybackLikelyToKeepUp) t=\(String(format: "%.2f", player.currentTime().seconds)) loaded=[\(ranges)] err=\(error)"
+    )
     Self.diagLogger.notice(
       "\(event, privacy: .public) tcs=\(self.player.timeControlStatus.rawValue) wait=\(reason, privacy: .public) item=\(self.item.status.rawValue) empty=\(self.item.isPlaybackBufferEmpty) keepUp=\(self.item.isPlaybackLikelyToKeepUp) t=\(self.player.currentTime().seconds, format: .fixed(precision: 2)) loaded=[\(ranges, privacy: .public)] err=\(error, privacy: .public)"
     )
@@ -407,7 +408,8 @@ final class NativePlayerSession {
       guard let self, let event = self.item.errorLog()?.events.last else { return }
       AppLog.shared.add(
         .warn, "player",
-        "errorlog code=\(event.errorStatusCode) domain=\(event.errorDomain) comment=\(event.errorComment ?? "-") uri=\(event.uri ?? "-")")
+        "errorlog code=\(event.errorStatusCode) domain=\(event.errorDomain) comment=\(event.errorComment ?? "-") uri=\(event.uri ?? "-")"
+      )
       Self.diagLogger.notice(
         "errorlog code=\(event.errorStatusCode) domain=\(event.errorDomain, privacy: .public) comment=\(event.errorComment ?? "-", privacy: .public) uri=\(event.uri ?? "-", privacy: .public)"
       )
@@ -418,7 +420,10 @@ final class NativePlayerSession {
       })
     kvoTokens.append(
       item.observe(\.presentationSize, options: [.new]) { [weak self] item, _ in
-        AppLog.shared.add(.info, "player", "presentationSize=\(Int(item.presentationSize.width))x\(Int(item.presentationSize.height))")
+        AppLog.shared.add(
+          .info, "player",
+          "presentationSize=\(Int(item.presentationSize.width))x\(Int(item.presentationSize.height))"
+        )
         _ = self
       })
     kvoTokens.append(
@@ -533,7 +538,6 @@ final class NativePlayerSession {
   }
 }
 
-
 /// AVPlayerItemMetadataOutput から ID3 PRIV (字幕など) を取り出して渡す。
 /// AVFoundation は PRIV の owner と private data を分けて持つため、JS が扱いやすい
 /// 「owner + 0x00 + private data」の形に連結して渡す (Android の ID3 タグ全体と同じく、JS 側で分解する)。
@@ -542,7 +546,8 @@ final class TimedMetadataForwarder: NSObject, AVPlayerItemMetadataOutputPushDele
   var onPriv: ((Double, Data) -> Void)?
 
   func metadataOutput(
-    _ output: AVPlayerItemMetadataOutput, didOutputTimedMetadataGroups groups: [AVTimedMetadataGroup],
+    _ output: AVPlayerItemMetadataOutput,
+    didOutputTimedMetadataGroups groups: [AVTimedMetadataGroup],
     from track: AVPlayerItemTrack?
   ) {
     for group in groups {
@@ -559,7 +564,6 @@ final class TimedMetadataForwarder: NSObject, AVPlayerItemMetadataOutputPushDele
     }
   }
 }
-
 
 /// 再生中の HLS 配信へ、停止タイマーの更新 (keep) を一定間隔で送り続ける。
 /// サーバーは 15 秒間 keep が来ないと配信を止める。keep は JS (WebView) からも送るが、アプリが背景・PiP に回ると

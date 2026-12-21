@@ -162,7 +162,8 @@ final class ConnectionSettingsViewController: UIViewController {
   private let lanURL = LabeledField(
     label: "LAN URL", placeholder: "http://192.168.1.10:8888",
     helper: "自宅の Wi-Fi にいるときは、こちらを優先して接続します。外では外部 URL に切り替わります", keyboard: .URL)
-  private let cfID = LabeledField(label: "Client ID", placeholder: "CF-Access-Client-Id の値", helper: nil)
+  private let cfID = LabeledField(
+    label: "Client ID", placeholder: "CF-Access-Client-Id の値", helper: nil)
   private let cfSecret = LabeledField(
     label: "Client Secret", placeholder: "CF-Access-Client-Secret の値", helper: nil, secure: true)
   private let username = LabeledField(label: "ユーザー名", placeholder: "Basic 認証のユーザー名", helper: nil)
@@ -217,7 +218,9 @@ final class ConnectionSettingsViewController: UIViewController {
     bar.addSubview(saveButton)
     bar.addSubview(separator)
     scroll.addSubview(stack)
-    [scroll, bar, saveButton, separator, stack].forEach { $0.translatesAutoresizingMaskIntoConstraints = false }
+    for subview: UIView in [scroll, bar, saveButton, separator, stack] {
+      subview.translatesAutoresizingMaskIntoConstraints = false
+    }
     scroll.keyboardDismissMode = .interactive
     scroll.alwaysBounceVertical = true
     stack.axis = .vertical
@@ -438,7 +441,9 @@ final class ConnectionSettingsViewController: UIViewController {
 
   /// 入力を検証する。不正な欄にはその場にエラーを出し、最初の欄へ移る。問題が無ければ入力内容を返す
   private func validatedProfile() -> SavedProfile? {
-    [externalURL, lanURL, cfID, cfSecret, username, password].forEach { $0.setError(nil) }
+    for field in [externalURL, lanURL, cfID, cfSecret, username, password] {
+      field.setError(nil)
+    }
     let profile = readFields()
     let credentials = !profile.cfID.isEmpty || !profile.username.isEmpty
     var firstError: LabeledField?

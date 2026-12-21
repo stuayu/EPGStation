@@ -7,6 +7,15 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## リリースと CI が通らない原因をまとめて直した
+
+- **背景**: `2.19.0-stuayu` のリリースと `main` の CI が失敗していた。原因は複数あった。
+- **itb が 1 時間止まる**: `recorder-service-stream.test.js` の予約開始が固定の未来日時 (2027-01-15) だった。`setTimeout` の上限 (約 24.8 日) を超える間はタイマーが即時発火して通り、2026-12-21 以降は実際に待ち続けた。現在時刻基準に直した。テストスクリプトに `--test-timeout` と `--test-force-exit` を付け、CI の job の上限を 20 分にした。
+- **ui-test**: 設定画面の説明文の簡素化とメニュー追加 (`[skip ci]` のコミット) で基準画像が古くなっていた。CI の macOS ランナーが描いた画像へ更新した。
+- **android**: Kotlin の整形違反を直した。その後ろで未実行だった lint が、API 28 の `longVersionCode` を minSdk 24 で呼ぶ箇所 (Android 7〜8 で落ちる) を検出したので `PackageInfoCompat` にした。
+- **ios**: Swift の整形違反を直した。
+- **Release**: `sidecar` のテストを公開の必須条件に加えた。`ios` の失敗 (macOS ランナーを確保できない場合を含む) では公開を止めず、IPA 無しで公開して警告を残す。再利用 workflow が要求する権限を呼び出し側が許可しているかをテストで検査する。
+
 ## sidecar の pydtcpip を非公式ミラーから取得するようにした
 
 - **背景**: `pydtcpip==1.0.3` を配布元から取得できず、sidecar の CI と新規インストールが失敗していた。
