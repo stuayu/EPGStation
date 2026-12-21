@@ -47,6 +47,7 @@
 - **ログイン認証と権限管理** — パスワード認証と SSO (Google / GitHub)。既定は無効
 - **ログ閲覧画面** — `/logs` でプロセス / カテゴリ別にログを閲覧・絞り込み・ダウンロードできます
 - **視聴履歴** — 続きから再生、視聴済み管理
+- **DLNA MediaServer と DTCP-IP 送出** — 宅内のテレビ・レコーダー (REGZA など) からライブと録画を見られます。ライブは「地上波 → 地域 → 局」、録画は「地域別／シリーズ別」で選べ、録画には番組情報 (放送日時・ジャンル・概要) を付けます。保護付き (DTCP-IP) の配信は Python の sidecar (`dlna-sidecar/`、[pydtcpip](https://pypi.org/project/pydtcpip/) が必要) が行い、機器ごとの証明書と秘密鍵は環境変数で渡します。AKE の TTL は仕様どおり 3 に固定です。設定は [マニュアル](doc/conf-manual.md#dlnamediaserver)、経緯は [変更ログ](doc/changelog-fork.md)
 - **依存関係のモダナイズ**
     - フロントエンド: Vue 3 + Vuetify 4、ビルドは Vite
     - 動画プレイヤー: [DPlayer (tsukumijima フォーク)](https://github.com/tsukumijima/DPlayer)
