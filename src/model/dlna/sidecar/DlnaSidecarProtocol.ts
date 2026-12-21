@@ -28,7 +28,10 @@ export type DlnaSidecarMethod =
     | 'startReceive'
     | 'stopReceive'
     | 'startPlayback'
-    | 'stopPlayback';
+    | 'stopPlayback'
+    | 'startDtcpSource'
+    | 'registerDtcpContent'
+    | 'stopDtcpSource';
 
 /**
  * 機能 (Move など) の対応状況の三値。
@@ -340,6 +343,19 @@ export interface DlnaSidecarParams {
         timeRange: DlnaTimeRange | null;
     };
     stopPlayback: { playbackId: string };
+    /** DTCP-IP 送出 (Source) を開始する。認証情報は sidecar の環境変数 (DTCP_SOURCE_CERTIFICATE / DTCP_SOURCE_PRIVATE_KEY) から読む */
+    startDtcpSource: {
+        interface: string;
+        akePort?: number;
+        httpPort?: number;
+        liveUpstreamPort?: number;
+        stateFile?: string;
+    };
+    /** 配信するファイルを登録する (contentId は英数字・_・- のみ、path は絶対パス、liveUrl は EPGStation 自身の /live/{id}.ts、mediaUrl は /media/{id}.m2ts。最大 1000 件) */
+    registerDtcpContent: {
+        items: Array<{ contentId: string } & ({ path: string } | { liveUrl: string } | { mediaUrl: string })>;
+    };
+    stopDtcpSource: Record<string, never>;
 }
 
 /** 各メソッドの result */
@@ -365,6 +381,9 @@ export interface DlnaSidecarResults {
     /** 接続して復号を始めたら返す。以後の終了は playback 通知で知らせる */
     startPlayback: { playbackId: string };
     stopPlayback: { stopped: boolean };
+    startDtcpSource: { akePort: number; httpPort: number; protocolInfo: string };
+    registerDtcpContent: { registered: number };
+    stopDtcpSource: { stopped: boolean };
 }
 
 /** エラー応答の data (値は文字列・数値・真偽・null のみ) */
@@ -428,6 +447,10 @@ export const DLNA_SIDECAR_REMOTE_ERROR_CODES = [
     'IO_ERROR',
     'CANCELLED',
     'INTERNAL_ERROR',
+    // DTCP-IP 送出 (Source)
+    'NOT_CONFIGURED',
+    'NOT_RUNNING',
+    'LIMIT_EXCEEDED',
 ] as const;
 
 /** sidecar が返すエラーコードの union */

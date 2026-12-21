@@ -10,6 +10,7 @@ const {
     pickLocationAddress,
     netmaskPrefixLength,
     isPrivateIpv4,
+    isDlnaPeer,
 } = require('../../dist/model/dlna/server/DlnaNetworkAddress');
 const { escapeXmlText, escapeXmlAttribute, stripInvalidXmlChars } = require('../../dist/model/dlna/server/DlnaXml');
 const { parseDlnaObjectId } = require('../../dist/model/dlna/server/DlnaObjectId');
@@ -54,23 +55,33 @@ test('netmask の prefix 長は連続した 1 だけを受け付ける', () => {
     assert.equal(netmaskPrefixLength('bogus'), null);
 });
 
-test('待受アドレスは未指定なら非ループバックのプライベート IPv4 すべて、指定ならその 1 つ', () => {
-    const interfaces = [
-        iface('127.0.0.1', '255.0.0.0', { internal: true }),
-        iface('192.168.1.10', '255.255.255.0'),
-        iface('203.0.113.5', '255.255.255.0'),
-        iface('10.0.0.2', '255.255.255.0'),
-        { address: 'fe80::1', netmask: 'ffff::', family: 'IPv6', internal: false },
-    ];
-    assert.deepEqual(
-        selectServedAddresses(interfaces, null).map(item => item.address),
-        ['192.168.1.10', '10.0.0.2'],
-    );
-    assert.deepEqual(selectServedAddresses(interfaces, '203.0.113.5'), [{ address: '203.0.113.5', netmask: '255.255.255.0' }]);
-    // OS に無い指定は netmask 不明のまま返す (待受で失敗してログに残る)
-    assert.deepEqual(selectServedAddresses(interfaces, '198.51.100.1'), [{ address: '198.51.100.1', netmask: null }]);
+test('宅内 LAN を一意に選択できる場合だけ自動起動し、無効な指定を拒否する', () => {
+    const lan = iface('192.168.1.10', '255.255.255.0', { name: 'en0' });
+    const other = iface('10.0.0.2', '255.255.255.0', { name: 'en1' });
+    const vpn = iface('172.16.1.2', '255.255.255.0', { name: 'utun2' });
+    const wan = iface('203.0.113.5', '255.255.255.0', { name: 'en2' });
+    const badMask = iface('192.168.0.1', '255.0.0.0', { name: 'en3' });
+    const loopback = iface('127.0.0.1', '255.0.0.0', { name: 'lo0', internal: true });
+    const interfaces = [lan, other, vpn, wan, badMask, loopback];
+    assert.deepEqual(selectServedAddresses(interfaces, null), []);
+    assert.deepEqual(selectServedAddresses(interfaces, lan.address), [{ address: lan.address, netmask: lan.netmask }]);
+    assert.deepEqual(selectServedAddresses([lan, vpn, wan, badMask, loopback], null), [{ address: lan.address, netmask: lan.netmask }]);
+    for (const address of ['203.0.113.5', '198.51.100.1', '172.16.1.2', '192.168.0.1', '0.0.0.0']) {
+        assert.deepEqual(selectServedAddresses(interfaces, address), [], address);
+    }
     assert.equal(isPrivateIpv4('172.32.0.1'), false);
     assert.equal(isPrivateIpv4('172.31.255.1'), true);
+    assert.equal(selectServedAddresses([iface('192.168.1.2', '255.255.255.255', { name: 'en0' })], null).length, 0);
+    assert.equal(selectServedAddresses([iface('192.168.1.2', '255.255.0.255', { name: 'en0' })], null).length, 0);
+});
+
+test('実 TCP peer と SSDP の送信元は同一の宅内サブネットの通常ホストに限定する', () => {
+    const own = { address: '192.168.5.10', netmask: '255.255.255.0' };
+    for (const peer of ['192.168.5.99', '::ffff:192.168.5.1']) assert.equal(isDlnaPeer(peer, own), true, peer);
+    for (const peer of [undefined, '127.0.0.1', '192.168.6.1', '192.168.5.0', '192.168.5.255', '8.8.8.8', '100.64.0.1']) {
+        assert.equal(isDlnaPeer(peer, own), false, peer);
+        assert.equal(pickLocationAddress(peer ?? '', [own]), null);
+    }
 });
 
 test('XML のエスケープは & < > " ' + "'" + ' と制御文字を扱う', () => {
@@ -191,7 +202,14 @@ test('経路の解決は表どおり (未定義は null、ID は数字だけ)', 
     assert.deepEqual(resolveDlnaRoute('/description.xml'), { kind: 'description' });
     assert.deepEqual(resolveDlnaRoute('/control/cm'), { kind: 'control', service: 'cm' });
     assert.deepEqual(resolveDlnaRoute('/event/cd'), { kind: 'event' });
-    assert.deepEqual(resolveDlnaRoute('/media/12'), { kind: 'media', videoFileId: 12 });
+    assert.deepEqual(resolveDlnaRoute('/media/12'), { kind: 'media', videoFileId: 12, tts: false });
+    assert.deepEqual(resolveDlnaRoute('/media/12.m2ts'), { kind: 'media', videoFileId: 12, tts: true });
+    for (const extension of ['.ts', '.mp4', '.m4v']) {
+        assert.deepEqual(resolveDlnaRoute(`/media/12${extension}`), { kind: 'media', videoFileId: 12, tts: false });
+    }
+    for (const bad of ['/media/12.', '/media/12.exe', '/media/12.ts.ts', '/media/.ts', '/media/012.ts']) {
+        assert.equal(resolveDlnaRoute(bad), null, bad);
+    }
     assert.deepEqual(resolveDlnaRoute('/thumb/3'), { kind: 'thumb', thumbnailId: 3 });
     for (const bad of ['/media/abc', '/media/0', '/media/1/2', '/thumb/', '/x.xml', '/cm.xml/', '/api/status']) {
         assert.equal(resolveDlnaRoute(bad), null, bad);
@@ -254,4 +272,28 @@ test('録画の MIME type は MP4 だけ video/mp4、それ以外は video/mpeg'
     assert.equal(dlnaMimeTypeForPath('/rec/a.mp4'), 'video/mp4');
     assert.equal(dlnaMimeTypeForPath('/rec/a.M4V'), 'video/mp4');
     assert.equal(dlnaMimeTypeForPath('/rec/a.ts'), 'video/mpeg');
+});
+
+test('ライブは .ts (188 バイト) と .m2ts (タイムスタンプ付き 192 バイト) を区別し、拡張子なしの旧 URI は .ts と同じ', () => {
+    const { resolveDlnaRoute } = require('../../dist/model/dlna/server/DlnaRoute');
+    assert.deepEqual(resolveDlnaRoute('/live/12.ts'), { kind: 'live', channelId: 12, tts: false });
+    assert.deepEqual(resolveDlnaRoute('/live/12'), { kind: 'live', channelId: 12, tts: false });
+    assert.deepEqual(resolveDlnaRoute('/live/12.m2ts'), { kind: 'live', channelId: 12, tts: true });
+    assert.equal(resolveDlnaRoute('/live/12.mp4'), null);
+    assert.equal(resolveDlnaRoute('/live/012.m2ts'), null);
+});
+
+test('機器記述の互換宣言 (compatDeclarations) は既定で出さず、有効にすると配信 (サーバー) の宣言だけを足す', () => {
+    const { buildDeviceDescription } = require('../../dist/model/dlna/server/DlnaDescriptionXml');
+    const base = { udn: 'uuid:test', friendlyName: 'EPGStation' };
+    const off = buildDeviceDescription(base);
+    assert.doesNotMatch(off, /X_DLNADOC|X_JLABS/);
+    const on = buildDeviceDescription({ ...base, compatDeclarations: true });
+    assert.match(on, /xmlns:jlabs="urn:schemas-jlabs-or-jp:device-1-0"/);
+    assert.match(on, /<dlna:X_DLNADOC>DMS-1\.50<\/dlna:X_DLNADOC>/);
+    assert.match(on, /<jlabs:X_JLABSDOC>SERVER-1\.0<\/jlabs:X_JLABSDOC><jlabs:X_JLABSCAP>serve-1\.0<\/jlabs:X_JLABSCAP>/);
+    // 録画・取り込み・Move は提供しないので宣言しない
+    assert.doesNotMatch(on, /REC-1|upload|dtcp-move|MOVE/i);
+    // UDN の後、serviceList の前に置く (UPnP の機器記述の順序を保つ)
+    assert.ok(on.indexOf('<UDN>') < on.indexOf('X_DLNADOC') && on.indexOf('X_JLABSCAP') < on.indexOf('<serviceList>'));
 });

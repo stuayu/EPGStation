@@ -104,16 +104,19 @@ process.on('disconnect', () => void stopDlnaMediaServer());
         if (typeof process.send === 'undefined') return;
         const encode = container.get<IEncodeManageModel>('IEncodeManageModel').getEncodeInfo();
         const streams = container.get<IStreamManageModel>('IStreamManageModel').getStreamInfos();
+        const dlna = container.get<IDlnaMediaServerManageModel>('IDlnaMediaServerManageModel').getActivity();
         process.send({
             type: 'powerActivity',
             value: {
                 encodeRunningCount: encode.runningQueue.length,
                 encodeWaitingCount: encode.waitQueue.length,
-                liveStreamCount: streams.filter(item => item.info.type === 'LiveStream' || item.info.type === 'LiveHLS')
-                    .length,
-                recordedStreamCount: streams.filter(
-                    item => item.info.type === 'RecordedStream' || item.info.type === 'RecordedHLS',
-                ).length,
+                liveStreamCount:
+                    dlna.live +
+                    streams.filter(item => item.info.type === 'LiveStream' || item.info.type === 'LiveHLS').length,
+                recordedStreamCount:
+                    dlna.recorded +
+                    streams.filter(item => item.info.type === 'RecordedStream' || item.info.type === 'RecordedHLS')
+                        .length,
                 updatedAt: Date.now(),
             },
         });

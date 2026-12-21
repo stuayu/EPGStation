@@ -2,6 +2,8 @@ import * as apid from '../../../../../api';
 
 export default interface ISystemSettingApiModel {
     get(): Promise<apid.AppSettingValue>;
+    getDtcpSourceSettings(): Promise<apid.DtcpSourceSettings>;
+    saveDtcpSourceSettings(value: apid.DtcpSourceProfileSelection): Promise<apid.DtcpSourceSettings>;
     /**
      * config.yml 編集画面用の情報 (実効値 / ファイルの値 / 差分 / 編集可能キー) を取得する
      */

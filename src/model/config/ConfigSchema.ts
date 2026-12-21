@@ -1499,8 +1499,8 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
     // 変更は EPGStation の再起動で反映する (Service 起動時に 1 回だけ読む)
     {
         key: 'dlnaMediaServer',
-        label: 'DLNA MediaServer (録画の公開)',
-        hint: '既定は有効。LAN 上のテレビ等から録画を一覧・再生できる (認証は無い。止めるときは enabled: false)',
+        label: 'DLNA MediaServer (宅内テレビへの配信)',
+        hint: '既定は有効。宅内テレビから録画と非暗号化ライブを選べます。止めるときは enabled: false。',
         requiresRestart: true,
         editable: 'ymlOnly',
         reason: 'notYetWired',

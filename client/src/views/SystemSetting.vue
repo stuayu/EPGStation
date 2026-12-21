@@ -147,6 +147,9 @@
                             <SettingsSection title="認証と保護">
                                 <DtcpCredentialManager v-if="tab === 'dtcp'" :auth-enabled="isAuthEnabled"></DtcpCredentialManager>
                             </SettingsSection>
+                            <SettingsSection title="DTCP-IP 保護送出">
+                                <DtcpSourceProfileSettings v-if="tab === 'dtcp'" :permitted="authResolved && isAuthEnabled && isAdmin"></DtcpSourceProfileSettings>
+                            </SettingsSection>
                         </v-window-item>
 
                         <v-window-item value="integration">
@@ -1080,6 +1083,7 @@ import UpdatePanel from '@/components/update/UpdatePanel.vue';
 import ConfigFormPanel from '@/components/settings/ConfigFormPanel.vue';
 import RecordingPresetManager from '@/components/settings/RecordingPresetManager.vue';
 import DtcpCredentialManager from '@/components/settings/DtcpCredentialManager.vue';
+import DtcpSourceProfileSettings from '@/components/settings/DtcpSourceProfileSettings.vue';
 import DashboardSystemDefaults from '@/components/dashboard/system/DashboardSystemDefaults.vue';
 import IAuthApiModel, { AuthUserItem } from '@/model/api/auth/IAuthApiModel';
 import container from '@/model/ModelContainer';
@@ -1135,7 +1139,7 @@ interface ChannelMapEntryForm {
     syobocal: boolean;
 }
 
-@Component({ components: { SettingsSection, TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager, SeriesMaintenanceJobPanel, DashboardSystemDefaults } })
+@Component({ components: { SettingsSection, TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager, DtcpSourceProfileSettings, SeriesMaintenanceJobPanel, DashboardSystemDefaults } })
 class SystemSetting extends Vue {
     // 一括解析ジョブの進捗ポーリング間隔
     private static readonly ANALYZE_JOB_POLLING_INTERVAL = 2000;

@@ -409,7 +409,7 @@ import ISocketIOManageModel from './service/socketio/ISocketIOManageModel';
 import SocketIOManageModel from './service/socketio/SocketIOManageModel';
 import IPlaybackSessionManageModel from './service/playback/IPlaybackSessionManageModel';
 import IDlnaLibrary from './dlna/server/IDlnaLibrary';
-import DlnaLibrary from './dlna/server/DlnaLibrary';
+import DlnaLiveLibrary from './dlna/server/DlnaLiveLibrary';
 import IDlnaMediaServerManageModel from './dlna/server/IDlnaMediaServerManageModel';
 import DlnaMediaServerManageModel from './dlna/server/DlnaMediaServerManageModel';
 import PlaybackSessionManageModel from './service/playback/PlaybackSessionManageModel';
@@ -757,7 +757,7 @@ export const set = (container: Container): void => {
         .to(PlaybackSessionManageModel)
         .inSingletonScope();
 
-    container.bind<IDlnaLibrary>('IDlnaLibrary').to(DlnaLibrary).inSingletonScope();
+    container.bind<IDlnaLibrary>('IDlnaLibrary').to(DlnaLiveLibrary).inSingletonScope();
     container
         .bind<IDlnaMediaServerManageModel>('IDlnaMediaServerManageModel')
         .to(DlnaMediaServerManageModel)

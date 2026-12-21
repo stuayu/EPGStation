@@ -29,7 +29,7 @@ export default defineConfig({
         },
         {
             name: 'webkit-iphone-se',
-            testMatch: /mobile\.spec\.mjs$/,
+            testMatch: /(?:mobile|dtcp-source-settings)\.spec\.mjs$/,
             use: { ...iPhone, viewport: { width: 320, height: 568 } },
         },
         { name: 'webkit-iphone-14-pro', testMatch: /mobile\.spec\.mjs$/, use: { ...devices['iPhone 14 Pro'] } },

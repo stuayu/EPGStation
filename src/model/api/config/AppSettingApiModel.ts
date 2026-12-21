@@ -21,6 +21,7 @@ import IAppSettingApiModel, {
     EditableConfig,
 } from './IAppSettingApiModel';
 import IHardwareEncoderDetector from '../../encoder/IHardwareEncoderDetector';
+import { SOURCE_PROFILE_SETTING_KEY } from '../../dlna/protected/ProtectedSourceSettings';
 import { validateImportDirs } from '../../recorded/import/ImportDirsValidator';
 
 export function validateAppSettings(value: unknown): asserts value is Record<string, unknown> {
@@ -88,7 +89,8 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
      */
     public async get(): Promise<Record<string, unknown>> {
         this.ensureEnabled();
-        return this.transformSecrets(await this.db.getAll(), null, 'mask') as Record<string, unknown>;
+        const { [SOURCE_PROFILE_SETTING_KEY]: _sourceSelection, ...values } = await this.db.getAll();
+        return this.transformSecrets(values, null, 'mask') as Record<string, unknown>;
     }
 
     /**

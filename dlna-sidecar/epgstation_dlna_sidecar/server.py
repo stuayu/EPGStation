@@ -37,6 +37,8 @@ from . import dto
 from .plain_copy import save_plain
 from . import params as p
 from .clients import SafeDLNAClient, SafeDTCPClient, credentials, file_result
+from .dtcp_source.credentials import SourceCredentialsError, load_source_credentials
+from .dtcp_source.server import DtcpSourceServer, LiveSource, MediaSource
 from .logs import configure_logging
 from .protocol import PROGRESS_NOTIFY_STEP, PROTOCOL_VERSION, RPCError, encode_line, error_body
 from .security import (
@@ -148,6 +150,10 @@ class RPCServer:
         self.tasks: set[asyncio.Task] = set()
         # DTCP-IP の再生 (復号データの中継) の実行中タスク。転送ジョブとは別管理
         self.playbacks: dict[str, asyncio.Task] = {}
+        # DTCP-IP 送出 (Source)。録画 ID → ファイルの対応は EPGStation が登録する
+        self.dtcp_source: DtcpSourceServer | None = None
+        self.dtcp_contents: dict[str, Path | LiveSource | MediaSource] = {}
+        self.dtcp_host = ''
         self.handlers: dict[str, Handler] = {
             'ping': self._ping,
             'discover': self._discover,
@@ -163,6 +169,9 @@ class RPCServer:
             'stopReceive': self._stop_receive,
             'startPlayback': self._start_playback,
             'stopPlayback': self._stop_playback,
+            'startDtcpSource': self._start_dtcp_source,
+            'registerDtcpContent': self._register_dtcp_content,
+            'stopDtcpSource': self._stop_dtcp_source,
         }
 
     # ---- 出力 -----------------------------------------------------------
@@ -1066,6 +1075,133 @@ class RPCServer:
         task.cancel()
         return {'stopped': True}
 
+    # ---- DTCP-IP 送出 (Source) --------------------------------------------
+
+    async def _start_dtcp_source(self, request_id: int, params: dict[str, Any]) -> dict[str, Any]:
+        """
+        DTCP-IP Source (AKE 受付と暗号化 HTTP 配信) を開始する。認証情報は環境変数から読み、値は応答にもログにも出さない。
+
+        Args:
+            request_id (int): 要求 id
+            params (dict[str, Any]): {interface, akePort, httpPort}
+
+        Returns:
+            dict[str, Any]: {akePort, httpPort, protocolInfo}
+        """
+        if self.dtcp_source is not None:
+            raise RPCError('ALREADY_RUNNING', 'DTCP-IP source already running')
+        interface = p.get_str(params, 'interface', max_length=64)
+        if not is_lan_ipv4(interface):
+            raise RPCError('INVALID_PARAMS', 'interface must be a private IPv4 address')
+        ake_port = p.get_int(params, 'akePort', minimum=0, maximum=65535, default=0)
+        http_port = p.get_int(params, 'httpPort', minimum=0, maximum=65535, default=0)
+        try:
+            credential = load_source_credentials()
+        except SourceCredentialsError:
+            raise RPCError('NOT_CONFIGURED', 'DTCP-IP source credentials are not configured') from None
+        live_port = p.get_int(params, 'liveUpstreamPort', minimum=0, maximum=65535, default=0)
+
+        def resolve(content_id: str) -> Path | LiveSource | MediaSource | None:
+            registered = self.dtcp_contents.get(content_id)
+            if registered is not None or live_port == 0:
+                return registered
+            # ライブは登録なしで解決する (EPGStation が再起動しても、テレビが覚えている一覧のままで再生できるように)
+            # live-<番号> は素の TS (188 バイト)、livet-<番号> はタイムスタンプ付き (192 バイト、.m2ts)
+            if re.fullmatch(r'[0-9]{1,20}', content_id):
+                # 録画 (TS) も同様。EPGStation が 192 バイトに変えて返す /media/{id}.m2ts を読みに行く
+                return MediaSource(f'http://{interface}:{live_port}/media/{content_id}.m2ts')
+            found = re.fullmatch(r'live(t?)-([0-9]{1,20})', content_id)
+            if found is None:
+                return None
+            return LiveSource(f'http://{interface}:{live_port}/live/{found.group(2)}.{"m2ts" if found.group(1) else "ts"}')
+
+        state_file = None
+        raw_state = p.get_str(params, 'stateFile', max_length=1024, nullable=True)
+        if raw_state is not None:
+            state_file = Path(raw_state)
+            if not state_file.is_absolute() or '..' in state_file.parts or not state_file.parent.is_dir():
+                raise RPCError('INVALID_PARAMS', 'stateFile must be an absolute path in an existing directory')
+
+        server = DtcpSourceServer(credential, resolve=resolve, advertise_host=interface, state_file=state_file)
+        try:
+            await server.start(interface, ake_port=ake_port, http_port=http_port)
+        except OSError:
+            raise RPCError('LISTEN_FAILED', 'Could not listen on the interface') from None
+        self.dtcp_source = server
+        self.dtcp_host = interface
+        LOG.info('DTCP-IP source started on %s (AKE %s, HTTP %s)', interface, server.ake_port, server.http_port)
+        return {'akePort': server.ake_port, 'httpPort': server.http_port, 'protocolInfo': server.protocol_info()}
+
+    async def _register_dtcp_content(self, request_id: int, params: dict[str, Any]) -> dict[str, Any]:
+        """
+        配信するファイルをまとめて登録する (同じ contentId は上書き)。登録は DTCP-IP Source 開始中だけ受け付ける。
+
+        Args:
+            request_id (int): 要求 id
+            params (dict[str, Any]): {items: [{contentId, path}]} (最大 1000 件)
+
+        Returns:
+            dict[str, Any]: {registered}
+        """
+        server = self.dtcp_source
+        if server is None:
+            raise RPCError('NOT_RUNNING', 'DTCP-IP source is not running')
+        items = params.get('items')
+        if not isinstance(items, list) or len(items) > 1000:
+            raise RPCError('INVALID_PARAMS', 'items must be a list of at most 1000 entries')
+        parsed: dict[str, Path | LiveSource | MediaSource] = {}
+        for item in items:
+            if not isinstance(item, dict):
+                raise RPCError('INVALID_PARAMS', 'items entry is invalid')
+            content_id = p.get_str(item, 'contentId', max_length=ID_MAX_LENGTH)
+            if not re.fullmatch(r'[A-Za-z0-9_-]+', content_id):
+                raise RPCError('INVALID_PARAMS', 'contentId is invalid')
+            live_url = p.get_str(item, 'liveUrl', max_length=512, nullable=True)
+            if live_url is not None:
+                # ライブは EPGStation 自身の DLNA 配信 (この機器の LAN アドレスかループバック) だけから読む
+                found = re.fullmatch(r'http://([0-9.]+):\d{1,5}/live/[0-9]{1,20}\.(?:ts|m2ts)', live_url)
+                if found is None or found.group(1) not in (self.dtcp_host, '127.0.0.1'):
+                    raise RPCError('INVALID_PARAMS', 'liveUrl is invalid')
+                parsed[content_id] = LiveSource(live_url)
+                continue
+            media_url = p.get_str(item, 'mediaUrl', max_length=512, nullable=True)
+            if media_url is not None:
+                # 録画の 192 バイト変換は EPGStation 自身の DLNA 配信 (この機器の LAN アドレスかループバック) だけから読む
+                found = re.fullmatch(r'http://([0-9.]+):\d{1,5}/media/[0-9]{1,20}\.m2ts', media_url)
+                if found is None or found.group(1) not in (self.dtcp_host, '127.0.0.1'):
+                    raise RPCError('INVALID_PARAMS', 'mediaUrl is invalid')
+                parsed[content_id] = MediaSource(media_url)
+                continue
+            path = Path(p.get_str(item, 'path', max_length=4096))
+            if not path.is_absolute() or '..' in path.parts:
+                raise RPCError('INVALID_PARAMS', 'path must be absolute')
+            parsed[content_id] = path
+        if len(self.dtcp_contents) + len(parsed) > 200000:
+            self.dtcp_contents.clear()  # 上限を超えたら登録をやり直させる (EPGStation が Browse のたびに登録する)
+        self.dtcp_contents.update(parsed)
+        return {'registered': len(parsed)}
+
+    async def _stop_dtcp_source(self, request_id: int, params: dict[str, Any]) -> dict[str, Any]:
+        """
+        DTCP-IP Source を止め、登録を空にする。
+
+        Args:
+            request_id (int): 要求 id
+            params (dict[str, Any]): {}
+
+        Returns:
+            dict[str, Any]: {stopped}
+        """
+        server = self.dtcp_source
+        if server is None:
+            return {'stopped': False}
+        self.dtcp_source = None
+        self.dtcp_contents.clear()
+        self.dtcp_host = ''
+        await server.stop()
+        LOG.info('DTCP-IP source stopped')
+        return {'stopped': True}
+
     # ---- 終了処理 ---------------------------------------------------------
 
     async def close(self) -> None:
@@ -1075,6 +1211,7 @@ class RPCServer:
         """
         if self.receive is not None:
             await self._stop_receive(0, {'receiveId': self.receive.receive_id})
+        await self._stop_dtcp_source(0, {})
         for job in list(self.jobs.values()):
             if job.task is not None and not job.finalize_sent:
                 job.task.cancel()

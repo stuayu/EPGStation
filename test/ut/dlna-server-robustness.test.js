@@ -44,7 +44,7 @@ async function withServer(socketOverride, library, run, address = '127.0.0.1') {
     });
     try {
         const started = await server.start({ port: 0, friendlyName: 'x', interface: address, udn: 'uuid:1' });
-        await run({ server, started, port: servers[0].address()?.port, servers });
+        await run({ server, started, port: servers[0]?.address()?.port, servers });
     } finally {
         await server.stop();
     }
@@ -104,48 +104,34 @@ test('SSDP の送信が同期例外を投げても HTTP の待受は閉じる', 
     });
 });
 
-test('0.0.0.0 は LAN 側アドレスで告知し、マルチキャストは待受に指定できない', () => {
-    const lan = { address: '192.168.1.2', netmask: '255.255.255.0', family: 'IPv4', internal: false };
-    assert.deepEqual(
-        selectServedAddresses([lan], '0.0.0.0').map(item => item.address),
-        ['192.168.1.2'],
-    );
-    for (const address of ['0.0.0.1', '224.0.0.1', '255.255.255.255']) {
-        assert.deepEqual(selectServedAddresses([], address), []);
+test('全 IPv4 への待受は不可、OS に存在する一意の LAN IPv4 のみ選択する', async () => {
+    const lan = { address: '192.168.1.2', netmask: '255.255.255.0', family: 'IPv4', internal: false, name: 'en0' };
+    assert.deepEqual(selectServedAddresses([lan], null), [{ address: lan.address, netmask: lan.netmask }]);
+    for (const address of ['0.0.0.0', '0.0.0.1', '224.0.0.1', '255.255.255.255', '192.168.1.3']) {
+        assert.deepEqual(selectServedAddresses([lan], address), []);
     }
-    assert.equal(selectServedAddresses([], '192.168.1.2').length, 1);
+    await withServer({}, {}, async ({ started, servers }) => {
+        assert.equal(started, 0);
+        assert.equal(servers.length, 0);
+    }, '0.0.0.0');
 });
 
-test('0.0.0.0 では IPv4 直書きの Host だけを受け付け、その Host で URL を返す', async () => {
-    const request = (port, host) =>
-        new Promise((resolve, reject) => {
-            const options = { host: '127.0.0.1', port, path: '/description.xml', headers: { host }, agent: false };
-            http.get(options, res => {
-                res.resume();
-                resolve(res.statusCode);
-            }).on('error', reject);
-        });
-    await withServer(
-        {},
-        {},
-        async ({ started, port }) => {
-            assert.equal(started, 1);
-            for (const host of [`127.0.0.1:${port}`, '192.168.1.5:18200', '192.168.1.5']) {
-                assert.equal(await request(port, host), 200, host);
-            }
-            for (const host of [
-                'evil.example',
-                `localhost:${port}`,
-                '1.2.3.4.evil.example',
-                '999.1.1.1',
-                '1.2.3.4:99999',
-                '[::1]:1',
-            ]) {
-                assert.equal(await request(port, host), 403, host);
-            }
-        },
-        '0.0.0.0',
-    );
+test('Host が一致してもプロキシ・転送ヘッダーのある要求は拒否する', async () => {
+    const request = (port, headers) => new Promise((resolve, reject) => {
+        const options = { host: '127.0.0.1', port, path: '/description.xml', headers, agent: false };
+        http.get(options, res => {
+            res.resume();
+            resolve(res.statusCode);
+        }).on('error', reject);
+    });
+    await withServer({}, {}, async ({ started, port }) => {
+        assert.equal(started, 1);
+        assert.equal(await request(port, {}), 200);
+        for (const key of ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'cf-connecting-ip', 'cf-access-jwt-assertion', 'via', 'x-real-ip']) {
+            assert.equal(await request(port, { [key]: '127.0.0.1' }), 403, key);
+        }
+        assert.equal(await request(port, { host: '192.168.1.5' }), 403);
+    });
 });
 
 test('既定は有効で、false を明示したときだけ無効', () => {

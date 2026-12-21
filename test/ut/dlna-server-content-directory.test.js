@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const DlnaContentDirectory = require('../../dist/model/dlna/server/DlnaContentDirectory').default;
-const { DLNA_BROWSE_MAX_COUNT } = require('../../dist/model/dlna/server/DlnaContentDirectory');
+const { DLNA_BROWSE_MAX_COUNT, terrestrialChannelNr } = require('../../dist/model/dlna/server/DlnaContentDirectory');
 const DlnaSoapController = require('../../dist/model/dlna/server/DlnaSoapController').default;
 const DlnaLibrary = require('../../dist/model/dlna/server/DlnaLibrary').default;
 
@@ -89,14 +89,19 @@ const browse = (cd, objectId, flag = 'BrowseDirectChildren', start = 0, count = 
 
 const countTag = (xml, tag) => (xml.match(new RegExp(`<${tag}[ >]`, 'g')) ?? []).length;
 
-test('ルート直下は all / series / channel の 3 件で、Browse の応答は DIDL として返る', async () => {
+test('ルート直下はライブ・録画の2件、従来IDは録画下に維持', async () => {
     const cd = new DlnaContentDirectory(makeLibrary(3));
     const root = await browse(cd, '0');
-    assert.equal(root.numberReturned, 3);
-    assert.equal(root.totalMatches, 3);
-    assert.match(root.result, /<container id="all"[^>]*childCount="3"/);
-    assert.match(root.result, /<container id="series" parentID="0"/);
-    assert.match(root.result, /<container id="channel" parentID="0"/);
+    assert.equal(root.numberReturned, 2);
+    assert.equal(root.totalMatches, 2);
+    assert.match(root.result, /<container id="live"[^>]*childCount="0"/);
+    assert.match(root.result, /<container id="recorded"[^>]*childCount="4"/);
+    const recorded = await browse(cd, 'recorded');
+    assert.equal(recorded.numberReturned, 4);
+    assert.match(recorded.result, /<container id="all"[^>]*childCount="3"/);
+    assert.match(recorded.result, /<container id="series" parentID="recorded"/);
+    assert.match(recorded.result, /<container id="channel" parentID="recorded"/);
+    assert.match(recorded.result, /<container id="recorded-regions" parentID="recorded"/);
 });
 
 test('all は startAt 降順で、ページング (StartingIndex / RequestedCount) で続きを取れる', async () => {
@@ -130,10 +135,10 @@ test('RequestedCount 0 と 200 超えは 200 件に丸め、録画は 1 ペー�
 test('録画の res は Host 由来の URL を使い、サムネイルがあれば albumArtURI を付け、タイトルはエスケープする', async () => {
     const cd = new DlnaContentDirectory(makeLibrary(2));
     const result = await browse(cd, 'all', 'BrowseDirectChildren', 0, 2);
-    assert.match(result.result, new RegExp(`<res [^>]*>${BASE}/media/2</res>`));
+    assert.match(result.result, new RegExp(`<res [^>]*>${BASE}/media/2\\.m2ts</res>`));
     assert.match(result.result, new RegExp(`<upnp:albumArtURI>${BASE}/thumb/2</upnp:albumArtURI>`));
     assert.match(result.result, /<dc:title>番組 2 &amp; &lt;x&gt;<\/dc:title>/);
-    assert.match(result.result, /<res protocolInfo="http-get:\*:video\/mpeg:\*" size="1002"/);
+    assert.match(result.result, /<res protocolInfo="http-get:\*:video\/vnd\.dlna\.mpeg-tts:DLNA\.ORG_PN=MPEG_TS_JP_T;[^"]*" size="960"/);
 });
 
 test('シリーズ別・局別は件数付きのフォルダを返し、中の録画だけを並べる', async () => {
@@ -200,8 +205,18 @@ test('SOAP: 読み取りの応答は SOAP で包まれ、書き込み系のア�
     );
     assert.equal(browsed.status, 200);
     assert.match(browsed.body, /<u:BrowseResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1">/);
-    assert.match(browsed.body, /<NumberReturned>3<\/NumberReturned>/);
+    assert.match(browsed.body, /<NumberReturned>2<\/NumberReturned>/);
     assert.match(browsed.body, /&lt;DIDL-Lite/);
+
+    // 並べ替え指定 (REGZA 等が付ける) はエラーにせず無視して通常どおり返す
+    const sorted = await call(
+        'cd',
+        'Browse',
+        envelope('Browse', '<ObjectID>0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><Filter>dc:title,res</Filter><StartingIndex>0</StartingIndex><RequestedCount>0</RequestedCount><SortCriteria>+dc:title</SortCriteria>'),
+    );
+    assert.equal(sorted.status, 200);
+    assert.match(sorted.body, /<NumberReturned>2<\/NumberReturned>/);
+    assert.doesNotMatch(sorted.body, /<errorCode>709<\/errorCode>/);
 
     const write = await call('cd', 'CreateObject', envelope('CreateObject', '<ContainerID>0</ContainerID>'));
     assert.equal(write.status, 500);
@@ -257,7 +272,7 @@ test('DlnaLibrary の一覧は DB の件数と揃え、再生は実ファイル�
             countDlnaVideoFiles: async () => rows.length,
         };
         const videoUtil = { getParentDirPath: name => (name === 'recorded' ? dir : null) };
-        const config = { getConfig: () => ({ thumbnailStorageRoot: '', thumbnail: path.join(dir, 'thumb') }) };
+        const config = { getConfig: () => ({ recorded: [{ name: 'recorded', path: dir }], thumbnailStorageRoot: '', thumbnail: path.join(dir, 'thumb') }) };
         const library = new DlnaLibrary(recordedDB, videoUtil, config);
 
         const page = await library.findItemPage({}, 0, 10);
@@ -271,4 +286,238 @@ test('DlnaLibrary の一覧は DB の件数と揃え、再生は実ファイル�
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test('ライブは放送波・地上波地域・放送局の順。番組表地域を使用し、不明地上波は地域未設定', async () => {
+    const library = makeLibrary(6);
+    library.findLiveChannels = async () => [
+        { id: 1001, name: '宮城 A & B', type: 'GR', region: '宮城' },
+        { id: 1002, name: '福島 B', type: 'NW12', region: '福島' },
+        { id: 1003, name: 'BS A', type: 'BS4K', region: '全国' },
+        { id: 1004, name: 'CS A', type: 'CS4K', region: '全国' },
+        { id: 1005, name: '不明局', type: 'GR', region: 'その他 (CATV 等)' },
+        { id: 1001, name: '宮城 A & B', type: 'GR', region: '宮城' },
+    ];
+    const cd = new DlnaContentDirectory(library);
+    const live = await browse(cd, 'live');
+    assert.equal(live.totalMatches, 3);
+    assert.match(live.result, /id="live-type-gr"[^>]*childCount="3"/);
+    assert.match(live.result, /id="live-type-bs"[^>]*childCount="1"/);
+    assert.match(live.result, /id="live-type-cs"[^>]*childCount="1"/);
+    const regions = await browse(cd, 'live-type-gr');
+    assert.equal(regions.totalMatches, 3);
+    assert.ok(regions.result.indexOf('live-region-miyagi') < regions.result.indexOf('live-region-fukushima'));
+    assert.match(regions.result, /地域未設定/);
+    const miyagi = await browse(cd, 'live-region-miyagi');
+    assert.equal(miyagi.totalMatches, 1);
+    assert.match(miyagi.result, /id="live-item-1001" parentID="live-region-miyagi"/);
+    assert.match(miyagi.result, /宮城 A &amp; B/);
+    // Panasonic / REGZA のレコーダーに合わせた放送番組の形 (videoBroadcast、ARIB の種別)。長さ・サイズは持たない
+    assert.match(miyagi.result, /<upnp:class name="videoBroadcast">object\.item\.videoItem\.videoBroadcast<\/upnp:class>/);
+    assert.match(miyagi.result, /<arib:objectType>ARIB_TB<\/arib:objectType>/);
+    // チャンネル ID 1001 = ネットワーク ID 0 + サービス ID 1001 (16 進で 3e9)。REGZA は局を識別するために要求する
+    assert.match(miyagi.result, /<regza:network_id>0<\/regza:network_id><regza:service_id>3e9<\/regza:service_id>/);
+    assert.doesNotMatch(miyagi.result, /duration=|size=/);
+    assert.match(miyagi.result, /\/live\/\d+\.m2ts<\/res>/);
+    assert.match(miyagi.result, /protocolInfo="http-get:\*:video\/vnd\.dlna\.mpeg-tts:DLNA\.ORG_PN=MPEG_TS_JP_T;[^"]*">http:\/\/192.168.1.10:8200\/live\/1001/);
+    assert.doesNotMatch(miyagi.result, /duration=|size=/);
+    assert.match((await browse(cd, 'live-item-1001', 'BrowseMetadata')).result, /parentID="live-region-miyagi"/);
+    assert.equal((await browse(cd, 'live-item-1001')).numberReturned, 0);
+    assert.match((await browse(cd, 'live-type-bs')).result, /id="live-item-1003" parentID="live-type-bs"/);
+    for (const id of ['live-type-sky', 'live-item-999', 'live-item-01', 'live-region-no_such', 'live-region-bs', 'live-type-../gr']) {
+        await assert.rejects(browse(cd, id), err => err.errorCode === 701, id);
+    }
+});
+
+test('録画の地域別は局のIDで照合し、局の録画だけ既存ページングを使う', async () => {
+    const library = makeLibrary(6);
+    library.findLiveChannels = async () => [
+        { id: 1001, name: '局A', type: 'NW12', region: '宮城' },
+    ];
+    const cd = new DlnaContentDirectory(library);
+    const regionList = await browse(cd, 'recorded-regions');
+    assert.equal(regionList.totalMatches, 2);
+    assert.match(regionList.result, /id="recorded-region-miyagi"[^>]*childCount="1"/);
+    assert.match(regionList.result, /id="recorded-region-unknown"[^>]*childCount="1"/);
+    const region = await browse(cd, 'recorded-region-miyagi');
+    assert.equal(region.numberReturned, 1);
+    assert.match(region.result, /id="recorded-region-channel-miyagi-1001"[^>]*childCount="3"/);
+    const page = await browse(cd, 'recorded-region-channel-miyagi-1001', 'BrowseDirectChildren', 1, 1);
+    assert.equal(page.totalMatches, 3);
+    assert.equal(page.numberReturned, 1);
+    assert.match(page.result, /id="recorded-region-item-miyagi-1001-4" parentID="recorded-region-channel-miyagi-1001" restricted="1" refID="4"/);
+    assert.match(page.result, /\/media\/4\.m2ts<\/res>/);
+    assert.match((await browse(cd, 'recorded-region-item-miyagi-1001-4', 'BrowseMetadata')).result, /parentID="recorded-region-channel-miyagi-1001"/);
+    assert.equal((await browse(cd, 'recorded-region-item-miyagi-1001-4')).numberReturned, 0);
+    await assert.rejects(browse(cd, 'recorded-region-item-miyagi-1001-3', 'BrowseMetadata'), err => err.errorCode === 701);
+    assert.equal(library.calls.itemPages, 1);
+    assert.match((await browse(cd, 'recorded-region-channel-miyagi-1001', 'BrowseMetadata')).result, /parentID="recorded-region-miyagi"/);
+    await assert.rejects(browse(cd, 'recorded-region-channel-unknown-1001'), err => err.errorCode === 701);
+});
+
+test('地域別局一覧が200局を超えても DB の件数とページングが一致する', async () => {
+    const channels = Array.from({ length: 251 }, (_, i) => ({ channelId: i + 10001, name: `局 ${i + 1}`, count: 1 }));
+    const library = makeLibrary(0, { channels });
+    const original = library.findChannelFolderPage;
+    const pages = [];
+    library.findChannelFolderPage = (...args) => {
+        pages.push(args);
+        return original(...args);
+    };
+    const cd = new DlnaContentDirectory(library);
+    const second = await browse(cd, 'recorded-region-unknown', 'BrowseDirectChildren', 200, 200);
+    assert.deepEqual(pages, [[0, 200], [200, 200]]);
+    assert.equal(second.totalMatches, 251);
+    assert.equal(second.numberReturned, 51);
+    assert.match(second.result, /id="recorded-region-channel-unknown-10201"/);
+    assert.doesNotMatch(second.result, /id="recorded-region-channel-unknown-10001"/);
+    assert.equal(library.calls.itemPages, 0);
+});
+
+test('録画もFilterを反映。res@sizeはURLとprotocolInfo、他の任意属性を選んだときだけ返す', async () => {
+    const cd = new DlnaContentDirectory(makeLibrary(2));
+    const request = filter => cd.browse({
+        objectId: 'all', browseFlag: 'BrowseDirectChildren', startingIndex: 0, requestedCount: 1, baseUrl: BASE, filter,
+    });
+    const title = await request('dc:title');
+    assert.match(title.result, /<item id="2" parentID="all" restricted="1">/);
+    assert.match(title.result, /<dc:title>/);
+    assert.match(title.result, /<upnp:class>object.item.videoItem<\/upnp:class>/);
+    assert.doesNotMatch(title.result, /<res |<dc:date>|<upnp:channelName>|<upnp:albumArtURI>/);
+    const subset = await request('res@size,upnp:albumArtURI');
+    assert.match(subset.result, /<res protocolInfo="http-get:\*:video\/vnd\.dlna\.mpeg-tts:DLNA\.ORG_PN=MPEG_TS_JP_T;[^"]*" size="960">/);
+    assert.match(subset.result, /<upnp:albumArtURI>http:\/\/192.168.1.10:8200\/thumb\/2<\/upnp:albumArtURI>/);
+    assert.doesNotMatch(subset.result, /duration=|resolution=|<dc:date>|<upnp:channelName>/);
+    const unknown = await request('res@unsupported');
+    assert.doesNotMatch(unknown.result, /<res /);
+    const full = await request('*');
+    assert.match(full.result, /size="960" duration="0:01:00" resolution="1920x1080"/);
+});
+
+const DTCP_LIVE_INFO = 'http-get:*:application/x-dtcp1;DTCP1HOST=192.168.1.10;DTCP1PORT=8300;CONTENTFORMAT="video/vnd.dlna.mpeg-tts":DLNA.ORG_PN=DTCP_MPEG_TS_JP_T;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=85110000000000000000000000000000';
+const DTCP_REC_INFO = 'http-get:*:application/x-dtcp1;DTCP1HOST=192.168.1.10;DTCP1PORT=8300;CONTENTFORMAT="video/vnd.dlna.mpeg-tts":DLNA.ORG_PN=DTCP_MPEG_TS_JP_T;DLNA.ORG_OP=01;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01710000000000000000000000000000';
+const DTCP_INFO = 'http-get:*:application/x-dtcp1;DTCP1HOST=192.168.1.10;DTCP1PORT=8300;CONTENTFORMAT=video/mpeg:*';
+const makeDtcp = (ready = true) => {
+    const tracked = new Map();
+    let flushed = 0;
+    return {
+        tracked,
+        get flushed() {
+            return flushed;
+        },
+        getProtocolInfo: () => (ready ? DTCP_INFO : null),
+        getLiveProtocolInfo: () => (ready ? DTCP_LIVE_INFO : null),
+        getRecordedProtocolInfo: () => (ready ? DTCP_REC_INFO : null),
+        trackMedia: (id, url) => tracked.set(id, url),
+        contentUrl: id => `http://192.168.1.10:8301/dtcp/${id}`,
+        track: (id, filePath) => tracked.set(id, filePath),
+        trackLive: (id, url) => tracked.set(id, url),
+        flush: async () => {
+            flushed += 1;
+        },
+    };
+};
+
+test('DTCP-IP 準備済みなら TS の録画は PN 付きの暗号化 res を先頭に出し、通常 res は既定で隠す (size は暗号化 res に載せない)', async () => {
+    const dtcp = makeDtcp();
+    const cd = new DlnaContentDirectory(makeLibrary(2), dtcp);
+    const page = await browse(cd, 'all', 'BrowseDirectChildren', 0, 2);
+    const result = page.result;
+    assert.match(result, /<res protocolInfo="http-get:\*:application\/x-dtcp1;DTCP1HOST=192\.168\.1\.10;DTCP1PORT=8300;CONTENTFORMAT=&quot;video\/vnd\.dlna\.mpeg-tts&quot;:DLNA\.ORG_PN=DTCP_MPEG_TS_JP_T;[^"]*"[^>]*>http:\/\/192\.168\.1\.10:8301\/dtcp\/\d+<\/res>/);
+    assert.doesNotMatch(result, /\/media\//);
+    assert.doesNotMatch(result.match(/<res protocolInfo="http-get:\*:application\/x-dtcp1[^>]*>/)[0], /size=/);
+    assert.equal(dtcp.tracked.size, 2);
+    assert.match([...dtcp.tracked.values()][0], /\/media\/\d+\.m2ts$/);
+    assert.equal(dtcp.flushed, 1);
+});
+
+test('showUnencrypted なら TS の録画の通常 res も、保護付きの後ろに出す', async () => {
+    const cd = new DlnaContentDirectory(makeLibrary(2), makeDtcp(), false, true);
+    const result = (await browse(cd, 'all', 'BrowseDirectChildren', 0, 2)).result;
+    assert.ok(result.indexOf('x-dtcp1') < result.indexOf('/media/'));
+    assert.match(result, /\/media\/\d+\.m2ts<\/res>/);
+});
+
+test('MP4 の録画は従来どおり (通常 res、.mp4、サイズは実サイズ、PN なし)', async () => {
+    const library = makeLibrary(1);
+    const base = await library.findItem(1);
+    const mp4 = { ...base, filePath: '/rec/1.mp4', size: 5000 };
+    const cd = new DlnaContentDirectory({ ...library, findItem: async () => mp4 });
+    const result = (await browse(cd, '1', 'BrowseMetadata')).result;
+    assert.match(result, /<res protocolInfo="http-get:\*:video\/mp4:\*" size="5000"[^>]*>[^<]*\/media\/1\.mp4<\/res>/);
+    assert.doesNotMatch(result, /DLNA\.ORG_PN/);
+});
+
+test('DTCP-IP が未準備なら通常の res だけで、登録もしない', async () => {
+    const dtcp = makeDtcp(false);
+    const cd = new DlnaContentDirectory(makeLibrary(2), dtcp);
+    const page = await browse(cd, 'all', 'BrowseDirectChildren', 0, 2);
+    assert.doesNotMatch(page.result, /x-dtcp1/);
+    assert.equal(dtcp.tracked.size, 0);
+});
+
+test('GetProtocolInfo の Source に DTCP-IP の protocolInfo を足す (準備済みのときだけ)', async () => {
+    const protocolInfo = async dtcp => {
+        const controller = new DlnaSoapController(new DlnaContentDirectory(makeLibrary(1)), 1, dtcp);
+        const response = await controller.handle({
+            service: 'cm',
+            soapActionHeader: `"${CM}#GetProtocolInfo"`,
+            contentType: 'text/xml; charset="utf-8"',
+            body:
+                `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>` +
+                `<u:GetProtocolInfo xmlns:u="${CM}"></u:GetProtocolInfo></s:Body></s:Envelope>`,
+            baseUrl: BASE,
+        });
+        return response.body;
+    };
+    assert.match(await protocolInfo(makeDtcp()), /<Source>http-get:\*:video\/mpeg:\*,http-get:\*:video\/mp4:\*,[^<]*http-get:\*:application\/x-dtcp1;DTCP1HOST=192\.168\.1\.10/);
+    assert.doesNotMatch(await protocolInfo(makeDtcp(false)), /x-dtcp1/);
+    assert.doesNotMatch(await protocolInfo(undefined), /x-dtcp1/);
+});
+
+test('ライブは PN 付きの TTS (.m2ts) の通常 res と、DTCP-IP 準備済みなら TTS の暗号化 res (livet-) を出す', async () => {
+    const dtcp = makeDtcp();
+    const library = { ...makeLibrary(0), findLiveChannels: async () => [{ id: 3248017408, name: 'テスト局', type: 'GR', channelId: 1, remoteControlKeyId: 1, regionId: 'miyagi' }] };
+    const page = await browse(new DlnaContentDirectory(library, dtcp), 'live-item-3248017408', 'BrowseMetadata');
+    assert.ok(page.result.includes('/dtcp/livet-3248017408</res>'));
+    // DTCP-IP が使えるときは、既定で暗号化なしの res を出さない。showUnencrypted で両方出す
+    assert.doesNotMatch(page.result, /\/live\/3248017408\.m2ts/);
+    const both = await browse(new DlnaContentDirectory(library, makeDtcp(), false, true), 'live-item-3248017408', 'BrowseMetadata');
+    assert.ok(both.result.indexOf('/dtcp/livet-3248017408') < both.result.indexOf('/live/3248017408.m2ts'));
+    // 未準備なら暗号化 res は出さず、通常の res だけ
+    const plain = await browse(new DlnaContentDirectory(library, makeDtcp(false)), 'live-item-3248017408', 'BrowseMetadata');
+    assert.doesNotMatch(plain.result, /x-dtcp1/);
+    assert.match(plain.result, /DLNA\.ORG_PN=MPEG_TS_JP_T/);
+});
+
+test('地上波の仮想チャンネル番号は「リモコン番号 + 枝番 (1 から)」を 10 倍した値 (REGZA は「地デジ0XY」と表示する)', () => {
+    // NHK 総合1・仙台 (リモコン 3、サービス ID 17408 の下位 3 bit = 0) → 031
+    assert.equal(terrestrialChannelNr({ id: 3248017408, remoteControlKeyId: 3 }), 310);
+    // 総合2 (サービス ID 17409) → 032、TBC テレビ1 (リモコン 1、17424 = 下位 3 bit 0) → 011、TBC テレビ2 → 012
+    assert.equal(terrestrialChannelNr({ id: 3248017409, remoteControlKeyId: 3 }), 320);
+    assert.equal(terrestrialChannelNr({ id: 3248217424, remoteControlKeyId: 1 }), 110);
+    assert.equal(terrestrialChannelNr({ id: 3248217425, remoteControlKeyId: 1 }), 120);
+    // リモコン番号が無い・0 以下は付けない
+    assert.equal(terrestrialChannelNr({ id: 3248017408, remoteControlKeyId: null }), undefined);
+    assert.equal(terrestrialChannelNr({ id: 3248017408 }), undefined);
+    assert.equal(terrestrialChannelNr({ id: 3248017408, remoteControlKeyId: 0 }), undefined);
+});
+
+test('録画の item に番組情報 (説明・ジャンル・日時・放送の種別とサービス ID) を Panasonic のレコーダーに合わせて付ける', async () => {
+    const library = makeLibrary(1);
+    const base = await library.findItem(1);
+    const item = { ...base, channelId: 400101, description: '概要', extended: '詳細', genre1: 7 };
+    const cd = new DlnaContentDirectory({ ...library, findItem: async () => item });
+    const result = (await browse(cd, '1', 'BrowseMetadata')).result;
+    assert.match(result, /<dc:description>概要\n詳細<\/dc:description>/);
+    assert.match(result, /<dc:date>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}<\/dc:date>/);
+    assert.match(result, /<upnp:genre>アニメ／特撮<\/upnp:genre>/);
+    assert.match(result, /<arib:objectType>ARIB_BS<\/arib:objectType>/);
+    assert.match(result, /<regza:network_id>4<\/regza:network_id><regza:service_id>65<\/regza:service_id>/);
+    assert.match(result, /<upnp:writeStatus>NOT_WRITABLE<\/upnp:writeStatus>/);
+});
+
+test('番組情報が無い録画は、説明・ジャンルを出さない', async () => {
+    const result = (await browse(new DlnaContentDirectory(makeLibrary(1)), '1', 'BrowseMetadata')).result;
+    assert.doesNotMatch(result, /<dc:description>|<upnp:genre>/);
 });
