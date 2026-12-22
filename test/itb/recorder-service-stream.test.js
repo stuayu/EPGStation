@@ -50,8 +50,9 @@ const reserve = {
     id: 1,
     programId: 1234500123,
     channelId: 1234500001,
-    startAt: 1_800_000_000_000,
-    endAt: 1_800_003_600_000,
+    // 固定の日時にしない。開始ゲートなどのタイマーは予約の開始時刻から数えるため、固定値は日が経つと挙動が変わる
+    startAt: Date.now(),
+    endAt: Date.now() + 3_600_000,
     isFollowingSchedule: false,
 };
 

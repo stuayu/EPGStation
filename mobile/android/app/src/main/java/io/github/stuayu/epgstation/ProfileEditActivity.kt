@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.graphics.Color
 import android.text.InputType
 import android.text.Spannable
 import android.text.SpannableStringBuilder
@@ -67,14 +66,21 @@ class ProfileEditActivity : Activity() {
         connectCard.addView(url.view)
         connectCard.addView(subdir.view)
         connectCard.addView(
-            ui.secondaryButton("接続を確認") { testClicked() }.also {
-                it.layoutParams =
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = ui.dp(16)
-                    }
-            }
+            ui.secondaryButton("接続を確認") { testClicked() }
+                .also {
+                    it.layoutParams =
+                        LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                            )
+                            .apply { topMargin = ui.dp(16) }
+                }
         )
-        testResult = ui.text("", 13f, ui.textSecondary).apply { setPadding(ui.dp(2), ui.dp(8), 0, 0); visibility = View.GONE }
+        testResult =
+            ui.text("", 13f, ui.textSecondary).apply {
+                setPadding(ui.dp(2), ui.dp(8), 0, 0)
+                visibility = View.GONE
+            }
         connectCard.addView(testResult)
         body.addView(connectCard)
 
@@ -96,11 +102,20 @@ class ProfileEditActivity : Activity() {
         cfSecret = ui.field("Client Secret", "CF-Access-Client-Secret の値", null, secret = true)
         username = ui.field("ユーザー名", "Basic 認証のユーザー名", null)
         password = ui.field("パスワード", "Basic 認証のパスワード", null, secret = true, imeNext = false)
-        cfStatus = ui.text("", 13f, ui.textSecondary).apply { setPadding(0, ui.dp(10), 0, ui.dp(8)) }
+        cfStatus =
+            ui.text("", 13f, ui.textSecondary).apply { setPadding(0, ui.dp(10), 0, ui.dp(8)) }
         authBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        authBody.addView(ui.text("Cloudflare Access", 14f, ui.textPrimary, bold = true).apply { setPadding(0, ui.dp(12), 0, 0) })
         authBody.addView(
-            ui.text("Service Token (ID と Secret) を入力するか、下のボタンでログインして Cookie を取り込みます", 12f, ui.textSecondary)
+            ui.text("Cloudflare Access", 14f, ui.textPrimary, bold = true).apply {
+                setPadding(0, ui.dp(12), 0, 0)
+            }
+        )
+        authBody.addView(
+            ui.text(
+                    "Service Token (ID と Secret) を入力するか、下のボタンでログインして Cookie を取り込みます",
+                    12f,
+                    ui.textSecondary,
+                )
                 .apply { setPadding(0, ui.dp(2), 0, 0) }
         )
         authBody.addView(cfId.view)
@@ -115,7 +130,11 @@ class ProfileEditActivity : Activity() {
                 )
                 .apply { setPadding(ui.dp(2), ui.dp(8), 0, 0) }
         )
-        authBody.addView(ui.text("Basic 認証", 14f, ui.textPrimary, bold = true).apply { setPadding(0, ui.dp(20), 0, 0) })
+        authBody.addView(
+            ui.text("Basic 認証", 14f, ui.textPrimary, bold = true).apply {
+                setPadding(0, ui.dp(20), 0, 0)
+            }
+        )
         authBody.addView(username.view)
         authBody.addView(password.view)
         val authCard = ui.card(null)
@@ -131,7 +150,9 @@ class ProfileEditActivity : Activity() {
 
         existing?.let { fillFrom(it) }
         val hasAuth =
-            existing?.let { it.cfId.isNotEmpty() || it.username.isNotEmpty() || it.cfAccessCookies.isNotEmpty() } == true
+            existing?.let {
+                it.cfId.isNotEmpty() || it.username.isNotEmpty() || it.cfAccessCookies.isNotEmpty()
+            } == true
         setAuthExpanded(hasAuth)
 
         val bottom = ui.bottomBar(ui.primaryButton("保存して接続") { saveClicked() })
@@ -229,14 +250,18 @@ class ProfileEditActivity : Activity() {
             fail(lan, "LAN URL の形式が正しくありません (例: http://192.168.1.10:8888)")
         }
         if (cfId.value.isEmpty() != cfSecret.value.isEmpty()) {
-            fail(if (cfId.value.isEmpty()) cfId else cfSecret, "Client ID と Client Secret は両方入力してください")
+            fail(
+                if (cfId.value.isEmpty()) cfId else cfSecret,
+                "Client ID と Client Secret は両方入力してください",
+            )
         }
         if (username.value.isEmpty() != password.value.isEmpty()) {
             fail(if (username.value.isEmpty()) username else password, "ユーザー名とパスワードは両方入力してください")
         }
         firstError?.let {
             // 認証の欄が不正なら、閉じたままにせず開く
-            if (it === cfId || it === cfSecret || it === username || it === password) setAuthExpanded(true)
+            if (it === cfId || it === cfSecret || it === username || it === password)
+                setAuthExpanded(true)
             it.edit.requestFocus()
             return null
         }
@@ -269,7 +294,14 @@ class ProfileEditActivity : Activity() {
                 val lines =
                     targets.map { (label, base) ->
                         val result =
-                            ConnectionTester.test(base, form.subDirectory, form.cfId, form.cfSecret, form.username, form.password)
+                            ConnectionTester.test(
+                                base,
+                                form.subDirectory,
+                                form.cfId,
+                                form.cfSecret,
+                                form.username,
+                                form.password,
+                            )
                         label to result
                     }
                 runOnUiThread {
@@ -288,14 +320,23 @@ class ProfileEditActivity : Activity() {
             val (mark, message, color) =
                 when (result) {
                     is ConnectionTestResult.Reachable ->
-                        Triple("✓", "接続できました" + (result.version?.let { " (EPGStation $it)" } ?: ""), ui.success)
+                        Triple(
+                            "✓",
+                            "接続できました" + (result.version?.let { " (EPGStation $it)" } ?: ""),
+                            ui.success,
+                        )
                     ConnectionTestResult.NeedsAuth ->
                         Triple("!", "サーバーに届きました。認証が必要です (認証の欄を確認してください)", ui.textSecondary)
                     is ConnectionTestResult.Failed -> Triple("✗", result.reason, ui.error)
                 }
             val start = text.length
             text.append("$mark $label: $message")
-            text.setSpan(ForegroundColorSpan(color), start, text.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            text.setSpan(
+                ForegroundColorSpan(color),
+                start,
+                text.length,
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
         }
         testResult.text = text
         testResult.visibility = View.VISIBLE

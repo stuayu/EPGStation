@@ -35,11 +35,11 @@
         "status-win-service": "node scripts/win-service.js status",
         "test": "npm run test:ut && npm run test:ita",
         "test:ut": "npm run compile && npm run test:ut:run",
-        "test:ut:run": "node --experimental-test-coverage --test --test-coverage-lines=80 test/ut/*.test.js",
+        "test:ut:run": "node --experimental-test-coverage --test --test-timeout=180000 --test-force-exit --test-coverage-lines=80 test/ut/*.test.js",
         "test:ita": "npm run compile && npm run test:ita:run",
-        "test:ita:run": "node --test test/ita/*.test.js",
+        "test:ita:run": "node --test --test-timeout=180000 --test-force-exit test/ita/*.test.js",
         "test:itb": "npm run compile && npm run test:itb:run",
-        "test:itb:run": "node --test test/itb/*.test.js",
+        "test:itb:run": "node --test --test-timeout=180000 --test-force-exit test/itb/*.test.js",
         "test:ci": "npm run test:ut && npm run test:ita && npm run test:itb"
     },
     "repository": {

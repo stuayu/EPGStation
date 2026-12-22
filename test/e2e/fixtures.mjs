@@ -183,6 +183,9 @@ export async function expectNoPageOverflow(page) {
 
 export async function expectInViewport(locator) {
     await expect(locator).toBeVisible();
-    await locator.scrollIntoViewIfNeeded();
-    await expect(locator).toBeInViewport({ ratio: 0.99 });
+    // 表示直後に一覧が描き直されると、掴んだ要素が DOM から外れてスクロールが失敗する。取り直して繰り返す
+    await expect(async () => {
+        await locator.scrollIntoViewIfNeeded({ timeout: 1000 });
+        await expect(locator).toBeInViewport({ ratio: 0.99, timeout: 1000 });
+    }).toPass({ timeout: 10000 });
 }

@@ -33,7 +33,8 @@ extension ConnectionHandler {
       gateway.proxySession = ProxySession(configuration: gateway.config)
     }
     requestStartedAt = Date()
-    requestLabel = "\(head.method) \(head.target.split(separator: "?").first.map(String.init) ?? head.target)"
+    requestLabel =
+      "\(head.method) \(head.target.split(separator: "?").first.map(String.init) ?? head.target)"
     if HLSDiagnostics.isTarget(head.target) {
       diagnosed = true
       HLSDiagnostics.shared.begin(
@@ -78,7 +79,9 @@ extension ConnectionHandler {
         return
       }
       self.responseStarted = true
-      if self.diagnosed { HLSDiagnostics.shared.responded(id: self.id, status: response.statusCode) }
+      if self.diagnosed {
+        HLSDiagnostics.shared.responded(id: self.id, status: response.statusCode)
+      }
       var header =
         "HTTP/1.1 \(response.statusCode) \(HTTPURLResponse.localizedString(forStatusCode: response.statusCode))\r\n"
       for (key, value) in response.allHeaderFields {
@@ -146,9 +149,13 @@ extension ConnectionHandler {
       if !self.diagnosed {
         let elapsed = Date().timeIntervalSince(self.requestStartedAt)
         if let error = error, (error as NSError).code != NSURLErrorCancelled {
-          AppLog.shared.add(.warn, "gateway", "request failed \(self.requestLabel) \((error as NSError).domain)/\((error as NSError).code) \(Int(elapsed * 1000))ms")
+          AppLog.shared.add(
+            .warn, "gateway",
+            "request failed \(self.requestLabel) \((error as NSError).domain)/\((error as NSError).code) \(Int(elapsed * 1000))ms"
+          )
         } else if elapsed > 5 {
-          AppLog.shared.add(.warn, "gateway", "slow request \(self.requestLabel) \(Int(elapsed * 1000))ms")
+          AppLog.shared.add(
+            .warn, "gateway", "slow request \(self.requestLabel) \(Int(elapsed * 1000))ms")
         }
       }
       if self.diagnosed {

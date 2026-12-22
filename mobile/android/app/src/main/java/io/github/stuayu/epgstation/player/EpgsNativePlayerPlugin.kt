@@ -75,7 +75,11 @@ class EpgsNativePlayerPlugin : Plugin() {
             attachedWebView?.let { s.attach(it) }
             val e =
                 engine
-                    ?: NativePlayerEngine(context, s.view, onVideoAspect = { s.setVideoAspect(it) }) { name, data ->
+                    ?: NativePlayerEngine(
+                            context,
+                            s.view,
+                            onVideoAspect = { s.setVideoAspect(it) },
+                        ) { name, data ->
                             notifyListeners(name, data)
                         }
                         .also { engine = it }
