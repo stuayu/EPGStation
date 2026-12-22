@@ -40,6 +40,10 @@ function fakeGitHub({ release = null, tags = ['2.16.0-stuayu-260901'], tamper = 
             if (tamper) hashes[Object.keys(hashes)[0]] = 'f'.repeat(64);
             return hashes;
         },
+        uploadAssets(tag, files) {
+            state.calls.push('uploadAssets');
+            state.release.assets = [...state.release.assets, ...files.map(file => ({ name: path.basename(file), file }))];
+        },
         publish(tag, { latest }) {
             state.calls.push('publish');
             state.latest = latest;
@@ -92,6 +96,25 @@ test('公開済みで資産が同じなら何もしない、違えば失敗す�
     assert.deepEqual(ok.state.calls, ['assetHashes']);
     const differ = { ...same, assets: same.assets.map(asset => ({ ...asset, hash: 'e'.repeat(64) })) };
     assert.throws(() => publish('owner/repo', '2.18.0-stuayu-261101', dir, fakeGitHub({ release: differ }).github), /differ/);
+});
+test('IPA 無しで公開済みなら、他の資産が一致するときだけ IPA を追加する', t => {
+    const dir = assetsDir(t);
+    const published = { tag_name: '2.18.0-stuayu-261101', draft: false, assets: ['EPGStation-ubuntu-latest.7z', 'Mirakurun-ubuntu-latest.7z'].map(name => ({ name, hash: hashOf(path.join(dir, name)) })) };
+    fs.writeFileSync(path.join(dir, 'EPGStation-ios-unsigned.ipa'), 'ipa');
+    const ok = fakeGitHub({ release: published });
+    assert.deepEqual(publish('owner/repo', '2.18.0-stuayu-261101', dir, ok.github), { action: 'added' });
+    assert.deepEqual(ok.state.calls, ['assetHashes', 'uploadAssets', 'assetHashes']);
+    const differ = { ...published, assets: published.assets.map(asset => ({ ...asset, hash: 'e'.repeat(64) })) };
+    const ng = fakeGitHub({ release: differ });
+    assert.throws(() => publish('owner/repo', '2.18.0-stuayu-261101', dir, ng.github), /differ/);
+    assert.equal(ng.state.calls.includes('uploadAssets'), false);
+});
+test('公開済みに必須の資産が足りなければ追加せず失敗する', t => {
+    const dir = assetsDir(t);
+    const name = 'EPGStation-ubuntu-latest.7z';
+    const partial = fakeGitHub({ release: { tag_name: '2.18.0-stuayu-261101', draft: false, assets: [{ name, hash: hashOf(path.join(dir, name)) }] } });
+    assert.throws(() => publish('owner/repo', '2.18.0-stuayu-261101', dir, partial.github), /differ/);
+    assert.equal(partial.state.calls.includes('uploadAssets'), false);
 });
 test('残っている下書きが同じ資産なら検証して公開し、違えば手動確認を求める', t => {
     const dir = assetsDir(t);

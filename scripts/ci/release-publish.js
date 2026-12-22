@@ -8,6 +8,9 @@ const { classify, compare } = require('./release-version');
 const { verifyArtifact } = require('./artifact-verify');
 const { BUILD_TARGETS } = require('./release-expected');
 
+/** 公開後に足してよい資産。macOS ランナーが取れず無しで公開した場合に、後の再実行で追加する。 */
+const OPTIONAL_ASSETS = ['EPGStation-ios-unsigned.ipa'];
+
 /**
  * ファイルの SHA-256 (16 進) を返す。大きなアーカイブを読み込まないよう分割して読む。
  *
@@ -114,6 +117,10 @@ function createGitHub(repository) {
                 fs.rmSync(dir, { recursive: true, force: true });
             }
         },
+        uploadAssets(tag, files) {
+            // --clobber は付けない (公開済みの資産を置き換えない)。
+            gh(['release', 'upload', tag, ...files, '--repo', repository]);
+        },
         publish(tag, { latest }) {
             gh(['release', 'edit', tag, '--repo', repository, '--draft=false', `--latest=${latest}`]);
         },
@@ -122,7 +129,8 @@ function createGitHub(repository) {
 
 /**
  * タグの Release を作る。下書きで資産を検証してから公開する。
- * - 公開済みで資産の名前とハッシュが全て同じなら何もしない。違えば失敗。
+ * - 公開済みで資産の名前とハッシュが全て同じなら何もしない。
+ *   公開済みの資産が全て一致し、足りないのが OPTIONAL_ASSETS だけならそれを追加する。それ以外の違いは失敗。
  * - 下書きが残っていて資産が同じなら、その下書きを検証して公開する。違えば失敗 (手動確認)。
  * - 資産の検証に失敗したら下書きのまま残し、公開しない。
  *
@@ -139,9 +147,20 @@ function publish(repository, tag, dir, github = createGitHub(repository)) {
     if (!Object.keys(expected).length) throw new Error('No release assets');
     let release = github.findRelease(tag);
     if (release && !release.draft) {
-        if (!equalAssets(expected, github.assetHashes(release))) throw new Error('Published release assets differ from the verified artifacts');
-        console.log('Published release already has identical assets; nothing to do');
-        return { action: 'unchanged' };
+        const actual = github.assetHashes(release);
+        if (equalAssets(expected, actual)) {
+            console.log('Published release already has identical assets; nothing to do');
+            return { action: 'unchanged' };
+        }
+        const missing = Object.keys(expected).filter(name => !(name in actual));
+        const addable = missing.length > 0
+            && missing.every(name => OPTIONAL_ASSETS.includes(name))
+            && Object.keys(actual).every(name => expected[name] === actual[name]);
+        if (!addable) throw new Error('Published release assets differ from the verified artifacts');
+        github.uploadAssets(tag, missing.map(name => path.join(dir, name)));
+        if (!equalAssets(expected, github.assetHashes(github.findRelease(tag)))) throw new Error('Added asset verification failed');
+        console.log(`Added missing assets to the published release: ${missing.join(', ')}`);
+        return { action: 'added' };
     }
     const latest = makeLatest(tag, github.listTags());
     if (release) {
