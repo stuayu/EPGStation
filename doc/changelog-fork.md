@@ -7,6 +7,12 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## Node.js 26 LTS に移行し、サポートが終了した版を自動で除外する
+
+- **背景**: Node.js 26 が LTS になった。
+- **何をしたか**: CI・Docker・devcontainer を Node.js 26 にした。`engines.node` は稼働中の環境を考えて `>=24 <27` にした。`scripts/ci/node-support.js` が nodejs/Release の `schedule.json` を見て、サポートが終了した major を下限から外す。`.github/workflows/node-support.yml` が週 1 回実行し、変更があれば PR を作る。
+- **注意点**: PR の作成には、リポジトリ設定で GitHub Actions による PR 作成を許可しておく必要がある。上限と CI の major は自動では上げない。
+
 ## リリースと CI が通らない原因をまとめて直した
 
 - **背景**: `2.19.0-stuayu` のリリースと `main` の CI が失敗していた。原因は複数あった。

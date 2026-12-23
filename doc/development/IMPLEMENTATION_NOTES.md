@@ -51,7 +51,7 @@ npm run test:ci        # ut + ita + itb
 - **シリーズ話数の一時キー (`episodeGroupKey` 等) を DB の `episodeId` / `broadcastId` にしない**。外部録画 (`ExternalDlna`) の `VideoParam` に通常録画の ID を持たせない
 
 - ルートの apiDoc (inline) が OpenAPI として不正だと express-openapi の初期化が途中で止まり、既存 API まで 404 になる。`$ref` の横に他のキーを置かない。検証テストを通す
-- **Windows 対応が最優先**。パスは `path.join`、Mirakurun の named pipe 対応を壊さない。CI は 3 OS × Node 24
+- **Windows 対応が最優先**。パスは `path.join`、Mirakurun の named pipe 対応を壊さない。CI は 3 OS × Node 26
 - `mirakurun` 依存は `stuayu/Mirakurun` の**タグで固定**する (現在の値は `package.json` を見る)。ブランチ参照は lockfile が壊れて CI が落ちるため禁止
 - `git+https` は npm の `allow-git` 制限対象。リポジトリの `.npmrc` に `allow-git=all` がある (無い環境は `NPM_CONFIG_ALLOW_GIT=all`)
 

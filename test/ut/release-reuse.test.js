@@ -5,16 +5,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { decide, verifyRelease, summarize } = require('../../scripts/ci/release-reuse');
 const { makeCandidate, repoRoot } = require('./release-fixture');
+const { NODE_MAJOR } = require('../../scripts/ci/release-expected');
 const { execFileSync } = require('node:child_process');
 
 const sha = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
 test('期待値と一致する候補は再利用し、node の patch と npm の版は記録だけにする', t => {
-    const { root } = makeCandidate(t, { patch: (label, d) => ({ ...d, node: 'v24.0.5', npm: '9.0.0' }) });
+    const { root } = makeCandidate(t, { patch: (label, d) => ({ ...d, node: `v${NODE_MAJOR}.0.5`, npm: '9.0.0' }) });
     const result = decide({ root, sha, repoDir: repoRoot });
     assert.equal(result.reusable, true);
     assert.equal(result.records['ubuntu-latest'].npm, '9.0.0');
-    assert.equal(result.records['ubuntu-latest'].node, 'v24.0.5');
+    assert.equal(result.records['ubuntu-latest'].node, `v${NODE_MAJOR}.0.5`);
     assert.match(summarize(result), /Reusable: true/);
 });
 test('node のメジャー違いは条件不一致として再ビルドにする (失敗ではない)', t => {

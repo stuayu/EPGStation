@@ -25,7 +25,7 @@
 **Windows 完全対応**・**県外地上波対応 (NW1〜NW40 チャンネル型の追加)**・**Mirakurun dev 版 (stuayu/Mirakurun) との連携** を主軸に拡張している。
 フォーク独自の変更点の詳細はすべて [changelog-fork.md](changelog-fork.md) にある。
 
-- 言語/ランタイム: TypeScript / Node.js 24 (CI も 24.x)
+- 言語/ランタイム: TypeScript / Node.js 26 (CI も 26.x。24.x も可)
 - サーバ: Express 5 + express-openapi, TypeORM 1.1 (SQLite / MySQL), inversify (DI), log4js, socket.io
 - クライアント: Vue 3 + Vuetify 4 (クラスコンポーネント + `vue-facing-decorator`), inversify による独自 State 管理 (Vuex 不使用)。ビルドは Vite
 - 動画再生: [DPlayer (tsukumijima フォーク)](https://github.com/tsukumijima/DPlayer) に統一 (タグ固定)。HLS は hls.js、低遅延ライブは mpegts.js、ARIB 字幕は DPlayer 内蔵の aribb24.js (`client/src/components/video/`)
@@ -175,7 +175,7 @@ npm run recover-channel-name   # 過去の録画の放送局名を復元 (既定
 - 設定は `config/config.yml` (テンプレートから起動時に自動コピー)。ログ設定は `config/{operator,service,epgUpdater}LogConfig.yml`
 - マイグレーションは起動時に自動実行 (`migrationsRun: true`)
 - Docker: `Dockerfile.alpine` / `Dockerfile.debian` のマルチステージ
-- CI: `ci.yml` が検査と 3 OS × Node 24 のビルドを実行し、`docker.yml` は GitHub Container Registry (`ghcr.io/stuayu/epgstation`) へ公開する。`release.yml` は検証済み成果物を再利用し、条件を満たさない場合は再ビルドする
+- CI: `ci.yml` が検査と 3 OS × Node 26 のビルドを実行し、`docker.yml` は GitHub Container Registry (`ghcr.io/stuayu/epgstation`) へ公開する。`release.yml` は検証済み成果物を再利用し、条件を満たさない場合は再ビルドする
 - データ放送 (BML) は `web-bml` を npm 依存として使うだけで追加のビルド手順は無い
 
 ## 主要機能と実装場所

@@ -52,7 +52,7 @@
 - **依存関係のモダナイズ**
     - フロントエンド: Vue 3 + Vuetify 4、ビルドは Vite
     - 動画プレイヤー: [DPlayer (tsukumijima フォーク)](https://github.com/tsukumijima/DPlayer)
-    - サーバ: Node.js 24 / Express 5 / TypeORM 1.x / better-sqlite3
+    - サーバ: Node.js 26 / Express 5 / TypeORM 1.x / better-sqlite3
 
 [aribb24.js]: https://github.com/monyone/aribb24.js
 [mpegts.js]: https://github.com/xqq/mpegts.js
@@ -72,7 +72,7 @@
 ## 動作環境
 
 - Linux / macOS / Windows
-- [Node.js](http://nodejs.org/) 24.x (npm 11.x)
+- [Node.js](http://nodejs.org/) 26.x LTS (npm 11.x)。24.x でも動作します
 - [フォーク版 Mirakurun (stuayu/Mirakurun)](https://github.com/stuayu/Mirakurun)
     - HTTP / HTTPS / unix socket / named pipe (Windows) での接続に対応
     - 本家 [Mirakurun](https://github.com/Chinachu/Mirakurun) や [mirakc](https://github.com/mirakc/mirakc) での動作は保証しません
