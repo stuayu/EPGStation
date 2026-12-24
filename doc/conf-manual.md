@@ -928,6 +928,7 @@ notifications:
 - `metadataDefaults.annict` / `wikidata` / `syobocal`: `enabled` と自動同期の間隔 (`workSyncIntervalMs` 既定 7 日 / `syncIntervalMs` 既定 7 日 / `titleSyncIntervalMs` 既定 24 時間。0 以下で自動同期を止める)。Wikidata の取り込みは既定で有効。
 - `metadataDefaults.cacheTtlMs`: 外部サービスの応答のキャッシュ期限 (ms)。
 - `metadataDefaults.endpoints`: `syobocal` / `annict` / `wikidata` / `fxtwitter` / `sharedData` の URL。Cloudflare などを手前に置くときに差し替える (元サービスと同じインターフェースを保つこと)。
+- `metadataDefaults.endpoints.syobocal`: 既定はしょぼいカレンダーのミラー「番組暦」(`https://bangumi.stuayu.com/db.php`)。同じ場所の `/api/v1/` の JSON を優先し、JSON に無い問い合わせだけ `db.php` を使う。サーバーエラー・接続失敗・想定外の応答のとき、またはミラーの全件取り込みが終わっていないときは本家へ問い合わせる。本家だけを使う場合は `https://cal.syoboi.jp/db.php` を指定する。
 - `metadataSharedDataUrl`: 共有静的データ (チャンネルマッピング表・エイリアス辞書) を取得する URL。起動時と `metadataSharedDataUpdateIntervalMs` (既定 24 時間、0 で起動時のみ) ごとに取得し、失敗時は前回のキャッシュ、同梱データの順に使う。
 - `metadataChannelMappingPath`: しょぼいカレンダーの ChID と Mirakurun の networkId / serviceId の対応表 (JSON)。同梱データを上書き・追加する。
 - `seriesDefaults.matchThreshold`: シリーズ自動マッピングの一致のしきい値 (例 0.6)。

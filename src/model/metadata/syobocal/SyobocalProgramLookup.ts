@@ -11,7 +11,8 @@ import IMetadataEndpointResolver from '../IMetadataEndpointResolver';
 import IProviderHttpClient from '../IProviderHttpClient';
 import ISyobocalChannelMap from './ISyobocalChannelMap';
 import ISyobocalProgramLookup, { SyobocalProgramLookupResult, SyobocalProgramMatch } from './ISyobocalProgramLookup';
-import { assertSyobocalResponse, parseSyobocalDate, xmlItems } from './SyobocalXml';
+import SyobocalSource from './SyobocalSource';
+import { parseSyobocalDate } from './SyobocalXml';
 
 interface CacheEntry {
     programs: SyobocalProgramMatch[];
@@ -75,17 +76,20 @@ export default class SyobocalProgramLookup implements ISyobocalProgramLookup {
     private log: ILogger;
     private cache: Map<string, CacheEntry> = new Map();
 
+    private source: SyobocalSource;
+
     constructor(
         @inject('ILoggerModel') logger: ILoggerModel,
-        @inject('IProviderHttpClient') private http: IProviderHttpClient,
+        @inject('IProviderHttpClient') http: IProviderHttpClient,
         @inject('IAppSettingDB') private settings: IAppSettingDB,
         @inject('IChannelDB') private channels: IChannelDB,
         @inject('ISyobocalChannelMap') private channelMap: ISyobocalChannelMap,
         @inject('IConfiguration') private config: IConfiguration,
-        @inject('IMetadataEndpointResolver') private endpoints: IMetadataEndpointResolver,
+        @inject('IMetadataEndpointResolver') endpoints: IMetadataEndpointResolver,
         @inject('IBroadcastAffiliation') private affiliation: IBroadcastAffiliation,
     ) {
         this.log = logger.getLogger();
+        this.source = new SyobocalSource(http, endpoints, message => this.log.system.warn(message));
     }
 
     public async lookup(channelId: number, startAt: number): Promise<SyobocalProgramLookupResult> {
@@ -253,16 +257,18 @@ export default class SyobocalProgramLookup implements ISyobocalProgramLookup {
         const cached = this.cache.get(cacheKey);
         if (typeof cached !== 'undefined' && cached.expiresAt > now) return cached.programs;
 
-        const url = await this.url({ ChID: String(chId), Range: `${range.from}-${range.to}` });
-        const xml = (await this.http.get(url, { timeoutMs: SyobocalProgramLookup.FETCH_TIMEOUT_MS })).text;
-        // Cloudflare のレート制限などで XML 以外が返った場合は、正常な「該当なし」と区別して失敗させる
-        assertSyobocalResponse(xml, 'ProgLookupResponse');
-        const programs = xmlItems(xml, 'ProgItem')
+        const rows = await this.source.programs(
+            { ChID: String(chId), Range: `${range.from}-${range.to}` },
+            {
+                timeoutMs: SyobocalProgramLookup.FETCH_TIMEOUT_MS,
+            },
+        );
+        const programs = rows
             .map(row => SyobocalProgramLookup.toMatch(row))
             .filter((x): x is SyobocalProgramMatch => x !== null);
 
         this.log.system.info(
-            `syobocal program lookup: fetched ${programs.length} programs (ChID ${chId}, ${range.from}-${range.to}, ${xml.length} bytes)`,
+            `syobocal program lookup: fetched ${programs.length} programs (ChID ${chId}, ${range.from}-${range.to})`,
         );
 
         this.cacheResult(cacheKey, programs, now);
@@ -288,16 +294,19 @@ export default class SyobocalProgramLookup implements ISyobocalProgramLookup {
         const cached = this.cache.get(cacheKey);
         if (typeof cached !== 'undefined' && cached.expiresAt > now) return cached.programs;
 
-        const url = await this.url({ ChID: String(chId), TID: String(tid), Range: `${from}-${range.to}` });
-        const xml = (await this.http.get(url, { timeoutMs: SyobocalProgramLookup.FETCH_TIMEOUT_MS })).text;
-        assertSyobocalResponse(xml, 'ProgLookupResponse');
-        const programs = xmlItems(xml, 'ProgItem')
+        const rows = await this.source.programs(
+            { ChID: String(chId), TID: String(tid), Range: `${from}-${range.to}` },
+            {
+                timeoutMs: SyobocalProgramLookup.FETCH_TIMEOUT_MS,
+            },
+        );
+        const programs = rows
             .map(row => SyobocalProgramLookup.toMatch(row))
             .filter((x): x is SyobocalProgramMatch => x !== null);
 
         this.log.system.info(
             `syobocal program lookup: fetched ${programs.length} delayed-broadcast candidates` +
-                ` (ChID ${chId}, TID ${tid}, ${from}-${range.to}, ${xml.length} bytes)`,
+                ` (ChID ${chId}, TID ${tid}, ${from}-${range.to})`,
         );
 
         this.cacheResult(cacheKey, programs, now);
@@ -468,10 +477,5 @@ export default class SyobocalProgramLookup implements ISyobocalProgramLookup {
             config.metadataDefaults?.syobocal?.enabled,
             false,
         );
-    }
-
-    private async url(params: Record<string, string>): Promise<string> {
-        const query = new URLSearchParams({ Command: 'ProgLookup', ...params });
-        return `${await this.endpoints.resolve('syobocal')}?${query.toString()}`;
     }
 }

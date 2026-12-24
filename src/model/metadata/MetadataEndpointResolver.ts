@@ -15,8 +15,8 @@ import IMetadataEndpointResolver, { MetadataEndpointName } from './IMetadataEndp
 @injectable()
 export default class MetadataEndpointResolver implements IMetadataEndpointResolver {
     private static readonly DEFAULTS: Readonly<Record<MetadataEndpointName, string>> = Object.freeze({
-        // しょぼいカレンダーの DB API (TitleLookup / ProgLookup)
-        syobocal: 'https://cal.syoboi.jp/db.php',
+        // しょぼいカレンダーのミラー (番組暦)。JSON を優先し、失敗時は本家へ (SyobocalSource)
+        syobocal: 'https://bangumi.stuayu.com/db.php',
         // Annict の GraphQL API
         annict: 'https://api.annict.com/graphql',
         // Wikidata の SPARQL エンドポイント (全ジャンルのテレビ番組辞書)
