@@ -294,7 +294,7 @@
                                 <v-text-field
                                     v-model="settings.metadata.endpoints.syobocal"
                                     label="しょぼいカレンダー DB API"
-                                    placeholder="https://cal.syoboi.jp/db.php"
+                                    placeholder="https://bangumi.stuayu.com/db.php"
                                     persistent-placeholder
                                     density="compact"
                                 ></v-text-field>
