@@ -263,7 +263,7 @@ npm run recover-channel-name   # 過去の録画の放送局名を復元 (既定
 - **誤生成の掃除**: 出所 (`SeriesListItem.origin`) は外部 ID の有無で `dictionary` / `local` を判定。一覧から複数選択して `POST /api/series/merge`、統合先は辞書起点を既定にする。エイリアスの誤学習は設定画面 > シリーズ管理タブから付け替え・削除できる (`source: 'manual'` になり自動学習で上書きされない)
 - **放送回コメントの修復**: 旧版で話数共通 (`SeriesEpisode.comment`) に入った ProgComment を、録画の放送局 + 放送開始時刻で再照会して放送回 (`series_broadcast`) へ移す (`SeriesCommentRepairModel`、Operator)。ドライラン・作品単位・中断/再開・最新実行のロールバック。由来を特定できないコメントと手動コメントは動かさない。変更履歴は `data/series-comment-repair/<runId>.jsonl`、API は管理者限定
 - **しょぼいカレンダーのコメント**は作品コメント (`series.comment`) と放送回コメント (`series_broadcast.comment`) の 2 種類。放送回コメント (ProgComment) は放送局ごと・放送日時ごとの情報なので、話数 (`series_episode`) ではなく放送回 (`series_broadcast`、一意キーは放送局 + 放送開始時刻) へ保存し、録画は `recorded_series_link.broadcastId` で指す。系列キー局の代用・遅れ放送で引けた放送予定の内容 (コメント・PID・サブタイトル・再放送フラグ) は地方局の放送回へ持ち込まず、話数の推定にだけ使う。`series_episode.comment` (話数共通) は旧データ用で、新しい解決では書かない (既存データの移行は未対応)。作品コメントは全件同期に含めず TID 指定で個別取得する (XML が 9.5MB → 24MB になるため)。表示は Wiki 記法を解析する `SyobocalWiki.ts` + `SyobocalComment.vue` を通す (**`v-html` は使わない**)
-- **しょぼいカレンダーの取得元**は `SyobocalSource` にまとめる。既定はミラー「番組暦」の JSON で、失敗や取り込み途中は本家の `db.php` へ切り替える。行は `db.php` の項目名にそろえるので、呼び出し側は取得元を意識しない
+- **しょぼいカレンダーの取得元**は `SyobocalSource` にまとめる。既定はミラー「番組暦」の JSON で、失敗や取り込み途中は本家の `db.php` へ切り替える。行は `db.php` の項目名にそろえるので、呼び出し側は取得元を意識しない。ミラーが正常な間は `db.php` を使わない (作品名検索は作品一覧を手元で絞り込む)。放送局の対応表は、内蔵の表に無く放送予定のある局だけをミラーから足す
 - 同期は Operator 起動時 + しょぼいカレンダー 24h (LastUpdate 差分) / Annict 7d / Wikidata 7d。Annict GraphQL に更新カーソルはなく、Wikidata は負荷と可用性の理由で広範な高頻度取得を避ける。アイキャッチ画像は Annict 由来で、`SeriesImageModel` がサーバ側でキャッシュして `GET /api/series/{seriesId}/image` で配る (取れない作品は録画サムネイルで代用)
 
 ### 録画サムネイル V1

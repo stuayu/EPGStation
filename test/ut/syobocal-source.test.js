@@ -108,7 +108,7 @@ test('the origin endpoint never asks for JSON', async () => {
     assert.equal(urls.length, 1);
 });
 
-test('an incremental dictionary sync only reads the changed chunks', async () => {
+test('a large difference is still read chunk by chunk', async () => {
     const title = (tid, last) => ({
         tid,
         title: `作品${tid}`,
@@ -124,6 +124,9 @@ test('an incremental dictionary sync only reads the changed chunks', async () =>
     });
     const { source, urls } = make({
         'meta.json': ready,
+        '/api/v1/titles.json': {
+            titles: Array.from({ length: 101 }, (_, i) => ({ tid: i + 1, last_update: '2026-08-02T00:00:00+09:00' })),
+        },
         'titles/chunks.json': {
             chunks: [
                 { chunk: 0, last_update: '2020-01-01T00:00:00+09:00' },
@@ -145,12 +148,6 @@ test('an incremental dictionary sync only reads the changed chunks', async () =>
         urls.some(u => u.includes('chunks/0/')),
         false,
     );
-});
-
-test('a title search uses the mirror db.php', async () => {
-    const { source, urls } = make({ 'meta.json': ready, 'mirror.example.test/db.php': titleXml });
-    await source.titles({ Title: '本家' });
-    assert.ok(urls.at(-1).startsWith(`${MIRROR}?Command=TitleLookup`));
 });
 
 // 本家の 2026-10 の制限を再現する
@@ -192,4 +189,74 @@ test('a title search on the origin filters the list because Title is gone', asyn
     await source.titles({ Title: '別の' });
     // 一覧は持ち回る (一覧 1 回 + 詳細 2 回)
     assert.equal(urls.length, 3);
+});
+
+test('title search filters the mirror list without db.php', async () => {
+    const titles = [
+        { tid: 1, title: '魔法の番組 第二期', short_title: '', yomi: 'まほう', first_year: 2026, last_update: null },
+        { tid: 2, title: '別の番組', short_title: 'ﾏﾎｳ魔法', yomi: 'べつ', first_year: 2025, last_update: null },
+        { tid: 3, title: '無関係', short_title: '', yomi: '', first_year: 2024, last_update: null },
+    ];
+    const { source, urls } = make({ 'meta.json': ready, '/api/v1/titles.json': { titles } });
+    const rows = await source.titles({ Title: '魔法' });
+    assert.deepEqual(
+        rows.map(x => x.TID),
+        ['2', '1'],
+    );
+    assert.equal(rows[0].FirstYear, '2025');
+    await source.titles({ Title: '番組' });
+    assert.equal(urls.filter(u => u.endsWith('/titles.json')).length, 1);
+    assert.equal(
+        urls.some(u => u.includes('db.php')),
+        false,
+    );
+});
+
+test('a mirror list without short titles still searches through db.php', async () => {
+    const { source, urls } = make({
+        'meta.json': ready,
+        '/api/v1/titles.json': { titles: [{ tid: 1, title: '本家', last_update: null }] },
+        'db.php': titleXml,
+    });
+    assert.equal((await source.titles({ Title: '本家' }))[0].TID, '1');
+    assert.equal(
+        urls.some(u => u.includes('db.php')),
+        true,
+    );
+});
+
+test('a small difference is read title by title', async () => {
+    const titles = [
+        { tid: 1, title: '新しい', last_update: '2026-08-01T12:00:00+09:00' },
+        { tid: 2, title: '古い', last_update: '2026-01-01T12:00:00+09:00' },
+    ];
+    const { source, urls } = make({
+        'meta.json': ready,
+        '/api/v1/titles.json': { titles },
+        '/api/v1/titles/1.json': { tid: 1, title: '新しい', subtitles: [], last_update: titles[0].last_update },
+    });
+    const rows = await source.titles({ TID: '*', LastUpdate: '20260801_000000-' });
+    assert.deepEqual(
+        rows.map(x => x.TID),
+        ['1'],
+    );
+    assert.equal(
+        urls.some(u => u.includes('chunks')),
+        false,
+    );
+});
+
+test('only stations with enough broadcasts are taken from the mirror', async () => {
+    const station = (service_id, recent_broadcasts, ch_id = 5) => ({
+        network_id: 4,
+        service_id,
+        ch_id,
+        recent_broadcasts,
+    });
+    const { source } = make({
+        'meta.json': ready,
+        'stations.json': { stations: [station(1, 10), station(2, 9), station(3, 100, null)] },
+    });
+    assert.deepEqual(await source.stations(), [{ chId: 5, networkId: 4, serviceId: 1 }]);
+    assert.equal(await make({}, ORIGIN).source.stations(), null);
 });

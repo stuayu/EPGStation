@@ -11,6 +11,12 @@ type EndpointState = 'json' | 'proxy' | 'incomplete' | 'down';
 
 type Json = Record<string, any>;
 
+export interface SyobocalStation {
+    chId: number;
+    networkId: number;
+    serviceId: number;
+}
+
 /**
  * しょぼいカレンダーのデータの取得元。行は db.php の XML と同じ項目名の文字列で返す。
  *
@@ -32,9 +38,15 @@ export default class SyobocalSource {
     private static readonly LIST_FIELDS = ['TID', 'Title', 'LastUpdate'];
     // 作品名検索で使う一覧を持ち回る時間
     private static readonly TITLE_LIST_TTL_MS = 6 * 60 * 60 * 1000;
+    // 差分の作品がこの件数までなら 1 件ずつ取る。超えたら区分ごとにまとめて取る
+    private static readonly SINGLE_TITLE_LIMIT = 100;
+    // 直近 4 週間の放送がこれより少ない局は対応表に加えない。放送予定の無い局を対応づけると、
+    // 系列のキー局の放送予定で代用できなくなる
+    private static readonly MIN_STATION_BROADCASTS = 10;
 
     private state: { base: string; value: EndpointState; expiresAt: number } | null = null;
     private titleList: { url: string; rows: SyobocalRows; expiresAt: number } | null = null;
+    private mirrorTitleList: { root: string; titles: Json[]; expiresAt: number } | null = null;
 
     constructor(
         private http: IProviderHttpClient,
@@ -58,6 +70,28 @@ export default class SyobocalSource {
         return await this.lookup('TitleLookup', 'TitleItem', params, option, root =>
             this.titlesFromJson(root, params, option),
         );
+    }
+
+    /**
+     * 番組暦ミラーが持つ、放送予定のある局の対応。取得元がミラーでなければ null
+     */
+    public async stations(): Promise<SyobocalStation[] | null> {
+        const base = await this.endpoints.resolve('syobocal');
+        const root = SyobocalSource.isOrigin(base) ? null : SyobocalSource.mirrorRoot(base);
+        if (root === null || (await this.endpointState(base, root)) !== 'json') return null;
+
+        const body = await this.getJson(`${root}/api/v1/stations.json`, 'stations');
+        if (body === null) return null;
+
+        return (body.stations as Json[])
+            .filter(
+                x =>
+                    typeof x.ch_id === 'number' &&
+                    typeof x.network_id === 'number' &&
+                    typeof x.service_id === 'number' &&
+                    x.recent_broadcasts >= SyobocalSource.MIN_STATION_BROADCASTS,
+            )
+            .map(x => ({ chId: x.ch_id, networkId: x.network_id, serviceId: x.service_id }));
     }
 
     private async lookup(
@@ -137,8 +171,7 @@ export default class SyobocalSource {
         title: string,
         request: (query: Record<string, string>) => Promise<SyobocalRows>,
     ): Promise<SyobocalRows> {
-        const key = (value: string): string => value.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
-        const wanted = key(title);
+        const wanted = SyobocalSource.searchKey(title);
         if (wanted === '') return [];
 
         if (this.titleList === null || this.titleList.url !== url || this.titleList.expiresAt <= Date.now()) {
@@ -147,13 +180,17 @@ export default class SyobocalSource {
         }
         // 短い作品名ほど検索語に近いので、上限で切るときに残す
         const tids = this.titleList.rows
-            .filter(x => key(x.Title ?? '').includes(wanted))
+            .filter(x => SyobocalSource.searchKey(x.Title ?? '').includes(wanted))
             .sort((a, b) => a.Title.length - b.Title.length)
             .slice(0, SyobocalSource.TID_BATCH)
             .map(x => x.TID);
         if (tids.length === 0) return [];
 
         return await request({ TID: tids.join(','), Fields: 'TID,Title,ShortTitle,TitleYomi,FirstYear' });
+    }
+
+    private static searchKey(value: string): string {
+        return value.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
     }
 
     private async endpointState(base: string, root: string): Promise<EndpointState> {
@@ -232,7 +269,7 @@ export default class SyobocalSource {
         option?: ProviderHttpOption,
     ): Promise<SyobocalRows | null> {
         const { TID, Title, LastUpdate } = params;
-        if (typeof Title !== 'undefined') return null;
+        if (typeof Title !== 'undefined') return await this.searchTitlesFromJson(root, Title, option);
         if (TID === '*') return await this.allTitlesFromJson(root, LastUpdate, option);
         if (/^\d+$/u.test(TID ?? '') === false) return null;
 
@@ -242,7 +279,57 @@ export default class SyobocalSource {
     }
 
     /**
-     * 作品を 500 件ごとの区分で取る。差分の指定があれば、更新のあった区分だけを取り直す
+     * 作品の一覧を手元で絞り込む。一覧に略称などが無い古いミラーでは null (db.php を使う)
+     */
+    private async searchTitlesFromJson(
+        root: string,
+        title: string,
+        option?: ProviderHttpOption,
+    ): Promise<SyobocalRows | null> {
+        const wanted = SyobocalSource.searchKey(title);
+        if (wanted === '') return [];
+
+        if (
+            this.mirrorTitleList === null ||
+            this.mirrorTitleList.root !== root ||
+            this.mirrorTitleList.expiresAt <= Date.now()
+        ) {
+            const titles = await this.getTitleList(root, option);
+            if (titles.length > 0 && typeof titles[0].short_title !== 'string') return null;
+            this.mirrorTitleList = { root, titles, expiresAt: Date.now() + SyobocalSource.TITLE_LIST_TTL_MS };
+        }
+
+        const matches = (value: unknown): boolean =>
+            typeof value === 'string' && SyobocalSource.searchKey(value).includes(wanted);
+
+        return (
+            this.mirrorTitleList.titles
+                .filter(x => matches(x.title) || matches(x.short_title))
+                // 短い作品名ほど検索語に近いので、上限で切るときに残す
+                .sort((a, b) => String(a.title).length - String(b.title).length)
+                .slice(0, SyobocalSource.TID_BATCH)
+                .map(x =>
+                    SyobocalSource.row({
+                        TID: x.tid,
+                        Title: x.title,
+                        ShortTitle: x.short_title,
+                        TitleYomi: x.yomi,
+                        FirstYear: x.first_year,
+                    }),
+                )
+        );
+    }
+
+    private async getTitleList(root: string, option?: ProviderHttpOption): Promise<Json[]> {
+        const body = await this.getJson(`${root}/api/v1/titles.json`, 'titles', option);
+        if (body === null) throw new Error('SyobocalMirrorNotFound: titles.json');
+
+        return body.titles as Json[];
+    }
+
+    /**
+     * 差分の指定があり、変わった作品が少なければ 1 件ずつ取る。
+     * それ以外は 500 件ごとの区分で取る
      */
     private async allTitlesFromJson(
         root: string,
@@ -257,6 +344,20 @@ export default class SyobocalSource {
         }
         const updated = (value: unknown): boolean =>
             since === null || (typeof value === 'string' && Date.parse(value) >= since);
+
+        if (since !== null) {
+            const changed = (await this.getTitleList(root, option)).filter(x => updated(x.last_update));
+            if (changed.length <= SyobocalSource.SINGLE_TITLE_LIMIT) {
+                const single: SyobocalRows = [];
+                for (const { tid } of changed) {
+                    const body = await this.getJson(`${root}/api/v1/titles/${Number(tid)}.json`, 'title', option);
+                    // 一覧の取得後に消えた作品は飛ばす
+                    if (body !== null) single.push(SyobocalSource.titleRow(body));
+                }
+
+                return single;
+            }
+        }
 
         const index = await this.getJson(`${root}/api/v1/titles/chunks.json`, 'chunks', option);
         if (index === null) throw new Error('SyobocalMirrorNotFound: titles/chunks.json');
