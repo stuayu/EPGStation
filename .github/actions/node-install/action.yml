@@ -1,5 +1,5 @@
 name: Node dependencies
-description: Set up Node 24 and install locked npm dependencies
+description: Set up Node 26 and install locked npm dependencies
 inputs:
   directory:
     description: Directory containing package-lock.json
@@ -19,7 +19,7 @@ runs:
   steps:
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
-        node-version: 24.x
+        node-version: 26.x
     - id: key
       shell: bash
       env:

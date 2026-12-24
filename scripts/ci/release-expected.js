@@ -2,14 +2,14 @@
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
-// _build.yml の matrix と .github/actions/node-install (node-version: 24.x) が固定する値。
+// _build.yml の matrix と .github/actions/node-install (node-version: 26.x) が固定する値。
 // 期待値はここだけで持つ。runner image の更新で変わりうる node / npm の patch は含めない (記録のみ)。
 const BUILD_TARGETS = Object.freeze({
     'ubuntu-latest': Object.freeze({ os: 'Linux', arch: 'X64' }),
     'windows-latest': Object.freeze({ os: 'Windows', arch: 'X64' }),
     'macOS-latest': Object.freeze({ os: 'macOS', arch: 'ARM64' }),
 });
-const NODE_MAJOR = 24;
+const NODE_MAJOR = 26;
 // Mirakurun の lock は .github/mirakurun-revision で決まるため、ここでは EPGStation 側の 2 つだけを扱う。
 const LOCK_FILES = Object.freeze(['package-lock.json', 'client/package-lock.json']);
 const BUILD_CONFIG_FILES = Object.freeze(['.npmrc', 'package.json', 'client/package.json', 'tsconfig.json', 'client/tsconfig.json']);

@@ -1,0 +1,35 @@
+name: Node.js support window
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  drop-eol:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.x
+      - run: node scripts/ci/node-support.js
+      - name: Open pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --quiet && exit 0
+          branch=chore/drop-eol-node
+          git ls-remote --exit-code --heads origin "$branch" && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          git commit -am 'chore: drop end-of-life Node.js versions'
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title 'chore: サポートが終了した Node.js を engines から除外' \
+            --body 'nodejs/Release の schedule.json でサポート終了になった版を外します。'

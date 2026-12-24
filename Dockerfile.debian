@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # client はホスト側でビルドできるが、server の native addon は対象アーキテクチャで作る。
-FROM --platform=$BUILDPLATFORM node:24-trixie AS client-builder
+FROM --platform=$BUILDPLATFORM node:26-trixie AS client-builder
 WORKDIR /app/client
 COPY .npmrc /app/.npmrc
 COPY client/package*.json client/.npmrc ./
@@ -8,7 +8,7 @@ RUN --mount=type=cache,target=/root/.npm npm ci --loglevel=info
 COPY . /app/
 RUN npm run build --loglevel=info
 
-FROM node:24-trixie AS server-builder
+FROM node:26-trixie AS server-builder
 ENV DEBIAN_FRONTEND=noninteractive DOCKER=YES
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential python3 git \
     && rm -rf /var/lib/apt/lists/*
@@ -18,7 +18,7 @@ RUN --mount=type=cache,target=/root/.npm npm ci --loglevel=info
 COPY . .
 RUN npm run build-server --loglevel=info
 
-FROM node:24-trixie-slim
+FROM node:26-trixie-slim
 LABEL maintainer="l3tnun"
 WORKDIR /app
 # 動的 require を含むため依存は保持。native addon は同じ Debian 系からコピーする。
