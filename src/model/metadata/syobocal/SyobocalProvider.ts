@@ -99,6 +99,7 @@ export default class SyobocalProvider implements ISyobocalProvider {
         if (typeof context?.channelId !== 'number' || typeof context?.startAt !== 'number') return null;
         const channel = await this.channels.findId(context.channelId);
         if (!channel) return null;
+        await this.channelMap.prepare?.();
         const mapping = this.channelMap.find(channel.networkId, channel.serviceId);
         if (!mapping || !mapping.syobocal) return null;
         // 期間を指定しないと古い順に 5,000 件で打ち切られるため、放送日 1 日分に絞る

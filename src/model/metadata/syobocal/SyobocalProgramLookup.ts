@@ -417,6 +417,7 @@ export default class SyobocalProgramLookup implements ISyobocalProgramLookup {
         const channel = await this.channels.findId(channelId).catch(() => null);
         if (channel === null) return null;
 
+        await this.channelMap.prepare?.();
         const mapping = this.channelMap.find(channel.networkId, channel.serviceId);
         if (typeof mapping !== 'undefined' && mapping.syobocal === true) {
             return { chId: mapping.chId, viaKeyStation: false };

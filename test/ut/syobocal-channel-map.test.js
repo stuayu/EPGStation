@@ -64,7 +64,12 @@ test('merges shared static data fetched via ISharedDataFetcher (§5.1) on top of
             updateCallback = cb;
         },
     };
-    const map = new ChannelMap({ getConfig: () => ({}) }, { getLogger: () => ({ system: { warn: () => {} } }) }, sharedData, noopSettingsDB);
+    const map = new ChannelMap(
+        { getConfig: () => ({}) },
+        { getLogger: () => ({ system: { warn: () => {} } }) },
+        sharedData,
+        noopSettingsDB,
+    );
     // 取得前は同梱データのみ
     assert.equal(map.find(1, 2), undefined);
     updateCallback({ channelMap: [{ chId: 1, networkId: 1, serviceId: 2, syobocal: true }] });
@@ -161,4 +166,29 @@ test('the bundled data has no duplicated ChID or networkId/serviceId pair', () =
         data.every(x => x.syobocal === true),
         true,
     );
+});
+
+test('mirror stations only fill what the bundled map does not have', async () => {
+    const stations = [
+        { network_id: 32736, service_id: 1024, ch_id: 999, recent_broadcasts: 50 },
+        { network_id: 4, service_id: 9999, ch_id: 71, recent_broadcasts: 50 },
+    ];
+    const http = {
+        get: async url => ({
+            status: 200,
+            text: JSON.stringify(url.endsWith('meta.json') ? { full_sync_done: true } : { stations }),
+        }),
+    };
+    const map = new ChannelMap(
+        { getConfig: () => ({}) },
+        { getLogger: () => ({ system: { warn: () => {}, info: () => {}, debug: () => {} } }) },
+        { startAutoUpdate: () => {} },
+        { getAll: async () => ({}) },
+        http,
+        { resolve: async () => 'https://mirror.example.test/db.php' },
+    );
+    assert.equal(map.find(4, 9999), undefined);
+    await map.prepare();
+    assert.equal(map.find(4, 9999).chId, 71);
+    assert.equal(map.find(32736, 1024).chId, 1);
 });
