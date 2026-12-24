@@ -1189,7 +1189,9 @@ stream:
 #     # 設定画面 (サーバー設定 > 連携) からも変更でき、そちらが優先される。
 #     # プロキシは元サービスと同じパス・クエリ・レスポンス形式をそのまま返すこと
 #     endpoints:
-#         syobocal: 'https://cal.syoboi.jp/db.php'
+#         # 既定は番組暦ミラー。JSON を優先し、失敗や取り込み途中は本家へ問い合わせる。
+#         # 本家だけを使う場合は 'https://cal.syoboi.jp/db.php'
+#         syobocal: 'https://bangumi.stuayu.com/db.php'
 #         annict: 'https://api.annict.com/graphql'
 #         wikidata: 'https://query.wikidata.org/sparql'
 #         fxtwitter: 'https://api.fxtwitter.com/'

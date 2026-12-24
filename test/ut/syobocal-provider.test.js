@@ -20,7 +20,7 @@ const config = { getConfig: () => ({}) };
 const noChannels = { findId: async () => null };
 const noChannelMap = { find: () => undefined };
 const title =
-    '<TitleItems><TitleItem><TID>123</TID><Title><![CDATA[作品名]]></Title><TitleYomi>さくひんめい</TitleYomi><FirstYear>2024</FirstYear><Comment>説明</Comment></TitleItem></TitleItems>';
+    '<TitleLookupResponse><TitleItems><TitleItem><TID>123</TID><Title><![CDATA[作品名]]></Title><TitleYomi>さくひんめい</TitleYomi><FirstYear>2024</FirstYear><Comment>説明</Comment></TitleItem></TitleItems></TitleLookupResponse>';
 test('Syobocal title search normalizes XML results', async () => {
     const p = new Provider({ get: async () => ({ text: title }) }, enabled, noChannels, noChannelMap, config, endpoints);
     const x = await p.search('作品名');
@@ -29,7 +29,7 @@ test('Syobocal title search normalizes XML results', async () => {
 });
 test('Syobocal detail parses episodes and timestamps', async () => {
     const prog =
-        '<ProgItems><ProgItem><TID>123</TID><Count>2</Count><SubTitle>二話</SubTitle><StTime>2024-01-02 01:00:00</StTime></ProgItem></ProgItems>';
+        '<ProgLookupResponse><ProgItems><ProgItem><TID>123</TID><Count>2</Count><SubTitle>二話</SubTitle><StTime>2024-01-02 01:00:00</StTime></ProgItem></ProgItems></ProgLookupResponse>';
     let n = 0;
     const p = new Provider(
         { get: async () => ({ text: n++ === 0 ? title : prog }) },
@@ -46,7 +46,7 @@ test('Syobocal detail parses episodes and timestamps', async () => {
 test('missing regional programme rows keeps title-only metadata', async () => {
     let n = 0;
     const p = new Provider(
-        { get: async () => ({ text: n++ === 0 ? title : '<ProgItems></ProgItems>' }) },
+        { get: async () => ({ text: n++ === 0 ? title : '<ProgLookupResponse><ProgItems></ProgItems></ProgLookupResponse>' }) },
         enabled,
         noChannels,
         noChannelMap,
@@ -59,9 +59,9 @@ test('missing regional programme rows keeps title-only metadata', async () => {
 });
 test('confirmed match resolves TID via ChID + startAt and places it first', async () => {
     const prog =
-        '<ProgItems><ProgItem><TID>555</TID><PID>1</PID><StTime>2024-01-02 01:00:00</StTime></ProgItem></ProgItems>';
+        '<ProgLookupResponse><ProgItems><ProgItem><TID>555</TID><PID>1</PID><StTime>2024-01-02 01:00:00</StTime></ProgItem></ProgItems></ProgLookupResponse>';
     const confirmedTitle =
-        '<TitleItems><TitleItem><TID>555</TID><Title><![CDATA[確定作品]]></Title></TitleItem></TitleItems>';
+        '<TitleLookupResponse><TitleItems><TitleItem><TID>555</TID><Title><![CDATA[確定作品]]></Title></TitleItem></TitleItems></TitleLookupResponse>';
     const calls = [];
     const http = {
         get: async url => {

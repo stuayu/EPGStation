@@ -15,7 +15,8 @@ import IMetadataEndpointResolver from '../IMetadataEndpointResolver';
 import IProviderHttpClient from '../IProviderHttpClient';
 import ISyobocalChannelMap from './ISyobocalChannelMap';
 import ISyobocalProvider from './ISyobocalProvider';
-import { parseSyobocalDate, xmlItems } from './SyobocalXml';
+import SyobocalSource from './SyobocalSource';
+import { parseSyobocalDate } from './SyobocalXml';
 
 @injectable()
 export default class SyobocalProvider implements ISyobocalProvider {
@@ -23,14 +24,18 @@ export default class SyobocalProvider implements ISyobocalProvider {
     private static readonly CONFIRMED_MATCH_TOLERANCE_MS = 5 * 60 * 1000;
 
     public readonly name = 'syobocal';
+    private source: SyobocalSource;
+
     constructor(
-        @inject('IProviderHttpClient') private http: IProviderHttpClient,
+        @inject('IProviderHttpClient') http: IProviderHttpClient,
         @inject('IAppSettingDB') private settings: IAppSettingDB,
         @inject('IChannelDB') private channels: IChannelDB,
         @inject('ISyobocalChannelMap') private channelMap: ISyobocalChannelMap,
         @inject('IConfiguration') private config: IConfiguration,
-        @inject('IMetadataEndpointResolver') private endpoints: IMetadataEndpointResolver,
-    ) {}
+        @inject('IMetadataEndpointResolver') endpoints: IMetadataEndpointResolver,
+    ) {
+        this.source = new SyobocalSource(http, endpoints);
+    }
 
     /**
      * タイトル文字列検索 + (context が放送局/時刻を含む場合) 確定系マッチを行う。
@@ -39,9 +44,8 @@ export default class SyobocalProvider implements ISyobocalProvider {
     public async search(query: string, context?: MetadataSearchContext): Promise<MetadataSearchResult[]> {
         if (!(await this.enabled())) return [];
         const confirmed = await this.tryConfirmedMatch(context);
-        const xml = (await this.http.get(await this.url('TitleLookup', { Title: query }))).text;
         const normalized = normalizeSeriesTitle(query);
-        const textResults = xmlItems(xml, 'TitleItem')
+        const textResults = (await this.source.titles({ Title: query }))
             .map(row => {
                 const title = row.Title ?? row.ShortTitle ?? '';
                 return {
@@ -63,13 +67,12 @@ export default class SyobocalProvider implements ISyobocalProvider {
         _option?: MetadataGetOption,
     ): Promise<MetadataWork | null | typeof METADATA_NOT_MODIFIED> {
         if (!(await this.enabled())) return null;
-        const [titleXml, programXml] = await Promise.all([
-            this.http.get(await this.url('TitleLookup', { TID: externalId })).then(x => x.text),
-            this.http.get(await this.url('ProgLookup', { TID: externalId })).then(x => x.text),
+        const [titles, programs] = await Promise.all([
+            this.source.titles({ TID: externalId }),
+            this.source.programs({ TID: externalId }),
         ]);
-        const row = xmlItems(titleXml, 'TitleItem')[0];
+        const row = titles[0];
         if (!row) return null;
-        const programs = xmlItems(programXml, 'ProgItem');
         return {
             provider: this.name,
             externalId,
@@ -98,8 +101,11 @@ export default class SyobocalProvider implements ISyobocalProvider {
         if (!channel) return null;
         const mapping = this.channelMap.find(channel.networkId, channel.serviceId);
         if (!mapping || !mapping.syobocal) return null;
-        const progXml = (await this.http.get(await this.url('ProgLookup', { ChID: String(mapping.chId) }))).text;
-        const items = xmlItems(progXml, 'ProgItem');
+        // 期間を指定しないと古い順に 5,000 件で打ち切られるため、放送日 1 日分に絞る
+        const items = await this.source.programs({
+            ChID: String(mapping.chId),
+            Range: this.dayRange(context.startAt),
+        });
         const hit = items.find(row => {
             const startedAt = parseSyobocalDate(row.StTime);
             return (
@@ -108,8 +114,7 @@ export default class SyobocalProvider implements ISyobocalProvider {
             );
         });
         if (!hit?.TID) return null;
-        const titleXml = (await this.http.get(await this.url('TitleLookup', { TID: hit.TID }))).text;
-        const row = xmlItems(titleXml, 'TitleItem')[0];
+        const row = (await this.source.titles({ TID: hit.TID }))[0];
         if (!row) return null;
         return {
             provider: this.name,
@@ -130,9 +135,12 @@ export default class SyobocalProvider implements ISyobocalProvider {
             false,
         );
     }
-    private async url(command: string, params: Record<string, string>): Promise<string> {
-        const query = new URLSearchParams({ Command: command, ...params });
-        return `${await this.endpoints.resolve('syobocal')}?${query.toString()}`;
+    // startAt を含む放送日 (JST 5 時から翌 5 時) の Range
+    private dayRange(startAt: number): string {
+        const day = (time: number): string =>
+            new Date(time + 4 * 60 * 60 * 1000).toISOString().slice(0, 10).replace(/-/gu, '');
+
+        return `${day(startAt)}_050000-${day(startAt + 24 * 60 * 60 * 1000)}_050000`;
     }
     private number(value?: string): number | null {
         const n = Number(value);
