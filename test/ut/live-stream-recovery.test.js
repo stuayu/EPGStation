@@ -242,3 +242,49 @@ test('テンプレートで使うコンポーネントは全て components へ�
     }
     assert.deepEqual(missing, []);
 });
+
+function pauseView() {
+    const vue = fs.readFileSync(path.resolve(__dirname, '../../client/src/components/video/VideoContainer.vue'), 'utf8');
+    const script = vue.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1];
+    const tree = ts.createSourceFile('VideoContainer.ts', script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const klass = tree.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'VideoContainer');
+    const methods = ['onPause', 'onLiveReconnectAvailable'].map(name => klass.members.find(member => member.name?.getText(tree) === name).getText(tree));
+    const js = ts.transpileModule(`class VideoContainer { ${methods.join('\n')} } VideoContainer.LIVE_SYSTEM_PAUSE_WINDOW_MS = 1000; return VideoContainer;`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const document = { visibilityState: 'visible' };
+    const Container = new Function('document', 'navigator', js)(document, { onLine: true });
+    const view = new Container();
+    const requested = [];
+    Object.assign(view, {
+        liveRetryActive: false, liveUserPaused: false, liveSystemPaused: false, liveUnmarkedPauseAt: null,
+        livePauseIntentUntil: 0, livePendingTrigger: null,
+        cancelLiveReconnect() {}, savePlaybackPosition() {}, emitPlaybackPosition() {}, syncPlaybackState() {},
+        requestLiveReconnect: trigger => requested.push(trigger), scheduleLiveReconnect() {},
+    });
+    return { view, document, requested };
+}
+
+for (const pauseFirst of [true, false]) {
+    test(`画面が隠れたときの停止は利用者の操作にせず、戻ったら作り直す (pause が${pauseFirst ? '先' : '後'})`, () => {
+        const { view, document, requested } = pauseView();
+        if (pauseFirst) view.onPause();
+        document.visibilityState = 'hidden';
+        if (!pauseFirst) view.onPause();
+        view.onLiveReconnectAvailable();
+        assert.equal(view.liveUserPaused, false);
+        document.visibilityState = 'visible';
+        view.onLiveReconnectAvailable();
+        assert.deepEqual(requested, ['background-resume']);
+    });
+}
+
+test('利用者が止めた配信は、画面から戻っても作り直さない', () => {
+    const { view, document, requested } = pauseView();
+    view.livePauseIntentUntil = Date.now() + 1000;
+    view.onPause();
+    document.visibilityState = 'hidden';
+    view.onLiveReconnectAvailable();
+    document.visibilityState = 'visible';
+    view.onLiveReconnectAvailable();
+    assert.equal(view.liveUserPaused, true);
+    assert.deepEqual(requested, []);
+});

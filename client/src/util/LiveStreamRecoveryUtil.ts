@@ -6,7 +6,8 @@ export type LiveStreamRecoveryTrigger =
     | 'mpegts-fatal-network'
     | 'hls-fatal'
     | 'frame-stalled'
-    | 'buffer-underrun';
+    | 'buffer-underrun'
+    | 'background-resume';
 
 export interface LiveStreamRecoveryObservation {
     isLive: boolean;

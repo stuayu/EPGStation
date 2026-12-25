@@ -118,6 +118,11 @@ class RecordedHLSStreamingVideo extends BaseVideo {
     public mounted(): void {
         this.containerElement = this.$refs.container as HTMLElement;
         this.basePlayPosition = Math.max(0, Number.isFinite(this.playPosition) ? this.playPosition : 0);
+        this.videoState.setOnStreamLost(() => {
+            // シーク中は作り直しの途中なので、そちらに任せる
+            if (this.seekPending) return;
+            this.replaceStream(this.getCurrentTime());
+        });
 
         this.$nextTick(async () => {
             await this.videoState.clear();
@@ -601,6 +606,13 @@ class RecordedHLSStreamingVideo extends BaseVideo {
             this.onTimeupdate();
             return;
         }
+
+        this.replaceStream(time, resume);
+    }
+
+    /** 指定位置からストリームを作り直す */
+    private replaceStream(time: number, resume?: boolean): void {
+        if (this.dp === null || this.lifetime.signal.aborted) return;
 
         this.resetCmSkipStateForSeek(time);
         this.$emit('playbackTransition');

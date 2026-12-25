@@ -171,7 +171,7 @@ class StreamManageModel implements IStreamManageModel {
         finalize();
         this.socketIO.notifyClient();
 
-        this.log.stream.info(`stop stream ${streamId}`);
+        this.log.stream.info(`stop stream ${streamId} (${reason})`);
     }
 
     /**

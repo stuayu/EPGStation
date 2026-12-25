@@ -653,9 +653,14 @@ class VideoContainer extends Vue {
     private liveRetrySwitchId: number | null = null;
     private liveRetryOldVideo: HTMLVideoElement | null = null;
     private liveUserPaused = false;
+    /** 画面ロックやバックグラウンド移行で OS / ブラウザが止めた (戻ったら配信を作り直す) */
+    private liveSystemPaused = false;
+    /** 操作の目印が無い一時停止の時刻。直後に画面が隠れたら OS による停止とみなす */
+    private liveUnmarkedPauseAt: number | null = null;
     private liveSourceStalledTimer: number | undefined;
     // サーバは受信停止 3 秒で通知し、5 秒で共有上流を開き直す。猶予を足して 5 秒を越えてから要求する
     private static readonly LIVE_SOURCE_STALLED_GRACE_MS = 2500;
+    private static readonly LIVE_SYSTEM_PAUSE_WINDOW_MS = 1000;
     // 応答の無い試行を諦めるまでの時間。失敗は通知で分かるので、正常な開始 (HLS は受信 + 2 セグメント) を打ち切らない長さにする
     private static readonly LIVE_HLS_ATTEMPT_LIMIT_MS = 20_000;
     private static readonly LIVE_MPEGTS_ATTEMPT_LIMIT_MS = 12_000;
@@ -1350,7 +1355,23 @@ class VideoContainer extends Vue {
     }
 
     public onLiveReconnectAvailable(): void {
-        if (!navigator.onLine || document.visibilityState === 'hidden') return;
+        if (document.visibilityState === 'hidden') {
+            // ブラウザによっては、画面が隠れたと分かる前に pause が届く
+            if (this.liveUnmarkedPauseAt !== null && Date.now() - this.liveUnmarkedPauseAt < VideoContainer.LIVE_SYSTEM_PAUSE_WINDOW_MS) {
+                this.liveUserPaused = false;
+                this.liveSystemPaused = true;
+                this.liveUnmarkedPauseAt = null;
+            }
+            return;
+        }
+        if (!navigator.onLine) return;
+        if (this.liveSystemPaused && !this.liveUserPaused) {
+            // 止まっている間に配信が終わっていることがあるので、続きからではなく作り直す
+            this.liveSystemPaused = false;
+            this.requestLiveReconnect('background-resume');
+            if (this.liveRetryActive) this.scheduleLiveReconnect(true);
+            return;
+        }
         if (this.livePendingTrigger !== null) {
             const pending = this.livePendingTrigger;
             this.livePendingTrigger = null;
@@ -1917,9 +1938,15 @@ class VideoContainer extends Vue {
 
     public onPause(): void {
         // 切替中に DPlayer が旧 video を停止した場合と、利用者の一時停止を区別する。
-        if (!this.liveRetryActive || Date.now() < this.livePauseIntentUntil) {
-            this.liveUserPaused = true;
-            this.cancelLiveReconnect();
+        const marked = Date.now() < this.livePauseIntentUntil;
+        if (!this.liveRetryActive || marked) {
+            if (!marked && document.visibilityState === 'hidden') {
+                this.liveSystemPaused = true;
+            } else {
+                this.liveUserPaused = true;
+                this.liveUnmarkedPauseAt = marked ? null : Date.now();
+                this.cancelLiveReconnect();
+            }
         }
         this.playbackFreezeHealthyState = null;
         void this.savePlaybackPosition();
@@ -2396,6 +2423,8 @@ class VideoContainer extends Vue {
      */
     public onPlayerPlay(): void {
         this.liveUserPaused = false;
+        this.liveSystemPaused = false;
+        this.liveUnmarkedPauseAt = null;
         if (this.isLoading === true) this.markWaiting(true);
         this.syncPlaybackState(true);
     }
