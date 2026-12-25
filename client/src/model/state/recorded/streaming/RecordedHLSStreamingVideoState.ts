@@ -13,6 +13,7 @@ class RecordedHLSStreamingVideoState extends RecordedStreamingVideoState impleme
     private keepTimerId: ReturnType<typeof setTimeout> | undefined;
 
     private isStarting: boolean = false;
+    private onStreamLost: (() => void) | null = null;
 
     constructor(
         @inject('IStreamApiModel') streamApiModel: IStreamApiModel,
@@ -68,6 +69,12 @@ class RecordedHLSStreamingVideoState extends RecordedStreamingVideoState impleme
                 await this.streamApiModel.keep(id);
             } catch (error) {
                 console.error(error);
+                // 画面ロックなどで keep が途切れるとサーバは配信を止める。作り直し済みの古い id は無視する
+                if (id === this.streamId && (error as { response?: { status?: number } } | null)?.response?.status === 404) {
+                    clearInterval(this.keepTimerId);
+                    this.keepTimerId = undefined;
+                    this.onStreamLost?.();
+                }
             } finally {
                 keepInFlight = false;
             }
@@ -97,6 +104,10 @@ class RecordedHLSStreamingVideoState extends RecordedStreamingVideoState impleme
                 }
             }
         }
+    }
+
+    public setOnStreamLost(listener: () => void): void {
+        this.onStreamLost = listener;
     }
 
     /**
