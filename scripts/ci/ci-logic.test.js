@@ -105,6 +105,10 @@ test('macOS runner が割り当てられず動かなかった job だけを、�
     assert.equal(result.needs.build.result, 'success');
     assert.equal(result.notes.length, 2);
 });
+test('gate の実行でも、abandoned のときに job 一覧を読んで判定する', () => {
+    const source = require('node:fs').readFileSync(require('node:path').join(__dirname, 'gate.js'), 'utf8');
+    assert.match(source, /Object\.values\(needs\)\.some\(isUnfinished\)/);
+});
 test('needs の結果が abandoned でも、未割り当ての job は許し、失敗が混じれば許さない', () => {
     const needs = { ios: { result: 'abandoned' }, build: { result: 'abandoned' } };
     const failed = { name: 'build / build (windows-latest, X64)', conclusion: 'failure', runner_name: 'GitHub Actions 1', steps: [{}], labels: ['windows-latest'] };

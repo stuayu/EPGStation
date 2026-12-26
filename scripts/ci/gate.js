@@ -19,6 +19,9 @@ function evaluateGate(needs, expected) {
     return errors;
 }
 
+// 未割り当ての workflow の結果は、GitHub の版により cancelled か abandoned になる
+const isUnfinished = need => need?.result === 'cancelled' || need?.result === 'abandoned';
+
 /**
  * GitHub の macOS runner が容量不足で割り当てられず、ステップが 1 つも動かないままキャンセルされた job は、
  * コードの検査結果ではない (job の annotation: "The job was not acquired by Runner of type hosted")。
@@ -34,8 +37,7 @@ function applyCapacityTolerance(needs, jobs) {
     const notes = [];
     if (!Array.isArray(jobs)) return { needs: adjusted, notes };
     for (const [name, need] of Object.entries(needs)) {
-        // 未割り当ての workflow の結果は、GitHub の版により cancelled か abandoned になる
-        if (need?.result !== 'cancelled' && need?.result !== 'abandoned') continue;
+        if (!isUnfinished(need)) continue;
         const related = jobs.filter(job => typeof job?.name === 'string' && job.name.startsWith(`${name} /`));
         if (related.length === 0) continue;
         const neverStarted = job =>
@@ -98,7 +100,7 @@ function expectedJobs(outputs = {}, { eventName, ref }) {
 async function main() {
     try {
         let needs = JSON.parse(process.env.NEEDS_JSON);
-        if (Object.values(needs).some(need => need?.result === 'cancelled')) {
+        if (Object.values(needs).some(isUnfinished)) {
             // API が使えないときは許容せず、従来どおり失敗にする
             const tolerance = applyCapacityTolerance(needs, await fetchRunJobs().catch(() => null));
             needs = tolerance.needs;
