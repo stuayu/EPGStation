@@ -38,6 +38,7 @@ export interface NotifyEitPresentMessage extends ParentMessage {
 export interface PowerActivityMessage extends ParentMessage {
     type: 'powerActivity';
     value: {
+        encodeRecordedIds?: number[];
         encodeRunningCount: number;
         encodeWaitingCount: number;
         liveStreamCount: number;
@@ -123,6 +124,7 @@ export interface ReplayMessage {
  */
 export enum ModelName {
     recorded = 'recorded',
+    recordingFileReference = 'recordingFileReference',
     recording = 'recording',
     recordedTag = 'recordedTag',
     reserveation = 'reserveation',
@@ -170,9 +172,12 @@ export enum RecordedFunctions {
     delete = 'delete',
     updateVideoFileSize = 'updateVideoFileSize',
     addVideoFile = 'addVideoFile',
+    startContinuationMerge = 'startContinuationMerge',
+    getContinuationMergeStatus = 'getContinuationMergeStatus',
     addUploadedVideoFile = 'addUploadedVideoFile',
     createNewRecorded = 'createNewRecorded',
     deleteVideoFile = 'deleteVideoFile',
+    deleteEncodedOriginal = 'deleteEncodedOriginal',
     changeProtect = 'changeProtect',
     getCleanupInfo = 'getCleanupInfo',
     videoFileCleanup = 'videoFileCleanup',

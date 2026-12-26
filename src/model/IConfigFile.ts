@@ -24,7 +24,7 @@ export interface BackendConfigItem {
     priority?: number;
     // ライブ配信の候補にするか。省略時 true
     useForLive?: boolean;
-    // 録画の切り替えは未実装。省略時 false
+    // 追加バックエンドを録画取得の予備候補に含めるか。既定 Mirakurun は常に先頭。省略時 false
     useForRecording?: boolean;
     // 使う channelId (networkId * 100000 + serviceId) の許可リスト。省略時は全部
     channels?: number[];
@@ -40,6 +40,7 @@ export interface RecordedDirInfo {
     limitThreshold?: number; // 空き容量限界閾値 (MB)
     action?: 'remove' | 'none'; // 空き容量限界値を超えたときの動作
     limitCmd?: string; // 空き容量限界値を超えたときに実行するコマンド
+    mountMarker?: string; // 保存先のマウント確認用ファイル名 (任意)
 }
 
 /**
@@ -198,6 +199,7 @@ export type NotificationEventType =
     | 'storage.lowSpace' // ディスク残量低下
     | 'edcb.recordingFailed' // EDCB の録画結果に失敗 (チューナー不足・録画開始に失敗など) が増えた
     | 'edcb.recordingWarning' // EDCB の録画結果に注意 (一部のみ録画・別フォルダへ保存など) が増えた
+    | 'downloadShare.autoRevoked'
     | 'power.suspending'; // 省電力移行前
 export interface NotificationTargetConfig {
     name: string;
@@ -311,6 +313,8 @@ export interface AmatsukazeConfig {
  */
 export default interface IConfigFile {
     power?: PowerConfig;
+    // File-only, restart required. Covers ordinary HTTP/HTTPS and their Socket.IO listeners.
+    listenLoopbackOnly?: boolean;
     port?: number;
     socketioPort?: number;
     clientSocketioPort?: number;
@@ -321,6 +325,16 @@ export default interface IConfigFile {
     // 予約スケジューラ。既定は従来の割当方式
     reservation?: {
         scheduler?: 'legacy' | 'planner';
+        samePriorityOrder?: 'earlier' | 'later';
+        tunerHandoffMaxTailLossSec?: number;
+        tunerHandoffEpgTimeoutMs?: number;
+        allowedHeadLossSec?: number;
+        // EIT[p/f] 更新時の予約追従範囲 (分)。既定 15
+        onAirReserveWindowMinutes?: number;
+        // 放送波状態のチャンネル情報による補完キャッシュ (秒)。既定 300
+        broadcastStatusFallbackTtlSec?: number;
+        // 補完取得の応答待ち上限 (ms)。既定 3000
+        broadcastStatusFallbackTimeoutMs?: number;
     };
 
     // しょぼいカレンダー ChID ⇄ Mirakurun networkId/serviceId のマッピング表 (JSON) のパス。
@@ -393,9 +407,20 @@ export default interface IConfigFile {
 
     // event stream が利用できない場合のサービス単位 EPG polling
     epgPolling?: {
+        preserveUncovered?: boolean;
         enabled?: boolean;
         intervalSec?: number;
         maxChannels?: number;
+        requestTimeoutMs?: number;
+        fullRequestTimeoutMs?: number;
+        silentDisconnectThreshold?: number;
+        fullRefreshRetrySec?: number;
+        cycleBudgetMs?: number;
+        silentStreamPollingSec?: number;
+        periodicRefreshStartHour?: number;
+        periodicRefreshEndHour?: number;
+        periodicRefreshWeekdays?: number[];
+        periodicQuietBeforeRecordingSec?: number;
     };
 
     // 過去の番組表データを削除する間隔 (分)。省略時は epgUpdateIntervalTime と同じ
@@ -503,6 +528,15 @@ export default interface IConfigFile {
         resultRetentionDays?: number;
         // 録画中の上流切断後に同じ録画へ再接続する (既定 true)
         reconnectEnabled?: boolean;
+        reconnectInitialDelayMs?: number;
+        reconnectMaxDelayMs?: number;
+        reconnectJitterPercent?: number;
+        reconnectFirstDataTimeoutMs?: number;
+        reconnectStableMs?: number;
+        reconnectGapLimit?: number;
+        streamSilenceTimeoutMs?: number;
+        streamQualityErrorPercent?: number;
+        writeBackpressureTimeoutMs?: number;
         // 同一チャンネルで続く録画が上流接続を共有する (既定 true)
         shareUpstreamStream?: boolean;
         // programId 予約のストリーム取得方式。既定 service。障害時の切り戻し用に program を残す
@@ -520,6 +554,10 @@ export default interface IConfigFile {
         // その後、長い間隔で再試行する回数と間隔 (既定 27 回 / 60000ms)
         errorRetryCount?: number;
         errorRetryIntervalMs?: number;
+        // 503 のマージン競合特例を開始後に許す時間と短周期再試行間隔 (ms)
+        connectTimeoutMs?: number;
+        tunerBusyGraceMs?: number;
+        tunerBusyRetryIntervalMs?: number;
         // 予約した番組が EIT[p/f] present になるまで録画を始めない (既定 true)。
         // false にすると従来どおりストリームの最初のデータで録画を開始する
         startGateEnabled?: boolean;
@@ -529,12 +567,57 @@ export default interface IConfigFile {
         startGateStartMarginMs?: number;
         // programId 予約で別 event_id が固着した場合の開始期限 (ms)。既定 300000
         hardStartGateTimeoutMs?: number;
+        // 終了時刻未定の計画延長幅 (分)。既定 30
+        undefinedDurationExtensionMinutes?: number;
+        // 計画終了の何秒前から延長を判定するか。既定 60
+        undefinedDurationExtensionLeadSec?: number;
+        // イベントリレーの確認を終了の何秒前に行うか。既定 20
+        eventRelayCheckLeadSec?: number;
+        // イベントリレーの元・先の時刻照合許容差 (分)。既定 180
+        eventRelayTimeToleranceMinutes?: number;
         // 予想録画サイズに対して空きが足りない場合、次の recorded へ振り替えるか。既定 true
         storageFallbackEnabled?: boolean;
+        storageContinuationEnabled?: boolean;
+        externalCommandTimeoutSec?: number;
+        storageContinuationRestartEnabled?: boolean;
+        storageContinuationProgramRestartEnabled?: boolean;
+        storageContinuationReadEnabled?: boolean;
+        storageContinuationPreviewEnabled?: boolean;
+        storageContinuationPreviewRouting?: 'single-service' | 'sticky';
+        storageContinuationMergeEnabled?: boolean;
+        storageContinuationMergeTimeoutSec?: number;
+        storageContinuationDirectory?: string;
+        storageAutoDeleteEnabled?: boolean;
+        storageCapacityLeaseEnabled?: boolean;
+        storageFlushOnClose?: boolean;
+        storageTmpMountMarker?: string;
+        storageTmpRequireCapacity?: boolean;
+        storageTmpFallbackEnabled?: boolean;
+        storagePublishRetryEnabled?: boolean;
+        storagePublishRetryDirectory?: string;
+        storagePublishRetryIntervalSec?: number;
+        // Explicit one-receipt alternate republish; default OFF, mutually exclusive with reclaim/review.
+        storageRepublishEnabled?: boolean;
+        storageRepublishReceiptId?: number;
+        storageRepublishSha256?: string;
+        storageRepublishDestinationDirectory?: string;
+        // 明示指定の1件のみ。0/未設定では回収しない。実行前にhashも一致させる。
+        storageReclaimReceiptId?: number;
+        storageReclaimSha256?: string;
+        storageReclaimEnabled?: boolean;
+        storageReclaimReviewMode?: 'none' | 'retained' | 'missing';
+        dropDetailLogLimit?: number;
         // 予想録画サイズに上乗せする余裕 (MB)。既定 3072
         storageFallbackMarginMB?: number;
         // 予想サイズ計算に使うビットレート (Mbps)。省略時は放送種別ごとの既定値
         storageFallbackBitrateMbps?: number;
+        storageProbeTimeoutMs?: number;
+        storageBitrateGRMbps?: number;
+        storageBitrateBSMbps?: number;
+        storageBitrateCSMbps?: number;
+        storageBitrateSKYMbps?: number;
+        storageBitrateBS4KMbps?: number;
+        storageBitrateCS4KMbps?: number;
         // 予約開始時刻の何秒前からチャンネルを開いて張り付くか。既定 120。負値不可
         prepRecSec?: number;
         // 予約開始時刻の何秒前から実際に録画を開始するか。既定 5。負値不可
@@ -630,6 +713,21 @@ export default interface IConfigFile {
         // 2 人目以降のサインアップ (SSO での新規ユーザー作成) を許可するか。既定 true。
         // 最初にサインアップしたユーザーは自動でシステム管理者になり、以降は一般権限になる
         allowSignUp?: boolean;
+        // 共有リンクは明示 opt-in。管理APIにはローカル管理者認証を必須とする。
+        downloadShare?: {
+            enabled?: boolean;
+            // CF-Connecting-IP を受理する専用プロキシの socket peer IP (完全一致)。
+            trustedProxyIps?: string[];
+            // 自動失効通知は明示 opt-in。URL・IP は通知に含めない。
+            notifyOnAutoRevoke?: boolean;
+            // 全共有リンクの合計帯域 (Mbps)。0 は無制限。
+            maxTotalMbps?: number;
+            // Optional recording/viewing/unknown-load cap. 1–10000 Mbps; omitted disables.
+            busyTotalMbps?: number;
+            loadCluster?: { epoch: string; member: string; members: string[] };
+            // Service 全体の同時転送数 (既定16)。
+            maxTotalConcurrent?: number;
+        };
         // 外部 ID プロバイダ (SSO)。ログイン前に必要なため DB ではなくこちらに書く
         providers?: {
             google?: OAuthProviderConfig;

@@ -66,7 +66,7 @@ class StreamManageModel implements IStreamManageModel {
             // 開始失敗は配信が始まっていないため STREAM_STOPPED は出さず、世代だけ閉じる
             const session = this.sessions[streamId];
             delete this.sessions[streamId];
-            await this.stop(streamId);
+            await this.stop(streamId, false, 'manual', stream);
             if (session !== undefined) this.playbackSessions.stop(session.playbackSessionId, session.generation);
             throw err;
         }
@@ -90,7 +90,7 @@ class StreamManageModel implements IStreamManageModel {
             finalize();
             // 引数なしの catch() は rejection を捕まえないため必ずハンドラを渡す
             // (ここは呼び出し元が無いコールバックなので、握りつぶさないと unhandledRejection になる)
-            await this.stop(streamId, false, stream.getStopReason?.() ?? 'upstream-end').catch(err => {
+            await this.stop(streamId, false, stream.getStopReason?.() ?? 'upstream-end', stream).catch(err => {
                 this.log.stream.error(`stop stream error: ${streamId}`);
                 this.log.stream.error(err);
             });
@@ -127,6 +127,7 @@ class StreamManageModel implements IStreamManageModel {
         streamId: apid.StreamId,
         isForce: boolean = false,
         reason: StreamStopReason = 'manual',
+        expected?: IStreamBaseModel<any>,
     ): Promise<void> {
         // 実行権取得
         const exeId = await this.executeManagementModel.getExecution(
@@ -142,6 +143,11 @@ class StreamManageModel implements IStreamManageModel {
             return;
         }
 
+        const current = this.streams[streamId];
+        if ((current.scopedControl || expected) && current !== expected) {
+            finalize();
+            throw new Error('StreamIsUndefined');
+        }
         // セッションは停止の開始時に取り外す (同時に来た2回目の stop で STREAM_STOPPED を二重に出さないため)
         const session = this.sessions[streamId];
         delete this.sessions[streamId];
@@ -177,9 +183,10 @@ class StreamManageModel implements IStreamManageModel {
     /**
      * すべてのストリームを停止する
      */
-    public async stopAll(): Promise<void> {
+    public async stopAll(includeScoped = false): Promise<void> {
         for (const streamId in this.streams) {
-            await this.stop(parseInt(streamId, 10), true).catch(err => {
+            if (!includeScoped && this.streams[streamId].scopedControl) continue;
+            await this.stop(parseInt(streamId, 10), true, 'manual', this.streams[streamId]).catch(err => {
                 this.log.system.error(err);
             });
         }
@@ -189,8 +196,9 @@ class StreamManageModel implements IStreamManageModel {
      * 指定したストリームを停止しないように停止タイマー情報を更新させる
      * @param streamId: apid.StreamId
      */
-    public keep(streamId: apid.StreamId): void {
-        if (typeof this.streams[streamId] === 'undefined') {
+    public keep(streamId: apid.StreamId, expected?: IStreamBaseModel<any>): void {
+        const current = this.streams[streamId];
+        if (!current || ((current.scopedControl || expected) && current !== expected)) {
             throw new Error('StreamIsUndefined');
         }
 
@@ -203,7 +211,7 @@ class StreamManageModel implements IStreamManageModel {
      * @return LiveStreamInfo | RecordedStreamInfo
      */
     public getStreamInfo(streamId: apid.StreamId): LiveStreamInfo | RecordedStreamInfo {
-        if (typeof this.streams[streamId] === 'undefined') {
+        if (typeof this.streams[streamId] === 'undefined' || this.streams[streamId].scopedControl) {
             throw new Error('StreamIsNotFound');
         }
 
@@ -214,9 +222,10 @@ class StreamManageModel implements IStreamManageModel {
      * すべてのストリーム情報を返す
      * @return StreamInfoWithStreamId[]
      */
-    public getStreamInfos(): StreamInfoWithStreamId[] {
+    public getStreamInfos(includeScoped = false): StreamInfoWithStreamId[] {
         const result: StreamInfoWithStreamId[] = [];
         for (const streamId in this.streams) {
+            if (!includeScoped && this.streams[streamId].scopedControl) continue;
             result.push({
                 streamId: parseInt(streamId, 10),
                 info: this.streams[streamId].getInfo(),

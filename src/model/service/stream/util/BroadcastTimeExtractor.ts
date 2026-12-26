@@ -141,7 +141,7 @@ export default class BroadcastTimeExtractor extends stream.Transform implements 
      * @param buffer: Buffer JST_time (5 byte)
      * @return number | null 解釈できない場合は null
      */
-    private static decodeJstTime(buffer: Buffer): number | null {
+    public static decodeJstTime(buffer: Buffer): number | null {
         if (buffer.length < 5) {
             return null;
         }

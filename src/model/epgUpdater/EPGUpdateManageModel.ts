@@ -31,6 +31,10 @@ import IEPGUpdateManageModel, {
     TunerServerType,
 } from './IEPGUpdateManageModel';
 import IEitPresentStore from '../service/stream/util/IEitPresentStore';
+import { withEpgReadDeadline } from './EPGReadDeadline';
+import { resolveEpgPollingConfig } from './EPGPollingConfig';
+import MirakurunEventDecoder from './MirakurunEventDecoder';
+import { waitForRecordingOpen } from '../operator/recording/RecordingOpenDeadline';
 
 // EIT[p/f] 追従ログの対象 (検出結果 + 元の番組情報)
 type OnAirLogTarget = OnAirDetectResult<{
@@ -39,6 +43,12 @@ type OnAirLogTarget = OnAirDetectResult<{
     duration: number;
     source: mapid.Program;
 }>;
+
+/** 1 回の取得の期限。周期の残り時間と要求ごとの期限の短い方で、どちらも無ければ 0 (期限なし) */
+const readTimeoutMs = (remaining: number, requestTimeoutMs: number): number => {
+    const limit = Math.min(remaining, requestTimeoutMs > 0 ? requestTimeoutMs : Infinity);
+    return Number.isFinite(limit) ? limit : 0;
+};
 
 @injectable()
 class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel {
@@ -122,47 +132,30 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
             onAirNow,
         );
 
-        // タイムアウト設定。
-        // NOTE: setTimeout のコールバック内で throw しても呼び出し元の try/catch では
-        // 捕まらず未捕捉例外になるため、reject する Promise と race させる
-        let timeout: NodeJS.Timeout | null = null;
-        const timeoutPromise = new Promise<never>((_resolve, reject) => {
-            timeout = setTimeout(() => {
-                this.log.system.error('update all timeout');
-                reject(new Error('EPGUpdateAllTimeoutError'));
-            }, EPGUpdateManageModel.UPDATE_ALL_TIMEOUT);
-        });
-        const clearTimeoutIfNeeded = (): void => {
-            if (timeout !== null) {
-                clearTimeout(timeout);
-                timeout = null;
-            }
-        };
-
+        // API取得だけを期限付きにする。DB書込をraceすると排他ロックが先に外れる。
+        const settings = resolveEpgPollingConfig(this.configuration.getConfig());
         this.log.system.info('get programs');
-        const programs = await Promise.race([this.mirakurunClient.getPrograms(), timeoutPromise]).catch(err => {
-            this.log.system.error('get programs error');
-            this.log.system.error(err);
-            clearTimeoutIfNeeded();
-            throw err;
-        });
-        this.log.system.info(`Successfully retrieved ${programs.length} program(s).`);
-
-        // メインの番組情報だけ取り出す
-        const insertPrograms = programs.filter(p => {
-            return this.isMainProgram(p);
-        });
-
-        this.log.system.debug(`Filtered and retrieved ${insertPrograms.length} program(s).`);
-        this.log.system.info('start update programs');
-        await Promise.race([
-            this.programDB.insert(this.channelIndex, insertPrograms, [], this.createProgramKeepOption()),
-            timeoutPromise,
-        ]).catch(err => {
-            this.log.system.error('update programs error');
-            this.log.system.error(err);
-            clearTimeoutIfNeeded();
-            throw err;
+        const programs = await withEpgReadDeadline(
+            () => this.mirakurunClient.getPrograms(),
+            settings.fullRequestTimeoutMs,
+            'all programs',
+        );
+        if (!Array.isArray(programs)) throw new Error('Invalid EPG program snapshot');
+        const insertPrograms = programs.filter(p => this.isUsableProgram(p) && this.isMainProgram(p));
+        if (insertPrograms.length === 0) throw new Error('Empty EPG program snapshot; existing data retained');
+        this.log.system.info(`start update programs: ${insertPrograms.length}`);
+        const config = this.configuration.getConfig();
+        const replaceChannelIds = [
+            ...new Set([
+                ...insertPrograms.map(p => this.channelIndex[p.networkId][p.serviceId].id),
+                ...(config.excludeChannels ?? []).filter(id => Number.isSafeInteger(id) && id > 0),
+            ]),
+        ];
+        await this.programDB.insert(this.channelIndex, insertPrograms, [], {
+            ...this.createProgramKeepOption(),
+            replaceChannelIds,
+            excludedServiceIds: (config.excludeSids ?? []).filter(id => Number.isSafeInteger(id) && id > 0),
+            excludedChannelIds: (config.excludeChannels ?? []).filter(id => Number.isSafeInteger(id) && id > 0),
         });
         this.log.system.info('done update programs');
 
@@ -181,21 +174,46 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
             startAt: null,
             endAt: null,
         });
-
-        clearTimeoutIfNeeded();
     }
 
     /** サービス単位で Mirakurun の番組を取得し、既存の保存・通知経路へ流す。 */
     public async updateProgramsByChannels(channelIds: number[]): Promise<void> {
+        if (Object.keys(this.channelIndex).length === 0) await this.updateChannels();
         const channels = await this.channelDB.findAll();
-        const targets = channels.filter(channel => channelIds.includes(channel.id));
+        const byId = new Map(channels.map(channel => [channel.id, channel]));
+        const targets = [...new Set(channelIds)].flatMap(id => {
+            const channel = byId.get(id);
+            return channel === undefined ? [] : [channel];
+        });
         const programs: mapid.Program[] = [];
+        const settings = resolveEpgPollingConfig(this.configuration.getConfig());
+        const deadline = settings.cycleBudgetMs > 0 ? Date.now() + settings.cycleBudgetMs : Infinity;
         for (const channel of targets) {
-            const values = await this.mirakurunClient.getPrograms({
-                networkId: channel.networkId,
-                serviceId: channel.serviceId,
-            });
-            programs.push(...values.filter(program => this.isMainProgram(program)));
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) break;
+            try {
+                const values = await withEpgReadDeadline(
+                    () =>
+                        this.mirakurunClient.getPrograms({
+                            networkId: channel.networkId,
+                            serviceId: channel.serviceId,
+                        }),
+                    readTimeoutMs(remaining, settings.requestTimeoutMs),
+                    'poll programs',
+                );
+                if (!Array.isArray(values)) throw new Error('Invalid polling response');
+                programs.push(
+                    ...values.filter(
+                        program =>
+                            this.isUsableProgram(program) &&
+                            program.networkId === channel.networkId &&
+                            program.serviceId === channel.serviceId &&
+                            this.isMainProgram(program),
+                    ),
+                );
+            } catch (err) {
+                this.log.system.warn(`EPG polling failed for channel ${channel.id}: ${String(err)}`);
+            }
         }
         if (programs.length === 0) return;
         const now = Date.now();
@@ -226,8 +244,21 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
      * @param program: mapid.Program
      * @returns boolean true ならメインの番組
      */
+    private isUsableProgram(program: mapid.Program): boolean {
+        return (
+            program != null &&
+            typeof program.name === 'string' &&
+            Number.isSafeInteger(program.id) &&
+            program.id > 0 &&
+            Number.isFinite(program.startAt) &&
+            Number.isFinite(program.duration) &&
+            program.duration >= 0 &&
+            this.channelIndex[program.networkId]?.[program.serviceId] !== undefined
+        );
+    }
+
     private isMainProgram(program: mapid.Program): boolean {
-        if (typeof program.relatedItems === 'undefined') {
+        if (!Array.isArray(program.relatedItems)) {
             return true;
         }
 
@@ -272,7 +303,16 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
      */
     public async updateChannels(): Promise<void> {
         this.log.system.info('get service');
-        let services = await this.mirakurunClient.getServices().catch(err => {
+        const config = this.configuration.getConfig();
+        this.excludeChannelIndex = {};
+        this.excludeSidIndex = {};
+        for (const id of config.excludeChannels ?? []) this.excludeChannelIndex[id] = true;
+        for (const id of config.excludeSids ?? []) this.excludeSidIndex[id] = true;
+        let services = await withEpgReadDeadline(
+            () => this.mirakurunClient.getServices(),
+            resolveEpgPollingConfig(this.configuration.getConfig()).requestTimeoutMs,
+            'services',
+        ).catch(err => {
             this.log.system.error('get service error');
             this.log.system.error(err);
             throw err;
@@ -281,9 +321,16 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
         // 無効なサービスを削除する
         // service_type 0 (未定義) や serviceId 0 のサービスは放送されていない枠で、
         // 全サービスを列挙して返すチューナーサーバ (recisdb-proxy 等) が混ぜてくることがある
+        if (!Array.isArray(services) || services.length === 0) throw new Error('Empty or invalid EPG service snapshot');
         const beforeInvalidFilter = services.length;
         services = services.filter(s => {
-            return s.serviceId !== 0 && (typeof (s as any).type !== 'number' || (s as any).type !== 0);
+            return (
+                s != null &&
+                Number.isSafeInteger(s.id) &&
+                Number.isSafeInteger(s.serviceId) &&
+                s.serviceId > 0 &&
+                (typeof (s as any).type !== 'number' || (s as any).type !== 0)
+            );
         });
         if (beforeInvalidFilter !== services.length) {
             this.log.system.info(`exclude invalid services: ${beforeInvalidFilter - services.length}`);
@@ -297,6 +344,7 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
             );
         });
 
+        if (services.length === 0) throw new Error('No eligible EPG services; existing data retained');
         this.log.system.info('start update channel');
         await this.channelDB.insert(services).catch(err => {
             this.log.system.error('update channel error');
@@ -392,7 +440,11 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
 
         // getServerConfig() の実行の可否で判定を行う
         try {
-            await this.mirakurunClient.getServerConfig();
+            await withEpgReadDeadline(
+                () => this.mirakurunClient.getServerConfig(),
+                resolveEpgPollingConfig(this.configuration.getConfig()).requestTimeoutMs,
+                'server type',
+            );
             this.tunerServerType = TunerServerType.mirakurun;
             this.log.system.info('tuner server type: mirakurun (getServerConfig() succeeded)');
         } catch (err: any) {
@@ -463,11 +515,10 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
      * event stream の解析を開始する
      */
     public async start(): Promise<void> {
-        if (this.tunerServerType === null) {
-            await this.checkTunerServerType();
-        }
+        const type = await this.checkTunerServerType();
+        this.emit(EPGUpdateEvent.SERVER_TYPE_DETECTED, type);
 
-        if (this.tunerServerType === TunerServerType.mirakurun) {
+        if (type === TunerServerType.mirakurun) {
             // mirakurun event stream 解析開始
             return this.startAnalayzingMirakurunEvents();
         } else {
@@ -482,100 +533,62 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
     private async startAnalayzingMirakurunEvents(): Promise<void> {
         this.log.system.info('start get stream');
 
-        const eventStream = await this.mirakurunClient.getEventsStream().catch(err => {
+        const eventStream = await waitForRecordingOpen(
+            Promise.resolve().then(() => this.mirakurunClient.getEventsStream()),
+            resolveEpgPollingConfig(this.configuration.getConfig()).requestTimeoutMs || null,
+            undefined,
+            late => late.destroy(),
+            'EPGEventStreamConnectTimeout',
+        ).catch(err => {
             this.log.system.error('event stream get error');
             this.log.system.error(err);
-            this.stopStream(eventStream);
             this.emit(EPGUpdateEvent.STREAM_NO_EVENT);
             throw err;
         });
 
         this.emit(EPGUpdateEvent.STREAM_STARTED);
 
-        return new Promise<void>(async (_resolve: () => void, reject: (err: Error) => void) => {
+        return new Promise<void>((_resolve, reject) => {
             let receivedEvent = false;
-            const warnIfNoEvent = (): void => {
-                if (receivedEvent === false) {
-                    this.log.system.warn(
-                        'event stream disconnected without receiving any event; a reverse proxy may be buffering the stream',
-                    );
-                    this.emit(EPGUpdateEvent.STREAM_NO_EVENT);
-                }
+            let finalized = false;
+            const decoder = new MirakurunEventDecoder();
+            const finalize = (error: Error): void => {
+                if (finalized) return;
+                finalized = true;
+                if (!receivedEvent) this.emit(EPGUpdateEvent.STREAM_NO_EVENT);
+                this.stopStream(eventStream);
+                this.emit(EPGUpdateEvent.STREAM_ABORTED);
+                reject(error);
             };
-
-            // エラー処理
-            eventStream.once('error', err => {
-                this.log.system.error('event stream error');
-                this.log.system.error(err);
-                warnIfNoEvent();
-                this.stopStream(eventStream);
-                this.emit(EPGUpdateEvent.STREAM_ABORTED);
-                reject(err);
-            });
-
-            eventStream.once('end', () => {
-                this.log.system.error('event stream is ended');
-                warnIfNoEvent();
-                this.stopStream(eventStream);
-                this.emit(EPGUpdateEvent.STREAM_ABORTED);
-                reject(new Error('EndedEventStream'));
-            });
-
-            eventStream.once('close', () => {
-                this.log.system.error('event stream is closed');
-                warnIfNoEvent();
-                this.stopStream(eventStream);
-                this.emit(EPGUpdateEvent.STREAM_ABORTED);
-                reject(new Error('ClosedEventStream'));
-            });
-
-            // イベント受信処理
-            let tmp = Buffer.from([]);
-            eventStream.on('data', chunk => {
-                // tmp の末尾が [\n の場合無視
-                if (Buffer.compare(chunk, EPGUpdateManageModel.START_STRING) === 0) {
-                    return;
-                }
-
-                tmp = Buffer.concat([tmp, chunk]);
-
-                // tmp の末尾が },\n かチェック
-                if (
-                    Buffer.compare(
-                        tmp.slice(tmp.length - EPGUpdateManageModel.DATA_DELIMITER_STRING.length, tmp.length),
-                        EPGUpdateManageModel.DATA_DELIMITER_STRING,
-                    ) !== 0
-                ) {
-                    // JSON parse 可能ではない
-                    return;
-                }
-
+            eventStream.once('error', finalize);
+            eventStream.once('end', () => finalize(new Error('EndedEventStream')));
+            eventStream.once('close', () => finalize(new Error('ClosedEventStream')));
+            eventStream.on('data', (chunk: Buffer) => {
                 try {
-                    // event 情報をパースして queue に積む
-                    this.log.system.debug(String(tmp));
-                    const events: mapid.Event[] = <mapid.Event[]>JSON.parse(`[${String(tmp).slice(0, -3)}]`);
-                    receivedEvent = receivedEvent || events.length > 0;
-                    for (const event of events) {
-                        if (event.resource === 'program') {
-                            this.enqueueProgramEvent(<any>event);
-                        } else if (event.resource === 'service') {
-                            this.serviceQueue.push(<any>event);
-                        }
+                    for (const raw of decoder.push(chunk)) {
+                        if (raw === null || typeof raw !== 'object') continue;
+                        const event = raw as mapid.Event;
+                        if (
+                            !['create', 'update', 'remove'].includes(event.type) ||
+                            event.data === null ||
+                            typeof event.data !== 'object'
+                        )
+                            continue;
+                        if (event.resource === 'program') this.enqueueProgramEvent(event as ProgramBaseEvent);
+                        else if (event.resource === 'service') this.serviceQueue.push(event as ServiceEvent);
+                        else continue;
+                        this.emit(EPGUpdateEvent.STREAM_EVENT_RECEIVED);
+                        receivedEvent = true;
                     }
-                    this.log.system.debug('OK');
-                } catch (err: any) {
-                    this.log.system.error('event stream parse error');
-                    const tmpHex = tmp.toString('hex').match(/../g);
-                    if (tmpHex !== null) {
-                        this.log.system.debug(tmpHex.join(' '));
+                    if (this.programQueue.length + this.serviceQueue.length > 100000) {
+                        throw new Error('EPGEventQueueLimit');
                     }
-                    this.log.system.error(err);
-                    this.stopStream(eventStream);
-                    this.emit(EPGUpdateEvent.STREAM_ABORTED);
-                    reject(new Error('EventStreamParseError'));
+                } catch (err) {
+                    this.log.system.error('event stream parse/queue error');
+                    finalize(err instanceof Error ? err : new Error(String(err)));
                 }
-                tmp = Buffer.from([]);
             });
+            if (eventStream.destroyed || eventStream.readableEnded) finalize(new Error('ClosedEventStream'));
         });
     }
 
@@ -604,8 +617,10 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
 
         // 放映中プログラムの更新
         sse.addEventListener('onair.program-changed', ev => {
+            const serviceId = this.readMirakcEventServiceId(ev.data as string);
+            if (serviceId === null) return;
+            this.emit(EPGUpdateEvent.STREAM_EVENT_RECEIVED);
             receivedEvent = true;
-            const { serviceId } = JSON.parse(ev.data as string);
             this.updatedOnAirServiceIds[serviceId] = true;
             this.log.system.debug(`mirakc update onair services: ${serviceId}`);
         });
@@ -614,6 +629,9 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
         let isFirst = true;
         let startTime = 0;
         sse.addEventListener('epg.programs-updated', ev => {
+            const serviceId = this.readMirakcEventServiceId(ev.data as string);
+            if (serviceId === null) return;
+            this.emit(EPGUpdateEvent.STREAM_EVENT_RECEIVED);
             receivedEvent = true;
             const now = Date.now();
             if (isFirst === true) {
@@ -626,14 +644,16 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
                 return;
             }
 
-            const { serviceId } = JSON.parse(ev.data as string);
             this.updateServiceIds[serviceId] = true;
             this.log.system.debug(`mirakc update normal services: ${serviceId}`);
         });
 
         return new Promise<void>((_resolve, reject: (err: Error) => void) => {
             // エラー発生時のエラー処理の定義
+            let finalized = false;
             const finalize = (errorMessage: string) => {
+                if (finalized) return;
+                finalized = true;
                 clearInterval(timer);
                 if (isEventsOpend === true && receivedEvent === false) {
                     this.log.system.warn(
@@ -646,6 +666,7 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
                 } catch (err) {
                     // close エラーは無視
                 }
+                this.emit(EPGUpdateEvent.STREAM_ABORTED);
                 reject(Error(errorMessage));
             };
 
@@ -674,10 +695,21 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
      * event stream を止める
      * @param stream: IncomingMessage
      */
+    private readMirakcEventServiceId(data: string): number | null {
+        try {
+            const value = JSON.parse(data)?.serviceId;
+            if (Number.isSafeInteger(value) && value > 0) return value;
+        } catch {
+            /* 不正イベントは無視する */
+        }
+        this.log.system.warn('invalid mirakc event payload');
+        return null;
+    }
+
     private stopStream(stream: IncomingMessage): void {
-        stream.destroy();
-        stream.push(null); // eof 通知
         stream.removeAllListeners();
+        stream.on('error', () => {});
+        stream.destroy();
         this.programQueue = [];
         this.serviceQueue = [];
     }
@@ -1023,6 +1055,7 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
 
         return {
             now: now,
+            preserveUncovered: config.epgPolling?.preserveUncovered === true,
             retentionThreshold: retentionTime < 0 ? null : now - retentionTime * 60 * 60 * 1000,
         };
     }
@@ -1060,7 +1093,11 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
         }
 
         // ロゴデータ保持判定のために放送局情報をすべて取得する
-        const serviceDatas = await this.mirakurunClient.getServices().catch(err => {
+        const serviceDatas = await withEpgReadDeadline(
+            () => this.mirakurunClient.getServices(),
+            resolveEpgPollingConfig(this.configuration.getConfig()).requestTimeoutMs,
+            'service logos',
+        ).catch(err => {
             this.log.system.error('get service error');
             this.log.system.error(err);
             return [] as mapid.Service[];
@@ -1113,10 +1150,12 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
             updateValues: updateValues.length,
         });
 
-        await this.channelDB.update({
-            insert: insertValues,
-            update: updateValues,
-        });
+        try {
+            await this.channelDB.update({ insert: insertValues, update: updateValues });
+        } catch (err) {
+            this.serviceQueue = services.concat(this.serviceQueue);
+            throw err;
+        }
 
         // 放送局索引情報更新
         this.updateChannelIndex(insertValues);
@@ -1137,11 +1176,13 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
             return;
         }
 
-        await this.saveMirakcServices(channelIds);
-
-        // 更新したサービスを this.updatedOnAirServiceIds から削除
-        for (const channelId of channelIds) {
-            delete this.updatedOnAirServiceIds[channelId];
+        for (const channelId of channelIds) delete this.updatedOnAirServiceIds[channelId];
+        try {
+            const failed = await this.saveMirakcServices(channelIds);
+            for (const channelId of failed) this.updatedOnAirServiceIds[channelId] = true;
+        } catch (err) {
+            for (const channelId of channelIds) this.updatedOnAirServiceIds[channelId] = true;
+            throw err;
         }
     }
 
@@ -1156,11 +1197,13 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
             return;
         }
 
-        await this.saveMirakcServices(channelIds);
-
-        // 更新したサービスを this.updateServiceIds から削除
-        for (const channelId of channelIds) {
-            delete this.updateServiceIds[channelId];
+        for (const channelId of channelIds) delete this.updateServiceIds[channelId];
+        try {
+            const failed = await this.saveMirakcServices(channelIds);
+            for (const channelId of failed) this.updateServiceIds[channelId] = true;
+        } catch (err) {
+            for (const channelId of channelIds) this.updateServiceIds[channelId] = true;
+            throw err;
         }
     }
 
@@ -1175,37 +1218,60 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
         // 更新対象の番組情報を取得する
         this.log.system.info('get service programs');
         const insertPrograms: mapid.Program[] = [];
+        const successfulIds: mapid.ServiceId[] = [];
+        const failed: mapid.ServiceId[] = [];
+        const settings = resolveEpgPollingConfig(this.configuration.getConfig());
+        const deadline = settings.cycleBudgetMs > 0 ? Date.now() + settings.cycleBudgetMs : Infinity;
         for (const serviceId of channelIds) {
-            const response = await fetch(new URL(`/api/services/${serviceId}/programs`, this.mirakurunPath));
-            const servicePrograms: mapid.Program[] = await response.json();
-
-            // メインプログラムだけ取り出す
-            for (const p of servicePrograms) {
-                if (this.isMainProgram(p) === true) {
-                    insertPrograms.push(p);
-                }
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) {
+                failed.push(serviceId);
+                continue;
+            }
+            try {
+                const timeoutMs = readTimeoutMs(remaining, settings.requestTimeoutMs);
+                const signal = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
+                const response = await fetch(new URL(`/api/services/${serviceId}/programs`, this.mirakurunPath), {
+                    signal,
+                });
+                if (!response.ok) throw new Error(`EPG service request failed: HTTP ${response.status}`);
+                const servicePrograms: mapid.Program[] = await response.json();
+                if (!Array.isArray(servicePrograms)) throw new Error('Invalid EPG service response');
+                const eligible = servicePrograms.filter(
+                    p =>
+                        this.isUsableProgram(p) &&
+                        this.channelIndex[p.networkId]?.[p.serviceId]?.id === serviceId &&
+                        this.isMainProgram(p),
+                );
+                if (eligible.length === 0) throw new Error(`Empty EPG service snapshot: ${serviceId}`);
+                insertPrograms.push(...eligible);
+                successfulIds.push(serviceId);
+            } catch (err) {
+                failed.push(serviceId);
+                this.log.system.warn(`EPG service update failed: ${serviceId}: ${String(err)}`);
             }
         }
-
-        // DB 更新
-        this.log.system.info('start update service programs');
-        await this.programDB.insert(this.channelIndex, insertPrograms, channelIds).catch(err => {
-            this.log.system.error('update service programs error');
-            this.log.system.error(err);
-            throw err;
-        });
-        this.log.system.info('done update service programs');
+        if (successfulIds.length > 0) {
+            await this.programDB.insert(this.channelIndex, insertPrograms, [], {
+                ...this.createProgramKeepOption(),
+                replaceChannelIds: successfulIds,
+            });
+            this.emit(
+                EPGUpdateEvent.PROGRAM_UPDATED,
+                insertPrograms.map(program => program.id),
+            );
+            this.emit(EPGUpdateEvent.PROGRAM_RANGE_UPDATED, {
+                programIds: [],
+                channelIds: successfulIds,
+                startAt: null,
+                endAt: null,
+            });
+        }
+        return failed;
     }
 }
 
 namespace EPGUpdateManageModel {
-    // updateAll (Mirakurun からの全件取得 + DB 反映) の上限時間
-    export const UPDATE_ALL_TIMEOUT = 10 * 60 * 1000;
-
-    // event stream の開始文字列
-    export const START_STRING = Buffer.from([0x5b, 0x0a]);
-    export const DATA_DELIMITER_STRING = Buffer.from([0x7d, 0x0a, 0x2c, 0x0a]);
-
     // EIT[p/f] の追従ログを 1 回の更新で出す上限。
     // 全件更新直後などは対象が数百件になるため、超えたら件数だけを残す
     export const ON_AIR_LOG_LIMIT = 30;

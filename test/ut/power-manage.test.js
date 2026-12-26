@@ -8,6 +8,8 @@ const build = ({ reserves = [], fail = false, action = 'standby' } = {}) => {
     const commands = [];
     let timerCallback = null;
     const originalSetTimeout = global.setTimeout;
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { ...originalPlatform, value: 'linux' });
     global.setTimeout = (callback, delay) => {
         if (delay === 60_000) timerCallback = callback;
         return { unref() {} };
@@ -61,6 +63,7 @@ const build = ({ reserves = [], fail = false, action = 'standby' } = {}) => {
     return {
         model,
         commands,
+        config,
         setHeavy: value => {
             heavy = value;
         },
@@ -71,6 +74,7 @@ const build = ({ reserves = [], fail = false, action = 'standby' } = {}) => {
         },
         restore: () => {
             global.setTimeout = originalSetTimeout;
+            Object.defineProperty(process, 'platform', originalPlatform);
         },
     };
 };
@@ -147,4 +151,35 @@ test('休止タイマー満了時に重い処理が始まっていたら休止�
         state.commands.some(item => item.args[0] === 'suspend'),
         false,
     );
+});
+
+test('休止待機中に動作設定を変更しても古いコマンドを実行しない',async t=>{
+    const state=build();t.after(state.restore);
+    await state.model.evaluate();state.config.power.afterRecording='shutdown';
+    await state.fireTimer();assert.equal(state.commands.length,0);
+});
+test('停止後は予約済み休止コールバックから電源操作しない',async t=>{
+    const state=build();t.after(state.restore);
+    await state.model.evaluate();state.model.stop();
+    await state.fireTimer();assert.equal(state.commands.length,0);
+});
+test('転送中または転送DB不明なら休止しない',async t=>{
+    const state=build();t.after(state.restore);
+    state.model.transferDB={findByStates:async()=>[{}]};
+    await state.model.evaluate();assert.equal(state.model.suspendTimer,null);
+    state.model.transferDB.findByStates=async()=>{throw Error('DB offline');};
+    await state.model.evaluate();assert.equal(state.model.suspendTimer,null);
+});
+test('未来時刻の活動情報をアイドルとみなさない',async t=>{
+    const state=build();t.after(state.restore);
+    const base=state.model.ipc.getPowerActivity();
+    state.model.ipc.getPowerActivity=()=>({...base,updatedAt:Date.now()+1000});
+    await state.model.evaluate();assert.equal(state.model.suspendTimer,null);
+});
+test('復帰予定が既に経過した場合に同一署名を信用しない',async t=>{
+    const state=build();t.after(state.restore);
+    const next=Date.now()+301000;
+    await state.model.refreshWakeTimer(next);
+    state.model.lastWakeSignature=JSON.stringify([next-300000,undefined,undefined]);
+    assert.equal(await state.model.refreshWakeTimer(Date.now()+299000),false);
 });

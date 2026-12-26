@@ -53,8 +53,11 @@ test('録画ファイル削除はEPGStation所有の副ファイルだけを消�
 
     const model = Object.create(RecordedManageModel.prototype);
     model.log = { system: { info() {}, warn() {}, error() {} } };
+    model.config = { recorded: [] };
+    model.configuration = { getConfig: () => model.config };
     model.videoFileDB = {
         findId: async () => ({ id: 1, recordedId: 9, isExternalFile: false }),
+        findAll: async () => [],
         deleteOnce: async () => {},
     };
     model.recordedDB = { findId: async () => ({ videoFiles: [{ id: 1 }] }) };

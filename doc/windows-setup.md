@@ -17,10 +17,11 @@
 ## フォーク版 Mirakurun のセットアップ
 
 本フォークは[フォーク版 Mirakurun (stuayu/Mirakurun)](https://github.com/stuayu/Mirakurun) との組み合わせが前提。
-先に Node.js LTS を入れる (Windows 10/11 なら winget を推奨)。
+EPGStation と共用する環境では Node.js 24.x と npm 11.x を用意する。最新版 LTS がこの範囲外なら、24.x を明示して選ぶ。次で確認できる。
 
 ```powershell
-winget install OpenJS.NodeJS.LTS
+node --version
+npm --version
 ```
 
 1. クローンしてビルドする
@@ -164,10 +165,10 @@ Collector と同じ PC なら `observability.otel.endpoint: 'http://127.0.0.1:43
     - 以下の最低限の動作に必須な項目について編集する
 
     ```yaml
-    port: 8888,
+    port: 8888
     mirakurunPath: 'http://localhost:40772'
-    ffmpeg: 'C:\\ffmpeg\\ffmpeg.exe'
-    ffprobe: 'C:\\ffmpeg\\ffprobe.exe'
+    ffmpeg: 'C:\ffmpeg\ffmpeg.exe'
+    ffprobe: 'C:\ffmpeg\ffprobe.exe'
     ```
 
     - Mirakurun について、名前付きパイプを使用するなら `\\\\.\\pipe\\mirakurun`
@@ -236,9 +237,7 @@ Collector と同じ PC なら `observability.otel.endpoint: 'http://127.0.0.1:43
 
 - 手動で終了する場合
 
-    ```
-    > npm stop
-    ```
+    起動したコンソールで Ctrl+C を一度押し、終了するまで待つ。ポートと子プロセスが解放されたことを確認してから再起動する。
 
 - 自動起動した EPGStation を終了する場合
 

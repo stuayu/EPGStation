@@ -48,7 +48,7 @@ const makeRecorder = (
 
 const reserve = {
     id: 1,
-    programId: 1234500123,
+    programId: 123450000100123,
     channelId: 1234500001,
     // 固定の日時にしない。開始ゲートなどのタイマーは予約の開始時刻から数えるため、固定値は日が経つと挙動が変わる
     startAt: Date.now(),
@@ -76,7 +76,7 @@ const tsPackets = (count, pid = 0x100) => {
     return data;
 };
 
-const buildEitPacket = (serviceId, eventId, durationSec = 1800) => {
+const buildEitPacket = (serviceId, eventId, durationSec = 1800, networkId = 12345, runningStatus = 0) => {
     const event = Buffer.alloc(16);
     event.writeUInt16BE(eventId, 0);
     event.fill(0xff, 2, 7);
@@ -93,7 +93,8 @@ const buildEitPacket = (serviceId, eventId, durationSec = 1800) => {
     header[6] = 0;
     header[7] = 1;
     header.writeUInt16BE(1, 8);
-    header.writeUInt16BE(1, 10);
+    header.writeUInt16BE(networkId, 10);
+    event[10] = runningStatus << 5;
     header[13] = 0x4e;
     const section = Buffer.concat([header, event]);
     aribts.TsCrc32.calcToBuffer(section.subarray(0, -4)).copy(section, section.length - 4);
@@ -110,7 +111,9 @@ const buildEitPacket = (serviceId, eventId, durationSec = 1800) => {
 test('service stream は待機バッファと live TS を連結して書き込む', async () => {
     const recorder = makeRecorder({ startGateTimeoutMs: 0, programStreamMode: 'service', reconnectEnabled: false });
     const source = new PassThrough();
-    recorder.reserve = { ...reserve };
+    // 即時 fallback の試験なので、開始時刻を現在に揃える。
+    const now = Date.now();
+    recorder.reserve = { ...reserve, startAt: now, endAt: now + 3600000 };
     recorder.stream = source;
 
     const waiting = recorder.waitForProgramStart();
@@ -154,7 +157,7 @@ test('録画開始時に待機 TS を書き込み、上流 EOF 後に finish す
     const waitingPackets = tsPackets(3, 0x102);
     recorder.waitForProgramStart = async () => [waitingPackets];
     recorder.setFollowingSchedule = async () => {};
-    recorder.recordingUtil = { getRecPath: async () => ({ fullPath: recPath }) };
+    recorder.recordingUtil = { getRecPath: async () => ({ fullPath: recPath, parendDir: { name: 'test', path: tempDir }, subDir: '', fileName: 'race.ts' }) };
     recorder.addRecorded = async () => ({ id: 1 });
     recorder.setEndProcess = async () => {};
     recorder.setEventRelayTimer = () => {};
@@ -204,6 +207,12 @@ test('対象 present の一時的な切替は debounce 中の復帰で終了せ�
         recorder.setupProgramBoundaryMonitor([buildEitPacket(1, 123)]);
         source.write(buildEitPacket(2, 999));
         assert.equal(recorder.boundaryEndTimerId, null);
+        source.write(buildEitPacket(1, 999, 1800, 12346));
+        assert.equal(recorder.boundaryEndTimerId, null, '同じ SID の別ネットワークを無視する');
+        source.write(buildEitPacket(1, 124, 1800, 12345, 1));
+        assert.equal(recorder.boundaryEndTimerId, null, 'not running では終了しない');
+        source.write(buildEitPacket(1, 124, 1800, 12345, 2));
+        assert.equal(recorder.boundaryEndTimerId, null, 'starts soon では終了しない');
 
         source.write(buildEitPacket(1, 124));
         assert.notEqual(recorder.boundaryEndTimerId, null);
@@ -246,7 +255,10 @@ test('未定番組の対象 present が続き計画終了へ近づくと上限�
         isTimeUndefined: true,
     };
     recorder.programDB = { findSchedule: async () => [] };
-    recorder.reserveDB = { updatePlannedEndAt: async (...args) => calls.push(['save', ...args]) };
+    recorder.reserveDB = { updatePlannedEndAt: async (...args) => {
+        calls.push(['save', ...args]);
+        return true;
+    } };
     recorder.reservationManage = { recalculatePlanForReserve: async id => calls.push(['replan', id]) };
     const source = new PassThrough();
     recorder.stream = source;
@@ -437,4 +449,101 @@ test('legacy program stream は endAt 変更でハードタイマーを触らな
     await recorder.update({ ...current, endAt: current.endAt + 600_000 }, true);
     assert.deepEqual(calls, []);
     clearEventRelayTimer(recorder);
+});
+
+test('遠い将来の開始ゲートで Node タイマー上限を超えず、開始後は待機を解除する', async t => {
+    const MAX_DELAY = 2147483647;
+    const recorder = makeRecorder({ programStreamMode: 'service' });
+    const source = new PassThrough();
+    const startAt = Date.now() + MAX_DELAY + 60000;
+    recorder.reserve = { ...reserve, startAt, endAt: startAt + 3600000 };
+    recorder.stream = source;
+    const delays = [];
+    const originalSetTimeout = global.setTimeout;
+    t.mock.method(global, 'setTimeout', (callback, delay, ...args) => {
+        delays.push(delay);
+        return originalSetTimeout(callback, delay, ...args);
+    });
+    try {
+        const waiting = recorder.waitForProgramStart();
+        source.write(tsPackets(1));
+        // 対象 event の present は早く始まった番組として受け入れる
+        source.write(buildEitPacket(1, 123));
+        await waiting;
+        assert.ok(delays.length >= 3, '初回データ・soft・hard のタイマーを確認する');
+        assert.ok(delays.every(delay => delay <= MAX_DELAY), JSON.stringify(delays));
+        assert.equal(source.listenerCount('data'), 0);
+        assert.equal(source.isPaused(), true);
+    } finally {
+        source.destroy();
+    }
+});
+
+
+test('開始ゲートは同じ SID/EID の別ネットワークを無視する', async () => {
+    const recorder = makeRecorder({ programStreamMode: 'service', startGateTimeoutMs: 60000 });
+    const source = new PassThrough();
+    const now = Date.now();
+    recorder.reserve = { ...reserve, startAt: now, endAt: now + 3600000 };
+    recorder.stream = source;
+    let started = false;
+    try {
+        const waiting = recorder.waitForProgramStart().then(value => { started = true; return value; });
+        source.write(buildEitPacket(1, 123, 1800, 12346));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(started, false);
+        source.write(buildEitPacket(1, 123));
+        await waiting;
+        assert.equal(started, true);
+    } finally {
+        source.destroy();
+    }
+});
+
+test('録画中の EIT ストア更新は ONID/SID を照合し runningStatus を保持する', () => {
+    const recorder = makeRecorder({ programStreamMode: 'service' });
+    const source = new PassThrough();
+    recorder.reserve = { ...reserve };
+    const updates = [];
+    const notifications = [];
+    recorder.eitPresentStore = { update: (id, value) => updates.push([id, value]) };
+    recorder.ipc = { notifyEitPresent: (id, value) => notifications.push([id, value]) };
+    recorder.attachEitPresentMonitor(source);
+    try {
+        source.write(buildEitPacket(1, 123, 1800, 12346));
+        source.write(buildEitPacket(2, 123));
+        source.write(buildEitPacket(1, 123, 1800, 12345, 4));
+        assert.equal(updates.length, 1);
+        assert.equal(updates[0][0], reserve.channelId);
+        assert.equal(updates[0][1].runningStatus, 4);
+        assert.deepEqual(notifications, updates);
+    } finally {
+        source.destroy();
+    }
+});
+test('closed actual TS -> post-close DB retries -> one committed outbox precedes callback, without reopening the file/tuner',async t=>{
+ const {DataSource}=require('typeorm'),{randomUUID}=require('node:crypto'),SQLite=require('better-sqlite3');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'epg-r58-finalize-')),dbFile=path.join(dir,'app.db');
+ const db=await new DataSource({type:'better-sqlite3',database:dbFile,entities:[path.resolve(__dirname,'../../dist/db/entities/*.js')],synchronize:true}).initialize();
+ const observer=new SQLite(dbFile,{readonly:true});
+ t.after(async()=>{observer.close();await db.destroy();fs.rmSync(dir,{recursive:true,force:true});});
+ const {seed}=require('../support/auto-encode-outbox-probe.cjs'),{persistAutoEncodeFinish}=require('../../dist/model/service/encode/AutoEncodeHandoff');
+ const id=4571,v=await seed(db,id),owner=randomUUID();
+ const sr=db.getRepository('RecordingSession');await sr.update({id:v.sessionId},{state:'RECORDING'});
+ const rec=makeRecorder({}),file=path.join(dir,id+'.ts'),source=tsPackets(20);
+ const Sink=require('../../dist/model/operator/recording/RecordingSink').default,ws=fs.createWriteStream(file,{flags:'wx'});
+ rec.config.recorded=[{name:'qa',path:dir}];rec.recordingSink=new Sink(ws,new PassThrough());rec.recordingSink.write(source);
+ rec.reserve={...nearReserve(),...v.reserve,isTimeSpecified:true,programId:null};rec.boundaryEndReason='scheduled-end';
+ rec.sessionTracker.session=await sr.findOneBy({id:v.sessionId});rec.recordedId=id;rec.videoFileId=v.sourceId;rec.isRecording=true;
+ let attempts=0,events=0,waits=0,closes=0;ws.once('close',()=>closes++);
+ rec.recordingSessionDB={updateSession:async (key,values)=>{if(values.state==='FINALIZING')throw Error('fixture initial transition lost');await sr.update({id:key},values);},findAttemptsBySessionId:async()=>[]};
+ rec.sessionTracker.db=rec.recordingSessionDB;
+ rec.recordedDB={finishWithAutoEncode:async input=>{assert.equal(ws.closed,true);if(++attempts<=6)throw Error('fixture terminal DB temporarily unavailable');
+   await persistAutoEncodeFinish(db,input,owner);if(attempts===7)throw Error('fixture commit reply lost');},findId:key=>db.getRepository('Recorded').findOneBy({id:key})};
+ rec.waitClosedAutoRetry=async()=>{if(++waits>8)throw Error('unexpected infinite retry');};
+ rec.recordingEvent={emitFinishRecording(){events++;assert.equal(observer.prepare('SELECT COUNT(*) n FROM auto_encode_outbox WHERE state=?').get('pending').n,1);
+   assert.equal(observer.prepare('SELECT isRecording FROM recorded WHERE id=?').get(id).isRecording,0);
+   assert.equal(observer.prepare('SELECT state FROM recording_session WHERE id=?').get(v.sessionId).state,'FINISHED');}};
+ await rec.recEnd();assert.equal(events,1);assert.equal(attempts,8);assert.equal(closes,1);assert.equal(rec.isRecording,false);
+ assert.deepEqual(fs.readFileSync(file),source);await rec.recEnd();assert.equal(events,1);
 });

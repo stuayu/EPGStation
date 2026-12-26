@@ -44,9 +44,12 @@ export interface IPCRecordedManageModel {
     delete(recordedId: apid.RecordedId): Promise<void>;
     updateVideoFileSize(videoFileId: apid.VideoFileId): Promise<void>;
     addVideoFile(option: AddVideoFileOption): Promise<apid.VideoFileId>;
+    startContinuationMerge(recordedId: number, sessionId: number): Promise<apid.ContinuationMergeStatus>;
+    getContinuationMergeStatus(recordedId: number, sessionId: number): Promise<apid.ContinuationMergeStatus | null>;
     addUploadedVideoFile(option: UploadedVideoFileOption): Promise<apid.RecordedId>;
     createNewRecorded(option: apid.CreateNewRecordedOption): Promise<apid.RecordedId>;
     deleteVideoFile(videoFileId: apid.VideoFileId, isIgnoreProtection?: boolean): Promise<void>;
+    deleteEncodedOriginal(sourceVideoFileId: apid.VideoFileId, outputVideoFileId: apid.VideoFileId): Promise<void>;
     changeProtect(recordedId: apid.RecordedId, isProtect: boolean): Promise<void>;
     getCleanupInfo(): Promise<apid.RecordedCleanupInfo>;
     videoFileCleanup(): Promise<void>;
@@ -164,6 +167,8 @@ export interface IPCDlnaModel {
 }
 
 export default interface IIPCClient {
+    acquireRecordingFileReference(videoFileId?: number): Promise<() => Promise<void>>;
+    getRetiredRecordingReferences(): Promise<{ all: boolean; recordedIds: number[]; journalUnavailable?: boolean }>;
     reserveation: IPCReservationManageModel;
     recorded: IPCRecordedManageModel;
     recordedTag: IPCRecordedTagManageModel;

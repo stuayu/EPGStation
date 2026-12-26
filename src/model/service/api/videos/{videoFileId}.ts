@@ -2,25 +2,26 @@ import { Operation } from 'express-openapi';
 import IVideoApiModel from '../../../api/video/IVideoApiModel';
 import container from '../../../ModelContainer';
 import * as api from '../../api';
+import { serveReferencedVideoFile } from '../../RecordedFileReference';
+import { acquireRecordingReference } from '../../RecordingReferenceScope';
 
 export const get: Operation = async (req, res) => {
     const videoFileApiModel = container.get<IVideoApiModel>('IVideoApiModel');
 
     try {
-        const fileInfo = await videoFileApiModel.getFullFilePath(
-            api.parseRequestParamInt(req.params.videoFileId, 'videoFileId'),
+        const id = api.parseRequestParamInt(req.params.videoFileId, 'videoFileId');
+        await serveReferencedVideoFile(
+            req,
+            res,
+            async () => videoFileApiModel.getFullFilePath(id),
+            'video file is not found',
+            req.query.isDownload as any as boolean,
+            () => acquireRecordingReference(id),
         );
-
-        if (fileInfo === null) {
-            api.responseError(res, {
-                code: 404,
-                message: 'video file is not found',
-            });
-        } else {
-            api.responseFile(req, res, fileInfo.path, fileInfo.mime, req.query.isDownload as any as boolean);
-        }
     } catch (err: unknown) {
-        api.responseServerError(res, api.getErrorMessage(err));
+        if (api.getErrorMessage(err) === 'RecordingFileReferenceBusy')
+            api.responseError(res, { code: 409, message: 'RecordingFileReferenceBusy' });
+        else api.responseServerError(res, api.getErrorMessage(err));
     }
 };
 
@@ -67,7 +68,13 @@ export const del: Operation = async (req, res) => {
         await videoFileApiModel.deleteVideoFile(api.parseRequestParamInt(req.params.videoFileId, 'videoFileId'));
         api.responseJSON(res, 200, { code: 200 });
     } catch (err: unknown) {
-        api.responseServerError(res, api.getErrorMessage(err));
+        if (
+            ['RecordingFileReferenceBusy', 'RecordingFileSharedPath', 'RecordingContinuationRequiresReview'].includes(
+                api.getErrorMessage(err),
+            )
+        )
+            api.responseError(res, { code: 409, message: api.getErrorMessage(err) });
+        else api.responseServerError(res, api.getErrorMessage(err));
     }
 };
 

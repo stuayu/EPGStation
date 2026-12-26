@@ -135,6 +135,10 @@
 
                     <!-- 詳細設定 -->
                     <v-select v-model="draft.recMode" :items="recModeItems" label="録画モード" density="compact" hide-details class="mb-3" aria-label="録画モード"></v-select>
+                    <v-select v-if="settingTarget.item.revision && settingTarget.item.serviceDataMode !== undefined"
+                        v-model="draft.serviceDataMode" :items="serviceDataModeItems" label="字幕・データ放送"
+                        density="compact" hide-details class="mb-3" aria-label="字幕・データ放送"></v-select>
+                    <div v-else class="text-caption text-medium-emphasis mb-2">字幕・データ放送設定はこの接続先では編集できません。</div>
                     <div class="d-flex flex-wrap ga-4">
                         <v-checkbox v-model="draft.continueRec" label="連続録画動作" density="compact" hide-details class="my-0"></v-checkbox>
                         <v-checkbox v-model="draft.partialRec" label="部分受信も録画" density="compact" hide-details class="my-0"></v-checkbox>
@@ -278,6 +282,11 @@ class EdcbReservesOverview extends Vue {
     public draft: EdcbControlReserveDraft = { priority: 2, tuijyuu: true, pittari: false, useDefaultMargin: true, startMarginSec: 0, endMarginSec: 0 };
     public readonly recModeItems = EDCB_REC_MODE_ITEMS;
     public readonly suspendModeItems = EDCB_SUSPEND_MODE_ITEMS;
+    public readonly serviceDataModeItems = [
+        { title: 'EDCBの既定', value: 'default' }, { title: '含めない', value: 'none' },
+        { title: '字幕のみ', value: 'caption' }, { title: 'データ放送のみ', value: 'data' },
+        { title: '字幕・データ放送', value: 'both' },
+    ];
     /** チューナー固定の選択肢 (設定ダイアログを開いたときに取る。取れなければ「自動」だけ) */
     public tunerChoices: { title: string; value: number }[] = buildEdcbTunerChoices(null);
     /** 終了済みの予約に引き継ぎを出さないための現在時刻 */
@@ -368,7 +377,7 @@ class EdcbReservesOverview extends Vue {
         if (this.busy === true) return;
         this.busy = true;
         try {
-            await this.apiModel.chgControlReserve(row.item.reserveId, { enabled: row.item.enabled === false });
+            await this.apiModel.chgControlReserve(row.item.reserveId, { enabled: row.item.enabled === false, expectedRevision: row.item.revision });
             await this.reloadControl();
         } catch (err) {
             console.error(err);
@@ -393,6 +402,7 @@ class EdcbReservesOverview extends Vue {
             startMarginSec: row.item.startMarginSec ?? 0,
             endMarginSec: row.item.endMarginSec ?? 0,
             recMode: row.item.recMode,
+            serviceDataMode: row.item.serviceDataMode,
             continueRec: row.item.continueRec,
             partialRec: row.item.partialRec,
             tunerId: row.item.tunerId,

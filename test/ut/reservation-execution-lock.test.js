@@ -127,6 +127,7 @@ test('EncodeManageModel.push の provider 例外後も実行権をすぐ取得�
         { emitAddEncode: () => {} },
         { save: async () => {}, load: async () => null },
     );
+    await model.restore();
     await assert.rejects(model.push({}), /provider failed/);
     const id = await execution.getExecution(0, 50);
     assert.equal(typeof id, 'string');
@@ -143,6 +144,7 @@ test('EncodeManageModel.cancel のキャンセル例外後も実行権をすぐ�
         { emitCancelEncode: () => {} },
         { save: async () => {}, load: async () => null },
     );
+    await model.restore();
     model.runningQueue = [
         {
             getEncodeId: () => 7,

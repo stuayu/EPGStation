@@ -34,3 +34,10 @@ data/seriesImage/*
 .review-tmp/
 # 放送回コメント修復の変更履歴 (ロールバック用)
 data/series-comment-repair/
+
+# Local-only encode queue ledger, marker and possible SQLite recovery journal.
+/data/encodeQueue.json.v2.sqlite*
+
+# 録画参照の台帳と識別ファイル、Operator の起動ロック
+/data/recording-reference-journal.db*
+/data/operator-lock.db*

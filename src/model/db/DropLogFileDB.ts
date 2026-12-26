@@ -1,3 +1,4 @@
+import { assertNoAutoEncodeHold } from './AutoEncodeRestoreGuard';
 import type { QueryRunner } from 'typeorm';
 import { withRestoreTransaction } from '../../DBRestoreUtil';
 import { inject, injectable } from 'inversify';
@@ -40,6 +41,7 @@ export default class DropLogFileDB implements IDropLogFileDB {
                 await queryRunner.manager.createQueryBuilder().delete().from(VideoFile).execute();
                 await queryRunner.manager.createQueryBuilder().delete().from(Recorded).execute();
                 await queryRunner.manager.createQueryBuilder().delete().from(DropLogFile).execute();
+                await assertNoAutoEncodeHold(queryRunner);
                 for (const item of items) await queryRunner.manager.insert(DropLogFile, item);
             });
         } catch (error) {

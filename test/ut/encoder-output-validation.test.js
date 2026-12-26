@@ -104,3 +104,67 @@ test('出力ファイルを作らないエンコード (null) は判定対象外
 
     assert.equal(await encoder.isValidOutputFile(null), true);
 });
+
+test('出力が元TS・ハードリンク・symlink・予約ディレクトリ外なら拒否する',async()=>{
+    const encoder=createEncoder();
+    const input=writeFile('input.ts',2048), output=writeFile('normal.mp4',2048);
+    const alias=path.join(tmpDir,'hard.mp4'),link=path.join(tmpDir,'sym.mp4');
+    fs.linkSync(input,alias);fs.symlinkSync(input,link);
+    assert.equal(await encoder.isDistinctOutput(input,output,output),true);
+    for(const file of [input,alias,link])assert.equal(await encoder.isDistinctOutput(input,file,output),false);
+    assert.equal(await encoder.isDistinctOutput(input,output,path.join(tmpDir,'outside','reserved.mp4')),false);
+});
+test('同時エンコードは同じ出力名を予約せずdangling symlinkを上書きしない',async()=>{
+    const Model=require('../../dist/model/service/encode/EncodeFileManageModel').default;
+    const model=new Model();
+    const source=writeFile('concurrent.ts',188);
+    fs.symlinkSync(path.join(tmpDir,'absent'),path.join(tmpDir,'concurrent.mp4'));
+    const files=await Promise.all(Array.from({length:8},()=>model.getFilePath(tmpDir,source,'.mp4')));
+    assert.equal(new Set(files).size,8);
+    assert.ok(files.every(file=>path.basename(file)!=='concurrent.mp4'));
+    model.release(files[0]);
+    assert.equal(await model.getFilePath(tmpDir,source,'.mp4'),files[0]);
+});
+
+const finish = async (code, reserved, input, reported) => {
+    const encoder = createEncoder([]);
+    encoder.setOption({ encodeId: 9, recordedId: 2, sourceVideoFileId: 3, parentDir: 'recorded', mode: 'test', removeOriginal: false });
+    if (reported !== undefined) encoder.reportedOutputFilePath = reported;
+    let completion = null;
+    encoder.setOnFinish((isError, outputFilePath) => (completion = { isError, outputFilePath }));
+    await encoder.childEndProcessing(code, null, reserved, input);
+    return completion;
+};
+
+test('Windows でも失敗した予約出力は削除する (従来どおり)', async () => {
+    const input = writeFile('win-input.ts', 2048);
+    const output = writeFile('win-output.mp4', 2048);
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+    try {
+        assert.equal((await finish(1, output, input)).isError, true);
+    } finally {
+        Object.defineProperty(process, 'platform', platform);
+    }
+    assert.equal(fs.existsSync(output), false);
+    assert.equal(fs.existsSync(input), true);
+});
+
+test('申告された出力先は、表記が違う同じディレクトリや予約出力の無いコマンドでも採用する', async () => {
+    const input = writeFile('report-input.ts', 2048);
+    const size = EncoderModel.MIN_OUTPUT_FILE_SIZE;
+    const output = writeFile('report-output.mp4', size);
+    const alias = path.join(tmpDir, 'alias-dir');
+    fs.symlinkSync(tmpDir, alias);
+    const viaAlias = path.join(alias, 'report-output.mp4');
+
+    assert.equal((await finish(0, path.join(tmpDir, 'reserved.mp4'), input, viaAlias)).isError, false);
+    assert.equal((await finish(0, null, input, output)).isError, false);
+});
+
+test('申告された出力は失敗しても削除しない', async () => {
+    const input = writeFile('keep-input.ts', 2048);
+    const reported = writeFile('keep-reported.mp4', 2048);
+    assert.equal((await finish(1, path.join(tmpDir, 'keep-reserved.mp4'), input, reported)).isError, true);
+    assert.equal(fs.existsSync(reported), true);
+});

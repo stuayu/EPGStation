@@ -17,6 +17,8 @@ import IRecordedApiModel from './api/recorded/IRecordedApiModel';
 import RecordedApiModel from './api/recorded/RecordedApiModel';
 import ISeriesApiModel from './api/series/ISeriesApiModel';
 import IAuthApiModel from './api/auth/IAuthApiModel';
+import IDownloadShareApiModel from './api/downloadShare/IDownloadShareApiModel';
+import DownloadShareApiModel from './api/downloadShare/DownloadShareApiModel';
 import AuthApiModel from './api/auth/AuthApiModel';
 import ISnsApiModel from './api/sns/ISnsApiModel';
 import ICaptureApiModel from './api/captures/ICaptureApiModel';
@@ -225,6 +227,7 @@ export default (container: Container): void => {
     container.bind<ISeriesApiModel>('ISeriesApiModel').to(SeriesApiModel).inSingletonScope();
     container.bind<IUpdateApiModel>('IUpdateApiModel').to(UpdateApiModel).inSingletonScope();
     container.bind<IAuthApiModel>('IAuthApiModel').to(AuthApiModel).inSingletonScope();
+    container.bind<IDownloadShareApiModel>('IDownloadShareApiModel').to(DownloadShareApiModel).inSingletonScope();
     container.bind<ISnsApiModel>('ISnsApiModel').to(SnsApiModel).inSingletonScope();
 
     container.bind<ICaptureApiModel>('ICaptureApiModel').to(CaptureApiModel).inSingletonScope();

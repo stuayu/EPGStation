@@ -5,6 +5,8 @@
 
 # ===== 基本設定 =====
 # EPGStation の Web 画面を開くポート。通常は 8888 のまま使う。別アプリと重なる場合だけ変更。
+# localhost のみでWeb/Socket.IOを受け付ける。認証や他サービスの公開設定とは別。再起動時に適用。
+# listenLoopbackOnly: true
 port: 8888
 # mirakurunPath は unix socket, named pipe (Windows), http, https の URL が指定可能
 # https 例: mirakurunPath: https://mirakurun.example.com
@@ -112,14 +114,35 @@ dbtype: sqlite
 # その取りこぼしを定期的に回収するための保険です。
 #epgFullRefreshIntervalTime: 360
 #epgPolling:
+#  # true は部分応答で取得範囲外の番組を残す (既定 false)
+#  preserveUncovered: false
 #  enabled: true
 #  intervalSec: 60
 #  maxChannels: 8
+#  # 以下の requestTimeoutMs / fullRefreshRetrySec / cycleBudgetMs / silentStreamPollingSec は
+#  # 未指定なら無効 (期限・抑制を設けない)。必要な場合だけ指定する。値は指定例
+#  requestTimeoutMs: 10000
+#  fullRequestTimeoutMs: 600000
+#  silentDisconnectThreshold: 2
+#  fullRefreshRetrySec: 60
+#  cycleBudgetMs: 30000
+#  silentStreamPollingSec: 300
+#  periodicRefreshStartHour: 0
+#  periodicRefreshEndHour: 0
+#  periodicRefreshWeekdays: [0, 1, 2, 3, 4, 5, 6]
+#  periodicQuietBeforeRecordingSec: 0
 
 # ===== EPG 更新 =====
 # 予約の競合判定・チューナー割当方式 (legacy / planner)。既定 planner
 # reservation:
 #   scheduler: planner
+#   samePriorityOrder: earlier # earlier / later
+#   tunerHandoffMaxTailLossSec: 15
+#   tunerHandoffEpgTimeoutMs: 3000
+#   allowedHeadLossSec: 15
+#   onAirReserveWindowMinutes: 15
+#   broadcastStatusFallbackTtlSec: 300
+#   broadcastStatusFallbackTimeoutMs: 3000
 
 # 省電力 (録画等がなく、次の予約まで十分な時間がある場合に PC を休止)。既定無効
 # power:
@@ -190,6 +213,7 @@ dbtype: sqlite
 recorded:
     - name: recorded
       path: '%ROOT%/recorded'
+      # mountMarker: .epgstation-volume # マウント先に事前作成した確認用ファイル名
 
 # 録画中の一時保存先。録画完了後に recorded へ移動する (省略時は recorded と同じ場所)
 # recordedTmp: '%ROOT%/recorded'
@@ -1068,6 +1092,15 @@ stream:
 #     resultRetentionDays: 90
 #     # 録画中に上流が切断した後、同じ録画へ再接続する (既定 true)
 #     reconnectEnabled: true
+#     reconnectInitialDelayMs: 500
+#     reconnectMaxDelayMs: 5000
+#     reconnectJitterPercent: 0
+#     reconnectFirstDataTimeoutMs: 10000
+#     reconnectStableMs: 30000
+#     reconnectGapLimit: 100
+#     streamSilenceTimeoutMs: 0
+#     streamQualityErrorPercent: 0
+#     writeBackpressureTimeoutMs: 0
 #     # 同一チャンネルで続く録画が上流接続を共有する (既定 true)
 #     shareUpstreamStream: true
 #     # programId 予約の取得方式 (既定 service。障害時の切り戻し用に program を指定可)
@@ -1079,6 +1112,10 @@ stream:
 #     # ストリーム開始後、最初のデータを待つ時間 (ms)。既定 5000
 #     firstDataTimeoutMs: 5000
 #     # チューナー異常時の再試行 (短間隔 → 長間隔)
+#     # 接続待ちの期限と、開始後の短周期再試行の猶予は未指定なら設けない (値は指定例)
+#     connectTimeoutMs: 10000
+#     tunerBusyGraceMs: 120000
+#     tunerBusyRetryIntervalMs: 2000
 #     errorFastRetryCount: 3
 #     errorFastRetryIntervalMs: 5000
 #     errorRetryCount: 27
@@ -1093,17 +1130,65 @@ stream:
 #     hardStartGateTimeoutMs: 300000
 #     # 放送中の番組の開始時刻が予約開始時刻よりこれ以上前なら「前の番組」とみなす (ms)。既定 120000
 #     startGateStartMarginMs: 120000
+#     # 終了時刻未定の計画延長幅 (分)。既定 30、5〜60
+#     undefinedDurationExtensionMinutes: 30
+#     # 計画終了の何秒前に延長を判定するか。既定 60、5〜240
+#     undefinedDurationExtensionLeadSec: 60
+#     # イベントリレー確認の先行時間 (秒)。既定 20、5〜300
+#     eventRelayCheckLeadSec: 20
+#     # イベントリレー時刻照合の許容差 (分)。既定 180、5〜360
+#     eventRelayTimeToleranceMinutes: 180
 #     # 予想録画サイズに対して空きが足りない場合、次の recorded へ振り替える (既定 true)
 #     storageFallbackEnabled: true
+#     # action: remove の保存先の自動削除を止める場合だけ false (既定は削除する)
+#     storageAutoDeleteEnabled: false
+#     storageCapacityLeaseEnabled: false
+#     # 録画終了時の fsync を必須にする (既定 false)
+#     storageFlushOnClose: true
+#     storageTmpMountMarker: .epgstation-volume
+#     storageTmpRequireCapacity: false
+#     storageTmpFallbackEnabled: false
+#     # 外部コマンドの期限。未指定は期限なし
+#     externalCommandTimeoutSec: 3600
+#     storageContinuationEnabled: false
+#     storageContinuationRestartEnabled: false
+#     storageContinuationProgramRestartEnabled: false
+#     storageContinuationReadEnabled: false
+#     storageContinuationPreviewEnabled: false # POSIX・認証有効限定、字幕なし・主音声のみ
+#     storageContinuationPreviewRouting: single-service # 単一またはstickyの確認が必要
+#     storageContinuationMergeEnabled: false
+#     storageContinuationMergeTimeoutSec: 3600
+#     storageContinuationDirectory: NAS2
+#     storagePublishRetryEnabled: false
+#     storagePublishRetryDirectory: NAS
+#     storagePublishRetryIntervalSec: 300
+#     # 別保存先再公開（POSIX、既定無効・証跡ID/SHA256/別保存先・回収許可falseが必須）
+#     storageRepublishEnabled: false
+#     storageRepublishReceiptId: 0
+#     storageRepublishSha256: ""
+#     storageRepublishDestinationDirectory: NAS2
+#     storageReclaimEnabled: false
+#     storageReclaimReceiptId: 0
+#     storageReclaimSha256: ""
+#     storageReclaimReviewMode: none
+#     # Drop 詳細ログの最大行数。未指定は無制限
+#     dropDetailLogLimit: 10000
 #     # 予想録画サイズに上乗せする余裕 (MB)。既定 3072
 #     storageFallbackMarginMB: 3072
 #     # 予想サイズ計算に使うビットレート (Mbps)。省略時は放送種別ごとの既定値 (GR 19 / BS 26 / CS・SKY 20 / 4K 40)
-#     storageFallbackBitrateMbps: 19
+#     storageFallbackBitrateMbps: 0
+#     storageProbeTimeoutMs: 3000
+#     storageBitrateGRMbps: 0
+#     storageBitrateBSMbps: 0
+#     storageBitrateCSMbps: 0
+#     storageBitrateSKYMbps: 0
+#     storageBitrateBS4KMbps: 0
+#     storageBitrateCS4KMbps: 0
 #     # 予約開始時刻の何秒前からチャンネルを開いて張り付くか。既定 120 (EDCB に倣い 2 分前)。マイナス不可
 #     prepRecSec: 120
 #     # 予約開始時刻の何秒前から実際に録画を開始するか。既定 5 (EDCB の既定値)。マイナス不可
 #     startMarginSec: 5
-#     # 予約終了時刻の何秒後まで実際に録画を続けるか。既定 5 (EDCB の既定値)。マイナス不可
+#     # 予約終了時刻の何秒後まで実際に録画を続けるか。既定 5 (EPGStation の既定値、EDCB は 2 秒)。マイナス不可
 #     endMarginSec: 5
 
 # Web UI / API のログイン認証。**既定で無効**です。
@@ -1121,6 +1206,17 @@ stream:
 #     # 設定変更・ユーザー管理・バージョン更新はシステム管理者としてのログインが必要です。
 #     # インターネットに公開している場合は false にしてください
 #     allowAnonymous: false
+#     # 録画共有リンク (既定無効)。専用プロキシ以外の転送ヘッダーは無視する。
+#     downloadShare:
+#         enabled: false
+#         trustedProxyIps: []
+#         notifyOnAutoRevoke: false
+#         maxTotalMbps: 0
+#         # busyTotalMbps: 50  # 録画・視聴時と負荷不明時の上限 (Mbps)、省略で無効
+#         # 複数Serviceの視聴・録画負荷を共有する場合のみ。全ノード同じepoch/メンバー/上限、memberだけ個別値。
+#         # loadCluster: { epoch: "<共同で生成したUUID>", member: "node-a", members: ["node-a","node-b"] }
+#         # 未報告・3秒超・別起動の同名メンバーは安全側の上限。世代交代は旧プロセスの終了確認後のみ。
+#         maxTotalConcurrent: 16
 #     # 2 人目以降のサインアップ (SSO での新規ユーザー作成) を許可するか。既定 true。
 #     # 最初にサインアップした人が自動でシステム管理者になり、以降は一般権限になります。
 #     # インターネットに公開している場合、false にして管理者が招待する運用を推奨します

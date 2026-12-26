@@ -47,11 +47,58 @@ namespace DiskSpaceUtil {
      * @param dirPath: string
      * @return Promise<number | null> 空き容量 (byte)
      */
-    export const getAvailable = async (dirPath: string): Promise<number | null> => {
+    const withinDeadline = async <T>(operation: Promise<T>, timeoutMs: number): Promise<T> => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-            return (await get(dirPath)).available;
-        } catch (err: any) {
+            return await Promise.race([
+                operation,
+                new Promise<never>((_, reject) => {
+                    timer = setTimeout(() => reject(new Error('DiskSpaceProbeTimeout')), timeoutMs);
+                }),
+            ]);
+        } finally {
+            if (timer !== undefined) clearTimeout(timer);
+        }
+    };
+
+    // OSのstatfsを中断できない場合、同じパスへの未完了要求を増やさない。
+    const pending = new Map<string, Promise<DiskSpace>>();
+    export const getWithTimeout = async (dirPath: string, timeoutMs = 3000): Promise<DiskSpace> => {
+        let operation = pending.get(dirPath);
+        if (operation === undefined) {
+            operation = get(dirPath).finally(() => pending.delete(dirPath));
+            pending.set(dirPath, operation);
+        }
+        const result = await withinDeadline(operation, timeoutMs);
+        if (
+            !Number.isFinite(result.available) ||
+            !Number.isFinite(result.total) ||
+            !Number.isFinite(result.used) ||
+            result.available < 0 ||
+            result.total <= 0 ||
+            result.used < 0 ||
+            result.available > result.total ||
+            result.used > result.total
+        )
+            throw new Error('DiskSpaceInvalid');
+        return result;
+    };
+
+    export const getAvailable = async (dirPath: string, timeoutMs = 3000): Promise<number | null> => {
+        try {
+            return (await getWithTimeout(dirPath, timeoutMs)).available;
+        } catch {
             return null;
+        }
+    };
+
+    /** POSIX dev は同一filesystemの別名パスをまとめる手掛かり。Windowsのdev=0等は使用しない。 */
+    export const getFilesystemKey = async (dirPath: string, timeoutMs = 3000): Promise<string | undefined> => {
+        try {
+            const stat = await withinDeadline(fs.promises.stat(dirPath, { bigint: true }), timeoutMs);
+            return stat.dev > 0n ? `device:${stat.dev}` : undefined;
+        } catch {
+            return undefined;
         }
     };
 }

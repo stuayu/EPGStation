@@ -103,6 +103,10 @@ export default class AuthModel implements IAuthModel {
             providers: [],
             allowSignUp: this.isSignUpAllowed(),
             allowAnonymous: this.isAnonymousAllowed(),
+            downloadShareEnabled:
+                payload?.role === 'admin' &&
+                !this.isAnonymousAllowed() &&
+                this.configuration.getConfig().auth?.downloadShare?.enabled === true,
         };
     }
 
@@ -141,6 +145,16 @@ export default class AuthModel implements IAuthModel {
         if (current === null || current.version !== payload.ver) return null;
         // 権限は DB の現在値で上書きする (トークン発行後に変更されていても追随させる)
         return { ...payload, role: current.role };
+    }
+
+    public async verifyFreshSession(token: string | null): Promise<SessionPayload | null> {
+        const secret = this.getSigningKey();
+        if (!this.isEnabled() || secret === null) return null;
+        const payload = verifySessionToken(token, secret);
+        if (!payload) return null;
+        const user = await this.db.findById(payload.uid);
+        if (!user || user.tokenVersion !== payload.ver || payload.exp <= Date.now()) return null;
+        return { ...payload, role: AuthModel.toRole(user.role) };
     }
 
     public async listUsers(): Promise<AuthUserItem[]> {

@@ -104,6 +104,8 @@
                         <!-- 数値 -->
                         <v-text-field
                             v-else-if="field.type === 'number'"
+                            :min="field.minimum"
+                            :max="field.maximum"
                             :model-value="valueOf(field)"
                             type="number"
                             :label="field.label"
@@ -156,9 +158,11 @@
                         <v-chip size="x-small" color="warning" variant="flat">要再起動</v-chip>
                         <v-btn v-if="isKeyOverridden('recorded')" size="x-small" variant="text" @click="resetKey('recorded')">config.yml の値に戻す</v-btn>
                     </div>
-                    <div v-for="(dir, index) in recordedDirs" :key="index" class="d-flex ga-2 mb-2 align-start">
+                    <div v-for="(dir, index) in recordedDirs" :key="index" class="d-flex ga-2 mb-2 align-start flex-wrap">
                         <v-text-field v-model="dir.name" label="名前" density="compact" hide-details style="max-width: 180px"></v-text-field>
                         <v-text-field v-model="dir.path" label="パス" density="compact" hide-details></v-text-field>
+                        <v-text-field v-model="dir.mountMarker" label="マウント確認ファイル名 (任意)"
+                            density="compact" hide-details clearable></v-text-field>
                         <v-text-field
                             v-model.number="dir.limitThreshold"
                             type="number"

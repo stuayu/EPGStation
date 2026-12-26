@@ -25,11 +25,15 @@ export default defineConfig({
             name: 'chromium',
             testMatch: /\.spec\.mjs$/,
             testIgnore: /visual\.spec\.mjs$/,
-            use: { browserName: 'chromium' },
+            use: {
+                browserName: 'chromium',
+                // Explicit headless diagnostic only. Do not disable the normal audio output path by default.
+                ...(process.env.EPG_E2E_FAKE_AUDIO === '1' ? { launchOptions: { args: ['--disable-audio-output'] } } : {}),
+            },
         },
         {
             name: 'webkit-iphone-se',
-            testMatch: /(?:mobile|dtcp-source-settings)\.spec\.mjs$/,
+            testMatch: /(?:mobile|dtcp-source-settings|download-share-load|encode-restore)\.spec\.mjs$/,
             use: { ...iPhone, viewport: { width: 320, height: 568 } },
         },
         { name: 'webkit-iphone-14-pro', testMatch: /mobile\.spec\.mjs$/, use: { ...devices['iPhone 14 Pro'] } },

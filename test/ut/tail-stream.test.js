@@ -46,3 +46,50 @@ test('非同期の録画状態が false になった後、末尾 stream は約1�
     await new Promise(resolve => source.once('end', resolve));
     assert.ok(Date.now() - stoppedAt <= 1200);
 });
+
+test('open処理中にdestroyしても後から取得したFileHandleをcloseする',async t=>{
+    const {once}=require('node:events');
+    const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tail-open-race-'));
+    t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+    const file=path.join(dir,'recording.ts');await fs.writeFile(file,Buffer.alloc(188));
+    const actual=await fs.open(file,'r');
+    let release,opened=false;
+    t.mock.method(fs,'open',()=>{opened=true;return new Promise(r=>release=r);});
+    const source=createReadStream(file,{shouldKeepWaiting:()=>true});
+    source.resume();
+    while(!opened)await new Promise(r=>setImmediate(r));
+    const closed=once(source,'close');source.destroy();
+    assert.notEqual(actual.fd,-1);
+    release(actual);await closed;
+    assert.equal(actual.fd,-1);
+});
+test('末尾待機中のdestroyでタイマーとfdを回収し、短いreadは実際のbytesReadだけ返す',async t=>{
+    const {once}=require('node:events');
+    const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tail-close-race-'));
+    t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+    const file=path.join(dir,'recording.ts');await fs.writeFile(file,Buffer.alloc(188,0x47));
+    const actual=await fs.open(file,'r');
+    t.mock.method(fs,'open',async()=>actual);
+    const source=createReadStream(file,{shouldKeepWaiting:()=>true});
+    const [chunk]=await once(source,'data');assert.equal(chunk.length,188);
+    await new Promise(r=>setImmediate(r));
+    const closed=once(source,'close');source.destroy();await closed;
+    assert.equal(actual.fd,-1);
+    assert.equal(source.pollTimer,null);
+});
+
+test('録画状態のDB問い合わせが応答しなくてもdestroyでfdを閉じる',async t=>{
+    const {once}=require('node:events');
+    const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tail-db-hang-'));
+    t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+    const file=path.join(dir,'recording.ts');await fs.writeFile(file,Buffer.alloc(188));
+    const actual=await fs.open(file,'r');
+    t.mock.method(fs,'open',async()=>actual);
+    let queried=false;
+    const source=createReadStream(file,{shouldKeepWaiting:()=>{queried=true;return new Promise(()=>{});}});
+    source.resume();
+    for(let i=0;!queried&&i<100;i++)await new Promise(r=>setTimeout(r,2));
+    assert.equal(queried,true);
+    const closed=once(source,'close');source.destroy();await closed;
+    assert.equal(actual.fd,-1);
+});

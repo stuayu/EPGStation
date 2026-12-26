@@ -8,6 +8,7 @@ export default class StorageState implements IStorageState {
     private storageApiModel: IStorageApiModel;
 
     private infos: StorageInfo[] = [];
+    private retiredReferences: { all: boolean; recordedIds: number[]; journalUnavailable?: boolean } | undefined;
 
     constructor(@inject('IStorageApiModel') storageApiModel: IStorageApiModel) {
         this.storageApiModel = storageApiModel;
@@ -18,6 +19,7 @@ export default class StorageState implements IStorageState {
      */
     public clearData(): void {
         this.infos = [];
+        this.retiredReferences = undefined;
     }
 
     /**
@@ -26,9 +28,15 @@ export default class StorageState implements IStorageState {
     public async fetchData(): Promise<void> {
         const storages = await this.storageApiModel.getInfo();
 
+        this.retiredReferences = storages.retiredRecordingReferences;
         this.infos = storages.items.map(s => {
             return {
                 name: s.name,
+                status: s.status,
+                unavailableReason: s.unavailableReason,
+                publicationPendingCount: s.publicationPendingCount,
+                publicationReceiptCount: s.publicationReceiptCount,
+                publicationReclaimReceipt: s.publicationReclaimReceipt,
                 available: Util.getFileSizeStr(s.available),
                 used: Util.getFileSizeStr(s.used),
                 total: Util.getFileSizeStr(s.total),
@@ -45,6 +53,10 @@ export default class StorageState implements IStorageState {
      * 取得したストレージ情報を返す
      * @return StorageInfo[]
      */
+    public getRetiredReferences(): { all: boolean; recordedIds: number[]; journalUnavailable?: boolean } | undefined {
+        return this.retiredReferences;
+    }
+
     public getInfos(): StorageInfo[] {
         return this.infos;
     }

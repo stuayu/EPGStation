@@ -25,6 +25,23 @@ import IConfiguration from '../../IConfiguration';
 import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
 import IRecordingManageModel from '../recording/IRecordingManageModel';
+import { isStorageDeletionCandidate } from '../storage/StorageDeletionPolicy';
+import { stageDeletion, restoreDeletion, hasStagedSibling, parseStagedFile } from './StagedFileDeletion';
+import { recordingFileReferences } from '../storage/RecordingFileReferences';
+import { withLocalRecordingReference } from '../storage/LocalRecordingReference';
+import { canRemoveOriginalAfterEncode } from '../../video/EncodeOriginalRemovalPolicy';
+import { assertUnsharedManagedPath, assertUnsharedPhysicalPath } from '../storage/ManagedVideoPathGuard';
+import { transferRecordingFile } from '../recording/RecordingFileTransfer';
+import { mergeRecordingContinuations, mergeSourceIdentity, MergeSource } from '../recording/RecordingContinuationMerge';
+import {
+    continuationFileName,
+    continuationOrdinal,
+    parseContinuationIdentity,
+    parseContinuationPlan,
+} from '../recording/RecordingContinuationPlan';
+import { inspectRecordingContinuation } from '../recording/RecordingContinuationInspection';
+import { parseRecoveryEvidence, recoveryPath, parseRepublishHistories } from '../storage/StorageRecoveryEvidence';
+import { assertStorageMount, resolveStorageDirectory } from '../storage/StorageMountGuard';
 import ImportPathValidator from '../../recorded/import/ImportPathValidator';
 import IRecordedManageModel, {
     AddVideoFileOption,
@@ -49,6 +66,8 @@ import { isImportTsFile } from '../../../util/ImportTsFileExtension';
 class RecordedManageModel implements IRecordedManageModel {
     private static readonly DUPLICATE_TOLERANCE_MS = 5 * 60 * 1000;
 
+    private mutationInProgress = false;
+    private continuationMerge: apid.ContinuationMergeStatus | null = null;
     private log: ILogger;
     private config: IConfigFile;
     private configuration: IConfiguration;
@@ -107,7 +126,45 @@ class RecordedManageModel implements IRecordedManageModel {
      * @param isIgnoreProtection: boolean
      * @return Promise<void>
      */
-    public async delete(recordedId: apid.RecordedId, isIgnoreProtection: boolean = false): Promise<void> {
+    public async deleteForStorage(recordedId: apid.RecordedId, canDelete: () => Promise<boolean>): Promise<void> {
+        await this.delete(recordedId, false, { canDelete });
+    }
+
+    private async assertVideoStorage(video: VideoFile): Promise<void> {
+        const config = this.configuration.getConfig();
+        const dir = resolveStorageDirectory(config, video.parentDirectoryName);
+        if (dir !== undefined) await assertStorageMount(dir, config.recording?.storageProbeTimeoutMs);
+    }
+
+    private async mutateFiles<T>(operation: () => Promise<T>): Promise<T> {
+        if (this.mutationInProgress) throw new Error('RecordedFileMutationBusy');
+        this.mutationInProgress = true;
+        try {
+            return await operation();
+        } finally {
+            this.mutationInProgress = false;
+        }
+    }
+
+    public async delete(
+        recordedId: apid.RecordedId,
+        isIgnoreProtection: boolean = false,
+        storageGuard?: { canDelete: () => Promise<boolean> },
+    ): Promise<void> {
+        await this.mutateFiles(() =>
+            recordingFileReferences.exclusively(
+                recordedId,
+                () => this.deleteInner(recordedId, isIgnoreProtection, storageGuard),
+                { userRequest: storageGuard === undefined },
+            ),
+        );
+    }
+
+    private async deleteInner(
+        recordedId: apid.RecordedId,
+        isIgnoreProtection: boolean = false,
+        storageGuard?: { canDelete: () => Promise<boolean> },
+    ): Promise<void> {
         this.log.system.info(`delete recorded: ${recordedId}`);
         const recorded = await this.recordedDB.findId(recordedId);
         if (recorded === null) {
@@ -115,7 +172,18 @@ class RecordedManageModel implements IRecordedManageModel {
             throw new Error('RecordedIdIsNotFound');
         }
 
+        // 自動整理は依頼が残る録画を消さない。利用者の削除は従来どおり通し、依頼を破棄する。
+        if (storageGuard && (await this.recordedDB.autoEncodeHold?.(recordedId)))
+            throw new Error('AutoEncodeSourceHeld');
+        if (recorded.endReason === 'storage-segmented') throw new Error('RecordingContinuationRequiresReview');
+        if (storageGuard && (!isStorageDeletionCandidate(recorded) || !(await storageGuard.canDelete()))) {
+            throw new Error('StorageDeletionNotSafe');
+        }
+
         // プロテクトチェック
+        if (!storageGuard && (recorded.isProtected !== true || isIgnoreProtection === true)) {
+            await this.recordedDB.discardAutoEncode?.(recordedId);
+        }
         if (recorded.isProtected === true) {
             this.log.system.warn(`${recordedId} is protected`);
             throw new Error('RecordedIsProtected');
@@ -141,18 +209,16 @@ class RecordedManageModel implements IRecordedManageModel {
         let stageIndex = 0;
         const stageFile = async (filePath: string): Promise<void> => {
             const stagedPath = RecordedManageModel.createStagedFilePath(filePath, recordedId, stageIndex++);
-            try {
-                await FileUtil.rename(filePath, stagedPath);
+            if (await stageDeletion(filePath, stagedPath)) {
                 stagedFiles.push({ originalPath: filePath, stagedPath });
-            } catch (err: any) {
-                if (err?.code === 'ENOENT') return;
-                throw err;
+            } else if (await hasStagedSibling(filePath)) {
+                throw new Error('RecordedDeletionStagePending');
             }
         };
         const rollbackStagedFiles = async (): Promise<void> => {
             for (const stagedFile of stagedFiles.reverse()) {
                 try {
-                    await FileUtil.rename(stagedFile.stagedPath, stagedFile.originalPath);
+                    await restoreDeletion(stagedFile.stagedPath, stagedFile.originalPath);
                 } catch (rollbackErr) {
                     this.log.system.error(`failed to rollback staged file: ${stagedFile.originalPath}`);
                     this.log.system.error(rollbackErr);
@@ -172,6 +238,9 @@ class RecordedManageModel implements IRecordedManageModel {
 
             // 録画ファイル実ファイル削除 (register モードで取り込んだ外部ファイルは実ファイルを削除せず登録解除のみ行う)
             if (hasVideoFiles === true && typeof recorded.videoFiles !== 'undefined') {
+                const paths = recorded.videoFiles.some(v => v.isExternalFile !== true)
+                    ? await this.videoFileDB.findAll()
+                    : [];
                 for (const v of recorded.videoFiles) {
                     if (v.isExternalFile === true) {
                         this.log.system.info(`skip deleting external file (register mode): video file id ${v.id}`);
@@ -193,6 +262,14 @@ class RecordedManageModel implements IRecordedManageModel {
                         continue;
                     }
 
+                    await this.assertVideoStorage(v);
+                    await assertUnsharedPhysicalPath(
+                        paths,
+                        this.videoUtil,
+                        filePath,
+                        v.id,
+                        this.config.recording?.storageProbeTimeoutMs,
+                    );
                     this.log.system.info(`delete: ${filePath}`);
                     await stageFile(filePath);
                     for (const sidecarPath of CmDetectionFileUtil.getOwnedSidecarPaths(filePath)) {
@@ -213,6 +290,13 @@ class RecordedManageModel implements IRecordedManageModel {
         }
 
         try {
+            if (
+                storageGuard &&
+                (!(await storageGuard.canDelete()) ||
+                    !isStorageDeletionCandidate(await this.recordedDB.findId(recordedId)))
+            ) {
+                throw new Error('StorageDeletionNotSafe');
+            }
             await this.recordedDB.deleteRecordedWithRelatedData(recordedId, recorded.dropLogFile?.id ?? null);
         } catch (err) {
             await rollbackStagedFiles();
@@ -286,7 +370,161 @@ class RecordedManageModel implements IRecordedManageModel {
      * @param option: AddVideoFileOption
      * @return Promise<apid.VideoFileId>
      */
+    public async startContinuationMerge(recordedId: number, sessionId: number): Promise<apid.ContinuationMergeStatus> {
+        const config = this.configuration.getConfig();
+        if (
+            config.recording?.storageContinuationMergeEnabled !== true ||
+            process.platform === 'win32' ||
+            !recordingFileReferences.isAvailable()
+        )
+            throw new Error('ContinuationMergeDisabled');
+        if (![recordedId, sessionId].every(id => Number.isSafeInteger(id) && id > 0))
+            throw new Error('InvalidContinuationMergeId');
+        if (this.continuationMerge?.state === 'running') throw new Error('ContinuationMergeBusy');
+        const release = recordingFileReferences.tryExclusive(recordedId);
+        if (release === null) throw new Error('RecordingFileReferenceBusy');
+        const status: apid.ContinuationMergeStatus = { recordedId, sessionId, state: 'running', startedAt: Date.now() };
+        this.continuationMerge = status;
+        // Operator内の明示ジョブ。実終了まで排他と電源/cleanup抑止を維持する。
+        void (async () => {
+            try {
+                const result = await this.mergeContinuationInner(config, recordedId, sessionId);
+                Object.assign(status, { state: 'completed', videoFileId: result, endedAt: Date.now() });
+            } catch (err) {
+                this.log.system.error(`continuation merge failed: ${recordedId}: ${String(err)}`);
+                Object.assign(status, { state: 'failed', error: 'ContinuationMergeFailed', endedAt: Date.now() });
+            } finally {
+                release();
+            }
+        })();
+        return { ...status };
+    }
+
+    public async getContinuationMergeStatus(
+        recordedId: number,
+        sessionId: number,
+    ): Promise<apid.ContinuationMergeStatus | null> {
+        const status = this.continuationMerge;
+        return status?.recordedId === recordedId && status.sessionId === sessionId ? { ...status } : null;
+    }
+
+    private async mergeContinuationInner(config: IConfigFile, recordedId: number, sessionId: number): Promise<number> {
+        const recorded = await this.recordedDB.findId(recordedId);
+        if (
+            !recorded ||
+            recorded.isRecording !== false ||
+            recorded.endReason !== 'storage-segmented' ||
+            recorded.videoFiles?.length !== 1 ||
+            recorded.videoFiles[0].type !== 'ts' ||
+            recorded.videoFiles[0].isExternalFile !== false
+        )
+            throw new Error('ContinuationMergeRecordedUnavailable');
+        const primary = recorded.videoFiles[0];
+        const rows = await this.recordedDB.findRecordingContinuations(recordedId, sessionId);
+        if (rows.length === 0 || rows.length > 7 || rows.some(r => r.state !== 'closed'))
+            throw new Error('ContinuationMergeUnconfirmedSegments');
+        const plans = rows.map(row => parseContinuationPlan(row.planJson));
+        const first = plans[0];
+        const primaryDir = resolveStorageDirectory(config, primary.parentDirectoryName);
+        const destination = resolveStorageDirectory(config, first.destinationName);
+        if (
+            !primaryDir?.mountMarker ||
+            !destination?.mountMarker ||
+            first.primaryDevice === undefined ||
+            first.primaryInode === undefined
+        )
+            throw new Error('ContinuationMergePrimaryUnconfirmed');
+        await assertStorageMount(primaryDir, config.recording?.storageProbeTimeoutMs);
+        const primaryPath = await this.videoUtil.getFullFilePathFromId(primary.id);
+        if (primaryPath === null) throw new Error('ContinuationMergePrimaryUnconfirmed');
+        const primaryReal = await fs.promises.realpath(primaryPath);
+        const identity = mergeSourceIdentity(await fs.promises.lstat(primaryPath));
+        if (identity.device !== first.primaryDevice || identity.inode !== first.primaryInode)
+            throw new Error('ContinuationMergePrimaryChanged');
+        const sources: MergeSource[] = [{ filePath: primaryReal, identity, dir: primaryDir }];
+        for (const [i, row] of rows.entries()) {
+            const plan = plans[i];
+            if (
+                row.segmentNo !== i + 2 ||
+                continuationOrdinal(plan) !== i + 2 ||
+                row.recordedId !== recordedId ||
+                row.sessionId !== sessionId ||
+                plan.recordedId !== recordedId ||
+                plan.sessionId !== sessionId ||
+                plan.videoFileId !== primary.id ||
+                plan.primaryDevice !== first.primaryDevice ||
+                plan.primaryInode !== first.primaryInode ||
+                plan.reserveId !== first.reserveId ||
+                plan.destinationName !== first.destinationName ||
+                plan.root !== first.root ||
+                plan.rootDevice !== first.rootDevice ||
+                plan.rootInode !== first.rootInode ||
+                plan.marker !== first.marker
+            )
+                throw new Error('ContinuationMergeIndexChanged');
+            if (
+                (await inspectRecordingContinuation(row, config, config.recording?.storageProbeTimeoutMs)) !== 'present'
+            )
+                throw new Error('ContinuationMergeUnconfirmedSegments');
+            const filePath = path.join(plan.root, plan.folder, continuationFileName(plan));
+            const stat = mergeSourceIdentity(await fs.promises.lstat(filePath));
+            const expected = parseContinuationIdentity(row.identityJson ?? '');
+            if (
+                stat.device !== expected.device ||
+                stat.inode !== expected.inode ||
+                stat.size !== Number(row.observedSize)
+            )
+                throw new Error('ContinuationMergeSourceChanged');
+            sources.push({ dir: destination, filePath, identity: stat });
+        }
+        const fingerprint = (c: IConfigFile): string =>
+            JSON.stringify([
+                c.recorded,
+                c.recordedTmp,
+                c.recording?.storageTmpMountMarker,
+                c.recording?.storageContinuationMergeEnabled,
+                c.ffmpeg,
+                c.ffprobe,
+            ]);
+        const initial = fingerprint(config);
+        const result = await mergeRecordingContinuations(config, recordedId, sources, destination);
+        return this.mutateFiles(async () => {
+            if (fingerprint(this.configuration.getConfig()) !== initial)
+                throw new Error('ContinuationMergeConfigurationChanged');
+            const current = await this.recordedDB.findId(recordedId);
+            const latest = await this.recordedDB.findRecordingContinuations(recordedId, sessionId);
+            if (
+                !current ||
+                current.isRecording !== false ||
+                current.endReason !== 'storage-segmented' ||
+                current.videoFiles?.length !== 1 ||
+                current.videoFiles[0].id !== primary.id ||
+                JSON.stringify(latest) !== JSON.stringify(rows)
+            )
+                throw new Error('ContinuationMergeOwnerChanged');
+            await assertStorageMount(destination, config.recording?.storageProbeTimeoutMs);
+            const output = path.join(destination.path, result.relativePath);
+            if (
+                (await fs.promises.realpath(output)) !== result.filePath ||
+                JSON.stringify(mergeSourceIdentity(await fs.promises.lstat(output))) !== JSON.stringify(result.identity)
+            )
+                throw new Error('ContinuationMergeOutputChanged');
+            // 元TS・断片・partial markerは変更しない。派生MKVを別画質として登録する。
+            return this.addVideoFileInner({
+                recordedId,
+                parentDirectoryName: destination.name,
+                filePath: result.relativePath,
+                type: 'encoded',
+                name: '分割保全統合（映像・音声のみ／欠落あり）',
+            });
+        });
+    }
+
     public async addVideoFile(option: AddVideoFileOption): Promise<apid.VideoFileId> {
+        return this.mutateFiles(() => this.addVideoFileShared(option));
+    }
+
+    private async addVideoFileInner(option: AddVideoFileOption): Promise<apid.VideoFileId> {
         this.log.system.info(`add video file: ${option.recordedId} ${option.filePath}`);
 
         const parentDirPath = this.videoUtil.getParentDirPath(option.parentDirectoryName);
@@ -295,7 +533,11 @@ class RecordedManageModel implements IRecordedManageModel {
             throw new Error('ParentDirectoryIsNull');
         }
 
-        const fileSize = await FileUtil.getFileSize(path.join(parentDirPath, option.filePath));
+        const file = path.resolve(parentDirPath, option.filePath);
+        const relative = path.relative(path.resolve(parentDirPath), file);
+        if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
+            throw new Error('RecordingDestinationOutsideRoot');
+        const fileSize = await FileUtil.getFileSize(file);
 
         const videoFile = new VideoFile();
         videoFile.parentDirectoryName = option.parentDirectoryName;
@@ -317,12 +559,26 @@ class RecordedManageModel implements IRecordedManageModel {
         return newVideoFileId;
     }
 
+    /** 出力の登録は cleanup 中でも失敗させない (エンコード結果を失わないため)。 */
+    private async addVideoFileShared(option: AddVideoFileOption): Promise<apid.VideoFileId> {
+        const release = recordingFileReferences.share(option.recordedId);
+        try {
+            return await this.addVideoFileInner(option);
+        } finally {
+            release();
+        }
+    }
+
     /**
      * option で指定されたビデオファイルを追加する
      * @param option: UploadedVideoFileInfo
      * @return Promise<void>
      */
     public async addUploadedVideoFile(option: UploadedVideoFileOption): Promise<apid.RecordedId> {
+        return withLocalRecordingReference(option.recordedId ?? null, () => this.addUploadedVideoFileInner(option));
+    }
+
+    private async addUploadedVideoFileInner(option: UploadedVideoFileOption): Promise<apid.RecordedId> {
         this.log.system.info(`add uploaded file: ${option.recordedId ?? 'auto'}`);
 
         // recorded id が指定されていない場合は TS を解析して番組情報を作る
@@ -362,6 +618,9 @@ class RecordedManageModel implements IRecordedManageModel {
                 await this.recordingUtilModel.formatFilePathString(option.subDirectory, recorded),
             );
 
+            const relative = path.relative(path.resolve(parentDirPath), path.resolve(dirPath));
+            if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
+                throw new Error('RecordingDestinationOutsideRoot');
             // check dir
             try {
                 await FileUtil.stat(dirPath);
@@ -390,88 +649,107 @@ class RecordedManageModel implements IRecordedManageModel {
         if (typeof uploadSourcePath === 'undefined') {
             throw new Error('File path could not be determined');
         }
+        const targetPath = filePath;
+        const root = await fs.promises.realpath(parentDirPath);
+        const targetParent = await fs.promises.realpath(path.dirname(targetPath));
+        const relativeParent = path.relative(root, targetParent);
+        if (relativeParent === '..' || relativeParent.startsWith('..' + path.sep) || path.isAbsolute(relativeParent))
+            throw new Error('RecordingDestinationOutsideRoot');
+        if (recorded.endReason === 'storage-segmented') throw new Error('RecordingContinuationRequiresReview');
+        const destinationDir = resolveStorageDirectory(this.configuration.getConfig(), option.parentDirectoryName);
+        if (destinationDir === undefined) throw new Error('RecordingStorageUnknown');
 
+        // DB が新しいパスを参照するまで元ファイルは残す (transferRecordingFile)
+        let videoFileId: apid.VideoFileId | undefined;
+        let isRegistering = false;
         try {
-            this.log.system.info(`move file ${uploadSourcePath} -> ${filePath}`);
-            try {
-                await FileUtil.linkNoReplace(uploadSourcePath, filePath);
-            } catch (linkError) {
-                this.log.system.debug('hardlink unavailable, copying uploaded video');
-                this.log.system.debug(linkError);
-                await FileUtil.copyFileNoReplace(uploadSourcePath, filePath);
-            }
-        } catch (error) {
-            this.log.system.error('move file error');
-            this.log.system.error(error);
-            throw new Error('FileMoveError', { cause: error });
-        }
-
-        // 判定 JSON は録画名を書き換えるため、移動元と inode を共有しない。
-        const copiedSidecars: string[] = [];
-        const evidencePath = CmDetectionFileUtil.getEvidencePath(uploadSourcePath);
-        for (const sourcePath of CmDetectionFileUtil.getOwnedSidecarPaths(uploadSourcePath)) {
-            const isEvidence = sourcePath === evidencePath;
-            const destinationPath = isEvidence
-                ? CmDetectionFileUtil.getEvidencePath(filePath)
-                : ChapterFileUtil.getChapterFilePath(filePath);
-            try {
-                await FileUtil.copyFileNoReplace(sourcePath, destinationPath);
-                if (isEvidence) {
-                    const evidence = JSON.parse(await fs.promises.readFile(destinationPath, 'utf8'));
-                    evidence.videoFileName = path.basename(filePath);
-                    await fs.promises.writeFile(destinationPath, JSON.stringify(evidence, null, 2), 'utf8');
+            await this.mutateFiles(async () => {
+                const rows = await this.videoFileDB.findAll();
+                await assertUnsharedPhysicalPath(
+                    rows,
+                    this.videoUtil,
+                    uploadSourcePath,
+                    undefined,
+                    this.config.recording?.storageProbeTimeoutMs,
+                );
+                assertUnsharedManagedPath(rows, this.videoUtil, targetPath);
+                await assertStorageMount(destinationDir, this.config.recording?.storageProbeTimeoutMs);
+                this.log.system.info(`move file ${uploadSourcePath} -> ${targetPath}`);
+                try {
+                    await transferRecordingFile(
+                        uploadSourcePath,
+                        targetPath,
+                        async () => {
+                            isRegistering = true;
+                            await assertStorageMount(destinationDir, this.config.recording?.storageProbeTimeoutMs);
+                            videoFileId = await this.addVideoFileInner({
+                                recordedId: recordedId!,
+                                parentDirectoryName: option.parentDirectoryName,
+                                filePath: path.relative(parentDirPath, targetPath),
+                                type: option.fileType,
+                                name: option.viewName,
+                            });
+                        },
+                        handle =>
+                            assertStorageMount(destinationDir, this.config.recording?.storageProbeTimeoutMs, handle),
+                    );
+                } catch (err) {
+                    if (videoFileId !== undefined) {
+                        this.log.system.warn(`uploaded source remains after registration: ${uploadSourcePath}`);
+                        this.log.system.warn(err);
+                    } else if (isRegistering === false) {
+                        this.log.system.error('move file error');
+                        throw new Error('FileMoveError', { cause: err });
+                    } else {
+                        throw err;
+                    }
                 }
-                copiedSidecars.push(sourcePath);
-            } catch (error) {
-                this.log.system.warn(`failed to copy CM detection sidecar: ${sourcePath}`);
-                this.log.system.warn(error);
-            }
-        }
-
-        // DB に反映
-        let registeredVideoFileId: apid.VideoFileId | null = null;
-        try {
-            const fileName = path.basename(filePath);
-            const videoFileId = await this.addVideoFile({
-                recordedId: recordedId,
-                parentDirectoryName: option.parentDirectoryName,
-                filePath:
-                    typeof option.subDirectory === 'undefined'
-                        ? fileName
-                        : path.join(
-                              await this.recordingUtilModel.formatFilePathString(option.subDirectory, recorded),
-                              fileName,
-                          ),
-                type: option.fileType,
-                name: option.viewName,
             });
-            registeredVideoFileId = videoFileId;
-            await FileUtil.unlink(uploadSourcePath).catch(err => {
-                this.log.system.warn(`uploaded source remains after registration: ${uploadSourcePath}`);
-                this.log.system.warn(err);
-            });
-            for (const sourcePath of copiedSidecars) {
-                await FileUtil.unlink(sourcePath).catch(err => {
-                    this.log.system.warn(`CM detection sidecar source remains after registration: ${sourcePath}`);
-                    this.log.system.warn(err);
-                });
-            }
-
-            // TS の PSI/SI 解析 + ffprobe による実測メタデータの取得 (失敗しても登録は成功のまま)
-            await this.videoFileAnalyzeModel.analyzeAll(videoFileId);
-
-            // 通知
-            const needsCreateThumbnail = typeof recorded.thumbnails === 'undefined' || recorded.thumbnails.length === 0;
-            this.recordedEvent.emitAddUploadedVideoFile(videoFileId, needsCreateThumbnail, recordedId);
+            if (videoFileId === undefined) throw new Error('RecordingUploadRegistrationUnconfirmed');
         } catch (err: any) {
-            this.log.system.error(`uploaded video could not be registered; preserving file for recovery: ${filePath}`);
+            this.log.system.error(
+                `uploaded video could not be registered; preserving file for recovery: ${targetPath}`,
+            );
             this.log.system.error(err);
             // 自動生成した番組情報は動画が登録できなければ残す意味が無い
-            if (isNewRecorded === true && registeredVideoFileId === null) {
+            if (isNewRecorded === true && videoFileId === undefined) {
                 await this.delete(recordedId, true).catch(() => {});
             }
             throw err;
         }
+
+        // CM検出の判定JSONがある動画だけ、EPGStation所有のチャプターと判定材料も一緒に移動する。
+        // 判定 JSON は録画名を書き換えるため、移動元と inode を共有しない。
+        const evidencePath = CmDetectionFileUtil.getEvidencePath(uploadSourcePath);
+        for (const sidecarPath of CmDetectionFileUtil.getOwnedSidecarPaths(uploadSourcePath)) {
+            const isEvidence = sidecarPath === evidencePath;
+            const destinationPath = isEvidence
+                ? CmDetectionFileUtil.getEvidencePath(targetPath)
+                : ChapterFileUtil.getChapterFilePath(targetPath);
+            try {
+                await FileUtil.copyFileNoReplace(sidecarPath, destinationPath);
+                if (isEvidence) {
+                    const evidence = JSON.parse(await fs.promises.readFile(destinationPath, 'utf8'));
+                    evidence.videoFileName = path.basename(targetPath);
+                    await fs.promises.writeFile(destinationPath, JSON.stringify(evidence, null, 2), 'utf8');
+                }
+                await FileUtil.unlink(sidecarPath);
+            } catch (err) {
+                this.log.system.warn(`preserve CM detection sidecar: ${sidecarPath}: ${String(err)}`);
+            }
+        }
+
+        // DB確定後の解析失敗で原本/登録済み動画を消さない。
+        // TS の PSI/SI 解析 + ffprobe による実測メタデータの取得 (失敗しても登録は成功のまま)
+        try {
+            await this.videoFileAnalyzeModel.analyzeAll(videoFileId!);
+        } catch (err) {
+            this.log.system.warn(`uploaded file analysis failed: ${String(err)}`);
+        }
+
+        // 通知
+        const needsCreateThumbnail = typeof recorded.thumbnails === 'undefined' || recorded.thumbnails.length === 0;
+        this.recordedEvent.emitAddUploadedVideoFile(videoFileId!, needsCreateThumbnail, recordedId);
 
         return recordedId;
     }
@@ -617,6 +895,9 @@ class RecordedManageModel implements IRecordedManageModel {
      * @return string
      */
     private async getUploadedVideoFilePath(dir: string, fileName: string, conflict: number = 0): Promise<string> {
+        if (path.basename(fileName) !== fileName || fileName === '.' || fileName === '..')
+            throw new Error('InvalidUploadFileName');
+        if (conflict > 1000) throw new Error('UploadFilenameExhausted');
         const extname = path.extname(fileName);
         const name = fileName.slice(0, fileName.length - extname.length);
         const count = conflict > 0 ? `(${conflict})` : '';
@@ -629,6 +910,7 @@ class RecordedManageModel implements IRecordedManageModel {
 
             return this.getUploadedVideoFilePath(dir, fileName, conflict + 1);
         } catch (err: any) {
+            if (err?.code !== 'ENOENT') throw err;
             return filePath;
         }
     }
@@ -798,10 +1080,9 @@ class RecordedManageModel implements IRecordedManageModel {
                 importedPathSet.add(normalizedRealPath);
                 results.push({ localFilePath: option.localFilePath, imported: true, recordedId, name });
             } catch (err: any) {
-                // 新規作成した recorded がある場合のみロールバックする。register モードでは実ファイルは一切操作していないため安全
-                if (isNewRecorded === true && recordedId !== null) {
-                    await this.delete(recordedId, true).catch(() => {});
-                }
+                // DB応答不明時の破壊的ロールバックは禁止。新規行は手動確認用に保持する。
+                if (isNewRecorded === true && recordedId !== null)
+                    this.log.system.warn(`preserve import registration for review: ${recordedId}`);
                 results.push({
                     localFilePath: option.localFilePath,
                     imported: false,
@@ -1025,6 +1306,93 @@ class RecordedManageModel implements IRecordedManageModel {
      * @return Promise<void>
      */
     public async deleteVideoFile(videoFileId: apid.VideoFileId, isIgnoreProtection: boolean = false): Promise<void> {
+        await this.mutateFiles(async () => {
+            const video = await this.videoFileDB.findId(videoFileId);
+            if (video === null) throw new Error('VideoFileIsNotFound');
+            await recordingFileReferences.exclusively(
+                video.recordedId,
+                async () => {
+                    const recorded = await this.recordedDB.findId(video.recordedId);
+                    if (
+                        recorded !== null &&
+                        recorded.endReason !== 'storage-segmented' &&
+                        (recorded.isProtected !== true || isIgnoreProtection === true)
+                    ) {
+                        await this.recordedDB.discardAutoEncodeForFile?.(video.recordedId, videoFileId);
+                    }
+                    await this.deleteVideoFileInner(videoFileId, isIgnoreProtection, video.recordedId);
+                },
+                { userRequest: true },
+            );
+        });
+    }
+
+    /** 出力登録後の競合を防ぐため、原本削除と代替出力の再確認を同一排他内で行う。 */
+    public async deleteEncodedOriginal(sourceId: number, outputId: number): Promise<void> {
+        if (![sourceId, outputId].every(id => Number.isSafeInteger(id) && id > 0) || sourceId === outputId)
+            throw new Error('EncodedOriginalRemovalNotSafe');
+        await this.mutateFiles(async () => {
+            const initial = await this.videoFileDB.findId(sourceId);
+            if (initial === null) throw new Error('EncodedOriginalRemovalNotSafe');
+            await recordingFileReferences.exclusively(
+                initial.recordedId,
+                async () => {
+                    const [source, output, recorded] = await Promise.all([
+                        this.videoFileDB.findId(sourceId),
+                        this.videoFileDB.findId(outputId),
+                        this.recordedDB.findId(initial.recordedId),
+                    ]);
+                    if (
+                        source === null ||
+                        output === null ||
+                        recorded === null ||
+                        recorded.isRecording !== false ||
+                        recorded.isProtected !== false ||
+                        source.recordedId !== initial.recordedId ||
+                        output.recordedId !== initial.recordedId ||
+                        source.isExternalFile !== false ||
+                        output.isExternalFile !== false ||
+                        output.type !== 'encoded' ||
+                        !canRemoveOriginalAfterEncode(
+                            { ...source, size: Number(source.size) },
+                            { ...output, size: Number(output.size) },
+                        )
+                    )
+                        throw new Error('EncodedOriginalRemovalNotSafe');
+                    await this.assertVideoStorage(source);
+                    await this.assertVideoStorage(output);
+                    const [sourcePath, outputPath] = await Promise.all([
+                        this.videoUtil.getFullFilePathFromId(sourceId),
+                        this.videoUtil.getFullFilePathFromId(outputId),
+                    ]);
+                    if (
+                        sourcePath === null ||
+                        outputPath === null ||
+                        path.resolve(sourcePath) === path.resolve(outputPath)
+                    )
+                        throw new Error('EncodedOriginalRemovalNotSafe');
+                    const [a, b] = await Promise.all([fs.promises.lstat(sourcePath), fs.promises.lstat(outputPath)]);
+                    if (
+                        !a.isFile() ||
+                        !b.isFile() ||
+                        a.size !== Number(source.size) ||
+                        b.size !== Number(output.size) ||
+                        (a.dev === b.dev && a.ino === b.ino)
+                    )
+                        throw new Error('EncodedOriginalRemovalNotSafe');
+                    await this.recordedDB.releaseAutoEncodeSource?.(initial.recordedId, sourceId);
+                    await this.deleteVideoFileInner(sourceId, false, initial.recordedId);
+                },
+                { userRequest: true },
+            );
+        });
+    }
+
+    private async deleteVideoFileInner(
+        videoFileId: apid.VideoFileId,
+        isIgnoreProtection: boolean = false,
+        expectedRecordedId?: number,
+    ): Promise<void> {
         this.log.system.info(`delete video file: ${videoFileId}`);
 
         const video = await this.videoFileDB.findId(videoFileId);
@@ -1033,8 +1401,13 @@ class RecordedManageModel implements IRecordedManageModel {
             throw new Error('VideoFileIsNotFound');
         }
 
+        if (await this.recordedDB.autoEncodeHoldsFile?.(video.recordedId, videoFileId))
+            throw new Error('AutoEncodeSourceHeld');
+        if (expectedRecordedId !== undefined && video.recordedId !== expectedRecordedId)
+            throw new Error('RecordingFileReferenceBusy');
         // プロテクトがかかっているか確認
         let recorded = await this.recordedDB.findId(video.recordedId);
+        if (recorded?.endReason === 'storage-segmented') throw new Error('RecordingContinuationRequiresReview');
         if (isIgnoreProtection === false && recorded !== null && recorded.isProtected === true) {
             this.log.system.warn(`${videoFileId} is protected`);
             throw new Error('RecordedIsProtected');
@@ -1042,31 +1415,62 @@ class RecordedManageModel implements IRecordedManageModel {
 
         // 録画中の場合は録画情報ごと削除
         if (recorded?.isRecording === true) {
-            return await this.delete(video.recordedId, false);
+            return await this.deleteInner(video.recordedId, false);
         }
 
-        // 実ファイル削除 (register モードで取り込んだ外部ファイルは削除せず登録解除のみ行う)
-        if (video.isExternalFile === true) {
-            this.log.system.info(`skip deleting external file (register mode): video file id ${videoFileId}`);
-        } else {
-            const filePath = await this.videoUtil.getFullFilePathFromId(videoFileId);
-            if (filePath !== null) {
-                this.log.system.info(`delete: ${filePath}`);
-                await FileUtil.unlink(filePath).catch(err => {
-                    this.log.system.error(`failed to delete ${filePath}`);
-                    this.log.system.error(err);
-                });
-                for (const sidecarPath of CmDetectionFileUtil.getOwnedSidecarPaths(filePath)) {
-                    await FileUtil.unlink(sidecarPath).catch(err => {
-                        this.log.system.error(`failed to delete ${sidecarPath}`);
-                        this.log.system.error(err);
-                    });
+        // 録画単位の削除と同じくDB確定前のunlinkを避ける。
+        const stagedFiles: Array<{ originalPath: string; stagedPath: string }> = [];
+        try {
+            if (video.isExternalFile === true) {
+                this.log.system.info(`skip deleting external file (register mode): video file id ${videoFileId}`);
+            } else {
+                await this.assertVideoStorage(video);
+                const filePath = await this.videoUtil.getFullFilePathFromId(videoFileId);
+                if (filePath !== null) {
+                    await assertUnsharedPhysicalPath(
+                        await this.videoFileDB.findAll(),
+                        this.videoUtil,
+                        filePath,
+                        video.id,
+                        this.config.recording?.storageProbeTimeoutMs,
+                    );
+                    const files = [filePath, ...CmDetectionFileUtil.getOwnedSidecarPaths(filePath)];
+                    for (const [index, originalPath] of files.entries()) {
+                        const stagedPath = RecordedManageModel.createStagedFilePath(
+                            originalPath,
+                            video.recordedId,
+                            index,
+                        );
+                        if (await stageDeletion(originalPath, stagedPath)) {
+                            stagedFiles.push({ originalPath, stagedPath });
+                        } else if (await hasStagedSibling(originalPath)) {
+                            throw new Error('RecordedDeletionStagePending');
+                        }
+                    }
                 }
             }
+            await this.videoFileDB.deleteOnce(videoFileId);
+        } catch (err) {
+            for (const staged of stagedFiles.reverse()) {
+                try {
+                    await restoreDeletion(staged.stagedPath, staged.originalPath);
+                } catch (restoreErr) {
+                    this.log.system.error(`failed to rollback staged file: ${staged.originalPath}`);
+                    this.log.system.error(restoreErr);
+                }
+            }
+            throw err;
         }
-
-        // DB から削除
-        await this.videoFileDB.deleteOnce(videoFileId);
+        let cleanupFailed = false;
+        for (const staged of stagedFiles) {
+            try {
+                await FileUtil.unlink(staged.stagedPath);
+            } catch (err) {
+                cleanupFailed = true;
+                this.log.system.error(`recorded delete cleanup required: ${staged.stagedPath}`);
+                this.log.system.error(err);
+            }
+        }
 
         // DB から視聴履歴情報削除 (孤児レコード防止)
         await this.watchHistoryDB.deleteByVideoFileId(videoFileId).catch(err => {
@@ -1079,10 +1483,11 @@ class RecordedManageModel implements IRecordedManageModel {
         if (recorded !== null && typeof recorded.videoFiles !== 'undefined' && recorded.videoFiles.length === 0) {
             // 空だったので recorded も削除
             this.log.system.info(`empty video files: ${video.recordedId}`);
-            await this.delete(video.recordedId, false);
+            await this.deleteInner(video.recordedId, false);
         } else {
             this.recordedEvent.emitDeleteVideoFile(videoFileId);
         }
+        if (cleanupFailed) throw new Error('RecordedDeleteCleanupRequired');
     }
 
     /**
@@ -1092,6 +1497,12 @@ class RecordedManageModel implements IRecordedManageModel {
      * @return Promise<void>
      */
     public async changeProtect(recordedId: apid.RecordedId, isProtect: boolean): Promise<void> {
+        await this.mutateFiles(() =>
+            withLocalRecordingReference(recordedId, () => this.changeProtectInner(recordedId, isProtect)),
+        );
+    }
+
+    private async changeProtectInner(recordedId: apid.RecordedId, isProtect: boolean): Promise<void> {
         this.log.system.info((isProtect === true ? 'set protect' : 'remove protect') + `: ${recordedId}`);
 
         await this.recordedDB.changeProtect(recordedId, isProtect);
@@ -1121,6 +1532,27 @@ class RecordedManageModel implements IRecordedManageModel {
         missingDBVideoFiles: VideoFile[];
     }> {
         const videoFiles = await this.videoFileDB.findAll();
+        // 復旧証跡の取得失敗や破損時は孤立ファイル削除の判定を行わない。
+        const retained = new Set<string>();
+        const recoveredVideoIds = new Set<number>();
+        const recoveryReceipts = await this.recordedDB.findStorageRecoveryReceipts();
+        for (const receipt of recoveryReceipts) {
+            const evidence = parseRecoveryEvidence(receipt.evidenceJson);
+            if (evidence.recordedId !== receipt.recordedId || evidence.videoFileId !== receipt.videoFileId)
+                throw new Error('InvalidStorageRecoveryReceipt');
+            recoveredVideoIds.add(evidence.videoFileId);
+            retained.add(recoveryPath(evidence.source.root, evidence.source.relativePath));
+            retained.add(recoveryPath(evidence.destination.root, evidence.destination.relativePath));
+        }
+
+        for (const evidence of parseRepublishHistories(
+            recoveryReceipts,
+            await this.recordedDB.findStorageRecoveryRepublishReceipts(),
+        )) {
+            recoveredVideoIds.add(evidence.videoFileId);
+            retained.add(recoveryPath(evidence.source.root, evidence.source.relativePath));
+            retained.add(recoveryPath(evidence.destination.root, evidence.destination.relativePath));
+        }
 
         // ファイル, ディレクトリ索引生成 & DB 上に存在するが実ファイルが存在しないデータの洗い出し
         const fileIndex: { [filePath: string]: boolean } = {}; // ファイル索引
@@ -1132,14 +1564,19 @@ class RecordedManageModel implements IRecordedManageModel {
                 continue;
             }
 
-            if ((await this.checkFileExistence(videoFilePath)) === true) {
-                // ファイルが存在するなら索引に追加
-                fileIndex[videoFilePath] = true;
-                const parentDir = path.dirname(videoFilePath).replace(new RegExp(`\\${path.sep}$`), '');
-                dirIndex[parentDir] = true;
-            } else {
-                // ファイルが存在しないなら削除候補に追加
-                missingDBVideoFiles.push(video);
+            fileIndex[path.resolve(videoFilePath)] = true;
+            dirIndex[path.resolve(path.dirname(videoFilePath))] = true;
+            try {
+                await this.assertVideoStorage(video);
+                if (
+                    !recoveredVideoIds.has(video.id) &&
+                    (await this.isFileDefinitelyMissing(videoFilePath)) &&
+                    !(await hasStagedSibling(videoFilePath))
+                ) {
+                    missingDBVideoFiles.push(video);
+                }
+            } catch (err) {
+                this.log.system.warn(`preserve video with unknown storage state: ${video.id}`);
             }
         }
 
@@ -1148,11 +1585,17 @@ class RecordedManageModel implements IRecordedManageModel {
             files: [],
             directories: [],
         };
-        for (const r of this.config.recorded) {
+        const config = this.configuration.getConfig();
+        // マウント確認用ファイルを孤立ファイルとして削除しない。
+        for (const r of config.recorded) {
+            await assertStorageMount(r, config.recording?.storageProbeTimeoutMs);
+            if (r.mountMarker) fileIndex[path.resolve(r.path, r.mountMarker)] = true;
+            if (config.recordedTmp && config.recording?.storageTmpMountMarker)
+                fileIndex[path.resolve(config.recordedTmp, config.recording.storageTmpMountMarker)] = true;
             const l = await FileUtil.getFileList(r.path);
             Array.prototype.push.apply(list.files, l.files);
             Array.prototype.push.apply(list.directories, l.directories);
-            dirIndex[r.path] = true; // 親ディレクトリを索引に追加
+            dirIndex[path.resolve(r.path)] = true;
         }
         // ディレクトリ削除時にネストが深いディレクトリから削除するためにソート
         list.directories.sort((dir1, dir2) => {
@@ -1160,8 +1603,43 @@ class RecordedManageModel implements IRecordedManageModel {
         });
 
         // 索引上に存在しないファイル・ディレクトリ (= DB 未登録) を抽出する
-        const orphanFiles = list.files.filter(file => typeof fileIndex[file] === 'undefined');
-        const orphanDirectories = list.directories.filter(dir => typeof dirIndex[dir] === 'undefined');
+        // tmp配下は録画ディレクトリと重なっていても通常cleanupでは削除しない。
+        const tmpRoot = config.recordedTmp ? await fs.promises.realpath(config.recordedTmp) : null;
+        const insideTmp = (file: string): boolean => {
+            if (tmpRoot === null) return false;
+            const relative = path.relative(tmpRoot, file);
+            return (
+                relative === '' ||
+                (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep))
+            );
+        };
+        const orphanFiles: string[] = [];
+        for (const file of list.files) {
+            if (
+                typeof fileIndex[path.resolve(file)] !== 'undefined' ||
+                parseStagedFile(file) !== null ||
+                /^recovered-\d+-\d+\.(ts|m2ts|mts)$/i.test(path.basename(file))
+            )
+                continue;
+            const real = await fs.promises.realpath(file);
+            if (!insideTmp(real) && !retained.has(real)) orphanFiles.push(file);
+        }
+        const retainedDirectories = new Set<string>();
+        for (const file of retained) {
+            let dir = path.dirname(file);
+            while (!retainedDirectories.has(dir)) {
+                retainedDirectories.add(dir);
+                const parent = path.dirname(dir);
+                if (parent === dir) break;
+                dir = parent;
+            }
+        }
+        const orphanDirectories: string[] = [];
+        for (const dir of list.directories) {
+            if (typeof dirIndex[path.resolve(dir)] !== 'undefined') continue;
+            const real = await fs.promises.realpath(dir);
+            if (!insideTmp(real) && !retainedDirectories.has(real)) orphanDirectories.push(dir);
+        }
 
         return { orphanFiles, orphanDirectories, missingDBVideoFiles };
     }
@@ -1180,18 +1658,17 @@ class RecordedManageModel implements IRecordedManageModel {
         for (const dropLog of dropLogs) {
             const filePath = this.getDropLogFilePath(dropLog);
 
-            if ((await this.checkFileExistence(filePath)) === true) {
-                // ファイルが存在するなら索引に追加
-                fileIndex[filePath] = true;
-            } else {
-                // ファイルが存在しないなら削除候補に追加
+            fileIndex[filePath] = true;
+            if ((await this.isFileDefinitelyMissing(filePath)) && !(await hasStagedSibling(filePath))) {
                 missingDBDropLogs.push(dropLog);
             }
         }
 
         // 索引上に存在しないファイル (= DB 未登録) を抽出する
         const list = await FileUtil.getFileList(this.config.dropLog);
-        const orphanFiles = list.files.filter(file => typeof fileIndex[file] === 'undefined');
+        const orphanFiles = list.files.filter(
+            file => typeof fileIndex[file] === 'undefined' && parseStagedFile(file) === null,
+        );
 
         return { orphanFiles, missingDBDropLogs };
     }
@@ -1232,13 +1709,23 @@ class RecordedManageModel implements IRecordedManageModel {
      * @return Promise<void>
      */
     public async videoFileCleanup(): Promise<void> {
+        const release = recordingFileReferences.tryExclusive();
+        if (release === null) throw new Error('RecordingFileReferenceBusy');
+        try {
+            await this.mutateFiles(() => this.videoFileCleanupInner());
+        } finally {
+            release();
+        }
+    }
+
+    private async videoFileCleanupInner(): Promise<void> {
         this.log.system.info('start video files cleanup');
 
         const { orphanFiles, orphanDirectories, missingDBVideoFiles } = await this.scanOrphanVideoFiles();
 
         // DB 上に存在するが実ファイルが存在しないデータを削除する
         for (const video of missingDBVideoFiles) {
-            await this.deleteVideoFile(video.id).catch(() => {});
+            await this.deleteVideoFileInner(video.id).catch(() => {});
         }
 
         // ファイル索引上に存在しないファイルを削除する
@@ -1291,11 +1778,21 @@ class RecordedManageModel implements IRecordedManageModel {
             }
 
             for (const file of files) {
-                if (RecordedManageModel.STAGED_FILE_PATTERN.test(file) === false) {
+                const filePath = path.join(dir, file);
+                const staged = parseStagedFile(filePath);
+                if (staged === null) continue;
+                // DB commit前のクラッシュ・DB障害では退避原本を保持する。
+                try {
+                    if ((await this.recordedDB.findId(staged.recordedId)) !== null) {
+                        this.log.system.warn(`preserve staged file (recorded exists): ${filePath}`);
+                        continue;
+                    }
+                } catch (err) {
+                    this.log.system.warn(`preserve staged file (DB unknown): ${filePath}`);
                     continue;
                 }
-
-                const filePath = path.join(dir, file);
+                const stat = await fs.promises.lstat(filePath).catch(() => null);
+                if (stat === null || !stat.isFile()) continue;
                 this.log.system.info(`delete staged file: ${filePath}`);
                 await FileUtil.unlink(filePath).catch(err => {
                     this.log.system.error(`failed to delete staged file: ${filePath}`);
@@ -1309,6 +1806,10 @@ class RecordedManageModel implements IRecordedManageModel {
      * DB に登録されていないログファイル削除 &  DB に登録されているが存在しないログ情報の削除
      */
     public async dropLogFileCleanup(): Promise<void> {
+        await this.mutateFiles(() => this.dropLogFileCleanupInner());
+    }
+
+    private async dropLogFileCleanupInner(): Promise<void> {
         this.log.system.info('start drop log files cleanup');
 
         const { orphanFiles, missingDBDropLogs } = await this.scanOrphanDropLogFiles();
@@ -1341,13 +1842,12 @@ class RecordedManageModel implements IRecordedManageModel {
      * @param filePath: string ファイルパス
      * @return Promise<boolean> ファイルが存在するなら true を返す
      */
-    private async checkFileExistence(filePath: string): Promise<boolean> {
+    private async isFileDefinitelyMissing(filePath: string): Promise<boolean> {
         try {
-            await FileUtil.stat(filePath);
-
-            return true;
-        } catch (err: any) {
+            await fs.promises.lstat(filePath);
             return false;
+        } catch (err) {
+            return (err as NodeJS.ErrnoException).code === 'ENOENT';
         }
     }
 

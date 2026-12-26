@@ -138,6 +138,12 @@ import VideoUtil from './api/video/VideoUtil';
 import Configuration from './Configuration';
 import ConnectionCheckModel from './ConnectionCheckModel';
 import AppSettingDB from './db/AppSettingDB';
+import DownloadShareDB from './db/DownloadShareDB';
+import DownloadShareStore from './downloadShare/DownloadShareStore';
+import DownloadShareAuditLog from './downloadShare/DownloadShareAuditLog';
+import DownloadShareFile from './downloadShare/DownloadShareFile';
+import DownloadShareManager from './downloadShare/DownloadShareManager';
+import IDownloadShareDB from './db/IDownloadShareDB';
 import IAppSettingDB from './db/IAppSettingDB';
 import AppSettingHistoryDB from './db/AppSettingHistoryDB';
 import IAppSettingHistoryDB from './db/IAppSettingHistoryDB';
@@ -377,6 +383,7 @@ import ISeriesTotalEpisodes from './series/ISeriesTotalEpisodes';
 import SeriesTotalEpisodes from './series/SeriesTotalEpisodes';
 import IStorageManageModel from './operator/storage/IStorageManageModel';
 import StorageManageModel from './operator/storage/StorageManageModel';
+import StoragePublishRetryModel from './operator/storage/StoragePublishRetryModel';
 import IThumbnailManageModel from './operator/thumbnail/IThumbnailManageModel';
 import ThumbnailManageModel from './operator/thumbnail/ThumbnailManageModel';
 import ICmDetectionManageModel from './operator/cmDetection/ICmDetectionManageModel';
@@ -544,6 +551,11 @@ export const set = (container: Container): void => {
     container.bind<IDBOperator>('IDBOperator').to(DBOperator).inSingletonScope();
 
     container.bind<IAppSettingDB>('IAppSettingDB').to(AppSettingDB).inSingletonScope();
+    container.bind<IDownloadShareDB>('IDownloadShareDB').to(DownloadShareDB).inSingletonScope();
+    container.bind<DownloadShareStore>('DownloadShareStore').to(DownloadShareStore).inSingletonScope();
+    container.bind<DownloadShareAuditLog>('DownloadShareAuditLog').to(DownloadShareAuditLog).inSingletonScope();
+    container.bind<DownloadShareFile>('DownloadShareFile').to(DownloadShareFile).inSingletonScope();
+    container.bind<DownloadShareManager>('DownloadShareManager').to(DownloadShareManager).inSingletonScope();
     container.bind<IAppSettingHistoryDB>('IAppSettingHistoryDB').to(AppSettingHistoryDB).inSingletonScope();
     container.bind<INotificationQueueDB>('INotificationQueueDB').to(NotificationQueueDB).inSingletonScope();
     container.bind<IMetadataProviderCacheDB>('IMetadataProviderCacheDB').to(MetadataProviderCacheDB).inSingletonScope();
@@ -748,6 +760,10 @@ export const set = (container: Container): void => {
     container.bind<ICmDetectionManageModel>('ICmDetectionManageModel').to(CmDetectionManageModel).inSingletonScope();
 
     container.bind<IStorageManageModel>('IStorageManageModel').to(StorageManageModel).inSingletonScope();
+    container
+        .bind<StoragePublishRetryModel>('StoragePublishRetryModel')
+        .to(StoragePublishRetryModel)
+        .inSingletonScope();
 
     container.bind<IEventSetter>('IEventSetter').to(EventSetter).inSingletonScope();
 

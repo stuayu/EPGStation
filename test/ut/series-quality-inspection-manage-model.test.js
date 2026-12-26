@@ -193,6 +193,7 @@ function makeWorld({
         recording,
         async () => ipc,
         settingsDB,
+        { findId: async id => files.find(f => f.videoFileId === id) ?? null },
     );
     return {
         model,
@@ -560,4 +561,20 @@ test('検査の状態は保存済みのサマリーとして永続化する (他
     assert.equal(status.state, 'completed');
     assert.equal(status.total, 1);
     assert.ok(status.stateCounts.inspected >= 0);
+});
+
+test('検査候補が古い・録画排他中ならstatも検査DB更新も実行しない',async()=>{
+    const {recordingFileReferences:r}=require('../../dist/model/operator/storage/RecordingFileReferences');
+    const row=file(1);
+    const w=makeWorld({files:[row]});
+    const lock=r.tryExclusive(row.recordedId);assert.ok(lock);
+    try { assert.equal(await w.model.processOne(row,{}),false); }
+    finally { lock(); }
+    assert.equal(w.statCalls.length,0);
+    assert.equal(w.saves.length,0);
+    w.model.videoFileDB.findId=async()=>({...row,filePath:'moved.ts'});
+    assert.equal(await w.model.processOne(row,{}),false);
+    assert.equal(w.statCalls.length,0);
+    assert.equal(w.saves.length,0);
+    assert.equal(r.isBusy(),false);
 });

@@ -194,6 +194,9 @@ export const describeEdcbControlError = (err: unknown): EdcbApiErrorView => {
     const detail = readErrorMessage(err);
     const text = detail ?? '';
 
+    if (text.includes('reserve revision changed') || text.includes('write not confirmed') || text.includes('change not confirmed')) {
+        return { kind: 'conflict', message: 'EDCB予約の変更結果を確認できません。予約一覧を再取得してから編集してください。', detail };
+    }
     if (status === 409 || text.includes('EdcbControlConflict')) {
         return { kind: 'conflict', message: 'この番組はすでに EDCB で予約されています。', detail };
     }
@@ -573,6 +576,7 @@ export interface EdcbControlReserveDraft {
     endMarginSec: number;
     /** 詳細設定 (省略したものは変更しない) */
     recMode?: number;
+    serviceDataMode?: apid.EdcbControlReserveItem['serviceDataMode'];
     continueRec?: boolean;
     partialRec?: boolean;
     tunerId?: number;
@@ -639,11 +643,14 @@ export const buildEdcbControlChgOption = (
 
     // 詳細設定: 編集状態に値があり、元の値と違うものだけ (元の値が返っていない古いサーバーでは送らない)
     if (typeof draft.recMode === 'number' && typeof original.recMode === 'number' && draft.recMode !== original.recMode) option.recMode = draft.recMode;
+    if (original.revision && draft.serviceDataMode !== undefined && original.serviceDataMode !== undefined &&
+        draft.serviceDataMode !== original.serviceDataMode) option.serviceDataMode = draft.serviceDataMode;
     if (typeof draft.continueRec === 'boolean' && typeof original.continueRec === 'boolean' && draft.continueRec !== original.continueRec) option.continueRec = draft.continueRec;
     if (typeof draft.partialRec === 'boolean' && typeof original.partialRec === 'boolean' && draft.partialRec !== original.partialRec) option.partialRec = draft.partialRec;
     if (typeof draft.tunerId === 'number' && typeof original.tunerId === 'number' && draft.tunerId !== original.tunerId) option.tunerId = draft.tunerId;
     if (typeof draft.suspendMode === 'number' && typeof original.suspendMode === 'number' && draft.suspendMode !== original.suspendMode) option.suspendMode = draft.suspendMode;
     if (typeof draft.reboot === 'boolean' && typeof original.reboot === 'boolean' && draft.reboot !== original.reboot) option.reboot = draft.reboot;
+    if (Object.keys(option).length > 0 && original.revision) option.expectedRevision = original.revision;
 
     return option;
 };

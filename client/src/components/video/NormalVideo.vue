@@ -12,6 +12,7 @@ import StreamSupportUtil from '@/util/StreamSupportUtil';
 import UaUtil from '@/util/UaUtil';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { shouldAutoplayPlayback } from '../../../../src/util/PlaybackAutoplayUtil';
+import { matchesMeasuredSeek, observedFragmentDuration, reachedMeasuredSeek } from '../../../../src/util/ContinuationMeasuredTimeline';
 import { DPlayerType } from 'dplayer';
 import { Deinterlacer, supportsDeinterlace } from 'mpeg2toh264/yadif';
 import { Component, Prop, toNative } from 'vue-facing-decorator';
@@ -25,6 +26,101 @@ class NormalVideo extends BaseVideo {
 
     @Prop({ required: true })
     public videoSrc!: string;
+
+    /** 分割保全のTSは対象サービスを明示する。通常の再生には影響しない。 */
+    @Prop({ default: null })
+    public fragmentServiceId!: number | null;
+
+    @Prop({ default: null })
+    public fragmentPlaybackToken!: number | null;
+
+    @Prop({ default: null })
+    public fragmentInitialSeek!: { offsetSec: number; durationSec: number } | null;
+
+    private fragmentPlayed = false;
+    private fragmentSeekPending = false;
+    private fragmentSeekDispatched = false;
+    private fragmentSeekRejected = false;
+    private fragmentSeekTimer: ReturnType<typeof setTimeout> | undefined;
+    private fragmentMediaCleanup: (() => void) | undefined;
+
+    private clearFragmentSeek(): void {
+        this.fragmentSeekPending = false;
+        this.fragmentSeekDispatched = false;
+        if (this.fragmentSeekTimer !== undefined) clearTimeout(this.fragmentSeekTimer);
+        this.fragmentSeekTimer = undefined;
+    }
+
+    private rejectFragmentSeek(): void {
+        if (!this.fragmentSeekPending) return;
+        this.clearFragmentSeek();
+        this.fragmentSeekRejected = true;
+        this.pause();
+        this.$emit('fragmentSeekRejected', this.fragmentPlaybackToken);
+    }
+
+    /** Use the converter's seekable file duration or completed media duration.
+     * A partially converted buffer is not the duration of a file. */
+    private updateFragmentPosition(): void {
+        const player = this.dp;
+        if (this.disposed || this.fragmentPlaybackToken === null || player === null || this.fragmentSeekRejected) return;
+        const video = player.video;
+        const plugin = player.plugins.mpeg2toh264;
+        if (!plugin || plugin.state === 'error') return;
+        const duration = observedFragmentDuration(video.duration, plugin.duration, plugin.state === 'completed');
+        if (this.fragmentSeekPending) {
+            if (duration === null || video.readyState < 1) return;
+            const target = this.fragmentInitialSeek;
+            if (target === null || !matchesMeasuredSeek(duration, target.durationSec, target.offsetSec)) {
+                this.rejectFragmentSeek();
+                return;
+            }
+            if (!this.fragmentSeekDispatched) {
+                this.fragmentSeekDispatched = true; // guard synchronous re-entry
+                try { this.setCurrentTime(target.offsetSec, false); }
+                catch { this.rejectFragmentSeek(); return; }
+            }
+            if (!this.fragmentSeekPending) return; // another event already completed the seek
+            if (!reachedMeasuredSeek(target.offsetSec, video.currentTime, video.seeking, video.paused, video.readyState)) return;
+            this.clearFragmentSeek();
+            this.$emit('fragmentSeekCompleted', this.fragmentPlaybackToken);
+        }
+        this.$emit('fragmentPosition', this.fragmentPlaybackToken, duration, video.currentTime);
+    }
+
+    protected override destroyPlayer(preserveRecordedJikkyo = false): void {
+        this.fragmentMediaCleanup?.();
+        this.fragmentMediaCleanup = undefined;
+        this.clearFragmentSeek();
+        this.fragmentSeekRejected = false;
+        super.destroyPlayer(preserveRecordedJikkyo);
+    }
+
+    protected override onPlaying(): void {
+        super.onPlaying();
+        if (!this.disposed && this.fragmentPlaybackToken !== null) {
+            if (this.fragmentSeekPending) this.pause();
+            else this.fragmentPlayed = true;
+        }
+    }
+
+    protected override onEnded(): void {
+        super.onEnded();
+        const video = this.dp?.video;
+        if (this.disposed || this.fragmentPlaybackToken === null || this.fragmentSeekPending || this.fragmentSeekRejected || !this.fragmentPlayed ||
+            !video?.ended || video.error !== null || !Number.isFinite(video.duration) || video.duration <= 0 ||
+            video.currentTime < video.duration - 0.25) return;
+        this.$emit('fragmentEnded', this.fragmentPlaybackToken);
+    }
+
+    protected override onError(error: unknown): void {
+        super.onError(error);
+        if (!this.disposed && this.fragmentPlaybackToken !== null) {
+            this.clearFragmentSeek();
+            this.fragmentSeekRejected = true;
+            this.$emit('fragmentError', this.fragmentPlaybackToken);
+        }
+    }
 
     @Prop({ default: null })
     public videoFileId!: apid.VideoFileId | null;
@@ -59,10 +155,13 @@ class NormalVideo extends BaseVideo {
     private hlsStreamId: apid.StreamId | null = null;
     private hlsKeepTimerId: number | null = null;
 
+    private disposed = false;
+
     public mounted(): void {
         this.containerElement = this.$refs.container as HTMLElement;
 
         this.$nextTick(async () => {
+            if (this.disposed) return;
             if (this.playbackType === 'hls') {
                 await this.startExternalHls();
                 return;
@@ -72,7 +171,7 @@ class NormalVideo extends BaseVideo {
                 void this.fetchVideoFileSizeForDataBroadcasting(this.videoFileId);
             }
 
-            this.initVideoSetting();
+            if (!this.disposed) this.initVideoSetting();
         });
     }
 
@@ -140,7 +239,11 @@ class NormalVideo extends BaseVideo {
             );
         } catch (err) {
             console.error(err);
-            this.snackbarState.open({ color: 'error', text: 'サーバーでの圧縮を開始できませんでした。機器の状態や配信の設定を確認してください' });
+            if (!this.disposed) this.snackbarState.open({ color: 'error', text: 'サーバーでの圧縮を開始できませんでした。機器の状態や配信の設定を確認してください' });
+            return;
+        }
+        if (this.disposed) {
+            await this.stopExternalHls();
             return;
         }
         this.hlsKeepTimerId = window.setInterval(() => {
@@ -188,9 +291,11 @@ class NormalVideo extends BaseVideo {
     }
 
     public async beforeUnmount(): Promise<void> {
-        await this.stopExternalHls();
+        this.disposed = true;
+        const stop = this.stopExternalHls();
         this.destroyNativeAudioTrackSwitch();
         super.beforeUnmount();
+        await stop;
     }
 
     /**
@@ -234,7 +339,8 @@ class NormalVideo extends BaseVideo {
 
         const options: DPlayerType.Options = {
             container: this.containerElement,
-            autoplay: this.playbackType !== 'normal' ? shouldAutoplayPlayback(UaUtil.isSafari(), UaUtil.isiOS()) : true,
+            autoplay: this.fragmentInitialSeek !== null ? false :
+                this.playbackType !== 'normal' ? shouldAutoplayPlayback(UaUtil.isSafari(), UaUtil.isiOS()) : true,
             live: false,
             hotkey: true,
             video: {
@@ -294,6 +400,8 @@ class NormalVideo extends BaseVideo {
                       },
                   }
                 : {}),
+            ...(this.playbackType === 'mpeg2toh264' && this.fragmentServiceId !== null
+                ? { subtitle: { type: 'aribb24' as const } } : {}),
             ...(this.playbackType === 'mpeg2toh264'
                 ? {
                       pluginOptions: {
@@ -301,15 +409,57 @@ class NormalVideo extends BaseVideo {
                               // Safari では Worker 内 MediaSource が止まることがあるため、録画の Original MPEG-2 と同じくメインスレッドへ置く
                               mediaSource: UaUtil.isSafari() === true ? 'main' : 'auto',
                               passthrough: false,
+                              ...(this.fragmentServiceId === null ? {} : { serviceId: this.fragmentServiceId }),
                               deinterlace: supportsDeinterlace(),
                               deinterlacer: supportsDeinterlace() ? (video: HTMLVideoElement) => new Deinterlacer(video) : undefined,
                           },
+                          ...(this.fragmentServiceId === null ? {} : { aribb24: DPlayerUtil.createAribb24Options() }),
                       },
                   }
                 : {}),
         };
 
+        this.fragmentPlayed = false;
         this.createPlayer(options);
+        // DPlayer's converter error event only shows a notice; it does not emit
+        // the general DPlayer error event. Observe the actual current plugin.
+        if (this.fragmentPlaybackToken !== null) {
+            const player = this.dp;
+            const plugin = player?.plugins.mpeg2toh264;
+            if (plugin === undefined) this.onError(new Error('FragmentConverterUnavailable'));
+            else {
+                const onError = (event: CustomEvent<{ error: Error }>): void => {
+                    if (!this.disposed && this.dp === player && player?.plugins.mpeg2toh264 === plugin)
+                        this.onError(event.detail.error);
+                };
+                plugin.addEventListener('error', onError);
+                const video = player!.video;
+                const update = (): void => {
+                    if (this.dp === player && player?.plugins.mpeg2toh264 === plugin) this.updateFragmentPosition();
+                };
+                for (const event of ['durationchange', 'loadedmetadata', 'loadeddata', 'canplay', 'timeupdate', 'seeked', 'pause'])
+                    video.addEventListener(event, update);
+                plugin.addEventListener('statechange', update);
+                plugin.addEventListener('seekable', update);
+                this.fragmentMediaCleanup = () => {
+                    for (const event of ['durationchange', 'loadedmetadata', 'loadeddata', 'canplay', 'timeupdate', 'seeked', 'pause'])
+                        video.removeEventListener(event, update);
+                    plugin.removeEventListener('statechange', update);
+                    plugin.removeEventListener('seekable', update);
+                    plugin.removeEventListener('error', onError);
+                };
+                this.fragmentSeekPending = this.fragmentInitialSeek !== null;
+                if (this.fragmentSeekPending) {
+                    this.fragmentSeekTimer = setTimeout(() => {
+                        if (!this.disposed && this.dp === player && this.fragmentSeekPending) {
+                            this.rejectFragmentSeek();
+                        }
+                    }, 30000);
+                }
+                if (plugin.state === 'error') this.onError(new Error('FragmentConverterFailed'));
+                else update();
+            }
+        }
         this.hookExternalMenu();
 
         // ファイルを直接再生するため、動画長は video 要素のメタデータが読めるまで分からない。

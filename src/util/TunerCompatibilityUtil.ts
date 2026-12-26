@@ -1,4 +1,16 @@
 namespace TunerCompatibilityUtil {
+    /** 放送種別とチューニング値の両方が一致する場合にだけ同一 TS とみなす。 */
+    export function physicalChannelKey(reserve: { channelType: string; channel: string }): string {
+        return JSON.stringify([reserve.channelType, reserve.channel]);
+    }
+
+    export function isSamePhysicalChannel(
+        a: { channelType: string; channel: string },
+        b: { channelType: string; channel: string },
+    ): boolean {
+        return a.channelType === b.channelType && a.channel === b.channel;
+    }
+
     /** 予約の放送波が GR または NW1〜NW40 か返す */
     export const isGroundChannelType = (channelType: string): boolean => {
         return channelType === 'GR' || /^NW(?:[1-9]|[1-3]\d|40)$/.test(channelType);

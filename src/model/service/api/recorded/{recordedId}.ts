@@ -81,7 +81,13 @@ export const del: Operation = async (req, res) => {
         await recordedApiModel.delete(api.parseRequestParamInt(req.params.recordedId, 'recordedId'));
         api.responseJSON(res, 200, { code: 200 });
     } catch (err: unknown) {
-        api.responseServerError(res, api.getErrorMessage(err));
+        if (
+            ['RecordingFileReferenceBusy', 'RecordingFileSharedPath', 'RecordingContinuationRequiresReview'].includes(
+                api.getErrorMessage(err),
+            )
+        )
+            api.responseError(res, { code: 409, message: api.getErrorMessage(err) });
+        else api.responseServerError(res, api.getErrorMessage(err));
     }
 };
 

@@ -35,3 +35,9 @@ test('結果別の後処理方針を返す', () => {
     assert.equal(decideRecordingFinishPolicy('failed').runFinishCommand, false);
     assert.deepEqual(decideRecordingFinishPolicy('canceled'), decideRecordingFinishPolicy('completed'));
 });
+
+test('公開保留時は録画完了でも自動encode・原本削除・終了コマンドを止める',()=>{
+    assert.deepEqual(decideRecordingFinishPolicy('completed',true),{
+        encode:false,removeOriginal:'never',runFinishCommand:false,notification:'recording.partial'
+    });
+});

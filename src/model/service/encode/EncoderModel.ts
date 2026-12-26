@@ -1,3 +1,4 @@
+import { EncodePreflightRejected } from './NoEncodeSlotBeforeSpawn';
 import { ChildProcess } from 'child_process';
 import * as events from 'events';
 import { inject, injectable, optional } from 'inversify';
@@ -5,8 +6,9 @@ import * as path from 'path';
 import * as apid from '../../../../api';
 import FileUtil from '../../../util/FileUtil';
 import ProcessUtil from '../../../util/ProcessUtil';
-import Util from '../../../util/Util';
-import IVideoUtil, { VideoInfo } from '../../api/video/IVideoUtil';
+import IVideoUtil from '../../api/video/IVideoUtil';
+import { acquireRecordingReference, RecordingReferenceScope } from '../RecordingReferenceScope';
+import * as fs from 'node:fs';
 import IChannelDB from '../../db/IChannelDB';
 import IRecordedDB from '../../db/IRecordedDB';
 import IVideoFileDB from '../../db/IVideoFileDB';
@@ -38,7 +40,6 @@ class EncoderModel implements IEncoderModel {
     private listener: events.EventEmitter = new events.EventEmitter();
 
     private encodeOption: EncodeOption | null = null; // エンコード情報
-    private inputFilePath: string | null = null; // 元録画の実パス (出力との物理ファイル重複を判定する)
     private childProcess: ChildProcess | null = null; // エンコードプロセス
     private timerId: ReturnType<typeof setTimeout> | null = null; // タイムアウト検知用タイマーid
     private isCanceld: boolean = false; // キャンセルが呼び出されたか?
@@ -48,6 +49,8 @@ class EncoderModel implements IEncoderModel {
     private stdoutBuffer: string = '';
     // エンコードプロセスが申告してきた実際の出力先 (出力先を自分で決めるコマンド用)
     private reportedOutputFilePath: string | null = null;
+    private stillAdmitted?: () => boolean;
+    private referenceScope: RecordingReferenceScope | null = null;
 
     constructor(
         @inject('ILoggerModel') logger: ILoggerModel,
@@ -93,16 +96,36 @@ class EncoderModel implements IEncoderModel {
      * エンコード終了イベント登録
      * @param callback
      */
-    public setOnFinish(callback: (isError: boolean, outputFilePath: string | null) => void): void {
-        this.listener.once(EncoderModel.ENCODE_FINISH_EVENT, (isError: boolean, outputFilePath: string | null) => {
-            callback(isError, outputFilePath);
-        });
+    public setOnFinish(
+        callback: (isError: boolean, outputFilePath: string | null, releaseReference?: () => Promise<void>) => void,
+    ): void {
+        this.listener.once(EncoderModel.ENCODE_FINISH_EVENT, callback);
     }
 
     /**
      * エンコード開始
      */
-    public async start(): Promise<void> {
+    public async start(admitAtSpawn?: () => boolean): Promise<void> {
+        if (this.referenceScope !== null) throw new Error('RecordingReferenceAlreadyAcquired');
+        this.stillAdmitted = admitAtSpawn;
+        let constructing = false;
+        try {
+            this.referenceScope = new RecordingReferenceScope(
+                await acquireRecordingReference(this.encodeOption?.sourceVideoFileId),
+            );
+            await this.startInner(() => {
+                if (admitAtSpawn && !admitAtSpawn()) throw new Error('EncodeAdmissionClosed');
+                constructing = true;
+            });
+        } catch (err) {
+            const scope = this.referenceScope;
+            this.referenceScope = null;
+            if (scope !== null) void scope.finish().catch(releaseErr => this.log.encode.error(releaseErr));
+            throw constructing ? err : new EncodePreflightRejected(err);
+        }
+    }
+
+    private async startInner(beforeProcess: () => void): Promise<void> {
         if (this.encodeOption === null) {
             this.log.encode.error('encodeOption is null');
             throw new Error('EncodeOptionIsNull');
@@ -131,7 +154,6 @@ class EncoderModel implements IEncoderModel {
         if (inputFilePath === null) {
             throw new Error('VideoPathIsNotFound');
         }
-        this.inputFilePath = inputFilePath;
 
         // ソースビデオファイルの存在を確認
         try {
@@ -186,67 +208,86 @@ class EncoderModel implements IEncoderModel {
         this.log.encode.info(`queueItem.directory: ${this.encodeOption.directory}`);
         this.log.encode.info(`outputFilePath: ${outputFilePath}`);
 
-        // プロセスの生成
-        this.childProcess = await this.processManager.create({
-            input: inputFilePath,
-            output: outputFilePath,
-            cmd: encodeCmd.cmd,
-            priority: EncoderModel.ENCODE_PRIPORITY,
-            spawnOption: {
-                env: {
-                    ...process.env,
-                    RECORDEDID: recorded.id.toString(10),
-                    INPUT: inputFilePath,
-                    OUTPUT: outputFilePath === null ? '' : outputFilePath,
-                    DIR: dir,
-                    SUBDIR: this.encodeOption.directory || '',
-                    FFMPEG: config.ffmpeg,
-                    FFPROBE: config.ffprobe,
-                    // rigaya 系エンコーダ (config/enc.js の qsvencc_*/nvencc_*/vceencc_* プリセットが参照する)
-                    QSVENCC: config.qsvencc || '',
-                    NVENCC: config.nvencc || '',
-                    VCEENCC: config.vceencc || '',
-                    HWENCODER_H264: this.hardwareEncoderDetector
-                        ? getEncodeHardwarePreset(this.hardwareEncoderDetector.getStreamEncoder('h264'), 'h264')
-                        : '',
-                    HWENCODER_HEVC: this.hardwareEncoderDetector
-                        ? getEncodeHardwarePreset(this.hardwareEncoderDetector.getStreamEncoder('hevc'), 'hevc')
-                        : '',
-                    NAME: recorded.name,
-                    HALF_WIDTH_NAME: recorded.halfWidthName,
-                    DESCRIPTION: recorded.description || '',
-                    HALF_WIDTH_DESCRIPTION: recorded.halfWidthDescription || '',
-                    EXTENDED: recorded.extended || '',
-                    HALF_WIDTH_EXTENDED: recorded.halfWidthExtended || '',
-                    VIDEOTYPE: recorded.videoType || '',
-                    VIDEORESOLUTION: recorded.videoResolution || '',
-                    VIDEOSTREAMCONTENT:
-                        typeof recorded.videoStreamContent === 'number' ? recorded.videoStreamContent.toString(10) : '',
-                    VIDEOCOMPONENTTYPE:
-                        typeof recorded.videoComponentType === 'number' ? recorded.videoComponentType.toString(10) : '',
-                    AUDIOSAMPLINGRATE:
-                        typeof recorded.audioSamplingRate === 'number' ? recorded.audioSamplingRate.toString(10) : '',
-                    AUDIOCOMPONENTTYPE:
-                        typeof recorded.audioComponentType === 'number' ? recorded.audioComponentType.toString(10) : '',
-                    CHANNELID: typeof recorded.channelId === 'number' ? recorded.channelId.toString(10) : '',
-                    CHANNELNAME: typeof channel.name === 'string' ? channel.name : '',
-                    HALF_WIDTH_CHANNELNAME: typeof channel.halfWidthName === 'string' ? channel.halfWidthName : '',
-                    GENRE1: typeof recorded.genre1 === 'number' ? recorded.genre1.toString(10) : '',
-                    SUBGENRE1: typeof recorded.subGenre1 === 'number' ? recorded.subGenre1.toString(10) : '',
-                    GENRE2: typeof recorded.genre2 === 'number' ? recorded.genre2.toString(10) : '',
-                    SUBGENRE2: typeof recorded.subGenre2 === 'number' ? recorded.subGenre2.toString(10) : '',
-                    GENRE3: typeof recorded.genre3 === 'number' ? recorded.genre3.toString(10) : '',
-                    SUBGENRE3: typeof recorded.subGenre3 === 'number' ? recorded.subGenre3.toString(10) : '',
-                    START_AT: recorded.startAt.toString(10),
-                    END_AT: recorded.endAt.toString(10),
-                    DROPLOG_ID: recorded.dropLogFile?.id.toString(10) || '',
-                    DROPLOG_PATH: recorded.dropLogFile?.filePath || '',
-                    ERROR_CNT: recorded.dropLogFile?.errorCnt.toString(10) || '',
-                    DROP_CNT: recorded.dropLogFile?.dropCnt.toString(10) || '',
-                    SCRAMBLING_CNT: recorded.dropLogFile?.scramblingCnt.toString(10) || '',
+        // プロセス生成直前にstdout状態を初期化し、生成失敗時に出力名予約を返す。
+        this.stderrLogs = [];
+        this.stdoutBuffer = '';
+        this.reportedOutputFilePath = null;
+        this.childProcess = null;
+        try {
+            beforeProcess();
+            this.childProcess = await this.processManager.create({
+                input: inputFilePath,
+                output: outputFilePath,
+                cmd: encodeCmd.cmd,
+                priority: EncoderModel.ENCODE_PRIPORITY,
+                spawnOption: {
+                    env: {
+                        ...process.env,
+                        RECORDEDID: recorded.id.toString(10),
+                        INPUT: inputFilePath,
+                        OUTPUT: outputFilePath === null ? '' : outputFilePath,
+                        DIR: dir,
+                        SUBDIR: this.encodeOption.directory || '',
+                        FFMPEG: config.ffmpeg,
+                        FFPROBE: config.ffprobe,
+                        // rigaya 系エンコーダ (config/enc.js の qsvencc_*/nvencc_*/vceencc_* プリセットが参照する)
+                        QSVENCC: config.qsvencc || '',
+                        NVENCC: config.nvencc || '',
+                        VCEENCC: config.vceencc || '',
+                        HWENCODER_H264: this.hardwareEncoderDetector
+                            ? getEncodeHardwarePreset(this.hardwareEncoderDetector.getStreamEncoder('h264'), 'h264')
+                            : '',
+                        HWENCODER_HEVC: this.hardwareEncoderDetector
+                            ? getEncodeHardwarePreset(this.hardwareEncoderDetector.getStreamEncoder('hevc'), 'hevc')
+                            : '',
+                        NAME: recorded.name,
+                        HALF_WIDTH_NAME: recorded.halfWidthName,
+                        DESCRIPTION: recorded.description || '',
+                        HALF_WIDTH_DESCRIPTION: recorded.halfWidthDescription || '',
+                        EXTENDED: recorded.extended || '',
+                        HALF_WIDTH_EXTENDED: recorded.halfWidthExtended || '',
+                        VIDEOTYPE: recorded.videoType || '',
+                        VIDEORESOLUTION: recorded.videoResolution || '',
+                        VIDEOSTREAMCONTENT:
+                            typeof recorded.videoStreamContent === 'number'
+                                ? recorded.videoStreamContent.toString(10)
+                                : '',
+                        VIDEOCOMPONENTTYPE:
+                            typeof recorded.videoComponentType === 'number'
+                                ? recorded.videoComponentType.toString(10)
+                                : '',
+                        AUDIOSAMPLINGRATE:
+                            typeof recorded.audioSamplingRate === 'number'
+                                ? recorded.audioSamplingRate.toString(10)
+                                : '',
+                        AUDIOCOMPONENTTYPE:
+                            typeof recorded.audioComponentType === 'number'
+                                ? recorded.audioComponentType.toString(10)
+                                : '',
+                        CHANNELID: typeof recorded.channelId === 'number' ? recorded.channelId.toString(10) : '',
+                        CHANNELNAME: typeof channel.name === 'string' ? channel.name : '',
+                        HALF_WIDTH_CHANNELNAME: typeof channel.halfWidthName === 'string' ? channel.halfWidthName : '',
+                        GENRE1: typeof recorded.genre1 === 'number' ? recorded.genre1.toString(10) : '',
+                        SUBGENRE1: typeof recorded.subGenre1 === 'number' ? recorded.subGenre1.toString(10) : '',
+                        GENRE2: typeof recorded.genre2 === 'number' ? recorded.genre2.toString(10) : '',
+                        SUBGENRE2: typeof recorded.subGenre2 === 'number' ? recorded.subGenre2.toString(10) : '',
+                        GENRE3: typeof recorded.genre3 === 'number' ? recorded.genre3.toString(10) : '',
+                        SUBGENRE3: typeof recorded.subGenre3 === 'number' ? recorded.subGenre3.toString(10) : '',
+                        START_AT: recorded.startAt.toString(10),
+                        END_AT: recorded.endAt.toString(10),
+                        DROPLOG_ID: recorded.dropLogFile?.id.toString(10) || '',
+                        DROPLOG_PATH: recorded.dropLogFile?.filePath || '',
+                        ERROR_CNT: recorded.dropLogFile?.errorCnt.toString(10) || '',
+                        DROP_CNT: recorded.dropLogFile?.dropCnt.toString(10) || '',
+                        SCRAMBLING_CNT: recorded.dropLogFile?.scramblingCnt.toString(10) || '',
+                    },
                 },
-            },
-        });
+            });
+        } catch (err) {
+            if (outputFilePath !== null) this.fileManager.release(outputFilePath);
+            throw err;
+        }
+        this.referenceScope?.trackChild(this.childProcess);
 
         // タイムアウト設定
         this.timerId = setTimeout(
@@ -266,9 +307,6 @@ class EncoderModel implements IEncoderModel {
          * プロセスの設定
          */
         // debug 用 (失敗したときだけ error として出し直せるよう直近の内容も控えておく)
-        this.stderrLogs = [];
-        this.stdoutBuffer = '';
-        this.reportedOutputFilePath = null;
         if (this.childProcess.stderr !== null) {
             this.childProcess.stderr.on('data', data => {
                 const text = String(data);
@@ -277,37 +315,21 @@ class EncoderModel implements IEncoderModel {
             });
         }
 
-        // 進捗情報更新用
-        if (this.childProcess.stdout !== null) {
-            let videoInfo: VideoInfo | null = null;
+        // stdoutのoutput報告はprobe成功に依存させず、spawn直後から収集する。
+        this.childProcess.stdout?.on('data', data => {
             try {
-                videoInfo = await this.videoUtil.getInfo(inputFilePath);
-            } catch (err: any) {
-                this.log.encode.error(`get encode vidoe file info: ${inputFilePath}`);
+                this.updateEncodingProgressInfo(data);
+            } catch (err) {
                 this.log.encode.error(err);
             }
-            if (videoInfo !== null) {
-                // エンコードプロセスの標準出力から進捗情報を取り出す
-                this.childProcess.stdout.on('data', data => {
-                    try {
-                        this.updateEncodingProgressInfo(data);
-                    } catch (err: any) {
-                        // error
-                    }
-                });
-            }
-        }
-
-        // プロセス終了処理
-        this.childProcess.on('exit', async (code, signal) => {
-            this.childEndProcessing(code, signal, outputFilePath);
         });
-
-        // プロセスの即時終了対応
-        if (ProcessUtil.isExited(this.childProcess) === true) {
-            this.childEndProcessing(this.childProcess.exitCode, this.childProcess.signalCode, outputFilePath);
-            this.childProcess.removeAllListeners();
-        }
+        // exitではなくcloseを待つ。最後のstdout報告と子のstdio終了を取りこぼさない。
+        this.childProcess.once('close', (code, signal) => {
+            if (this.stdoutBuffer.length > 0) this.updateEncodingProgressInfo('\n');
+            void this.childEndProcessing(code, signal, outputFilePath, inputFilePath).catch(err => {
+                this.log.encode.error(err);
+            });
+        });
     }
 
     /**
@@ -367,6 +389,7 @@ class EncoderModel implements IEncoderModel {
         const logs = this.stdoutBuffer.split(/\r?\n/);
         // 最後の要素は改行されていない未完成の JSON として保持する
         this.stdoutBuffer = logs.pop() ?? '';
+        if (this.stdoutBuffer.length > 1024 * 1024) this.stdoutBuffer = '';
 
         for (const line of logs) {
             const trimmed = line.trim();
@@ -442,70 +465,112 @@ class EncoderModel implements IEncoderModel {
         code: number | null,
         signal: NodeJS.Signals | null,
         reservedOutputFilePath: string | null,
+        inputFilePath: string,
     ): Promise<void> {
-        // exit code
-        this.log.encode.info(`exit code: ${code}, signal: ${signal}`);
+        const scope = this.referenceScope;
+        this.referenceScope = null;
+        let handedOff = false;
+        try {
+            // exit code
+            this.log.encode.info(`exit code: ${code}, signal: ${signal}`);
 
-        // タイムアウトタイマークリア
-        if (this.timerId !== null) {
-            clearTimeout(this.timerId);
-        }
-
-        // ファイルパスの登録を削除 (予約したのは EPGStation が決めたパスなのでそちらを解放する)
-        if (reservedOutputFilePath !== null) {
-            this.fileManager.release(reservedOutputFilePath);
-        }
-
-        // エンコードプロセスが実際の出力先を伝えてきた場合はそちらを採用する
-        const outputFilePath = this.reportedOutputFilePath ?? reservedOutputFilePath;
-        if (this.reportedOutputFilePath !== null && this.reportedOutputFilePath !== reservedOutputFilePath) {
-            this.log.encode.info(`use reported output file path: ${this.reportedOutputFilePath}`);
-        }
-
-        if (this.encodeOption === null) {
-            this.log.encode.error('encodeOptionIsNull');
-
-            return;
-        }
-
-        let isError = true;
-        const outputIsSourceFile = outputFilePath !== null ? await this.isSamePhysicalFile(outputFilePath) : false;
-        if (this.isCanceld === true) {
-            // キャンセルされた
-            this.log.encode.info(`canceld encode: ${this.encodeOption.encodeId}`);
-        } else if (code !== 0) {
-            // エンコードが正常終了しなかった
-            this.log.encode.error(`encode failed: ${this.encodeOption.encodeId} ${outputFilePath}`);
-            this.logStderr();
-        } else if (outputIsSourceFile === true) {
-            this.log.encode.error(`encode output resolves to the source video file; keeping it: ${outputFilePath}`);
-        } else if ((await this.isValidOutputFile(outputFilePath)) === false) {
-            // 終了コードは 0 だが出力ファイルが壊れている (下記 isValidOutputFile 参照)
-            this.log.encode.error(`encode output is broken: ${this.encodeOption.encodeId} ${outputFilePath}`);
-            this.logStderr();
-        } else {
-            // エンコード正常終了
-            this.log.encode.info(`Successfully encoded: ${this.encodeOption.encodeId} ${outputFilePath}`);
-
-            isError = false;
-        }
-
-        if (isError === true) {
-            // 出力ファイルを削除
-            if (outputFilePath !== null && outputIsSourceFile === false) {
-                this.log.encode.info(`delete encode output file: ${outputFilePath}`);
-                await Util.sleep(1000);
-
-                await FileUtil.unlink(outputFilePath).catch(err => {
-                    this.log.encode.error(`delete encode output file failed: ${outputFilePath}`);
-                    this.log.encode.error(err);
-                });
+            // タイムアウトタイマークリア
+            if (this.timerId !== null) {
+                clearTimeout(this.timerId);
+                this.timerId = null;
             }
-        }
 
-        // エンコードプロセスの終了を通知
-        this.listener.emit(EncoderModel.ENCODE_FINISH_EVENT, isError, outputFilePath);
-        this.listener.removeAllListeners();
+            // エンコードプロセスが実際の出力先を伝えてきた場合はそちらを採用する
+            const outputFilePath = this.reportedOutputFilePath ?? reservedOutputFilePath;
+            const outputSafe =
+                outputFilePath === null ||
+                (await this.isDistinctOutput(inputFilePath, outputFilePath, reservedOutputFilePath));
+            if (this.reportedOutputFilePath !== null && this.reportedOutputFilePath !== reservedOutputFilePath) {
+                this.log.encode.info(`use reported output file path: ${this.reportedOutputFilePath}`);
+            }
+
+            if (this.encodeOption === null) {
+                this.log.encode.error('encodeOptionIsNull');
+
+                return;
+            }
+
+            let isError = true;
+            if (this.isCanceld === true) {
+                // キャンセルされた
+                this.log.encode.info(`canceld encode: ${this.encodeOption.encodeId}`);
+            } else if (code !== 0) {
+                // エンコードが正常終了しなかった
+                this.log.encode.error(`encode failed: ${this.encodeOption.encodeId} ${outputFilePath}`);
+                this.logStderr();
+            } else if (!outputSafe || (await this.isValidOutputFile(outputFilePath)) === false) {
+                // 終了コードは 0 だが出力ファイルが壊れている (下記 isValidOutputFile 参照)
+                this.log.encode.error(`encode output is broken: ${this.encodeOption.encodeId} ${outputFilePath}`);
+                this.logStderr();
+            } else {
+                // エンコード正常終了
+                this.log.encode.info(`Successfully encoded: ${this.encodeOption.encodeId} ${outputFilePath}`);
+
+                isError = false;
+            }
+
+            if (isError === true) {
+                // 出力ファイルを削除
+                // 任意のreported pathは失敗処理で削除しない。予約済みで別inodeの出力だけ。
+                if (
+                    this.stillAdmitted?.() !== false &&
+                    outputFilePath !== null &&
+                    outputSafe &&
+                    outputFilePath === reservedOutputFilePath
+                ) {
+                    this.log.encode.info(`delete encode output file: ${outputFilePath}`);
+                    // close済みかつ予約保持中に限る。外部プロセスとのpath置換は原子的には防げない。
+                    if (
+                        (await this.isDistinctOutput(inputFilePath, outputFilePath, reservedOutputFilePath)) &&
+                        this.stillAdmitted?.() !== false
+                    ) {
+                        await FileUtil.unlink(outputFilePath).catch(err => {
+                            this.log.encode.error(`delete encode output file failed: ${outputFilePath}`);
+                            this.log.encode.error(err);
+                        });
+                    }
+                }
+            }
+
+            // エンコードプロセスの終了を通知
+            const releaseReference = scope === null ? undefined : () => scope.finish();
+            handedOff = this.listener.emit(EncoderModel.ENCODE_FINISH_EVENT, isError, outputFilePath, releaseReference);
+            this.listener.removeAllListeners();
+        } finally {
+            if (reservedOutputFilePath !== null) this.fileManager.release(reservedOutputFilePath);
+            if (!handedOff && scope !== null) await scope.finish().catch(err => this.log.encode.error(err));
+        }
+    }
+
+    /** 表記 (大文字小文字や別名) が違っても、同じディレクトリなら true。 */
+    private async isSameDirectory(a: string, b: string): Promise<boolean> {
+        if (path.resolve(a) === path.resolve(b)) return true;
+        const [x, y] = await Promise.all([
+            fs.promises.stat(a, { bigint: true }),
+            fs.promises.stat(b, { bigint: true }),
+        ]);
+        return x.ino !== 0n && x.dev === y.dev && x.ino === y.ino;
+    }
+
+    /**
+     * 出力が元TSのaliasや予約ディレクトリ外なら登録・削除しない。
+     * 出力先を予約しないコマンド (suffix 無し) は、申告されたファイルをそのまま扱う。
+     */
+    private async isDistinctOutput(input: string, output: string, reserved: string | null): Promise<boolean> {
+        try {
+            if (path.resolve(input) === path.resolve(output)) return false;
+            if (reserved !== null && !(await this.isSameDirectory(path.dirname(output), path.dirname(reserved))))
+                return false;
+            const [source, target] = await Promise.all([fs.promises.stat(input), fs.promises.lstat(output)]);
+            return target.isFile() && (source.dev !== target.dev || source.ino !== target.ino);
+        } catch {
+            return false;
+        }
     }
 
     /**
@@ -541,33 +606,6 @@ class EncoderModel implements IEncoderModel {
         }
 
         return true;
-    }
-
-    /**
-     * 出力先が元録画と同じパスまたは同じ inode を指すかを判定する。
-     * 同じ物理ファイルなら失敗扱いにして後段の出力掃除でも unlink しない。
-     * @param outputFilePath 出力先
-     * @return 元録画と同一の物理ファイルなら true
-     */
-    private async isSamePhysicalFile(outputFilePath: string): Promise<boolean> {
-        const sourceFilePath = this.inputFilePath;
-        if (sourceFilePath === null) return false;
-
-        const normalizePath = (filePath: string): string => {
-            const resolved = path.resolve(filePath);
-            return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-        };
-        if (normalizePath(sourceFilePath) === normalizePath(outputFilePath)) return true;
-
-        try {
-            const [sourceStats, outputStats] = await Promise.all([
-                FileUtil.stat(sourceFilePath),
-                FileUtil.stat(outputFilePath),
-            ]);
-            return sourceStats.dev === outputStats.dev && sourceStats.ino === outputStats.ino;
-        } catch {
-            return false;
-        }
     }
 
     /**

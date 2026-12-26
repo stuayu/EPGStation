@@ -203,11 +203,11 @@ export default class EitPresentParser {
      * @param section: Buffer
      * @return EitPresentEvent[] section 内の present / following
      */
-    private static parseSection(section: Buffer, options: EitPresentParserOptions): EitPresentEvent[] {
+    public static parseSection(section: Buffer, options: EitPresentParserOptions): EitPresentEvent[] {
         // table_id(1) section_length(2) service_id(2) version(1) section_number(1)
         // last_section_number(1) transport_stream_id(2) original_network_id(2)
         // segment_last_section_number(1) last_table_id(1) = 14 byte
-        if (section.length < 14 + 12 + 4) {
+        if (section.length < 14 + 12 + 4 || section[0] !== EitPresentParser.TABLE_ID_EIT_PF_ACTUAL) {
             return [];
         }
 

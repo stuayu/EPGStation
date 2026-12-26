@@ -1,9 +1,31 @@
+import { assertNoAutoEncodeHold } from './AutoEncodeRestoreGuard';
 import type { QueryRunner } from 'typeorm';
 import { withRestoreTransaction } from '../../DBRestoreUtil';
+import AutoEncodeOutbox from '../../db/entities/AutoEncodeOutbox';
+import {
+    autoEncodeBlocksDeletion,
+    discardAutoEncode,
+    releaseAutoEncodeSource,
+    localAutoEncodeOwner,
+    OutboxFinish,
+    persistAutoEncodeFinish,
+    persistAutoEncodeReview,
+    autoEncodeHoldsFile,
+    discardAutoEncodeForFile,
+} from '../service/encode/AutoEncodeHandoff';
+import RecordingContinuationIndex from '../../db/entities/RecordingContinuationIndex';
+import {
+    RecordingContinuationPlan,
+    ContinuationIdentity,
+    parseContinuationPlan,
+    parseContinuationIdentity,
+    continuationOrdinal,
+} from '../operator/recording/RecordingContinuationPlan';
 import { inject, injectable } from 'inversify';
-import { Brackets, DataSource, In, IsNull, Not, SelectQueryBuilder } from 'typeorm';
+import { Brackets, DataSource, In, IsNull, MoreThan, Not, Raw, SelectQueryBuilder } from 'typeorm';
 import * as apid from '../../../api';
 import Recorded from '../../db/entities/Recorded';
+import { PRESERVED_END_REASONS } from '../operator/storage/StorageDeletionPolicy';
 import RecordedSeriesLink from '../../db/entities/RecordedSeriesLink';
 import Series from '../../db/entities/Series';
 import SeriesPendingMatch from '../../db/entities/SeriesPendingMatch';
@@ -11,6 +33,15 @@ import SeriesEpisode from '../../db/entities/SeriesEpisode';
 import SeriesRepairRecord from '../../db/entities/SeriesRepairRecord';
 import Thumbnail from '../../db/entities/Thumbnail';
 import VideoFile from '../../db/entities/VideoFile';
+import StorageRecoveryReceipt from '../../db/entities/StorageRecoveryReceipt';
+import StorageRecoveryRepublishReceipt from '../../db/entities/StorageRecoveryRepublishReceipt';
+import {
+    RecoveryEvidence,
+    parseRecoveryEvidence,
+    recoveryPath,
+    sameRecoveryLocation,
+    recoveryTimeMatches,
+} from '../operator/storage/StorageRecoveryEvidence';
 import WatchHistory from '../../db/entities/WatchHistory';
 import DropLogFile from '../../db/entities/DropLogFile';
 import RecordingSession from '../../db/entities/RecordingSession';
@@ -38,6 +69,13 @@ import IRecordedDB, {
     SeriesRepairFilter,
 } from './IRecordedDB';
 import IRecordedTagDB from './IRecordedTagDB';
+
+// MySQL commonly uses a case/accent-insensitive TEXT collation. Recovery evidence
+// is an immutable byte snapshot, not user-facing prose. Keep the compare bound.
+const exactRecoveryText = (connection: DataSource, expected: string, parameter: string) =>
+    connection.options?.type === 'mysql'
+        ? Raw<string>(column => `CAST(${column} AS BINARY) = CAST(:${parameter} AS BINARY)`, { [parameter]: expected })
+        : expected;
 
 @injectable()
 export default class RecordedDB implements IRecordedDB {
@@ -77,6 +115,7 @@ export default class RecordedDB implements IRecordedDB {
                 await queryRunner.manager.createQueryBuilder().delete().from(RecordedSeriesLink).execute();
                 await queryRunner.manager.createQueryBuilder().delete().from(SeriesPendingMatch).execute();
                 await queryRunner.manager.createQueryBuilder().delete().from(Recorded).execute();
+                await assertNoAutoEncodeHold(queryRunner);
                 for (const item of items) await queryRunner.manager.insert(Recorded, item);
             });
         } catch (error) {
@@ -134,6 +173,569 @@ export default class RecordedDB implements IRecordedDB {
      * @param values: RecordedResultUpdateValues
      * @return Promise<void>
      */
+    public async countPendingStoragePublications(): Promise<number> {
+        const connection = await this.op.getConnection();
+        return connection.getRepository(Recorded).countBy({ isRecording: false, endReason: 'storage-publish-failed' });
+    }
+
+    public async findPendingStoragePublications(afterId: number, limit: number): Promise<Recorded[]> {
+        const connection = await this.op.getConnection();
+        const rows = await connection.getRepository(Recorded).find({
+            where: {
+                id: MoreThan(afterId),
+                isRecording: false,
+                endReason: 'storage-publish-failed',
+                recordingStatus: In(['completed', 'partial']),
+            },
+            order: { id: 'ASC' },
+            take: limit,
+            relations: { videoFiles: true },
+        });
+        return rows;
+    }
+
+    public async planRecordingContinuation(plan: RecordingContinuationPlan): Promise<void> {
+        const json = JSON.stringify(plan);
+        const p = parseContinuationPlan(json);
+        const connection = await this.op.getConnection();
+        await connection.transaction(async manager => {
+            const recorded = await manager.findOneBy(Recorded, { id: p.recordedId });
+            const video = await manager.findOneBy(VideoFile, { id: p.videoFileId });
+            const session = await manager.findOneBy(RecordingSession, { id: p.sessionId });
+            if (
+                !recorded ||
+                recorded.isRecording !== true ||
+                recorded.reserveId !== p.reserveId ||
+                !video ||
+                video.recordedId !== p.recordedId ||
+                video.type !== 'ts' ||
+                video.isExternalFile !== false ||
+                !session ||
+                session.recordedId !== p.recordedId ||
+                session.reserveId !== p.reserveId
+            )
+                throw new Error('RecordingContinuationOwnerChanged');
+            const ordinal = continuationOrdinal(p);
+            const latest = await manager.findOne(RecordingContinuationIndex, {
+                where: { recordedId: p.recordedId },
+                order: { segmentNo: 'DESC' },
+            });
+            if (
+                ordinal === 2
+                    ? latest !== null
+                    : latest === null ||
+                      latest.segmentNo !== ordinal - 1 ||
+                      latest.sessionId !== p.sessionId ||
+                      !['opened', 'closed'].includes(latest.state)
+            )
+                throw new Error('RecordingContinuationOrdinalChanged');
+            if (ordinal > 2 && latest !== null) {
+                const previous = parseContinuationPlan(latest.planJson);
+                if (
+                    previous.root !== p.root ||
+                    previous.rootDevice !== p.rootDevice ||
+                    previous.rootInode !== p.rootInode ||
+                    previous.marker !== p.marker ||
+                    previous.destinationName !== p.destinationName ||
+                    previous.primaryDevice !== p.primaryDevice ||
+                    previous.videoFileId !== p.videoFileId ||
+                    previous.reserveId !== p.reserveId ||
+                    p.primaryDevice === undefined ||
+                    previous.primaryInode !== p.primaryInode
+                )
+                    throw new Error('RecordingContinuationOwnerChanged');
+            }
+            const result = await manager.update(
+                Recorded,
+                { id: p.recordedId, isRecording: true, reserveId: p.reserveId },
+                { endReason: 'storage-segmented', recordingStatus: 'partial' },
+            );
+            if (result.affected !== 1) throw new Error('RecordingContinuationOwnerChanged');
+            await manager.insert(RecordingContinuationIndex, {
+                recordedId: p.recordedId,
+                segmentNo: ordinal,
+                sessionId: p.sessionId,
+                planJson: json,
+                state: 'planned',
+                identityJson: null,
+                observedSize: null,
+                updatedAt: Date.now(),
+            });
+        });
+    }
+
+    public async openRecordingContinuation(
+        plan: RecordingContinuationPlan,
+        identity: ContinuationIdentity,
+    ): Promise<void> {
+        const json = JSON.stringify(plan);
+        const p = parseContinuationPlan(json);
+        const ident = JSON.stringify(parseContinuationIdentity(JSON.stringify(identity)));
+        const connection = await this.op.getConnection();
+        const result = await connection.getRepository(RecordingContinuationIndex).update(
+            {
+                recordedId: p.recordedId,
+                segmentNo: continuationOrdinal(p),
+                sessionId: p.sessionId,
+                planJson: json,
+                state: 'planned',
+                identityJson: IsNull(),
+            },
+            { identityJson: ident, state: 'opened', updatedAt: Date.now() },
+        );
+        if (result.affected !== 1) throw new Error('RecordingContinuationStateChanged');
+    }
+
+    public async closeRecordingContinuation(
+        plan: RecordingContinuationPlan,
+        identity: ContinuationIdentity,
+        size: number,
+    ): Promise<void> {
+        const json = JSON.stringify(plan);
+        const p = parseContinuationPlan(json);
+        const ident = JSON.stringify(parseContinuationIdentity(JSON.stringify(identity)));
+        if (!Number.isSafeInteger(size) || size <= 0 || size % 188 !== 0) throw new Error('InvalidContinuationSize');
+        const connection = await this.op.getConnection();
+        const result = await connection.getRepository(RecordingContinuationIndex).update(
+            {
+                recordedId: p.recordedId,
+                segmentNo: continuationOrdinal(p),
+                sessionId: p.sessionId,
+                planJson: json,
+                state: 'opened',
+                identityJson: ident,
+                observedSize: IsNull(),
+            },
+            { state: 'closed', observedSize: size, updatedAt: Date.now() },
+        );
+        if (result.affected !== 1) throw new Error('RecordingContinuationStateChanged');
+    }
+
+    public async findRecordingContinuation(
+        recordedId: number,
+        sessionId?: number,
+    ): Promise<RecordingContinuationIndex | null> {
+        return (await this.op.getConnection()).getRepository(RecordingContinuationIndex).findOne({
+            where: sessionId === undefined ? { recordedId } : { recordedId, sessionId },
+            order: { segmentNo: 'DESC' },
+        });
+    }
+
+    public async findContinuationReserveIds(): Promise<number[]> {
+        const connection = await this.op.getConnection();
+        // JSONに保存した予約IDを正とする。セッション/録画が消えても保全証跡は残る。
+        const rows = await connection
+            .getRepository(RecordingContinuationIndex)
+            .find({ select: { planJson: true, recordedId: true, sessionId: true, segmentNo: true } });
+        const ids = new Set<number>();
+        for (const row of rows) {
+            const plan = parseContinuationPlan(row.planJson);
+            if (
+                plan.recordedId !== row.recordedId ||
+                plan.sessionId !== row.sessionId ||
+                continuationOrdinal(plan) !== row.segmentNo
+            )
+                throw new Error('InvalidContinuationIndex');
+            ids.add(plan.reserveId);
+        }
+        return [...ids];
+    }
+
+    public async findRecordingContinuations(
+        recordedId: number,
+        sessionId: number,
+    ): Promise<RecordingContinuationIndex[]> {
+        return (await this.op.getConnection())
+            .getRepository(RecordingContinuationIndex)
+            .find({ where: { recordedId, sessionId }, order: { segmentNo: 'ASC' }, take: 8 });
+    }
+
+    public async countStorageRecoveryReceipts(): Promise<number> {
+        return (await this.op.getConnection()).getRepository(StorageRecoveryReceipt).count();
+    }
+
+    public async findStorageRecoveryReceipts(): Promise<StorageRecoveryReceipt[]> {
+        return (await this.op.getConnection()).getRepository(StorageRecoveryReceipt).find();
+    }
+
+    public async findStorageRecoveryReceipt(id: number): Promise<StorageRecoveryReceipt | null> {
+        return (await this.op.getConnection()).getRepository(StorageRecoveryReceipt).findOneBy({ id });
+    }
+
+    public async findStorageRecoveryReviewReceipt(): Promise<StorageRecoveryReceipt | null> {
+        const repo = (await this.op.getConnection()).getRepository(StorageRecoveryReceipt);
+        return (
+            (await repo.findOne({ where: { reclaimState: 'reclaiming' }, order: { id: 'ASC' } })) ??
+            (await repo.findOne({ where: { reclaimState: 'retained' }, order: { id: 'ASC' } })) ??
+            (await repo.findOne({
+                where: { reclaimState: In(['review-retained', 'review-missing']) },
+                order: { reviewedAt: 'DESC', id: 'DESC' },
+            })) ??
+            repo.findOne({ where: { reclaimState: 'republished' }, order: { id: 'DESC' } })
+        );
+    }
+
+    public async beginStorageRecoveryReclaim(receipt: StorageRecoveryReceipt, startedAt: number): Promise<void> {
+        const evidence = parseRecoveryEvidence(receipt.evidenceJson);
+        if (
+            receipt.recordedId !== evidence.recordedId ||
+            receipt.videoFileId !== evidence.videoFileId ||
+            !Number.isSafeInteger(startedAt) ||
+            startedAt < evidence.verifiedAt
+        )
+            throw new Error('StorageRecoveryReclaimMismatch');
+        const connection = await this.op.getConnection();
+        await connection.transaction(async manager => {
+            const recorded = await manager.findOneBy(Recorded, { id: receipt.recordedId });
+            const video = await manager.findOneBy(VideoFile, { id: receipt.videoFileId });
+            if (
+                recorded === null ||
+                recorded.isRecording !== false ||
+                recorded.isProtected !== false ||
+                recorded.endReason !== 'storage-publish-recovered' ||
+                !['completed', 'partial'].includes(recorded.recordingStatus ?? '') ||
+                video === null ||
+                video.recordedId !== recorded.id ||
+                video.isExternalFile !== false ||
+                video.type !== 'ts' ||
+                video.parentDirectoryName !== evidence.destination.name ||
+                video.filePath !== evidence.destination.relativePath ||
+                Number(video.size) !== evidence.size
+            )
+                throw new Error('StorageRecoveryReclaimDestinationChanged');
+            const result = await manager.update(
+                StorageRecoveryReceipt,
+                {
+                    id: receipt.id,
+                    videoFileId: receipt.videoFileId,
+                    recordedId: receipt.recordedId,
+                    evidenceJson: exactRecoveryText(connection, receipt.evidenceJson, 'recoveryEvidence'),
+                    reclaimState: 'retained',
+                    reclaimStartedAt: IsNull(),
+                    reclaimedAt: IsNull(),
+                    reviewedAt: IsNull(),
+                },
+                { reclaimState: 'reclaiming', reclaimStartedAt: startedAt },
+            );
+            if (result.affected !== 1) throw new Error('StorageRecoveryReclaimStateChanged');
+        });
+    }
+
+    public async reviewStorageRecoveryReclaim(
+        receipt: StorageRecoveryReceipt,
+        mode: 'retained' | 'missing',
+        reviewedAt: number,
+    ): Promise<void> {
+        const evidence = parseRecoveryEvidence(receipt.evidenceJson);
+        const startedAt = Number(receipt.reclaimStartedAt);
+        if (
+            receipt.reclaimState !== 'reclaiming' ||
+            receipt.reclaimStartedAt === null ||
+            receipt.reclaimedAt !== null ||
+            receipt.reviewedAt !== null ||
+            receipt.recordedId !== evidence.recordedId ||
+            receipt.videoFileId !== evidence.videoFileId ||
+            Number(receipt.verifiedAt) !== evidence.verifiedAt ||
+            !Number.isSafeInteger(startedAt) ||
+            startedAt < evidence.verifiedAt ||
+            !Number.isSafeInteger(reviewedAt) ||
+            reviewedAt < startedAt ||
+            !['retained', 'missing'].includes(mode)
+        )
+            throw new Error('StorageRecoveryReviewMismatch');
+        const connection = await this.op.getConnection();
+        await connection.transaction(async manager => {
+            const recorded = await manager.findOneBy(Recorded, { id: receipt.recordedId });
+            const video = await manager.findOneBy(VideoFile, { id: receipt.videoFileId });
+            if (
+                recorded === null ||
+                recorded.isRecording !== false ||
+                recorded.endReason !== 'storage-publish-recovered' ||
+                !['completed', 'partial'].includes(recorded.recordingStatus ?? '') ||
+                video === null ||
+                video.recordedId !== recorded.id ||
+                video.isExternalFile !== false ||
+                video.type !== 'ts' ||
+                video.parentDirectoryName !== evidence.destination.name ||
+                video.filePath !== evidence.destination.relativePath ||
+                Number(video.size) !== evidence.size
+            )
+                throw new Error('StorageRecoveryReviewDestinationChanged');
+            const result = await manager.update(
+                StorageRecoveryReceipt,
+                {
+                    id: receipt.id,
+                    videoFileId: receipt.videoFileId,
+                    recordedId: receipt.recordedId,
+                    evidenceJson: exactRecoveryText(connection, receipt.evidenceJson, 'recoveryEvidence'),
+                    reclaimState: 'reclaiming',
+                    reclaimStartedAt: startedAt,
+                    reclaimedAt: IsNull(),
+                    reviewedAt: IsNull(),
+                },
+                { reclaimState: mode === 'retained' ? 'review-retained' : 'review-missing', reviewedAt },
+            );
+            if (result.affected !== 1) throw new Error('StorageRecoveryReviewStateChanged');
+        });
+    }
+
+    public async finishStorageRecoveryReclaim(
+        receipt: StorageRecoveryReceipt,
+        startedAt: number,
+        finishedAt: number,
+    ): Promise<void> {
+        if (!Number.isSafeInteger(finishedAt) || finishedAt < startedAt)
+            throw new Error('StorageRecoveryReclaimClockChanged');
+        const connection = await this.op.getConnection();
+        const result = await connection.getRepository(StorageRecoveryReceipt).update(
+            {
+                id: receipt.id,
+                recordedId: receipt.recordedId,
+                videoFileId: receipt.videoFileId,
+                evidenceJson: exactRecoveryText(connection, receipt.evidenceJson, 'recoveryEvidence'),
+                reclaimState: 'reclaiming',
+                reclaimStartedAt: startedAt,
+                reclaimedAt: IsNull(),
+                reviewedAt: IsNull(),
+            },
+            { reclaimState: 'reclaimed', reclaimedAt: finishedAt },
+        );
+        if (result.affected !== 1) throw new Error('StorageRecoveryReclaimStateChanged');
+    }
+
+    public async commitStoragePublication(
+        recordedId: number,
+        videoFileId: number,
+        oldPath: string,
+        destinationName: string,
+        destinationPath: string,
+        size: number,
+        evidence: RecoveryEvidence,
+    ): Promise<void> {
+        const json = JSON.stringify(evidence);
+        const proof = parseRecoveryEvidence(json);
+        if (
+            proof.recordedId !== recordedId ||
+            proof.videoFileId !== videoFileId ||
+            proof.size !== size ||
+            recoveryPath(proof.source.root, oldPath) !== recoveryPath(proof.source.root, proof.source.relativePath) ||
+            proof.destination.name !== destinationName ||
+            proof.destination.relativePath !== destinationPath
+        )
+            throw new Error('StoragePublicationEvidenceMismatch');
+        const connection = await this.op.getConnection();
+        await connection.transaction(async manager => {
+            // 予約消滅・並行編集・二重commitを拒否する。失敗時は両更新ともrollback。
+            const result = await manager.update(
+                Recorded,
+                {
+                    id: recordedId,
+                    isRecording: false,
+                    endReason: 'storage-publish-failed',
+                    recordingStatus: In(['completed', 'partial']),
+                },
+                { endReason: 'storage-publish-recovered' },
+            );
+            if (result.affected !== 1) throw new Error('StoragePublicationStateChanged');
+            const conflicting = await manager.countBy(VideoFile, {
+                id: Not(videoFileId),
+                parentDirectoryName: destinationName,
+                filePath: destinationPath,
+            });
+            if (conflicting !== 0) throw new Error('StoragePublicationDestinationReferenced');
+            const files = await manager.findBy(VideoFile, { recordedId });
+            if (files.length !== 1 || files[0].id !== videoFileId) throw new Error('StoragePublicationFilesChanged');
+            const video = await manager.update(
+                VideoFile,
+                {
+                    id: videoFileId,
+                    recordedId,
+                    parentDirectoryName: exactRecoveryText(connection, 'tmp', 'expectedDirectory'),
+                    filePath: exactRecoveryText(connection, oldPath, 'expectedPath'),
+                    isExternalFile: false,
+                    type: 'ts',
+                },
+                { parentDirectoryName: destinationName, filePath: destinationPath, size },
+            );
+            if (video.affected !== 1) throw new Error('StoragePublicationPathChanged');
+            // 証跡登録不能なら録画状態・動画path更新もrollbackする。
+            await manager.insert(StorageRecoveryReceipt, {
+                recordedId,
+                videoFileId,
+                verifiedAt: proof.verifiedAt,
+                evidenceJson: json,
+            });
+        });
+    }
+
+    public async findStorageRecoveryRepublishReceipts(): Promise<StorageRecoveryRepublishReceipt[]> {
+        return (await this.op.getConnection()).getRepository(StorageRecoveryRepublishReceipt).find();
+    }
+
+    public async findStorageRecoveryRepublishReceipt(
+        receiptId: number,
+    ): Promise<StorageRecoveryRepublishReceipt | null> {
+        return (await this.op.getConnection()).getRepository(StorageRecoveryRepublishReceipt).findOneBy({ receiptId });
+    }
+
+    /** DB-only transaction; do not call from a runtime worker until global reference,
+     * idle, config and current filesystem evidence are all guarded. */
+    public async commitStorageRepublish(receipt: StorageRecoveryReceipt, evidence: RecoveryEvidence): Promise<void> {
+        const original = parseRecoveryEvidence(receipt.evidenceJson);
+        const json = JSON.stringify(evidence);
+        const proof = parseRecoveryEvidence(json);
+        if (
+            !Number.isSafeInteger(receipt.id) ||
+            receipt.id <= 0 ||
+            receipt.recordedId !== original.recordedId ||
+            receipt.videoFileId !== original.videoFileId ||
+            !recoveryTimeMatches(receipt.verifiedAt, original.verifiedAt) ||
+            receipt.reclaimState !== 'retained' ||
+            receipt.reclaimStartedAt !== null ||
+            receipt.reclaimedAt !== null ||
+            receipt.reviewedAt !== null ||
+            proof.recordedId !== original.recordedId ||
+            proof.videoFileId !== original.videoFileId ||
+            proof.size !== original.size ||
+            proof.sha256 !== original.sha256 ||
+            proof.verifiedAt < original.verifiedAt ||
+            original.source.marker === null ||
+            !sameRecoveryLocation(proof.source, original.source) ||
+            proof.destination.name === original.destination.name ||
+            proof.destination.root === original.destination.root ||
+            (proof.destination.identity.dev === original.destination.identity.dev &&
+                proof.destination.identity.ino === original.destination.identity.ino)
+        )
+            throw new Error('StorageRepublishEvidenceMismatch');
+        const connection = await this.op.getConnection();
+        // SERIALIZABLE protects cooperative database concurrency; the future runtime
+        // caller must still hold the Operator's exclusive reference before file work.
+        await connection.transaction('SERIALIZABLE', async manager => {
+            const changed = await manager.update(
+                StorageRecoveryReceipt,
+                {
+                    id: receipt.id,
+                    recordedId: receipt.recordedId,
+                    videoFileId: receipt.videoFileId,
+                    verifiedAt: original.verifiedAt,
+                    evidenceJson: exactRecoveryText(connection, receipt.evidenceJson, 'recoveryEvidence'),
+                    reclaimState: 'retained',
+                    reclaimStartedAt: IsNull(),
+                    reclaimedAt: IsNull(),
+                    reviewedAt: IsNull(),
+                },
+                { reclaimState: 'republished' },
+            );
+            if (changed.affected !== 1) throw new Error('StorageRepublishReceiptChanged');
+            const recorded = await manager.findOneBy(Recorded, { id: original.recordedId });
+            if (
+                recorded === null ||
+                recorded.isRecording !== false ||
+                recorded.isProtected !== false ||
+                recorded.endReason !== 'storage-publish-recovered' ||
+                !['completed', 'partial'].includes(recorded.recordingStatus ?? '')
+            )
+                throw new Error('StorageRepublishRecordingChanged');
+            const files = await manager.findBy(VideoFile, { recordedId: original.recordedId });
+            if (
+                files.length !== 1 ||
+                files[0].id !== original.videoFileId ||
+                files[0].parentDirectoryName !== original.destination.name ||
+                files[0].filePath !== original.destination.relativePath ||
+                files[0].type !== 'ts' ||
+                files[0].isExternalFile !== false ||
+                Number(files[0].size) !== original.size
+            )
+                throw new Error('StorageRepublishPathChanged');
+            const conflicts = await manager.countBy(VideoFile, {
+                id: Not(original.videoFileId),
+                parentDirectoryName: proof.destination.name,
+                filePath: proof.destination.relativePath,
+            });
+            if (conflicts !== 0) throw new Error('StorageRepublishDestinationReferenced');
+            const video = await manager.update(
+                VideoFile,
+                {
+                    id: original.videoFileId,
+                    recordedId: original.recordedId,
+                    parentDirectoryName: exactRecoveryText(connection, original.destination.name, 'expectedDirectory'),
+                    filePath: exactRecoveryText(connection, original.destination.relativePath, 'expectedPath'),
+                    type: 'ts',
+                    isExternalFile: false,
+                    size: original.size,
+                },
+                {
+                    parentDirectoryName: proof.destination.name,
+                    filePath: proof.destination.relativePath,
+                    size: proof.size,
+                },
+            );
+            if (video.affected !== 1) throw new Error('StorageRepublishPathChanged');
+            await manager.insert(StorageRecoveryRepublishReceipt, {
+                receiptId: receipt.id,
+                recordedId: original.recordedId,
+                videoFileId: original.videoFileId,
+                verifiedAt: proof.verifiedAt,
+                originalEvidenceJson: receipt.evidenceJson,
+                evidenceJson: json,
+            });
+        });
+    }
+
+    public async finishWithAutoEncode(input: OutboxFinish): Promise<void> {
+        const db = await this.op.getConnection(),
+            owner = localAutoEncodeOwner();
+        await this.promieRetry.run(() => persistAutoEncodeFinish(db, input, owner));
+    }
+    public async holdAutoEncodeForReview(input: OutboxFinish): Promise<void> {
+        await persistAutoEncodeReview(await this.op.getConnection(), input, localAutoEncodeOwner());
+    }
+    public async autoEncodeHoldsFile(recordedId: number, videoFileId: number): Promise<boolean> {
+        return autoEncodeHoldsFile(await this.op.getConnection(), recordedId, videoFileId);
+    }
+    public async discardAutoEncodeForFile(recordedId: number, videoFileId: number): Promise<void> {
+        await discardAutoEncodeForFile(await this.op.getConnection(), recordedId, videoFileId);
+    }
+    public async autoEncodeStatus(): Promise<apid.AutoEncodeStatus> {
+        const db = await this.op.getConnection(),
+            owner = localAutoEncodeOwner();
+        const result = {
+            pending: 0,
+            accepted: 0,
+            review: 0,
+            unknown: !owner,
+        };
+        if (!owner) return result;
+        const counts = await db
+            .getRepository(AutoEncodeOutbox)
+            .createQueryBuilder('o')
+            .select('o.state', 'state')
+            .addSelect('COUNT(*)', 'n')
+            .where('(o.owner = :owner OR (o.owner IS NULL AND o.state = :review))', { owner, review: 'review' })
+            .andWhere('o.state IN (:...states)', { states: ['pending', 'accepted', 'review'] })
+            .groupBy('o.state')
+            .getRawMany();
+        for (const r of counts) {
+            if (r.state === 'pending' || r.state === 'accepted' || r.state === 'review')
+                result[r.state as 'pending' | 'accepted' | 'review'] = Number(r.n);
+        }
+        return result;
+    }
+    public async autoEncodeBusy(): Promise<boolean> {
+        const repo = (await this.op.getConnection()).getRepository(AutoEncodeOutbox);
+        // 要確認は実行されないため含めない
+        return repo.existsBy({ state: In(['pending', 'accepted']) });
+    }
+    public async autoEncodeHold(recordedId?: number): Promise<boolean> {
+        return autoEncodeBlocksDeletion(await this.op.getConnection(), recordedId);
+    }
+    public async releaseAutoEncodeSource(recordedId: number, sourceId: number): Promise<void> {
+        await releaseAutoEncodeSource(await this.op.getConnection(), recordedId, sourceId);
+    }
+    public async discardAutoEncode(recordedId: number): Promise<void> {
+        await discardAutoEncode(await this.op.getConnection(), recordedId);
+    }
+
     public async updateRecordingResult(recordedId: apid.RecordedId, values: RecordedResultUpdateValues): Promise<void> {
         const connection = await this.op.getConnection();
         await this.promieRetry.run(() =>
@@ -655,10 +1257,11 @@ export default class RecordedDB implements IRecordedDB {
     }
 
     /**
-     * 一番古い番組を返す
+     * 自動削除の対象にする一番古い録画を返す (ID 順)
+     * @param excludeIds: 今回の周期で削除できなかった録画
      * @return Promise<Recorded | null>
      */
-    public async findOld(): Promise<Recorded | null> {
+    public async findOld(excludeIds: number[] = []): Promise<Recorded | null> {
         const connection = await this.op.getConnection();
 
         const queryBuilder = connection
@@ -666,13 +1269,26 @@ export default class RecordedDB implements IRecordedDB {
             .createQueryBuilder('recorded')
             .where({
                 isProtected: false,
+                isRecording: false,
             })
-            .orderBy('recorded.startAt', 'ASC')
             .orderBy('recorded.id', 'ASC')
             .leftJoinAndSelect('recorded.videoFiles', 'videoFiles')
             .leftJoinAndSelect('recorded.thumbnails', 'thumbnails')
             .leftJoinAndSelect('recorded.dropLogFile', 'dropLogFile')
             .leftJoinAndSelect('recorded.tags', 'tags');
+        queryBuilder.andWhere('(recorded.endReason IS NULL OR recorded.endReason NOT IN (:...preserved))', {
+            preserved: PRESERVED_END_REASONS,
+        });
+        // 自動エンコードの依頼が残る録画は、元ファイルを消さない
+        const held = queryBuilder
+            .subQuery()
+            .select('1')
+            .from(AutoEncodeOutbox, 'held')
+            .where('held.recordedId = recorded.id')
+            .andWhere('held.state <> :retired')
+            .getQuery();
+        queryBuilder.andWhere(`NOT EXISTS ${held}`, { retired: 'retired' });
+        if (excludeIds.length > 0) queryBuilder.andWhere('recorded.id NOT IN (:...excludeIds)', { excludeIds });
         const result = await this.promieRetry.run(() => {
             return queryBuilder.getOne();
         });

@@ -10,12 +10,14 @@ import ILoggerModel from '../../ILoggerModel';
 import IMirakurunClientModel from '../../IMirakurunClientModel';
 import LongTimer from '../../../util/LongTimer';
 import IRecordingStreamCreator, { RecordingStreamBackend } from './IRecordingStreamCreator';
+import { resolveReservationRuntimeConfig } from '../reservation/ReservationRuntimeConfig';
 import { resolveRecordingTimingConfig } from './RecordingTimingConfig';
 import { resolveRecordingRetryConfig } from './RecordingRetryPolicy';
 import BackendUrlRedactor from '../../backend/BackendUrlRedactor';
 import { DEFAULT_BACKEND_ID } from '../../backend/IBackendProvider';
 import { toMirakurunPriority } from '../reservation/ReservationPriorityUtil';
 import RecordingSourceLeaseManager from './RecordingSourceLeaseManager';
+import { waitForRecordingOpen } from './RecordingOpenDeadline';
 import TunerCompatibilityUtil from '../../../util/TunerCompatibilityUtil';
 import IBackendProvider from '../../backend/IBackendProvider';
 import IBackendRouter from '../../backend/IBackendRouter';
@@ -44,12 +46,14 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
     private mirakurunClientModel: IMirakurunClientModel;
     private backendRouter: IBackendRouter;
     private tuners: TunerStatus[] = [];
+    private tunerAllocationTail: Promise<void> = Promise.resolve();
+    private pendingOpen = new Map<number, AbortController>();
     private cleanupTimer: NodeJS.Timeout | null = null;
     // tuner 割当が無い競合予約も含め、service stream の寿命を stream 実体単位で管理する
     private streamIndex: { [key: number]: StreamSession } = {};
     // stream 取得前に届いた endAt 変更 (EPG 追従による延長など) を覚えておく
     private pendingEndAt: { [key: number]: number } = {};
-    // stream が切れても再接続先の tuner を保つ
+    // 配列位置ではなく Mirakurun の実 index を保持し、一覧変更後も再接続先を特定する
     private reserveTunerIndex: { [key: number]: number | null } = {};
     private closeReasonIndex = new WeakMap<http.IncomingMessage, Exclude<IRecordingStreamCreator.CloseReason, null>>();
     private sourceLeaseManager: RecordingSourceLeaseManager;
@@ -77,11 +81,23 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
      */
     public setTuner(tuners: mapid.TunerDevice[]): void {
         const previous = new Map(this.tuners.map(tuner => [tuner.index, tuner]));
-        this.tuners = tuners.map(tuner => ({
-            index: tuner.index,
-            types: tuner.types,
-            programs: previous.get(tuner.index)?.programs ?? [],
-        }));
+        const seen = new Set<number>();
+        const next: TunerStatus[] = [];
+        for (const tuner of tuners) {
+            if (!Number.isSafeInteger(tuner.index) || tuner.index < 0 || seen.has(tuner.index)) {
+                this.log.system.warn(`invalid or duplicate tuner index: ${tuner.index}`);
+                continue;
+            }
+            seen.add(tuner.index);
+            const old = previous.get(tuner.index);
+            if (old !== undefined) {
+                old.types = tuner.types;
+                next.push(old);
+            } else {
+                next.push({ index: tuner.index, types: tuner.types, programs: [] });
+            }
+        }
+        this.tuners = next;
 
         // 念の為 30 分毎ににゴミを削除
         if (this.cleanupTimer !== null) clearInterval(this.cleanupTimer);
@@ -107,12 +123,7 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
         return Object.keys(this.reserveTunerIndex)
             .map(reserveId => {
                 const id = Number(reserveId);
-                const tunerSlot = this.reserveTunerIndex[id];
-                return {
-                    reserveId: id,
-                    tunerIndex:
-                        tunerSlot === null || tunerSlot === undefined ? null : (this.tuners[tunerSlot]?.index ?? null),
-                };
+                return { reserveId: id, tunerIndex: this.reserveTunerIndex[id] ?? null };
             })
             .filter(
                 (assignment): assignment is { reserveId: number; tunerIndex: number } =>
@@ -151,82 +162,116 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
      */
     public async create(reserve: Reserve, abortSignal?: AbortSignal): Promise<http.IncomingMessage> {
         if (reserve.isConflict === true && this.configuration.getConfig().reservation?.scheduler === 'legacy') {
-            this.reserveTunerIndex[reserve.id] = null;
-            // tuner の割当がないのでそのままストリームを取得
-            const managedEnd = this.usesManagedEnd(reserve);
-            const stream = await this.getStream(reserve, abortSignal);
-            this.registerStream(reserve, stream, managedEnd);
-            return stream;
+            // legacy 競合予約も取得世代の管理は共通にする。
+            return this.openWithTunerAllocation(reserve, abortSignal, undefined, true);
         }
 
-        const tunerId = await this.getTunerId(reserve);
-        if (tunerId === null) {
-            this.reserveTunerIndex[reserve.id] = null;
-            // 割り当てられる tuner がなかった
-            this.log.system.warn(`TunerAssignmentError programId: ${reserve.id}`);
-            const managedEnd = this.usesManagedEnd(reserve);
-            const stream = await this.getStream(reserve, abortSignal);
-            this.registerStream(reserve, stream, managedEnd);
-            return stream;
-        }
-
-        this.reserveTunerIndex[reserve.id] = tunerId;
-
-        // stream 取得
-        const managedEnd = this.usesManagedEnd(reserve);
-        const stream = this.getStream(reserve, abortSignal);
-
-        // create tuner program
-        const tunerProgram: TunerProgram = {
-            reserve: reserve,
-            stream: null,
-        };
-
-        // tuner に追加
-        this.tuners[tunerId].programs.push(tunerProgram);
-
-        try {
-            // stream 登録
-            const s = await stream;
-            tunerProgram.stream = s;
-            this.registerStream(reserve, s, managedEnd);
-        } catch (err: any) {
-            const index = this.tuners[tunerId].programs.indexOf(tunerProgram);
-            if (index !== -1) this.tuners[tunerId].programs.splice(index, 1);
-            throw err;
-        }
-
-        return stream;
+        return this.openWithTunerAllocation(reserve, abortSignal);
     }
 
-    /** 同じ tuner 枠へ録画 stream を再接続する */
+    /** 同じ実 tuner index を優先するが、消失・競合時は再割当する。 */
     public async reconnect(reserve: Reserve, abortSignal?: AbortSignal): Promise<http.IncomingMessage> {
-        const tunerId = this.reserveTunerIndex[reserve.id];
-        const managedEnd = this.usesManagedEnd(reserve);
-        if (tunerId === null || tunerId === undefined) {
-            const stream = await this.getStream(reserve, abortSignal);
-            this.registerStream(reserve, stream, managedEnd);
-            return stream;
-        }
+        return this.openWithTunerAllocation(reserve, abortSignal, this.reserveTunerIndex[reserve.id]);
+    }
 
-        const tuner = this.tuners[tunerId];
-        if (tuner === undefined) throw new Error(`Recording tuner disappeared: ${tunerId}`);
-        const tunerProgram: TunerProgram = { reserve, stream: null };
-        tuner.programs.push(tunerProgram);
+    /** チューナー割当は EPGStation 内の台帳。物理チューナーの強制指定ではない。 */
+    private async openWithTunerAllocation(
+        reserve: Reserve,
+        abortSignal?: AbortSignal,
+        preferredIndex?: number | null,
+        skipAllocation = false,
+    ): Promise<http.IncomingMessage> {
+        this.pendingOpen.get(reserve.id)?.abort();
+        const controller = new AbortController();
+        this.pendingOpen.set(reserve.id, controller);
+        const abort = (): void => controller.abort();
+        if (abortSignal?.aborted) abort();
+        else abortSignal?.addEventListener('abort', abort, { once: true });
+        const ensureCurrent = (): void => {
+            if (controller.signal.aborted) throw new Error('Recording stream open aborted');
+        };
+        let allocation: { tuner: TunerStatus; program: TunerProgram } | null = null;
+        let opened = false;
         try {
-            const stream = await this.getStream(reserve, abortSignal);
-            tunerProgram.stream = stream;
+            ensureCurrent();
+            const managedEnd = this.usesManagedEnd(reserve);
+            if (skipAllocation) this.reserveTunerIndex[reserve.id] = null;
+            else allocation = await this.allocateTuner(reserve, preferredIndex, controller.signal);
+            ensureCurrent();
+            const stream = await this.getStream(reserve, controller.signal);
+            if (controller.signal.aborted) {
+                // 取消後に遅れて開いた上流・共有枝を登録しない。
+                if (this.streamIndex[reserve.id]?.stream !== stream) {
+                    this.closeStream(stream, 'obsolete');
+                    this.streamLeaseReleases.get(stream)?.();
+                    this.streamLeaseReleases.delete(stream);
+                }
+                ensureCurrent();
+            }
+            if (allocation !== null) allocation.program.stream = stream;
             this.registerStream(reserve, stream, managedEnd);
+            opened = true;
+            // 成功後も外部 abort を上流へ伝え、終了時にリスナーを解除する。
+            finished(stream, {}, () => abortSignal?.removeEventListener('abort', abort));
             return stream;
         } catch (err) {
-            const index = tuner.programs.indexOf(tunerProgram);
-            if (index !== -1) tuner.programs.splice(index, 1);
+            if (allocation !== null) {
+                const { tuner, program } = allocation;
+                const index = tuner.programs.indexOf(program);
+                if (index !== -1) tuner.programs.splice(index, 1);
+            }
             throw err;
+        } finally {
+            if (!opened) abortSignal?.removeEventListener('abort', abort);
+            if (this.pendingOpen.get(reserve.id) === controller) this.pendingOpen.delete(reserve.id);
+        }
+    }
+
+    private canShareTuner(tuner: TunerStatus, reserve: Reserve): boolean {
+        return (
+            TunerCompatibilityUtil.isTunerCompatibleWithChannelType(tuner.types, reserve.channelType) &&
+            tuner.programs.every(item => TunerCompatibilityUtil.isSamePhysicalChannel(item.reserve, reserve))
+        );
+    }
+
+    /** 選択と台帳登録を直列化。上流 stream の取得完了は待たない。 */
+    private async allocateTuner(
+        reserve: Reserve,
+        preferredIndex: number | null | undefined,
+        abortSignal?: AbortSignal,
+    ): Promise<{ tuner: TunerStatus; program: TunerProgram } | null> {
+        const previous = this.tunerAllocationTail;
+        let unlock!: () => void;
+        this.tunerAllocationTail = new Promise<void>(resolve => {
+            unlock = resolve;
+        });
+        await previous;
+        try {
+            if (abortSignal?.aborted) throw new Error('Recording tuner allocation aborted');
+            let tuner = this.tuners.find(item => item.index === preferredIndex && this.canShareTuner(item, reserve));
+            if (tuner === undefined) {
+                const tunerId = await this.getTunerId(reserve, abortSignal);
+                tuner = this.tuners.find(item => item.index === tunerId && this.canShareTuner(item, reserve));
+            }
+            if (abortSignal?.aborted) throw new Error('Recording tuner allocation aborted');
+            if (tuner === undefined) {
+                this.reserveTunerIndex[reserve.id] = null;
+                this.log.system.warn(`TunerAssignmentError reserveId: ${reserve.id}`);
+                return null;
+            }
+            const program: TunerProgram = { reserve, stream: null };
+            tuner.programs.push(program);
+            this.reserveTunerIndex[reserve.id] = tuner.index;
+            return { tuner, program };
+        } finally {
+            unlock();
         }
     }
 
     /** 録画終了後に予約の tuner・timer 台帳を解放する */
     public release(reserveId: number): void {
+        this.pendingOpen.get(reserveId)?.abort();
+        this.pendingOpen.delete(reserveId);
         const session = this.streamIndex[reserveId];
         session?.timer?.clear();
         delete this.streamIndex[reserveId];
@@ -242,122 +287,122 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
      * @param reserve: ReserveProgram
      * @return Promise<number | null>
      */
-    private async getTunerId(reserve: Reserve): Promise<number | null> {
+    private async getTunerId(reserve: Reserve, abortSignal?: AbortSignal): Promise<number | null> {
         const config = this.configuration.getConfig();
         if (config.reservation?.scheduler !== 'legacy') {
             const plannedIndex = reserve.plannedTunerIndex;
-            const index = this.tuners.findIndex(tuner => tuner.index === plannedIndex);
-            const selected = this.tuners[index];
-            if (
-                selected !== undefined &&
-                TunerCompatibilityUtil.isTunerCompatibleWithChannelType(selected.types, reserve.channelType)
-            ) {
-                if (
-                    selected.programs.length === 0 ||
-                    selected.programs.every(item => item.reserve.channel === reserve.channel)
-                )
-                    return index;
+            const selected = this.tuners.find(tuner => tuner.index === plannedIndex);
+            if (selected !== undefined && this.canShareTuner(selected, reserve)) return selected.index;
 
-                // 既存の末尾欠け条件だけで明け渡し、開始済みの非 allowEndLack 録画を奪わない。
-                const now = Date.now();
-                const allowedEndLackMs = IRecordingStreamCreator.PREP_TIME;
-                if (
-                    selected.programs.every(
-                        item => item.reserve.allowEndLack === true && item.reserve.endAt - now <= allowedEndLackMs,
-                    )
-                ) {
-                    for (const item of selected.programs) {
-                        if (item.stream !== null) this.closeStream(item.stream, 'tuner-handoff');
-                    }
-                    selected.programs = [];
-                    return index;
-                }
-            }
-
-            const fallbackIndex = await this.findFirstFitTuner(reserve);
+            const fallbackIndex = await this.findFirstFitTuner(reserve, abortSignal, plannedIndex);
             this.log.system.info(
                 `planner tuner fallback: reserveId=${reserve.id}, plannedTunerIndex=${plannedIndex ?? 'null'}, tunerIndex=${fallbackIndex ?? 'none'}`,
             );
             return fallbackIndex;
         }
 
-        return this.findFirstFitTuner(reserve);
+        return this.findFirstFitTuner(reserve, abortSignal);
     }
 
-    private async findFirstFitTuner(reserve: Reserve): Promise<number | null> {
-        // tuner に空きがないかチェック
-        for (let i = 0; i < this.tuners.length; i++) {
-            // tuner の放送波が一致 && 録画していない or channel が同一
-            if (
-                TunerCompatibilityUtil.isTunerCompatibleWithChannelType(this.tuners[i].types, reserve.channelType) &&
-                (this.tuners[i].programs.length === 0 || this.tuners[i].programs[0].reserve.channel === reserve.channel)
-            ) {
-                return i;
-            }
+    private async findFirstFitTuner(
+        reserve: Reserve,
+        abortSignal?: AbortSignal,
+        preferredIndex?: number | null,
+    ): Promise<number | null> {
+        if (abortSignal?.aborted) return null;
+        // 空き・同一 TS を優先し、他のチューナーが空いている間は録画の末尾を切らない。
+        for (const tuner of this.tuners) {
+            if (this.canShareTuner(tuner, reserve)) return tuner.index;
         }
 
-        // 末尾を削ることで終了できる tuner を探す。
-        // ここの閾値は「許容できる末尾欠け」であって張り付き時間ではない。
-        // prepRecSec に連動させると、張り付きを延ばした分だけ実行中の
-        // allowEndLack 録画の末尾を切り落としてしまう
-        const now = new Date().getTime();
-        const allowedEndLackMs = IRecordingStreamCreator.PREP_TIME;
-        for (let i = 0; i < this.tuners.length; i++) {
-            if (TunerCompatibilityUtil.isTunerCompatibleWithChannelType(this.tuners[i].types, reserve.channelType)) {
-                let isOk = true;
-                for (const p of this.tuners[i].programs) {
-                    if (p.reserve.allowEndLack === false || p.reserve.endAt - now > allowedEndLackMs) {
-                        isOk = false;
-                        break;
-                    }
-                }
-
-                // 末尾が削れない or 終了時刻が合わない
-                if (isOk === false) {
-                    continue;
-                }
-
-                // Mirakurun から最新の番組情報を取得して延長がないか確認
-                const mirakurun = this.mirakurunClientModel.getClient();
-                for (const p of this.tuners[i].programs) {
-                    // 時刻指定予約はスキップ
-                    if (p.reserve.programId === null) {
-                        continue;
-                    }
-
-                    try {
-                        const newProgram = await mirakurun.getProgram(p.reserve.programId);
-                        if (newProgram.startAt + newProgram.duration - now > allowedEndLackMs) {
-                            // 延長があった
-                            isOk = false;
-                            break;
-                        }
-                    } catch (err: any) {
-                        this.log.system.warn(`tuner program get error: ${p.reserve.id}`);
-                    }
-                }
-
-                // 延長があった
-                if (isOk === false) {
-                    continue;
-                }
-
-                // ストリーム停止
-                for (const p of this.tuners[i].programs) {
-                    if (p.stream !== null) {
-                        this.closeStream(p.stream, 'tuner-handoff');
-                    }
-                }
-
-                // program 削除
-                this.tuners[i].programs = [];
-
-                return i;
-            }
+        // すべての候補について合計 3 秒まで最新 EPG を待つ。台帳の割当ロックを無期限に保持しない。
+        const deadline =
+            Date.now() + resolveReservationRuntimeConfig(this.configuration.getConfig()).tunerHandoffEpgTimeoutMs;
+        const candidates = [...this.tuners].sort(
+            (a, b) => Number(b.index === preferredIndex) - Number(a.index === preferredIndex),
+        );
+        for (const tuner of candidates) {
+            if (abortSignal?.aborted || Date.now() >= deadline) break;
+            if (await this.tryHandoff(tuner, reserve, deadline, abortSignal)) return tuner.index;
         }
-
-        // 割り当てられる tuner が無かった
         return null;
+    }
+
+    /** 末尾欠けを明示許可され、かつ最新 EPG でも終了直前である場合だけ明け渡す。 */
+    private async tryHandoff(
+        tuner: TunerStatus,
+        reserve: Reserve,
+        deadline: number,
+        abortSignal?: AbortSignal,
+    ): Promise<boolean> {
+        const maxLossMs = resolveReservationRuntimeConfig(this.configuration.getConfig()).tunerHandoffMaxTailLossMs;
+        if (maxLossMs === 0) return false;
+        const occupants = tuner.programs.map(program => ({
+            program,
+            reserve: program.reserve,
+            startAt: program.reserve.startAt,
+            endAt: program.reserve.endAt,
+            programId: program.reserve.programId,
+            stream: program.stream,
+        }));
+        const eligible = (): boolean =>
+            !abortSignal?.aborted &&
+            this.tuners.includes(tuner) &&
+            TunerCompatibilityUtil.isTunerCompatibleWithChannelType(tuner.types, reserve.channelType) &&
+            occupants.length > 0 &&
+            tuner.programs.length === occupants.length &&
+            occupants.every(
+                (item, index) =>
+                    tuner.programs[index] === item.program &&
+                    item.program.reserve === item.reserve &&
+                    item.program.reserve.startAt === item.startAt &&
+                    item.program.reserve.endAt === item.endAt &&
+                    item.program.reserve.programId === item.programId &&
+                    item.program.stream === item.stream &&
+                    item.stream !== null &&
+                    item.reserve.allowEndLack === true &&
+                    item.reserve.isTimeUndefined !== true &&
+                    Number.isFinite(item.endAt) &&
+                    item.endAt - Date.now() <= maxLossMs,
+            );
+        if (!eligible()) return false;
+        for (const item of occupants) {
+            // 時刻指定は予約時刻を正とする。番組指定は最新 EPG の確定終了時刻が必要。
+            if (item.programId === null) continue;
+            if (this.getStreamBackend(item.stream!)?.backendId !== DEFAULT_BACKEND_ID) return false;
+            const remaining = deadline - Date.now();
+            if (remaining <= 0 || !eligible()) return false;
+            let timer: NodeJS.Timeout | undefined;
+            try {
+                const current = await Promise.race([
+                    this.mirakurunClientModel.getClient().getProgram(item.programId),
+                    new Promise<null>(resolve => {
+                        timer = setTimeout(() => resolve(null), remaining);
+                    }),
+                ]);
+                if (
+                    current === null ||
+                    current.id !== item.programId ||
+                    !Number.isFinite(current.startAt) ||
+                    !Number.isFinite(current.duration) ||
+                    current.duration <= 1 ||
+                    current.startAt !== item.startAt ||
+                    current.startAt + current.duration !== item.endAt ||
+                    current.startAt + current.duration - Date.now() > maxLossMs
+                )
+                    return false;
+            } catch {
+                this.log.system.warn(`tuner program get error: ${item.reserve.id}`);
+                return false;
+            } finally {
+                if (timer !== undefined) clearTimeout(timer);
+            }
+        }
+        // 待機中の予約延長・一覧更新・キャンセル後に古い情報で録画を止めない。
+        if (!eligible()) return false;
+        for (const item of occupants) this.closeStream(item.stream!, 'tuner-handoff');
+        tuner.programs = [];
+        return true;
     }
 
     /**
@@ -391,13 +436,18 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
             if (config.recording?.programStreamMode === 'program') {
                 // 番組単位の取得は既定の Mirakurun だけで行う (追加バックエンドは番組取得を持たない前提)
                 const provider = this.backendRouter.selectPrimaryForStream(reserve.channelId, 'record');
-                const stream = provider.getProgramStream({
-                    programId: reserve.programId,
-                    decode: true,
-                    priority: priority,
-                    signal: abortSignal,
-                    purpose: 'record',
-                }) as Promise<http.IncomingMessage>;
+                const stream = waitForRecordingOpen(
+                    provider.getProgramStream({
+                        programId: reserve.programId,
+                        decode: true,
+                        priority: priority,
+                        signal: abortSignal,
+                        purpose: 'record',
+                    }) as Promise<http.IncomingMessage>,
+                    this.connectTimeoutMs(),
+                    abortSignal,
+                    late => this.closeStream(late, 'obsolete'),
+                );
                 if (this.backendRouter.hasAdditionalBackends?.() !== true) return stream;
                 return stream.then(result => {
                     this.retainUpstream(result, provider.id, abortSignal);
@@ -454,20 +504,31 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
         for (let index = 0; index < candidates.length; index++) {
             const provider = candidates[index];
             const isLast = index === candidates.length - 1;
+            const owner = Symbol(provider.id);
             // 録画の中止後は別の候補を開かない (単独の既定は従来どおり呼び出し先に任せる)
             if (failover === true && isAborted()) break;
             // 既定の Mirakurun は useForRecording に関係なく先頭に置くため、遮断器の試行権は取らない
             if (
                 failover === true &&
                 provider.id !== DEFAULT_BACKEND_ID &&
-                this.backendRouter.beginStreamAttempt(provider.id) === false
+                this.backendRouter.beginStreamAttempt(provider.id, owner) === false
             ) {
                 continue;
             }
             // 最後の候補は初回データを確かめない (従来どおり RecorderModel の開始待ちに任せる)
             const timeoutMs = failover === true && isLast === false ? firstDataTimeoutMs : null;
             try {
-                const stream = await open(provider, timeoutMs);
+                const stream = await waitForRecordingOpen(open(provider, timeoutMs), null, abortSignal, late => {
+                    this.closeStream(late, 'obsolete');
+                    this.streamLeaseReleases.get(late)?.();
+                    this.streamLeaseReleases.delete(late);
+                });
+                if (isAborted()) {
+                    this.closeStream(stream, 'obsolete');
+                    this.streamLeaseReleases.get(stream)?.();
+                    this.streamLeaseReleases.delete(stream);
+                    throw new Error('Recording stream open aborted');
+                }
                 if (failover === true && this.streamLeaseReleases.has(stream) === false) {
                     this.retainUpstream(stream, provider.id, abortSignal);
                 }
@@ -493,6 +554,10 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
                 this.log.system.warn(
                     `recording backend failover: reserveId: ${reserve.id}, ${provider.id} -> next candidate (${message})`,
                 );
+            } finally {
+                if (failover && provider.id !== DEFAULT_BACKEND_ID) {
+                    this.backendRouter.cancelStreamAttempt?.(provider.id, owner);
+                }
             }
         }
 
@@ -516,13 +581,18 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
         firstDataTimeoutMs: number | null,
     ): Promise<http.IncomingMessage> {
         if (firstDataTimeoutMs === null) {
-            return provider.getServiceStream({
-                channelId: reserve.channelId,
-                decode: true,
-                priority: priority,
-                signal: abortSignal,
-                purpose: 'record',
-            }) as Promise<http.IncomingMessage>;
+            return waitForRecordingOpen(
+                provider.getServiceStream({
+                    channelId: reserve.channelId,
+                    decode: true,
+                    priority: priority,
+                    signal: abortSignal,
+                    purpose: 'record',
+                }) as Promise<http.IncomingMessage>,
+                this.connectTimeoutMs(),
+                abortSignal,
+                late => this.closeStream(late, 'obsolete'),
+            );
         }
 
         const controller = new AbortController();
@@ -530,8 +600,6 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
         if (abortSignal?.aborted === true) controller.abort();
         else abortSignal?.addEventListener('abort', onAbort, { once: true });
         const startedAt = Date.now();
-        let timedOut = false;
-        let timer: NodeJS.Timeout | undefined;
         const request = provider.getServiceStream({
             channelId: reserve.channelId,
             decode: true,
@@ -539,34 +607,28 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
             signal: controller.signal,
             purpose: 'record',
         }) as Promise<http.IncomingMessage>;
-        void request.then(
-            stream => {
-                if (timedOut === true && stream.destroyed === false) stream.destroy();
-            },
-            () => {},
-        );
         let stream: http.IncomingMessage;
         try {
-            stream = await Promise.race([
+            const timeout = Math.min(firstDataTimeoutMs, this.connectTimeoutMs() ?? firstDataTimeoutMs);
+            stream = await waitForRecordingOpen(
                 request,
-                new Promise<never>((_, reject) => {
-                    timer = setTimeout(() => {
-                        timedOut = true;
-                        controller.abort();
-                        reject(new Error(`NoDataWithin${firstDataTimeoutMs}ms`));
-                    }, firstDataTimeoutMs);
-                }),
-            ]);
+                timeout,
+                abortSignal,
+                late => this.closeStream(late, 'obsolete'),
+                `NoDataWithin${timeout}ms`,
+            );
         } catch (err: unknown) {
-            if (timer !== undefined) clearTimeout(timer);
             abortSignal?.removeEventListener('abort', onAbort);
             controller.abort();
             throw err;
         }
-        if (timer !== undefined) clearTimeout(timer);
         // 成功した stream は録画側の中止 (abortSignal) で閉じられるように、リスナーを残す
         try {
-            await this.waitForFirstChunk(stream, Math.max(0, firstDataTimeoutMs - (Date.now() - startedAt)));
+            await this.waitForFirstChunk(
+                stream,
+                Math.max(0, firstDataTimeoutMs - (Date.now() - startedAt)),
+                abortSignal,
+            );
         } catch (err: unknown) {
             abortSignal?.removeEventListener('abort', onAbort);
             controller.abort();
@@ -574,7 +636,14 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
             throw err;
         }
 
+        finished(stream, {}, () => abortSignal?.removeEventListener('abort', onAbort));
         return stream;
+    }
+
+    /** 接続待ちの期限。未指定なら null (期限なし) */
+    private connectTimeoutMs(): number | null {
+        const ms = resolveRecordingRetryConfig(this.configuration.getConfig().recording).connectTimeoutMs;
+        return ms > 0 ? ms : null;
     }
 
     /**
@@ -584,7 +653,7 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
      * @param timeoutMs: number
      * @return Promise<void>
      */
-    private waitForFirstChunk(stream: http.IncomingMessage, timeoutMs: number): Promise<void> {
+    private waitForFirstChunk(stream: http.IncomingMessage, timeoutMs: number, signal?: AbortSignal): Promise<void> {
         return new Promise<void>((resolve, reject) => {
             let timer: NodeJS.Timeout | null = null;
             const cleanup = (): void => {
@@ -593,6 +662,7 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
                 stream.removeListener('error', onFailed);
                 stream.removeListener('close', onFailed);
                 stream.removeListener('end', onFailed);
+                signal?.removeEventListener('abort', onAbort);
             };
             const onReadable = (): void => {
                 const chunk = stream.read() as Buffer | null;
@@ -606,6 +676,15 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
                 cleanup();
                 reject(new Error(`UpstreamClosedBeforeData`));
             };
+            const onAbort = (): void => {
+                cleanup();
+                reject(new Error('Recording stream open aborted'));
+            };
+            if (signal?.aborted) {
+                onAbort();
+                return;
+            }
+            signal?.addEventListener('abort', onAbort, { once: true });
             stream.on('readable', onReadable);
             stream.once('error', onFailed);
             stream.once('close', onFailed);
@@ -633,6 +712,7 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
             abortSignal?.removeEventListener('abort', release);
             this.streamLeaseReleases.get(branch)?.();
         };
+        finished(branch, {}, release);
         // lease の解放は枝ごとに 1 回だけ行う (枝の登録時に決めた解放関数を使う)
         if (abortSignal?.aborted === true) release();
         else abortSignal?.addEventListener('abort', release, { once: true });
@@ -657,12 +737,17 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
         const lease = await this.sourceLeaseManager.acquire(
             reserve.channelId,
             () =>
-                provider.getServiceStream({
-                    channelId: reserve.channelId,
-                    decode: true,
-                    priority,
-                    purpose: 'record',
-                }) as Promise<Readable>,
+                waitForRecordingOpen(
+                    provider.getServiceStream({
+                        channelId: reserve.channelId,
+                        decode: true,
+                        priority,
+                        purpose: 'record',
+                    }) as Promise<Readable>,
+                    this.connectTimeoutMs(),
+                    undefined,
+                    late => late.destroy(),
+                ),
             `priority:${priority}:decode:true:backend:${provider.id}`,
             { reserveId: reserve.id, priority },
             firstDataTimeoutMs,
@@ -811,6 +896,12 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
      * @param reserve
      */
     public changeEndAt(reserve: Reserve): void {
+        // 録画中の延長をハードタイマーだけでなく明け渡し判定の台帳にも反映する。
+        for (const tuner of this.tuners) {
+            for (const program of tuner.programs) {
+                if (program.reserve.id === reserve.id) program.reserve = reserve;
+            }
+        }
         const session = this.streamIndex[reserve.id];
         if (session === undefined) {
             // 録画準備中で stream をまだ取得していない。create() に渡された古い Reserve で

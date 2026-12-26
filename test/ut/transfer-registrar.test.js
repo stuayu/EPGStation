@@ -111,13 +111,14 @@ test('放送局が特定できなければ CHANNEL_UNRESOLVED で止め、保存
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('ファイルの録画への追加に失敗したら、新規に作った録画だけ削除する', async () => {
+test('uncertain registration preserves the new row and transferred file', async () => {
     const dir = tmpRoot();
     const file = path.join(dir, 'w.ts');
     fs.writeFileSync(file, Buffer.alloc(188 * 4, 0x47));
     const { registrar, calls } = makeRegistrar({ recorded: { failAdd: true }, channels: [{ id: 1, name: 'A', networkId: 1 }], tsInfo: { networkId: 1, serviceId: 2, eventId: 3, eventStartAt: 1, eventDuration: 1, eventName: 'n', eventDescription: null }, configDirs: [{ name: 'main', path: dir }] });
     registrar.recordedManage.addVideoFile = async () => { throw new Error('boom'); };
     await assert.rejects(() => registrar.register({ filePath: file, expectedBytes: null, expectedSha256: null, title: 't', meta: null }), { message: 'boom' });
-    assert.deepEqual(calls.deleted, [77]);
+    assert.deepEqual(calls.deleted, []);
+    assert.equal(fs.statSync(file).size,188*4);
     fs.rmSync(dir, { recursive: true, force: true });
 });

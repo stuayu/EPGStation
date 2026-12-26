@@ -7,6 +7,8 @@ import IConfigOverlayLoader from '../config/IConfigOverlayLoader';
 import ILogLevelApplier from '../log/ILogLevelApplier';
 import IEPGUpdater from './IEPGUpdater';
 
+// This worker cannot safely publish updates after its owning Operator disappears.
+process.once('disconnect', () => process.exit(1));
 containerSetter.set(container);
 
 const loggerModel = container.get<ILoggerModel>('ILoggerModel');

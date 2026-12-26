@@ -63,10 +63,15 @@ export const extendUndefinedDurationEndAt = (
     now: number,
     plannedEndAt: number,
     hardSafetyEndAt: number,
+    timing: { extensionMs: number; extensionLeadMs: number } = {
+        extensionMs: UNDEFINED_DURATION_EXTENSION_MS,
+        extensionLeadMs: UNDEFINED_DURATION_EXTENSION_LEAD_MS,
+    },
 ): number | null => {
-    if (plannedEndAt - now > UNDEFINED_DURATION_EXTENSION_LEAD_MS) return null;
-    if (plannedEndAt >= hardSafetyEndAt) return null;
-    return Math.min(plannedEndAt + UNDEFINED_DURATION_EXTENSION_MS, hardSafetyEndAt);
+    if (![now, plannedEndAt, hardSafetyEndAt].every(Number.isFinite)) return null;
+    if (plannedEndAt - now > timing.extensionLeadMs) return null;
+    if (plannedEndAt >= hardSafetyEndAt || now >= hardSafetyEndAt) return null;
+    return Math.min(plannedEndAt + timing.extensionMs, hardSafetyEndAt);
 };
 
 /**

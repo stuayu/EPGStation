@@ -9,6 +9,158 @@ info:
 servers: []
 
 paths:
+    /download/share/{shareToken}:
+        parameters:
+            - { name: shareToken, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' } }
+        get:
+            summary: 共有トークンで録画ファイルをダウンロード
+            description: ログイン不要。共有トークン必須。単一Range対応。キャッシュ不可。
+            tags: [downloadShare]
+            parameters:
+                - { name: Range, in: header, schema: { type: string } }
+            responses:
+                '200': { description: 全ファイル, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+                '206': { description: 部分ファイル, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+                '404': { description: 無効・期限切れ・失効・対象なし }
+                '416': { description: 不正なRange }
+                '429': { description: 頻度・同時接続制限 }
+                '503': { description: 共有機能の処理失敗 }
+        head:
+            summary: 共有ファイルのヘッダーを取得
+            tags: [downloadShare]
+            parameters:
+                - { name: Range, in: header, schema: { type: string } }
+            responses:
+                '200': { description: 全ファイルのヘッダー }
+                '206': { description: 部分ファイルのヘッダー }
+                '404': { description: 共有不可 }
+                '416': { description: 不正なRange }
+                '429': { description: 頻度制限 }
+    /download/admin:
+        get:
+            summary: 管理者用共有リンク一覧
+            tags: [downloadShare]
+            parameters:
+                - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 100 } }
+                - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+            responses:
+                '200': { description: 共有リンク一覧, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareList' } } } }
+                '401': { description: ログイン必須 }
+                '403': { description: 管理者権限必須 }
+                '404': { description: 機能無効 }
+        post:
+            summary: 録画共有リンクを発行
+            description: 管理者限定。トークン入りのパスはこの応答でのみ返す。
+            tags: [downloadShare]
+            parameters:
+                - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/DownloadShareIssueOptions' }
+            responses:
+                '201': { description: 発行済み, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareIssued' } } } }
+                '400': { description: 不正な設定 }
+                '401': { description: ログイン必須 }
+                '403': { description: 管理者権限必須 }
+                '404': { description: 対象なし・機能無効 }
+                '409': { description: 緊急停止中 }
+    /download/admin/audit:
+        get:
+            summary: 管理者用共有リンク監査ログ
+            tags: [downloadShare]
+            parameters:
+                - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 100 } }
+                - { name: offset, in: query, schema: { type: integer, minimum: 0, maximum: 100000, default: 0 } }
+                - { name: shareId, in: query, schema: { type: string, format: uuid } }
+            responses:
+                '200': { description: 直近の監査履歴, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareAuditList' } } } }
+                '401': { description: ログイン必須 }
+                '403': { description: 管理者権限必須 }
+                '404': { description: 機能無効 }
+    /download/admin/stop:
+        post:
+            summary: 緊急停止し全リンクを失効
+            tags: [downloadShare]
+            parameters:
+                - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { type: object }
+            responses:
+                '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
+                '401': { description: ログイン必須 }
+                '403': { description: 管理者権限必須 }
+                '404': { description: 機能無効 }
+    /download/admin/resume:
+        post:
+            summary: 旧リンクを復活させず共有を再開
+            tags: [downloadShare]
+            parameters:
+                - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { type: object }
+            responses:
+                '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
+                '401': { description: ログイン必須 }
+                '403': { description: 管理者権限必須 }
+                '404': { description: 機能無効 }
+    /download/admin/revoke-all:
+        post:
+            summary: 全リンクを失効
+            tags: [downloadShare]
+            parameters:
+                - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { type: object }
+            responses:
+                '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
+                '401': { description: ログイン必須 }
+                '403': { description: 管理者権限必須 }
+                '404': { description: 機能無効 }
+    /download/admin/revoke/{shareId}:
+        post:
+            summary: 個別リンクを失効
+            tags: [downloadShare]
+            parameters:
+                - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
+                - { name: shareId, in: path, required: true, schema: { type: string, format: uuid } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { type: object }
+            responses:
+                '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
+                '401': { description: ログイン必須 }
+                '403': { description: 管理者権限必須 }
+                '404': { description: 機能無効 }
+    /download/admin/recorded/{recordedId}:
+        post:
+            summary: 録画単位の全リンクを失効
+            tags: [downloadShare]
+            parameters:
+                - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
+                - { name: recordedId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { type: object }
+            responses:
+                '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
+                '401': { description: ログイン必須 }
+                '403': { description: 管理者権限必須 }
+                '404': { description: 機能無効 }
     /backends:
         get:
             summary: 受信バックエンドの登録と監視状態を取得
@@ -648,6 +800,11 @@ paths:
                     content:
                         application/json:
                             schema: { $ref: '#/components/schemas/Error' }
+                '409':
+                    description: 予約の更新競合・書込結果不一致 (最新の予約を再取得)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
                 '502':
                     description: EDCB との通信・応答に失敗
                     content:
@@ -1196,8 +1353,170 @@ paths:
                 '404':
                     description: 録画セッションが存在しない
 
+    /recording-results/{sessionId}/continuations/{segmentNo}:
+        parameters:
+            - name: sessionId
+              in: path
+              required: true
+              schema: { type: integer, minimum: 1 }
+            - name: segmentNo
+              in: path
+              required: true
+              schema: { type: integer, minimum: 1, maximum: 8 }
+            - $ref: '#/components/parameters/IsDownload'
+        get:
+            summary: 終了確認済み分割断片の個別TS読取
+            responses:
+                '200':
+                    description: TS
+                    content:
+                        video/mp2t: {}
+                        application/octet-stream: {}
+                '206':
+                    description: Partial content
+                    content:
+                        video/mp2t: {}
+                        application/octet-stream: {}
+                '404': { description: Not found }
+                '409': { description: Disabled or unconfirmed }
+                '416': { description: Range not satisfiable }
+                '503': { description: Busy }
+        head:
+            summary: 終了確認済み分割断片のサイズ照会
+            responses:
+                '200': { description: TS metadata }
+                '206': { description: Partial content metadata }
+                '404': { description: Not found }
+                '409': { description: Disabled or unconfirmed }
+                '416': { description: Range not satisfiable }
+                '503': { description: Busy }
+
 components:
     schemas:
+        DownloadShareAuditList:
+            type: object
+            required: [events]
+            properties:
+                events:
+                    type: array
+                    items: { $ref: '#/components/schemas/DownloadShareAuditItem' }
+        DownloadShareAuditItem:
+            type: object
+            required: [id, occurredAt, event, shareId, recordedId, actorId, ipGroup, reason, status, bytes]
+            properties:
+                id: { type: integer }
+                occurredAt: { type: integer, format: int64 }
+                event: { type: string }
+                shareId: { type: string, nullable: true }
+                recordedId: { type: integer, nullable: true }
+                actorId: { type: integer, nullable: true }
+                ipGroup: { type: string, nullable: true }
+                reason: { type: string, nullable: true }
+                status: { type: integer, nullable: true }
+                bytes: { type: integer, format: int64 }
+        DownloadShareIssueOptions:
+            type: object
+            additionalProperties: false
+            required: [videoFileId]
+            properties:
+                videoFileId: { type: integer, minimum: 1 }
+                ttlSeconds: { type: integer, minimum: 60, maximum: 2592000, default: 86400 }
+                maxUniqueIps: { type: integer, minimum: 1, maximum: 128, default: 5 }
+                maxRequestsPerMinute: { type: integer, minimum: 1, maximum: 1000, default: 120 }
+                maxTotalRequests: { type: integer, minimum: 1, maximum: 1000000, default: 1000 }
+                maxDownloadStarts: { type: integer, minimum: 1, maximum: 10000, default: 10 }
+                maxConcurrent: { type: integer, minimum: 1, maximum: 32, default: 4 }
+                maxTransferMultiplier: { type: integer, minimum: 1, maximum: 100, default: 5 }
+                maxMbps: { type: integer, minimum: 0, maximum: 10000, default: 0 }
+        DownloadShareIssued:
+            type: object
+            required: [id, path, expiresAt]
+            properties:
+                id: { type: string, format: uuid }
+                path: { type: string }
+                expiresAt: { type: integer, format: int64 }
+        DownloadShareActionResult:
+            type: object
+            required: [revoked, stopped]
+            properties:
+                revoked: { type: integer }
+                stopped: { type: boolean }
+        DownloadShareList:
+            type: object
+            required: [stopped, shares, traffic]
+            properties:
+                stopped: { type: boolean }
+                shares:
+                    type: array
+                    items: { $ref: '#/components/schemas/DownloadShareRecord' }
+                traffic: { $ref: '#/components/schemas/DownloadShareTrafficStatus' }
+        DownloadShareTrafficStatus:
+            type: object
+            required: [maxTotalMbps, effectiveTotalMbps, loadState, maxTotalConcurrent, transfers]
+            properties:
+                maxTotalMbps: { type: integer }
+                busyTotalMbps: { type: integer }
+                effectiveTotalMbps: { type: integer }
+                loadState: { type: string, enum: [disabled, idle, busy, unknown] }
+                loadScope: { type: string, enum: [cluster, service] }
+                occupiedSlots: { type: integer, minimum: 0, description: "DB-wide occupancy, including unconfirmed transfers" }
+                maxTotalConcurrent: { type: integer }
+                transfers:
+                    type: array
+                    items: { $ref: '#/components/schemas/DownloadShareTransferStatus' }
+        DownloadShareTransferStatus:
+            type: object
+            required: [sessionId, shareId, startedAt, rangeStart, rangeEnd, requestedBytes, sentBytes, bytesPerSecond, etaSeconds]
+            properties:
+                sessionId: { type: string }
+                shareId: { type: string }
+                startedAt: { type: integer, format: int64 }
+                rangeStart: { type: integer, format: int64 }
+                rangeEnd: { type: integer, format: int64 }
+                requestedBytes: { type: integer, format: int64 }
+                sentBytes: { type: integer, format: int64 }
+                bytesPerSecond: { type: integer, format: int64 }
+                etaSeconds: { type: integer, nullable: true }
+        DownloadShareRecord:
+            type: object
+            required: [id, videoFileId, recordedId, createdBy, createdAt, expiresAt, revokedAt, revokedReason, limits, uniqueIps, requestsInWindow, totalRequests, ipGroups, downloadStarts, sentBytes, reservedBytes, activeTransfers]
+            properties:
+                id: { type: string, format: uuid }
+                videoFileId: { type: integer }
+                recordedId: { type: integer }
+                createdBy: { type: integer }
+                createdAt: { type: integer, format: int64 }
+                expiresAt: { type: integer, format: int64 }
+                revokedAt: { type: integer, format: int64, nullable: true }
+                revokedReason: { type: string, nullable: true }
+                limits:
+                    type: object
+                    properties:
+                        expiresAt: { type: integer, format: int64 }
+                        ipWindowMs: { type: integer }
+                        maxUniqueIps: { type: integer }
+                        requestWindowMs: { type: integer }
+                        maxRequests: { type: integer }
+                        maxTotalRequests: { type: integer }
+                        maxDownloadStarts: { type: integer }
+                        maxConcurrent: { type: integer }
+                        maxBytes: { type: integer, format: int64 }
+                        maxMbps: { type: integer, minimum: 0, maximum: 10000 }
+                uniqueIps: { type: integer }
+                requestsInWindow: { type: integer }
+                totalRequests: { type: integer }
+                ipGroups:
+                    type: array
+                    items:
+                        type: object
+                        required: [ip, lastSeenAt]
+                        properties:
+                            ip: { type: string }
+                            lastSeenAt: { type: integer, format: int64 }
+                downloadStarts: { type: integer }
+                sentBytes: { type: integer, format: int64 }
+                reservedBytes: { type: integer, format: int64 }
+                activeTransfers: { type: integer }
         ToruCountItem:
             type: object
             required: [programId, count, highlightBase, ratio, popularityLevel, regionId, groupId, updatedAt, stale]
@@ -3709,6 +4028,60 @@ components:
                 attempts:
                     type: array
                     items: { $ref: '#/components/schemas/RecordingAttemptItem' }
+                continuation: { $ref: '#/components/schemas/RecordingContinuationItem' }
+                continuationReadEnabled:
+                    type: boolean
+                continuationPreviewEnabled:
+                    type: boolean
+                    description: Positively authenticated, explicitly enabled AV-only preview; no caption or program clock guarantee
+                continuationPrimaryCandidate:
+                    type: boolean
+                    description: Primary identity hint only; read API independently validates actual availability
+                continuationMergeEnabled:
+                    type: boolean
+                continuations:
+                    type: array
+                    description: Ordered independently preserved fragments, not a continuous playable file
+                    maxItems: 7
+                    items: { $ref: '#/components/schemas/RecordingContinuationItem' }
+
+        ContinuationMergeStatus:
+            type: object
+            required: [recordedId, sessionId, state, startedAt]
+            properties:
+                recordedId: { type: integer }
+                sessionId: { type: integer }
+                state: { type: string, enum: [running, completed, failed] }
+                startedAt: { type: integer }
+                endedAt: { type: integer }
+                videoFileId: { type: integer }
+                error: { type: string }
+
+        RecordingContinuationItem:
+            type: object
+            description: Persistent continuation index; not a current file availability check
+            required: [state, destinationName, folder, createdAt]
+            properties:
+                segmentNo:
+                    type: integer
+                    minimum: 2
+                    maximum: 8
+                state:
+                    type: string
+                    enum: [planned, opened, closed]
+                destinationName:
+                    type: string
+                folder:
+                    type: string
+                createdAt:
+                    type: integer
+                observedSize:
+                    type: integer
+                    minimum: 1
+                inspection:
+                    type: string
+                    description: Read-only point-in-time identity and size inspection, not content verification
+                    enum: [present, missing, changed, unconfirmed, unavailable]
 
         CreateNewRecordedOption:
             description: 新規追加する録画番組情報
@@ -5259,6 +5632,18 @@ components:
                 - runningItems
                 - waitItems
             properties:
+                autoHandoff:
+                    type: object
+                    description: この設置先の自動エンコード依頼（録画単位、原本保全中）
+                    properties:
+                        pending: { type: integer }
+                        accepted: { type: integer }
+                        review: { type: integer }
+                        unknown: { type: boolean }
+                    required: [pending, accepted, review, unknown]
+                restoreHeld:
+                    type: boolean
+                    description: エンコードキューを復元できず保全した状態
                 runningItems:
                     type: array
                     items:
@@ -5525,6 +5910,61 @@ components:
                 total:
                     description: 総容量 (byte)
                     type: integer
+                status:
+                    type: string
+                    enum: [available, unavailable]
+                    description: 取得不能時は容量の数値を使用しない
+                unavailableReason:
+                    type: string
+                    enum: [mount, probe]
+                publicationPendingCount:
+                    type: integer
+                    minimum: 0
+                    description: 保存先移動保留件数 (一時保存先のみ、手動確認対象を含む)
+                publicationReceiptCount:
+                    type: integer
+                    minimum: 0
+                    description: コピー復旧の永続証跡件数 (原本の現存数ではない)
+                publicationReclaimReceipt:
+                    type: object
+                    description: 回収対象の確認用証跡（回収可能とは限らない）
+                    required: [id, recordedId, videoFileId, sha256, state, verifiedAt, size]
+                    properties:
+                        id:
+                            type: integer
+                            minimum: 1
+                        recordedId:
+                            type: integer
+                        videoFileId:
+                            type: integer
+                        sha256:
+                            type: string
+                            pattern: '^[0-9a-f]{64}$'
+                        state:
+                            type: string
+                            enum: [retained, reclaiming, reclaimed, review-retained, review-missing, republished]
+                        reviewedAt:
+                            type: integer
+                            description: 中断回収の明示確認時刻 (削除完了を意味しない)
+                        republishReceiptId:
+                            type: integer
+                            minimum: 1
+                            description: 旧復旧先を使用しない終端再公開の独立証跡ID
+                        verifiedAt:
+                            type: integer
+                        size:
+                            type: integer
+                            minimum: 1
+                        inspection:
+                            type: object
+                            required: [source, destination]
+                            properties:
+                                source:
+                                    type: string
+                                    enum: [matched, missing, changed, unavailable]
+                                destination:
+                                    type: string
+                                    enum: [matched, missing, changed, unavailable]
                 reservedEstimatedSize:
                     description: これから始まる予約で使う推定容量 (byte)
                     type: integer
@@ -5547,6 +5987,15 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/StorageItem'
+                retiredRecordingReferences:
+                    type: object
+                    required: [all, recordedIds]
+                    properties:
+                        all: { type: boolean }
+                        journalUnavailable: { type: boolean }
+                        recordedIds:
+                            type: array
+                            items: { type: integer, minimum: 1 }
 
         PowerCancelResponse:
             type: object
@@ -7337,6 +7786,10 @@ components:
                         - boolean
                         - select
                         - lines
+                minimum:
+                    type: number
+                maximum:
+                    type: number
                 itemType:
                     description: type が 'lines' のときの要素の型
                     type: string
@@ -7737,6 +8190,9 @@ components:
                     type: boolean
                 allowAnonymous:
                     description: 未ログインでも一般ユーザーと同じ操作を許可しているか
+                    type: boolean
+                downloadShareEnabled:
+                    description: 管理者が録画共有機能を利用できるか
                     type: boolean
 
         AuthCredentialOption:
@@ -8842,6 +9298,8 @@ components:
                 comment: { type: string }
                 overlapMode: { type: integer }
                 recMode: { type: integer, minimum: 0, maximum: 4, description: '録画モード (0 全サービス / 1 指定サービス / 2 全サービス (デコードなし) / 3 指定サービス (デコードなし) / 4 視聴)。有効・無効に関わらず元のモード' }
+                revision: { type: string, pattern: '^[a-f0-9]{64}$' }
+                serviceDataMode: { type: string, enum: [default, none, caption, data, both] }
                 continueRec: { type: boolean }
                 partialRec: { type: boolean }
                 tunerId: { type: integer, minimum: 0, description: '固定しているチューナーの ID (0 は自動)' }
@@ -9172,6 +9630,11 @@ components:
                 pittari: { type: boolean, description: 'ぴったり録画 (既定 false)' }
                 startMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画開始マージン (秒)。終了マージンと両方指定か両方なし' }
                 endMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画終了マージン (秒)。開始マージンと両方指定か両方なし' }
+                recMode: { type: integer, minimum: 0, maximum: 4 }
+                serviceDataMode: { type: string, enum: [default, none, caption, data, both] }
+                continueRec: { type: boolean }
+                partialRec: { type: boolean }
+                tunerId: { type: integer, minimum: 0, maximum: 4294967295 }
         EdcbControlReserveAddResult:
             type: object
             required: [reserveId]
@@ -9188,6 +9651,8 @@ components:
                 endMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画終了マージン (秒)。開始マージンと両方指定か両方なし' }
                 useDefaultMargin: { type: boolean, description: 'true ならマージンを既定設定に従う (useMarginFlag=false)' }
                 recMode: { type: integer, minimum: 0, maximum: 4, description: '録画モード (0 全サービス / 1 指定サービス / 2 全サービス (デコードなし) / 3 指定サービス (デコードなし) / 4 視聴)。有効・無効の状態は変えない' }
+                expectedRevision: { type: string, pattern: '^[a-f0-9]{64}$' }
+                serviceDataMode: { type: string, enum: [default, none, caption, data, both], description: '変更にはexpectedRevision必須' }
                 continueRec: { type: boolean }
                 partialRec: { type: boolean }
                 tunerId: { type: integer, minimum: 0, description: 'チューナーを固定する ID (0 は自動)。EDCB が把握しているチューナーの ID だけ指定できる' }

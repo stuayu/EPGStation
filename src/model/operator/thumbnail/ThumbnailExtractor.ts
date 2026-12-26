@@ -129,16 +129,23 @@ export default class ThumbnailExtractor {
                 }
                 resolve({ timestamp, data: data.subarray(0, bytes), width, height });
             };
+            let failure: Error | undefined;
             const timer = setTimeout(() => {
-                child.kill();
-                finish(new Error('ThumbnailExtractorTimeout'));
+                failure = new Error('ThumbnailExtractorTimeout');
+                child.kill('SIGKILL');
             }, timeoutMs);
             child.stdout?.on('data', chunk => chunks.push(Buffer.from(chunk)));
             child.stderr?.on('data', chunk => {
                 stderr += String(chunk);
             });
-            child.once('error', err => finish(err));
-            child.once('exit', code => {
+            child.on('error', err => {
+                failure ??= err;
+            });
+            child.once('close', code => {
+                if (failure !== undefined) {
+                    finish(failure);
+                    return;
+                }
                 if (code !== 0) {
                     finish(new Error(`ThumbnailExtractorExit:${code}:${stderr.slice(-500)}`));
                     return;

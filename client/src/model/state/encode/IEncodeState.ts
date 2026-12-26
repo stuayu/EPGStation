@@ -16,6 +16,8 @@ export interface EncodeInfoDisplayItem {
 }
 
 export interface EncodeInfoDisplayData {
+    autoHandoff?: apid.AutoEncodeStatus;
+    restoreHeld?: boolean;
     runningItems: EncodeInfoDisplayItem[];
     waitItems: EncodeInfoDisplayItem[];
 }

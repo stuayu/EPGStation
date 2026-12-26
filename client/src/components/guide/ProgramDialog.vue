@@ -67,7 +67,7 @@
                             @update:model-value="updateReminderMinutes"
                         ></v-select>
                     </div>
-                    <div v-if="dialogState.reserve === null" class="overflow-x-hidden">
+                    <div v-if="dialogState.reserve === null && recorder !== 'edcb'" class="overflow-x-hidden">
                         <div class="program-encode-options">
                             <v-checkbox class="mx-1 my-0 pr-2" label="元ファイル削除" v-model="dialogSetting.tmp.isDeleteOriginalAfterEncode"></v-checkbox>
                             <v-select :items="dialogState.getEncodeList()" v-model="dialogSetting.tmp.encode" class="encode-selector"></v-select>
@@ -80,6 +80,32 @@
                             <v-btn value="epgstation" size="small" aria-label="録画先 EPGStation">EPGStation</v-btn>
                             <v-btn value="edcb" size="small" aria-label="録画先 EDCB">EDCB</v-btn>
                         </v-btn-toggle>
+                    </div>
+                    <div v-if="edcbAllowControl && recorder === 'edcb' && dialogState.reserve === null && !isEdcbReserved" class="px-2 pt-2">
+                        <v-btn variant="text" size="small" :disabled="isEdcbAdding" @click="edcbAdvanced = !edcbAdvanced"
+                            :aria-expanded="edcbAdvanced">EDCB 録画設定</v-btn>
+                        <div v-if="edcbAdvanced" class="edcb-advanced" style="max-height: 40vh; overflow-y: auto; min-width: 0" aria-label="EDCB 新規予約設定">
+                            <div class="text-caption mb-2">EDCB側に適用されます。EPGStationのエンコード設定は適用されません。</div>
+                            <v-select v-model="edcbDraft.recMode" :items="edcbRecModes" label="EDCB 録画モード" density="compact" :disabled="isEdcbAdding"></v-select>
+                            <v-select v-model="edcbDraft.priority" :items="[1,2,3,4,5]" label="EDCB 優先度" density="compact" :disabled="isEdcbAdding"></v-select>
+                            <v-select v-model="edcbDraft.serviceDataMode" :items="edcbDataModes" label="EDCB 字幕・データ放送" density="compact" :disabled="isEdcbAdding"></v-select>
+                            <v-checkbox v-model="edcbDraft.tuijyuu" label="番組追従" density="compact" hide-details :disabled="isEdcbAdding"></v-checkbox>
+                            <v-checkbox v-model="edcbDraft.pittari" label="ぴったり録画" density="compact" hide-details :disabled="isEdcbAdding"></v-checkbox>
+                            <v-checkbox v-model="edcbDraft.continueRec" label="連続録画" density="compact" hide-details :disabled="isEdcbAdding"></v-checkbox>
+                            <v-checkbox v-model="edcbDraft.partialRec" label="ワンセグも録画" density="compact" hide-details :disabled="isEdcbAdding"></v-checkbox>
+                            <v-checkbox v-model="edcbCustomMargins" label="録画マージンを指定" density="compact" hide-details :disabled="isEdcbAdding"></v-checkbox>
+                            <template v-if="edcbCustomMargins">
+                                <v-text-field v-model="edcbStartMargin" type="number" min="-3600" max="3600" step="1" label="EDCB 開始マージン (秒)" density="compact" :disabled="isEdcbAdding"></v-text-field>
+                                <v-text-field v-model="edcbEndMargin" type="number" min="-3600" max="3600" step="1" label="EDCB 終了マージン (秒)" density="compact" :disabled="isEdcbAdding"></v-text-field>
+                            </template>
+                            <v-btn variant="outlined" size="small" :loading="edcbTunersLoading" :disabled="isEdcbAdding" @click="loadEdcbTuners">チューナー一覧を取得</v-btn>
+                            <v-select v-model="edcbDraft.tunerId" :items="edcbTunerOptions" label="EDCB チューナー" density="compact"
+                                :disabled="isEdcbAdding || edcbTunersLoading" class="mt-2"></v-select>
+                            <div v-if="edcbTunersLoading" class="text-caption">チューナー一覧を取得中</div>
+                            <div v-else-if="edcbTunerOptions.length > 1" class="text-caption">チューナー {{ edcbTunerOptions.length - 1 }} 件取得済み</div>
+                            <div v-if="edcbTunersError" class="text-caption text-error">チューナー一覧を確認できません。自動割当のみ利用できます。</div>
+                            <div class="text-caption">固定指定はEDCB側で再確認されます。割当や受信成功を保証するものではありません。</div>
+                        </div>
                     </div>
                     <!-- EDCB (別の録画ソフト) での予約の操作。allowControl のときだけ出す -->
                     <EdcbProgramControl
@@ -151,6 +177,7 @@
 </template>
 
 <script lang="ts">
+import type * as apid from '../../../../api';
 import EdcbProgramControl from '@/components/edcb/EdcbProgramControl.vue';
 import container from '@/model/ModelContainer';
 import IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
@@ -215,6 +242,53 @@ class ProgramDialog extends Vue {
     public recorder: DefaultRecorder = 'epgstation';
     /** EDCB への予約追加の実行中 (二重送信しない) */
     public isEdcbAdding: boolean = false;
+    public edcbAdvanced = false;
+    public edcbDraft: Omit<apid.EdcbControlReserveAddOption, 'programId'> = this.defaultEdcbDraft();
+    public edcbCustomMargins = false;
+    public edcbStartMargin = '0';
+    public edcbEndMargin = '0';
+    public edcbTunersLoading = false;
+    public edcbTunersError = false;
+    public edcbTunerOptions = [{title:'自動割当', value:0}];
+    private edcbDialogGeneration = 0;
+    public readonly edcbRecModes = [
+        {title:'全サービス', value:0}, {title:'指定サービス', value:1},
+        {title:'全サービス（デコードなし）', value:2}, {title:'指定サービス（デコードなし）', value:3},
+        {title:'視聴', value:4},
+    ];
+    public readonly edcbDataModes = [
+        {title:'EDCB既定', value:'default'}, {title:'含めない', value:'none'},
+        {title:'字幕のみ', value:'caption'}, {title:'データ放送のみ', value:'data'},
+        {title:'字幕・データ放送', value:'both'},
+    ];
+
+    private defaultEdcbDraft(): Omit<apid.EdcbControlReserveAddOption, 'programId'> {
+        return { priority:2, recMode:1, serviceDataMode:'default', tuijyuu:true, pittari:false, continueRec:false, partialRec:false, tunerId:0 };
+    }
+
+    public async loadEdcbTuners(): Promise<void> {
+        if (this.edcbTunersLoading || !this.edcbAllowControl || !this.edcbAdvanced) return;
+        const generation = this.edcbDialogGeneration;
+        this.edcbTunersLoading = true;
+        this.edcbTunersError = false;
+        this.edcbDraft.tunerId = 0;
+        this.edcbTunerOptions = [{title:'自動割当', value:0}];
+        try {
+            const result = await this.edcbApi.getControlTunerTimeline(1);
+            if (generation !== this.edcbDialogGeneration) return;
+            const ids = new Set<number>();
+            for (const tuner of result.tuners) {
+                if (!Number.isSafeInteger(tuner.tunerId) || tuner.tunerId <= 0 || tuner.tunerId > 0xffffffff || ids.has(tuner.tunerId)) continue;
+                ids.add(tuner.tunerId);
+                this.edcbTunerOptions.push({title:tuner.name + ' (#' + tuner.tunerId + ')', value:tuner.tunerId});
+            }
+        } catch (err) {
+            if (generation === this.edcbDialogGeneration) this.edcbTunersError = true;
+        } finally {
+            if (generation === this.edcbDialogGeneration) this.edcbTunersLoading = false;
+        }
+    }
+
     /** 開いている番組が EDCB で予約済みか (EdcbProgramControl から受け取る。済みなら EDCB への予約ボタンを無効にする) */
     public isEdcbReserved: boolean = false;
     /** EPGStation の予約を EDCB へ引き継ぐ確認ダイアログ */
@@ -429,11 +503,26 @@ class ProgramDialog extends Vue {
             return;
         }
         const name = this.dialogState.displayData?.programName ?? '';
+        const generation = this.edcbDialogGeneration;
         this.isEdcbAdding = true;
         try {
-            await this.edcbApi.addControlReserve({ programId });
+            const option: apid.EdcbControlReserveAddOption = { programId };
+            if (this.edcbAdvanced) {
+                Object.assign(option, this.edcbDraft);
+                if (this.edcbCustomMargins) {
+                    const values = [this.edcbStartMargin, this.edcbEndMargin];
+                    const margins = values.map(Number);
+                    if (values.some(v => String(v ?? '').trim() === '') ||
+                        margins.some(v => !Number.isInteger(v) || v < -3600 || v > 3600)) {
+                        this.snackbarState.open({color:'error',text:'録画マージンは -3600〜3600 秒の整数で指定してください'});
+                        return;
+                    }
+                    [option.startMarginSec, option.endMarginSec] = margins;
+                }
+            }
+            await this.edcbApi.addControlReserve(option);
             this.snackbarState.open({ text: `${name} EDCB で予約` });
-            this.dialogState.isOpen = false;
+            if (generation === this.edcbDialogGeneration) this.dialogState.isOpen = false;
         } catch (err) {
             console.error(err);
             this.snackbarState.open({ color: 'error', text: describeEdcbControlError(err).message });
@@ -593,7 +682,9 @@ class ProgramDialog extends Vue {
      */
     private async loadEdcbAllowControl(): Promise<void> {
         try {
+            const generation = this.edcbDialogGeneration;
             const status = await this.edcbApi.getStatus();
+            if (generation !== this.edcbDialogGeneration || !this.dialogState.isOpen) return;
             this.edcbAllowControl = status.allowControl === true;
             // 録画先の初期値は設定の既定値 (EDCB が使えないときは EPGStation)
             this.recorder = this.edcbAllowControl === true && this.setting.getSavedValue().defaultRecorder === 'edcb' ? 'edcb' : 'epgstation';
@@ -617,6 +708,7 @@ class ProgramDialog extends Vue {
             // close
             this.dialogSetting.save();
             this.edcbAllowControl = false;
+            this.edcbDialogGeneration++;
 
             this.$nextTick(async () => {
                 await Util.sleep(100);
@@ -633,6 +725,13 @@ class ProgramDialog extends Vue {
             this.edcbAllowControl = false;
             this.recorder = 'epgstation';
             this.isEdcbReserved = false;
+            this.edcbDialogGeneration++;
+            this.edcbAdvanced = false;
+            this.edcbDraft = this.defaultEdcbDraft();
+            this.edcbCustomMargins = false;
+            this.edcbStartMargin = this.edcbEndMargin = '0';
+            this.edcbTunersLoading = this.edcbTunersError = false;
+            this.edcbTunerOptions = [{title:'自動割当', value:0}];
             void this.loadEdcbAllowControl();
             if (program !== null) {
                 void this.loadToru(program.id);

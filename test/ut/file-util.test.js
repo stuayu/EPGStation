@@ -450,3 +450,22 @@ test('linkNoReplace() はコピー元を残してコピー先を同じ内容で�
         await fsp.rm(dir, { recursive: true, force: true });
     }
 });
+
+test('クリーンアップの走査では別ディレクトリへのsymlinkを辿らない', async () => {
+    const root = await makeTmpDir('epgstation-cleanup-root-');
+    const outside = await makeTmpDir('epgstation-cleanup-outside-');
+    try {
+        await fsp.writeFile(path.join(outside, 'protected.ts'), 'keep');
+        await fsp.writeFile(path.join(root, 'local.ts'), 'local');
+        await fsp.symlink(outside, path.join(root, 'linked'), 'junction');
+        await fsp.symlink(path.join(outside, 'protected.ts'), path.join(root, 'file-link.ts'), 'file');
+        const result = await FileUtil.getFileList(root);
+        assert.deepEqual(result.files, [path.join(root, 'local.ts')]);
+        assert.deepEqual(result.directories, []);
+        await assert.rejects(FileUtil.getFileList(path.join(root, 'linked')), /UnsafeCleanupRoot/);
+        assert.equal(await fsp.readFile(path.join(outside, 'protected.ts'), 'utf8'), 'keep');
+    } finally {
+        await fsp.rm(root, { recursive: true, force: true });
+        await fsp.rm(outside, { recursive: true, force: true });
+    }
+});

@@ -49,6 +49,8 @@ export default interface IAuthModel {
      * @return Promise<SessionPayload | null>
      */
     verify(token: string | null): Promise<SessionPayload | null>;
+    /** Uncached account version check for private, explicitly enabled media sessions. */
+    verifyFreshSession?(token: string | null): Promise<SessionPayload | null>;
     /**
      * 外部プレイヤー・IPTV クライアント向けのアクセストークンを発行する。
      * これらは Cookie を送れないため、URL のクエリに載せて認証する

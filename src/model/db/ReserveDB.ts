@@ -112,15 +112,48 @@ export default class ReserveDB implements IReserveDB {
         });
     }
 
-    /** Planner 用の終了時刻だけ更新する */
-    public async updatePlannedEndAt(reserveId: apid.ReserveId, plannedEndAt: number): Promise<void> {
+    /** Planner 用の終了時刻を、予約のスナップショットが一致するときだけ延長する。 */
+    public async updatePlannedEndAt(
+        reserveId: apid.ReserveId,
+        plannedEndAt: number,
+        expected: Pick<Reserve, 'programId' | 'startAt' | 'endAt' | 'updateTime' | 'plannedEndAt'>,
+    ): Promise<boolean> {
+        if (
+            expected.programId === null ||
+            ![reserveId, expected.programId, expected.startAt, expected.endAt, expected.updateTime, plannedEndAt].every(
+                Number.isSafeInteger,
+            ) ||
+            (expected.plannedEndAt !== null && !Number.isSafeInteger(expected.plannedEndAt)) ||
+            plannedEndAt <= Math.max(expected.startAt, expected.plannedEndAt ?? expected.startAt) ||
+            plannedEndAt > expected.endAt
+        ) {
+            return false;
+        }
+
         const connection = await this.op.getConnection();
         const queryBuilder = connection
             .createQueryBuilder()
             .update(Reserve)
             .set({ plannedEndAt })
-            .where('id = :id', { id: reserveId });
-        await this.promieRetry.run(() => queryBuilder.execute());
+            .where('id = :id', { id: reserveId })
+            .andWhere('programId = :programId', { programId: expected.programId })
+            .andWhere('startAt = :startAt', { startAt: expected.startAt })
+            .andWhere('endAt = :endAt', { endAt: expected.endAt })
+            .andWhere('updateTime = :updateTime', { updateTime: expected.updateTime })
+            .andWhere('isTimeUndefined = :isTimeUndefined', { isTimeUndefined: true })
+            .andWhere('isSkip = :isSkip', { isSkip: false })
+            .andWhere('isOverlap = :isOverlap', { isOverlap: false });
+
+        if (expected.plannedEndAt === null) {
+            queryBuilder.andWhere('plannedEndAt IS NULL');
+        } else {
+            queryBuilder.andWhere('plannedEndAt = :previousPlannedEndAt', {
+                previousPlannedEndAt: expected.plannedEndAt,
+            });
+        }
+
+        const result = await this.promieRetry.run(() => queryBuilder.execute());
+        return result.affected === 1;
     }
 
     /**

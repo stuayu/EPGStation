@@ -25,6 +25,10 @@ import IReservationManageModel from './IReservationManageModel';
 import Tuner from './Tuner';
 import { getRuleOverlapProgramIds, isRuleOverlapSource, shouldPropagateRuleOverlap } from './RuleOverlapPropagation';
 import { planSchedule } from './planner/SchedulePlanner';
+import { resolveReservationRuntimeConfig } from './ReservationRuntimeConfig';
+import { isRelayTargetCurrent } from '../recording/EventRelayTiming';
+import { buildRelayAncestry } from '../recording/EventRelayAncestry';
+import { resolveRecordingFollowConfig } from '../recording/RecordingFollowConfig';
 import { resolveRecordingTimingConfig } from '../recording/RecordingTimingConfig';
 import IRecordingStreamCreator from '../recording/IRecordingStreamCreator';
 import telemetry from '../../observability/Telemetry';
@@ -133,16 +137,26 @@ class ReservationManageModel implements IReservationManageModel {
      * @param tuners: TunerDevice[]
      */
     public setTuners(tuners: mapid.TunerDevice[]): void {
-        this.tuners = tuners.map(tuner => {
-            // set this.broadcastStatus
-            for (const key in this.broadcastStatus) {
-                if (TunerCompatibilityUtil.isTunerCompatibleWithChannelType(tuner.types, key)) {
-                    (<any>this.broadcastStatus)[key] = true;
+        for (const key of Object.keys(this.broadcastStatus) as (keyof apid.BroadcastStatus)[]) {
+            this.broadcastStatus[key] = false;
+        }
+        const seen = new Set<number>();
+        this.tuners = tuners
+            .filter(tuner => {
+                if (!Number.isSafeInteger(tuner.index) || tuner.index < 0 || seen.has(tuner.index)) return false;
+                seen.add(tuner.index);
+                return true;
+            })
+            .map(tuner => {
+                // set this.broadcastStatus
+                for (const key in this.broadcastStatus) {
+                    if (TunerCompatibilityUtil.isTunerCompatibleWithChannelType(tuner.types, key)) {
+                        (<any>this.broadcastStatus)[key] = true;
+                    }
                 }
-            }
 
-            return new Tuner(tuner);
-        });
+                return new Tuner(tuner);
+            });
     }
 
     /**
@@ -160,9 +174,10 @@ class ReservationManageModel implements IReservationManageModel {
 
         // チャンネル情報からの補完 (毎回全件取得しないように一定時間キャッシュする)
         const now = new Date().getTime();
+        const runtimeConfig = resolveReservationRuntimeConfig(this.configuration.getConfig());
         if (
             this.broadcastStatusFallback !== null &&
-            now - this.broadcastStatusFallbackUpdatedAt < ReservationManageModel.BROADCAST_STATUS_FALLBACK_TTL
+            now - this.broadcastStatusFallbackUpdatedAt < runtimeConfig.broadcastStatusFallbackTtlMs
         ) {
             return this.broadcastStatusFallback;
         }
@@ -175,7 +190,7 @@ class ReservationManageModel implements IReservationManageModel {
             new Promise<null>(resolve => {
                 const timer = setTimeout(() => {
                     resolve(null);
-                }, ReservationManageModel.BROADCAST_STATUS_FALLBACK_TIMEOUT);
+                }, runtimeConfig.broadcastStatusFallbackTimeoutMs);
                 timer.unref();
             }),
         ]);
@@ -306,6 +321,12 @@ class ReservationManageModel implements IReservationManageModel {
         let newReserve: Reserve;
         let insertedId: apid.ReserveId;
         try {
+            const ancestry = buildRelayAncestry(parentReserve, programId);
+            if (ancestry === null) {
+                this.log.system.warn(`event relay cycle or invalid ancestry. programId: ${programId}`);
+                return null;
+            }
+
             // すでに録画されていないか検索する
             const reservedPrograms = await this.reserveDB.findProgramId(programId);
             if (reservedPrograms.length > 0) {
@@ -317,6 +338,20 @@ class ReservationManageModel implements IReservationManageModel {
 
             // 予約情報を生成する
             newReserve = await this.createEventRelayReserve(programId, parentReserve);
+            // 番組DBが非同期に更新される可能性があるため、追加直前にも時間を再照合する。
+            const { eventRelayTimeToleranceMs } = resolveRecordingFollowConfig(
+                this.configuration.getConfig().recording,
+            );
+            if (
+                newReserve.programId !== programId ||
+                newReserve.channelId !== Math.floor(programId / 100000) ||
+                !isRelayTargetCurrent(parentReserve, newReserve, Date.now(), eventRelayTimeToleranceMs)
+            ) {
+                this.log.system.warn(`event relay target changed or expired. programId: ${programId}`);
+                return null;
+            }
+
+            newReserve.relayAncestorProgramIds = ancestry;
 
             // 追加する予約情報が競合するかチェック
             await this.checkSingleReserveConflict(newReserve);
@@ -523,6 +558,8 @@ class ReservationManageModel implements IReservationManageModel {
         newReserve.allowEndLack = parentReserve.allowEndLack;
         newReserve.priority = parentReserve.priority;
         newReserve.conflictPolicy = parentReserve.conflictPolicy;
+        newReserve.startMarginSec = parentReserve.startMarginSec ?? null;
+        newReserve.endMarginSec = parentReserve.endMarginSec ?? null;
         newReserve.tags = parentReserve.tags;
         newReserve.parentDirectoryName = parentReserve.parentDirectoryName;
         newReserve.directory = parentReserve.directory;
@@ -1654,7 +1691,8 @@ class ReservationManageModel implements IReservationManageModel {
                 times: [
                     {
                         startAt: now,
-                        endAt: now + ReservationManageModel.ON_AIR_RESERVE_WINDOW,
+                        endAt:
+                            now + resolveReservationRuntimeConfig(this.configuration.getConfig()).onAirReserveWindowMs,
                     },
                 ],
                 hasSkip: false,
@@ -2186,8 +2224,9 @@ class ReservationManageModel implements IReservationManageModel {
         );
         // legacy と同じ優先順・キーで重複を除外してから計画する。
         const programKeys = new Set<string>();
+        const runtimeConfig = resolveReservationRuntimeConfig(config);
         const priorities = [...matches]
-            .sort((a, b) => this.sortReserve(a, b))
+            .sort((a, b) => this.sortReserve(a, b, runtimeConfig.samePriorityOrder))
             .filter(reserve => {
                 const key = this.getRuleProgramIdKey(reserve);
                 if (key === null) return true;
@@ -2261,6 +2300,8 @@ class ReservationManageModel implements IReservationManageModel {
             })),
             tuners: this.tuners.map(tuner => ({ index: tuner.getIndex(), types: tuner.getTypes() })),
             timing,
+            allowedTailLossMs: runtimeConfig.tunerHandoffMaxTailLossMs,
+            allowedHeadLossMs: runtimeConfig.allowedHeadLossMs,
             previousPlan: priorities.map(reserve => ({
                 reserveId: plannerId(reserve),
                 tunerIndex: reserve.plannedTunerIndex,
@@ -2309,7 +2350,8 @@ class ReservationManageModel implements IReservationManageModel {
 
     private createLegacyReserves(matches: Reserve[]): Reserve[] {
         // 重複チェックのために programId でソート
-        matches.sort(this.sortReserve);
+        const order = resolveReservationRuntimeConfig(this.configuration.getConfig()).samePriorityOrder;
+        matches.sort((a, b) => this.sortReserve(a, b, order));
 
         const list: {
             time: apid.UnixtimeMS;
@@ -2382,7 +2424,7 @@ class ReservationManageModel implements IReservationManageModel {
 
             // sort reserves
             reserves.sort((a, b) => {
-                return this.sortReserve(a.reserve, b.reserve);
+                return this.sortReserve(a.reserve, b.reserve, order);
             });
 
             this.log.system.debug('--------------------');
@@ -2447,14 +2489,15 @@ class ReservationManageModel implements IReservationManageModel {
      * @param b: Reserve
      * @return number
      */
-    private sortReserve(a: Reserve, b: Reserve): number {
+    private sortReserve(a: Reserve, b: Reserve, order: 'earlier' | 'later' = 'earlier'): number {
+        const direction = order === 'later' ? -1 : 1;
         if (a.priority !== b.priority) return b.priority - a.priority;
         const aIsManual = a.ruleId === null;
         const bIsManual = b.ruleId === null;
 
         if (aIsManual && bIsManual) {
             if (a.isTimeSpecified === b.isTimeSpecified) {
-                return a.updateTime - b.updateTime;
+                return direction * (a.updateTime - b.updateTime);
             } else {
                 return a.isTimeSpecified && !b.isTimeSpecified ? -1 : 1;
             }
@@ -2466,7 +2509,7 @@ class ReservationManageModel implements IReservationManageModel {
             return 1; // // 手動予約を優先
         }
         if (!aIsManual && !bIsManual && a.ruleId !== null && b.ruleId !== null) {
-            return a.ruleId - b.ruleId;
+            return direction * (a.ruleId - b.ruleId);
         }
 
         return 0;
@@ -2505,16 +2548,6 @@ namespace ReservationManageModel {
     export const REMOVE_SKIP_RESERVE_PRIORITY = 2;
     export const REMOVE_OVERLAP_RESERVE_PRIORITY = 2;
     export const EDIT_RESERVE_PRIORITY = 2;
-
-    // EIT[p/f] の更新で追従させる予約の範囲 (現在時刻からの先読み時間)。
-    // OnAirProgramDetector の following 判定 (10 分) より少し広く取る
-    export const ON_AIR_RESERVE_WINDOW = 15 * 60 * 1000;
-
-    // チャンネル情報から作った放送波状態のキャッシュ保持時間
-    export const BROADCAST_STATUS_FALLBACK_TTL = 5 * 60 * 1000;
-
-    // 上記の取得を待つ上限時間 (超えたら古い値を返し、取得はそのまま裏で続ける)
-    export const BROADCAST_STATUS_FALLBACK_TIMEOUT = 3 * 1000;
 }
 
 export default ReservationManageModel;

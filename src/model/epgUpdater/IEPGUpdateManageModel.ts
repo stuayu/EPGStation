@@ -41,6 +41,8 @@ export interface ServiceEvent extends mapid.Event {
 
 export namespace EPGUpdateEvent {
     export const STREAM_STARTED = 'event stream started';
+    export const STREAM_EVENT_RECEIVED = 'event stream event received';
+    export const SERVER_TYPE_DETECTED = 'tuner server type detected';
     export const STREAM_ABORTED = 'event stream aborted';
     export const STREAM_NO_EVENT = 'event stream disconnected without event';
     export const PROGRAM_UPDATED = 'program updated';

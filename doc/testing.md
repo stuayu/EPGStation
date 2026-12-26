@@ -78,3 +78,8 @@ Playwright の手順は [UI テスト](../test/e2e/README.md)、必須条件と�
 [テスト規約](development/TESTING_POLICY.md) と [完了判定](development/DEFINITION_OF_DONE.md) を参照する。
 GitHub の `CI Gate` は PR と main で規約検査と UI テストの成功を要求する。
 画面テストではビルド済みクライアントを使い、スタブの結果と実機の再生結果は個別に報告する。
+
+
+### ヘッドレス Chromium 音声出力の切り分け
+
+通常のE2Eは音声出力経路を変更しない。音声デバイスが利用できない環境では `EPG_E2E_FAKE_AUDIO=1 npm --prefix test/e2e test -- --project=chromium --workers=4` を比較用に実行できる（Chromium の --disable-audio-output）。映像の変換・表示・時刻進行の検証条件は維持するが、実際に音声が出ることは確認しない。通常試験の失敗を隠さず別々に結果を記録する。MPEG-2再生位置試験の失敗時にはmediaイベントとbuffered/readyState/errorをtrace添付に記録する。

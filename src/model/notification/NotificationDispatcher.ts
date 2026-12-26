@@ -9,6 +9,7 @@ import ILoggerModel from '../ILoggerModel';
 import { NotificationConfig, NotificationEventType, NotificationTargetConfig } from '../IConfigFile';
 import ISecretCrypto from '../security/ISecretCrypto';
 import INotificationDispatcher, { NotificationEvent, NotificationFailureHistoryItem } from './INotificationDispatcher';
+import { decodeShareNotice, selectShareTargets, shareEventType } from './DownloadShareNotice';
 import { buildNotificationRequest, createNotificationEvent } from './NotificationRequest';
 import { assertNotificationUrlIsAllowed } from './NotificationUrlGuard';
 
@@ -40,7 +41,24 @@ export default class NotificationDispatcher implements INotificationDispatcher {
         this.scheduleProcessing();
     }
 
+    private shareNotificationEnabled(): boolean {
+        const auth = this.configuration.getConfig().auth;
+        return (
+            auth?.enabled === true &&
+            auth.allowAnonymous === false &&
+            auth.downloadShare?.enabled === true &&
+            auth.downloadShare.notifyOnAutoRevoke === true
+        );
+    }
+
+    public async prepareShareTargets() {
+        if (!this.shareNotificationEnabled()) return { targets: [] };
+        const c = await this.getConfig();
+        return { targets: c ? selectShareTargets(c.targets) : [] };
+    }
+
     public async dispatch(type: NotificationEventType, payload: Record<string, unknown>): Promise<number> {
+        if (type === shareEventType) throw Error('DownloadShareNotificationRequiresCommittedOutbox');
         const c = await this.getConfig();
         if (!c) return 0;
         const event = createNotificationEvent(type, payload);
@@ -70,53 +88,109 @@ export default class NotificationDispatcher implements INotificationDispatcher {
      */
     public async processQueue(limit = NotificationDispatcher.DEFAULT_LIMIT): Promise<{ sent: number; failed: number }> {
         const c = await this.getConfig();
-        if (!c) return { sent: 0, failed: 0 };
+        await this.queueDB.retireUncertainShareRetries(Date.now());
+        if (!c) {
+            await this.queueDB.cancelPendingShareNotices(Date.now());
+            return { sent: 0, failed: 0 };
+        }
         const due = await this.queueDB.findDue(Date.now(), limit);
         let sent = 0;
         let failed = 0;
         const maxAttempts = Math.min(NotificationDispatcher.MAX_ATTEMPTS_CAP, Math.max(1, c.maxAttempts ?? 5));
         for (const row of due) {
-            const target = c.targets.find(t => t.name === row.targetName);
-            if (!target) {
-                await this.queueDB.markFailed(row.id, {
-                    attempts: row.attempts + 1,
-                    nextAttemptAt: Date.now(),
-                    lastError: 'NotificationTargetIsNotFound',
-                    terminal: true,
-                });
-                failed++;
+            const claimedAttempt = row.eventType === 'downloadShare.autoRevoked' ? row.attempts : undefined;
+            if (claimedAttempt !== undefined && !(await this.queueDB.claimShareRetry(row, Date.now()))) continue;
+            // Re-read enabled routes after claiming each share; never inherit a different
+            // destination solely because a setting was renamed/reused since revocation.
+            const currentConfig = claimedAttempt === undefined ? c : await this.getConfig();
+            const matching = currentConfig?.targets.filter(t => t.name === row.targetName) ?? [];
+            const target = claimedAttempt === undefined || matching.length === 1 ? matching[0] : undefined;
+            if (claimedAttempt !== undefined && !this.shareNotificationEnabled()) {
+                if (
+                    await this.queueDB.markFailed(
+                        row.id,
+                        {
+                            attempts: row.attempts,
+                            nextAttemptAt: Date.now(),
+                            lastError: 'DownloadShareNotificationDisabled',
+                            terminal: true,
+                        },
+                        claimedAttempt,
+                    )
+                )
+                    failed++;
+                continue;
+            }
+            if (
+                !target ||
+                (claimedAttempt !== undefined && target.events && !target.events.includes('downloadShare.autoRevoked'))
+            ) {
+                const acknowledged = await this.queueDB.markFailed(
+                    row.id,
+                    {
+                        attempts: row.attempts + 1,
+                        nextAttemptAt: Date.now(),
+                        lastError: 'NotificationTargetIsNotFound',
+                        terminal: true,
+                    },
+                    claimedAttempt,
+                );
+                if (acknowledged) failed++;
                 continue;
             }
             let event: NotificationEvent;
             try {
-                event = JSON.parse(row.payload);
+                event = claimedAttempt === undefined ? JSON.parse(row.payload) : decodeShareNotice(row.payload, target);
             } catch {
-                await this.queueDB.markFailed(row.id, {
-                    attempts: row.attempts + 1,
-                    nextAttemptAt: Date.now(),
-                    lastError: 'NotificationPayloadIsInvalid',
-                    terminal: true,
-                });
-                failed++;
+                const acknowledged = await this.queueDB.markFailed(
+                    row.id,
+                    {
+                        attempts: row.attempts + 1,
+                        nextAttemptAt: Date.now(),
+                        lastError:
+                            claimedAttempt === undefined
+                                ? 'NotificationPayloadIsInvalid'
+                                : 'DownloadShareNotificationDestinationOrPayloadUnconfirmed',
+                        terminal: true,
+                    },
+                    claimedAttempt,
+                );
+                if (acknowledged) failed++;
                 continue;
             }
-            const ok = await this.deliverOnce(target, event, c);
+            const preflight =
+                claimedAttempt === undefined
+                    ? undefined
+                    : async () =>
+                          this.shareNotificationEnabled() && (await this.queueDB.hasShareClaim(row.id, claimedAttempt));
+            // A previously stalled worker must not issue a network call after its ownership was retired.
+            if (preflight && !(await preflight())) continue;
+            const ok = await this.deliverOnce(target, event, currentConfig ?? c, preflight);
             if (ok) {
-                await this.queueDB.markSent(row.id, Date.now());
-                sent++;
+                const acknowledged = await this.queueDB.markSent(row.id, Date.now(), claimedAttempt);
+                if (acknowledged) sent++;
                 continue;
             }
             const attempts = row.attempts + 1;
             const baseDelay = c.baseDelayMs ?? 1000;
             const delay = Math.min(baseDelay * 2 ** attempts, 6 * 60 * 60 * 1000);
-            const terminal = attempts >= maxAttempts;
-            await this.queueDB.markFailed(row.id, {
-                attempts,
-                nextAttemptAt: Date.now() + delay,
-                lastError: 'NotificationDeliveryFailed',
-                terminal,
-            });
-            failed++;
+            // A lost response (including HTTP error) is not proof that the receiver performed
+            // no side effect. A fresh share intent gets at most one unattended network attempt.
+            const terminal = claimedAttempt !== undefined || attempts >= maxAttempts;
+            const acknowledged = await this.queueDB.markFailed(
+                row.id,
+                {
+                    attempts,
+                    nextAttemptAt: Date.now() + delay,
+                    lastError:
+                        claimedAttempt === undefined
+                            ? 'NotificationDeliveryFailed'
+                            : 'DownloadShareDeliveryUnconfirmed',
+                    terminal,
+                },
+                claimedAttempt,
+            );
+            if (acknowledged) failed++;
         }
         return { sent, failed };
     }
@@ -219,6 +293,7 @@ export default class NotificationDispatcher implements INotificationDispatcher {
         target: NotificationTargetConfig,
         event: NotificationEvent,
         c: NotificationConfig,
+        preflight?: () => Promise<boolean>,
     ): Promise<boolean> {
         try {
             await assertNotificationUrlIsAllowed(target.url, c.allowPrivateNetworkTargets === true);
@@ -227,10 +302,12 @@ export default class NotificationDispatcher implements INotificationDispatcher {
             this.log.system.error(e);
             return false;
         }
+        if (preflight && !(await preflight())) return false;
         const request = buildNotificationRequest(target, event);
         try {
             const response = await fetch(target.url, {
                 method: 'POST',
+                ...(event.type === shareEventType ? { redirect: 'error' as const } : {}),
                 headers: request.headers,
                 body: request.body,
                 signal: AbortSignal.timeout(c.timeoutMs ?? 10000),

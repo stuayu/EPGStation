@@ -1,3 +1,4 @@
+import { usesAutoEncodeOutbox, eligibleResult, OutboxFinish } from '../../service/encode/AutoEncodeHandoff';
 import * as events from 'events';
 import * as fs from 'fs';
 import * as http from 'http';
@@ -11,7 +12,6 @@ import Recorded from '../../../db/entities/Recorded';
 import RecordedHistory from '../../../db/entities/RecordedHistory';
 import Reserve from '../../../db/entities/Reserve';
 import VideoFile from '../../../db/entities/VideoFile';
-import FileUtil from '../../../util/FileUtil';
 import { formatLogTime, formatTimeChange } from '../../../util/ProgramTimeLog';
 import StrUtil from '../../../util/StrUtil';
 import IChannelDB from '../../db/IChannelDB';
@@ -47,6 +47,9 @@ import { toMirakurunPriority } from '../reservation/ReservationPriorityUtil';
 import RecordingStartBuffer from './RecordingStartBuffer';
 import { RecordingTimingConfig, resolveRecordingTimingConfig } from './RecordingTimingConfig';
 import { decideRecordingEnd } from './RecordingBoundary';
+import { resolveRecordingFollowConfig } from './RecordingFollowConfig';
+import { isRelayParentCurrent, isRelayTargetCurrent } from './EventRelayTiming';
+import { buildRelayAncestry } from './EventRelayAncestry';
 import IEitPresentStore from '../../service/stream/util/IEitPresentStore';
 import IReservationManageModel from '../reservation/IReservationManageModel';
 import { extendUndefinedDurationEndAt, resolveProgramEndTimes } from '../../../util/ProgramDuration';
@@ -55,18 +58,38 @@ import IRecordingSessionDB from '../../db/IRecordingSessionDB';
 import RecordingSession from '../../../db/entities/RecordingSession';
 import { RecordingSessionState, transitionRecordingSession } from './RecordingSessionState';
 import RecordingSink from './RecordingSink';
+import {
+    ContinuationFile,
+    openRecordingContinuation,
+    markContinuationFinished,
+    STORAGE_SEGMENTED,
+} from './RecordingContinuation';
+import { continuationOrdinal } from './RecordingContinuationPlan';
+import { recordingFileReferences } from '../storage/RecordingFileReferences';
 import { countRecordingGaps } from './RecordingGapUtil';
 import { resolveRecordedHistoryEndAt, shouldSaveRecordedHistory } from './RecordedHistoryEndAt';
 import RecordingUpstreamSession from './RecordingUpstreamSession';
-import { usesManagedEnd } from './RecordingStreamEndPolicy';
+import { resolveRecordingReconnectConfig, usesManagedEnd } from './RecordingStreamEndPolicy';
 import telemetry from '../../observability/Telemetry';
 import RecordingSessionTracker from './RecordingSessionTracker';
+import { canResumeSegmentedReservation, resumeEventIdentity } from './SegmentedResumePolicy';
 import RecordingResumeCoordinator from './RecordingResumeCoordinator';
+import { assertStorageMount, isStorageFallbackError, resolveStorageDirectory } from '../storage/StorageMountGuard';
+import { estimateRecordingDataBytes, resolveStorageFallbackConfig } from './RecordedDirCapacity';
+import {
+    acquireRecordingCapacity,
+    assertCapacityLeaseFile,
+    capacityFloorBytes,
+    CapacityLease,
+} from './RecordingCapacityLease';
 import { IToruCountModel } from '../../torne/IToruCountModel';
 
 /**
  * Recorder
  */
+/** 録画完了の確定を試す回数 (合計で約3分半)。 */
+const CLOSED_AUTO_FINISH_ATTEMPTS = 12;
+
 @injectable()
 class RecorderModel implements IRecorderModel {
     /** 省電力判定用の録画状態を返す */
@@ -101,6 +124,9 @@ class RecorderModel implements IRecorderModel {
     private recordedId: apid.RecordedId | null = null;
     private videoFileId: apid.VideoFileId | null = null;
     private videoFileFullPath: string | null = null;
+    private actualRecordingDirectoryName: string | null = null;
+    private capacityLease: CapacityLease | null = null;
+    private capacityLeaseStartAt = 0;
     // 数週間先の予約でも setTimeout の 32bit 上限で即発火しないよう LongTimer を使う
     private timer = new LongTimer();
     // 録画準備失敗後の再試行待ちタイマー。準備中のキャンセルと区別する
@@ -113,6 +139,11 @@ class RecorderModel implements IRecorderModel {
     private passThroughStreamForWrite: stream.PassThrough | null = null;
     private recFile: fs.WriteStream | null = null;
     private recordingSink: RecordingSink | null = null;
+    private primaryStorageDevice: number | null = null;
+    private primaryStorageInode: number | null = null;
+    private storageSegmentIntent = false;
+    private continuationFile: ContinuationFile | null = null;
+    private storageRecoveryTask: Promise<RecordingSink | null> | null = null;
     private upstreamSession: RecordingUpstreamSession | null = null;
     private isFinishing: boolean = false;
     private isStreamReleased: boolean = false;
@@ -151,7 +182,7 @@ class RecorderModel implements IRecorderModel {
 
     constructor(
         @inject('ILoggerModel') logger: ILoggerModel,
-        @inject('IConfiguration') configuration: IConfiguration,
+        @inject('IConfiguration') private readonly configuration: IConfiguration,
         @inject('IProgramDB') programDB: IProgramDB,
         @inject('IChannelDB') channelDB: IChannelDB,
         @inject('IReserveDB') reserveDB: IReserveDB,
@@ -337,7 +368,14 @@ class RecorderModel implements IRecorderModel {
         const prepared = RecordingResumeCoordinator.prepare(info, this.config);
         if (prepared === null) return false;
 
+        if (
+            info.previousContinuation !== undefined &&
+            !canResumeSegmentedReservation(reserve, info.recorded, info.session, this.config)
+        )
+            return false;
         this.resumeInfo = info;
+        this.storageSegmentIntent = info.previousContinuation !== undefined;
+        this.actualRecordingDirectoryName = info.videoFile.parentDirectoryName;
         this.sessionTracker.session = info.session;
         this.sessionTracker.telemetrySessionId = info.session.id;
         this.telemetryStartDelayRecorded = true;
@@ -389,6 +427,10 @@ class RecorderModel implements IRecorderModel {
 
         // 番組ストリームを取得する
         try {
+            // タイマーが遅れて発火しても予約期限以降にチューナーを新規確保しない。
+            if (Date.now() >= this.reserve.endAt + this.getTimingConfig().endMarginMs) {
+                throw new Error(RecorderModel.WAITING_FOR_EVENT_ERROR);
+            }
             // 番組開始時刻が変更されたことに伴い番組間に重なりが生じ、当該番組が削除されている
             // NOTE: mirakurunの不具合に対処
             if (this.reserve.programId) {
@@ -407,6 +449,8 @@ class RecorderModel implements IRecorderModel {
             this.abortController = new AbortController();
             await this.beginRecordingAttempt();
             this.stream = await this.streamCreator.create(this.reserve, this.abortController.signal);
+            // DB確認・ファイルopenの非同期処理中に、監視リスナーだけでTSを消費させない。
+            this.stream.pause();
             this.observeRecordingAttempt(this.stream);
             prepStream = this.stream;
             if (this.isObsoletePrepChain(generation, prepStream) === true) {
@@ -414,7 +458,19 @@ class RecorderModel implements IRecorderModel {
             }
 
             // 録画準備のキャンセル or ストリーム取得中に予約が削除されていないかチェック
-            if ((await this.reserveDB.findId(this.reserve.id)) === null) {
+            const currentReserve = await this.reserveDB.findId(this.reserve.id);
+            if (
+                this.resumeInfo?.previousContinuation !== undefined &&
+                currentReserve !== null &&
+                !canResumeSegmentedReservation(
+                    currentReserve,
+                    this.resumeInfo.recorded,
+                    this.resumeInfo.session,
+                    this.config,
+                )
+            )
+                throw new Error('RecordingContinuationReservationChanged');
+            if (currentReserve === null) {
                 if (this.isObsoletePrepChain(generation, prepStream) === true) {
                     return;
                 }
@@ -432,6 +488,8 @@ class RecorderModel implements IRecorderModel {
                 return;
             }
             await this.finishRecordingAttempt('error', err instanceof Error ? err : undefined, false);
+            this.destroyStream();
+            this.isRecording = false;
             if ((this.isStopPrepRec as any) === true) {
                 this.destroyStream();
                 this.emitCancelEvent();
@@ -451,6 +509,7 @@ class RecorderModel implements IRecorderModel {
                 config: retryConfig,
                 backendUnavailable: err?.status === 503 || err?.statusCode === 503 || err?.response?.status === 503,
                 reserveStartAt: this.reserve.startAt,
+                deadlineAt: this.reserve.endAt + this.getTimingConfig().endMarginMs,
                 now: Date.now(),
                 marginOverlap:
                     typeof this.reserve.conflictInfo === 'string' &&
@@ -486,7 +545,7 @@ class RecorderModel implements IRecorderModel {
                 this.log.system.error(err);
             }
 
-            if (decision.retry === true) {
+            if (decision.retry === true && this.resumeInfo?.previousContinuation === undefined) {
                 this.prepRetryTimerId = setTimeout(() => {
                     if (generation !== this.prepGeneration) {
                         return;
@@ -605,7 +664,6 @@ class RecorderModel implements IRecorderModel {
         // stop save file
         if (this.recFile !== null) {
             try {
-                this.recFile.removeAllListeners('error');
                 this.recFile.end();
             } catch (err: any) {
                 this.log.system.error(`end recFile error: ${this.reserve.id}`);
@@ -721,49 +779,268 @@ class RecorderModel implements IRecorderModel {
         // 時刻指定予約で録画準備中に endAt を変えようとした場合にこのイベントを受信してから変える
         this.eventEmitter.emit(RecorderModel.START_RECORDING_EVENT);
 
-        // 保存先を取得
-        const recPath =
-            this.resumeInfo === null
-                ? await this.recordingUtil.getRecPath(this.reserve, true, true)
-                : {
-                      parendDir: this.config.recorded.find(
-                          dir => dir.name === this.resumeInfo!.videoFile.parentDirectoryName,
-                      ) ?? {
-                          name: 'tmp',
-                          path: this.config.recordedTmp ?? path.dirname(this.resumeFilePath!),
-                      },
-                      subDir: path.dirname(this.resumeInfo.videoFile.filePath),
-                      fileName: path.basename(this.resumeInfo.videoFile.filePath),
-                      fullPath: this.resumeFilePath!,
-                  };
-        this.videoFileFullPath = recPath.fullPath;
-
+        const openingSource = this.stream;
+        const openingGeneration = this.prepGeneration;
+        const isObsolete = (): boolean =>
+            this.isFinishing ||
+            this.isStopPrepRec ||
+            this.stream !== openingSource ||
+            this.prepGeneration !== openingGeneration;
+        const excluded = new Set<string>();
+        // 新規録画は getRecPath が空ファイルを予約するため、失敗時はその空ファイルだけを片付ける。
+        let reservedPath: string | null = null;
+        const discardReservation = async (): Promise<void> => {
+            if (reservedPath === null) return;
+            const target = reservedPath;
+            reservedPath = null;
+            await this.discardEmptyReservation(target);
+        };
+        const storage = resolveStorageFallbackConfig(this.config.recording);
+        let recPath: RecFilePathInfo;
+        let fileHandle: Awaited<ReturnType<typeof fs.promises.open>>;
+        let lease: CapacityLease | null = null;
+        // 起動復帰の分割録画は既存TSを一切openしない。新しい連番を先にDBへ確定する。
+        if (this.resumeInfo?.previousContinuation !== undefined) {
+            const previous = this.resumeInfo.previousContinuation;
+            const dir = resolveStorageDirectory(this.config, previous.destinationName);
+            if (
+                dir === undefined ||
+                this.config.recording?.storageContinuationDirectory !== dir.name ||
+                this.recordedId === null ||
+                this.videoFileId === null ||
+                this.resumeFilePath === null ||
+                previous.primaryDevice === undefined ||
+                this.sessionTracker.session === null ||
+                this.continuationFile !== null
+            )
+                throw new Error('RecordingContinuationResumeUnavailable');
+            const release = recordingFileReferences.tryExclusive(this.recordedId);
+            if (release === null) throw new Error('RecordingFileReferenceBusy');
+            let opened: ContinuationFile | null = null;
+            try {
+                this.capacityLeaseStartAt = Date.now();
+                lease = await acquireRecordingCapacity(
+                    dir.path,
+                    this.estimateLeaseBytes(),
+                    capacityFloorBytes(storage.marginBytes, dir.limitThreshold),
+                    storage.probeTimeoutMs ?? 3000,
+                );
+                if (isObsolete()) throw new Error('RecordingContinuationObsolete');
+                opened = await openRecordingContinuation(
+                    dir,
+                    {
+                        recordedId: this.recordedId,
+                        videoFileId: this.videoFileId,
+                        reserveId: this.reserve.id,
+                        sessionId: this.sessionTracker.session.id,
+                        primaryPath: path.resolve(this.resumeFilePath),
+                        primaryDevice: previous.primaryDevice,
+                        primaryInode: previous.primaryInode,
+                        primaryAcceptedBytes: Number(this.resumeInfo.videoFile.size),
+                        failureCode: 'process-restart',
+                        segmentNo: continuationOrdinal(previous) + 1,
+                        previousPlan: previous,
+                    },
+                    lease,
+                    storage.probeTimeoutMs ?? 3000,
+                    async plan => {
+                        if (isObsolete()) throw new Error('RecordingContinuationObsolete');
+                        await this.recordedDB.planRecordingContinuation(plan);
+                        if (isObsolete()) throw new Error('RecordingContinuationObsolete');
+                    },
+                );
+                await this.recordedDB.openRecordingContinuation(opened.plan, {
+                    device: opened.device,
+                    inode: opened.inode,
+                });
+                if (isObsolete()) throw new Error('RecordingContinuationObsolete');
+                this.continuationFile = opened;
+                fileHandle = opened.handle;
+                recPath = {
+                    parendDir: dir,
+                    subDir: opened.plan.folder,
+                    fileName: path.basename(opened.filePath),
+                    fullPath: opened.filePath,
+                };
+                opened = null;
+            } catch (err) {
+                if (opened !== null) {
+                    try {
+                        await opened.handle.close();
+                    } catch {
+                        lease = null;
+                    }
+                }
+                if (!(err instanceof Error && err.message === 'RecordingContinuationCloseUnconfirmed'))
+                    lease?.release();
+                throw err;
+            } finally {
+                release();
+            }
+        } else {
+            // open失敗が確定した場合のみ別保存先へ。進行中のOS書き込みをraceで放置しない。
+            for (;;) {
+                recPath =
+                    this.resumeInfo === null
+                        ? await this.recordingUtil.getRecPath(this.reserve, true, true, excluded)
+                        : {
+                              parendDir: resolveStorageDirectory(
+                                  this.config,
+                                  this.resumeInfo.videoFile.parentDirectoryName,
+                              ) ?? {
+                                  name: this.resumeInfo.videoFile.parentDirectoryName,
+                                  path: path.dirname(this.resumeFilePath!),
+                              },
+                              subDir: path.dirname(this.resumeInfo.videoFile.filePath),
+                              fileName: path.basename(this.resumeInfo.videoFile.filePath),
+                              fullPath: this.resumeFilePath!,
+                          };
+                reservedPath = this.resumeInfo === null ? recPath.fullPath : null;
+                if (isObsolete()) {
+                    await discardReservation();
+                    return;
+                }
+                const root = path.resolve(recPath.parendDir.path ?? path.dirname(recPath.fullPath));
+                if (excluded.has(root)) throw new Error('RepeatedRecordingDestination');
+                try {
+                    await assertStorageMount(recPath.parendDir, storage.probeTimeoutMs);
+                    if (isObsolete()) {
+                        await discardReservation();
+                        return;
+                    }
+                    if (this.config.recording?.storageCapacityLeaseEnabled === true) {
+                        const timing = this.getTimingConfig();
+                        this.capacityLeaseStartAt =
+                            this.resumeInfo === null ? this.reserve.startAt - timing.startMarginMs : Date.now();
+                        const floor = capacityFloorBytes(storage.marginBytes, recPath.parendDir.limitThreshold);
+                        lease = await acquireRecordingCapacity(
+                            root,
+                            this.estimateLeaseBytes(),
+                            floor,
+                            storage.probeTimeoutMs ?? 3000,
+                        );
+                        if (isObsolete()) {
+                            lease.release();
+                            await discardReservation();
+                            return;
+                        }
+                    }
+                    fileHandle = await fs.promises.open(
+                        recPath.fullPath,
+                        this.resumeInfo === null ? 'a' : fs.constants.O_WRONLY | fs.constants.O_APPEND,
+                    );
+                    try {
+                        await assertStorageMount(recPath.parendDir, storage.probeTimeoutMs, fileHandle);
+                        if (lease !== null) await assertCapacityLeaseFile(lease, fileHandle);
+                    } catch (err) {
+                        try {
+                            await fileHandle.close();
+                        } catch (closeError) {
+                            lease = null; // close未確認のため台帳上は保持
+                            throw new Error(`RecordingOpenCloseUnconfirmed: ${String(closeError)}`);
+                        }
+                        throw err;
+                    }
+                    break;
+                } catch (err) {
+                    lease?.release();
+                    lease = null;
+                    await discardReservation();
+                    if (isObsolete()) return;
+                    if (
+                        this.resumeInfo !== null ||
+                        !isStorageFallbackError(err) ||
+                        (recPath.parendDir.name === 'tmp'
+                            ? this.config.recording?.storageTmpFallbackEnabled !== true
+                            : !storage.enabled)
+                    )
+                        throw err;
+                    excluded.add(root);
+                    this.log.system.warn(
+                        `recording open failed, trying alternate destination: ${recPath.parendDir.name}`,
+                    );
+                }
+            }
+            if (isObsolete()) {
+                await fileHandle.close();
+                lease?.release();
+                await discardReservation();
+                return;
+            }
+        }
+        this.primaryStorageDevice = null;
+        this.primaryStorageInode = null;
+        if (this.config.recording?.storageContinuationEnabled === true && this.resumeInfo === null) {
+            try {
+                const stat = await fileHandle.stat();
+                if (Number.isSafeInteger(stat.dev) && stat.dev > 0 && Number.isSafeInteger(stat.ino) && stat.ino > 0) {
+                    this.primaryStorageDevice = stat.dev;
+                    this.primaryStorageInode = stat.ino;
+                }
+            } catch (err) {
+                this.log.system.warn(`continuation device identity unavailable: ${String(err)}`);
+            }
+        }
+        if (isObsolete()) {
+            await fileHandle.close();
+            lease?.release();
+            await discardReservation();
+            return;
+        }
+        this.videoFileFullPath =
+            this.resumeInfo?.previousContinuation !== undefined ? this.resumeFilePath : recPath.fullPath;
+        this.actualRecordingDirectoryName =
+            this.resumeInfo?.previousContinuation !== undefined
+                ? this.resumeInfo.videoFile.parentDirectoryName
+                : recPath.parendDir.name;
         this.log.system.info(`recording: ${this.reserve.id} ${recPath.fullPath}`);
-
-        // save stream
-        this.recFile = fs.createWriteStream(recPath.fullPath, { flags: 'a' });
-        this.recFile.once('error', async err => {
+        let openedFile: fs.WriteStream;
+        try {
+            openedFile = fileHandle.createWriteStream({
+                flush: this.continuationFile !== null || this.config.recording?.storageFlushOnClose === true,
+            });
+        } catch (err) {
+            await fileHandle.close();
+            lease?.release();
+            await discardReservation();
+            throw err;
+        }
+        this.recFile = openedFile;
+        this.capacityLease = lease;
+        if (lease !== null) {
+            const activeLease = lease;
+            activeLease.grow(this.estimateLeaseBytes());
+            openedFile.once('close', () => {
+                activeLease.release();
+                if (this.capacityLease === activeLease) this.capacityLease = null;
+            });
+        }
+        openedFile.once('error', async err => {
+            if (this.recFile !== openedFile || this.isFinishing) return;
             // 書き込みエラー発生
             this.log.system.error(`recFile error reserveId: ${this.reserve.id}, recordedId: ${this.recordedId}`);
             this.log.system.error(err);
-            if (this.stream === null) {
-                this.cancel(false);
-            } else {
-                if (this.stream !== null) this.streamCreator.markClose(this.stream, 'write-error');
-                await this.recFailed(err).catch(err => {
-                    this.log.system.fatal(
-                        `Unexpected recFailed error: reserveId: ${this.reserve.id}, recordedId: ${this.recordedId}`,
-                    );
-                    this.log.system.fatal(err);
-                });
-            }
+            if (
+                this.config.recording?.storageContinuationEnabled === true &&
+                this.recordingSink !== null &&
+                this.upstreamSession?.notifyStorageFailure(err, this.recordingSink) === true
+            )
+                return;
+            // 再接続待機中でもストレージ障害はキャンセルではなく失敗として扱う。
+            if (this.stream !== null) this.streamCreator.markClose(this.stream, 'write-error');
+            await this.recFailed(err).catch(err => {
+                this.log.system.fatal(
+                    `Unexpected recFailed error: reserveId: ${this.reserve.id}, recordedId: ${this.recordedId}`,
+                );
+                this.log.system.fatal(err);
+            });
         });
 
         this.passThroughStreamForWrite = new stream.PassThrough();
         this.recordingSink = new RecordingSink(this.recFile, this.passThroughStreamForWrite);
 
         // drop checker
-        if (this.config.isEnabledDropCheck === true) {
+        if (this.config.isEnabledDropCheck === true && this.continuationFile === null) {
             let dropFilePath: string | null = null;
             try {
                 await this.dropChecker.start(this.config.dropLog, recPath.fullPath, this.passThroughStreamForWrite);
@@ -795,7 +1072,8 @@ class RecorderModel implements IRecorderModel {
         this.setupProgramBoundaryMonitor(waitingBuffer);
         this.setupEitPresentMonitor(waitingBuffer);
         if (this.sessionTracker.currentAttempt !== null) {
-            this.sessionTracker.currentAttempt.fileOffsetStart = this.resumeInfo === null ? 0 : this.resumeFileOffset;
+            this.sessionTracker.currentAttempt.fileOffsetStart =
+                this.continuationFile !== null ? null : this.resumeInfo === null ? 0 : this.resumeFileOffset;
             void this.recordingSessionDB
                 .updateAttempt(this.sessionTracker.currentAttempt.id, {
                     fileOffsetStart: this.sessionTracker.currentAttempt.fileOffsetStart,
@@ -812,6 +1090,8 @@ class RecorderModel implements IRecorderModel {
         if (recordingStream === null || sink === null) {
             throw new Error('StreamIsNull');
         }
+        let activeSink: RecordingSink = sink;
+        let segmentAttemptStartOffset = 0;
         let resolveStarted!: () => void;
         let rejectStarted!: (error: Error) => void;
         const started = new Promise<void>((resolve, reject) => {
@@ -826,14 +1106,24 @@ class RecorderModel implements IRecorderModel {
             deadline: () => this.reserve.endAt + this.getTimingConfig().endMarginMs,
             managedEnd: usesManagedEnd(this.reserve.programId, this.config.recording?.programStreamMode ?? 'service'),
             reconnectEnabled: this.config.recording?.reconnectEnabled !== false,
+            reconnectConfig: resolveRecordingReconnectConfig(this.config.recording),
+            sharedUpstream: this.config.recording?.shareUpstreamStream !== false,
+            requireServiceIdentity: this.resumeInfo?.previousContinuation !== undefined,
+            requireEventIdentity:
+                this.resumeInfo?.previousContinuation !== undefined
+                    ? (resumeEventIdentity(this.reserve) ?? undefined)
+                    : undefined,
             preserveRawBytes: this.config.recording?.reconnectEnabled === false,
             isCurrent: (): boolean => this.upstreamSession === session && !this.isFinishing,
             boundaryDecided: () => this.boundaryEndReason !== null,
             onAttemptStart: async offset => {
                 await this.beginRecordingAttempt();
                 if (this.sessionTracker.currentAttempt !== null) {
+                    segmentAttemptStartOffset = offset;
                     this.sessionTracker.currentAttempt.fileOffsetStart =
-                        offset + (this.resumeInfo === null ? 0 : this.resumeFileOffset);
+                        this.continuationFile !== null
+                            ? null
+                            : offset + (this.resumeInfo === null ? 0 : this.resumeFileOffset);
                     await this.recordingSessionDB
                         .updateAttempt(this.sessionTracker.currentAttempt.id, {
                             fileOffsetStart: this.sessionTracker.currentAttempt.fileOffsetStart,
@@ -848,16 +1138,19 @@ class RecorderModel implements IRecorderModel {
                 if (this.sessionTracker.currentAttempt !== null) {
                     const baseOffset = this.resumeInfo === null ? 0 : this.resumeFileOffset;
                     this.sessionTracker.currentAttempt.bytesReceived =
-                        sink.getBytesWritten() -
-                        ((this.sessionTracker.currentAttempt.fileOffsetStart ?? baseOffset) - baseOffset);
-                    this.sessionTracker.currentAttempt.fileOffsetEnd = baseOffset + sink.getBytesWritten();
+                        this.continuationFile !== null
+                            ? activeSink.getBytesWritten() - segmentAttemptStartOffset
+                            : activeSink.getBytesWritten() -
+                              ((this.sessionTracker.currentAttempt.fileOffsetStart ?? baseOffset) - baseOffset);
+                    this.sessionTracker.currentAttempt.fileOffsetEnd =
+                        this.continuationFile !== null ? null : baseOffset + activeSink.getBytesWritten();
                 }
                 const recordedReason =
                     reason ??
                     (err as NodeJS.ErrnoException | undefined)?.code ??
                     (err ? 'transport-lost' : 'upstream-eof');
                 if (recordedReason === 'process-shutdown') {
-                    await sink.finish().catch(finishError => {
+                    await activeSink.finish(undefined, this.isStrictFlush()).catch(finishError => {
                         this.log.system.error(`recording sink finish failed during shutdown: ${this.reserve.id}`);
                         this.log.system.error(finishError);
                     });
@@ -900,6 +1193,11 @@ class RecorderModel implements IRecorderModel {
                     hasStartedRecording = true;
                     resolveStarted();
                 } else if (this.resumeInfo !== null && hasStartedRecording === false) {
+                    if (this.resumeInfo.previousContinuation !== undefined && this.reserve.programId !== null) {
+                        // 上流gateで現在番組を確認済み。次のEITから終了境界を検出する。
+                        this.boundaryTargetSeen = true;
+                        this.setEventRelayTimer(this.reserve);
+                    }
                     this.log.system.info(`recording resumed: reserveId: ${this.reserve.id}`);
                     hasStartedRecording = true;
                     resolveStarted();
@@ -930,6 +1228,23 @@ class RecorderModel implements IRecorderModel {
             onWriteError: err => {
                 void this.recFailed(err);
             },
+            recoverWriteError:
+                this.config.recording?.storageContinuationEnabled === true &&
+                this.config.recording?.reconnectEnabled !== false &&
+                usesManagedEnd(this.reserve.programId, this.config.recording?.programStreamMode ?? 'service')
+                    ? async err => {
+                          if (!hasStartedRecording || this.storageRecoveryTask !== null) return null;
+                          const task = this.openStorageContinuation(err, session);
+                          this.storageRecoveryTask = task;
+                          try {
+                              const replacement = await task;
+                              if (replacement !== null) activeSink = replacement;
+                              return replacement;
+                          } finally {
+                              if (this.storageRecoveryTask === task) this.storageRecoveryTask = null;
+                          }
+                      }
+                    : undefined,
             onReconnectError: (err, attempt) => {
                 this.log.system.warn(
                     `recording reconnect failed: reserveId: ${this.reserve.id}, attempt: ${attempt}, error: ${err.message}`,
@@ -939,7 +1254,7 @@ class RecorderModel implements IRecorderModel {
         this.upstreamSession = session;
         this.stream = recordingStream;
         const firstDataTimeout = setTimeout(() => {
-            if (this.recordedId !== null || this.isFinishing) return;
+            if (hasStartedRecording || this.isFinishing) return;
             session.stop();
             rejectStarted(
                 new Error(
@@ -952,7 +1267,14 @@ class RecorderModel implements IRecorderModel {
         const sessionTask = session
             .run(recordingStream, waitingBuffer)
             .then(async decision => {
-                if (this.isFinishing || hasStartedRecording === false) return;
+                if (this.isFinishing) {
+                    if (!hasStartedRecording) rejectStarted(new Error(RecorderModel.TRANSPORT_ERROR));
+                    return;
+                }
+                if (!hasStartedRecording) {
+                    rejectStarted(new Error(RecorderModel.TRANSPORT_ERROR));
+                    return;
+                }
                 if (decision === 'failed') {
                     await this.recFailed(new Error(RecorderModel.TRANSPORT_ERROR), 'transport-lost');
                     return;
@@ -972,10 +1294,156 @@ class RecorderModel implements IRecorderModel {
             await started;
         } catch (err) {
             this.destroyStream();
-            await FileUtil.unlink(recPath.fullPath).catch(() => {});
+            // 開始処理が失敗しても取得済みの録画データは保全する。何も受信していない予約だけを片付ける。
+            if (sink.getBytesWritten() === 0) await discardReservation();
+            this.log.system.warn(`preserve recording file after start failure: ${recPath.fullPath}`);
             throw err;
         } finally {
             clearTimeout(firstDataTimeout);
+        }
+    }
+
+    /** 1回限りの保全継続。未確定の書き込みを再送せず、別TSとして保存する。 */
+    private async openStorageContinuation(
+        error: Error,
+        session: RecordingUpstreamSession,
+    ): Promise<RecordingSink | null> {
+        const code = (error as NodeJS.ErrnoException).code ?? '';
+        if (
+            this.storageSegmentIntent ||
+            this.resumeInfo !== null ||
+            this.recordedId === null ||
+            this.videoFileId === null ||
+            this.videoFileFullPath === null ||
+            this.primaryStorageDevice === null ||
+            this.sessionTracker.session === null ||
+            ![
+                'ENOSPC',
+                'EDQUOT',
+                'EIO',
+                'ENODEV',
+                'ENXIO',
+                'ESTALE',
+                'EROFS',
+                'ETIMEDOUT',
+                'ENETUNREACH',
+                'EHOSTUNREACH',
+            ].includes(code)
+        )
+            return null;
+        const name = this.config.recording?.storageContinuationDirectory;
+        const dir = typeof name === 'string' && name !== 'tmp' ? resolveStorageDirectory(this.config, name) : undefined;
+        if (dir === undefined || !dir.mountMarker || this.recordingSink === null || process.platform === 'win32')
+            return null;
+        const releaseReference = recordingFileReferences.tryExclusive(this.recordedId);
+        if (releaseReference === null) return null;
+        const old = this.recordingSink;
+        const current = (): boolean =>
+            !this.isFinishing &&
+            !session.isStopped() &&
+            this.upstreamSession === session &&
+            this.config.recording?.storageContinuationEnabled === true &&
+            Date.now() < this.reserve.endAt + this.getTimingConfig().endMarginMs;
+        let lease: CapacityLease | null = null;
+        let opened: ContinuationFile | null = null;
+        try {
+            if (!current()) return null;
+            await old.abortAndWaitClose();
+            if (!current()) return null;
+            // DropCheckerは元TSの統計として保持し、継続断片の統計と混同しない。
+            await this.dropChecker.stop();
+            if (!current()) return null;
+            const storage = resolveStorageFallbackConfig(this.config.recording);
+            await assertStorageMount(dir, storage.probeTimeoutMs);
+            const stat = await fs.promises.stat(dir.path);
+            if (stat.dev === this.primaryStorageDevice) throw new Error('RecordingContinuationSameFilesystem');
+            this.capacityLeaseStartAt = Date.now();
+            lease = await acquireRecordingCapacity(
+                dir.path,
+                this.estimateLeaseBytes(),
+                capacityFloorBytes(storage.marginBytes, dir.limitThreshold),
+                storage.probeTimeoutMs ?? 3000,
+            );
+            if (!current()) return null;
+            // DB markerが確定しない限り、新しいTSを作らない。再起動時の旧TS追記を抑止する。
+            const sessionId = this.sessionTracker.session.id;
+            opened = await openRecordingContinuation(
+                dir,
+                {
+                    recordedId: this.recordedId,
+                    videoFileId: this.videoFileId,
+                    reserveId: this.reserve.id,
+                    sessionId,
+                    primaryPath: path.resolve(this.videoFileFullPath),
+                    primaryDevice: this.primaryStorageDevice,
+                    primaryInode: this.primaryStorageInode ?? undefined,
+                    primaryAcceptedBytes: old.getBytesWritten(),
+                    failureCode: code,
+                },
+                lease,
+                storage.probeTimeoutMs ?? 3000,
+                async plan => {
+                    if (!current()) throw new Error('RecordingContinuationObsolete');
+                    this.storageSegmentIntent = true;
+                    await this.recordedDB.planRecordingContinuation(plan);
+                    if (!current()) throw new Error('RecordingContinuationObsolete');
+                },
+            );
+            if (!current()) return null;
+            await this.recordedDB.openRecordingContinuation(opened.plan, {
+                device: opened.device,
+                inode: opened.inode,
+            });
+            if (!current()) return null;
+            const writer = opened.handle.createWriteStream({ flush: true });
+            const replacement = new RecordingSink(writer, new stream.PassThrough());
+            const ownedLease = lease;
+            writer.once('close', () => {
+                ownedLease.release();
+                if (this.capacityLease === ownedLease) this.capacityLease = null;
+            });
+            writer.once('error', err => {
+                if (this.recFile !== writer || this.isFinishing) return;
+                // 2回目の保存先障害は継続しない。
+                if (!session.notifyStorageFailure(err, replacement)) void this.recFailed(err);
+            });
+            this.recFile = writer;
+            this.passThroughStreamForWrite = replacement.passThrough;
+            this.recordingSink = replacement;
+            this.capacityLease = ownedLease;
+            this.continuationFile = opened;
+            if (this.sessionTracker.closeReasons.at(-1) === 'write-error') this.sessionTracker.closeReasons.pop();
+            this.sessionTracker.closeReasons.push('storage-segment-switch');
+            this.log.system.warn(`recording storage continuation: ${opened.filePath}; primary retained`);
+            lease = null;
+            opened = null;
+            return replacement;
+        } catch (err) {
+            if (err instanceof Error && err.message === 'RecordingContinuationCloseUnconfirmed') lease = null;
+            this.log.system.error(`recording storage continuation failed: ${String(err)}`);
+            return null;
+        } finally {
+            if (opened !== null) {
+                try {
+                    await opened.handle.close();
+                } catch {
+                    lease = null;
+                }
+            }
+            lease?.release();
+            releaseReference();
+        }
+    }
+
+    /** 予約しただけで何も書かれていないファイルを削除する。データがあるファイルは残す */
+    private async discardEmptyReservation(filePath: string): Promise<void> {
+        try {
+            const stat = await fs.promises.lstat(filePath);
+            if (stat.isFile() && stat.size === 0) await fs.promises.unlink(filePath);
+        } catch (err: any) {
+            if (err.code !== 'ENOENT') {
+                this.log.system.warn(`remove empty reservation error: ${filePath}: ${String(err)}`);
+            }
         }
     }
 
@@ -988,7 +1456,10 @@ class RecorderModel implements IRecorderModel {
     private attachEitPresentMonitor(source: http.IncomingMessage, initialChunks: Buffer[] = []): void {
         if (this.monitoredEitStreams.has(source)) return;
         this.monitoredEitStreams.add(source);
-        const parser = new EitPresentParser();
+        const parser = new EitPresentParser({
+            serviceId: this.reserve.channelId % 100000,
+            originalNetworkId: Math.floor(this.reserve.channelId / 100000),
+        });
         const serviceId = this.reserve.channelId % 100000;
         const consume = (chunk: Buffer): void => {
             for (const event of parser.write(chunk)) {
@@ -997,6 +1468,7 @@ class RecorderModel implements IRecorderModel {
                     eventId: event.eventId,
                     startAt: event.startAt,
                     durationSec: event.durationSec,
+                    runningStatus: event.runningStatus,
                     receivedAt: new Date().getTime(),
                     isFollowing: event.isFollowing === true,
                 };
@@ -1048,15 +1520,18 @@ class RecorderModel implements IRecorderModel {
         }
 
         return new Promise<Buffer[]>((resolve, reject) => {
-            const parser = new EitPresentParser();
+            const parser = new EitPresentParser({
+                serviceId: this.reserve.channelId % 100000,
+                originalNetworkId: Math.floor(this.reserve.channelId / 100000),
+            });
             const startBuffer = new RecordingStartBuffer();
             let present: EitPresentEvent | null = null;
             let following: EitPresentEvent | null = null;
             let hasData = false;
             let lastLoggedReason: string | null = null;
             let startedAt: number | null = null;
-            let startGateTimerId: NodeJS.Timeout | null = null;
-            let hardGateTimerId: NodeJS.Timeout | null = null;
+            const startGateTimer = new LongTimer();
+            const hardGateTimer = new LongTimer();
             let startGateTimedOut: 'soft' | 'hard' | null = null;
             let settled = false;
             let firstEitLogged = false;
@@ -1084,12 +1559,8 @@ class RecorderModel implements IRecorderModel {
 
             const cleanup = (): void => {
                 clearTimeout(firstDataTimerId);
-                if (startGateTimerId !== null) {
-                    clearTimeout(startGateTimerId);
-                }
-                if (hardGateTimerId !== null) {
-                    clearTimeout(hardGateTimerId);
-                }
+                startGateTimer.clear();
+                hardGateTimer.clear();
                 stream.removeListener('data', onData);
                 stream.removeListener('close', onStreamClosed);
                 stream.removeListener('end', onStreamClosed);
@@ -1189,7 +1660,7 @@ class RecorderModel implements IRecorderModel {
                     if (gateConfig.enabled === true) {
                         // startedAt が未来 (張り付き中) の場合はその分だけ待ちを延ばす
                         const gateBase = (startedAt as number) - new Date().getTime();
-                        startGateTimerId = setTimeout(
+                        startGateTimer.set(
                             () => {
                                 startGateTimedOut = 'soft';
                                 decideStart();
@@ -1197,7 +1668,7 @@ class RecorderModel implements IRecorderModel {
                             Math.max(0, gateBase + gateConfig.timeoutMs),
                         );
                         if (eventId !== null) {
-                            hardGateTimerId = setTimeout(
+                            hardGateTimer.set(
                                 () => {
                                     startGateTimedOut = 'hard';
                                     decideStart();
@@ -1248,6 +1719,8 @@ class RecorderModel implements IRecorderModel {
             stream.once('close', onStreamClosed);
             stream.once('end', onStreamClosed);
             stream.once('error', onStreamClosed);
+            if (stream.destroyed || stream.readableEnded) onStreamClosed();
+            else stream.resume();
         });
     }
 
@@ -1266,12 +1739,21 @@ class RecorderModel implements IRecorderModel {
         }
         const targetEventId = this.reserve.programId % 100000;
         const serviceId = this.reserve.channelId % 100000;
-        const parser = new EitPresentParser();
+        const parser = new EitPresentParser({
+            serviceId: this.reserve.channelId % 100000,
+            originalNetworkId: Math.floor(this.reserve.channelId / 100000),
+        });
         if (this.monitoredBoundaryStreams.has(source)) return;
         this.monitoredBoundaryStreams.add(source);
         const inspect = (chunk: Buffer): void => {
             for (const event of parser.write(chunk)) {
-                if (event.serviceId !== serviceId || event.isFollowing === true) continue;
+                if (
+                    event.serviceId !== serviceId ||
+                    event.isFollowing === true ||
+                    event.runningStatus === 1 ||
+                    event.runningStatus === 2
+                )
+                    continue;
                 if (event.eventId === targetEventId) {
                     this.boundaryTargetSeen = true;
                     if (event.durationSec === null && this.reserve.isTimeUndefined === true) {
@@ -1318,32 +1800,76 @@ class RecorderModel implements IRecorderModel {
     /** 対象番組の present が続く間、Planner の終了時刻だけを延長する */
     private async extendUndefinedDurationPlan(): Promise<void> {
         if (this.plannedEndExtensionInFlight === true) return;
+        if (
+            this.isFinishing === true ||
+            this.reserve.isTimeUndefined !== true ||
+            this.reserve.isSkip === true ||
+            this.reserve.isOverlap === true ||
+            this.reserve.programId === null
+        )
+            return;
+        const expected = {
+            reserveId: this.reserve.id,
+            channelId: this.reserve.channelId,
+            programId: this.reserve.programId,
+            startAt: this.reserve.startAt,
+            endAt: this.reserve.endAt,
+            updateTime: this.reserve.updateTime,
+            plannedEndAt: this.reserve.plannedEndAt,
+        };
+        const matches = (): boolean => {
+            const current = this.reserve;
+            return (
+                this.isFinishing !== true &&
+                current.isTimeUndefined === true &&
+                current.isSkip !== true &&
+                current.isOverlap !== true &&
+                current.id === expected.reserveId &&
+                current.channelId === expected.channelId &&
+                current.programId === expected.programId &&
+                current.startAt === expected.startAt &&
+                current.endAt === expected.endAt &&
+                current.updateTime === expected.updateTime &&
+                current.plannedEndAt === expected.plannedEndAt
+            );
+        };
         this.plannedEndExtensionInFlight = true;
         try {
-            const hardSafetyEndAt = this.reserve.endAt;
-            let plannedEndAt = this.reserve.plannedEndAt;
+            const hardSafetyEndAt = expected.endAt;
+            let plannedEndAt = expected.plannedEndAt;
             if (plannedEndAt === null) {
                 const programs = await this.programDB.findSchedule({
-                    channelId: this.reserve.channelId,
-                    startAt: this.reserve.startAt + 1,
+                    channelId: expected.channelId,
+                    startAt: expected.startAt + 1,
                     endAt: hardSafetyEndAt,
                     isHalfWidth: false,
                 });
-                const next = programs.find(program => program.startAt > this.reserve.startAt);
-                plannedEndAt = resolveProgramEndTimes(this.reserve.startAt, 1, next?.startAt).plannedEndAt;
+                const next = programs.find(program => program.startAt > expected.startAt);
+                plannedEndAt = resolveProgramEndTimes(expected.startAt, 1, next?.startAt).plannedEndAt;
             }
-            const extendedEndAt = extendUndefinedDurationEndAt(Date.now(), plannedEndAt, hardSafetyEndAt);
+            if (!matches()) return;
+            const extendedEndAt = extendUndefinedDurationEndAt(
+                Date.now(),
+                plannedEndAt,
+                hardSafetyEndAt,
+                resolveRecordingFollowConfig(this.configuration.getConfig().recording),
+            );
             if (extendedEndAt === null) return;
+            const persisted = await this.reserveDB.updatePlannedEndAt(expected.reserveId, extendedEndAt, expected);
+            if (persisted !== true) return;
 
-            this.reserve.plannedEndAt = extendedEndAt;
-            await this.reserveDB.updatePlannedEndAt(this.reserve.id, extendedEndAt);
-            await this.reservationManage?.recalculatePlanForReserve(this.reserve.id);
+            // DB 保存成功後にのみメモリへ反映する。並行更新された予約は上書きしない。
+            if (matches()) {
+                this.reserve.plannedEndAt = extendedEndAt;
+                this.capacityLease?.grow(this.estimateLeaseBytes());
+            }
+            await this.reservationManage?.recalculatePlanForReserve(expected.reserveId);
             this.log.system.info(
-                `extend undefined-duration planned end: reserveId: ${this.reserve.id},` +
+                `extend undefined-duration planned end: reserveId: ${expected.reserveId},` +
                     ` end: ${formatTimeChange(plannedEndAt, extendedEndAt)}, hardEnd: ${formatLogTime(hardSafetyEndAt)}`,
             );
         } catch (err) {
-            this.log.system.error(`extend undefined-duration planned end failed: ${this.reserve.id}`);
+            this.log.system.error(`extend undefined-duration planned end failed: ${expected.reserveId}`);
             this.log.system.error(err);
         } finally {
             this.plannedEndExtensionInFlight = false;
@@ -1386,11 +1912,8 @@ class RecorderModel implements IRecorderModel {
             this.log.system.error(err);
             this.destroyStream();
 
-            // delete file
-            await FileUtil.unlink(recPath.fullPath).catch(err => {
-                this.log.system.error(`delete error: ${this.reserve.id} ${recPath.fullPath}`);
-                this.log.system.error(err);
-            });
+            // DB障害時も既に取得した原本を残す。後から取り込み・復旧できる。
+            this.log.system.warn(`preserve recording file after DB failure: ${recPath.fullPath}`);
 
             if (this.recordedId !== null) {
                 await this.recordedDB
@@ -1598,20 +2121,48 @@ class RecorderModel implements IRecorderModel {
         this.log.system.info(`start recEnd reserveId: ${this.reserve.id} recordedId: ${this.recordedId}`);
         this.upstreamSession?.stop();
 
+        await this.storageRecoveryTask?.catch(err => this.log.system.error(err));
         await this.transitionSession('finalize');
-        const endReason =
+        let endReason =
             this.boundaryEndReason ??
             this.sessionTracker.closeReasons[this.sessionTracker.closeReasons.length - 1] ??
             null;
         this.log.system.info(`recording end: reserveId: ${this.reserve.id}, reason: ${endReason ?? 'unknown'}`);
-        const resultStatus = this.sessionTracker.resolveResult(endReason, endReason === 'canceled');
-
         // ファイルへ積んだ TS を drain してから録画情報を確定する。
         if (this.recordingSink !== null) {
-            await this.recordingSink.finish().catch(err => {
+            await this.recordingSink.finish(undefined, this.isStrictFlush()).catch(err => {
                 this.log.system.error(`recording sink finish failed: ${this.reserve.id}`);
                 this.log.system.error(err);
+                endReason = 'write-error';
+                this.isNeedDeleteReservation = false;
+                this.sessionTracker.closeReasons.push('write-error');
             });
+        }
+        let resultStatus = this.sessionTracker.resolveResult(endReason, endReason === 'canceled');
+        if (this.storageSegmentIntent) {
+            if (this.continuationFile !== null && endReason !== 'write-error') {
+                try {
+                    await this.recordingSink?.waitForClose();
+                    const bytes = this.recordingSink?.getBytesWritten() ?? 0;
+                    await markContinuationFinished(this.continuationFile, bytes);
+                    await this.recordedDB.closeRecordingContinuation(
+                        this.continuationFile.plan,
+                        { device: this.continuationFile.device, inode: this.continuationFile.inode },
+                        bytes,
+                    );
+                } catch (err) {
+                    this.log.system.error(`recording continuation close unconfirmed: ${String(err)}`);
+                    resultStatus = 'failed';
+                }
+            }
+            if (resultStatus === 'completed' || resultStatus === 'partial') {
+                resultStatus =
+                    this.continuationFile !== null && (this.recordingSink?.getBytesWritten() ?? 0) > 0
+                        ? 'partial'
+                        : 'failed';
+            }
+            endReason = STORAGE_SEGMENTED;
+            this.isNeedDeleteReservation = false;
         }
 
         // stream 停止
@@ -1647,30 +2198,51 @@ class RecorderModel implements IRecorderModel {
         }
 
         if (this.recordedId !== null) {
-            // remove recording flag
-            this.log.system.info(`remove recording flag: ${this.recordedId}`);
-            await this.recordedDB.removeRecording(this.recordedId);
-            this.isRecording = false;
-            await this.recordedDB
-                .updateRecordingResult(this.recordedId, {
-                    recordingStatus: resultStatus,
-                    endReason,
-                })
-                .catch(err => {
-                    this.log.system.warn(`recording result update failed: ${this.recordedId}`);
-                    this.log.system.warn(err);
-                });
-
-            // tmp に録画していた場合は移動する
-            if (typeof this.config.recordedTmp !== 'undefined' && this.videoFileId !== null) {
+            // ローカル原本を移動している間も録画中フラグを保持し、自動削除・電源管理を抑止する。
+            const captureEndReason = endReason;
+            if (
+                !this.storageSegmentIntent &&
+                endReason !== 'write-error' &&
+                this.actualRecordingDirectoryName === 'tmp' &&
+                this.videoFileId !== null
+            ) {
                 try {
                     const newVideoFileFullPath = await this.recordingUtil.movingFromTmp(this.reserve, this.videoFileId);
                     this.videoFileFullPath = newVideoFileFullPath;
                 } catch (err: any) {
-                    this.log.system.fatal(`movingFromTmp error: ${this.videoFileId}`);
-                    this.log.system.fatal(err);
+                    // 受信完了と保存先への公開失敗を分離する。原本の自動削除・後処理を抑止する。
+                    endReason = 'storage-publish-failed';
+                    this.log.system.error(`movingFromTmp error: ${this.videoFileId}`);
+                    this.log.system.error(err);
                 }
             }
+            this.log.system.info(`remove recording flag: ${this.recordedId}`);
+            const viaOutbox =
+                emitFinish &&
+                recordingFileReferences.isAvailable() &&
+                usesAutoEncodeOutbox(this.reserve, this.config) &&
+                eligibleResult(resultStatus, endReason);
+            if (viaOutbox) {
+                // Finish flag/result + immutable 1..3-slot outbox bundle in one transaction,
+                // before deleting a reservation or emitting a post-recording event.
+                await this.commitClosedAutoRecording({
+                    recordedId: this.recordedId,
+                    sourceId: this.videoFileId,
+                    sessionId: this.sessionTracker.session?.id ?? null,
+                    reserve: Object.assign(new Reserve(), this.reserve),
+                    status: resultStatus,
+                    endReason,
+                    defaultDirectory: this.config.recorded[0].name,
+                    recovered: false,
+                    postCloseFrom: this.sessionTracker.session?.state,
+                });
+            } else {
+                await this.recordedDB.removeRecording(this.recordedId);
+                await this.recordedDB
+                    .updateRecordingResult(this.recordedId, { recordingStatus: resultStatus, endReason })
+                    .catch(err => this.log.system.warn(`recording result update failed: ${String(err)}`));
+            }
+            this.isRecording = false;
 
             // update video file size
             if (this.videoFileId !== null && this.videoFileFullPath !== null) {
@@ -1688,6 +2260,8 @@ class RecorderModel implements IRecorderModel {
 
             // recorded 情報取得
             const recorded = await this.recordedDB.findId(this.recordedId);
+            if (recorded !== null && (endReason === 'storage-publish-failed' || this.storageSegmentIntent))
+                recorded.endReason = endReason;
             try {
                 if (recorded !== null && this.sessionTracker.session !== null) {
                     const attempts = await this.recordingSessionDB.findAttemptsBySessionId(
@@ -1712,7 +2286,7 @@ class RecorderModel implements IRecorderModel {
                         const history = new RecordedHistory();
                         history.name = StrUtil.deleteBrackets(recorded.halfWidthName);
                         history.channelId = recorded.channelId;
-                        history.endAt = resolveRecordedHistoryEndAt(recorded.endAt, Date.now(), endReason);
+                        history.endAt = resolveRecordedHistoryEndAt(recorded.endAt, Date.now(), captureEndReason);
                         await this.recordedHistoryDB.insertOnce(history);
                     }
                 } catch (err: any) {
@@ -1726,7 +2300,13 @@ class RecorderModel implements IRecorderModel {
                 this.log.system.info(
                     `emit finish recording reserveId: ${this.reserve.id}, recordedId: ${this.recordedId}, isNeedDeleteReservation: ${this.isNeedDeleteReservation}`,
                 );
-                this.recordingEvent.emitFinishRecording(this.reserve, recorded, this.isNeedDeleteReservation);
+                if (resultStatus === 'failed') this.recordingEvent.emitRecordingFailed(this.reserve, recorded);
+                else
+                    this.recordingEvent.emitFinishRecording(
+                        this.reserve,
+                        Object.assign(recorded, { directAutoEncode: !viaOutbox }),
+                        this.isNeedDeleteReservation,
+                    );
             }
         } else {
             this.log.system.info('failed to recording: recorded id is null');
@@ -1743,6 +2323,41 @@ class RecorderModel implements IRecorderModel {
         this.log.system.info(
             `recording finish reserveId: ${this.reserve.id}, recordedId: ${this.recordedId}, videoFileFullPath: ${this.videoFileFullPath}`,
         );
+    }
+
+    // Keep the DB busy flag and this recorder's slot until the durable post-close boundary.
+    // Only DB finalization is retried; never reacquire the tuner, move or reopen the TS.
+    private async commitClosedAutoRecording(input: OutboxFinish): Promise<void> {
+        for (let attempt = 1; attempt <= CLOSED_AUTO_FINISH_ATTEMPTS; attempt++) {
+            try {
+                await this.recordedDB.finishWithAutoEncode(input);
+                return;
+            } catch (err) {
+                if (attempt === 1 || attempt === CLOSED_AUTO_FINISH_ATTEMPTS)
+                    this.log.system.error(
+                        `closed recording ${input.recordedId}: durable finish failed; attempt ${attempt}: ${String(err)}`,
+                    );
+                if (attempt < CLOSED_AUTO_FINISH_ATTEMPTS)
+                    await this.waitClosedAutoRetry(Math.min(30000, 1000 * 2 ** Math.min(5, attempt - 1)));
+            }
+        }
+        // 再試行で直らない失敗。自動エンコードは実行せず要確認として残し、録画は閉じる。
+        const failed = (step: string) => (err: unknown) =>
+            this.log.system.error(`closed recording ${input.recordedId}: ${step} failed: ${String(err)}`);
+        await this.recordedDB.holdAutoEncodeForReview(input).catch(failed('review record'));
+        await this.recordedDB.removeRecording(input.recordedId).catch(failed('remove recording flag'));
+        await this.recordedDB
+            .updateRecordingResult(input.recordedId, {
+                recordingStatus: input.status ?? 'partial',
+                endReason: input.endReason,
+            })
+            .catch(failed('recording result update'));
+    }
+    private waitClosedAutoRetry(ms: number): Promise<void> {
+        return new Promise(resolve => {
+            const timer = setTimeout(resolve, ms);
+            timer.unref();
+        });
     }
 
     private closeTelemetrySession(status: string, endReason: string): void {
@@ -1894,6 +2509,11 @@ class RecorderModel implements IRecorderModel {
         }
     }
 
+    /** flush の完了を確認できないときに録画失敗とするか。分割保全中は常に確認する。 */
+    private isStrictFlush(): boolean {
+        return this.continuationFile !== null || this.config.recording?.storageFlushOnClose === true;
+    }
+
     /** Operator 停止時に録画先を flush し、予約とセッションを再開可能なまま残す。 */
     public async shutdown(): Promise<void> {
         this.timer.clear();
@@ -1915,7 +2535,8 @@ class RecorderModel implements IRecorderModel {
             this.streamCreator.closeStream(this.stream, 'process-shutdown');
         }
 
-        await this.recordingSink.finish().catch(err => {
+        await this.storageRecoveryTask?.catch(err => this.log.system.error(err));
+        await this.recordingSink.finish(undefined, this.isStrictFlush()).catch(err => {
             this.log.system.error(`recording sink finish failed during shutdown: ${this.reserve.id}`);
             this.log.system.error(err);
         });
@@ -1934,6 +2555,18 @@ class RecorderModel implements IRecorderModel {
      * @param isSuppressLog: boolean ログ出力を抑えるか
      */
     public async update(newReserve: Reserve, isSuppressLog: boolean): Promise<void> {
+        if (
+            this.resumeInfo?.previousContinuation !== undefined &&
+            (newReserve.id !== this.reserve.id ||
+                newReserve.channelId !== this.reserve.channelId ||
+                newReserve.programId !== this.reserve.programId ||
+                newReserve.isTimeSpecified !== this.reserve.isTimeSpecified ||
+                newReserve.startAt !== this.reserve.startAt ||
+                newReserve.endAt !== this.reserve.endAt)
+        ) {
+            await this.cancel(false);
+            return;
+        }
         if (newReserve.isSkip === true || newReserve.isOverlap === true) {
             // skip されたかチェック
             this.log.system.info(
@@ -2042,12 +2675,15 @@ class RecorderModel implements IRecorderModel {
         }
 
         this.reserve = newReserve;
+        this.capacityLease?.grow(this.estimateLeaseBytes());
 
         // update recorded DB
         if (this.isRecording === true && this.recordedId !== null) {
             const recorded = await this.createRecorded();
             this.log.system.info(`update recorded: ${this.recordedId}`);
-            this.recordedDB.updateOnce(recorded);
+            // 分割保全後は録画終了結果の更新と競合させない。予約の追従と容量リースは維持する。
+            if (!this.isFinishing && !this.storageSegmentIntent)
+                this.recordedDB.updateOnce(recorded).catch(err => this.log.system.warn(err));
         }
     }
 
@@ -2055,6 +2691,16 @@ class RecorderModel implements IRecorderModel {
      * 現在の config から録画タイミング (張り付き・開始マージン・終了マージン) を解決する
      * @return RecordingTimingConfig
      */
+    private estimateLeaseBytes(): number {
+        return estimateRecordingDataBytes(
+            Math.max(this.reserve.endAt, this.reserve.plannedEndAt ?? this.reserve.endAt) +
+                this.getTimingConfig().endMarginMs -
+                this.capacityLeaseStartAt,
+            this.reserve.channelType,
+            resolveStorageFallbackConfig(this.config.recording),
+        );
+    }
+
     private getTimingConfig(): RecordingTimingConfig {
         return resolveRecordingTimingConfig(
             this.config.recording,
@@ -2076,7 +2722,8 @@ class RecorderModel implements IRecorderModel {
 
         // 待機時間を計算
         const now = new Date().getTime();
-        let time = reserve.endAt - RecorderModel.EVENT_RELAY_CHECK_TIME - now;
+        const { eventRelayLeadMs } = resolveRecordingFollowConfig(this.configuration.getConfig().recording);
+        let time = reserve.endAt - eventRelayLeadMs - now;
         if (time < 0) {
             time = 0;
         }
@@ -2092,77 +2739,103 @@ class RecorderModel implements IRecorderModel {
      * イベントリレーの対象となる予約情報の確認を行う
      */
     private async checkEventRelay(): Promise<void> {
-        // ProgramId の指定がない場合は何もしない
-        if (this.reserve.programId === null) {
-            return;
-        }
+        if (this.reserve.programId === null) return;
 
-        this.log.system.debug(
-            `check event relay program. reserveId: ${this.reserve.id}, programId: ${this.reserve.programId}`,
-        );
-        const mirakurun = this.mirakurunClientModel.getClient();
+        const parentProgramId = this.reserve.programId;
+        const snapshot = Object.assign({}, this.reserve);
+        this.log.system.debug(`check event relay program. reserveId: ${snapshot.id}, programId: ${parentProgramId}`);
 
-        // program 情報の取得
         let parentProgram: mapid.Program;
         try {
-            parentProgram = await mirakurun.getProgram(this.reserve.programId);
-            this.log.system.debug(parentProgram);
-        } catch (err: any) {
+            parentProgram = await this.mirakurunClientModel.getClient().getProgram(parentProgramId);
+        } catch {
             this.log.system.error(
-                `failed to get event relay info. reserveId: ${this.reserve.id}, programId: ${this.reserve.programId}`,
+                `failed to get event relay info. reserveId: ${snapshot.id}, programId: ${parentProgramId}`,
             );
             return;
         }
 
-        // event relay の設定の有無を調べる
-        if (typeof parentProgram.relatedItems === 'undefined') {
-            this.log.system.debug(
-                `event relay porgram does not exist. reserveId: ${this.reserve.id}, programId: ${this.reserve.programId}`,
+        if (!parentProgram || parentProgram.id !== parentProgramId) {
+            this.log.system.warn(
+                `event relay parent mismatch. reserveId: ${snapshot.id}, programId: ${parentProgramId}`,
             );
             return;
         }
+        const { eventRelayTimeToleranceMs } = resolveRecordingFollowConfig(this.configuration.getConfig().recording);
+        if (
+            parentProgram.networkId !== Math.floor(snapshot.channelId / 100000) ||
+            parentProgram.serviceId !== snapshot.channelId % 100000 ||
+            parentProgram.eventId !== parentProgramId % 100000 ||
+            !isRelayParentCurrent(snapshot, parentProgram, eventRelayTimeToleranceMs)
+        ) {
+            this.log.system.warn(`event relay parent identity/time mismatch. reserveId: ${snapshot.id}`);
+            return;
+        }
+        if (!Array.isArray(parentProgram.relatedItems)) return;
 
-        // event relay 対象の ProgramId のリストを作成する
-        const reserveProgramIds: { programId: apid.ProgramId; parentReserve: Reserve }[] = [];
+        const candidates = new Map<apid.ProgramId, number>();
         for (const relatedItem of parentProgram.relatedItems) {
-            // type が ralay 出ないなら skip
-            if (relatedItem.type !== 'relay') {
+            if (relatedItem?.type !== 'relay') continue;
+
+            // mirakc は networkId に null を返すことがあるため、自ネットワークに補完する
+            const networkId = relatedItem.networkId ?? parentProgram.networkId;
+            const { serviceId, eventId } = relatedItem;
+            if (![networkId, serviceId, eventId].every(id => Number.isInteger(id) && id >= 0 && id <= 0xffff)) {
                 continue;
             }
 
-            // 番組を予約するための networkId を生成する
-            let networkId = relatedItem.networkId;
-            if (typeof networkId === 'undefined' || networkId === null) {
-                // 本来 networkId は null を取らないはずだが、mirakc は null を返す
-                // networkId が存在しない場合は自ネットワークのイベントリレーと判断する
-                networkId = parentProgram.networkId;
-            }
-
-            // networkId, serviceId, eventId から該当する番組情報を検索する
-            const reserveProgram = await this.programDB.findEventRelayProgram(
-                networkId,
-                relatedItem.serviceId,
-                relatedItem.eventId,
-            );
-            if (reserveProgram === null) {
+            let reserveProgram;
+            try {
+                reserveProgram = await this.programDB.findEventRelayProgram(networkId, serviceId, eventId);
+            } catch {
                 this.log.system.warn(
-                    `event relay program is not found. networkId: ${networkId}, serviceId: ${relatedItem.serviceId}, eventId: ${relatedItem.eventId}`,
+                    `failed to find event relay program. networkId: ${networkId}, serviceId: ${serviceId}, eventId: ${eventId}`,
+                );
+                continue;
+            }
+            if (!reserveProgram) {
+                this.log.system.warn(
+                    `event relay program is not found. networkId: ${networkId}, serviceId: ${serviceId}, eventId: ${eventId}`,
                 );
                 continue;
             }
 
-            // 予約に必要な情報を詰める
-            // parentReserve は deep copy して渡す
-            reserveProgramIds.push({ programId: reserveProgram.id, parentReserve: Object.assign({}, this.reserve) });
-            this.log.system.info(
-                `set event relay program. programId ${this.reserve.programId} -> ${reserveProgram.id}`,
-            );
+            if (
+                reserveProgram.networkId !== networkId ||
+                reserveProgram.serviceId !== serviceId ||
+                reserveProgram.eventId !== eventId ||
+                !Number.isSafeInteger(reserveProgram.id) ||
+                buildRelayAncestry(snapshot, reserveProgram.id) === null ||
+                !isRelayTargetCurrent(snapshot, reserveProgram, Date.now(), eventRelayTimeToleranceMs)
+            ) {
+                this.log.system.warn(`invalid event relay target. programId: ${reserveProgram.id}`);
+                continue;
+            }
+            if (!candidates.has(reserveProgram.id)) candidates.set(reserveProgram.id, reserveProgram.endAt);
         }
 
-        // イベントリレーの ProgramId が存在するなら予約を依頼する
-        if (reserveProgramIds.length > 0) {
-            this.recordingEvent.emitEventRelay(reserveProgramIds);
+        // 非同期取得中に予約が変更された場合、古い予約の情報で追加しない。
+        if (
+            this.reserve.id !== snapshot.id ||
+            this.reserve.programId !== parentProgramId ||
+            this.reserve.startAt !== snapshot.startAt ||
+            this.reserve.endAt !== snapshot.endAt ||
+            this.reserve.updateTime !== snapshot.updateTime ||
+            this.reserve.isSkip === true ||
+            this.reserve.isOverlap === true
+        ) {
+            this.log.system.warn(`reserve changed while checking event relay. reserveId: ${snapshot.id}`);
+            return;
         }
+
+        const reserveProgramIds: { programId: apid.ProgramId; parentReserve: Reserve }[] = [];
+        const now = Date.now();
+        for (const [programId, endAt] of candidates) {
+            if (endAt <= now) continue;
+            reserveProgramIds.push({ programId, parentReserve: Object.assign({}, snapshot) });
+            this.log.system.info(`set event relay program. programId ${parentProgramId} -> ${programId}`);
+        }
+        if (reserveProgramIds.length > 0) this.recordingEvent.emitEventRelay(reserveProgramIds);
     }
 
     /**
@@ -2185,7 +2858,6 @@ class RecorderModel implements IRecorderModel {
 namespace RecorderModel {
     export const CANCEL_EVENT = 'RecordingCancelEvent';
     export const START_RECORDING_EVENT = 'StartRecordingEvent';
-    export const EVENT_RELAY_CHECK_TIME = 20 * 1000; // イベントリレーの確認時間 20秒
     export const BOUNDARY_END_DEBOUNCE_MS = 2 * 1000;
     // 「番組がまだ始まっていない」ことを示すエラー。
     // legacy program stream の無データ待ちや service stream の transport 異常を、

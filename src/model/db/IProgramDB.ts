@@ -54,6 +54,14 @@ export interface FindScheduleOption extends FindScheduleBaseOption {
  */
 export interface ProgramKeepOption {
     now: apid.UnixtimeMS; // 現在時刻。これ以降に終了する番組は入れ直すため削除する
+    /** 指定時は取得できた放送局の現行番組だけを置換する。未取得局は保持する。 */
+    replaceChannelIds?: apid.ChannelId[];
+    /** 明示除外SIDは未取得局保護の対象外とする。 */
+    excludedServiceIds?: number[];
+    /** 明示除外局ID。部分取得の時間範囲保護に優先する。 */
+    excludedChannelIds?: apid.ChannelId[];
+    /** 取得した確定番組の連続時間範囲外を保持する。欠落応答を削除通知とみなさない。 */
+    preserveUncovered?: boolean;
     retentionThreshold: apid.UnixtimeMS | null; // これより前に終了した番組は削除する。null で無期限保存
 }
 
