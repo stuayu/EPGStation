@@ -3,7 +3,6 @@ import { inject, injectable } from 'inversify';
 import Recorded from '../../../db/entities/Recorded';
 import DiskSpaceUtil from '../../../util/DiskSpaceUtil';
 import ProcessUtil from '../../../util/ProcessUtil';
-import Util from '../../../util/Util';
 import IIPCServer from '../../ipc/IIPCServer';
 import ITransferJobDB from '../../db/ITransferJobDB';
 import { UNFINISHED_TRANSFER_STATES } from '../../transfer/TransferTypes';
@@ -180,13 +179,15 @@ export default class StorageManageModel implements IStorageManageModel {
         return this.configuration.getConfig().recording?.storageAutoDeleteEnabled !== false;
     }
 
-    /** 閾値を回復するまで古い録画を削除する。使用中の録画は飛ばす */
+    /**
+     * 古い録画を 1 回の確認につき 1 件だけ削除する。使用中の録画は飛ばす。
+     * 候補は保存先で絞らないので、空きが回復するまで続けて削除すると、別の保存先の録画まで失う
+     */
     private async removeOld(dir: RecordedDirInfo, freeMB: number): Promise<void> {
         const threshold = dir.limitThreshold as number;
         const skipped = new Set<number>();
-        let free = freeMB;
-        while (free <= threshold && this.isAutoDeleteEnabled()) {
-            this.log.system.info(`name: ${dir.name}, free: ${free}, threshold: ${threshold}`);
+        while (this.isAutoDeleteEnabled()) {
+            this.log.system.info(`name: ${dir.name}, free: ${freeMB}, threshold: ${threshold}`);
 
             let recorded: Recorded | null = null;
             try {
@@ -221,15 +222,7 @@ export default class StorageManageModel implements IStorageManageModel {
                 skipped.add(recordedId);
                 continue;
             }
-
-            try {
-                free = (await this.getFreeSize(dir.path)) / 1024 / 1024;
-            } catch (err: any) {
-                this.log.system.error(`get disk info error: ${dir.path}`);
-                this.log.system.error(err);
-                return;
-            }
-            await Util.sleep(100);
+            return;
         }
     }
 

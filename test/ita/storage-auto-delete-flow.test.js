@@ -1,5 +1,5 @@
 'use strict';
-// 自動削除を実 SQLite と実ファイルで通し、main と同じく閾値を回復するまで削除することと、
+// 自動削除を実 SQLite と実ファイルで通し、1 回の確認で 1 件だけ削除することと、
 // 使用中の録画だけを飛ばすことを確認する。
 require('reflect-metadata');
 const assert = require('node:assert/strict');
@@ -71,14 +71,17 @@ async function fixture(t, options = {}) {
     return { add, run, remaining, ds, storage };
 }
 
-test('他の録画が録画中・視聴中・エンコード中でも、閾値を回復するまで ID 順に削除する', async t => {
+test('他の録画が録画中・視聴中・エンコード中でも、確認のたびに ID 順で 1 件ずつ削除する', async t => {
     const h = await fixture(t);
     await h.add(1, { isRecording: true });
     for (const id of [2, 3, 4, 5]) await h.add(id);
     const viewer = {};
     assert.equal(recordingFileReferences.acquire(viewer, randomUUID(), 1), true);
     try {
-        await h.run(75); // 5 ファイル (空き 50MB) から 2 ファイル以下になるまで
+        await h.run(75);
+        assert.deepEqual(await h.remaining(), [1, 3, 4, 5]);
+        await h.run(75);
+        await h.run(75);
     } finally {
         recordingFileReferences.releaseOwner(viewer);
     }
@@ -99,6 +102,7 @@ test('使用中・エンコード待ち・転送中・保全中・保護の録�
     assert.equal(recordingFileReferences.acquire(viewer, randomUUID(), 2), true);
     try {
         await h.run(1000);
+        await h.run(1000);
     } finally {
         recordingFileReferences.releaseOwner(viewer);
     }
@@ -111,8 +115,19 @@ test('部分録画と、別の保存先にまたがる録画も候補にする',
     await h.add(2, {}, ['B']);
     await h.add(3, {}, ['A', 'B']);
     await h.add(4);
-    await h.run(85);
-    assert.deepEqual(await h.remaining(), [4]);
+    for (const rest of [[2, 3, 4], [3, 4], [4]]) {
+        await h.run(85);
+        assert.deepEqual(await h.remaining(), rest);
+    }
+});
+
+test('削除しても空きが増えない保存先があっても、1 回の確認で消すのは 1 件だけ', async t => {
+    const h = await fixture(t);
+    await h.add(1);
+    for (const id of [2, 3, 4]) await h.add(id, {}, ['B']);
+    h.storage.getFreeSize = async () => 0;
+    await h.run(1000);
+    assert.deepEqual(await h.remaining(), [2, 3, 4]);
 });
 
 test('転送ジョブの照会に失敗しても削除は止めない', async t => {

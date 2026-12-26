@@ -10,13 +10,15 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 ## 2026-12-26: バージョンを 2.20.0-stuayu にした
 
 - 録画の堅牢化と録画ダウンロード共有の統合、視聴中の固まりの修正を含むリリース。アプリは 1.1 (ビルド 2)。
+- 自動削除が 1 回の確認で、空きが回復するまで削除し続ける不具合をリリース前に直した。別の保存先の録画は消しても空きが増えないため、多数の録画を失うおそれがあった。以前のリリースと同じく、1 回の確認で 1 件だけ削除する。
+- Windows で再生やエンコード中に強制終了すると、その録画への参照が残り、自動削除、cleanup、自動スリープが止まる。解除方法は設定マニュアルを参照。
 - **更新前の注意**: エンコードキューを空にする。データベースは起動時に移行されるので、先にバックアップする。詳しくは次の項目を参照。
 
 ## 2026-12-26: 録画の堅牢化と録画ダウンロード共有を統合した
 
 - **背景**: 別系統で開発した録画の堅牢化と録画ダウンロード共有を main に取り込んだ。取り込んだままでは、設定を書き換えていない環境の挙動が変わる箇所があった。
 - **何をしたか**: 追加した制限は、指定した環境でだけ働くようにした。以下の 2026-12-13〜18 の項目に書いた既定値と食い違う場合は、この項目が正しい。
-    - 未指定は従来どおり: `recording.storageAutoDeleteEnabled` (空き容量が閾値を超えるまで古い順に削除する。`false` で停止。使用中・エンコード待ち・転送中・保全中の録画だけは飛ばす)、`storageFlushOnClose` (終了時の fsync を必須にせず、10 秒で失敗扱いにしない。分割保全は常に fsync する)、`externalCommandTimeoutSec` (期限なし)、`connectTimeoutMs` (期限なし)、`tunerBusyGraceMs` (上限なし)、`reconnectJitterPercent` (0)、`dropDetailLogLimit` (無制限)、`epgPolling.preserveUncovered` (false)、`requestTimeoutMs`・`cycleBudgetMs`・`fullRefreshRetrySec` (制限なし)、`silentStreamPollingSec` (0)。
+    - 未指定は従来どおり: `recording.storageAutoDeleteEnabled` (空き容量が閾値以下の間、確認のたびに保存先ごとに古い順で 1 件削除する。`false` で停止。使用中・エンコード待ち・転送中・保全中の録画だけは飛ばす)、`storageFlushOnClose` (終了時の fsync を必須にせず、10 秒で失敗扱いにしない。分割保全は常に fsync する)、`externalCommandTimeoutSec` (期限なし)、`connectTimeoutMs` (期限なし)、`tunerBusyGraceMs` (上限なし)、`reconnectJitterPercent` (0)、`dropDetailLogLimit` (無制限)、`epgPolling.preserveUncovered` (false)、`requestTimeoutMs`・`cycleBudgetMs`・`fullRefreshRetrySec` (制限なし)、`silentStreamPollingSec` (0)。
     - エンコード後の元ファイル削除は従来どおり有効。出力の登録とサイズ確認が確定した後だけ削除し、確定できないときは残す。
     - 自動エンコードの依頼が送達待ちや要確認で残っても、保護するのはその録画だけで、他の録画の削除、自動削除、ファイル整理は止めない。`concurrentEncodeNum: 0` では従来どおり依頼を捨てる。
     - 参照台帳や `better-sqlite3` が使えない場合は、警告を出して参照管理を無効にし、従来どおり起動、再生、エンコード、削除する。起動を止めるのは、別の Operator がロックを保持している場合だけ。
