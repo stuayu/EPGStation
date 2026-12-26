@@ -29,23 +29,43 @@ service:
 
 Collector と同じホストなら `observability.otel.endpoint: 'http://127.0.0.1:4318'` を指定する。
 
-1. **Node.js, Mirakurun, FFmpeg/FFprobe, Python (2.7, v3.5, v3.6, or v3.7), GCC** がインストール済みであることを確認する
+1. **Node.js 24.x (npm 11.x), Git, FFmpeg/FFprobe, Mirakurun** を用意する
 
     ```bash
     $ node --version
-    $ curl -o - http://<MirakurunURL>:<Port>/api/version
+    $ npm --version
+    $ git --version
     $ ffmpeg -version
-    $ python --version
-    $ gcc --version
+    $ ffprobe -version
+    $ curl http://<MirakurunのIPアドレス>:40772/api/version
     ```
 
-    FFmpeg/FFprobe についてデフォルトでは `/usr/local/bin/` にインストールされていると想定しています  
-    違う場所にインストールされている場合は `config.yml` を修正してください
+    - EPGStation は Node.js 24.x / 26.x で動作する。Mirakurun と同じ PC で使う場合は 24.x を選ぶ
+    - FFmpeg/FFprobe は PATH に追加する。見つからない場合は `config.yml` の `ffmpeg` / `ffprobe` に絶対パスを書く
+    - better-sqlite3 のビルド済みバイナリを取得できない場合は、Python 3.x と GCC も必要
+
+    **Mirakurun** は[フォーク版 (stuayu/Mirakurun)](https://github.com/stuayu/Mirakurun) との組み合わせが前提。PM2 で動かす例:
+
+    ```bash
+    $ git clone https://github.com/stuayu/Mirakurun.git -b stuayu-main
+    $ cd Mirakurun
+    $ git submodule update --init --recursive
+    $ npm install
+    $ npm run build
+    $ sudo npm install pm2 -g
+    $ sudo pm2 startup
+    $ sudo pm2 start processes.json
+    $ sudo pm2 save
+    $ cd ..
+    ```
+
+    設定ファイルは Mirakurun のフォルダ内の `local_config/` (`server.yml`、`tuners.yml`、`channels.yml`)。
+    本家の資料にある `/usr/local/etc/mirakurun/` は、このフォークの標準の場所ではない。
 
 2. EPGStation のインストール
 
     ```bash
-    $ git clone https://github.com/l3tnun/EPGStation.git
+    $ git clone https://github.com/stuayu/EPGStation.git -b main
     $ cd EPGStation
     $ npm run all-install
     $ npm run build
@@ -100,7 +120,7 @@ Collector と同じホストなら `observability.otel.endpoint: 'http://127.0.0
 
     ```
     $ sudo npm install pm2 -g
-    $ sudo pm2 startup <OS名>
+    $ pm2 startup          # 表示されたコマンドを実行する
     $ pm2 start dist/index.js --name "epgstation"
     $ pm2 save
     ```

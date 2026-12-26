@@ -116,15 +116,17 @@ Collector と同じ PC なら `observability.otel.endpoint: 'http://127.0.0.1:43
 
 ここでは Windows PowerShell を用いたセットアップを解説します
 
-1. **Node.js (LTS 版推奨), Mirakurun, windows-build-tools, FFmpeg/FFprobe** がインストール済みであることを確認する
+1. **Node.js 24.x (npm 11.x), Git, FFmpeg/FFprobe, Mirakurun** がインストール済みであることを確認する
 
     ```
     > node --version
+    > npm --version
+    > git --version
     > Invoke-WebRequest http://<MirakurunIP>:<Port>/api/version
-    > npm info windows-build-tools
     ```
 
-    FFmpeg/FFprobe については config.yml でファイルの場所を指定するので適切な場所に配置すること
+    FFmpeg/FFprobe については config.yml でファイルの場所を指定するので適切な場所に配置すること。
+    better-sqlite3 のビルド済みバイナリを取得できない場合は [Visual Studio Build Tools](https://visualstudio.microsoft.com/ja/downloads/) も必要
 
 2. EPGStation のインストール
 
@@ -152,7 +154,7 @@ Collector と同じ PC なら `observability.otel.endpoint: 'http://127.0.0.1:43
     先に内容を確認・編集しておきたい場合のみ実行してください。
 
     ```
-    > copy .\config\config.yml.template .\config\config.yml
+    > copy .\config\config-win.yml.template .\config\config.yml
     > copy .\config\operatorLogConfig.sample.yml .\config\operatorLogConfig.yml
     > copy .\config\epgUpdaterLogConfig.sample.yml .\config\epgUpdaterLogConfig.yml
     > copy .\config\serviceLogConfig.sample.yml .\config\serviceLogConfig.yml
