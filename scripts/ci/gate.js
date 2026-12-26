@@ -19,6 +19,15 @@ function evaluateGate(needs, expected) {
     return errors;
 }
 
+// GitHub が runner を割り当てられず、ステップが 1 つも動かなかった macOS の job
+const neverStarted = job =>
+    job?.conclusion === 'cancelled' &&
+    !job.runner_name &&
+    Array.isArray(job.steps) &&
+    job.steps.length === 0 &&
+    Array.isArray(job.labels) &&
+    job.labels.some(label => /^(macos|xcode)-/i.test(label));
+
 // 未割り当ての workflow の結果は、GitHub の版により cancelled か abandoned になる
 const isUnfinished = need => need?.result === 'cancelled' || need?.result === 'abandoned';
 
@@ -40,13 +49,6 @@ function applyCapacityTolerance(needs, jobs) {
         if (!isUnfinished(need)) continue;
         const related = jobs.filter(job => typeof job?.name === 'string' && job.name.startsWith(`${name} /`));
         if (related.length === 0) continue;
-        const neverStarted = job =>
-            job.conclusion === 'cancelled' &&
-            !job.runner_name &&
-            Array.isArray(job.steps) &&
-            job.steps.length === 0 &&
-            Array.isArray(job.labels) &&
-            job.labels.some(label => /^(macos|xcode)-/i.test(label));
         const tolerated = related.filter(neverStarted);
         const others = related.filter(job => !neverStarted(job));
         if (tolerated.length === 0 || !others.every(job => job.conclusion === 'success')) continue;
@@ -118,4 +120,4 @@ async function main() {
     }
 }
 if (require.main === module) main();
-module.exports = { evaluateGate, expectedJobs, applyCapacityTolerance };
+module.exports = { evaluateGate, expectedJobs, applyCapacityTolerance, neverStarted };

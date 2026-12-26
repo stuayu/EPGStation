@@ -133,3 +133,13 @@ test('実行が始まった job の失敗・停止、別の脚の失敗、macOS 
     assert.equal(applyCapacityTolerance(cancelled, null).needs.ios.result, 'cancelled');
     assert.equal(applyCapacityTolerance(cancelled, []).needs.ios.result, 'cancelled');
 });
+
+test('runner 未割り当ての macOS job だけが残る run は再利用の候補にし、失敗した job があれば候補にしない', () => {
+    const { resolveRun } = require('./artifact-resolve');
+    const run = { id: 1, head_sha: 'a', event: 'push', head_branch: 'main', status: 'completed', conclusion: 'failure', head_repository: { full_name: 'o/r' }, path: '.github/workflows/ci.yml' };
+    const gate = { name: 'CI Gate', conclusion: 'success', steps: [{ name: 'Check required jobs including governance and UI', conclusion: 'success' }] };
+    const resolve = jobs => resolveRun({ run, jobs: { jobs }, artifacts: { artifacts: [{ name: 'x', expired: false }] }, sha: 'a', repository: 'o/r', names: ['x'] });
+    assert.equal(resolve([gate, neverStarted('ios / ios')]).reusable, true);
+    assert.equal(resolve([gate, neverStarted('ios / ios'), { name: 'ui-test / ui', conclusion: 'failure', steps: [{}], labels: ['xcode-27'] }]).reusable, false);
+    assert.equal(resolve([gate]).reusable, false);
+});
