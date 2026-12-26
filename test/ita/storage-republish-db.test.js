@@ -28,7 +28,8 @@ test('SQLite + actual FD copies: alternate republish commits current path, termi
     },1000);
     const receipt=await receipts.findOneByOrFail({videoFileId:1}), old=JSON.parse(receipt.evidenceJson);
     const oldPath=path.join(dirs.NAS.path,old.destination.relativePath);
-    await fs.unlink(oldPath); // fixture-only simulated lost recovered file
+    // fixture-only: lose the recovered file by moving it away. unlink would let Linux reuse its inode for the replacement
+    await fs.rename(oldPath,path.join(root,'lost-recovered.ts'));
     let replacement;
     await recoverRetainedOriginalToAlternative(dirs.tmp,dirs.NAS2,receipt,receipt.id,old.sha256,'NAS2',async(_fp,_size,proof)=>{
         replacement=proof;
@@ -163,7 +164,8 @@ test('explicit republish worker is off by default, excludes reclaim and busy ref
     const db=new RecordedDB({getConnection:async()=>ds},{run:fn=>fn()},{},{},{getLogger:()=>({system:{error(){}}})});
     await recoverPublication(dirs.tmp,dirs.NAS,1,await videos.findOneBy({id:1}),async(name,size,e)=>db.commitStoragePublication(1,1,'original.ts','NAS',name,size,e),1000);
     const receipt=await ds.getRepository('StorageRecoveryReceipt').findOneByOrFail({videoFileId:1}), proof=JSON.parse(receipt.evidenceJson);
-    await fs.unlink(path.join(dirs.NAS.path,proof.destination.relativePath));
+    // fixture-only: move away instead of unlink so Linux cannot reuse the inode for a later file
+    await fs.rename(path.join(dirs.NAS.path,proof.destination.relativePath),path.join(root,'lost-recovered.ts'));
     const config={recorded:[dirs.NAS,dirs.NAS2,dirs.NAS3],recordedTmp:dirs.tmp.path,recording:{storageTmpMountMarker:'.mounted',
         storageReclaimEnabled:false,storageRepublishReceiptId:receipt.id,storageRepublishSha256:proof.sha256,
         storageRepublishDestinationDirectory:'NAS2',storageFallbackMarginMB:0}};
