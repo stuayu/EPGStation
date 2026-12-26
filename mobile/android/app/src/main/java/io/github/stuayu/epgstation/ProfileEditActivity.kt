@@ -215,11 +215,11 @@ class ProfileEditActivity : Activity() {
         startActivity(CloudflareLoginActivity.intent(this, record.id))
     }
 
-    /** URL の入力を整える。前後の空白と末尾の / を除き、スキームが無ければ https を補う。 */
+    /** URL の入力を整える。前後の空白と末尾の / を除き、スキームが無ければ接続先に応じて補う。 */
     private fun normalizeUrl(raw: String): String {
         val trimmed = raw.trim().trimEnd('/')
         if (trimmed.isEmpty()) return trimmed
-        return if (trimmed.contains("://")) trimmed else "https://$trimmed"
+        return if (trimmed.contains("://")) trimmed else "${defaultScheme(trimmed)}://$trimmed"
     }
 
     /**

@@ -413,7 +413,7 @@ final class ConnectionSettingsViewController: UIViewController {
 
   // MARK: - 入力の検証と保存
 
-  /// URL の入力を整える。前後の空白と末尾の / を除き、スキームが無ければ https を補う
+  /// URL の入力を整える。前後の空白と末尾の / を除き、スキームが無ければ接続先に応じて補う
   private func normalizeURL(_ raw: String) -> String {
     var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     while value.hasSuffix("/") {
@@ -422,7 +422,7 @@ final class ConnectionSettingsViewController: UIViewController {
     if value.isEmpty {
       return value
     }
-    return value.contains("://") ? value : "https://\(value)"
+    return value.contains("://") ? value : "\(defaultScheme(for: value))://\(value)"
   }
 
   /// 入力欄の内容を取り出す。URL は整え、他の文字列の前後の空白は落とす
