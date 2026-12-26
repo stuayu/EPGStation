@@ -57,7 +57,8 @@ test('programId 予約は共有 priority を変更せず service stream option �
     const result = await creator.create(reserve());
     assert.equal(result, stream);
     assert.equal(client.priority, 77);
-    assert.deepEqual(calls[0], { id: 67890, decode: true, priority: 4, signal: undefined });
+    assert.ok(calls[0].signal instanceof AbortSignal);
+    assert.deepEqual({ ...calls[0], signal: undefined }, { id: 67890, decode: true, priority: 4, signal: undefined });
     stream.destroy();
 });
 
@@ -100,7 +101,7 @@ test('再接続は元の tuner 枠へ戻り、release で予約枠を解放す�
         { getConfig: () => ({ recPriority: 9, conflictPriority: 4, recording: { shareUpstreamStream: false } }) },
         { getClient: () => ({ getServiceStream: async () => streams[requestCount++] }) },
     );
-    creator.setTuner([{ types: ['GR'] }, { types: ['GR'] }]);
+    creator.setTuner([{ index: 0, types: ['GR'] }, { index: 1, types: ['GR'] }]);
     const input = reserve({ isConflict: false });
     const first = await creator.create(input);
     assert.equal(creator.tuners[0].programs.length, 1);
@@ -148,9 +149,9 @@ test('getTunerId は最初に使える互換チューナーを選ぶ', async () 
         { getClient: () => ({}) },
     );
     creator.tuners = [
-        { types: ['BS'], programs: [] },
-        { types: ['GR'], programs: [] },
-        { types: ['GR'], programs: [] },
+        { index: 0, types: ['BS'], programs: [] },
+        { index: 1, types: ['GR'], programs: [] },
+        { index: 2, types: ['GR'], programs: [] },
     ];
     assert.equal(await creator.getTunerId(reserve({ channelType: 'GR' })), 1);
 });
@@ -188,6 +189,7 @@ test('現状の挙動 (Phase 6 で変更予定): allowEndLack は終了まで15�
     const stream = new PassThrough();
     creator.tuners = [
         {
+            index: 0,
             types: ['GR'],
             programs: [
                 {
@@ -228,7 +230,7 @@ test('program mode を指定した場合だけ切り戻し用 program stream を
         { getClient: () => client },
     );
     await creator.create(reserve({ id: 2 }));
-    assert.deepEqual(called, { id: 12345, decode: true, priority: 4, signal: undefined });
+    assert.deepEqual({ ...called, signal: undefined }, { id: 12345, decode: true, priority: 4, signal: undefined });
     stream.destroy();
 });
 
@@ -371,4 +373,269 @@ test('stream 取得後の endAt 変更はそのままハードタイマーを張
     await new Promise(resolve => setTimeout(resolve, 600));
     assert.equal(stream.destroyed, false, '延長後は古い endAt で閉じない');
     stream.destroy();
+});
+
+test('実行時の planned/first-fit は別放送種別の同じ番号を共有しない', async () => {
+    const creator = makeCreator(
+        { getLogger: () => logger },
+        { getConfig: () => ({ reservation: { scheduler: 'planner' } }) },
+        { getClient: () => ({}) },
+    );
+    creator.setTuner([{ index: 5, types: ['GR', 'BS'] }, { index: 7, types: ['BS'] }]);
+    creator.tuners[0].programs.push({ reserve: reserve({ id: 10, channelType: 'GR', channel: '13' }), stream: null });
+    const next = reserve({ id: 11, channelType: 'BS', channel: '13', plannedTunerIndex: 5 });
+    assert.equal(await creator.getTunerId(next), 7);
+    assert.equal(await creator.findFirstFitTuner(next), 7);
+});
+
+test('チューナー一覧の順序が変わっても実 index と再接続先が変わらない', async () => {
+    const streams = [new PassThrough(), new PassThrough()];
+    const creator = makeCreator(
+        { getLogger: () => logger },
+        { getConfig: () => ({ recPriority: 9, recording: { shareUpstreamStream: false } }) },
+        { getClient: () => ({ getServiceStream: async () => streams.shift() }) },
+    );
+    const input = reserve({ id: 81, isConflict: false, plannedTunerIndex: 7 });
+    creator.setTuner([{ index: 7, types: ['GR'] }, { index: 9, types: ['GR'] }]);
+    const first = await creator.create(input);
+    creator.setTuner([{ index: 9, types: ['GR'] }, { index: 7, types: ['GR'] }]);
+    assert.deepEqual(creator.getActiveTunerAssignments(), [{ reserveId: 81, tunerIndex: 7 }]);
+    first.destroy();
+    await new Promise(resolve => setImmediate(resolve));
+    const second = await creator.reconnect(input);
+    assert.equal(creator.tuners.find(t => t.index === 7).programs[0].stream, second);
+    assert.deepEqual(creator.getActiveTunerAssignments(), [{ reserveId: 81, tunerIndex: 7 }]);
+    creator.release(81);
+    second.destroy();
+});
+
+test('消失したチューナーからの再接続は残っている互換枠へ再割当する', async () => {
+    const streams = [new PassThrough(), new PassThrough()];
+    const creator = makeCreator(
+        { getLogger: () => logger },
+        { getConfig: () => ({ recPriority: 9, recording: { shareUpstreamStream: false } }) },
+        { getClient: () => ({ getServiceStream: async () => streams.shift() }) },
+    );
+    const input = reserve({ id: 82, isConflict: false, plannedTunerIndex: 7 });
+    creator.setTuner([{ index: 7, types: ['GR'] }]);
+    const first = await creator.create(input);
+    first.destroy();
+    await new Promise(resolve => setImmediate(resolve));
+    creator.setTuner([{ index: 11, types: ['GR'] }]);
+    const second = await creator.reconnect(input);
+    assert.deepEqual(creator.getActiveTunerAssignments(), [{ reserveId: 82, tunerIndex: 11 }]);
+    creator.release(82);
+    second.destroy();
+});
+
+test('取得中の一覧更新と取得失敗で別チューナーの台帳を壊さない', async () => {
+    let rejectOpen;
+    const opening = new Promise((_resolve, reject) => { rejectOpen = reject; });
+    const creator = makeCreator(
+        { getLogger: () => logger },
+        { getConfig: () => ({ recPriority: 9, recording: { shareUpstreamStream: false } }) },
+        { getClient: () => ({ getServiceStream: () => opening }) },
+    );
+    creator.setTuner([{ index: 7, types: ['GR'] }, { index: 9, types: ['GR'] }]);
+    const pending = creator.create(reserve({ id: 83, plannedTunerIndex: 7, isConflict: false }));
+    const rejected = assert.rejects(pending, /open failed/);
+    await new Promise(resolve => setImmediate(resolve));
+    creator.setTuner([{ index: 9, types: ['GR'] }, { index: 7, types: ['GR'] }]);
+    rejectOpen(new Error('open failed'));
+    await rejected;
+    assert.equal(creator.tuners.find(t => t.index === 7).programs.length, 0);
+    assert.equal(creator.tuners.find(t => t.index === 9).programs.length, 0);
+    assert.deepEqual(creator.getActiveTunerAssignments(), []);
+    creator.release(83);
+});
+
+const makeHandoffCreator = getProgram => {
+    const creator = makeCreator(
+    { getLogger: () => logger },
+    { getConfig: () => ({ reservation: { scheduler: 'planner' } }) },
+    { getClient: () => ({ getProgram }) },
+    );
+    creator.getStreamBackend = () => ({ backendId: require('../../dist/model/backend/IBackendProvider').DEFAULT_BACKEND_ID });
+    return creator;
+};
+
+test('予定チューナーが使用中でも空き互換枠を優先して末尾を切らない', async () => {
+    const stream = new PassThrough();
+    const creator = makeHandoffCreator(async () => { throw new Error('must not query'); });
+    creator.setTuner([{ index: 7, types: ['GR'] }, { index: 9, types: ['GR'] }]);
+    creator.tuners[0].programs.push({ reserve: reserve({ id: 90, allowEndLack: true, endAt: Date.now() + 5000 }), stream });
+    try {
+        assert.equal(await creator.getTunerId(reserve({ id: 91, channel: '14', plannedTunerIndex: 7 })), 9);
+        assert.equal(stream.destroyed, false);
+    } finally {
+        stream.destroy();
+    }
+});
+
+test('最新EPGで延長・未定・取得エラー・番組ID不一致の場合は録画を止めない', async () => {
+    for (const getProgram of [
+        async id => ({ id, startAt: Date.now() - 3600000, duration: 7200000 }),
+        async id => ({ id, startAt: Date.now(), duration: 1 }),
+        async () => { throw new Error('EPG unavailable'); },
+        async id => ({ id: id + 1, startAt: Date.now() - 3600000, duration: 3600000 }),
+    ]) {
+        const creator = makeHandoffCreator(getProgram);
+        creator.setTuner([{ index: 7, types: ['GR'] }]);
+        const stream = new PassThrough();
+        creator.tuners[0].programs.push({ reserve: reserve({ id: 90, allowEndLack: true, endAt: Date.now() + 5000 }), stream });
+        try {
+            assert.equal(await creator.getTunerId(reserve({ id: 91, channel: '14', plannedTunerIndex: 7 })), null);
+            assert.equal(stream.destroyed, false);
+        } finally {
+            stream.destroy();
+        }
+    }
+});
+
+test('EPG取得の期限超過でも末尾欠け許可済み録画を保護する', async () => {
+    const creator = makeHandoffCreator(() => new Promise(() => {}));
+    creator.setTuner([{ index: 7, types: ['GR'] }]);
+    const stream = new PassThrough();
+    creator.tuners[0].programs.push({ reserve: reserve({ id: 90, allowEndLack: true, endAt: Date.now() + 5000 }), stream });
+    try {
+        assert.equal(await creator.tryHandoff(creator.tuners[0], reserve({ id: 91, channel: '14' }), Date.now() + 15), false);
+        assert.equal(stream.destroyed, false);
+    } finally {
+        stream.destroy();
+    }
+});
+
+test('最新EPG照合中の予約延長を台帳に反映し明け渡しを取り消す', async () => {
+    let resolveProgram;
+    const creator = makeHandoffCreator(() => new Promise(resolve => { resolveProgram = resolve; }));
+    creator.setTuner([{ index: 7, types: ['GR'] }]);
+    const stream = new PassThrough();
+    const oldReserve = reserve({ id: 90, allowEndLack: true, endAt: Date.now() + 5000 });
+    creator.tuners[0].programs.push({ reserve: oldReserve, stream });
+    const pending = creator.getTunerId(reserve({ id: 91, channel: '14', plannedTunerIndex: 7 }));
+    try {
+        await new Promise(resolve => setImmediate(resolve));
+        const updated = { ...oldReserve, endAt: Date.now() + 3600000 };
+        creator.changeEndAt(updated);
+        resolveProgram({ id: oldReserve.programId, startAt: Date.now() - 3600000, duration: 3600000 });
+        assert.equal(await pending, null);
+        assert.equal(stream.destroyed, false);
+        assert.equal(creator.tuners[0].programs[0].reserve.endAt, updated.endAt);
+    } finally {
+        stream.destroy();
+    }
+});
+
+test('録画準備中で上流取得が完了していない予約は明け渡さない', async () => {
+    const creator = makeHandoffCreator(async () => { throw new Error('must not query'); });
+    creator.setTuner([{ index: 7, types: ['GR'] }]);
+    creator.tuners[0].programs.push({ reserve: reserve({ id: 90, allowEndLack: true, endAt: Date.now() + 5000 }), stream: null });
+    assert.equal(await creator.getTunerId(reserve({ id: 91, channel: '14', plannedTunerIndex: 7 })), null);
+    assert.equal(creator.tuners[0].programs.length, 1);
+});
+
+test('同時開始の異なるTSを同じ台帳チューナーに二重登録しない', async () => {
+    const streams = [new PassThrough(), new PassThrough()];
+    let next = 0;
+    const creator = makeCreator(
+        { getLogger: () => logger },
+        { getConfig: () => ({ recPriority: 9, recording: { shareUpstreamStream: false } }) },
+        { getClient: () => ({ getServiceStream: async () => streams[next++] }) },
+    );
+    creator.setTuner([{ index: 7, types: ['GR'] }]);
+    try {
+        await Promise.all([
+            creator.create(reserve({ id: 90, channel: '13', isConflict: false, plannedTunerIndex: 7 })),
+            creator.create(reserve({ id: 91, channel: '14', isConflict: false, plannedTunerIndex: 7 })),
+        ]);
+        assert.equal(creator.tuners[0].programs.length, 1);
+        assert.equal(creator.getActiveTunerAssignments().length, 1);
+    } finally {
+        creator.release(90);
+        creator.release(91);
+        for (const stream of streams) stream.destroy();
+    }
+});
+
+test('EPG確定済みで許容範囲内なら明け渡しできる', async () => {
+    const startAt = Date.now() - 3600000;
+    const endAt = startAt + 3605000;
+    const creator = makeHandoffCreator(async id => ({ id, startAt, duration: endAt - startAt }));
+    creator.setTuner([{ index: 7, types: ['GR'] }]);
+    const stream = new PassThrough();
+    creator.tuners[0].programs.push({ reserve: reserve({ id: 90, allowEndLack: true, startAt, endAt }), stream });
+    try {
+        assert.equal(await creator.getTunerId(reserve({ id: 91, channel: '14', plannedTunerIndex: 7 })), 7);
+        assert.equal(stream.destroyed, true);
+        assert.equal(creator.tuners[0].programs.length, 0);
+    } finally {
+        stream.destroy();
+    }
+});
+
+test('末尾欠け上限0は録画途中の明け渡しを禁止する', async () => {
+    const creator = makeCreator(
+        { getLogger: () => logger },
+        { getConfig: () => ({ reservation: { tunerHandoffMaxTailLossSec: 0 } }) },
+        { getClient: () => ({ getProgram: async () => { throw new Error('must not query'); } }) },
+    );
+    creator.setTuner([{ index: 7, types: ['GR'] }]);
+    const stream = new PassThrough();
+    creator.tuners[0].programs.push({ reserve: reserve({ id: 90, allowEndLack: true, endAt: Date.now() - 1 }), stream });
+    try {
+        assert.equal(await creator.getTunerId(reserve({ id: 91, channel: '14', plannedTunerIndex: 7 })), null);
+        assert.equal(stream.destroyed, false);
+    } finally { stream.destroy(); }
+});
+
+test('release後の遅延取得はlegacy競合経路も含めて登録されず解放される', async () => {
+    for (const scheduler of ['legacy', 'planner']) {
+        let finish;
+        const stream = new PassThrough();
+        const creator = makeCreator(
+            { getLogger: () => logger },
+            { getConfig: () => ({ reservation: { scheduler }, recording: { shareUpstreamStream: false } }) },
+            { getClient: () => ({ getServiceStream: () => new Promise(resolve => { finish = resolve; }) }) },
+        );
+        creator.setTuner([{ index: 7, types: ['GR'] }]);
+        const pending = creator.create(reserve({ id: 99, isConflict: true }));
+        const rejected = assert.rejects(pending, /aborted/);
+        await new Promise(resolve => setImmediate(resolve));
+        creator.release(99);
+        finish(stream);
+        await rejected;
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(stream.destroyed, true);
+        assert.equal(creator.getCloseReason(stream), 'obsolete');
+        assert.equal(creator.streamIndex[99], undefined);
+        assert.deepEqual(creator.getActiveTunerAssignments(), []);
+        assert.equal(creator.pendingOpen.size, 0);
+    }
+});
+
+test('同一予約の新しい取得を古い遅延完了で上書きしない', async () => {
+    const finish = [];
+    const oldStream = new PassThrough(), newStream = new PassThrough();
+    const creator = makeCreator(
+        { getLogger: () => logger },
+        { getConfig: () => ({ recording: { shareUpstreamStream: false } }) },
+        { getClient: () => ({ getServiceStream: () => new Promise(resolve => finish.push(resolve)) }) },
+    );
+    creator.setTuner([{ index: 7, types: ['GR'] }]);
+    const first = creator.create(reserve({ id: 100 }));
+    const rejected = assert.rejects(first, /aborted/);
+    await new Promise(resolve => setImmediate(resolve));
+    const second = creator.reconnect(reserve({ id: 100 }));
+    await new Promise(resolve => setImmediate(resolve));
+    finish[1](newStream);
+    assert.equal(await second, newStream);
+    finish[0](oldStream);
+    await rejected;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(oldStream.destroyed, true);
+    assert.equal(newStream.destroyed, false);
+    assert.equal(creator.streamIndex[100].stream, newStream);
+    assert.equal(creator.tuners[0].programs.length, 1);
+    creator.release(100);
+    newStream.destroy();
 });

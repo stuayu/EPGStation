@@ -13,6 +13,7 @@ import IBackendRouter from '../../backend/IBackendRouter';
 import IVideoUtil from '../../api/video/IVideoUtil';
 import IDataBroadcastingManageModel, { DataBroadcastingParam } from './IDataBroadcastingManageModel';
 import { loadDecodeTS, ResponseMessage } from './webBml';
+import { acquireRecordingReference } from '../RecordingReferenceScope';
 
 interface DataBroadcastingStream {
     id: string;
@@ -149,12 +150,21 @@ export default class DataBroadcastingManageModel implements IDataBroadcastingMan
             });
         }
 
-        const filePath = await this.videoUtil.getFullFilePathFromId(param.videoFileId);
-        if (filePath === null) {
-            throw new Error(`VideoFileIsNotFound: ${param.videoFileId}`);
+        const release = await acquireRecordingReference(param.videoFileId);
+        try {
+            const filePath = await this.videoUtil.getFullFilePathFromId(param.videoFileId);
+            if (filePath === null) throw new Error(`VideoFileIsNotFound: ${param.videoFileId}`);
+            const stream = fs.createReadStream(filePath, { start: param.seek ?? 0 });
+            stream.once('close', () => {
+                void release().catch(err => this.log.system.error(err));
+            });
+            // start()がlistenerを取り付ける前にopenが失敗しても未処理errorにしない。
+            stream.on('error', err => this.log.system.error(err));
+            return stream;
+        } catch (err) {
+            await release().catch(releaseErr => this.log.system.error(releaseErr));
+            throw err;
         }
-
-        return fs.createReadStream(filePath, { start: param.seek ?? 0 });
     }
 
     /**

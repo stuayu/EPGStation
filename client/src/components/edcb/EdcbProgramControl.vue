@@ -126,7 +126,7 @@ class EdcbProgramControl extends Vue {
         if (this.busy === true || matched === null) return;
         this.busy = true;
         try {
-            await this.apiModel.chgControlReserve(matched.reserveId, { enabled: matched.enabled === false });
+            await this.apiModel.chgControlReserve(matched.reserveId, { enabled: matched.enabled === false, expectedRevision: matched.revision });
             await this.load();
         } catch (err) {
             console.error(err);

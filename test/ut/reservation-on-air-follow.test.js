@@ -14,7 +14,7 @@ const NOOP_LOGGER = {
  * @param reserves findTimeRanges が返す予約
  * @return { model, findTimeRangesOptions, updatedIds }
  */
-const createModel = reserves => {
+const createModel = (reserves, getConfig = () => ({})) => {
     const findTimeRangesOptions = [];
     const reserveDB = {
         findTimeRanges: async option => {
@@ -26,7 +26,7 @@ const createModel = reserves => {
 
     const model = new ReservationManageModel(
         NOOP_LOGGER,
-        { getConfig: () => ({}) },
+        { getConfig },
         {},
         {},
         reserveDB,
@@ -97,4 +97,18 @@ test('1 件の更新が失敗しても残りの予約の追従は続ける', asy
     await model.updateOnAirReserves([1]);
 
     assert.deepEqual(updatedIds, [2]);
+});
+
+test('追従範囲の設定変更は次の EIT 更新から反映する', async () => {
+    let minutes = 30;
+    const { model, findTimeRangesOptions } = createModel([], () => ({
+        reservation: { onAirReserveWindowMinutes: minutes },
+    }));
+    await model.updateOnAirReserves([1]);
+    minutes = 60;
+    await model.updateOnAirReserves([1]);
+    assert.deepEqual(
+        findTimeRangesOptions.map(({ times: [time] }) => time.endAt - time.startAt),
+        [30 * 60_000, 60 * 60_000],
+    );
 });

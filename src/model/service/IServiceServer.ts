@@ -1,3 +1,5 @@
 export default interface IServiceServer {
-    start(): void;
+    stopContinuationPreviews?(): Promise<boolean>;
+    stopListening(): void;
+    start(beforeServing?: () => Promise<void>): Promise<void>;
 }

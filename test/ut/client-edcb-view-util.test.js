@@ -673,3 +673,11 @@ test('選ばれる番組: 日時・局名の一行表示と、件数の要約 (�
     assert.equal(util.describeEdcbMatchesSummary({ total: 2, items: [item, item] }), '該当 2 件');
     assert.equal(util.describeEdcbMatchesSummary({ total: 1200, items: Array(50).fill(item) }), '先頭 50 件を表示 (該当 1,200 件)');
 });
+
+test('字幕設定の差分とrevisionを送信し、旧サーバーには送らない',()=>{
+    const original={priority:2,tuijyuu:true,pittari:false,startMarginSec:null,endMarginSec:null,serviceDataMode:'default',revision:'a'.repeat(64)};
+    const draft={priority:2,tuijyuu:true,pittari:false,useDefaultMargin:true,startMarginSec:0,endMarginSec:0,serviceDataMode:'both'};
+    assert.deepEqual(util.buildEdcbControlChgOption(original,draft),{serviceDataMode:'both',expectedRevision:original.revision});
+    assert.deepEqual(util.buildEdcbControlChgOption({...original,revision:undefined},draft),{});
+    assert.deepEqual(util.buildEdcbControlChgOption(original,{...draft,serviceDataMode:'default'}),{});
+});

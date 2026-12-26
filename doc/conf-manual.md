@@ -551,6 +551,7 @@ EPGStation へのアクセスにログインを必要にする。**既定で無�
 | mediaTokenTtlMs | number  | no   | 外部プレイヤー用アクセストークンの有効期間 (ms)。省略時 365 日     |
 | allowAnonymous  | boolean | no   | 未ログインでも一般ユーザーと同じ操作を許可するか。**省略時 true**  |
 | allowSignUp     | boolean | no   | 2 人目以降のサインアップを許可するか。省略時 true                  |
+| downloadShare   | object  | no   | 録画共有。既定無効。詳細は [録画ダウンロード共有](download-share-design.md) |
 | providers       | object  | no   | 外部 ID プロバイダ (SSO) の設定。`google` / `github`               |
 
 - `providers.google` / `providers.github` の子プロパティ
@@ -662,28 +663,85 @@ IPTV クライアントなどに URL を手で登録する場合は、`GET /api/
 | errorFastRetryIntervalMs | number  | no   | 同・間隔 (ms)。省略時 5000                                                                 |
 | errorRetryCount          | number  | no   | その後、長い間隔で再試行する回数。省略時 27                                                |
 | errorRetryIntervalMs     | number  | no   | 同・間隔 (ms)。省略時 60000                                                                |
+| connectTimeoutMs | number | no | 録画上流1候補の接続待ち上限。未指定は期限なし。指定は1000〜60000ms |
+| tunerBusyGraceMs | number | no | 503マージン競合による開始後の短周期再試行猶予。未指定は上限なし。指定は0〜600000ms |
+| tunerBusyRetryIntervalMs | number | no | 同再試行間隔。既定2000ms、500〜60000。終了期限を超えない |
 | startGateEnabled         | boolean | no   | 予約した番組が EIT[p/f] following/present で始まるまで録画を始めない。省略時 true          |
 | startGateTimeoutMs       | number  | no   | EIT[p/f] を読めないまま録画を開始するまでの時間 (ms)。省略時 60000                         |
 | startGateStartMarginMs   | number  | no   | 放送中の番組の開始時刻が予約開始時刻よりこれ以上前なら前の番組とみなす (ms)。省略時 120000 |
+| reconnectInitialDelayMs | number | no | 録画中再接続の初期待ち (ms)。既定500、100〜10000 |
+| reconnectMaxDelayMs | number | no | 録画中再接続の最大待ち (ms)。既定5000、100〜60000 |
+| reconnectJitterPercent | number | no | 再接続待ちのジッター (％)。既定0、0〜50 |
+| reconnectFirstDataTimeoutMs | number | no | 再接続後の初回TS待ち上限 (ms)。既定10000、1000〜120000 |
+| reconnectStableMs | number | no | 再接続後の安定判定時間 (ms)。既定30000、1000〜600000 |
+| reconnectGapLimit | number | no | 録画中の再接続障害回数上限。既定100、1〜1000 |
+| streamSilenceTimeoutMs | number | no | 録画中に上流から無データが続く時に再接続を試行 (0〜600000、既定0で無効)。意図的なpause中は除外 |
+| writeBackpressureTimeoutMs | number | no | 書込み背圧が続く時に録画を失敗扱いにする (0〜600000、既定0で無効)。原本保持、別ファイルへの継続ではない |
 | reconnectEnabled         | boolean | no   | 録画中の上流切断後に同じ録画へ再接続する。省略時 true。false で従来どおり失敗・再試行 |
 | shareUpstreamStream      | boolean | no   | 同一チャンネルで続く録画間の Mirakurun 上流接続を共有する。省略時 true。Mirakurun priority と decode 設定が一致する service stream のみ対象 |
 | programStreamMode        | string  | no   | programId 予約の取得方式。`service` (既定、EPGStation が EIT 境界を管理) または `program` (切り戻し) |
 | hardStartGateTimeoutMs   | number  | no   | programId 予約で別 event_id が固着した場合の開始期限 (ms)。省略時 300000                   |
+| undefinedDurationExtensionMinutes | number | no | 終了時刻未定の計画延長幅 (分)。既定 30、5〜60 |
+| undefinedDurationExtensionLeadSec | number | no | 計画終了の何秒前から延長を判定するか。既定 60、5〜240 |
+| eventRelayCheckLeadSec | number | no | イベントリレー確認の先行時間 (秒)。既定 20、5〜300 |
+| eventRelayTimeToleranceMinutes | number | no | リレー元と予約の開始時刻差、リレー先の予約時間範囲の許容差 (分)。既定 180、5〜360 |
+| storageTmpMountMarker | string | no | 一時保存先に手動作成した確認用ファイル名。存在しなければ使用しない |
+| storageTmpRequireCapacity | boolean | no | 既定false。一時保存先に予測容量が確保できることを必須にする |
+| storageTmpFallbackEnabled | boolean | no | 既定false。一時保存先の録画開始前の障害時だけ通常保存先への振り替えを許可 |
+| storageContinuationEnabled | boolean | no | 既定false。録画中の保存先障害時に別filesystemの独立TSへ1回だけ継続する実験機能 |
+| storageContinuationRestartEnabled | boolean | no | 既定false。時刻指定の分割保全済み予約を再起動時に独立した新規断片へ再開する実験機能 |
+| storageContinuationProgramRestartEnabled | boolean | no | 既定false。上記復帰も有効にした場合のみ番組指定を許可。現在番組の放送波EITとPAT/PMTを確認 |
+| storageContinuationReadEnabled | boolean | no | 既定false。終了照合済み断片の個別TS配信（Range/HEAD/保存、MPEG-2端末再生）を許可。実験機能 |
+| storageContinuationMergeEnabled | boolean | no | 既定false。終了照合済み全断片から映像・音声の派生MKVを明示作成 |
+| storageContinuationMergeTimeoutSec | number | no | 既定3600秒。60〜21600。FFmpeg子プロセスの期限 |
+| externalCommandTimeoutSec | number | no | 未指定は期限なし。指定は10〜86400秒。超えた外部コマンドを終了要求し、実closeまで参照保持 |
+| streamQualityErrorPercent | number | no | 既定0で無効。8192有効payload packetの2連続窓のTEIまたはscrambling率。30秒間隔、管理終了・再接続有効時のみ。正当なスクランブルも検出するため実機検証まで無効推奨 |
+| storageContinuationDirectory | string | no | 継続先のrecorded名。元TSとは異なるfilesystem、mountMarkerと容量確保が必須 |
+| storagePublishRetryEnabled | boolean | no | 既定false。保留原本のコピー復旧を明示許可 |
+| storagePublishRetryDirectory | string | no | 復旧先のrecorded名。mountMarker必須 |
+| storagePublishRetryIntervalSec | number | no | 既定300秒、30〜3600秒、1周期1件 |
+| storageRepublishEnabled | boolean | no | 既定false、POSIXのみ。未回収の原本から明示指定別保存先へ再公開。実環境での有効化は未推奨 |
+| storageRepublishReceiptId | number | no | 既定0（無効）。元の復旧証跡ID1件 |
+| storageRepublishSha256 | string | no | 旧証跡と同じ64桁小文字SHA256 |
+| storageRepublishDestinationDirectory | string | no | 旧保存先と異なるrecorded名、マーカー・容量lease必須。既存候補再利用なし |
+| storageReclaimEnabled | boolean | no | 既定false。検証済み証跡の個別原本回収を許可する（元TSを削除するため実環境での有効化非推奨） |
+| storageReclaimReceiptId | number | no | 既定0（無効）。確認済みの証跡IDを1件だけ指定 |
+| storageReclaimSha256 | string | no | 指定証跡のSHA256（64桁小文字hex）。IDと同時に一致必須 |
+| storageReclaimReviewMode | string | no | 既定none。retained / missing で中断回収の確認を記録する。storageReclaimEnabled を明示false、証跡IDとSHA256一致必須。ファイル削除なし |
+| dropDetailLogLimit | number | no | Drop詳細ログの最大行数 (0〜100000、未指定は無制限)。PID別集計値は制限しない |
+| storageFlushOnClose | boolean | no | 既定false。trueは通常録画の終了時fsyncとclose確認を必須にし、保存先の応答が10秒を超える場合は失敗として原本保全。分割保全は常にtrueの扱い |
+| storageCapacityLeaseEnabled | boolean | no | 既定false。同一Operator内で録画開始前に予測容量を予約。容量不足・識別不能時は開始不可または別候補へ |
+| storageAutoDeleteEnabled | boolean | no | 既定true。保存先が action: remove のときに、空き容量が閾値を超えるまで古い録画 (ID順) から削除する。falseで停止 |
 | storageFallbackEnabled   | boolean | no   | 予想録画サイズに対して空きが足りない場合、`recorded` の次の保存先へ振り替える。省略時 true |
 | storageFallbackMarginMB  | number  | no   | 予想録画サイズに上乗せする余裕 (MB)。省略時 3072                                           |
-| storageFallbackBitrateMbps | number | no   | 予想サイズ計算に使うビットレート (Mbps)。省略時は放送種別ごとの既定値                       |
+| storageFallbackBitrateMbps | number | no   | 全放送種別の上書き。0または省略時は放送種別ごとの設定を使用 |
+| storageProbeTimeoutMs | number | no | 空き容量取得の待ち上限 (既定3000ms、100〜30000) |
+| storageBitrateGRMbps / storageBitrateBSMbps / storageBitrateCSMbps / storageBitrateSKYMbps / storageBitrateBS4KMbps / storageBitrateCS4KMbps | number | no | 放送種別ごとの想定Mbps。0または省略時は既定表。NW系はGR設定を使用 |
 | prepRecSec               | number  | no   | 予約開始時刻の何秒前からチャンネルを開いて張り付くか。省略時 120 (EDCB に倣い 2 分前)。**マイナス不可** |
 | startMarginSec           | number  | no   | 予約開始時刻の何秒前から実際に録画を開始するか。省略時 5 (EDCB の既定値)。**マイナス不可** |
-| endMarginSec             | number  | no   | 予約終了時刻の何秒後まで実際に録画を続けるか。省略時 5 (EDCB の既定値)。**マイナス不可**   |
+| endMarginSec             | number  | no   | 予約終了時刻の何秒後まで実際に録画を続けるか。省略時 5 (EPGStation の既定値、EDCB は 2 秒)。**マイナス不可**   |
+
+コピー復旧時は動画path切替と永続証跡を同一DBトランザクションで確定する。ストレージ画面の証跡数は累積の復旧記録であり、現存原本数・削除可能容量ではない。通常の動画クリーンアップは証跡の元/先、tmp配下、未確定復旧コピーを保持する。以前の復旧分の証跡を推測で作らず、一括自動削除は行わない。個別回収は既定無効であり、上記3設定を明示した1件のみ、照合後24時間以上、両保存先マーカー確認、非保護・参照なし・idle・DBと両ファイルの再検証を条件に実行する。Windowsでは実行しない。`retained` は保持中、`reclaiming` は開始記録後に完了未確認（原本が存在する場合と既に削除された場合があり得る）、`reclaimed` は完了記録済み。`reclaiming` は再起動後も自動再試行しない。ストレージ画面でID/hash/状態を確認できるが回収可能判定ではない。外部ファイル操作・登録・転送との原子的排他と実NAS試験は未完了のため本番で有効化しないことを推奨する。証跡を含むDBバックアップを保持し、証跡テーブルが非空なら対応migrationのdownを拒否する。
 
 ```yaml
 recording:
     reconnectEnabled: true
+    reconnectInitialDelayMs: 500
+    reconnectMaxDelayMs: 5000
+    reconnectJitterPercent: 0
+    reconnectFirstDataTimeoutMs: 10000
+    reconnectStableMs: 30000
+    reconnectGapLimit: 100
+    streamSilenceTimeoutMs: 0
+    writeBackpressureTimeoutMs: 0
     shareUpstreamStream: true
     programStreamMode: service
     startWaitLimitMs: 10800000
     startWaitIntervalMs: 60000
     firstDataTimeoutMs: 5000
+    connectTimeoutMs: 10000
+    tunerBusyGraceMs: 120000
+    tunerBusyRetryIntervalMs: 2000
     errorFastRetryCount: 3
     errorFastRetryIntervalMs: 5000
     errorRetryCount: 27
@@ -692,9 +750,22 @@ recording:
     startGateTimeoutMs: 60000
     startGateStartMarginMs: 120000
     hardStartGateTimeoutMs: 300000
+    undefinedDurationExtensionMinutes: 30
+    undefinedDurationExtensionLeadSec: 60
+    eventRelayCheckLeadSec: 20
+    eventRelayTimeToleranceMinutes: 180
     storageFallbackEnabled: true
+    # storageAutoDeleteEnabled: false  # action: remove の自動削除を止める場合だけ指定
+    dropDetailLogLimit: 10000
     storageFallbackMarginMB: 3072
-    storageFallbackBitrateMbps: 19
+    storageFallbackBitrateMbps: 0
+    storageProbeTimeoutMs: 3000
+    storageBitrateGRMbps: 0
+    storageBitrateBSMbps: 0
+    storageBitrateCSMbps: 0
+    storageBitrateSKYMbps: 0
+    storageBitrateBS4KMbps: 0
+    storageBitrateCS4KMbps: 0
     prepRecSec: 120
     startMarginSec: 5
     endMarginSec: 5
@@ -702,6 +773,8 @@ recording:
 
 - 値が範囲外・不正な場合は既定値へ丸めるため、設定ミスで録画が動かなくなることはない
 - 野球中継などの長い延長に備える場合は `startWaitLimitMs` を延ばす
+- イベントリレーの時刻照合は確認時と予約追加時に最新設定を読む。元の開始時刻、先の開始・終了時刻が元の予約の時間範囲から大きく外れる番組を除外する。許容差を小さくすると誤予約を抑えられるが、大幅な番組変更を取り逃す可能性がある。
+- 終了時刻未定の計画延長幅と判定余裕は次回の延長判定時、イベントリレーの確認先行時間は次回のタイマー設定・再設定時に最新設定を読む。既に設定済みのタイマーを強制的には変更しない。これらの設定は EPG 表示の暫定時間や録画の強制終了上限を変更しない。範囲外・不正値は既定値に戻り、有効な小数は整数へ丸める
 - `reconnectEnabled: true` (既定) では録画中の上流切断後に同じ録画ファイルへ再接続する。false なら従来の失敗・録り直しへ戻る
 - `shareUpstreamStream: true` (既定) は、同一チャンネルで連続する予約間で Mirakurun への上流接続を共有する。`recording:` がある場合も項目を省略すれば有効。Mirakurun priority と decode 設定が一致する service stream が対象で、program mode は共有しない。従来動作へ戻す場合は `false` を指定する
 - `programStreamMode: service` (既定) では programId 予約もサービスストリームを使い、TS 到着 (transport) と EIT[p/f] 境界待ちを分離する。target present の event_id 一致、target following の start_time 到達を通常開始条件とし、EIT が無い場合は soft timeout (既定 60 秒)、別 event_id 固着は hard timeout (既定 5 分) で安全側に開始する。待機中の TS は最大 8 MiB のリングバッファへ保持する
@@ -716,7 +789,7 @@ recording:
 空きが足りなければ `recorded` の次の保存先へ振り替える**。
 
 - 予想サイズ = 番組長 × 放送種別ごとの想定ビットレート ÷ 8 + `storageFallbackMarginMB`
-- 既定ビットレート (Mbps): GR 19 / BS 26 / CS・SKY 20 / BS4K・CS4K 40。**表に無い放送種別 (県外地上波 NW1〜NW40 など) は 19**
+- 既定ビットレート (Mbps): GR 19 / BS 26 / CS・SKY 20 / BS4K・CS4K 40。**県外地上波 NW 系は GR 設定を使用し、その他の表に無い種別は 19**
 - 余裕 (既定 3072MB) は、同時に走る他の録画・エンコードの書き込み分を見込んだもの
 - 候補は「本来の保存先 → `recorded` の定義順」。**満杯になり次第、順次さらに次の候補へ送る**
 - どの保存先も足りない場合は、少しでも長く録れるよう**最も空きが大きい保存先**を使い error ログを出す
@@ -729,6 +802,14 @@ recording dir has no room: reserveId: 13, using TS2, required: 5350MB, free: 900
 ```
 
 `storageFallbackEnabled: false` で無効にできる。`recorded` が 1 つしかない場合は何もしない。
+
+容量予約 (storageCapacityLeaseEnabled) は明示有効化時のみ使用する。POSIX dev単位で同時録画の予測データ量を合算し、余裕容量は最大値を1回だけ確保する。ファイルcloseまで全見積量を保持する保守的な方式で、既に書いた量を差し引かないため空きがあっても開始を見送ることがある。放送延長時は予約量を増やし、既存録画は止めない。再起動後は残り時間を見積もる。通常の一時録画先からの移動・保留原本の復旧コピーも同じ台帳で実ファイルサイズを予約する (同一デバイスのhardlinkや既存コピーの再利用でも保守的に全量予約する)。実際の領域割当、他プロセス・その他のコピー・encode等の容量予約、マウント/クォータの完全識別ではない。devを取得できない環境では有効化しないこと。 設定変更前に開始済みの録画は台帳へ後から登録されないため、録画がない状態で有効化すること。
+
+容量予測は開始・終了マージンと未定番組の計画終了時刻を含む。放送種別ごとの想定値を変更でき、全体上書き設定を優先する。空き容量の余裕と保存先の残容量閾値の大きい方を選択時に確保する。容量表示では同一デバイス上の複数ディレクトリを考慮するが、クォータや同時録画の容量予約までは保証しない。
+
+**自動削除の条件:** `action: remove` の保存先は、空き容量が `limitThreshold` を超えるまで古い録画 (ID順) から削除する (`recording.storageAutoDeleteEnabled: false` で停止)。保護していない録画が対象で、保存先や録画結果では絞らない。次の録画だけを飛ばして次に進む: 録画中、視聴などでファイルを使用中、エンコード待ち・エンコード中、転送中、分割保全・保存先への公開保留。`limitCmd` は閾値を下回るたびに実行する。HTTP直接配信・録画HLS/変換配信・オフライン変換・録画データ放送・エンコードはOperator内で録画ID単位に参照を管理する。同じ録画の参照中は手動削除を409で拒否し、通常tmp移動や保留コピー復旧を延期する。別録画の参照は妨げない。外部登録/所属不明の参照は全体cleanupだけを止める。削除退避にはハードリンク対応FSが必要。メタデータ/TS解析・サムネイル生成・CM検出・品質検査も録画参照を取得する。削除・通常tmp移動は別DB行の同じ正規化絶対パスを検知すると中止する。ただし字句パスの照合であり、同時登録や物理alias・転送・外部コマンド等の全参照管理、実環境検証は未完了。DLNA の直接配信は録画への参照を持たないため、配信中の録画も削除の対象になる。
+
+録画中の書き込み障害では原本を維持し失敗として記録する。録画途中に別保存先へ自動で継続する機能ではない。
 
 ##### 録画のタイミング (張り付き・開始マージン・終了マージン)
 
@@ -1256,7 +1337,30 @@ Mirakurun の event stream は**差分しか運ばない**。既存番組の `up
 
 event stream が接続できない、またはイベントなし切断が続く場合のサービス単位 EPG polling。
 `enabled` は既定 `true`、`intervalSec` は既定 `60` 秒、`maxChannels` は既定 `8` 局。
-対象はライブ配信中、録画中、数分以内に録画開始予定の順で選ぶ。event stream が復活すると停止する。
+対象はライブ配信中、録画中、数分以内に録画開始予定の順で選ぶ。event stream の有効なイベント受信で停止する (接続成功だけでは停止しない)。
+
+| 設定 | 既定値 | 範囲 |
+| --- | --- | --- |
+| preserveUncovered | false | 部分応答で確定番組の連続時間範囲外を保持 |
+| intervalSec | 60 | 10〜3600秒 |
+| maxChannels | 8 | 1〜100局 |
+| requestTimeoutMs | 未指定 (期限なし) | 1000〜120000ms |
+| fullRequestTimeoutMs | 600000 | 1000〜600000ms |
+| silentDisconnectThreshold | 2 | 1〜10回 |
+| fullRefreshRetrySec | 未指定 (抑制なし) | 10〜3600秒 |
+| cycleBudgetMs | 未指定 (上限なし) | 1000〜120000ms (サービス番組取得の総待ち上限) |
+| silentStreamPollingSec | 0 | 0〜3600秒 (0で無効) |
+| periodicRefreshStartHour | 0 | 0〜23時 (JST) |
+| periodicRefreshEndHour | 0 | 0〜23時 (JST) |
+| periodicRefreshWeekdays | 全曜日 | 0(日)〜6(土) の配列 |
+| periodicQuietBeforeRecordingSec | 0 | 0〜3600秒 |
+
+開始・終了が同値なら終日。日跨ぎの窓は開始日の曜日を採用し、空の曜日配列は定期全件更新を無効にする。
+録画中・指定秒以内に録画開始する予約がある場合、設定有効時は定期全件取得の開始を延期する。
+これはEPGStationの定期API取得だけを制御する。起動時・障害復旧・差分更新、バックエンド自身の放送波EPG取得は対象外。
+
+取得APIの待機のみ期限付き。DB書込みはトランザクション完了まで排他を維持する。
+空の全件取得は失敗として扱い、取得できた局の現行番組だけを置換する。未取得局の番組は保存期間による通常削除まで保持する (明示的に除外設定された局の現行番組は除く)。preserveUncovered が有効な場合は同じ局でも確定番組の連続取得時間帯に完全に含まれる旧番組だけを置換する。未定時間の番組は取得範囲に数えない。範囲外の旧番組が残る可能性があるため、完全性を保証するものではない。未指定または false は従来の局全体置換。
 
 ### epgRetentionTime
 
@@ -1302,11 +1406,27 @@ epgDeleteIntervalTime: 60
 | 子項目 | 種類 | デフォルト値 | 必須 | 説明 |
 | ------ | ---- | ------------ | ---- | ---- |
 | scheduler | string | `planner` | no | `planner` は区間単位の予約スケジューラ、`legacy` は従来方式 |
+| samePriorityOrder | string | earlier | no | 同優先度・同種内で先登録または小さいルールIDを優先。laterで逆順 |
+| tunerHandoffMaxTailLossSec | number | 15 | no | 末尾欠け許可の上限 (秒)。0〜60。0で途中の明け渡し無効 |
+| tunerHandoffEpgTimeoutMs | number | 3000 | no | 明け渡し前のEPG照合総待ち時間 (ms)。100〜5000 |
+| allowedHeadLossSec | number | 15 | no | plannerの先頭欠け許可上限 (秒)。0〜60 |
+| onAirReserveWindowMinutes | number | 15 | no | EIT 更新時に直近予約を追従する範囲 (分)。10〜120 |
+| broadcastStatusFallbackTtlSec | number | 300 | no | 放送波情報の補完キャッシュ保持時間 (秒)。10〜3600 |
+| broadcastStatusFallbackTimeoutMs | number | 3000 | no | 補完取得の応答待ち上限 (ms)。100〜3000 |
 
 ```yaml
 reservation:
     scheduler: planner
+    samePriorityOrder: earlier
+    tunerHandoffMaxTailLossSec: 15
+    tunerHandoffEpgTimeoutMs: 3000
+    allowedHeadLossSec: 15
+    onAirReserveWindowMinutes: 15
+    broadcastStatusFallbackTtlSec: 300
+    broadcastStatusFallbackTimeoutMs: 3000
 ```
+
+追加の数値設定は Web 設定から変更でき、次回の処理から適用される。Web API は範囲外・非数値を拒否する。YAML 直接編集では範囲外・非数値を既定値に戻し、小数は整数に丸める。補完取得の待ち上限を超えても DB の取得自体は中断せず、古い補完値またはチューナー由来の値を返す。追従範囲を広げると DB の対象予約が増える。
 
 新スケジューラへ切り替えると、予約の競合判定と録画側のチューナー計画に同じ計画結果を使う。
 `planner` が既定の予約スケジューラ。`reservation:` がある場合も `scheduler` を省略すれば planner を使う。従来方式へ戻す場合は `reservation.scheduler: legacy` を指定する。`plannedEndAt` は planner のときだけ有効。`legacy` では予約の `endAt` を使う。
@@ -1463,6 +1583,8 @@ power:
     minGapMinutes: 30
     wakeBeforeSec: 300
 ```
+
+転送・取り込み・サムネイル・EPG更新・保存先復旧中や活動状態が不明なときは休止しません。休止直前にも設定・予約・稼働状況を再確認します。Linux/Windowsのみ対応し、他OSではコマンドを実行しません。idleMinutesは1〜1440、minGapMinutesは1〜10080、wakeBeforeSecは0〜3600。
 
 OS のウェイクタイマー設定と権限は `windows-setup.md` / `linux-setup.md` を参照してください。
 
@@ -1728,13 +1850,14 @@ recorded:
 | limitThreshold | number             | no   | 空き容量限界閾値 (単位 MB)。これを超えると action, limit で指定した動作を行う |
 | action         | 'remove' \| 'none' | no   | 下記の limitThreshold 説明を参照                                              |
 | limitCmd       | string             | no   | limitThreshold を超えた時に実行するコマンド                                   |
+| mountMarker    | string             | no   | 保存先に事前作成するマウント確認ファイルの名前 (例: .epgstation-volume)。自動作成しない |
 
 - フルパスで指定する
 
 ##### limitThreshold 説明
 
 - remove
-    - limitThreshold 内に空き容量が収まるまで古い順に録画番組を自動削除する
+    - 空き容量が閾値を超えるまで古い録画から削除する (recording.storageAutoDeleteEnabled: false で停止)
 - none
     - 何もしない
 
@@ -1748,7 +1871,13 @@ recorded:
 
 #### 録画ファイルの一時保存先
 
-録画が完了したら recorded で指定したディレクトリへ移動する
+録画が完了したら recorded で指定したディレクトリへ移動する。NAS利用時は一時保存先をローカルSSDに配置すれば、録画中にNASへ書き込まずに済む。移動失敗時は原本を保持する。
+
+各保存先に mountMarker を設定する場合は、実際のボリュームが接続されている状態で確認ファイルを手動作成する。空ファイルでもよい。マーカーが無ければ選択・録画開始・再開時の切り詰め・自動削除を抑止する。マーカーは完全なマウント識別や継続監視ではない。ストレージ画面ではマウント未確認と容量取得不能を区別する。
+
+保留原本の復旧は既定で無効。明示的な復旧先とマーカーを指定すると、録画・配信・encode・転送等が停止しているときに1周期1件ずつコピーを試みる。ファイル名は recovered-録画ID-動画ID.ts (元の拡張子を維持)。同名ファイルはSHA-256が一致する場合だけ再利用し、DBの参照先と復旧状態を同一トランザクションで更新する。元の一時録画ファイルは削除しない。元の予約のフォルダ/命名規則と異なる場合があり、後処理は自動再実行しない。コピー途上の障害で内容不一致の同名ファイルが残る場合は管理者の確認が必要。原本削除と参照リースは未実装。
+
+一時保存先の容量不足時も通常保存先に録画してよい場合に限り storageTmpFallbackEnabled を有効にする。この切替は録画開始前のみで、録画中の書込エラーから無欠損で再開する機能ではない。
 
 | 種類   | デフォルト値 | 必須 |
 | ------ | ------------ | ---- |
@@ -2719,3 +2848,83 @@ kodiHosts:
 サーバー設定の「設定ファイル → トル数 (Torne)」から、管理者が認証情報を入力できます (設定ファイルタブの検索欄で「トル数」と入力すると該当項目だけに絞れます)。GUIで入力した認証情報はサーバーのDBに暗号化して保存され、表示時には伏せ字になります。変更の反映にはEPGStationの再起動が必要です。
 
 `enabled` の既定値は `true` です。連携には `username`、`password`、`mobileIdAuth`、`userId`、`deviceId`、`version` の6項目が必要です。既存の `EPGSTATION_TORU_ENABLED` と `EPGSTATION_TORNE_*` 環境変数は対応項目ごとに優先します。[設定方法と環境変数一覧](toru-integration.md#有効化と認証情報)
+
+
+#### 録画中の保存先障害からの分割保全（実験的）
+
+storageContinuationEnabled は既定無効であり、実NASや長時間での検証前なので本番有効化は推奨しない。既に録画開始済みの管理終了型録画で再接続有効、元のfilesystem識別・旧ファイルの実close・別filesystemの容量/マウント/DB確定を確認できた場合のみ、指定したrecorded保存先の `.epgstation-continuation-<recordedId>-<UUID>/` に manifest.json と segment-0002.ts を保存する。書き込みエラー時の未確定データは再送しない。元TSと継続TSを上書き・削除・自動結合せず、終了時の照合成功ならfinished.jsonを残す。途中で失敗してもファイルを消去しない。Windowsでは継続しない。通常再生は元TSのみで、連結再生・自動エンコードは未対応。storage-segmentedの録画は削除/自動後処理を抑止し、手動確認を要する。設定変更や再起動後の断片自動復帰、物理デバイス故障の全経路、無欠損録画を保証しない。
+
+
+#### 分割保全の再起動復帰と派生ファイル作成
+
+再起動復帰には別途 storageContinuationRestartEnabled を有効にする必要がある。時刻指定予約を基本とする。予約の局、開始・終了、ID、収録先の同一性を照合し、PAT/PMT/ONID照合後のTSだけを新規断片へ書く。第2〜第8断片、既存断片の追記・切詰め・未確定状態の推測更新は禁止。番組指定予約はさらに storageContinuationProgramRestartEnabled を有効化した場合のみ、同一番組ID・局・予約開始終了時刻、service stream、確定時間のEIT現在番組（running_status=4、開始秒一致、現在時刻が放送区間内）を確認し、確認後のPAT/PMTから新しいTSへ書き込む。時刻変更・番組ID再利用・未定時間・EIT欠落・従来program stream・Windowsでは復帰しない。実受信で未検証のため既定無効。
+
+派生ファイル作成は storageContinuationMergeEnabled の明示許可が必要。全索引の終了・元TSの識別・マウント・容量・AV構成の一致を確認し、FFmpegで別MKVを作成、全編デコードと時間・出力同一性を検証後に登録する。欠落時間、字幕、データ放送は復元しない。旧TSは保持する。未確定断片や旧形式索引は拒否し、失敗時は生成途中のファイルを保全する。処理状態はOperator内で保持するため再起動後は未取得となる。Windows、実NAS、長時間耐久、ネイティブ端末は未検証。これらの実験機能は既定の無効のままで使うことを推奨する。
+
+原本回収証跡の画面には原本・復旧先の所在とファイル識別情報の照合結果を表示する。メタデータの一致は内容hash一致や回収完了の証明ではない。確認不能・中断を自動でreclaimedに変えない。
+中断した証跡を明示確認する場合、設定を次のように指定する（例のID/hashは実際の証跡に置換する）。
+
+```yaml
+recording:
+    storageReclaimEnabled: false
+    storageReclaimReceiptId: 123
+    storageReclaimSha256: "<証跡の64桁SHA256>"
+    storageReclaimReviewMode: retained
+```
+
+retained は原本と復旧先のファイル識別情報・サイズ・SHA256を検証して review-retained にする。missing はマーカー・既存の親ディレクトリ・filesystemを再確認して原本が所在しないことを観測し、復旧先の内容を再検証して review-missing にする。どちらも確認時刻を記録するだけで、削除完了・将来の存在を証明しない。原本の削除、再回収許可、回収状態のretainedへの巻戻しは行わない。両方の設定を同時に有効にした場合は回収も確認も実行しない。設定の選択解除は none。確認は録画・視聴等のidle時だけ、単一Operatorの全体参照排他内で行う。確認後はnoneに戻す。親ディレクトリ消失、マーカー未確認、設定変更、DB不一致、復旧先改変は確認未完了とする。長時間I/O待ちはOSによって中断できない。複数Operatorや外部からのファイル変更と原子的には排他できず、実NAS・Windowsは未検証（Windowsでは実行不可）。
+
+別保存先再公開は、原本を残していた未回収・未確認の既存復旧証跡のみ対象。実環境での有効化は推奨しない。storageRepublishEnabled は既定false。明示の元証跡ID・SHA256・旧先と異なる保存先名、storageReclaimEnabled: false、回収確認noneが同時に必要。選択不正や回収競合時はその周期すべての復旧/回収処理を拒否する。録画・Service・転送等のidleと全体参照排他を確認し、マーカー・容量lease・原本の同一FD・完全hashを検証して排他的にコピー、旧証跡を終端republishedにし、現在動画pathと独立した新旧証跡履歴を同一DB transactionで確定する。旧復旧先は参照せず原本・旧コピーを書き換えない。旧証跡は再回収しない。コピー途中の設定変更・停止・障害・DB確定失敗では候補を保全し既存候補を自動再利用・削除しない。対処には管理者による候補/履歴確認が必要。実Mac合成素材・SQLiteで検証済みだが実NAS、MySQL、OS I/O停止、非協調writer、長時間が未検証。Windowsでは実行しない。
+
+分割保全の個別読取は storageContinuationReadEnabled: true を明示指定した場合のみ利用できる。録画結果で終了記録済みの断片を選択し、対応ブラウザでMPEG-2を端末変換して再生するか、元TSを保存する。各断片内でのシークと、前後の終了記録済み断片への切替に対応する。未終了の断片は配信しない。手動切替では飛ばせるが、順番再生では未確定・取得不能な断片で停止する。欠落を補間しないため、録画全体の連続した放送時刻としては扱わない。ARIB字幕レンダラーを有効化するが、実字幕とiOS/Androidの実端末再生は未検証。データ放送、HLSによる全断片の連続再生、H.264/HEVCの断片個別プレイヤーは未実装。元のTS保存時に字幕・データ放送を含む内容を書き換えない。
+
+配信では録画・セッション・索引の同一性を再確認し、主TSに紐づく録画参照をOperatorで保持する。マウント・終了証跡・サイズ・inodeを確認した同一のfdからGET/Range/HEAD応答を生成し、終了まで参照を保持する。照合のメタデータ一致は内容完全性の保証ではない。同一索引の並行照合を共有し、異なる索引の照合は同時4件、Serviceあたりの要求は同時16件。準備30秒・配信無出力60秒で打ち切り要求を出すが、OS I/Oが停止した場合は実終了まで参照・枠を保持する。Windowsでは利用不可。実NAS、実端末、実放送の検証前のため既定無効。
+
+順番再生は、主TSの識別情報が第2断片計画にあれば主TSから、なければ再生候補の第2断片から開始する。主TSは分割前の部分録画であり正常終了を保証しない。保存先マーカー、DB相対パス・サイズ、計画のdevice/inode、同一fdを再照合し、識別不足や不一致は拒否する。正常なmedia ended・有限動画長・実再生を条件に次の連番へ進む。欠番・未終了・取得不能・再生エラー・確認情報の変化で停止。開始時の候補を自動拡張しない。各断片でプレイヤーを再生成し、連続放送時刻・シームレス再生・字幕連続性を保証しない。自動再生制限により再生操作が必要な場合がある。既存storageContinuationReadEnabledの既定falseは維持する。
+
+分割録画の計測済み時間軸は変換器のseekable durationまたはcompletedの有限media durationを合算する。先頭の主TSまたは第2断片起点を固定し、未計測・未確認・欠番の手前まで表示する。移動先を指定した場合は断片を再取得して動画長を照合し、停止状態で実際の時刻到達を確認する。30秒で確認不能なら中止する。放送時刻、欠落区間、全編の復号品質、字幕連続性を保証しない。計測は画面内のみで永続保存しない。
+
+### Service終了時の録画参照保留
+
+Serviceの録画参照はOperatorのローカルSQLite記録 `data/recording-reference-journal.db` に、付与成功応答前に記録する。参照は次の場合に解放し、記録から消す。
+
+- 読み込みの終了
+- Serviceの正常終了 (終了コード 0)
+- Operator自身の停止・再起動・更新でServiceを止める場合
+
+Serviceの異常終了やOperatorの強制終了 (電源断、Windows のサービス停止で強制終了された場合を含む) で残った行は保留になる。保留は該当する録画だけに働き、自動削除、ファイルの整理 (cleanup)、電源休止を止める。利用者が指定した録画の削除、起動時の録画の再開と終了処理は止めない。録画IDが分からない参照 (外部登録ファイルなど) は、どの録画の削除も止めない。
+
+#### 保留を解除する
+
+EPGStation を停止し、ffmpeg・エンコーダなどの子プロセスが残っていないことを確認してから、インストール先で実行する。
+
+```
+node dist/RecordingReferenceMaintenance.js --force-review
+node dist/RecordingReferenceMaintenance.js --force-resolve <digest> --confirm-operator-and-all-resources-stopped
+```
+
+`--force-review` は対象件数、録画ID、`digest` を表示する。`digest` は確認した内容と同じ場合だけ解除するための値。Operatorが動いている間は実行に失敗する。Linux と macOS では、OSを再起動した後に `--review` / `--resolve <digest> --confirm-same-host-reboot-and-all-resources-stopped` を使うと、再起動前の行だけを解除できる。Windows では `--force-review` / `--force-resolve` を使う。
+
+記録の消失を防ぐため、dataディレクトリは信頼できる永続ローカルストレージに置き、記録を手動で削除・改変・古いバックアップで上書きしない。
+
+#### 記録を利用できない場合
+
+`better-sqlite3` を読み込めない、記録を開けない、書き込めない場合は、警告ログを出して参照管理を無効にし、参照管理の無い従来の動作にする。起動、再生、エンコード、削除、一時保存先からの移動は止めない。自動エンコードは録画完了の通知から直接依頼する。保存先の原本を削除する任意機能 (公開保留の再試行と回収、分割録画の結合) は実行しない。`better-sqlite3` を読み込めない場合、エンコードキューは `data/encodeQueue.fallback.json` に保存する。
+
+別の Operator がロック (`data/operator-lock.db`) を保持している場合は、15秒待ってから起動を中止する (二重の録画と削除を防ぐため)。ロックの仕組み自体が使えない場合は警告して起動する。
+
+### MySQL / MariaDB のトリガー
+
+更新時の migration はトリガーを作る (自動エンコード依頼の保護と、ダウンロード共有の停止確認・監査)。次の場合は作れない。
+
+-   DB 利用者に対象データベースの `TRIGGER` 権限が無い
+-   binlog が有効で、DB 利用者に `SUPER` が無く、`log_bin_trust_function_creators` が `0` (MySQL 8 の既定)
+
+作れなくても migration と起動は続行し、警告を出す。録画の削除と復元はアプリ側で自動エンコード依頼を確認する。ダウンロード共有は、発行時にトリガーを作り直し、作れない間は発行しない。共有を使う場合は次を実行してから発行する。
+
+```sql
+GRANT TRIGGER ON <database>.* TO '<user>'@'<host>';
+SET GLOBAL log_bin_trust_function_creators = 1; -- binlog が有効な場合
+```
+
+migration が途中で失敗した場合は、原因を直して再起動すれば続きから適用する。

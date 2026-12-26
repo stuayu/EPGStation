@@ -136,7 +136,7 @@ namespace FileUtil {
      */
     export const rename = (src: string, dest: string): Promise<void> => {
         return new Promise<void>((reslove, reject) => {
-            fs.rename(src, dest, async err => {
+            fs.rename(src, dest, err => {
                 if (err) {
                     reject(err);
                 } else {
@@ -146,7 +146,7 @@ namespace FileUtil {
         });
     };
 
-    const LINK_UNSUPPORTED_CODES = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']);
+    const LINK_UNSUPPORTED_CODES = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV']);
 
     const getFileHash = async (filePath: string): Promise<string> => {
         const hash = createHash('sha256');
@@ -361,44 +361,27 @@ namespace FileUtil {
      * 指定したディレクトリ以下の file と directory 一覧を返す
      * @return Promise<FileUtil.FileList>
      */
-    export const getFileList = (fileDir: string): Promise<FileUtil.FileList> => {
-        return new Promise<FileUtil.FileList>((resolve: (result: FileList) => void, reject: (err: Error) => void) => {
-            fs.readdir(fileDir, async (err, files) => {
-                if (err) {
-                    reject(err);
-                } else {
-                    const results: FileList = {
-                        files: [],
-                        directories: [],
-                    };
-                    for (const file of files) {
-                        // 隠しディレクトリはスキップ
-                        if (file.slice(0, 1) === '.') {
-                            continue;
-                        }
-
-                        // get full path
-                        const filePath = path.join(fileDir, file);
-
-                        if (fs.statSync(filePath).isDirectory()) {
-                            results.directories.push(filePath);
-                            try {
-                                // sub directory 探索
-                                const subFiles = await FileUtil.getFileList(filePath);
-                                Array.prototype.push.apply(results.files, subFiles.files);
-                                Array.prototype.push.apply(results.directories, subFiles.directories);
-                            } catch (err: any) {
-                                // error
-                            }
-                        } else {
-                            results.files.push(filePath);
-                        }
-                    }
-
-                    resolve(results);
+    export const getFileList = async (fileDir: string): Promise<FileUtil.FileList> => {
+        // クリーンアップ専用。リンク先・別filesystemへの暗黙の再帰や不完全な一覧を避ける。
+        const root = await fs.promises.lstat(fileDir);
+        if (!root.isDirectory() || root.isSymbolicLink()) throw new Error('UnsafeCleanupRoot');
+        const results: FileList = { files: [], directories: [] };
+        const visit = async (dir: string): Promise<void> => {
+            for (const name of await fs.promises.readdir(dir)) {
+                if (name.startsWith('.')) continue;
+                const filePath = path.join(dir, name);
+                const stat = await fs.promises.lstat(filePath);
+                if (stat.isSymbolicLink() || stat.dev !== root.dev) continue;
+                if (stat.isDirectory()) {
+                    results.directories.push(filePath);
+                    await visit(filePath);
+                } else if (stat.isFile()) {
+                    results.files.push(filePath);
                 }
-            });
-        });
+            }
+        };
+        await visit(fileDir);
+        return results;
     };
 
     /**

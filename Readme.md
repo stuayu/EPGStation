@@ -72,7 +72,7 @@
 ## 動作環境
 
 - Linux / macOS / Windows
-- [Node.js](http://nodejs.org/) 26.x LTS (npm 11.x)。24.x でも動作します
+- [Node.js](http://nodejs.org/) 24.x / 26.x (npm 11.x)。Mirakurun と同じ PC で使う場合は 24.x を選んでください
 - [フォーク版 Mirakurun (stuayu/Mirakurun)](https://github.com/stuayu/Mirakurun)
     - HTTP / HTTPS / unix socket / named pipe (Windows) での接続に対応
     - 本家 [Mirakurun](https://github.com/Chinachu/Mirakurun) や [mirakc](https://github.com/mirakc/mirakc) での動作は保証しません

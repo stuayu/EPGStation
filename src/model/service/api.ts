@@ -182,6 +182,8 @@ export const responseStreamStartError = (res: express.Response, err: unknown): e
 
     // 外部機器 (DLNA) の録画を入力にした配信
     if (err instanceof Error) {
+        if (err.message === 'RecordingFileReferenceBusy')
+            return responseError(res, { code: 409, message: err.message });
         if (err.message === 'ExternalSourceNotFound') return responseError(res, { code: 404, message: 'Not Found' });
         if (err.message === 'ExternalSourceUnavailable' || err.message === 'DlnaDisabled')
             return responseError(res, { code: 409, message: 'Unavailable' });
@@ -223,7 +225,7 @@ export const responseFile = (
     filePath: string,
     mime: string,
     download = false,
-): void => {
+): fs.ReadStream | null => {
     const stat = fs.statSync(filePath);
     if (stat.isDirectory()) {
         throw new Error('file path is derectory');
@@ -244,16 +246,15 @@ export const responseFile = (
     if (rangeResult.kind === 'none') {
         responseHeaders['Content-Length'] = stat.size;
         responseHeaders['Accept-Ranges'] = 'bytes';
-        sendResponse(200, res, responseHeaders, req.method === 'HEAD' ? null : fs.createReadStream(filePath), req);
-
-        return;
+        const stream = req.method === 'HEAD' ? null : fs.createReadStream(filePath);
+        sendResponse(200, res, responseHeaders, stream, req);
+        return stream;
     }
 
     if (rangeResult.kind === 'unsatisfiable') {
         responseHeaders['Content-Range'] = 'bytes */' + stat.size;
         sendResponse(416, res, responseHeaders, null);
-
-        return;
+        return null;
     }
 
     const { start, end } = rangeResult.range;
@@ -263,8 +264,9 @@ export const responseFile = (
     responseHeaders['Accept-Ranges'] = 'bytes';
 
     const option = { start: start, end: end };
-    const stream = fs.createReadStream(filePath, option);
+    const stream = req.method === 'HEAD' ? null : fs.createReadStream(filePath, option);
     sendResponse(206, res, responseHeaders, stream, req);
+    return stream;
 };
 
 const sendResponse = (
@@ -280,6 +282,9 @@ const sendResponse = (
     if (readable === null) {
         res.end();
     } else {
+        readable.once('error', () => {
+            if (!res.destroyed) res.destroy();
+        });
         readable.on('open', () => {
             readable.pipe(res);
         });
@@ -307,11 +312,17 @@ export const attachFileStreamLifecycle = (
         destroy();
         if (!res.destroyed && !res.writableEnded) res.destroy();
     });
+    // 受信し切る前に要求が閉じた場合も読み出しを止める。destroy() は二重に呼んでも何もしない。
+    const onRequestClose = (): void => {
+        if (req !== undefined && (req.aborted || req.complete === false)) destroy();
+    };
     res.once('close', onResponseClose);
     req?.once('aborted', destroy);
+    req?.once('close', onRequestClose);
     readable.once('close', () => {
         res.off('close', onResponseClose);
         req?.off('aborted', destroy);
+        req?.off('close', onRequestClose);
     });
 };
 

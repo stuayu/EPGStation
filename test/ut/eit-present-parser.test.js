@@ -127,3 +127,24 @@ test('table_id、CRC、BCD、識別子が不正な section を捨てる', () => 
         [],
     );
 });
+
+
+test('live transform は同一 SID の別 ONID をストアへ流さず TS はそのまま通す', async () => {
+    const Transform = require('../../dist/model/service/stream/util/EitPresentCollectTransform').default;
+    const updates = [];
+    const transform = new Transform({ update: (id, event) => updates.push([id, event.eventId]) }, 20021504, 21504);
+    const packet = (originalNetworkId, eventId) => makePacket(makeSection({
+        originalNetworkId, sectionNumber: 0, events: [{ eventId, duration: [0, 0x30, 0], runningStatus: 4 }],
+    }));
+    // channel ID = 200 * 100000 + 21504
+    const input = Buffer.concat([packet(201, 9), packet(200, 10)]);
+    const chunks = [];
+    transform.on('data', chunk => chunks.push(chunk));
+    await new Promise((resolve, reject) => {
+        transform.once('end', resolve);
+        transform.once('error', reject);
+        transform.end(input);
+    });
+    assert.deepEqual(updates, [[20021504, 10]]);
+    assert.deepEqual(Buffer.concat(chunks), input);
+});

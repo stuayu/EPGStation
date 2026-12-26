@@ -1,3 +1,4 @@
+import { ServiceListeners } from '../../util/ServiceLifetime';
 import cors from 'cors';
 import express, { NextFunction, Request, Response } from 'express';
 import * as openapi from 'express-openapi';
@@ -17,6 +18,20 @@ import FileUtil from '../../util/FileUtil';
 import { toSafeOpenApiErrorLog, toSafeRequestError } from '../../util/RequestErrorUtil';
 import { CAPTURE_MAX_BYTES } from '../capture/CaptureImageInspector';
 import IAuthModel from '../auth/IAuthModel';
+import IRecordingSessionDB from '../db/IRecordingSessionDB';
+import IRecordedDB from '../db/IRecordedDB';
+import IEncodeProcessManageModel from './encode/IEncodeProcessManageModel';
+import ContinuationPreviewHttp from './playback/ContinuationPreviewHttp';
+import { previewConfigured } from './playback/ContinuationPreviewConfig';
+import { acquireRecordingReference } from './RecordingReferenceScope';
+import IStreamManageModel from './stream/manager/IStreamManageModel';
+import DownloadShareHttp from '../downloadShare/DownloadShareHttp';
+import { isDownloadShareIdle } from '../downloadShare/DownloadShareIdleProbe';
+import IDlnaMediaServerManageModel from '../dlna/server/IDlnaMediaServerManageModel';
+import DownloadShareStore from '../downloadShare/DownloadShareStore';
+import DownloadShareAuditLog from '../downloadShare/DownloadShareAuditLog';
+import INotificationDispatcher from '../notification/INotificationDispatcher';
+import DownloadShareManager from '../downloadShare/DownloadShareManager';
 import {
     isAdminApiPath,
     isAnonymousApiRequestAllowed,
@@ -79,13 +94,20 @@ class ServiceServer implements IServiceServer {
     // (client/src/components/watch/sns/SnsCaptureAttachment.vue の TARGET_MAX_BYTES / maxAttached と対応)
     private static readonly JSON_BODY_LIMIT = '20mb';
 
+    private readonly listeners = new ServiceListeners(err => this.log.system.error(err));
     private log: ILogger;
     private config: IConfigFile;
+    private readonly previewLogger: ILoggerModel;
     private socketIoManageModel: ISocketIOManageModel;
     private hlsMemoryStore: IHLSMemoryStoreModel;
     private dataBroadcastingWebSocketServer: IDataBroadcastingWebSocketServer;
     private snsTimelineWebSocketServer: ISnsTimelineWebSocketServer;
     private app = express();
+    private downloadShareHttp: DownloadShareHttp | null = null;
+    private previewHttp: ContinuationPreviewHttp | null = null;
+    public async stopContinuationPreviews(): Promise<boolean> {
+        return this.previewHttp ? await this.previewHttp.shutdown() : true;
+    }
 
     constructor(
         @inject('ILoggerModel') logger: ILoggerModel,
@@ -96,6 +118,7 @@ class ServiceServer implements IServiceServer {
         @inject('IDataBroadcastingWebSocketServer') dataBroadcastingWebSocketServer: IDataBroadcastingWebSocketServer,
         @inject('ISnsTimelineWebSocketServer') snsTimelineWebSocketServer: ISnsTimelineWebSocketServer,
     ) {
+        this.previewLogger = logger;
         this.log = logger.getLogger();
         this.config = configuration.getConfig();
         this.socketIoManageModel = socketIoManageModel;
@@ -110,6 +133,62 @@ class ServiceServer implements IServiceServer {
      * 初期化処理
      */
     private init(): void {
+        // Dedicated sharing endpoints must run before the access logger to avoid logging bearer URLs.
+        // Other routes continue through the existing authentication guard unchanged.
+        const downloadShare = new DownloadShareHttp(
+            this.createUrl('/api'),
+            container.get<IAuthModel>('IAuthModel'),
+            container.get<IConfiguration>('IConfiguration'),
+            container.get<DownloadShareStore>('DownloadShareStore'),
+            container.get<DownloadShareManager>('DownloadShareManager'),
+            () => this.log.system.error('download share request failed'),
+            container.get<DownloadShareAuditLog>('DownloadShareAuditLog'),
+            {
+                prepareShareTargets: () =>
+                    container.get<INotificationDispatcher>('INotificationDispatcher').prepareShareTargets(),
+            },
+            () => {
+                const streams = container.get<IStreamManageModel>('IStreamManageModel');
+                const sessions = container.get<IRecordingSessionDB>('IRecordingSessionDB');
+                return isDownloadShareIdle({
+                    getStreamCount: () => streams.getStreamInfos(true).length,
+                    getDlnaActivity: () =>
+                        container.get<IDlnaMediaServerManageModel>('IDlnaMediaServerManageModel').getActivity(),
+                    findSessions: state => sessions.findByState(state),
+                });
+            },
+        );
+        downloadShare.mount(this.app);
+        this.downloadShareHttp = downloadShare;
+        if (previewConfigured(this.config)) {
+            this.previewHttp = new ContinuationPreviewHttp(
+                this.createUrl('/api/recording-preview'),
+                container.get<IAuthModel>('IAuthModel'),
+                {
+                    config: () => container.get<IConfiguration>('IConfiguration').getConfig(),
+                    sessions: container.get<IRecordingSessionDB>('IRecordingSessionDB'),
+                    records: container.get<IRecordedDB>('IRecordedDB'),
+                    acquire: acquireRecordingReference,
+                },
+                this.previewLogger,
+                container.get<IStreamManageModel>('IStreamManageModel'),
+                container.get<IEncodeProcessManageModel>('IStreamProcessManageModel'),
+                (req, res, store) =>
+                    this.serveInMemoryHLSFile(
+                        req,
+                        res,
+                        () => {
+                            res.status(404).end();
+                        },
+                        store,
+                    ),
+            );
+            this.previewHttp.mount(this.app);
+        } else {
+            this.app.use(this.createUrl('/api/recording-preview'), (_req, res) => {
+                res.status(404).end();
+            });
+        }
         this.setLog();
         this.app.use(
             compression({
@@ -137,7 +216,9 @@ class ServiceServer implements IServiceServer {
     private setAuthGuard(): void {
         const authModel = container.get<IAuthModel>('IAuthModel');
         const apiBase = this.createUrl('/api');
-        const protectedPrefixes = [this.createUrl('/thumbnail'), this.createUrl('/streamfiles')];
+        const protectedPrefixes = [this.createUrl('/thumbnail'), this.createUrl('/streamfiles')].map(prefix =>
+            prefix.toLowerCase(),
+        );
 
         this.app.use(async (req, res, next) => {
             if (authModel.isEnabled() === false) {
@@ -147,8 +228,10 @@ class ServiceServer implements IServiceServer {
             }
 
             const apiPath = toApiPath(req.url, apiBase);
+            // Express の静的配信も大文字小文字を区別しないので、同じ基準で判定する
+            const filePath = req.url.split('?')[0].toLowerCase();
             const isProtectedFile = protectedPrefixes.some(
-                prefix => req.url === prefix || req.url.startsWith(`${prefix}/`),
+                prefix => filePath === prefix || filePath.startsWith(`${prefix}/`),
             );
             // API でもサムネイル/配信でもない = クライアントの静的ファイルなので認証不要
             if (apiPath === null && isProtectedFile === false) {
@@ -173,7 +256,7 @@ class ServiceServer implements IServiceServer {
                     payload = await authModel.verifyMediaToken(query);
                 }
 
-                const isAdminRequest = apiPath !== null && isAdminApiPath(apiPath) === true;
+                const isAdminRequest = apiPath !== null && isAdminApiPath(apiPath, req.method) === true;
 
                 if (payload === null) {
                     // 匿名許可時も読み取り系メソッドだけを通し、書き込み系 API は認証を要求する
@@ -342,7 +425,12 @@ class ServiceServer implements IServiceServer {
      * LL-HLS のブロッキングプレイリスト要求 (_HLS_msn / _HLS_part) と
      * #EXT-X-PRELOAD-HINT による未生成パートの先行要求は、生成されるまで応答を保留する
      */
-    private async serveInMemoryHLSFile(req: Request, res: Response, next: NextFunction): Promise<void> {
+    private async serveInMemoryHLSFile(
+        req: Request,
+        res: Response,
+        next: NextFunction,
+        store: IHLSMemoryStoreModel = this.hlsMemoryStore,
+    ): Promise<void> {
         const filename = req.params.filename;
         if (typeof filename !== 'string') {
             next();
@@ -356,15 +444,15 @@ class ServiceServer implements IServiceServer {
         if (playlistMatch !== null) {
             const streamId = parseInt(playlistMatch[1], 10);
 
-            if (this.hlsMemoryStore.has(streamId, 'v') === true) {
+            if (store.has(streamId, 'v') === true) {
                 const audioTracks: { role: 'a0' | 'a1'; name: string; isDefault: boolean }[] = [];
-                if (this.hlsMemoryStore.has(streamId, 'a0') === true) {
+                if (store.has(streamId, 'a0') === true) {
                     audioTracks.push({ role: 'a0', name: '主音声', isDefault: true });
                 }
-                if (this.hlsMemoryStore.has(streamId, 'a1') === true) {
+                if (store.has(streamId, 'a1') === true) {
                     audioTracks.push({ role: 'a1', name: '副音声', isDefault: false });
                 }
-                const master = this.hlsMemoryStore.getMasterPlaylist(streamId, audioTracks);
+                const master = store.getMasterPlaylist(streamId, audioTracks);
                 if (master === null) {
                     res.status(404).end();
 
@@ -378,13 +466,13 @@ class ServiceServer implements IServiceServer {
                 return;
             }
 
-            if (this.hlsMemoryStore.has(streamId) === false) {
+            if (store.has(streamId) === false) {
                 next();
 
                 return;
             }
 
-            await this.respondInMemoryHLSPlaylist(req, res, streamId);
+            await this.respondInMemoryHLSPlaylist(req, res, streamId, undefined, store);
 
             return;
         }
@@ -394,14 +482,38 @@ class ServiceServer implements IServiceServer {
         if (rolePlaylistMatch !== null) {
             const streamId = parseInt(rolePlaylistMatch[1], 10);
             const role = rolePlaylistMatch[2] as 'v' | 'a0' | 'a1';
-            if (this.hlsMemoryStore.has(streamId, role) === false) {
+            if (store.has(streamId, role) === false) {
                 next();
 
                 return;
             }
 
-            await this.respondInMemoryHLSPlaylist(req, res, streamId, role);
+            await this.respondInMemoryHLSPlaylist(req, res, streamId, role, store);
 
+            return;
+        }
+
+        // Explicit versioned recorded-fragment init. Never fall back to a disk path.
+        const generationMatch = /^stream(\d+)(v|a0|a1)?-init-g(\d+)\.mp4$/.exec(filename);
+        if (generationMatch !== null) {
+            const streamId = Number(generationMatch[1]),
+                generation = Number(generationMatch[3]);
+            const data =
+                generationMatch[2] === undefined &&
+                Number.isSafeInteger(streamId) &&
+                streamId >= 0 &&
+                Number.isInteger(generation) &&
+                generation >= 1 &&
+                generation <= 7
+                    ? store.getInitSegment(streamId, undefined, generation)
+                    : null;
+            res.setHeader('Cache-Control', 'no-store');
+            if (data === null) {
+                res.status(404).end();
+                return;
+            }
+            res.setHeader('Content-Type', 'video/mp4');
+            res.status(200).send(data);
             return;
         }
 
@@ -409,7 +521,7 @@ class ServiceServer implements IServiceServer {
         const initMatch = /^stream(\d+)(v|a0|a1)?-init\.mp4$/.exec(filename);
         if (initMatch !== null) {
             const role = initMatch[2] as 'v' | 'a0' | 'a1' | undefined;
-            const data = this.hlsMemoryStore.getInitSegment(parseInt(initMatch[1], 10), role);
+            const data = store.getInitSegment(parseInt(initMatch[1], 10), role);
             if (data === null) {
                 next();
 
@@ -429,18 +541,13 @@ class ServiceServer implements IServiceServer {
         if (partMatch !== null) {
             const streamId = parseInt(partMatch[1], 10);
             const role = partMatch[2] as 'v' | 'a0' | 'a1' | undefined;
-            if (this.hlsMemoryStore.has(streamId, role) === false) {
+            if (store.has(streamId, role) === false) {
                 next();
 
                 return;
             }
 
-            const data = await this.hlsMemoryStore.getPart(
-                streamId,
-                parseInt(partMatch[3], 10),
-                parseInt(partMatch[4], 10),
-                role,
-            );
+            const data = await store.getPart(streamId, parseInt(partMatch[3], 10), parseInt(partMatch[4], 10), role);
             if (data === null) {
                 // 破棄済み or 生成されなかったパート
                 this.log.system.debug(
@@ -463,13 +570,15 @@ class ServiceServer implements IServiceServer {
         if (segmentMatch !== null) {
             const streamId = parseInt(segmentMatch[1], 10);
             const role = segmentMatch[2] as 'v' | 'a0' | 'a1' | undefined;
-            if (this.hlsMemoryStore.has(streamId, role) === false) {
+            if (store.has(streamId, role) === false) {
                 next();
 
                 return;
             }
 
-            const data = this.hlsMemoryStore.getSegment(streamId, parseInt(segmentMatch[3], 10), role);
+            const seq = parseInt(segmentMatch[3], 10);
+            const paced = store.peekPacedSegment?.(streamId, seq, role);
+            const data = paced ? paced.data : store.getSegment(streamId, seq, role);
             if (data === null) {
                 // 破棄済み or 未生成のセグメント
                 this.log.system.debug(
@@ -482,6 +591,24 @@ class ServiceServer implements IServiceServer {
 
             res.setHeader('Content-Type', 'video/iso.segment');
             res.setHeader('Cache-Control', 'no-store');
+            if (paced && req.method === 'HEAD') {
+                res.setHeader('Content-Length', String(data.length));
+                res.status(200).end();
+                return;
+            }
+            if (paced && req.method === 'GET') {
+                // Node 'finish' confirms handoff to transport, not delivery/playback at the remote device.
+                // HEAD, conditional non-200 and interrupted responses do not advance this writer.
+                const closed = (): void => {
+                    res.removeListener('finish', finished);
+                };
+                const finished = (): void => {
+                    res.removeListener('close', closed);
+                    if (res.writableFinished && res.statusCode === 200) paced.confirm();
+                };
+                res.once('close', closed);
+                res.once('finish', finished);
+            }
             res.status(200).send(data);
 
             return;
@@ -503,9 +630,10 @@ class ServiceServer implements IServiceServer {
         res: Response,
         streamId: number,
         role?: 'v' | 'a0' | 'a1',
+        store: IHLSMemoryStoreModel = this.hlsMemoryStore,
     ): Promise<void> {
         const msn = this.parseHLSDeliveryQuery(req, '_HLS_msn');
-        if (msn !== null && this.hlsMemoryStore.isPlaylistRequestTooOld(streamId, msn, role) === true) {
+        if (msn !== null && store.isPlaylistRequestTooOld(streamId, msn, role) === true) {
             this.log.system.debug(
                 `in-memory HLS playlist request is too old: stream=${streamId}${role ?? ''} msn=${msn}`,
             );
@@ -516,8 +644,8 @@ class ServiceServer implements IServiceServer {
 
         const playlist =
             msn === null
-                ? this.hlsMemoryStore.getPlaylist(streamId, role)
-                : await this.hlsMemoryStore.waitForPlaylist(
+                ? store.getPlaylist(streamId, role)
+                : await store.waitForPlaylist(
                       streamId,
                       {
                           msn: msn,
@@ -747,10 +875,11 @@ class ServiceServer implements IServiceServer {
     /**
      * http server 起動
      */
-    public start(): void {
-        // 過去の録画ファイルのメタデータをバックグラウンドで埋める
-        void this.analyzeVideoFileMetadata();
-
+    public stopListening(): void {
+        this.listeners.close();
+    }
+    public async start(beforeServing?: () => Promise<void>): Promise<void> {
+        const endpoints: { server: http.Server; port: number }[] = [];
         const sokcetioServers: http.Server[] = [];
         // Web API (express アプリ) を実際に配信しているサーバー。
         // データ放送用 WebSocket はこの上で upgrade を待ち受ける (socket.io 専用ポートとは別枠で管理する)
@@ -761,9 +890,8 @@ class ServiceServer implements IServiceServer {
             const socketioPort =
                 typeof this.config.socketioPort !== 'undefined' ? this.config.socketioPort : this.config.port;
 
-            const server = this.app.listen(this.config.port, () => {
-                this.log.system.info(`http server listening on ${this.config.port}`);
-            });
+            const server = http.createServer(this.app);
+            endpoints.push({ server, port: this.config.port });
             appServers.push(server);
 
             // socket.io
@@ -773,9 +901,7 @@ class ServiceServer implements IServiceServer {
             sokcetioServers.push(server);
             if (socketioPort !== this.config.port) {
                 const socketIOServer = http.createServer();
-                socketIOServer.listen(this.config.socketioPort, () => {
-                    this.log.system.info(`http SocketIO listening on ${this.config.socketioPort}`);
-                });
+                endpoints.push({ server: socketIOServer, port: socketioPort });
 
                 sokcetioServers.push(socketIOServer);
             }
@@ -800,29 +926,39 @@ class ServiceServer implements IServiceServer {
             }
 
             const httpsServer = https.createServer(option, this.app);
-            httpsServer.listen(this.config.https.port, () => {
-                if (typeof this.config.https !== 'undefined') {
-                    this.log.system.info(`https server listening on ${this.config.https.port}`);
-                }
-            });
+            endpoints.push({ server: httpsServer, port: this.config.https.port });
             appServers.push(httpsServer);
 
             // socket.io (http 側と同じく、専用ポートと Web API の両方で受け付ける)
             sokcetioServers.push(httpsServer);
-            if (typeof this.config.https.socketioPort !== 'undefined') {
+            if (
+                typeof this.config.https.socketioPort !== 'undefined' &&
+                this.config.https.socketioPort !== this.config.https.port
+            ) {
                 const socketIOServer = https.createServer(option);
                 sokcetioServers.push(socketIOServer);
-                socketIOServer.listen(this.config.https.socketioPort, () => {
-                    if (typeof this.config.https !== 'undefined') {
-                        this.log.system.info(`https SocketIO listening on ${this.config.https.socketioPort}`);
-                    }
-                });
+                endpoints.push({ server: socketIOServer, port: this.config.https.socketioPort });
             }
         }
 
         this.socketIoManageModel.initialize(sokcetioServers);
         this.dataBroadcastingWebSocketServer.initialize(appServers);
         this.snsTimelineWebSocketServer.initialize(appServers);
+        // Never widen a file-requested loopback restriction, including a dedicated Socket.IO port.
+        const host = this.config.listenLoopbackOnly === true ? '127.0.0.1' : undefined;
+        await this.listeners.open(
+            endpoints.map(endpoint => ({ ...endpoint, host })),
+            beforeServing,
+        );
+        for (const { server, port } of endpoints) {
+            const protocol = server instanceof https.Server ? 'https' : 'http';
+            this.log.system.info(`${protocol} server listening on ${port}`);
+        }
+        this.downloadShareHttp?.startMaintenance();
+        // Its timer drains committed notification intents even if no HTTP request follows a restart.
+        container.get<INotificationDispatcher>('INotificationDispatcher');
+        // 過去の録画ファイルのメタデータをバックグラウンドで埋める
+        void this.analyzeVideoFileMetadata();
     }
 }
 

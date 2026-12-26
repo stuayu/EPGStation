@@ -28,6 +28,8 @@ export interface HLSMemorySegment {
     parts: HLSMemoryPart[];
     // セグメントが確定済みか (未確定セグメントはパートのみ配信できる)
     complete: boolean;
+    // Explicit recorded fragment boundary generation (0 for ordinary streams).
+    generation: number;
 }
 
 /**
@@ -72,7 +74,26 @@ export interface HLSMasterAudioTrack {
  * 映像 (role: 'v') と音声 (role: 'a0' / 'a1') を別々のエントリとして保持する。
  * role を省略した呼び出しは従来どおり単一トラックのエントリを指す (streamId のみがキー)
  */
+export interface PacedRecordingWindow {
+    readonly signal: AbortSignal;
+    wait(signal: AbortSignal, bytes?: number, idleMs?: number): Promise<void>;
+    keep(): boolean;
+    append(init: Buffer | null, data: Buffer, duration: number, generation: number): void;
+    finish(generation: number): void;
+    close(): void;
+    stats(): { segments: number; mediaBytes: number; nextSeq: number };
+}
+
 export default interface IHLSMemoryStoreModel {
+    // Optional staging capability; non-supporting stores cannot start a paced continuation.
+    openPacedRecording?(
+        streamId: apid.StreamId,
+        ahead?: number,
+        keepBehind?: number,
+        mediaBytes?: number,
+        targetDuration?: number,
+    ): PacedRecordingWindow;
+
     /**
      * streamId (+ role) 用のエントリを作成する (既存エントリは破棄される)
      * @param streamId: apid.StreamId
@@ -105,6 +126,7 @@ export default interface IHLSMemoryStoreModel {
         duration: number,
         isIndependent: boolean,
         role?: HLSMemoryTrackRole,
+        generation?: number,
     ): void;
 
     /**
@@ -115,7 +137,16 @@ export default interface IHLSMemoryStoreModel {
      * @param duration: number 継続時間 (秒)
      * @param role?: HLSMemoryTrackRole
      */
-    addSegment(streamId: apid.StreamId, data: Buffer, duration: number, role?: HLSMemoryTrackRole): void;
+    addSegment(
+        streamId: apid.StreamId,
+        data: Buffer,
+        duration: number,
+        role?: HLSMemoryTrackRole,
+        generation?: number,
+    ): void;
+
+    /** Start a verified recorded single-rendition fragment boundary. -1 if unsafe. */
+    beginRecordedDiscontinuity(streamId: apid.StreamId, newInit: Buffer): number;
 
     /**
      * 再生開始可能な状態 (init + 最低限のセグメントが揃った) か
@@ -162,12 +193,18 @@ export default interface IHLSMemoryStoreModel {
     /**
      * init セグメントを返す。未準備の場合は null
      */
-    getInitSegment(streamId: apid.StreamId, role?: HLSMemoryTrackRole): Buffer | null;
+    getInitSegment(streamId: apid.StreamId, role?: HLSMemoryTrackRole, generation?: number): Buffer | null;
 
     /**
      * 指定番号のセグメントを返す。保持範囲外 (破棄済み・未生成) の場合は null
      */
     getSegment(streamId: apid.StreamId, seq: number, role?: HLSMemoryTrackRole): Buffer | null;
+    /** Only paced entries: look up data without advancing producer demand. ACK is fenced to the same entry/segment. */
+    peekPacedSegment?(
+        streamId: apid.StreamId,
+        seq: number,
+        role?: HLSMemoryTrackRole,
+    ): { data: Buffer | null; confirm: () => void } | undefined;
 
     /**
      * 指定番号のパートを返す。まだ生成されていない場合は生成されるまで待機する
@@ -198,7 +235,7 @@ export default interface IHLSMemoryStoreModel {
      * @param streamId: apid.StreamId
      * @param role?: HLSMemoryTrackRole
      */
-    markEnded(streamId: apid.StreamId, role?: HLSMemoryTrackRole): void;
+    markEnded(streamId: apid.StreamId, role?: HLSMemoryTrackRole, generation?: number): void;
 
     /**
      * streamId (+ role) のエントリを破棄する

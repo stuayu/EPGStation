@@ -80,7 +80,8 @@ export default interface IBackendHealthMonitor {
      * ストリーム取得を開始したことを記録する (half-open の試験の開始)
      * @param backendId: string
      */
-    beginStreamAttempt(backendId: string): boolean;
+    beginStreamAttempt(backendId: string, owner?: symbol): boolean;
+    cancelStreamAttempt?(backendId: string, owner: symbol): void;
 
     /**
      * ストリーム取得の成功 (初回データを受けた) を記録する

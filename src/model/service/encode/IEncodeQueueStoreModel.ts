@@ -1,14 +1,23 @@
 import { EncodeOption } from './IEncoderModel';
 
-/**
- * 保存されるエンコードキューの内容
- */
 export interface StoredEncodeQueue {
-    idCnt: number; // 次に払い出す encodeId の元になるカウンタ
-    items: EncodeOption[]; // 未完了のエンコード情報 (実行中 + 待機中)
+    format: 2;
+    idCnt: number;
+    items: EncodeOption[];
+    // A persisted claim exists before the first call into an encoder. Absence
+    // from this map is meaningful only in a verified v2 transaction.
+    receiptVersion?: 1;
+    claims: { [encodeId: string]: string };
 }
 
 export default interface IEncodeQueueStoreModel {
-    save(queue: StoredEncodeQueue): Promise<void>;
+    armed?(): boolean;
+    identity?(): string | null;
+    lookup?(delivery: string, digest: string): { ids: number[]; active: boolean } | null;
+    save(
+        queue: StoredEncodeQueue,
+        receipt?: { delivery: string; digest: string; ids: number[] },
+        arm?: boolean,
+    ): Promise<void>;
     load(): Promise<StoredEncodeQueue | null>;
 }

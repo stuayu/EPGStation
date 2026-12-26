@@ -42,6 +42,7 @@ import {
 } from './EdcbApiErrors';
 import IEdcbCtrlCmdClientProvider from './IEdcbCtrlCmdClientProvider';
 import IEdcbControlModel from './IEdcbControlModel';
+import { readServiceDataMode, writeServiceDataMode, reserveRevision } from './EdcbReserveRevision';
 
 /** EDCB の番組表と突き合わせるときに許す開始時刻の差 (ms)。参照実装の探索窓と同じ 5 分 */
 const EPG_MATCH_TOLERANCE_MS = 5 * 60 * 1000;
@@ -1592,6 +1593,8 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 comment: reserve.comment,
                 overlapMode: reserve.overlapMode,
                 recMode: baseRecMode(reserve.recSetting.recMode),
+                serviceDataMode: readServiceDataMode(reserve.recSetting.serviceMode),
+                revision: reserveRevision(reserve),
                 continueRec: reserve.recSetting.continueRecFlag,
                 partialRec: reserve.recSetting.partialRecFlag !== 0,
                 tunerId: reserve.recSetting.tunerId,
@@ -1641,6 +1644,15 @@ export default class EdcbControlModel implements IEdcbControlModel {
         const tuijyuu = option.tuijyuu === undefined ? DEFAULT_TUIJYUU : assertBoolean(option.tuijyuu, 'tuijyuu');
         const pittari = option.pittari === undefined ? DEFAULT_PITTARI : assertBoolean(option.pittari, 'pittari');
         const margins = resolveMargins(option);
+        const recMode = option.recMode === undefined ? 1 : assertIntegerInRange(option.recMode, 'recMode', 0, 4);
+        const dataMode = option.serviceDataMode ?? 'default';
+        if (!['default', 'none', 'caption', 'data', 'both'].includes(dataMode)) {
+            throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: invalid serviceDataMode`);
+        }
+        const continueRec = option.continueRec === undefined ? false : assertBoolean(option.continueRec, 'continueRec');
+        const partialRec = option.partialRec === undefined ? false : assertBoolean(option.partialRec, 'partialRec');
+        const tunerId =
+            option.tunerId === undefined ? 0 : assertIntegerInRange(option.tunerId, 'tunerId', 0, 0xffffffff);
 
         // 1. 番組を DB から引き、終了済みでなければ局を得る
         const program = await this.programDB.findId(option.programId);
@@ -1656,6 +1668,9 @@ export default class EdcbControlModel implements IEdcbControlModel {
         }
 
         return this.withClient(async client => {
+            if (tunerId !== 0 && !(await client.enumTunerReserve()).some(tuner => tuner.tunerId === tunerId)) {
+                throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: unknown tunerId ${tunerId}`);
+            }
             // 2. EDCB のサービス一覧から tsid と局名を得る
             const services = await client.enumService();
             const service = services.find(s => s.onid === channel.networkId && s.sid === channel.serviceId);
@@ -1708,10 +1723,10 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 overlapMode: 0,
                 startTimeEpg: startTime,
                 recSetting: {
-                    recMode: 1,
+                    recMode,
                     priority,
                     tuijyuuFlag: tuijyuu,
-                    serviceMode: 0,
+                    serviceMode: writeServiceDataMode(0, dataMode),
                     pittariFlag: pittari,
                     batFilePath: '',
                     recFolderList: [],
@@ -1720,9 +1735,9 @@ export default class EdcbControlModel implements IEdcbControlModel {
                     useMarginFlag: margins.specified,
                     startMargin: margins.startMarginSec,
                     endMargin: margins.endMarginSec,
-                    continueRecFlag: false,
-                    partialRecFlag: 0,
-                    tunerId: 0,
+                    continueRecFlag: continueRec,
+                    partialRecFlag: partialRec ? 1 : 0,
+                    tunerId,
                     partialRecFolder: [],
                     rawTrailingBytes: Buffer.alloc(0),
                 },
@@ -1796,6 +1811,17 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 ? undefined
                 : assertIntegerInRange(option.suspendMode, 'suspendMode', 0, 4);
         const reboot = option.reboot === undefined ? undefined : assertBoolean(option.reboot, 'reboot');
+        const dataMode = option.serviceDataMode;
+        if (dataMode !== undefined && !['default', 'none', 'caption', 'data', 'both'].includes(dataMode)) {
+            throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: invalid serviceDataMode`);
+        }
+        const revision = option.expectedRevision;
+        if (revision !== undefined && (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision))) {
+            throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: invalid expectedRevision`);
+        }
+        if (dataMode !== undefined && revision === undefined) {
+            throw new Error(`${EDCB_CONTROL_BAD_REQUEST}: expectedRevision required for serviceDataMode`);
+        }
 
         await this.withClient(async client => {
             // チューナーを固定するときは、EDCB が把握しているチューナーの ID だけを許す (存在しない ID で録画が失敗するのを防ぐ)
@@ -1811,6 +1837,9 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 throw new Error(`${EDCB_CONTROL_NOT_FOUND}: reserve ${reserveId} が見つかりません`);
             }
 
+            if (revision !== undefined && reserveRevision(reserve) !== revision) {
+                throw new Error(`${EDCB_CONTROL_CONFLICT}: reserve revision changed`);
+            }
             // 取得したオブジェクトをそのまま使い、指定された項目だけを書き換える
             const next: EdcbReserveData = { ...reserve, recSetting: { ...reserve.recSetting } };
             const recSetting = next.recSetting;
@@ -1832,6 +1861,7 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 recSetting.recMode =
                     isRecModeEnabled(recSetting.recMode) === true ? recMode : DISABLE_REC_MODE[recMode];
             }
+            if (dataMode !== undefined) recSetting.serviceMode = writeServiceDataMode(recSetting.serviceMode, dataMode);
             if (continueRec !== undefined) {
                 recSetting.continueRecFlag = continueRec;
             }
@@ -1864,7 +1894,32 @@ export default class EdcbControlModel implements IEdcbControlModel {
                 recSetting.endMargin = margins.endMarginSec;
             }
 
-            await client.chgReserve([next]);
+            if (revision === undefined) {
+                // 旧クライアントの互換動作
+                await client.chgReserve([next]);
+                return;
+            }
+            const desired = reserveRevision(next);
+            if (desired === revision) return;
+            // CtrlCmdに原子的CASはない。直前確認で競合窓を狭め、更新後は再取得する。
+            const latest = (await client.enumReserve()).find(item => item.reserveId === reserveId);
+            if (latest === undefined || reserveRevision(latest) !== revision)
+                throw new Error(`${EDCB_CONTROL_CONFLICT}: reserve revision changed before write`);
+            let failure: unknown;
+            try {
+                await client.chgReserve([next]);
+            } catch (err) {
+                failure = err;
+            }
+            let confirmed: EdcbReserveData | undefined;
+            try {
+                confirmed = (await client.enumReserve()).find(item => item.reserveId === reserveId);
+            } catch {
+                throw new Error('EDCB reservation change not confirmed; reload before retry');
+            }
+            if (confirmed !== undefined && reserveRevision(confirmed) === desired) return;
+            if (failure !== undefined) throw new Error('EDCB reservation change not confirmed; reload before retry');
+            throw new Error(`${EDCB_CONTROL_CONFLICT}: reserve revision changed or write not confirmed`);
         });
     }
 

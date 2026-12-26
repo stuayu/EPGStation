@@ -98,6 +98,8 @@ export default class ProgramDB implements IProgramDB {
                 values.push(value);
             }
         }
+        // EITの暫定延長ではなく実際の取得範囲を使う。
+        const coverage = keepOption?.preserveUncovered === true ? this.snapshotCoverage(values) : null;
         await this.applyFreshEitOverrides(values);
 
         // get queryRunner
@@ -113,6 +115,8 @@ export default class ProgramDB implements IProgramDB {
             if (deleteChannelIds.length === 0) {
                 if (typeof keepOption === 'undefined') {
                     await queryRunner.manager.createQueryBuilder().delete().from(Program).execute();
+                } else if (coverage !== null && keepOption.replaceChannelIds !== undefined) {
+                    await this.deleteCoveredSnapshotRows(queryRunner, values, coverage, keepOption);
                 } else {
                     // 過去の番組表データを残す設定の場合、保存期間内に終了した番組は削除しない
                     // (Mirakurun は終了した番組を返さないため、全件削除すると保存期間の指定が意味を持たなくなる)
@@ -121,6 +125,22 @@ export default class ProgramDB implements IProgramDB {
                         .delete()
                         .from(Program)
                         .where('endAt >= :now', { now: keepOption.now });
+                    if (keepOption.replaceChannelIds !== undefined) {
+                        const conditions: string[] = [];
+                        const parameters: Record<string, number[]> = {};
+                        if (keepOption.replaceChannelIds.length > 0) {
+                            conditions.push('channelId IN (:...replaceChannelIds)');
+                            parameters.replaceChannelIds = keepOption.replaceChannelIds;
+                        }
+                        if ((keepOption.excludedServiceIds?.length ?? 0) > 0) {
+                            conditions.push('serviceId IN (:...excludedServiceIds)');
+                            parameters.excludedServiceIds = keepOption.excludedServiceIds!;
+                        }
+                        builder.andWhere(
+                            conditions.length === 0 ? '1 = 0' : `(${conditions.join(' OR ')})`,
+                            parameters,
+                        );
+                    }
                     if (keepOption.retentionThreshold !== null) {
                         builder.orWhere('endAt < :threshold', { threshold: keepOption.retentionThreshold });
                     }
@@ -151,6 +171,92 @@ export default class ProgramDB implements IProgramDB {
 
         if (hasError) {
             throw new Error('InsertError');
+        }
+    }
+
+    private snapshotCoverage(values: QueryDeepPartialEntity<Program>[]): Map<number, Array<[number, number]>> {
+        const ranges = new Map<number, Array<[number, number]>>();
+        for (const value of values) {
+            const { channelId, startAt, endAt, duration } = value;
+            if (
+                typeof channelId !== 'number' ||
+                typeof startAt !== 'number' ||
+                typeof endAt !== 'number' ||
+                typeof duration !== 'number' ||
+                duration <= 1 ||
+                !Number.isSafeInteger(startAt) ||
+                !Number.isSafeInteger(endAt) ||
+                endAt <= startAt
+            )
+                continue;
+            const list = ranges.get(channelId) ?? [];
+            list.push([startAt, endAt]);
+            ranges.set(channelId, list);
+        }
+        for (const [channelId, list] of ranges) {
+            list.sort((a, b) => a[0] - b[0]);
+            const merged: Array<[number, number]> = [];
+            for (const range of list) {
+                const last = merged.at(-1);
+                if (last !== undefined && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+                else merged.push([...range]);
+            }
+            ranges.set(channelId, merged);
+        }
+        return ranges;
+    }
+
+    private async deleteCoveredSnapshotRows(
+        runner: QueryRunner,
+        values: QueryDeepPartialEntity<Program>[],
+        coverage: Map<number, Array<[number, number]>>,
+        options: ProgramKeepOption,
+    ): Promise<void> {
+        const manager = runner.manager;
+        const chunkSize = ProgramDB.FIND_IDS_CHUNK_SIZE;
+        if (values.some(value => typeof value.id !== 'number' || !Number.isSafeInteger(value.id) || value.id <= 0))
+            throw new Error('InvalidSnapshotProgramId');
+        const ids = new Set<number>(values.map(value => Number(value.id)));
+        // 取得済みIDの置換と期限切れ・明示除外だけは従来通り。未知の局・時間帯を消さない。
+        const oldIds = [...ids];
+        for (let i = 0; i < oldIds.length; i += chunkSize)
+            await manager.delete(Program, { id: In(oldIds.slice(i, i + chunkSize)) });
+        if (options.retentionThreshold !== null)
+            await manager.delete(Program, { endAt: LessThan(options.retentionThreshold) });
+        for (const [column, excluded] of [
+            ['channelId', options.excludedChannelIds ?? []],
+            ['serviceId', options.excludedServiceIds ?? []],
+        ] as const) {
+            for (let i = 0; i < excluded.length; i += chunkSize)
+                await manager
+                    .createQueryBuilder()
+                    .delete()
+                    .from(Program)
+                    .where(`${column} IN (:...ids)`, { ids: excluded.slice(i, i + chunkSize) })
+                    .andWhere('endAt >= :now', { now: options.now })
+                    .execute();
+        }
+        const channels = [...new Set(options.replaceChannelIds)].filter(id => coverage.has(id));
+        for (let i = 0; i < channels.length; i += chunkSize) {
+            const rows = await manager.find(Program, {
+                where: { channelId: In(channels.slice(i, i + chunkSize)), endAt: MoreThanOrEqual(options.now) },
+                select: { id: true, channelId: true, startAt: true, endAt: true, eitReceivedAt: true },
+            });
+            const covered: number[] = [];
+            for (const row of rows) {
+                // 直近の放送波による訂正は、別イベントの推測で消さない。
+                if (row.eitReceivedAt !== null && options.now - Number(row.eitReceivedAt) <= EIT_FRESHNESS_MS) continue;
+                const startAt = Number(row.startAt),
+                    endAt = Number(row.endAt);
+                if (
+                    coverage
+                        .get(Number(row.channelId))
+                        ?.some(([start, end]) => startAt >= start && endAt <= end && endAt > startAt)
+                )
+                    covered.push(Number(row.id));
+            }
+            for (let j = 0; j < covered.length; j += chunkSize)
+                await manager.delete(Program, { id: In(covered.slice(j, j + chunkSize)) });
         }
     }
 
@@ -406,23 +512,24 @@ export default class ProgramDB implements IProgramDB {
 
         let hasError = false;
         try {
-            // 削除処理
-            for (const id of values.delete) {
-                await queryRunner.manager.delete(Program, id).catch(err => {
-                    this.log.system.error(`program delete error: ${id}`);
-                    this.log.system.error(err);
+            // 失敗を握り潰して部分commitしない。PostgreSQLでも制約違反後のtransactionを継続しない。
+            for (const id of values.delete) await queryRunner.manager.delete(Program, id);
+            const ids = [...new Set(insertValues.map(value => Number(value.id)))];
+            const existing = new Set<number>();
+            for (let i = 0; i < ids.length; i += ProgramDB.FIND_IDS_CHUNK_SIZE) {
+                const rows = await queryRunner.manager.find(Program, {
+                    where: { id: In(ids.slice(i, i + ProgramDB.FIND_IDS_CHUNK_SIZE)) },
+                    select: { id: true },
                 });
+                for (const row of rows) existing.add(Number(row.id));
             }
-
-            // 挿入処理
             for (const value of insertValues) {
-                await queryRunner.manager.insert(Program, value).catch(async err => {
-                    await queryRunner.manager.update(Program, value.id, value).catch(serr => {
-                        this.log.system.error('program update error');
-                        this.log.system.error(err);
-                        this.log.system.error(serr);
-                    });
-                });
+                const id = Number(value.id);
+                if (existing.has(id)) await queryRunner.manager.update(Program, id, value);
+                else {
+                    await queryRunner.manager.insert(Program, value);
+                    existing.add(id);
+                }
             }
 
             await queryRunner.commitTransaction();

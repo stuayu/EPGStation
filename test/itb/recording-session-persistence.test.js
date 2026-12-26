@@ -97,6 +97,7 @@ test('startup recovery marks an active session partial and keeps its manual rese
         },
     };
     manager.recordedDB = {
+        findRecordingContinuation: async () => null,
         findAll: async () => [[recorded], 1],
         findId: async () => recorded,
         removeRecording: async () => {

@@ -136,3 +136,20 @@ test('docs エンドポイントが 404 の場合も docs 起因のログを出�
         true,
     );
 });
+
+test('confirmed query/config failures halt once without SQL or credentials, connection and SQLite lock still retry', async () => {
+    const cases = [
+        [{ name:'QueryFailedError',query:'CREATE TABLE confidential',driverError:{code:'ER_TABLE_EXISTS_ERROR'} }, 'DatabaseInitializationRequiresReview'],
+        [{ code:'ER_ACCESS_DENIED_ERROR',message:'password-confidential' }, 'DatabaseConfigurationRequiresReview'],
+        [{ name:'QueryFailedError',query:'select 1',driverError:{code:'ECONNRESET'} }, null],
+        [{ name:'QueryFailedError',driverError:{code:'SQLITE_BUSY'} }, null],
+    ];
+    for(const [err,reason] of cases) {
+        let attempts=0;const logs=[],append=x=>logs.push(String(x));
+        const m=new ConnectionCheckModel({getLogger:()=>({system:{error:append,info:append,warn:append}})}, {getClient:()=>({})},
+            {checkConnection:async()=>{if(++attempts===1)throw err;}});
+        if(reason) {await assert.rejects(m.checkDB(),{message:reason});assert.equal(attempts,1);}
+        else {await m.checkDB();assert.equal(attempts,2);}
+        assert.equal(logs.some(x=>x.includes('confidential')),false);
+    }
+});

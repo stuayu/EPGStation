@@ -9,6 +9,7 @@ import IEPGUpdateManageModel, { EPGUpdateEvent, TunerServerType } from './IEPGUp
 import { decideFullUpdate, shouldRunStreamStartFullUpdate } from './FullUpdateDecision';
 import IEPGUpdater from './IEPGUpdater';
 import { resolveEPGRealtimeConfig } from './EPGRealtimeConfig';
+import { resolveEpgPollingConfig, isPeriodicRefreshWindowOpen } from './EPGPollingConfig';
 import { ProgramUpdateNotice } from './ProgramUpdateNotice';
 import Util from '../../util/Util';
 import IStreamManageModel from '../service/stream/manager/IStreamManageModel';
@@ -32,10 +33,14 @@ class EPGUpdater implements IEPGUpdater {
     private lastUrgentFlushTime: number = 0;
 
     private isEventStreamAlive: boolean = false;
+    private streamGeneration = 0;
+    private tunerServerType: TunerServerType = TunerServerType.mirakurun;
     private lastUpdatedTime: number = 0;
     private lastEventStreamUpdatedTime: number = 0;
     // 最後に updateAll (Mirakurun からの全件取得) が成功した時刻
     private lastFullUpdatedTime: number = 0;
+    private lastFullAttemptAt: number | null = null;
+    private reconcilePending = false;
     private lastDeletedTime: number = 0;
     private retryCount: number = 0;
 
@@ -46,6 +51,7 @@ class EPGUpdater implements IEPGUpdater {
     private isUpdateTaskRunning: boolean = false;
     private fallbackState: EventStreamFallbackState = { consecutiveSilentDisconnects: 0, polling: false };
     private lastPollingTime = 0;
+    private lastReceivedEventAt = 0;
     private streamManage?: IStreamManageModel;
     private reserveDB?: IReserveDB;
 
@@ -101,10 +107,14 @@ class EPGUpdater implements IEPGUpdater {
             // this.notify();
         });
 
+        this.updateManage.on(EPGUpdateEvent.SERVER_TYPE_DETECTED, (type: TunerServerType) => {
+            this.tunerServerType = type;
+        });
+
         this.updateManage.on(EPGUpdateEvent.STREAM_STARTED, async () => {
-            this.fallbackState = onEventStreamStarted();
+            const generation = ++this.streamGeneration;
+            this.lastReceivedEventAt = Date.now();
             this.log.system.info('event stream started');
-            this.retryCount = 0;
             const now = new Date().getTime();
             if (
                 shouldRunStreamStartFullUpdate(
@@ -115,20 +125,25 @@ class EPGUpdater implements IEPGUpdater {
             ) {
                 // 定期実行タスクの updateAll と同時に走らないよう排他制御する
                 await this.runExclusiveUpdateTask(async () => {
-                    let updateSucceeded = false;
+                    if (generation !== this.streamGeneration) return;
+                    // ロック待ちの間に他タスクが全件更新を終えた場合は重複しない。
+                    if (
+                        !shouldRunStreamStartFullUpdate(
+                            this.lastFullUpdatedTime,
+                            Date.now(),
+                            EPGUpdater.STREAM_START_FULL_UPDATE_INTERVAL,
+                        )
+                    ) {
+                        this.isEventStreamAlive = true;
+                        return;
+                    }
                     try {
-                        await this.updateManage.updateAll();
-                        updateSucceeded = true;
-                        this.notify();
-                    } catch (err: any) {
+                        await this.tryFullUpdate();
+                    } catch (err) {
                         this.log.system.error('updateAll error');
+                        this.log.system.error(err);
                     }
-                    // updateAllが完了して以降、queueフラッシュ処理を有効にするために
-                    // この位置でisEventStreamAliveをtrueにする
-                    if (updateSucceeded === true) {
-                        this.applyFullUpdateResult(now, false);
-                    }
-                    this.isEventStreamAlive = true;
+                    if (generation === this.streamGeneration) this.isEventStreamAlive = true;
                 });
             } else {
                 this.log.system.info('skip updateAll after event stream reconnect: recent full update');
@@ -136,12 +151,26 @@ class EPGUpdater implements IEPGUpdater {
             }
         });
 
+        this.updateManage.on(EPGUpdateEvent.STREAM_EVENT_RECEIVED, () => {
+            this.lastReceivedEventAt = Date.now();
+            this.fallbackState = onEventStreamStarted();
+            this.retryCount = 0;
+        });
+
         this.updateManage.on(EPGUpdateEvent.STREAM_ABORTED, () => {
+            ++this.streamGeneration;
+            this.reconcilePending = true;
             this.log.system.info('has disconnected from the mirakurun');
             this.isEventStreamAlive = false;
         });
         this.updateManage.on(EPGUpdateEvent.STREAM_NO_EVENT, () => {
-            this.fallbackState = onEventStreamDisconnected(this.fallbackState, false, 2);
+            ++this.streamGeneration;
+            this.reconcilePending = true;
+            this.fallbackState = onEventStreamDisconnected(
+                this.fallbackState,
+                false,
+                resolveEpgPollingConfig(this.configuration.getConfig()).silentDisconnectThreshold,
+            );
             this.isEventStreamAlive = false;
         });
     }
@@ -152,23 +181,8 @@ class EPGUpdater implements IEPGUpdater {
     public async start(): Promise<void> {
         this.log.system.info('start EPG update');
 
-        const updateInterval = this.config.epgUpdateIntervalTime * 60 * 1000;
-        // event stream が生きていても定期的に全件突き合わせる間隔 (0 で無効)。
-        // event stream は差分しか運ばないため、新しく増えた番組の create が
-        // 何らかの理由で届かないと DB が永久に古いままになる (再起動でだけ直る)。
-        // updateAll は Mirakurun から全件取り直すので、その取りこぼしを回収できる
-        const fullRefreshInterval =
-            typeof this.config.epgFullRefreshIntervalTime === 'number' && this.config.epgFullRefreshIntervalTime > 0
-                ? this.config.epgFullRefreshIntervalTime * 60 * 1000
-                : 0;
-        // 過去の番組表データの削除間隔 (省略時は EPG 更新間隔と同じ)
-        const deleteInterval =
-            typeof this.config.epgDeleteIntervalTime === 'number' && this.config.epgDeleteIntervalTime > 0
-                ? this.config.epgDeleteIntervalTime * 60 * 1000
-                : updateInterval;
-
         // チューナーサーバの種別を確認
-        const tunerServerType = await this.updateManage.checkTunerServerType();
+        this.tunerServerType = await this.updateManage.checkTunerServerType();
 
         // event streamを開始
         this.startEventStreamAnalysis();
@@ -186,11 +200,22 @@ class EPGUpdater implements IEPGUpdater {
 
             await this.runExclusiveUpdateTask(async () => {
                 const now = new Date().getTime();
+                const config = this.configuration.getConfig();
+                const interval = (value: unknown, fallback: number, minimum: number): number =>
+                    typeof value === 'number' && Number.isFinite(value) && value >= minimum && value <= 10080
+                        ? value * 60000
+                        : fallback;
+                const updateInterval = interval(config.epgUpdateIntervalTime, 600000, 1);
+                const fullRefreshInterval = interval(config.epgFullRefreshIntervalTime, 21600000, 0);
+                const deleteInterval = interval(config.epgDeleteIntervalTime, updateInterval, 1);
 
                 try {
-                    if (this.fallbackState.polling === true) await this.pollImportantChannels(now);
+                    this.checkSilentStream(now);
+                    if (this.fallbackState.polling === true) {
+                        await this.pollImportantChannels(now).catch(err => this.log.system.warn(err));
+                    }
                     if (this.isEventStreamAlive === true) {
-                        if (tunerServerType === TunerServerType.mirakurun) {
+                        if (this.tunerServerType === TunerServerType.mirakurun) {
                             // mirakurun の場合
                             await this.updateMirakurunEventStream(updateInterval, now);
                         } else {
@@ -199,16 +224,29 @@ class EPGUpdater implements IEPGUpdater {
                         }
                     }
 
-                    const fullUpdateReason = decideFullUpdate({
-                        isEventStreamAlive: this.isEventStreamAlive,
-                        now: now,
-                        lastUpdatedTime: this.lastUpdatedTime,
-                        lastEventStreamUpdatedTime: this.lastEventStreamUpdatedTime,
-                        lastFullUpdatedTime: this.lastFullUpdatedTime,
-                        updateIntervalMs: updateInterval,
-                        fullRefreshIntervalMs: fullRefreshInterval,
-                    });
-                    if (fullUpdateReason !== null) {
+                    const fullUpdateReason =
+                        this.lastFullUpdatedTime === 0
+                            ? 'initial'
+                            : this.reconcilePending &&
+                                shouldRunStreamStartFullUpdate(
+                                    this.lastFullUpdatedTime,
+                                    now,
+                                    EPGUpdater.STREAM_START_FULL_UPDATE_INTERVAL,
+                                )
+                              ? 'reconcile'
+                              : decideFullUpdate({
+                                    isEventStreamAlive: this.isEventStreamAlive,
+                                    now: now,
+                                    lastUpdatedTime: this.lastUpdatedTime,
+                                    lastEventStreamUpdatedTime: this.lastEventStreamUpdatedTime,
+                                    lastFullUpdatedTime: this.lastFullUpdatedTime,
+                                    updateIntervalMs: updateInterval,
+                                    fullRefreshIntervalMs: fullRefreshInterval,
+                                });
+                    if (
+                        fullUpdateReason !== null &&
+                        (fullUpdateReason !== 'periodic' || (await this.canRunPeriodicFullRefresh(now)))
+                    ) {
                         if (fullUpdateReason === 'staleEventStream') {
                             this.log.system.warn('no epg event updates for a long time, running full refresh');
                         } else if (fullUpdateReason === 'periodic') {
@@ -216,8 +254,7 @@ class EPGUpdater implements IEPGUpdater {
                                 `periodic full refresh: ${Math.floor((now - this.lastFullUpdatedTime) / 60000)} min since last full update`,
                             );
                         }
-                        await this.updateManage.updateAll();
-                        this.applyFullUpdateResult(now);
+                        await this.tryFullUpdate();
                     }
                 } catch (err: any) {
                     this.log.system.error('EPG update error');
@@ -237,10 +274,23 @@ class EPGUpdater implements IEPGUpdater {
     }
 
     /** event stream 障害時だけ、重要チャンネルをサービス単位で取得する。 */
+    private checkSilentStream(now: number): void {
+        const config = resolveEpgPollingConfig(this.configuration.getConfig());
+        if (
+            config.enabled &&
+            config.silentStreamPollingMs > 0 &&
+            this.isEventStreamAlive &&
+            this.lastReceivedEventAt > 0 &&
+            now - this.lastReceivedEventAt >= config.silentStreamPollingMs
+        ) {
+            this.fallbackState = { ...this.fallbackState, polling: true };
+        }
+    }
+
     private async pollImportantChannels(now: number): Promise<void> {
-        const polling = this.configuration.getConfig().epgPolling;
-        if (polling?.enabled === false || this.fallbackState.polling === false) return;
-        const intervalMs = (typeof polling?.intervalSec === 'number' ? polling.intervalSec : 60) * 1000;
+        const polling = resolveEpgPollingConfig(this.configuration.getConfig());
+        if (!polling.enabled || !this.fallbackState.polling) return;
+        const intervalMs = polling.intervalMs;
         if (this.lastPollingTime + intervalMs > now) return;
         this.lastPollingTime = now;
         const candidates: import('./EPGPollingSelection').PollingChannelCandidate[] = (
@@ -253,13 +303,14 @@ class EPGUpdater implements IEPGUpdater {
                 ? []
                 : await this.reserveDB.findLists({ startAt: now, endAt: now + 5 * 60 * 1000 });
         for (const reserve of reserves) {
+            if (reserve.isSkip || reserve.isOverlap) continue;
             candidates.push({
                 channelId: reserve.channelId,
                 recording: reserve.startAt <= now && reserve.endAt >= now,
                 upcomingRecording: reserve.startAt > now,
             });
         }
-        const limit = typeof polling?.maxChannels === 'number' ? polling.maxChannels : 8;
+        const limit = polling.maxChannels;
         const channelIds = selectEPGPollingChannels(candidates, limit);
         if (channelIds.length > 0) await this.updateManage.updateProgramsByChannels(channelIds);
     }
@@ -352,7 +403,9 @@ class EPGUpdater implements IEPGUpdater {
             try {
                 this.log.system.info('trying to connecting to the mirakurun');
                 await this.updateManage.start();
+                throw new Error('Event stream unexpectedly ended');
             } catch (err: any) {
+                this.isEventStreamAlive = false;
                 this.log.system.error('destroy event stream');
 
                 // スリープ時間が 60 秒を超えないようにチェック
@@ -370,6 +423,48 @@ class EPGUpdater implements IEPGUpdater {
      * @param now: number 現在時刻 (ms)
      * @param notify: boolean 予約側へ通知するか
      */
+    private async canRunPeriodicFullRefresh(now: number): Promise<boolean> {
+        const settings = resolveEpgPollingConfig(this.configuration.getConfig());
+        if (!isPeriodicRefreshWindowOpen(now, settings)) return false;
+        if (settings.periodicQuietBeforeRecordingMs === 0) return true;
+        if (this.reserveDB === undefined) return false;
+        try {
+            const reserves = await this.reserveDB.findLists({
+                startAt: now,
+                endAt: now + settings.periodicQuietBeforeRecordingMs,
+            });
+            return !reserves.some(
+                reserve =>
+                    !reserve.isSkip &&
+                    !reserve.isOverlap &&
+                    reserve.endAt > now &&
+                    reserve.startAt <= now + settings.periodicQuietBeforeRecordingMs,
+            );
+        } catch (err) {
+            this.log.system.warn('periodic EPG refresh deferred: reserve lookup failed');
+            this.log.system.warn(err);
+            return false;
+        }
+    }
+
+    private async tryFullUpdate(): Promise<boolean> {
+        const now = Date.now();
+        const retryMs = resolveEpgPollingConfig(this.configuration.getConfig()).fullRefreshRetryMs;
+        if (this.lastFullAttemptAt !== null && now - this.lastFullAttemptAt < retryMs) return false;
+        const generation = this.streamGeneration;
+        this.lastFullAttemptAt = now;
+        try {
+            await this.updateManage.updateAll();
+            this.applyFullUpdateResult(Date.now());
+            if (generation === this.streamGeneration) this.reconcilePending = false;
+            return true;
+        } catch (err) {
+            // 失敗時は終了時点から再試行間隔を数える。
+            this.lastFullAttemptAt = Date.now();
+            throw err;
+        }
+    }
+
     private applyFullUpdateResult(now: number, notify: boolean = true): void {
         this.lastUpdatedTime = now;
         // updateAll 後は全件数削除が行われるため削除時間も更新する

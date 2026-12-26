@@ -11,7 +11,7 @@ export default interface IBackendRouter {
     /**
      * ストリーム取得の候補を優先順に返す。
      * live は useForLive・channels・enabled・maxConcurrent と遮断器で絞り、priority 順にする。
-     * record は既定の Mirakurun を先頭に、useForRecording の追加バックエンドを優先順に続ける (追加が無ければ既定の 1 件)。
+     * record は既定の Mirakurun を先頭に、useForRecording の追加バックエンドを優先順に続ける (追加が無ければ既定の 1 件)。RecordingStreamCreator は候補を順に試す。
      * data-broadcasting は既定の Mirakurun の 1 件だけ
      * @param channelId: apid.ChannelId
      * @param purpose: BackendPurpose
@@ -31,7 +31,8 @@ export default interface IBackendRouter {
      * ストリーム取得を開始したことを報告する (half-open の試験の開始)
      * @param backendId: string
      */
-    beginStreamAttempt(backendId: string): boolean;
+    beginStreamAttempt(backendId: string, owner?: symbol): boolean;
+    cancelStreamAttempt?(backendId: string, owner: symbol): void;
 
     /**
      * 初回データまで届いたことを報告する

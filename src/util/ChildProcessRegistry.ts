@@ -12,12 +12,22 @@ const children = new Set<child_process.ChildProcess>();
 // 自分から止めた場合まで「落ちた」とみなして再起動されないようにするためのフラグ
 let shuttingDown = false;
 
+const beforeKill = new Set<() => void>();
+
+/** 子プロセスを止める直前に呼ぶ処理を登録する (同じ関数は 1 回だけ) */
+export const onBeforeKillChildren = (hook: () => void): void => {
+    beforeKill.add(hook);
+};
+
 /**
  * 子プロセスを登録する。終了時に自動で登録を外す
  * @param child: child_process.ChildProcess
  */
 export const registerChildProcess = (child: child_process.ChildProcess): void => {
     children.add(child);
+    child.once('close', () => {
+        children.delete(child);
+    });
     child.once('exit', () => {
         children.delete(child);
     });
@@ -28,6 +38,10 @@ export const registerChildProcess = (child: child_process.ChildProcess): void =>
  * true の場合、子プロセスの終了は異常終了ではないので再起動してはいけない
  * @return boolean
  */
+export const beginChildShutdown = (): void => {
+    shuttingDown = true;
+};
+
 export const isShuttingDown = (): boolean => shuttingDown;
 
 /**
@@ -36,6 +50,13 @@ export const isShuttingDown = (): boolean => shuttingDown;
  */
 export const killAllChildProcesses = (signal: NodeJS.Signals = 'SIGTERM'): void => {
     shuttingDown = true;
+    for (const hook of beforeKill) {
+        try {
+            hook();
+        } catch (err: any) {
+            // 後始末の失敗で停止を止めない
+        }
+    }
     for (const child of children) {
         try {
             if (child.killed === false && typeof child.pid === 'number') child.kill(signal);

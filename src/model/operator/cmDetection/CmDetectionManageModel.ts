@@ -23,6 +23,7 @@ import {
 } from '../../../util/CmDetectUtil';
 import { computeVideoStartOffset, shiftCommercials } from '../../../util/AmatsukazeCmUtil';
 import ICmDetectionManageModel from './ICmDetectionManageModel';
+import { withLocalVideoReference } from '../storage/LocalRecordingReference';
 
 @injectable()
 export default class CmDetectionManageModel implements ICmDetectionManageModel {
@@ -74,6 +75,10 @@ export default class CmDetectionManageModel implements ICmDetectionManageModel {
     }
 
     private async detect(videoFileId: apid.VideoFileId): Promise<void> {
+        await withLocalVideoReference(this.videoDB, videoFileId, () => this.detectInner(videoFileId));
+    }
+
+    private async detectInner(videoFileId: apid.VideoFileId): Promise<void> {
         const settings = resolveCmDetectionConfig(this.config.getConfig());
         if (settings.enabled !== true) return;
         const video = await this.videoDB.findId(videoFileId);
@@ -284,17 +289,21 @@ export default class CmDetectionManageModel implements ICmDetectionManageModel {
             child.stdout?.on('data', data => {
                 stdout += data.toString();
             });
-            const timer = setTimeout(() => child.kill(), CmDetectionManageModel.TIMEOUT_MS);
+            let failure: Error | undefined;
+            const timer = setTimeout(() => {
+                failure = new Error('CmDetectionTimeout');
+                child.kill('SIGKILL');
+            }, CmDetectionManageModel.TIMEOUT_MS);
             child.stderr?.on('data', data => {
                 stderr += data.toString();
             });
             child.on('error', err => {
-                clearTimeout(timer);
-                reject(err);
+                failure ??= err;
             });
             child.on('close', code => {
                 clearTimeout(timer);
-                if (code === 0) resolve({ output: stdout.length > 0 ? stdout : stderr, code });
+                if (failure !== undefined) reject(failure);
+                else if (code === 0) resolve({ output: stdout.length > 0 ? stdout : stderr, code });
                 else reject(new Error(`process exited ${code}: ${stderr.slice(-1000)}`));
             });
         });

@@ -1816,3 +1816,71 @@ test('選ばれる番組: 件数が多いときは先頭 50 件と総数。無�
     await assert.rejects(() => denied.model.searchAutoAddPrograms({ id: 1 }), err => err.message === 'EdcbControlNotAllowed');
     assert.equal(denied.deps.clientProvider.create.calls.length, 0);
 });
+
+test('字幕・データ放送を更新し未知ビットとバッチ・フォルダ設定を保持する',async()=>{
+    let current=reserveData({recSetting:baseRecSetting({serviceMode:0x80000040,batFilePath:'unchanged.bat',rawTrailingBytes:Buffer.from([42])})});
+    const {model,client}=createModel({client:{enumReserve:async()=>[current],chgReserve:async items=>{current=items[0];}}});
+    const original=(await model.getReserves()).reserves[0];
+    assert.equal(original.serviceDataMode,'default');
+    assert.match(original.revision,/^[a-f0-9]{64}$/);
+    await model.chgReserve(100,{expectedRevision:original.revision,serviceDataMode:'both'});
+    assert.equal(current.recSetting.serviceMode,0x80000071);
+    assert.equal(current.recSetting.batFilePath,'unchanged.bat');
+    assert.deepEqual(current.recSetting.rawTrailingBytes,Buffer.from([42]));
+    const updated=(await model.getReserves()).reserves[0];
+    assert.equal(updated.serviceDataMode,'both');
+    assert.notEqual(updated.revision,original.revision);
+    await model.chgReserve(100,{expectedRevision:updated.revision,serviceDataMode:'default'});
+    assert.equal(current.recSetting.serviceMode,0x80000070);
+    assert.equal(client.chgReserve.calls.length,2);
+});
+test('古いrevisionと直前の他クライアント変更を拒否する',async()=>{
+    let current=reserveData(), reads=0, changeOn=-1;
+    const {model,client}=createModel({client:{enumReserve:async()=>{
+        reads++;if(reads===changeOn)current={...current,recSetting:{...current.recSetting,priority:5}};
+        return [current];
+    }}});
+    const original=(await model.getReserves()).reserves[0];
+    current={...current,recSetting:{...current.recSetting,priority:4}};
+    await assert.rejects(model.chgReserve(100,{expectedRevision:original.revision,priority:3}),/EdcbControlConflict/);
+    const latest=(await model.getReserves()).reserves[0];
+    changeOn=reads+2;
+    await assert.rejects(model.chgReserve(100,{expectedRevision:latest.revision,priority:3}),/changed before write/);
+    assert.equal(client.chgReserve.calls.length,0);
+});
+test('通信エラー後は再取得で変更を確認し、再送しない',async()=>{
+    let current=reserveData();
+    const {model,client}=createModel({client:{enumReserve:async()=>[current],chgReserve:async items=>{current=items[0];throw Error('timeout');}}});
+    const item=(await model.getReserves()).reserves[0];
+    await model.chgReserve(100,{expectedRevision:item.revision,priority:5});
+    assert.equal(current.recSetting.priority,5);
+    assert.equal(client.chgReserve.calls.length,1);
+});
+test('反映が確認できない場合は成功扱いせず、同じ書込みを再送しない',async()=>{
+    for(const fail of [false,true]){
+        const {model,client}=createModel({client:{enumReserve:async()=>[reserveData()],chgReserve:async()=>{if(fail)throw Error('timeout');}}});
+        const item=(await model.getReserves()).reserves[0];
+        await assert.rejects(model.chgReserve(100,{expectedRevision:item.revision,priority:5}),/not confirmed/);
+        assert.equal(client.chgReserve.calls.length,1);
+    }
+});
+test('字幕・データ放送の不正値やrevisionなしの更新を拒否する',async()=>{
+    const {model,client}=createModel();
+    for(const option of [{serviceDataMode:'both'},{serviceDataMode:'unknown',expectedRevision:'a'.repeat(64)},{expectedRevision:'invalid'}])
+        await assert.rejects(model.chgReserve(100,option),/EdcbControlBadRequest/);
+    assert.equal(client.chgReserve.calls.length,0);
+});
+
+test('new reservation supports validated REC_SETTING_DATA options without a second write', async () => {
+    const { model, client } = createModel({ client: { enumReserve: async () => [], enumTunerReserve: async () => [{tunerId:123}] } });
+    await model.addReserve({programId:PROGRAM.id,recMode:0,serviceDataMode:'both',continueRec:true,partialRec:true,tunerId:123});
+    const sent=client.addReserve.calls[0][0][0].recSetting;
+    assert.equal(sent.recMode,0);
+    assert.equal(sent.serviceMode,0x31);
+    assert.equal(sent.continueRecFlag,true);
+    assert.equal(sent.partialRecFlag,1);
+    assert.equal(sent.tunerId,123);
+    await assert.rejects(model.addReserve({programId:PROGRAM.id,tunerId:456}),/EdcbControlBadRequest/);
+    await assert.rejects(model.addReserve({programId:PROGRAM.id,serviceDataMode:'invalid'}),/EdcbControlBadRequest/);
+    assert.equal(client.addReserve.calls.length,1);
+});

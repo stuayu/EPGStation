@@ -353,3 +353,40 @@ test('配信本体: 時間シーク未対応の外部入力は開始位置の指
     assert.equal(startMs, 30000);
     await second.model.stop();
 });
+
+test('録画HLSはDB取得前に参照を取得し、停止後も子closeまで保持する',async t=>{
+    const container=require('../../dist/model/ModelContainer').default;
+    const RecordedHLSStreamModel=require('../../dist/model/service/stream/RecordedHLSStreamModel').default;
+    const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+    const dir=await fs.mkdtemp(path.join(os.tmpdir(),'epgs-hls-ref-'));
+    const file=path.join(dir,'video.mp4');await fs.writeFile(file,Buffer.alloc(100));
+    let active=0;
+    container.bind('IIPCClient').toConstantValue({acquireRecordingFileReference:async()=>{active++;return async()=>{active--;};}});
+    t.after(async()=>{container.unbind('IIPCClient');await fs.rm(dir,{recursive:true,force:true});});
+    const child=makeProc();
+    const model=new RecordedHLSStreamModel(
+        {getConfig:()=>({ffmpeg:'ffmpeg',ffprobe:'ffprobe',streamFilePath:dir})},logger,
+        {create:async()=>child},{setOption(){},deleteAllFiles:async()=>{}},{notifyClient(){}},
+        {findId:async()=>{assert.equal(active,1);return {id:7,recordedId:8,type:'encoded'};}},
+        {findId:async()=>({id:8,isRecording:false})},
+        {getFullFilePathFromId:async()=>file,getAudioTracks:async()=>[]},
+        new HLSMemoryStoreModel(logger),
+    );
+    model.getVideoInfo=async()=>({duration:30,size:100,bitRate:100});
+    model.setOption({videoFileId:7,playPosition:0,cmd:'%FFMPEG% -i %INPUT% -f mp4 pipe:1'},0);
+    await model.start(1);assert.equal(active,1);
+    await model.stop();assert.equal(active,1);
+    child.emit('close',0);
+    await new Promise(r=>setImmediate(r));assert.equal(active,0);
+});
+test('録画配信の開始失敗で参照を解放する',async t=>{
+    const container=require('../../dist/model/ModelContainer').default;
+    let active=0;
+    container.bind('IIPCClient').toConstantValue({acquireRecordingFileReference:async()=>{active++;return async()=>{active--;};}});
+    t.after(()=>container.unbind('IIPCClient'));
+    const {model}=makeStreamModel();
+    model.setVideFileInfo=async()=>{assert.equal(active,1);throw Error('missing file');};
+    model.setOption({videoFileId:7,playPosition:0,cmd:'ffmpeg'},0);
+    await assert.rejects(model.start(1),/missing file/);
+    await new Promise(r=>setImmediate(r));assert.equal(active,0);
+});

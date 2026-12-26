@@ -794,6 +794,32 @@ export interface RecordingResultQuery {
 export interface RecordingResultDetail {
     session: RecordingResultSession;
     attempts: RecordingAttemptItem[];
+    continuation?: RecordingContinuationItem;
+    continuations?: RecordingContinuationItem[];
+    continuationReadEnabled?: boolean;
+    continuationPreviewEnabled?: boolean;
+    continuationPrimaryCandidate?: boolean;
+    continuationMergeEnabled?: boolean;
+}
+
+export interface ContinuationMergeStatus {
+    recordedId: number;
+    sessionId: number;
+    state: 'running' | 'completed' | 'failed';
+    startedAt: number;
+    endedAt?: number;
+    videoFileId?: number;
+    error?: string;
+}
+
+export interface RecordingContinuationItem {
+    segmentNo?: number;
+    state: 'planned' | 'opened' | 'closed';
+    destinationName: string;
+    folder: string;
+    createdAt: number;
+    observedSize?: number;
+    inspection?: 'present' | 'missing' | 'changed' | 'unconfirmed' | 'unavailable';
 }
 
 export interface RecordingSessions {
@@ -1629,7 +1655,10 @@ export interface ToruRefreshResponse {
 /**
  * エンコード情報
  */
+export interface AutoEncodeStatus { pending: number; accepted: number; review: number; unknown: boolean; }
 export interface EncodeInfo {
+    autoHandoff?: AutoEncodeStatus; // counts of recording-finish bundles for this installation, not encoder jobs
+    restoreHeld?: boolean; // preserved queue could not be restored; do not treat as idle
     runningItems: EncodeProgramItem[]; // エンコード中
     waitItems: EncodeProgramItem[]; // エンコード待ち
 }
@@ -1983,6 +2012,22 @@ export interface DiskUsage {
  */
 export interface StorageItem extends DiskUsage {
     name: string;
+    status?: 'available' | 'unavailable';
+    unavailableReason?: 'mount' | 'probe';
+    publicationPendingCount?: number;
+    publicationReceiptCount?: number;
+    publicationReclaimReceipt?: {
+        id: number;
+        recordedId: number;
+        videoFileId: number;
+        sha256: string;
+        state: 'retained' | 'reclaiming' | 'reclaimed' | 'review-retained' | 'review-missing' | 'republished';
+        reviewedAt?: number;
+        republishReceiptId?: number;
+        verifiedAt: number;
+        size: number;
+        inspection?: { source: 'matched' | 'missing' | 'changed' | 'unavailable'; destination: 'matched' | 'missing' | 'changed' | 'unavailable' };
+    };
     reservedEstimatedSize?: number;
     firstShortfallReserveId?: ReserveId;
     firstShortfallReserveStartAt?: UnixtimeMS;
@@ -1994,6 +2039,7 @@ export interface StorageItem extends DiskUsage {
  */
 export interface StorageInfo {
     items: StorageItem[];
+    retiredRecordingReferences?: { all: boolean; recordedIds: number[]; journalUnavailable?: boolean };
 }
 
 /**
@@ -3422,6 +3468,7 @@ export interface AuthStatus {
     allowSignUp: boolean;
     // 未ログインでも一般ユーザーと同じ操作を許可しているか
     allowAnonymous: boolean;
+    downloadShareEnabled?: boolean;
 }
 
 /**
@@ -3456,6 +3503,8 @@ export interface ConfigSchemaFieldInfo {
     path: string;
     label: string;
     type: 'string' | 'number' | 'boolean' | 'select' | 'lines';
+    minimum?: number;
+    maximum?: number;
     // type が 'lines' のときの要素の型
     itemType?: 'string' | 'number';
     // type が 'select' のときの選択肢
@@ -4218,6 +4267,10 @@ export interface EdcbControlReserveItem {
     endMarginSec: number | null;
     /** 録画モード (0 全サービス / 1 指定サービス / 2 全サービス (デコードなし) / 3 指定サービス (デコードなし) / 4 視聴)。有効・無効に関わらず元のモード */
     recMode: number;
+    /** 字幕・データ放送設定。既定値はEDCB側で解決。 */
+    serviceDataMode?: 'default' | 'none' | 'caption' | 'data' | 'both';
+    /** 更新前の競合検知用トークン */
+    revision?: string;
     /** 連続録画動作 */
     continueRec: boolean;
     /** 部分受信 (ワンセグ) も録画するか */
@@ -4598,6 +4651,11 @@ export interface EdcbControlReserveAddOption {
     programId: ProgramId;
     /** 優先度 (既定 2) */
     priority?: number;
+    recMode?: number;
+    serviceDataMode?: 'default' | 'none' | 'caption' | 'data' | 'both';
+    continueRec?: boolean;
+    partialRec?: boolean;
+    tunerId?: number;
     /** イベントリレーの追従 (既定 true) */
     tuijyuu?: boolean;
     /** ぴったり録画 (既定 false) */
@@ -4628,6 +4686,10 @@ export interface EdcbControlReserveChgOption {
     useDefaultMargin?: boolean;
     /** 録画モード (0 全サービス / 1 指定サービス / 2 全サービス (デコードなし) / 3 指定サービス (デコードなし) / 4 視聴)。有効・無効の状態は変えない */
     recMode?: number;
+    /** 取得時の予約revision。指定時は書込前後を確認する */
+    expectedRevision?: string;
+    /** 字幕・データ放送の扱い。変更時はexpectedRevision必須 */
+    serviceDataMode?: 'default' | 'none' | 'caption' | 'data' | 'both';
     /** 連続録画動作 (同じ番組の続きを別のファイルに続ける) */
     continueRec?: boolean;
     /** 部分受信 (ワンセグ) も録画するか */
@@ -4656,3 +4718,83 @@ export interface DtcpSourceSettings {
     options: { deviceAuthentication: DtcpSourceProfileReference[]; protectedOutput: DtcpSourceProfileReference[] };
     hasUnavailableSelection: boolean;
 }
+
+export interface DownloadShareIssueOptions {
+    videoFileId: number;
+    ttlSeconds?: number;
+    maxUniqueIps?: number;
+    maxRequestsPerMinute?: number;
+    maxTotalRequests?: number;
+    maxDownloadStarts?: number;
+    maxConcurrent?: number;
+    maxTransferMultiplier?: number;
+    maxMbps?: number;
+}
+export interface DownloadShareIssued { id: string; path: string; expiresAt: number; }
+export interface DownloadShareRecord {
+    id: string;
+    videoFileId: number;
+    recordedId: number;
+    createdBy: number;
+    createdAt: number;
+    expiresAt: number;
+    revokedAt: number | null;
+    revokedReason: string | null;
+    limits: {
+        expiresAt: number;
+        ipWindowMs: number;
+        maxUniqueIps: number;
+        requestWindowMs: number;
+        maxRequests: number;
+        maxTotalRequests?: number;
+        maxDownloadStarts: number;
+        maxConcurrent: number;
+        maxBytes: number;
+        maxMbps?: number;
+    };
+    uniqueIps: number;
+    requestsInWindow: number;
+    totalRequests: number;
+    ipGroups: { ip: string; lastSeenAt: number }[];
+    downloadStarts: number;
+    sentBytes: number;
+    reservedBytes: number;
+    activeTransfers: number;
+}
+export interface DownloadShareTransferStatus {
+    sessionId: string;
+    shareId: string;
+    startedAt: number;
+    rangeStart: number;
+    rangeEnd: number;
+    requestedBytes: number;
+    sentBytes: number;
+    bytesPerSecond: number;
+    etaSeconds: number | null;
+}
+export interface DownloadShareTrafficStatus {
+    maxTotalMbps: number;
+    busyTotalMbps?: number;
+    effectiveTotalMbps: number;
+    loadState: 'disabled' | 'idle' | 'busy' | 'unknown';
+    loadScope?: 'cluster' | 'service';
+    occupiedSlots?: number; // shared across Services; includes unconfirmed reservations
+    maxTotalConcurrent: number;
+    transfers: DownloadShareTransferStatus[];
+}
+export interface DownloadShareList { stopped: boolean; shares: DownloadShareRecord[]; traffic: DownloadShareTrafficStatus; }
+export interface DownloadShareActionResult { revoked: number; stopped: boolean; }
+
+export interface DownloadShareAuditItem {
+    id: number;
+    occurredAt: number;
+    event: string;
+    shareId: string | null;
+    recordedId: number | null;
+    actorId: number | null;
+    ipGroup: string | null;
+    reason: string | null;
+    status: number | null;
+    bytes: number;
+}
+export interface DownloadShareAuditList { events: DownloadShareAuditItem[]; }

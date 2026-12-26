@@ -38,6 +38,11 @@ interface HLSMemoryStreamEntry {
     ended: boolean;
     // LL-HLS で公開するパートの基準長。ストリーム中は変更しない
     partTarget: number | null;
+    generation: number;
+    boundaryInits: Map<number, Buffer>;
+    pacedWake?: () => void;
+    pacedTargetDuration?: number;
+    pacedController?: AbortController;
 }
 
 /**
@@ -69,6 +74,8 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
     private static readonly LIVE_PLAYLIST_WINDOW_NUM = 6;
     // メモリ上に保持するセグメント数 (取得が遅れたプレイヤー向けにウィンドウより多めに残す)
     private static readonly LIVE_RETAIN_SEGMENT_NUM = 12;
+    // 遅れて取得するプレイヤーの猶予を保ち、未選択音声や途中参加で先頭が未取得でも無制限に残さない。
+    private static readonly LIVE_MAX_SEGMENT_NUM = 24;
     // 録画済み配信で、再生位置 (lastServedSeq) がまだ判明していない間の保持セグメント数。
     // 判明した後は RECORDED_KEEP_BEHIND_SEGMENT_NUM を基準にするため、
     // この値はプレイリスト開始直後 (再生位置不明) の間だけ使われるフォールバック
@@ -123,6 +130,7 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
     public create(streamId: apid.StreamId, mode: HLSMemoryStoreMode = 'live', role?: HLSMemoryTrackRole): void {
         const key = this.key(streamId, role);
         this.log.stream.info(`create in-memory HLS store: ${key} (${mode})`);
+        const previous = this.entries.get(key);
         this.entries.set(key, {
             mode: mode,
             init: null,
@@ -134,7 +142,148 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
             servedSeqs: new Set(),
             ended: false,
             partTarget: null,
+            generation: 0,
+            boundaryInits: new Map(),
         });
+        previous?.pacedController?.abort();
+        previous?.pacedWake?.();
+        if (role !== undefined) this.entries.get(this.key(streamId))?.pacedController?.abort();
+    }
+
+    /** Internal staged-continuation writer only. No route, configuration or change to ordinary recording playback.
+     * A reader must fetch a complete media segment to authorize more read-ahead. A writer losing entry identity
+     * can never append to or destroy the replacement entry. Segment and init budgets are separate. */
+    public openPacedRecording(
+        streamId: apid.StreamId,
+        ahead = 8,
+        keepBehind = 120,
+        mediaBytes = 32 * 1024 * 1024,
+        targetDuration = 2,
+    ) {
+        if (
+            !Number.isSafeInteger(streamId) ||
+            streamId < 0 ||
+            !Number.isInteger(ahead) ||
+            ahead < 1 ||
+            ahead > 16 ||
+            !Number.isInteger(keepBehind) ||
+            keepBehind < 1 ||
+            keepBehind > 120 ||
+            !Number.isInteger(targetDuration) ||
+            targetDuration < 1 ||
+            targetDuration > 30 ||
+            !Number.isInteger(mediaBytes) ||
+            mediaBytes < 1 ||
+            mediaBytes > 64 * 1024 * 1024 ||
+            this.has(streamId) ||
+            this.has(streamId, 'v') ||
+            this.has(streamId, 'a0') ||
+            this.has(streamId, 'a1')
+        ) {
+            throw new Error('invalid or occupied paced stream');
+        }
+        this.create(streamId, 'recorded');
+        const key = this.key(streamId),
+            entry = this.entries.get(key)!;
+        entry.pacedTargetDuration = targetDuration;
+        const controller = new AbortController();
+        entry.pacedController = controller;
+        const owns = (): boolean => this.entries.get(key) === entry;
+        const writable = (): boolean =>
+            owns() &&
+            !controller.signal.aborted &&
+            !entry.ended &&
+            !this.has(streamId, 'v') &&
+            !this.has(streamId, 'a0') &&
+            !this.has(streamId, 'a1');
+        const last = (): number => entry.lastServedSeq ?? -1;
+        const size = (unreadOnly: boolean): number =>
+            entry.segments.reduce(
+                (sum, seg) => sum + (!unreadOnly || seg.seq > last() ? (seg.data?.length ?? 0) : 0),
+                0,
+            );
+        let keptAt = performance.now();
+        const fits = (incoming: number): boolean =>
+            entry.nextSeq - 1 - last() < ahead && size(true) + incoming <= mediaBytes;
+        return {
+            signal: controller.signal,
+            keep: (): boolean => {
+                if (!writable()) return false;
+                keptAt = performance.now();
+                return true; // liveness only, never grants additional encode-ahead
+            },
+            wait: async (signal: AbortSignal, bytes = 0, idleMs = 90000): Promise<void> => {
+                if (!Number.isInteger(idleMs) || idleMs < 10 || idleMs > 300000)
+                    throw new Error('invalid viewer idle limit');
+                const waitingAt = performance.now();
+                if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > mediaBytes)
+                    throw new Error('segment exceeds window budget');
+                while (true) {
+                    if (!writable() || signal.aborted) throw new Error('paced recording cancelled or replaced');
+                    if (fits(bytes)) return;
+                    const remaining = Math.max(waitingAt, keptAt) + idleMs - performance.now();
+                    if (remaining <= 0) throw new Error('paced viewer lease expired');
+                    if (entry.pacedWake) throw new Error('multiple paced writers');
+                    await new Promise<void>(resolve => {
+                        const wake = (): void => {
+                            clearTimeout(timer);
+                            if (entry.pacedWake === wake) delete entry.pacedWake;
+                            signal.removeEventListener('abort', wake);
+                            resolve();
+                        };
+                        const timer = setTimeout(wake, Math.ceil(remaining));
+                        entry.pacedWake = wake;
+                        signal.addEventListener('abort', wake, { once: true });
+                    });
+                }
+            },
+            append: (init: Buffer | null, data: Buffer, duration: number, generation: number): void => {
+                if (
+                    !writable() ||
+                    !data.length ||
+                    data.length > 8 * 1024 * 1024 ||
+                    !fits(data.length) ||
+                    !Number.isFinite(duration) ||
+                    duration <= 0 ||
+                    duration > targetDuration
+                )
+                    throw new Error('invalid paced segment');
+                if (init) {
+                    if (!init.length || init.length > 1024 * 1024) throw new Error('invalid paced init');
+                    if (generation === 0 && entry.init === null) this.setInit(streamId, Buffer.from(init));
+                    else if (
+                        generation !== entry.generation + 1 ||
+                        this.beginRecordedDiscontinuity(streamId, init) !== generation
+                    )
+                        throw new Error('incompatible paced generation');
+                }
+                if (!entry.init || entry.generation !== generation) throw new Error('stale paced generation');
+                let held = size(false);
+                while (
+                    entry.segments.length &&
+                    entry.segments[0].seq <= last() &&
+                    (entry.segments[0].seq <= last() - keepBehind || held + data.length > mediaBytes)
+                ) {
+                    const removed = entry.segments.shift()!;
+                    held -= removed.data?.length ?? 0;
+                    entry.servedSeqs.delete(removed.seq);
+                }
+                this.addSegment(streamId, data, duration, undefined, generation);
+            },
+            finish: (generation: number): void => {
+                if (!writable() || !entry.segments.length || entry.generation !== generation)
+                    throw new Error('stale paced completion');
+                this.markEnded(streamId, undefined, generation);
+            },
+            close: (): void => {
+                if (owns()) this.delete(streamId);
+            },
+            stats: () => ({
+                segments: owns() ? entry.segments.length : 0,
+                mediaBytes: owns() ? size(false) : 0,
+                nextSeq: owns() ? entry.nextSeq : 0,
+            }),
+        };
     }
 
     public has(streamId: apid.StreamId, role?: HLSMemoryTrackRole): boolean {
@@ -147,7 +296,57 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
             return;
         }
 
+        // An old packager must not replace generation zero after a boundary.
+        if (entry.generation !== 0) return;
         entry.init = data;
+    }
+
+    public beginRecordedDiscontinuity(streamId: apid.StreamId, newInit: Buffer): number {
+        const entry = this.entries.get(this.key(streamId));
+        if (
+            !entry ||
+            entry.mode !== 'recorded' ||
+            entry.ended ||
+            entry.pending !== null ||
+            entry.init === null ||
+            entry.generation >= 7 ||
+            entry.segments.length === 0 ||
+            this.has(streamId, 'v') ||
+            this.has(streamId, 'a0') ||
+            this.has(streamId, 'a1') ||
+            !Buffer.isBuffer(newInit) ||
+            newInit.length === 0 ||
+            newInit.length > 1024 * 1024
+        )
+            return -1;
+        const last = entry.segments[entry.segments.length - 1];
+        if (
+            !last.complete ||
+            last.generation !== entry.generation ||
+            !Number.isFinite(last.duration) ||
+            last.duration <= 0
+        )
+            return -1;
+        const previous = Mp4CodecUtil.parseContinuationTracks(entry.init);
+        const tracks = Mp4CodecUtil.parseContinuationTracks(newInit);
+        // Do not accept reordered tracks, codec setup or timebase changes merely from matching CODECS strings.
+        if (
+            previous === null ||
+            tracks === null ||
+            previous.length !== tracks.length ||
+            previous.some(
+                (track, index) =>
+                    track.trackId !== tracks[index].trackId ||
+                    track.timescale !== tracks[index].timescale ||
+                    track.codec !== tracks[index].codec ||
+                    !track.stsd.equals(tracks[index].stsd),
+            )
+        )
+            return -1;
+        if (entry.generation === 0) entry.init = Buffer.from(entry.init);
+        entry.generation++;
+        entry.boundaryInits.set(entry.generation, Buffer.from(newInit));
+        return entry.generation;
     }
 
     public addPart(
@@ -156,9 +355,10 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
         duration: number,
         isIndependent: boolean,
         role?: HLSMemoryTrackRole,
+        generation: number = 0,
     ): void {
         const entry = this.entries.get(this.key(streamId, role));
-        if (typeof entry === 'undefined') {
+        if (typeof entry === 'undefined' || generation !== entry.generation) {
             return;
         }
 
@@ -169,6 +369,7 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
                 duration: 0,
                 parts: [],
                 complete: false,
+                generation: entry.generation,
             };
         }
 
@@ -184,15 +385,21 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
         this.resolveWaiters(entry, entry.pending.seq, part.index);
     }
 
-    public addSegment(streamId: apid.StreamId, data: Buffer, duration: number, role?: HLSMemoryTrackRole): void {
+    public addSegment(
+        streamId: apid.StreamId,
+        data: Buffer,
+        duration: number,
+        role?: HLSMemoryTrackRole,
+        generation: number = 0,
+    ): void {
         const entry = this.entries.get(this.key(streamId, role));
-        if (typeof entry === 'undefined') {
+        if (typeof entry === 'undefined' || generation !== entry.generation) {
             return;
         }
 
         // addPart を経由していない場合 (パート非対応の呼び出し) はセグメント全体を 1 パートとして扱う
         if (entry.pending === null) {
-            this.addPart(streamId, data, duration, true, role);
+            this.addPart(streamId, data, duration, true, role, generation);
         }
 
         const segment = entry.pending;
@@ -393,7 +600,7 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
                 maxDuration = seg.duration;
             }
         }
-        const targetDuration = Math.max(1, Math.ceil(maxDuration));
+        const targetDuration = entry.pacedTargetDuration ?? Math.max(1, Math.ceil(maxDuration));
 
         const lines: string[] = [
             '#EXTM3U',
@@ -401,8 +608,12 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
             '#EXT-X-VERSION:7',
             `#EXT-X-TARGETDURATION:${targetDuration}`,
             `#EXT-X-MEDIA-SEQUENCE:${windowSegments[0].seq}`,
-            `#EXT-X-MAP:URI="stream${streamId}${tag}-init.mp4"`,
         ];
+        let generation = windowSegments[0].generation;
+        const mapLine = (value: number): string =>
+            `#EXT-X-MAP:URI="stream${streamId}${tag}-init${value === 0 ? '' : '-g' + value}.mp4"`;
+        if (generation > 0) lines.push(`#EXT-X-DISCONTINUITY-SEQUENCE:${generation}`);
+        lines.push(mapLine(generation));
 
         if (entry.mode === 'recorded') {
             // 更新中プレイリストでも再生開始位置は録画の先頭に固定する
@@ -411,6 +622,10 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
         }
 
         for (const seg of windowSegments) {
+            if (seg.generation !== generation) {
+                generation = seg.generation;
+                lines.push('#EXT-X-DISCONTINUITY', mapLine(generation));
+            }
             lines.push(`#EXTINF:${seg.duration.toFixed(5)},`);
             lines.push(`stream${streamId}${tag}-${seg.seq}.m4s`);
         }
@@ -543,10 +758,28 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
         return msn < oldestSeq;
     }
 
-    public getInitSegment(streamId: apid.StreamId, role?: HLSMemoryTrackRole): Buffer | null {
+    public getInitSegment(streamId: apid.StreamId, role?: HLSMemoryTrackRole, generation: number = 0): Buffer | null {
         const entry = this.entries.get(this.key(streamId, role));
+        if (entry === undefined) return null;
+        return generation === 0 ? entry.init : (entry.boundaryInits.get(generation) ?? null);
+    }
 
-        return typeof entry === 'undefined' || entry.init === null ? null : entry.init;
+    public peekPacedSegment(
+        streamId: apid.StreamId,
+        seq: number,
+        role?: HLSMemoryTrackRole,
+    ): { data: Buffer | null; confirm: () => void } | undefined {
+        const key = this.key(streamId, role),
+            entry = this.entries.get(key);
+        if (!entry || entry.pacedTargetDuration === undefined) return undefined;
+        const found = entry.segments.find(s => s.seq === seq);
+        return {
+            data: found?.data ?? null,
+            confirm: (): void => {
+                if (found && this.entries.get(key) === entry && entry.segments.includes(found))
+                    this.markServedSeq(entry, seq);
+            },
+        };
     }
 
     public getSegment(streamId: apid.StreamId, seq: number, role?: HLSMemoryTrackRole): Buffer | null {
@@ -623,6 +856,7 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
             entry.lastServedSeq = seq;
         }
         entry.servedSeqs.add(seq);
+        entry.pacedWake?.();
     }
 
     /**
@@ -637,9 +871,9 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
      * @param streamId: apid.StreamId
      * @param role?: HLSMemoryTrackRole
      */
-    public markEnded(streamId: apid.StreamId, role?: HLSMemoryTrackRole): void {
+    public markEnded(streamId: apid.StreamId, role?: HLSMemoryTrackRole, generation: number = 0): void {
         const entry = this.entries.get(this.key(streamId, role));
-        if (typeof entry === 'undefined' || entry.ended === true) {
+        if (typeof entry === 'undefined' || entry.ended === true || entry.generation !== generation) {
             return;
         }
 
@@ -668,6 +902,8 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
         entry.waiters = [];
 
         this.entries.delete(key);
+        entry.pacedController?.abort();
+        entry.pacedWake?.();
         this.log.stream.info(`delete in-memory HLS store: ${key}`);
     }
 
@@ -695,7 +931,7 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
      * 再生位置が未判明の間 (再生開始直後) は件数 (RECORDED_RETAIN_SEGMENT_NUM) で守る。
      *
      * どちらのモードでも、まだクライアントが取得していないセグメントは
-     * 安全弁 (RECORDED_MAX_SEGMENT_NUM) を超えない限り削除しない
+     * 各モードの安全弁 を超えない限り削除しない
      * @param entry: HLSMemoryStreamEntry
      */
     private trimOldSegments(entry: HLSMemoryStreamEntry): void {
@@ -705,8 +941,11 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
             }
 
             const oldest = entry.segments[0];
-            const isSafetyOverride =
-                entry.mode === 'recorded' && entry.segments.length > HLSMemoryStoreModel.RECORDED_MAX_SEGMENT_NUM;
+            const maximum =
+                entry.mode === 'recorded'
+                    ? HLSMemoryStoreModel.RECORDED_MAX_SEGMENT_NUM
+                    : HLSMemoryStoreModel.LIVE_MAX_SEGMENT_NUM;
+            const isSafetyOverride = entry.segments.length > maximum;
 
             let shouldDiscard = isSafetyOverride;
             if (shouldDiscard === false) {

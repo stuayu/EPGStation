@@ -9,6 +9,8 @@
  * minimum / maximum / maxLength / items / const な同等の範囲のみ
  */
 import { LOG_LEVELS } from '../../log/LogLevel';
+import { CONFIG_SCHEMA_BY_KEY } from '../../config/ConfigSchema';
+import { validStorageMarker } from '../../operator/storage/StorageMountGuard';
 import { validateDashboardDefaultsState } from '../dashboard/DashboardLayoutSettingsUtil';
 
 export type SchemaType = 'object' | 'array' | 'string' | 'number' | 'boolean';
@@ -27,6 +29,26 @@ export interface JsonSchema {
     // true の場合、この項目の変更は Operator プロセスの再初期化 (再起動相当) を要する (§6.3)
     requiresRestart?: boolean;
 }
+
+// 新規運用設定の範囲はフォーム定義と同じソースで検証する。
+const boundedConfigSection = (key: string): JsonSchema => {
+    const properties: Record<string, JsonSchema> = {};
+    for (const field of CONFIG_SCHEMA_BY_KEY.get(key)?.fields ?? []) {
+        const name = field.path.slice(key.length + 1);
+        if (field.type === 'number' && field.minimum !== undefined && field.maximum !== undefined) {
+            properties[name] = { type: 'number', nullable: true, minimum: field.minimum, maximum: field.maximum };
+        } else if (field.path === 'epgPolling.periodicRefreshWeekdays') {
+            properties[name] = {
+                type: 'array',
+                nullable: true,
+                items: { type: 'number', enum: [0, 1, 2, 3, 4, 5, 6] },
+            };
+        } else if (field.path === 'reservation.samePriorityOrder') {
+            properties[name] = { type: 'string', nullable: true, enum: ['earlier', 'later'] };
+        }
+    }
+    return { type: 'object', nullable: true, additionalProperties: true, properties };
+};
 
 const notificationTargetSchema: JsonSchema = {
     type: 'object',
@@ -227,6 +249,10 @@ export const APP_SETTING_SCHEMA: Record<string, JsonSchema> = {
         // AppSettingApiModel が configOverlayRequiresRestart() で判定する
         requiresRestart: false,
         properties: {
+            power: boundedConfigSection('power'),
+            reservation: boundedConfigSection('reservation'),
+            recording: boundedConfigSection('recording'),
+            epgPolling: boundedConfigSection('epgPolling'),
             torne: {
                 type: 'object',
                 nullable: true,
@@ -281,6 +307,9 @@ function validateAgainst(schema: JsonSchema, value: unknown, path: string): void
     const actual = typeOf(value);
     if (schema.type === 'number' && actual === 'number') {
         if (!Number.isFinite(value)) throw new Error(`AppSettingInvalid:${path}:must be finite number`);
+        if (schema.enum && !schema.enum.includes(value as number)) {
+            throw new Error(`AppSettingInvalid:${path}:must be one of ${schema.enum.join(',')}`);
+        }
         if (typeof schema.minimum === 'number' && (value as number) < schema.minimum) {
             throw new Error(`AppSettingInvalid:${path}:must be >= ${schema.minimum}`);
         }
@@ -337,6 +366,28 @@ export function validateAppSettingValue(key: string, value: unknown): void {
     if (size > MAX_VALUE_BYTES)
         throw new Error(`AppSettingInvalid:${key}:value too large (max ${MAX_VALUE_BYTES} bytes)`);
     validateAgainst(schema, value, key);
+    if (key === 'config' && value !== null && typeof value === 'object') {
+        const config = value as { recorded?: unknown; recording?: Record<string, unknown> };
+        const validateMarker = (marker: unknown, name: string): void => {
+            if (marker != null && marker !== '' && !validStorageMarker(marker))
+                throw new Error(`AppSettingInvalid:config.${name}:invalid storage marker filename`);
+        };
+        validateMarker(config.recording?.storageTmpMountMarker, 'recording.storageTmpMountMarker');
+        for (const name of ['storageTmpRequireCapacity', 'storageTmpFallbackEnabled', 'storagePublishRetryEnabled']) {
+            const option = config.recording?.[name];
+            if (option != null && typeof option !== 'boolean')
+                throw new Error(`AppSettingInvalid:config.recording.${name}:must be boolean`);
+        }
+        const recoveryDir = config.recording?.storagePublishRetryDirectory;
+        if (
+            recoveryDir != null &&
+            (typeof recoveryDir !== 'string' || recoveryDir.length > 128 || recoveryDir === 'tmp')
+        )
+            throw new Error('AppSettingInvalid:config.recording.storagePublishRetryDirectory:invalid destination name');
+        if (Array.isArray(config.recorded)) {
+            for (const dir of config.recorded) validateMarker(dir?.mountMarker, 'recorded.mountMarker');
+        }
+    }
     if (key === 'dashboard' && typeof value === 'object' && value !== null && !Array.isArray(value)) {
         const systemLayouts = (value as Record<string, unknown>).systemLayouts;
         if (typeof systemLayouts !== 'undefined') {

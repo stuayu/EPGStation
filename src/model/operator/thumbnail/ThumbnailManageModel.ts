@@ -23,6 +23,9 @@ import ThumbnailExtractor from './ThumbnailExtractor';
 import ThumbnailImageAnalyzer, { ThumbnailImageFeatures } from './ThumbnailImageAnalyzer';
 import BasicThumbnailScorer from './ThumbnailScorer';
 import { resolveThumbnailSearchDuration } from './ThumbnailSearchDuration';
+import { hasStagedSibling } from '../recorded/StagedFileDeletion';
+import { withLocalRecordingReference } from '../storage/LocalRecordingReference';
+import { recordingFileReferences } from '../storage/RecordingFileReferences';
 
 export type ThumbnailProfile = 'fast' | 'balanced' | 'quality';
 
@@ -161,6 +164,7 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
                     delete this.failureCount[recordedId];
                 })
                 .catch(err => {
+                    if (err instanceof Error && err.message === 'RecordingFileReferenceBusy') return;
                     const count = (this.failureCount[recordedId] ?? 0) + 1;
                     this.failureCount[recordedId] = count;
                     this.log.system.error(
@@ -184,9 +188,25 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
      * @param recordedId: apid.RecordedId
      */
     private async create(recordedId: apid.RecordedId, profile?: 'fast' | 'balanced' | 'quality'): Promise<void> {
+        const initial = await this.recordedDB.findId(recordedId);
+        const selected = selectThumbnailVideoFile(initial?.videoFiles ?? []);
+        if (!selected) throw new Error('VideoFileIsNotFound');
+        await withLocalRecordingReference(selected.isExternalFile === true ? null : recordedId, () =>
+            this.createInner(recordedId, selected.id, selected.isExternalFile === true, profile),
+        );
+    }
+
+    private async createInner(
+        recordedId: apid.RecordedId,
+        expectedVideoId: number,
+        external: boolean,
+        profile?: 'fast' | 'balanced' | 'quality',
+    ): Promise<void> {
         const recorded = await this.recordedDB.findId(recordedId);
         const videoFile = selectThumbnailVideoFile(recorded?.videoFiles ?? []);
-        const videoFilePath = videoFile === undefined ? null : await this.videoUtil.getFullFilePathFromId(videoFile.id);
+        if (videoFile?.id !== expectedVideoId || (videoFile.isExternalFile === true) !== external)
+            throw new Error('RecordingFileReferenceBusy');
+        const videoFilePath = await this.videoUtil.getFullFilePathFromId(videoFile.id);
         if (recorded === null || videoFile === undefined || videoFilePath === null) {
             this.log.system.error(`video file is not found: recordedId=${recordedId}`);
             throw new Error('VideoFileIsNotFound');
@@ -303,7 +323,7 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
         const child = spawn(cmds.bin, cmds.args);
         const processTimer = setTimeout(() => {
             this.log.system.warn(`thumbnail ffmpeg timeout: recordedId=${recordedId}, videoFileId=${videoFile.id}`);
-            child.kill();
+            child.kill('SIGKILL');
         }, ThumbnailManageModel.FFMPEG_TIMEOUT_MS);
 
         // 失敗時に原因をログへ出せるよう、末尾だけ控えておく
@@ -449,24 +469,15 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
                     .then(ok => (ok ? resolve() : reject(new Error('CreateThumbnailExitError'))))
                     .catch(reject);
             };
-            child.once('exit', code => {
-                clearTimeout(processTimer);
-                settle(endProcessing(code));
+            let failure: Error | undefined;
+            child.on('error', err => {
+                failure = err;
             });
-
-            child.once('error', err => {
+            child.once('close', code => {
                 clearTimeout(processTimer);
-                this.log.system.error(
-                    `create thumbnail failed: recordedId=${recordedId}, videoFileId=${videoFile.id}, input=${videoFilePath}`,
-                );
-                reject(err);
+                if (failure !== undefined) reject(failure);
+                else settle(endProcessing(code));
             });
-
-            // プロセスの即時終了対応
-            if (ProcessUtil.isExited(child) === true) {
-                child.removeAllListeners();
-                settle(endProcessing(child.exitCode));
-            }
         });
     }
 
@@ -546,11 +557,16 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
                 'image2',
                 output,
             ]);
-            const timer = setTimeout(() => child.kill(), ThumbnailManageModel.FFMPEG_TIMEOUT_MS);
-            child.once('error', reject);
-            child.once('exit', code => {
+            const timer = setTimeout(() => child.kill('SIGKILL'), ThumbnailManageModel.FFMPEG_TIMEOUT_MS);
+            let failure: Error | undefined;
+            child.on('error', err => {
+                failure = err;
+            });
+            child.once('close', code => {
                 clearTimeout(timer);
-                if (code === 0) {
+                if (failure !== undefined) {
+                    reject(failure);
+                } else if (code === 0) {
                     resolve();
                 } else {
                     reject(new Error(`ThumbnailResizeExit:${code}`));
@@ -715,6 +731,10 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
      * DB に登録されていないログファイル削除 &  DB に登録されているが存在しないログ情報の削除
      */
     public async fileCleanup(): Promise<void> {
+        await recordingFileReferences.exclusively(null, () => this.fileCleanupInner());
+    }
+
+    private async fileCleanupInner(): Promise<void> {
         this.log.system.info('start thumbnail files cleanup');
         const thumbnails = await this.thumbnailDB.findAll();
 
@@ -723,10 +743,8 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
         for (const thumbnail of thumbnails) {
             const filePath = path.join(this.config.thumbnailStorageRoot || this.config.thumbnail, thumbnail.filePath);
 
-            if ((await this.checkFileExistence(filePath)) === true) {
-                // ファイルが存在するなら索引に追加
-                fileIndex[filePath] = true;
-            } else {
+            fileIndex[filePath] = true;
+            if ((await this.isFileDefinitelyMissing(filePath)) && !(await hasStagedSibling(filePath))) {
                 this.log.system.warn(`thumbnail file is not exist: ${filePath}`);
                 // ファイルが存在しないなら削除
                 await this.thumbnailDB.deleteOnce(thumbnail.id).catch(err => {
@@ -757,13 +775,12 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
      * @param filePath: string ファイルパス
      * @return Promise<boolean> ファイルが存在するなら true を返す
      */
-    private async checkFileExistence(filePath: string): Promise<boolean> {
+    private async isFileDefinitelyMissing(filePath: string): Promise<boolean> {
         try {
-            await FileUtil.stat(filePath);
-
-            return true;
-        } catch (err: any) {
+            await fs.promises.lstat(filePath);
             return false;
+        } catch (err) {
+            return (err as NodeJS.ErrnoException).code === 'ENOENT';
         }
     }
 }

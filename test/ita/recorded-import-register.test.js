@@ -410,6 +410,7 @@ test('move mode relocates the file into the recorded directory via addUploadedVi
         findId: async () => ({ id: 1, thumbnails: [] }),
     };
     const videoFileDB = {
+        findAll: async () => [],
         insertOnce: async video => {
             insertedVideoFile = video;
             return 100;

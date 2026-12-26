@@ -14,4 +14,6 @@ export interface RecordingResultsOption {
 export default interface IRecordingResultsApiModel {
     getResults(option: RecordingResultsOption): Promise<apid.RecordingResultList>;
     getResult(sessionId: number): Promise<apid.RecordingResultDetail>;
+    startContinuationMerge(sessionId: number): Promise<apid.ContinuationMergeStatus>;
+    getContinuationMergeStatus(sessionId: number): Promise<apid.ContinuationMergeStatus | undefined>;
 }

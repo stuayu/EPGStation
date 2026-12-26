@@ -17,6 +17,8 @@ import StrUtil from '../../util/StrUtil';
 import { getImportProgramId, matchImportDuplicate } from '../../util/ImportDuplicateMatcher';
 import ITransferRegistrar, { TransferRegistrationInput, TransferRegistrationResult } from './ITransferRegistrar';
 import { TransferError, TransferJobMeta } from './TransferTypes';
+import { withLocalRecordingReference } from '../operator/storage/LocalRecordingReference';
+import { assertStorageMount } from '../operator/storage/StorageMountGuard';
 
 /**
  * 転送で保存したファイルを録画へ登録する。
@@ -53,12 +55,28 @@ export default class TransferRegistrar implements ITransferRegistrar {
      * @return Promise<TransferRegistrationResult>
      */
     public async register(input: TransferRegistrationInput): Promise<TransferRegistrationResult> {
+        return withLocalRecordingReference(null, () => this.registerInner(input));
+    }
+
+    private async registerInner(input: TransferRegistrationInput): Promise<TransferRegistrationResult> {
         const dir = this.findRecordedDirFor(input.filePath);
         if (dir === null) {
             throw new TransferError('OUTPUT_OUTSIDE_RECORDED_DIR', 409);
         }
         const relativePath = path.relative(path.resolve(dir.path), path.resolve(input.filePath));
 
+        await assertStorageMount(dir);
+        const root = await fs.promises.realpath(dir.path);
+        const actualPath = await fs.promises.realpath(input.filePath);
+        const actualRelative = path.relative(root, actualPath);
+        if (
+            !actualRelative ||
+            actualRelative === '..' ||
+            actualRelative.startsWith('..' + path.sep) ||
+            path.isAbsolute(actualRelative)
+        )
+            throw new TransferError('OUTPUT_OUTSIDE_RECORDED_DIR', 409);
+        const before = await fs.promises.lstat(input.filePath);
         const verified = await TransferRegistrar.verifyFile(input.filePath, input.expectedBytes, input.expectedSha256);
 
         const tsInfo = await this.analyzeTs(input.filePath);
@@ -105,6 +123,18 @@ export default class TransferRegistrar implements ITransferRegistrar {
 
         let videoFileId: apid.VideoFileId;
         try {
+            await assertStorageMount(dir);
+            const latest = await fs.promises.lstat(input.filePath);
+            if (
+                !latest.isFile() ||
+                latest.dev !== before.dev ||
+                latest.ino !== before.ino ||
+                latest.size !== verified.bytes ||
+                latest.mtimeMs !== before.mtimeMs ||
+                latest.ctimeMs !== before.ctimeMs ||
+                (await fs.promises.realpath(input.filePath)) !== actualPath
+            )
+                throw new TransferError('VERIFY_FILE_CHANGED', 409);
             videoFileId = await this.recordedManage.addVideoFile({
                 recordedId,
                 parentDirectoryName: dir.name,
@@ -114,8 +144,9 @@ export default class TransferRegistrar implements ITransferRegistrar {
                 isExternalFile: false,
             });
         } catch (err: unknown) {
-            // 新規に作った録画だけ戻す (既存の録画へ追加する途中の失敗では既存の行を消さない)
-            if (isNewRecorded === true) await this.recordedManage.delete(recordedId).catch(() => {});
+            // DB応答不明時に登録済みファイルを消さない。新規行も手動確認用に保持する。
+            if (isNewRecorded === true)
+                this.log.system.warn(`preserve transfer registration for review: ${recordedId}`);
             throw err;
         }
         this.recordedEvent.emitAddUploadedVideoFile(videoFileId, isNewRecorded, recordedId);
@@ -141,7 +172,7 @@ export default class TransferRegistrar implements ITransferRegistrar {
     ): Promise<{ bytes: number; sha256: string }> {
         let stats: fs.Stats;
         try {
-            stats = await fs.promises.stat(filePath);
+            stats = await fs.promises.lstat(filePath);
         } catch {
             throw new TransferError('FILE_MISSING', 409);
         }
@@ -152,27 +183,37 @@ export default class TransferRegistrar implements ITransferRegistrar {
             throw new TransferError('VERIFY_SIZE_MISMATCH', 409);
         }
 
-        const sha256 = await TransferRegistrar.hashFile(filePath);
+        const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+        const handle = await fs.promises.open(filePath, flags);
+        let sha256: string;
+        try {
+            const opened = await handle.stat();
+            const same = (stat: fs.Stats): boolean =>
+                stat.isFile() &&
+                stat.dev === stats.dev &&
+                stat.ino === stats.ino &&
+                stat.size === stats.size &&
+                stat.mtimeMs === stats.mtimeMs &&
+                stat.ctimeMs === stats.ctimeMs;
+            if (!same(opened)) throw new TransferError('VERIFY_FILE_CHANGED', 409);
+            const hash = crypto.createHash('sha256');
+            for await (const chunk of handle.createReadStream({
+                autoClose: false,
+                highWaterMark: TransferRegistrar.HASH_CHUNK_BYTES,
+            })) {
+                hash.update(chunk);
+            }
+            if (!same(await handle.stat()) || !same(await fs.promises.lstat(filePath)))
+                throw new TransferError('VERIFY_FILE_CHANGED', 409);
+            sha256 = hash.digest('hex');
+        } finally {
+            await handle.close();
+        }
         if (expectedSha256 !== null && expectedSha256.toLowerCase() !== sha256) {
             throw new TransferError('VERIFY_SHA256_MISMATCH', 409);
         }
 
         return { bytes: stats.size, sha256 };
-    }
-
-    /**
-     * ファイルの SHA-256 (16 進) を求める。ストリームで読むので大きなファイルでもメモリを使わない
-     * @param filePath: string
-     * @return Promise<string>
-     */
-    private static hashFile(filePath: string): Promise<string> {
-        return new Promise<string>((resolve, reject) => {
-            const hash = crypto.createHash('sha256');
-            const stream = fs.createReadStream(filePath, { highWaterMark: TransferRegistrar.HASH_CHUNK_BYTES });
-            stream.on('data', chunk => hash.update(chunk));
-            stream.on('error', reject);
-            stream.on('end', () => resolve(hash.digest('hex')));
-        });
     }
 
     /**

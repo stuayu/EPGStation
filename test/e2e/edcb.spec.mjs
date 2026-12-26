@@ -977,3 +977,32 @@ for (const width of [320, 390]) {
         await expectNoPageOverflow(page);
     });
 }
+
+test('EDCB new reservation advanced options are sent atomically on mobile', async ({page,mockApi})=>{
+    await page.clock.install({time:now});
+    stubGuidePage(mockApi,{status:controlStatus,reserves:{reserves:[]},schedule:guideSchedule(3011)});
+    mockApi.set('GET /api/reminders/program/3011',{json:{reminder:null}});
+    mockApi.set('GET /api/edcb/control/tuners',{json:{now,hours:1,tuners:[{tunerId:123,name:'Test tuner',reserveCount:0,inUse:false,reserves:[]}]}});
+    mockApi.set('POST /api/edcb/control/reserves',{status:201,json:{reserveId:106}});
+    await page.setViewportSize({width:390,height:800});
+    await page.goto('/#/guide');
+    await page.locator('[data-program-id="3011"]').click();
+    const dialog=page.getByRole('dialog');
+    await dialog.getByRole('button',{name:'録画先 EDCB'}).click();
+    await dialog.getByRole('button',{name:'EDCB 録画設定',exact:true}).click();
+    await dialog.getByRole('combobox',{name:'EDCB 録画モード',exact:true}).press('ArrowDown');
+    await page.getByRole('option',{name:'全サービス',exact:true}).click();
+    await dialog.getByRole('checkbox',{name:'ワンセグも録画'}).check();
+    await dialog.getByRole('button',{name:'チューナー一覧を取得'}).click();
+    await expect(dialog.getByText('チューナー 1 件取得済み',{exact:true})).toBeVisible();
+    await dialog.getByRole('combobox',{name:'EDCB チューナー',exact:true}).press('ArrowDown');
+    await page.getByRole('option',{name:'Test tuner (#123)',exact:true}).click();
+    await dialog.getByRole('checkbox',{name:'録画マージンを指定'}).check();
+    await dialog.getByRole('spinbutton',{name:'EDCB 開始マージン (秒)'}).fill('15');
+    await dialog.getByRole('spinbutton',{name:'EDCB 終了マージン (秒)'}).fill('30');
+    const posts=captureRequests(page,'POST','/api/edcb/control/reserves');
+    await dialog.getByRole('button',{name:'EDCB で予約',exact:true}).click();
+    await expect.poll(()=>posts.length).toBe(1);
+    expect(posts[0].body).toEqual({programId:3011,priority:2,recMode:0,serviceDataMode:'default',
+        tuijyuu:true,pittari:false,continueRec:false,partialRec:true,tunerId:123,startMarginSec:15,endMarginSec:30});
+});

@@ -73,6 +73,9 @@
                                             / 受信断 {{ transportGaps.length }} 回・計 {{ formattedGapDuration }}
                                         </span>
                                         <div v-if="recorded.recordedItem.endReason" class="text-body-2">終了理由: {{ reasonLabel(recorded.recordedItem.endReason) }}</div>
+                                        <div v-if="recorded.recordedItem.endReason === 'storage-segmented'" class="text-body-2">
+                                            元TSは分割前の部分です。検証済み派生ファイルがある場合は選択して再生してください。欠落・字幕・データ放送は復元されません。
+                                        </div>
                                     </v-alert>
                                     <div class="text-body-2 mt-2 font-weight-light drop" v-bind:class="{ droped: recorded.display.hasDrop === true }" v-on:click="showDropLog">
                                         {{ recorded.display.drop }}
@@ -113,6 +116,7 @@
                                             <RecordedDetailStopEncodeButton :recordedItem="recorded.recordedItem" v-on:stopEncode="stopEncode"></RecordedDetailStopEncodeButton>
                                         </div>
                                         <RecordedDetailKodiButton :recordedItem="recorded.recordedItem" :videoFiles="recorded.display.videoFiles"></RecordedDetailKodiButton>
+                                        <RecordedDownloadShareDialog :recorded-item="recorded.recordedItem"></RecordedDownloadShareDialog>
                                         <OfflineVideoDownloadDialog
                                             :recordedItem="recorded.recordedItem"
                                             :videoFiles="recorded.display.videoFiles ?? []"
@@ -193,6 +197,7 @@ import RecordedDetailSelectStreamDialog from '@/components/recorded/detail/Recor
 import RecordedDetailSeries from '@/components/recorded/detail/RecordedDetailSeries.vue';
 import RecordedDetailStopEncodeButton from '@/components/recorded/detail/RecordedDetailStopEncodeButton.vue';
 import OfflineVideoDownloadDialog from '@/components/recorded/detail/OfflineVideoDownloadDialog.vue';
+import RecordedDownloadShareDialog from '@/components/recorded/detail/RecordedDownloadShareDialog.vue';
 import OfflineDownloadBadge from '@/components/recorded/OfflineDownloadBadge.vue';
 import RecordedQualityOverlay from '@/components/recorded/RecordedQualityOverlay.vue';
 import type { OfflineVideoRecord } from '@/services/OfflineVideoStorage';
@@ -229,6 +234,7 @@ import IRecordedDetailState from '../model/state/recorded/detail/IRecordedDetail
         RecordedDetailSeries,
         DropLogDialog,
         OfflineVideoDownloadDialog,
+        RecordedDownloadShareDialog,
         OfflineDownloadBadge,
         RecordedQualityOverlay,
     },

@@ -32,6 +32,7 @@ const sendThenReset = (nPackets, partialBytes, options = {}) => ({ type: 'sendTh
 const sendThenEnd = (nPackets, options = {}) => ({ type: 'sendThenEnd', nPackets, ...options });
 const sendAndHold = (nPackets = 0, options = {}) => ({ type: 'sendAndHold', nPackets, ...options });
 const sendThenHold = (nPackets = 0, options = {}) => ({ type: 'sendThenHold', nPackets, ...options });
+const sendContinuous = (nPackets, options = {}) => ({ type: 'sendContinuous', nPackets, ...options });
 const status = code => ({ type: 'status', code });
 
 class MirakurunRecordingStub {
@@ -69,6 +70,22 @@ class MirakurunRecordingStub {
             } else if (script.type === 'sendThenEnd') {
                 response.writeHead(200, { 'content-type': 'video/mp2t' });
                 response.end(tsPackets(script.nPackets, script));
+            } else if (script.type === 'sendContinuous') {
+                response.writeHead(200, { 'content-type': 'video/mp2t' });
+                this.#held.add(response);
+                let cc = script.cc ?? 0;
+                const write = () => {
+                    if (response.destroyed) return;
+                    response.write(tsPackets(script.nPackets, { ...script, cc }));
+                    cc += script.nPackets;
+                };
+                if (script.prefix) response.write(script.prefix);
+                write();
+                const interval = setInterval(write, script.intervalMs ?? 25);
+                response.once('close', () => {
+                    clearInterval(interval);
+                    this.#held.delete(response);
+                });
             } else if (script.type === 'sendThenHold') {
                 response.writeHead(200, { 'content-type': 'video/mp2t' });
                 response.write(tsPackets(script.nPackets ?? 0, script));
@@ -102,4 +119,4 @@ class MirakurunRecordingStub {
     }
 }
 
-module.exports = { MirakurunRecordingStub, tsPackets, sendThenReset, sendThenEnd, sendAndHold, sendThenHold, status };
+module.exports = { MirakurunRecordingStub, tsPackets, sendThenReset, sendThenEnd, sendAndHold, sendThenHold, sendContinuous, status };

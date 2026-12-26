@@ -288,12 +288,19 @@ export default class BackendHealthMonitor implements IBackendHealthMonitor {
      * 試験の開始を記録する
      * @param backendId: string
      */
-    public beginStreamAttempt(backendId: string): boolean {
+    public beginStreamAttempt(backendId: string, owner?: symbol): boolean {
         const runtime = this.getRuntime(backendId);
         const now = Date.now();
         if (!runtime.breaker.canAttempt(now) || !runtime.statusBreaker.canAttempt(now)) return false;
-        runtime.statusBreaker.beginAttempt(now);
-        return runtime.breaker.beginAttempt(now);
+        runtime.statusBreaker.beginAttempt(now, owner);
+        return runtime.breaker.beginAttempt(now, owner);
+    }
+
+    public cancelStreamAttempt(backendId: string, owner: symbol): void {
+        const runtime = this.getRuntime(backendId);
+        const streamReleased = runtime.breaker.cancelAttempt(owner);
+        const statusReleased = runtime.statusBreaker.cancelAttempt(owner);
+        if (streamReleased || statusReleased) this.publish(backendId);
     }
 
     /**

@@ -1,5 +1,6 @@
 import * as child_process from 'child_process';
 import * as path from 'path';
+import { onChildClosed } from './util/ServiceLifetime';
 import 'reflect-metadata';
 import { install } from 'source-map-support';
 import IEPGUpdateExecutorManageModel from './model/epgUpdater/IEPGUpdateExecutorManageModel';
@@ -27,7 +28,17 @@ import ISeriesMetadataFiller from './model/series/ISeriesMetadataFiller';
 import IRecordingManageModel from './model/operator/recording/IRecordingManageModel';
 import IReservationManageModel from './model/operator/reservation/IReservationManageModel';
 import IStorageManageModel from './model/operator/storage/IStorageManageModel';
-import { isShuttingDown, killAllChildProcesses, registerChildProcess } from './util/ChildProcessRegistry';
+import StoragePublishRetryModel from './model/operator/storage/StoragePublishRetryModel';
+import { RecordingReferenceJournal } from './model/operator/storage/RecordingReferenceJournal';
+import { referenceBootIdentity } from './model/operator/storage/ReferenceBootIdentity';
+import { acquireOperatorLockOrContinue } from './model/operator/storage/OperatorLock';
+import { recordingFileReferences } from './model/operator/storage/RecordingFileReferences';
+import {
+    beginChildShutdown,
+    isShuttingDown,
+    killAllChildProcesses,
+    registerChildProcess,
+} from './util/ChildProcessRegistry';
 import { createOperatorShutdownHandler } from './util/OperatorShutdown';
 import telemetry from './model/observability/Telemetry';
 install();
@@ -81,6 +92,11 @@ const init = async () => {
         }
     }
 
+    // 別の Operator が稼働中なら録画・Service・外部接続処理を起動しない。
+    await acquireOperatorLockOrContinue(path.join(__dirname, '..', 'data', 'operator-lock.db'), message =>
+        log.system.warn(message),
+    );
+
     // uid, gid が設定されてから再度 log 再設定
     logger.initialize(path.join(__dirname, '..', 'config', 'operatorLogConfig.yml'));
 
@@ -91,6 +107,23 @@ const init = async () => {
 
     // wait DB (DB は必須依存のため接続できるまで待ち続ける)
     await connectionChecker.checkDB();
+    // Before startup recovery or any Service IPC grant, restore unacknowledged references.
+    recordingFileReferences.onFailure = err => {
+        log.system.warn('Recording reference journal failed; reference protection disabled');
+        log.system.warn(err);
+    };
+    try {
+        recordingFileReferences.initializeJournal(
+            new RecordingReferenceJournal(
+                path.join(__dirname, '..', 'data', 'recording-reference-journal.db'),
+                referenceBootIdentity(),
+            ),
+        );
+    } catch (err) {
+        recordingFileReferences.failJournal();
+        log.system.warn('Recording reference journal unavailable; reference protection disabled');
+        log.system.warn(err);
+    }
 
     // 画面から変更された設定 (config.yml への重ね書き) を適用する。
     // 多くのモデルはコンストラクタで config を読むため、モデル構築より先に済ませる
@@ -259,19 +292,15 @@ const runService = async () => {
 
     // 終了したら再起動
     const log = container.get<ILoggerModel>('ILoggerModel').getLogger();
-    child.once('exit', () => {
-        // 自分から止めた場合は再起動しない (後継プロセスの Service とポートを取り合ってしまう)
-        if (isShuttingDown() === true) return;
-
-        log.system.fatal('service process is down');
-        log.system.fatal('restart service');
-        runService();
-    });
-    child.once('error', () => {
-        if (isShuttingDown() === true) return;
-
-        runService();
-    });
+    onChildClosed(
+        child,
+        isShuttingDown,
+        () => {
+            log.system.warn('service process closed; restarting');
+            void runService();
+        },
+        err => log.system.error(err),
+    );
 
     // buffer が埋まらないようにする
     if (child.stdout !== null) {
@@ -300,6 +329,7 @@ const cleanup = async () => {
     await recordingManager.cleanup();
     await reservationManageModel.cleanup();
     await recordingManager.setupStartupTimers();
+    container.get<StoragePublishRetryModel>('StoragePublishRetryModel').start();
 };
 
 /** Operator 停止時に録画 sink を flush してから子プロセスを止める。 */
@@ -307,7 +337,11 @@ const installShutdownHandlers = (): void => {
     const log = container.get<ILoggerModel>('ILoggerModel').getLogger();
     const shutdown = createOperatorShutdownHandler(
         async signal => {
+            beginChildShutdown();
             log.system.info(`Operator shutdown requested: ${signal}`);
+            container.get<import('./model/operator/power/IPowerManageModel').default>('IPowerManageModel').stop();
+            container.get<StoragePublishRetryModel>('StoragePublishRetryModel').stop();
+            container.get<IStorageManageModel>('IStorageManageModel').stop();
             await container.get<IRecordingManageModel>('IRecordingManageModel').shutdown();
             container.get<import('./model/torne/IToruCountManageModel').default>('IToruCountManageModel').stop();
             await container

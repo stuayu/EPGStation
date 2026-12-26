@@ -24,7 +24,7 @@ test('候補抽出は input-side seek で全区間デコードを行わない', 
         const child = childProcess();
         process.nextTick(() => {
             child.stdout.write(Buffer.alloc(FRAME_BYTES));
-            child.emit('exit', 0);
+            child.emit('close', 0);
         });
         return child;
     });
@@ -49,7 +49,7 @@ test('Managerで確定した候補配列をそのまま抽出する', async () =
         const child = childProcess();
         process.nextTick(() => {
             child.stdout.write(Buffer.alloc(FRAME_BYTES));
-            child.emit('exit', 0);
+            child.emit('close', 0);
         });
         return child;
     });
@@ -68,7 +68,7 @@ test('候補抽出の同時実行数は3以下', async () => {
         waiting.push(() => {
             active--;
             child.stdout.write(Buffer.alloc(FRAME_BYTES));
-            child.emit('exit', 0);
+            child.emit('close', 0);
         });
         return child;
     });
@@ -90,10 +90,10 @@ test('一部候補が失敗しても成功フレームを時刻順で返す', as
         process.nextTick(() => {
             if (timestamp === 50) {
                 child.stderr.write('broken frame');
-                child.emit('exit', 1);
+                child.emit('close', 1);
             } else {
                 child.stdout.write(Buffer.alloc(FRAME_BYTES));
-                child.emit('exit', 0);
+                child.emit('close', 0);
             }
         });
         return child;
@@ -106,7 +106,7 @@ test('一部候補が失敗しても成功フレームを時刻順で返す', as
 test('全候補失敗時だけ抽出を reject する', async () => {
     const extractor = new ThumbnailExtractor(() => {
         const child = childProcess();
-        process.nextTick(() => child.emit('exit', 1));
+        process.nextTick(() => child.emit('close', 1));
         return child;
     });
     await assert.rejects(extractor.extract('ffmpeg', 'input.ts', 100, 3), /ThumbnailExtractorAllCandidatesFailed/);
@@ -116,7 +116,7 @@ test('候補がtimeoutした場合はプロセスを停止して一度だけreje
     let killed = 0;
     const extractor = new ThumbnailExtractor(() => {
         const child = childProcess();
-        child.kill = () => { killed++; return true; };
+        child.kill = () => { killed++; setImmediate(() => child.emit('close', null)); return true; };
         return child;
     });
     await assert.rejects(extractor.extract('ffmpeg', 'input.ts', 100, 1, 5, 5), /ThumbnailExtractorAllCandidatesFailed/);
@@ -138,4 +138,20 @@ test('候補探索範囲は既定20分、設定上限、0なら全編で解決�
     assert.equal(resolveThumbnailSearchDuration(3600, 0), 3600);
     assert.equal(resolveThumbnailSearchDuration(3600, -1), 3600);
     assert.equal(resolveThumbnailSearchDuration(Number.NaN, 1200), 0);
+});
+
+test('候補抽出timeoutはkill要求だけで終了せず、実closeまで待つ',async()=>{
+    const child=childProcess();
+    let killed=false,settled=false;
+    child.kill=signal=>{assert.equal(signal,'SIGKILL');killed=true;return true;};
+    const extractor=new ThumbnailExtractor(()=>child);
+    const pending=extractor.extract('ffmpeg','input.ts',100,1,5,5);
+    const outcome=pending.catch(e=>e).then(e=>{settled=true;return e;});
+    for(let i=0;!killed&&i<100;i++)await new Promise(r=>setTimeout(r,2));
+    assert.equal(killed,true);
+    child.emit('exit',null);
+    await new Promise(r=>setImmediate(r));
+    assert.equal(settled,false);
+    child.emit('close',null);
+    assert.match((await outcome).message,/ThumbnailExtractorAllCandidatesFailed/);
 });

@@ -188,3 +188,67 @@ test('取得前に中止された要求は候補を試さず例外にする', as
     await assert.rejects(creator.getStream(reserve(), controller.signal));
     assert.equal(calls.length, 0);
 });
+
+test('単独・最後の候補の接続にも期限を設け、遅延応答を破棄する', async () => {
+    for (const shareUpstreamStream of [false, true]) {
+        let finish;
+        const late = upstream();
+        const provider = { id: 'default', getServiceStream: () => new Promise(resolve => { finish = resolve; }) };
+        const { router } = makeRouter([provider], { additional: false });
+        const creator = makeCreator({ router, shareUpstreamStream, recording: { connectTimeoutMs: 1000 } });
+        await assert.rejects(creator.getStream(reserve()), /RecordingConnectTimeout:1000ms/);
+        finish(late);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(late.destroyed, true);
+    }
+});
+
+test('共有上流の片方をキャンセルしても他の予約の枝を失わない', async () => {
+    let finish;
+    let calls = 0;
+    const source = upstream();
+    const provider = { id: 'default', getServiceStream: () => {
+        calls++;
+        return new Promise(resolve => { finish = resolve; });
+    }};
+    const { router } = makeRouter([provider], { additional: false });
+    const creator = makeCreator({ router, shareUpstreamStream: true });
+    const controller = new AbortController();
+    const a = creator.getStream(reserve({ id: 1 }), controller.signal);
+    const b = creator.getStream(reserve({ id: 2 }));
+    controller.abort();
+    await assert.rejects(a, /aborted/);
+    finish(source);
+    const branch = await b;
+    assert.equal(calls, 1);
+    assert.equal(source.destroyed, false);
+    const read = readAll(branch, 3);
+    source.write(Buffer.from([1, 2, 3]));
+    assert.deepEqual([...await read], [1, 2, 3]);
+    branch.destroy();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(source.destroyed, true);
+});
+
+test('予備系の試行中止は障害報告せず所有している試行権を解放する', async () => {
+    const controller = new AbortController();
+    let finish;
+    const late = upstream();
+    const providers = [{ id: 'standby', getServiceStream: () => new Promise(resolve => { finish = resolve; }) }];
+    const {router, reports} = makeRouter(providers);
+    const attempts = new Map();
+    router.beginStreamAttempt = (id, owner) => { attempts.set(id, owner); return true; };
+    router.cancelStreamAttempt = (id, owner) => {
+        assert.equal(attempts.get(id), owner);
+        attempts.delete(id);
+    };
+    const creator = makeCreator({router});
+    const pending = creator.getStream(reserve(), controller.signal);
+    controller.abort();
+    await assert.rejects(pending, /aborted/);
+    assert.equal(attempts.size, 0);
+    assert.deepEqual(reports, []);
+    finish(late);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(late.destroyed, true);
+});

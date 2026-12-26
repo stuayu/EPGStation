@@ -36,6 +36,9 @@ export interface RecordingRetryConfig {
     // エラー時、上記の後に長い間隔で再試行する回数と間隔
     errorRetryCount: number;
     errorRetryIntervalMs: number;
+    connectTimeoutMs: number;
+    tunerBusyGraceMs: number;
+    tunerBusyRetryIntervalMs: number;
 }
 
 export interface FirstDataWaitTimeoutInput {
@@ -56,6 +59,11 @@ export const DEFAULT_RECORDING_RETRY_CONFIG: Readonly<RecordingRetryConfig> = Ob
     errorFastRetryIntervalMs: 5 * 1000,
     errorRetryCount: 27,
     errorRetryIntervalMs: 60 * 1000,
+    // 0 は接続待ちに期限を設けない。未指定の環境は従来どおりの挙動にする
+    connectTimeoutMs: 0,
+    // 未指定は前番組の終了マージン中の短周期再試行に上限を設けない
+    tunerBusyGraceMs: Infinity,
+    tunerBusyRetryIntervalMs: 2_000,
 });
 
 const clamp = (value: unknown, fallback: number, min: number, max: number): number => {
@@ -83,6 +91,9 @@ export const resolveRecordingRetryConfig = (value: unknown): RecordingRetryConfi
             1000,
             60 * 60 * 1000,
         ),
+        connectTimeoutMs: clamp(source.connectTimeoutMs, d.connectTimeoutMs, 1000, 60_000),
+        tunerBusyGraceMs: clamp(source.tunerBusyGraceMs, d.tunerBusyGraceMs, 0, 600_000),
+        tunerBusyRetryIntervalMs: clamp(source.tunerBusyRetryIntervalMs, d.tunerBusyRetryIntervalMs, 500, 60_000),
         errorRetryCount: clamp(source.errorRetryCount, d.errorRetryCount, 0, 1000),
         errorRetryIntervalMs: clamp(source.errorRetryIntervalMs, d.errorRetryIntervalMs, 1000, 60 * 60 * 1000),
     };
@@ -124,6 +135,8 @@ export interface RetryDecisionInput {
     now?: number;
     /** planner が前番組の終了マージンと重複中と判定した場合 */
     marginOverlap?: boolean;
+    /** 録画可能な期限 (終了時刻 + margin) */
+    deadlineAt?: number;
 }
 
 export interface RetryDecision {
@@ -140,15 +153,24 @@ export interface RetryDecision {
  */
 export const decideRecordingRetry = (input: RetryDecisionInput): RetryDecision => {
     const config = input.config;
+    const remaining =
+        input.deadlineAt !== undefined && input.now !== undefined ? input.deadlineAt - input.now : Infinity;
+    if (remaining <= 0 || Number.isNaN(remaining)) return { retry: false, delayMs: 0 };
+    const retry = (delayMs: number): RetryDecision => ({
+        retry: true,
+        delayMs: Math.min(delayMs, remaining),
+    });
 
     // 予約開始前の張り付き中、または前番組の終了マージン中に Mirakurun が
     // 503 を返すのは一時的な tuner 占有。長い通常リトライを使わず短く確認する。
     if (
         input.backendUnavailable === true &&
-        ((input.reserveStartAt !== undefined && input.now !== undefined && input.now < input.reserveStartAt) ||
-            input.marginOverlap === true)
+        input.reserveStartAt !== undefined &&
+        input.now !== undefined &&
+        (input.now < input.reserveStartAt ||
+            (input.marginOverlap === true && input.now - input.reserveStartAt < config.tunerBusyGraceMs))
     ) {
-        return { retry: true, delayMs: 2000 };
+        return retry(config.tunerBusyRetryIntervalMs);
     }
 
     if (input.reason === 'waitingForEvent') {
@@ -157,14 +179,14 @@ export const decideRecordingRetry = (input: RetryDecisionInput): RetryDecision =
 
         // 上限を超えない範囲で次回を刻む
         const rest = config.startWaitLimitMs - input.waitedMs;
-        return { retry: true, delayMs: Math.min(config.startWaitIntervalMs, rest) };
+        return retry(Math.min(config.startWaitIntervalMs, rest));
     }
 
     if (input.errorRetryCount < config.errorFastRetryCount) {
-        return { retry: true, delayMs: config.errorFastRetryIntervalMs };
+        return retry(config.errorFastRetryIntervalMs);
     }
     if (input.errorRetryCount < config.errorFastRetryCount + config.errorRetryCount) {
-        return { retry: true, delayMs: config.errorRetryIntervalMs };
+        return retry(config.errorRetryIntervalMs);
     }
     return { retry: false, delayMs: 0 };
 };

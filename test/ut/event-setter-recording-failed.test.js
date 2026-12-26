@@ -220,7 +220,7 @@ test('録画完了後のルール再評価は待たず、失敗したルール�
 
     assert.deepEqual(updates, [2, 3]);
     assert.equal(thumbnailCount, 1);
-    assert.equal(encodeCount, 1);
+    assert.equal(encodeCount, 0); // finish event is notification only; durable producer owns admission
     assert.deepEqual(logs, ['recording duplicate reevaluation error. ruleId: 2', failure]);
     finishRule3.resolve();
 });

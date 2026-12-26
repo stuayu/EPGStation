@@ -7,6 +7,7 @@ import IProgramDB from '../db/IProgramDB';
 import IChannelDB from '../db/IChannelDB';
 import IConfigFile from '../IConfigFile';
 import IConfiguration from '../IConfiguration';
+import { DirectEncodeMark } from '../service/encode/AutoEncodeHandoff';
 import ILogger from '../ILogger';
 import ILoggerModel from '../ILoggerModel';
 import INotificationDispatcher from '../notification/INotificationDispatcher';
@@ -319,7 +320,8 @@ export default class EventSetter implements IEventSetter {
                         this.log.system.fatal(err);
                     });
                 }
-                this.externalCommandManage.addRecordingFailedCmd(recorded);
+                if (recorded.endReason !== 'storage-segmented')
+                    this.externalCommandManage.addRecordingFailedCmd(recorded);
             }
             void this.notification.dispatch('recording.failed', {
                 reserveId: reserve.id,
@@ -342,6 +344,9 @@ export default class EventSetter implements IEventSetter {
         this.recordingEvent.setFinishRecording(async (reserve, recorded, isNeedDeleteReservation) => {
             const policy = decideRecordingFinishPolicy(
                 (recorded.recordingStatus as RecordingResultStatus | null) ?? null,
+                recorded.endReason === 'storage-publish-failed' ||
+                    recorded.endReason === 'storage-segmented' ||
+                    recorded.videoFiles?.some(file => file.parentDirectoryName === 'tmp') === true,
             );
             if (policy.encode === false && recorded.recordingStatus === 'failed') return;
             if (isNeedDeleteReservation === true) {
@@ -378,49 +383,55 @@ export default class EventSetter implements IEventSetter {
                 this.thumbnailManage.add(recorded.id);
                 for (const videoFile of recorded.videoFiles) this.cmDetectionManage.add(videoFile.id);
 
-                // エンコード追加 1
-                if (reserve.encodeMode1 !== null) {
-                    this.ipc.setEncode({
-                        recordedId: recorded.id,
-                        sourceVideoFileId: recorded.videoFiles[0].id,
-                        parentDir:
-                            reserve.encodeParentDirectoryName1 === null
-                                ? this.config.recorded[0].name
-                                : reserve.encodeParentDirectoryName1,
-                        directory: reserve.encodeDirectory1 === null ? undefined : reserve.encodeDirectory1,
-                        mode: reserve.encodeMode1,
-                        removeOriginal: policy.removeOriginal === 'never' ? false : reserve.isDeleteOriginalAfterEncode,
-                    });
-                }
+                // outbox で確定した依頼はここで再投入しない。参照台帳が使えないときだけ従来どおり依頼する。
+                if ((recorded as DirectEncodeMark).directAutoEncode === true) {
+                    // エンコード追加 1
+                    if (reserve.encodeMode1 !== null) {
+                        this.ipc.setDirectEncode({
+                            recordedId: recorded.id,
+                            sourceVideoFileId: recorded.videoFiles[0].id,
+                            parentDir:
+                                reserve.encodeParentDirectoryName1 === null
+                                    ? this.config.recorded[0].name
+                                    : reserve.encodeParentDirectoryName1,
+                            directory: reserve.encodeDirectory1 === null ? undefined : reserve.encodeDirectory1,
+                            mode: reserve.encodeMode1,
+                            removeOriginal:
+                                policy.removeOriginal === 'never' ? false : reserve.isDeleteOriginalAfterEncode,
+                        });
+                    }
 
-                // エンコード追加 2
-                if (reserve.encodeMode2 !== null) {
-                    this.ipc.setEncode({
-                        recordedId: recorded.id,
-                        sourceVideoFileId: recorded.videoFiles[0].id,
-                        parentDir:
-                            reserve.encodeParentDirectoryName2 === null
-                                ? this.config.recorded[0].name
-                                : reserve.encodeParentDirectoryName2,
-                        directory: reserve.encodeDirectory2 === null ? undefined : reserve.encodeDirectory2,
-                        mode: reserve.encodeMode2,
-                        removeOriginal: policy.removeOriginal === 'never' ? false : reserve.isDeleteOriginalAfterEncode,
-                    });
-                }
+                    // エンコード追加 2
+                    if (reserve.encodeMode2 !== null) {
+                        this.ipc.setDirectEncode({
+                            recordedId: recorded.id,
+                            sourceVideoFileId: recorded.videoFiles[0].id,
+                            parentDir:
+                                reserve.encodeParentDirectoryName2 === null
+                                    ? this.config.recorded[0].name
+                                    : reserve.encodeParentDirectoryName2,
+                            directory: reserve.encodeDirectory2 === null ? undefined : reserve.encodeDirectory2,
+                            mode: reserve.encodeMode2,
+                            removeOriginal:
+                                policy.removeOriginal === 'never' ? false : reserve.isDeleteOriginalAfterEncode,
+                        });
+                    }
 
-                // エンコード追加 3
-                if (reserve.encodeMode3 !== null) {
-                    this.ipc.setEncode({
-                        recordedId: recorded.id,
-                        sourceVideoFileId: recorded.videoFiles[0].id,
-                        parentDir:
-                            reserve.encodeParentDirectoryName3 === null
-                                ? this.config.recorded[0].name
-                                : reserve.encodeParentDirectoryName3,
-                        directory: reserve.encodeDirectory3 === null ? undefined : reserve.encodeDirectory3,
-                        mode: reserve.encodeMode3,
-                        removeOriginal: policy.removeOriginal === 'never' ? false : reserve.isDeleteOriginalAfterEncode,
-                    });
+                    // エンコード追加 3
+                    if (reserve.encodeMode3 !== null) {
+                        this.ipc.setDirectEncode({
+                            recordedId: recorded.id,
+                            sourceVideoFileId: recorded.videoFiles[0].id,
+                            parentDir:
+                                reserve.encodeParentDirectoryName3 === null
+                                    ? this.config.recorded[0].name
+                                    : reserve.encodeParentDirectoryName3,
+                            directory: reserve.encodeDirectory3 === null ? undefined : reserve.encodeDirectory3,
+                            mode: reserve.encodeMode3,
+                            removeOriginal:
+                                policy.removeOriginal === 'never' ? false : reserve.isDeleteOriginalAfterEncode,
+                        });
+                    }
                 }
             }
 

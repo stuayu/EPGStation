@@ -13,6 +13,14 @@ export default class RecordingResultsApiModel implements IRecordingResultsApiMod
     }
 
     /** 録画結果と接続試行を取得する */
+    public async startContinuationMerge(sessionId: number): Promise<apid.ContinuationMergeStatus> {
+        return (await this.repository.post(`/recording-results/${sessionId}/continuation-merge`, {})).data;
+    }
+
+    public async getContinuationMergeStatus(sessionId: number): Promise<apid.ContinuationMergeStatus | undefined> {
+        return (await this.repository.get(`/recording-results/${sessionId}/continuation-merge`)).data.status;
+    }
+
     public async getResult(sessionId: number): Promise<apid.RecordingResultDetail> {
         return (await this.repository.get(`/recording-results/${sessionId}`)).data;
     }

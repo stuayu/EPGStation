@@ -16,6 +16,7 @@
                     <v-tab value="dashboard">ホーム画面</v-tab>
                     <v-tab value="config">設定ファイル</v-tab>
                     <v-tab v-if="isUpdateEnabled === true" value="update">更新</v-tab>
+                    <v-tab v-if="downloadShareEnabled" value="download-share">録画共有</v-tab>
                     <v-tab v-if="isAuthEnabled === true" value="account">アカウント</v-tab>
                 </v-tabs>
                 <v-card-text class="px-0">
@@ -953,6 +954,9 @@
                             </SettingsSection>
                         </v-window-item>
 
+                        <v-window-item v-if="downloadShareEnabled" value="download-share">
+                            <DownloadSharePanel v-if="tab === 'download-share'"></DownloadSharePanel>
+                        </v-window-item>
                         <!-- アカウントタブ: ログインユーザーの管理 (config.yml の auth.enabled が有効なときのみ) -->
                         <v-window-item v-if="isAuthEnabled === true" value="account">
                             <SettingsSection title="ログインユーザー">
@@ -1041,7 +1045,7 @@
                             </SettingsSection>
                         </v-window-item>
                     </v-window>
-                    <div v-if="tab !== 'update' && tab !== 'account' && tab !== 'config' && tab !== 'preset' && tab !== 'dtcp'" class="mt-6">
+                    <div v-if="tab !== 'update' && tab !== 'account' && tab !== 'config' && tab !== 'preset' && tab !== 'dtcp' && tab !== 'download-share'" class="mt-6">
                         <v-btn color="primary" :loading="saving" @click="save">保存</v-btn>
                     </div>
                 </v-card-text>
@@ -1086,6 +1090,7 @@ import DtcpCredentialManager from '@/components/settings/DtcpCredentialManager.v
 import DtcpSourceProfileSettings from '@/components/settings/DtcpSourceProfileSettings.vue';
 import DashboardSystemDefaults from '@/components/dashboard/system/DashboardSystemDefaults.vue';
 import IAuthApiModel, { AuthUserItem } from '@/model/api/auth/IAuthApiModel';
+import DownloadSharePanel from '@/components/settings/DownloadSharePanel.vue';
 import container from '@/model/ModelContainer';
 import IChannelsApiModel from '@/model/api/channels/IChannelsApiModel';
 import ISystemSettingApiModel from '@/model/api/config/ISystemSettingApiModel';
@@ -1139,7 +1144,7 @@ interface ChannelMapEntryForm {
     syobocal: boolean;
 }
 
-@Component({ components: { SettingsSection, TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager, DtcpSourceProfileSettings, SeriesMaintenanceJobPanel, DashboardSystemDefaults } })
+@Component({ components: { SettingsSection, TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager, DtcpSourceProfileSettings, SeriesMaintenanceJobPanel, DashboardSystemDefaults, DownloadSharePanel } })
 class SystemSetting extends Vue {
     // 一括解析ジョブの進捗ポーリング間隔
     private static readonly ANALYZE_JOB_POLLING_INTERVAL = 2000;
@@ -1223,6 +1228,7 @@ class SystemSetting extends Vue {
         'recording.partial',
         'recording.failed',
         'recording.startFailed',
+        'downloadShare.autoRevoked',
         'reserve.added',
         'reserve.updated',
         'reserve.deleted',
@@ -1239,6 +1245,7 @@ class SystemSetting extends Vue {
     authUsers: AuthUserItem[] = [];
     currentUserName = '';
     isAuthEnabled = false;
+    downloadShareEnabled = false;
     // 認証が無効な場合は全員が管理者相当 (従来どおりの動作)
     isAdmin = true;
     newUserName = '';
@@ -1260,6 +1267,7 @@ class SystemSetting extends Vue {
         try {
             const status = await this.authApi.getStatus();
             this.isAuthEnabled = status.enabled;
+            this.downloadShareEnabled = status.downloadShareEnabled === true;
             this.currentUserName = status.user?.name ?? '';
             this.isAdmin = status.enabled === false || status.user?.role === 'admin';
             if (status.enabled === false) return;

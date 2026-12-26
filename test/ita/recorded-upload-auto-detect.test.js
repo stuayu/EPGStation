@@ -258,3 +258,25 @@ test('a collided destination sidecar remains untouched and the original evidence
     assert.deepEqual(JSON.parse(fs.readFileSync(existing, 'utf8')), existingData);
     assert.deepEqual(JSON.parse(fs.readFileSync(evidence, 'utf8')), sourceData);
 });
+
+test('uncertain DB registration during move preserves source and destination', async t => {
+    const dir=mkTmpDir();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+    const source=path.join(dir,'source.ts');
+    fs.writeFileSync(source,Buffer.alloc(376,0x47));
+    const {model}=buildModel({dir});
+    model.videoFileDB.insertOnce=async()=>{throw Error('DB offline');};
+    await assert.rejects(model.addUploadedVideoFile({parentDirectoryName:'recorded',viewName:'saved.ts',fileType:'ts',
+        fileName:'saved.ts',filePath:source}),/DB offline/);
+    assert.equal(fs.statSync(source).size,376);
+    assert.deepEqual(fs.readFileSync(source),fs.readFileSync(path.join(dir,'saved.ts')));
+});
+test('metadata analysis failure after registration never unlinks the registered recording',async t=>{
+    const dir=mkTmpDir();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+    const source=path.join(dir,'source.ts');fs.writeFileSync(source,'original');
+    const {model,state}=buildModel({dir});
+    model.videoFileAnalyzeModel.analyzeAll=async()=>{throw Error('ffprobe failed');};
+    assert.equal(await model.addUploadedVideoFile({parentDirectoryName:'recorded',viewName:'saved.ts',fileType:'ts',
+        fileName:'saved.ts',filePath:source}),500);
+    assert.equal(state.insertedVideoFiles.length,1);
+    assert.equal(fs.readFileSync(path.join(dir,'saved.ts'),'utf8'),'original');
+});

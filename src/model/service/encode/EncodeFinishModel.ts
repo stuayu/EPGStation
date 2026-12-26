@@ -8,6 +8,9 @@ import IVideoFileAnalyzeModel from '../../video/IVideoFileAnalyzeModel';
 import ISocketIOManageModel from '../socketio/ISocketIOManageModel';
 import IEncodeFinishModel from './IEncodeFinishModel';
 
+import { canRemoveOriginalAfterEncode } from '../../video/EncodeOriginalRemovalPolicy';
+export { canRemoveOriginalAfterEncode } from '../../video/EncodeOriginalRemovalPolicy';
+
 @injectable()
 export default class EncodeFinishModel implements IEncodeFinishModel {
     private log: ILogger;
@@ -60,7 +63,8 @@ export default class EncodeFinishModel implements IEncodeFinishModel {
      */
     private async finishEncode(info: FinishEncodeInfo): Promise<void> {
         let newVideoFileId: apid.VideoFileId | null = null;
-        let outputReady = false;
+        let safeToDelete = false;
+        let confirmed = true;
         try {
             if (info.fullOutputPath === null || info.filePath === null) {
                 // update file size
@@ -86,7 +90,6 @@ export default class EncodeFinishModel implements IEncodeFinishModel {
                 // 求める必要があるため、登録直後に TS/ffprobe 解析を実行する。
                 // mp4/mkv 等は TS 解析が自動でスキップされ、ffprobe メタデータだけ保存される。
                 await this.videoFileAnalyzeModel.analyzeAll(id);
-                outputReady = id !== info.videoFileId;
 
                 // 既存サムネイルを削除し、エンコード出力から同じ録画のサムネイルを生成する。
                 try {
@@ -96,26 +99,53 @@ export default class EncodeFinishModel implements IEncodeFinishModel {
                     this.log.encode.error('replace encode thumbnail failed');
                     this.log.encode.error(err);
                 }
+                if (info.removeOriginal && id !== info.videoFileId) {
+                    const source = await this.videoFileAnalyzeModel.analyzeMetadata(info.videoFileId);
+                    const output = await this.videoFileAnalyzeModel.analyzeMetadata(id);
+                    safeToDelete =
+                        source.videoFileId === info.videoFileId &&
+                        output.videoFileId === id &&
+                        canRemoveOriginalAfterEncode(source, output);
+                }
             }
         } catch (err: any) {
+            confirmed = false;
             this.log.encode.error('finish encode error');
             this.log.encode.error(err);
+            // 失敗時は元ファイルに触れず完了通知も出さない。参照は解放し、結果は未確認として返す。
+            try {
+                await info.releaseReference?.();
+            } catch (releaseErr) {
+                this.log.encode.warn(`reference release not confirmed: ${String(releaseErr)}`);
+            }
             this.socket.notifyClient();
             this.encodeEvent.emitErrorEncode();
+            info.acknowledgeOutcome?.(false);
             return;
         }
 
-        if (info.removeOriginal === true && outputReady === true) {
-            // delete source video file
+        try {
+            await info.releaseReference?.();
+        } catch (err) {
+            confirmed = false;
+            safeToDelete = false;
+            this.log.encode.warn(`original retained: reference release not confirmed: ${String(err)}`);
+        }
+
+        if (
+            info.removeOriginal === true &&
+            info.canDeleteOriginal?.() !== false &&
+            safeToDelete &&
+            newVideoFileId !== null
+        ) {
             try {
-                await this.ipc.recorded.deleteVideoFile(info.videoFileId, true);
-            } catch (err: any) {
-                this.log.encode.error('delete source video file failed');
-                this.log.encode.error(err);
-                this.socket.notifyClient();
-                this.encodeEvent.emitErrorEncode();
-                return;
+                await this.ipc.recorded.deleteEncodedOriginal(info.videoFileId, newVideoFileId);
+            } catch (err) {
+                confirmed = false;
+                this.log.encode.warn(`original deletion not acknowledged; inspect before retry: ${String(err)}`);
             }
+        } else if (info.removeOriginal === true) {
+            this.log.encode.warn('original retained: output registration or validation not confirmed');
         }
 
         this.socket.notifyClient();
@@ -126,6 +156,7 @@ export default class EncodeFinishModel implements IEncodeFinishModel {
             videoFileId: newVideoFileId,
             mode: info.mode,
         });
+        info.acknowledgeOutcome?.(confirmed);
     }
 
     /**

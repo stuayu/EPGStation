@@ -1,8 +1,12 @@
+import { onBeforeKillChildren } from '../../util/ChildProcessRegistry';
 import IDlnaSyncModel from '../dlna/sync/IDlnaSyncModel';
 import IDlnaDtcpPlaybackModel, { DlnaDtcpPlaybackStartOption } from '../dlna/playback/IDlnaDtcpPlaybackModel';
 import ITransferJobManageModel from '../transfer/ITransferJobManageModel';
 import { TransferProgressEvent } from '../transfer/TransferTypes';
 import { ChildProcess } from 'child_process';
+import { recordingFileReferences } from '../operator/storage/RecordingFileReferences';
+import IVideoFileDB from '../db/IVideoFileDB';
+import ILoggerModel from '../ILoggerModel';
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../api';
 import IAppSettingChangeEvent from '../event/IAppSettingChangeEvent';
@@ -37,10 +41,10 @@ import {
     NotifyClientMessage,
     NotifyOnAirProgramMessage,
     NotifyProgramUpdatedMessage,
-    PushEncodeMessage,
     RecordedFunctions,
     RecordedTagFunctions,
     RecordingFunctions,
+    PowerActivityMessage,
     ReplayMessage,
     ReserveationFunctions,
     RuleFuntions,
@@ -58,9 +62,11 @@ interface IFunctionIndex {
     [functionName: string]: (msg: SendMessage) => Promise<any>;
 }
 
+const releaseServiceReferences = (): void => recordingFileReferences.releaseServiceOwners();
+
 @injectable()
 export default class IPCServer implements IIPCServer {
-    private powerActivity = {
+    private powerActivity: PowerActivityMessage['value'] = {
         encodeRunningCount: 0,
         encodeWaitingCount: 0,
         liveStreamCount: 0,
@@ -85,6 +91,7 @@ export default class IPCServer implements IIPCServer {
     private updateManage: IUpdateManageModel;
     private eitPresentStore: IEitPresentStore;
     private child: ChildProcess | null = null;
+    private encodeAdmission: 'starting' | 'ready' | 'held' = 'starting';
     private functions: {
         [modelName: string]: IFunctionIndex;
     } = {};
@@ -131,8 +138,21 @@ export default class IPCServer implements IIPCServer {
         this.init();
     }
 
+    /** outbox を使えないときのエンコード依頼。 */
+    public setDirectEncode(addOption: apid.AddEncodeProgramOption): void {
+        if (this.child === null) {
+            throw new Error('ChildIsNull');
+        }
+        this.child.send(<any>{ type: 'pushEncodeDirect', value: addOption });
+    }
+
     public register(child: ChildProcess): void {
+        recordingFileReferences.registerServiceOwner(child);
+        // Operator が自分で Service を止める場合は異常終了ではないので、止める前に参照を解放する
+        onBeforeKillChildren(releaseServiceReferences);
         this.child = child;
+        this.encodeAdmission = 'starting';
+        this.powerActivity.updatedAt = 0;
         const healthMonitor = container.isBound('IBackendHealthMonitor')
             ? container.get<IBackendHealthMonitor>('IBackendHealthMonitor')
             : undefined;
@@ -140,7 +160,20 @@ export default class IPCServer implements IIPCServer {
             if (this.child === child && child.connected === true)
                 child.send({ type: 'notifyBackendHealth', value }, () => {});
         });
-        child.once('exit', () => {
+        child.once('exit', (code: number | null) => {
+            // 正常終了した Service の参照は残さない。異常終了は子プロセスの生死が分からないので保留する。
+            if (code === 0) recordingFileReferences.releaseServiceOwner(child);
+            else recordingFileReferences.retireServiceOwner(child);
+            const retired = recordingFileReferences.retiredStatus();
+            if ((retired.all || retired.recordedIds.length > 0) && container.isBound('ILoggerModel')) {
+                container
+                    .get<ILoggerModel>('ILoggerModel')
+                    .getLogger()
+                    .system.error(
+                        'Service exited with unconfirmed recording references; destructive operations held: ' +
+                            JSON.stringify(retired),
+                    );
+            }
             if (this.child !== child) return;
             this.child = null;
             this.powerActivity.updatedAt = 0;
@@ -149,6 +182,53 @@ export default class IPCServer implements IIPCServer {
 
         this.child.on('message', async (msg: SendMessage) => {
             if (this.child !== child) return;
+            if ((<any>msg).type === 'encodeAdmission') {
+                if (!child.connected || this.encodeAdmission === 'held') return;
+                const state = (<any>msg).state;
+                if ((state !== 'held' && state !== 'ready') || state === this.encodeAdmission) return;
+                this.encodeAdmission = state;
+                return;
+            }
+            if (msg.model === ModelName.recordingFileReference) {
+                const token: unknown = msg.args?.token;
+                let reply: ReplayMessage;
+                if (msg.func === 'retiredStatus')
+                    reply = { id: msg.id, result: recordingFileReferences.retiredStatus() };
+                else if (typeof token !== 'string') reply = { id: msg.id, error: 'InvalidRecordingFileReference' };
+                else if (msg.func === 'acquire') {
+                    const videoFileId: unknown = msg.args?.videoFileId;
+                    try {
+                        if (videoFileId === undefined) {
+                            reply = { id: msg.id, result: recordingFileReferences.acquire(child, token) };
+                        } else if (
+                            typeof videoFileId !== 'number' ||
+                            !Number.isSafeInteger(videoFileId) ||
+                            videoFileId <= 0
+                        ) {
+                            reply = { id: msg.id, error: 'InvalidRecordingFileReference' };
+                        } else {
+                            const resolveScope = async (): Promise<number | null> => {
+                                const video = await container.get<IVideoFileDB>('IVideoFileDB').findId(videoFileId);
+                                // 存在しない動画は従来のAPI側404処理へ。未知の所属は全体参照で保護する。
+                                return video?.isExternalFile === true ? null : (video?.recordedId ?? null);
+                            };
+                            const result = await recordingFileReferences.acquireResolved(child, token, resolveScope);
+                            reply = { id: msg.id, result };
+                        }
+                    } catch {
+                        reply = { id: msg.id, error: 'RecordingFileReferenceLookupFailed' };
+                    }
+                } else if (msg.func === 'release') {
+                    try {
+                        recordingFileReferences.release(child, token);
+                        reply = { id: msg.id };
+                    } catch {
+                        reply = { id: msg.id, error: 'RecordingReferenceJournalUnavailable' };
+                    }
+                } else reply = { id: msg.id, error: 'IPCFunctionError' };
+                this.replay(child, reply);
+                return;
+            }
             if ((<any>msg).type === 'notifyBackendHealth') {
                 healthMonitor?.receiveSharedHealth((<any>msg).value);
                 return;
@@ -172,18 +252,18 @@ export default class IPCServer implements IIPCServer {
                 // 指定された関数が存在するなら実行
                 try {
                     const result = await this.functions[msg.model][msg.func](msg);
-                    this.replay({
+                    this.replay(child, {
                         id: msg.id,
                         result: result,
                     });
                 } catch (err: any) {
-                    this.replay({
+                    this.replay(child, {
                         id: msg.id,
                         error: err.message,
                     });
                 }
             } else {
-                this.replay({
+                this.replay(child, {
                     id: msg.id,
                     error: 'IPCFunctionError',
                 });
@@ -196,9 +276,19 @@ export default class IPCServer implements IIPCServer {
         return this.powerActivity;
     }
 
+    private notify(message: Parameters<ChildProcess['send']>[0]): void {
+        const child = this.child;
+        if (!child?.connected) return;
+        try {
+            child.send(message, () => {});
+        } catch {
+            /* notifications are not replayed to a successor */
+        }
+    }
+
     /** 休止予定を Service の Socket.IO へ転送する */
     public notifyPowerSuspending(value: { action: string; executeAt: number }): void {
-        this.child?.send(<any>{ type: 'notifyPowerSuspending', value });
+        this.notify(<any>{ type: 'notifyPowerSuspending', value });
     }
 
     /**
@@ -209,7 +299,7 @@ export default class IPCServer implements IIPCServer {
             return;
         }
 
-        this.child.send(<any>(<NotifyClientMessage>{
+        this.notify(<any>(<NotifyClientMessage>{
             type: 'notifyClient',
         }));
     }
@@ -223,7 +313,7 @@ export default class IPCServer implements IIPCServer {
             return;
         }
 
-        this.child.send(<any>(<NotifyOnAirProgramMessage>{
+        this.notify(<any>(<NotifyOnAirProgramMessage>{
             type: 'notifyOnAirProgram',
             value: { channelIds },
         }));
@@ -242,7 +332,7 @@ export default class IPCServer implements IIPCServer {
             return;
         }
 
-        this.child.send(<any>(<NotifyProgramUpdatedMessage>{
+        this.notify(<any>(<NotifyProgramUpdatedMessage>{
             type: 'notifyProgramUpdated',
             value: option,
         }));
@@ -255,7 +345,7 @@ export default class IPCServer implements IIPCServer {
     public notifyTransferProgressClient(event: TransferProgressEvent): void {
         if (this.child === null) return;
 
-        this.child.send(<any>{ type: 'notifyTransferProgress', value: event });
+        this.notify(<any>{ type: 'notifyTransferProgress', value: event });
     }
 
     public notifyProgramStartingClient(
@@ -270,40 +360,31 @@ export default class IPCServer implements IIPCServer {
         notificationTargetCount: number,
     ): void {
         if (this.child === null) return;
-        this.child.send(<any>{ type: 'notifyProgramStarting', value: { ...payload, userId, notificationTargetCount } });
+        this.notify(<any>{ type: 'notifyProgramStarting', value: { ...payload, userId, notificationTargetCount } });
     }
 
     /** Service 側へ録画中 EIT[p/f] を転送する */
     public notifyEitPresent(channelId: number, event: EitOnAirRecord): void {
         if (this.child === null) return;
-        this.child.send(<any>{ type: 'notifyEitPresent', value: { channelId, event } });
+        this.notify(<any>{ type: 'notifyEitPresent', value: { channelId, event } });
     }
 
     /**
      * クライアントへエンコードを依頼する
      * @param addOption: apid.AddEncodeProgramOption
      */
-    public setEncode(addOption: apid.AddEncodeProgramOption): void {
-        if (this.child === null) {
-            throw new Error('ChildIsNull');
-        }
-
-        this.child.send(<any>(<PushEncodeMessage>{
-            type: 'pushEncode',
-            value: addOption,
-        }));
-    }
-
     /**
      * 応答メッセージ送信
      * @param msg: ReplayMessage
      */
-    private replay(msg: ReplayMessage): void {
-        if (this.child === null) {
-            throw new Error('IPCSendReplayError');
+    private replay(child: ChildProcess, msg: ReplayMessage): void {
+        // 古いServiceからの非同期操作結果を新しいServiceへ配送しない。
+        if (this.child !== child || !child.connected) return;
+        try {
+            child.send(msg, () => {});
+        } catch {
+            /* disconnect直後は応答不能。操作自体を再実行しない。 */
         }
-
-        this.child.send(msg);
     }
 
     /**
@@ -529,6 +610,17 @@ export default class IPCServer implements IIPCServer {
             return await this.recordedManage.addVideoFile(option);
         };
 
+        index[RecordedFunctions.startContinuationMerge] = async msg =>
+            this.recordedManage.startContinuationMerge(
+                this.getArgsValue<number>(msg, 'recordedId'),
+                this.getArgsValue<number>(msg, 'sessionId'),
+            );
+        index[RecordedFunctions.getContinuationMergeStatus] = async msg =>
+            this.recordedManage.getContinuationMergeStatus(
+                this.getArgsValue<number>(msg, 'recordedId'),
+                this.getArgsValue<number>(msg, 'sessionId'),
+            );
+
         // addUploadedVideoFile
         index[RecordedFunctions.addUploadedVideoFile] = async msg => {
             const option = this.getArgsValue<UploadedVideoFileOption>(msg, 'option');
@@ -548,6 +640,13 @@ export default class IPCServer implements IIPCServer {
             const videoFileId = this.getArgsValue<apid.VideoFileId>(msg, 'videoFileId');
 
             await this.recordedManage.deleteVideoFile(videoFileId);
+        };
+
+        index[RecordedFunctions.deleteEncodedOriginal] = async msg => {
+            await this.recordedManage.deleteEncodedOriginal(
+                this.getArgsValue<number>(msg, 'sourceVideoFileId'),
+                this.getArgsValue<number>(msg, 'outputVideoFileId'),
+            );
         };
 
         // changeProtect

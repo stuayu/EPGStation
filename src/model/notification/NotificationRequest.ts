@@ -16,6 +16,7 @@ namespace NotificationRequestConst {
         'storage.lowSpace',
         'edcb.recordingFailed',
         'edcb.recordingWarning',
+        'downloadShare.autoRevoked',
     ]);
 }
 export function createNotificationEvent(
@@ -76,6 +77,8 @@ function eventTitle(type: NotificationEventType): string {
             return 'EDCB の録画に失敗しました';
         case 'edcb.recordingWarning':
             return 'EDCB の録画に注意が必要です';
+        case 'downloadShare.autoRevoked':
+            return '録画共有リンクを自動失効しました';
         case 'storage.lowSpace':
             return 'ディスク残量が低下しています';
         case 'recording.failed':

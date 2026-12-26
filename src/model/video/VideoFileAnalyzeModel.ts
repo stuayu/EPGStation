@@ -19,6 +19,7 @@ import ITsInfoAnalyzer, { TsInfo } from '../recorded/ts/ITsInfoAnalyzer';
 import TsPlaybackTimeResolver, { TsPlaybackTimeInfo } from '../recorded/ts/TsPlaybackTimeResolver';
 import resolveVideoStartAt from '../../util/VideoStartAtResolver';
 import IVideoFileAnalyzeModel, { TsInfoApplyOption } from './IVideoFileAnalyzeModel';
+import { withVideoAnalysisReference } from './VideoAnalysisReference';
 
 /**
  * 放送局の解決に必要な最小限の情報 (TS 解析結果 / 保存済みの ts_info のどちらからでも作れる)
@@ -102,6 +103,10 @@ export default class VideoFileAnalyzeModel implements IVideoFileAnalyzeModel {
      * @return Promise<apid.VideoFileMetadataResult>
      */
     public async analyzeMetadata(videoFileId: apid.VideoFileId): Promise<apid.VideoFileMetadataResult> {
+        return withVideoAnalysisReference(this.videoFileDB, videoFileId, () => this.analyzeMetadataInner(videoFileId));
+    }
+
+    private async analyzeMetadataInner(videoFileId: apid.VideoFileId): Promise<apid.VideoFileMetadataResult> {
         const video = await this.videoFileDB.findId(videoFileId);
         if (video === null) {
             throw new Error('VideoFileIsUndefined');
@@ -165,6 +170,12 @@ export default class VideoFileAnalyzeModel implements IVideoFileAnalyzeModel {
      * @return Promise<boolean> 解析して保存した場合 true (TS を含まない拡張子の場合は false)
      */
     public async analyzeTsInfo(videoFileId: apid.VideoFileId, option?: TsInfoApplyOption): Promise<boolean> {
+        return withVideoAnalysisReference(this.videoFileDB, videoFileId, () =>
+            this.analyzeTsInfoInner(videoFileId, option),
+        );
+    }
+
+    private async analyzeTsInfoInner(videoFileId: apid.VideoFileId, option?: TsInfoApplyOption): Promise<boolean> {
         const video = await this.videoFileDB.findId(videoFileId);
         if (video === null) {
             throw new Error('VideoFileIsUndefined');
@@ -187,7 +198,7 @@ export default class VideoFileAnalyzeModel implements IVideoFileAnalyzeModel {
         // 録画情報から分かっている service_id を渡す (無い場合のみ TS からの推定へ落ちる)
         const expectedServiceId = await this.resolveExpectedServiceId(video.recordedId);
         const info = await this.tsInfoAnalyzer.analyze(filePath, { expectedServiceId: expectedServiceId ?? undefined });
-        await this.saveTsInfo(videoFileId, info, option);
+        await this.saveTsInfoInner(videoFileId, info, option);
 
         return true;
     }
@@ -221,6 +232,16 @@ export default class VideoFileAnalyzeModel implements IVideoFileAnalyzeModel {
      * @return Promise<void>
      */
     public async saveTsInfo(videoFileId: apid.VideoFileId, info: TsInfo, option?: TsInfoApplyOption): Promise<void> {
+        return withVideoAnalysisReference(this.videoFileDB, videoFileId, () =>
+            this.saveTsInfoInner(videoFileId, info, option),
+        );
+    }
+
+    private async saveTsInfoInner(
+        videoFileId: apid.VideoFileId,
+        info: TsInfo,
+        option?: TsInfoApplyOption,
+    ): Promise<void> {
         await this.videoFileTsInfoDB.upsert(VideoFileAnalyzeModel.toEntity(videoFileId, info));
 
         // BIT が取れていれば放送局の系列情報を更新する (受動収集)

@@ -459,7 +459,14 @@ export default class VideoUtil implements IVideoUtil {
         const timeout = this.getFfprobeTimeoutMs();
 
         return new Promise<string>((resolve, reject) => {
-            execFile(
+            let closed = false;
+            let result: { error: Error | null; stdout: string } | undefined;
+            const finish = (): void => {
+                if (!closed || result === undefined) return;
+                if (result.error !== null) reject(result.error);
+                else resolve(result.stdout);
+            };
+            const child = execFile(
                 this.config.ffprobe,
                 args,
                 {
@@ -472,19 +479,22 @@ export default class VideoUtil implements IVideoUtil {
                         if (err.killed === true || err.code === 'ETIMEDOUT') {
                             const timeoutError = new Error(`ffprobe timed out after ${timeout} ms`);
                             timeoutError.name = 'FfprobeTimeoutError';
-                            reject(timeoutError);
-
+                            result = { error: timeoutError, stdout: '' };
+                            finish();
                             return;
                         }
 
-                        reject(err);
-
-                        return;
+                        result = { error: err, stdout: '' };
+                    } else {
+                        result = { error: null, stdout };
                     }
-
-                    resolve(stdout);
+                    finish();
                 },
             );
+            child.once('close', () => {
+                closed = true;
+                finish();
+            });
         });
     }
 }

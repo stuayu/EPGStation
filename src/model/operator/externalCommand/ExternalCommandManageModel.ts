@@ -1,4 +1,5 @@
-import { spawn } from 'child_process';
+import { spawn, SpawnOptions } from 'child_process';
+import { withLocalRecordingReference } from '../storage/LocalRecordingReference';
 import { inject, injectable } from 'inversify';
 import * as path from 'path';
 import Recorded from '../../../db/entities/Recorded';
@@ -146,7 +147,7 @@ export default class ExternalCommandManageModel implements IExternalCommandManag
      * @param recorded: Recorded
      */
     public addRecordingFinishCmd(recorded: Recorded, finishCommandName: string | null = null): void {
-        this.queue.add<void>(async () => {
+        this.enqueueReferenced(recorded.id, async () => {
             try {
                 const resolved = resolveRecordingFinishCommand(
                     finishCommandName,
@@ -199,7 +200,7 @@ export default class ExternalCommandManageModel implements IExternalCommandManag
      * @param reserve: Reserve
      */
     private addReserve(cmd: string, reserve: Reserve): void {
-        this.queue.add<void>(() => {
+        this.enqueueReferenced(null, () => {
             return this.createReserveCmd(cmd, reserve).catch(err => {
                 this.log.system.error(`execute cmd error: ${cmd}`);
                 this.log.system.error(err);
@@ -213,7 +214,7 @@ export default class ExternalCommandManageModel implements IExternalCommandManag
      * @param reserve: Recorded
      */
     private addRecorded(cmd: string, reserve: Recorded): void {
-        this.queue.add<void>(() => {
+        this.enqueueReferenced(reserve.id, () => {
             return this.createRecordedCmd(cmd, reserve).catch(err => {
                 this.log.system.error(`execute cmd error: ${cmd}`);
                 this.log.system.error(err);
@@ -227,7 +228,7 @@ export default class ExternalCommandManageModel implements IExternalCommandManag
      * @param info OperatorFinishEncodeInfo
      */
     private addFinishEncode(cmd: string, info: OperatorFinishEncodeInfo): void {
-        this.queue.add<void>(() => {
+        this.enqueueReferenced(info.recordedId, () => {
             return this.createFinishEncodeCmd(cmd, info).catch(err => {
                 this.log.system.error(`execute cmd error: ${cmd}`);
                 this.log.system.error(err);
@@ -240,6 +241,13 @@ export default class ExternalCommandManageModel implements IExternalCommandManag
      * @param cmd: string
      * @param reserve: Reserve
      */
+    private enqueueReferenced(recordedId: number | null, job: () => Promise<void>): void {
+        // queue待ちの間も電源・削除抑止。処理が拒否された場合は実行せず明示ログ。
+        void withLocalRecordingReference(recordedId, () => this.queue.add(job), { advisory: true }).catch(err => {
+            this.log.system.error(`external command queue rejected: recordedId=${recordedId}: ${String(err)}`);
+        });
+    }
+
     private async createReserveCmd(cmd: string, reserve: Reserve): Promise<void> {
         this.log.system.info(`execute cmd: ${cmd}`);
 
@@ -247,54 +255,26 @@ export default class ExternalCommandManageModel implements IExternalCommandManag
 
         const channel = await this.channelDB.findId(reserve.channelId);
 
-        return new Promise<void>(resolve => {
-            const child = spawn(cmds.bin, cmds.args, {
-                stdio: 'ignore',
-                env: {
-                    PATH: process.env['PATH'],
-                    ...recordingCommandIdentityEnv(reserve.id, reserve.ruleId),
-                    PROGRAMID: reserve.programId,
-                    CHANNELTYPE: reserve.channelType,
-                    CHANNELID: reserve.channelId,
-                    CHANNELNAME: channel === null ? null : channel.name,
-                    HALF_WIDTH_CHANNELNAME: channel === null ? null : channel.halfWidthName,
-                    STARTAT: reserve.startAt,
-                    ENDAT: reserve.endAt,
-                    DURATION: reserve.endAt - reserve.startAt,
-                    NAME: reserve.name,
-                    HALF_WIDTH_NAME: reserve.halfWidthName,
-                    DESCRIPTION: reserve.description,
-                    HALF_WIDTH_DESCRIPTION: reserve.halfWidthDescription,
-                    EXTENDED: reserve.extended,
-                    HALF_WIDTH_EXTENDED: reserve.halfWidthExtended,
-                },
-            } as any);
-
-            child.on('exit', () => {
-                if (child.exitCode == 0) {
-                    this.log.system.info(`finish: ${cmd}`);
-                } else {
-                    this.log.system.error(`failed: ${cmd}. exit: ${child.exitCode}`);
-                }
-                resolve();
-            });
-
-            child.on('error', err => {
-                this.log.system.error(`failed: ${cmd}`);
-                this.log.system.error(err);
-                resolve();
-            });
-
-            // プロセスの即時終了対応
-            if (ProcessUtil.isExited(child) === true) {
-                child.removeAllListeners();
-                if (child.exitCode === 0) {
-                    this.log.system.info(`finish: ${cmd}`);
-                } else {
-                    this.log.system.error(`failed: ${cmd}`);
-                }
-                resolve();
-            }
+        await this.runCommand(cmd, cmds, {
+            stdio: 'ignore',
+            env: {
+                PATH: process.env['PATH'],
+                ...recordingCommandIdentityEnv(reserve.id, reserve.ruleId),
+                PROGRAMID: reserve.programId,
+                CHANNELTYPE: reserve.channelType,
+                CHANNELID: reserve.channelId,
+                CHANNELNAME: channel === null ? null : channel.name,
+                HALF_WIDTH_CHANNELNAME: channel === null ? null : channel.halfWidthName,
+                STARTAT: reserve.startAt,
+                ENDAT: reserve.endAt,
+                DURATION: reserve.endAt - reserve.startAt,
+                NAME: reserve.name,
+                HALF_WIDTH_NAME: reserve.halfWidthName,
+                DESCRIPTION: reserve.description,
+                HALF_WIDTH_DESCRIPTION: reserve.halfWidthDescription,
+                EXTENDED: reserve.extended,
+                HALF_WIDTH_EXTENDED: reserve.halfWidthExtended,
+            },
         });
     }
 
@@ -304,78 +284,57 @@ export default class ExternalCommandManageModel implements IExternalCommandManag
      * @param recorded: Recorded
      */
     private async createRecordedCmd(cmd: string, recorded: Recorded): Promise<void> {
-        this.log.system.info(`execute cmd: ${cmd}`);
+        return withLocalRecordingReference(
+            recorded.id,
+            async () => {
+                this.log.system.info(`execute cmd: ${cmd}`);
 
-        const cmds = ProcessUtil.parseCmdStr(cmd);
+                if (recorded.endReason === 'storage-segmented') return;
+                const cmds = ProcessUtil.parseCmdStr(cmd);
 
-        const channel = await this.channelDB.findId(recorded.channelId);
+                const channel = await this.channelDB.findId(recorded.channelId);
 
-        return new Promise<void>(async resolve => {
-            const child = spawn(cmds.bin, cmds.args, {
-                stdio: 'ignore',
-                env: {
-                    PATH: process.env['PATH'],
-                    RECORDEDID: recorded.id,
-                    ...recordingCommandIdentityEnv(recorded.reserveId, recorded.ruleId),
-                    PROGRAMID: recorded.programId,
-                    CHANNELTYPE: channel === null ? null : channel.channelType,
-                    CHANNELID: recorded.channelId,
-                    CHANNELNAME: channel === null ? null : channel.name,
-                    HALF_WIDTH_CHANNELNAME: channel === null ? null : channel.halfWidthName,
-                    STARTAT: recorded.startAt,
-                    ENDAT: recorded.endAt,
-                    DURATION: recorded.endAt - recorded.startAt,
-                    RECORDING_STATUS: recorded.recordingStatus ?? 'completed',
-                    END_REASON: recorded.endReason ?? null,
-                    TRANSPORT_GAP_CNT: String(
-                        (recorded as Recorded & { transportGapCount?: number }).transportGapCount ?? 0,
-                    ),
-                    NAME: recorded.name,
-                    HALF_WIDTH_NAME: recorded.halfWidthName,
-                    DESCRIPTION: recorded.description,
-                    HALF_WIDTH_DESCRIPTION: recorded.halfWidthDescription,
-                    EXTENDED: recorded.extended,
-                    HALF_WIDTH_EXTENDED: recorded.halfWidthExtended,
-                    RECPATH:
-                        typeof recorded.videoFiles === 'undefined' || recorded.videoFiles.length < 0
-                            ? null
-                            : await this.videoUtil.getFullFilePathFromId(recorded.videoFiles[0].id),
-                    LOGPATH:
-                        typeof recorded.dropLogFile === 'undefined' || recorded.dropLogFile === null
-                            ? null
-                            : path.join(this.config.dropLog, recorded.dropLogFile.filePath),
-                    ERROR_CNT: recorded.dropLogFile?.errorCnt.toString(10) || null,
-                    DROP_CNT: recorded.dropLogFile?.dropCnt.toString(10) || null,
-                    SCRAMBLING_CNT: recorded.dropLogFile?.scramblingCnt.toString(10) || null,
-                },
-            } as any);
-
-            child.on('exit', () => {
-                if (child.exitCode == 0) {
-                    this.log.system.info(`${cmd} process is fin`);
-                } else {
-                    this.log.system.error(`${cmd} process is error. exit: ${child.exitCode}`);
-                }
-                resolve();
-            });
-
-            child.on('error', err => {
-                this.log.system.error(`${cmd} process is error`);
-                this.log.system.error(String(err));
-                resolve();
-            });
-
-            // プロセスの即時終了対応
-            if (ProcessUtil.isExited(child) === true) {
-                child.removeAllListeners();
-                if (child.exitCode === 0) {
-                    this.log.system.info(`finish: ${cmd}`);
-                } else {
-                    this.log.system.error(`failed: ${cmd}`);
-                }
-                resolve();
-            }
-        });
+                await this.runCommand(cmd, cmds, {
+                    stdio: 'ignore',
+                    env: {
+                        PATH: process.env['PATH'],
+                        RECORDEDID: recorded.id,
+                        ...recordingCommandIdentityEnv(recorded.reserveId, recorded.ruleId),
+                        PROGRAMID: recorded.programId,
+                        CHANNELTYPE: channel === null ? null : channel.channelType,
+                        CHANNELID: recorded.channelId,
+                        CHANNELNAME: channel === null ? null : channel.name,
+                        HALF_WIDTH_CHANNELNAME: channel === null ? null : channel.halfWidthName,
+                        STARTAT: recorded.startAt,
+                        ENDAT: recorded.endAt,
+                        DURATION: recorded.endAt - recorded.startAt,
+                        RECORDING_STATUS: recorded.recordingStatus ?? 'completed',
+                        END_REASON: recorded.endReason ?? null,
+                        TRANSPORT_GAP_CNT: String(
+                            (recorded as Recorded & { transportGapCount?: number }).transportGapCount ?? 0,
+                        ),
+                        NAME: recorded.name,
+                        HALF_WIDTH_NAME: recorded.halfWidthName,
+                        DESCRIPTION: recorded.description,
+                        HALF_WIDTH_DESCRIPTION: recorded.halfWidthDescription,
+                        EXTENDED: recorded.extended,
+                        HALF_WIDTH_EXTENDED: recorded.halfWidthExtended,
+                        RECPATH:
+                            typeof recorded.videoFiles === 'undefined' || recorded.videoFiles.length === 0
+                                ? null
+                                : await this.videoUtil.getFullFilePathFromId(recorded.videoFiles[0].id),
+                        LOGPATH:
+                            typeof recorded.dropLogFile === 'undefined' || recorded.dropLogFile === null
+                                ? null
+                                : path.join(this.config.dropLog, recorded.dropLogFile.filePath),
+                        ERROR_CNT: recorded.dropLogFile?.errorCnt.toString(10) || null,
+                        DROP_CNT: recorded.dropLogFile?.dropCnt.toString(10) || null,
+                        SCRAMBLING_CNT: recorded.dropLogFile?.scramblingCnt.toString(10) || null,
+                    },
+                });
+            },
+            { advisory: true },
+        );
     }
 
     /**
@@ -384,70 +343,106 @@ export default class ExternalCommandManageModel implements IExternalCommandManag
      * @param info OperatorFinishEncodeInfo
      */
     private async createFinishEncodeCmd(cmd: string, info: OperatorFinishEncodeInfo): Promise<void> {
-        this.log.system.info(`execute cmd: ${cmd}`);
+        return withLocalRecordingReference(
+            info.recordedId,
+            async () => {
+                this.log.system.info(`execute cmd: ${cmd}`);
 
-        const cmds = ProcessUtil.parseCmdStr(cmd);
+                const cmds = ProcessUtil.parseCmdStr(cmd);
 
-        // 番組情報を取得する
-        const recorded = await this.recordedDB.findId(info.recordedId);
-        if (recorded === null) {
-            throw new Error('RecordedIsNotFound');
-        }
-
-        // 局を取得する
-        const channel = await this.channelDB.findId(recorded.channelId);
-        if (channel === null) {
-            throw new Error('ChannelIsNotFound');
-        }
-
-        return new Promise<void>(async resolve => {
-            const child = spawn(cmds.bin, cmds.args, {
-                stdio: 'ignore',
-                env: {
-                    PATH: process.env['PATH'],
-                    RECORDEDID: info.recordedId,
-                    ...recordingCommandIdentityEnv(recorded.reserveId, recorded.ruleId),
-                    VIDEOFILEID: info.videoFileId === null ? '' : info.videoFileId,
-                    OUTPUTPATH:
-                        info.videoFileId === null ? null : await this.videoUtil.getFullFilePathFromId(info.videoFileId),
-                    MODE: info.mode,
-                    NAME: recorded.name,
-                    HALF_WIDTH_NAME: recorded.halfWidthName,
-                    DESCRIPTION: recorded.description || '',
-                    HALF_WIDTH_DESCRIPTION: recorded.halfWidthDescription || '',
-                    EXTENDED: recorded.extended || '',
-                    HALF_WIDTH_EXTENDED: recorded.halfWidthExtended || '',
-                    CHANNELID: typeof recorded.channelId === 'number' ? recorded.channelId.toString(10) : '',
-                    CHANNELNAME: typeof channel.name === 'string' ? channel.name : '',
-                    HALF_WIDTH_CHANNELNAME: typeof channel.halfWidthName === 'string' ? channel.halfWidthName : '',
-                },
-            } as any);
-
-            child.on('exit', () => {
-                if (child.exitCode == 0) {
-                    this.log.system.info(`${cmd} process is fin`);
-                } else {
-                    this.log.system.error(`${cmd} process is error. exit: ${child.exitCode}`);
+                // 番組情報を取得する
+                const recorded = await this.recordedDB.findId(info.recordedId);
+                if (recorded === null) {
+                    throw new Error('RecordedIsNotFound');
                 }
-                resolve();
-            });
 
+                if (recorded.endReason === 'storage-segmented') return;
+
+                // 局を取得する
+                const channel = await this.channelDB.findId(recorded.channelId);
+                if (channel === null) {
+                    throw new Error('ChannelIsNotFound');
+                }
+
+                await this.runCommand(cmd, cmds, {
+                    stdio: 'ignore',
+                    env: {
+                        PATH: process.env['PATH'],
+                        RECORDEDID: info.recordedId,
+                        ...recordingCommandIdentityEnv(recorded.reserveId, recorded.ruleId),
+                        VIDEOFILEID: info.videoFileId === null ? '' : info.videoFileId,
+                        OUTPUTPATH:
+                            info.videoFileId === null
+                                ? null
+                                : await this.videoUtil.getFullFilePathFromId(info.videoFileId),
+                        MODE: info.mode,
+                        NAME: recorded.name,
+                        HALF_WIDTH_NAME: recorded.halfWidthName,
+                        DESCRIPTION: recorded.description || '',
+                        HALF_WIDTH_DESCRIPTION: recorded.halfWidthDescription || '',
+                        EXTENDED: recorded.extended || '',
+                        HALF_WIDTH_EXTENDED: recorded.halfWidthExtended || '',
+                        CHANNELID: typeof recorded.channelId === 'number' ? recorded.channelId.toString(10) : '',
+                        CHANNELNAME: typeof channel.name === 'string' ? channel.name : '',
+                        HALF_WIDTH_CHANNELNAME: typeof channel.halfWidthName === 'string' ? channel.halfWidthName : '',
+                    },
+                });
+            },
+            { advisory: true },
+        );
+    }
+    /** spawn/error/closeを1回だけ処理。タイムアウト後もcloseが確認されるまで参照を解放しない。 */
+    private async runCommand(
+        cmd: string,
+        parsed: ReturnType<typeof ProcessUtil.parseCmdStr>,
+        options: Omit<SpawnOptions, 'env'> & { env: Record<string, unknown> },
+    ): Promise<void> {
+        const configured = this.config.recording?.externalCommandTimeoutSec;
+        // 未設定は無期限 (従来どおり)
+        const timeoutMs =
+            typeof configured === 'number' && Number.isFinite(configured)
+                ? Math.max(10, Math.min(86400, Math.round(configured))) * 1000
+                : null;
+        await new Promise<void>((resolve, reject) => {
+            const env = Object.fromEntries(
+                Object.entries(options.env)
+                    .filter(([, v]) => v !== undefined)
+                    .map(([k, v]) => [k, String(v)]),
+            );
+            const child = spawn(parsed.bin, parsed.args, { ...options, env });
+            let killTimer: NodeJS.Timeout | undefined;
+            let timedOut = false;
+            let failure: Error | null = null;
             child.on('error', err => {
-                this.log.system.error(`${cmd} process is error`);
-                this.log.system.error(String(err));
-                resolve();
+                failure = err;
             });
-
-            // プロセスの即時終了対応
-            if (ProcessUtil.isExited(child) === true) {
-                child.removeAllListeners();
-                if (child.exitCode === 0) {
-                    this.log.system.info(`finish: ${cmd}`);
-                } else {
-                    this.log.system.error(`failed: ${cmd}`);
+            const expire = (): void => {
+                timedOut = true;
+                try {
+                    child.kill('SIGTERM');
+                } catch {
+                    /* close確認まで保持 */
                 }
-                resolve();
-            }
+                killTimer = setTimeout(() => {
+                    try {
+                        child.kill('SIGKILL');
+                    } catch {
+                        /* close確認まで保持 */
+                    }
+                }, 5000);
+            };
+            const timer = timeoutMs === null ? undefined : setTimeout(expire, timeoutMs);
+            child.once('close', (code, signal) => {
+                clearTimeout(timer);
+                if (killTimer !== undefined) clearTimeout(killTimer);
+                if (failure !== null) reject(failure);
+                else if (timedOut) reject(new Error('ExternalCommandTimeout'));
+                else if (code !== 0) reject(new Error(`ExternalCommandExit: ${code ?? signal}`));
+                else {
+                    this.log.system.info(`finish: ${cmd}`);
+                    resolve();
+                }
+            });
         });
     }
 }

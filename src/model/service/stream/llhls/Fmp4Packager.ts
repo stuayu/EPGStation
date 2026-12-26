@@ -24,6 +24,7 @@ class Fmp4Packager extends stream.Writable implements IFmp4Packager {
     private log: ILogger | null;
     private partsPerSegment: number;
     private mode: Fmp4PackagerMode;
+    private readonly strictFinalization: boolean;
 
     // 受信したが未処理のバイト列
     private buffer: Buffer = Buffer.alloc(0);
@@ -114,6 +115,7 @@ class Fmp4Packager extends stream.Writable implements IFmp4Packager {
                 ? option.partsPerSegment
                 : Fmp4Packager.DEFAULT_PARTS_PER_SEGMENT;
         this.mode = option.mode ?? 'live';
+        this.strictFinalization = option.strictFinalization === true;
     }
 
     /**
@@ -1360,6 +1362,18 @@ class Fmp4Packager extends stream.Writable implements IFmp4Packager {
             return;
         }
 
+        if (
+            this.strictFinalization &&
+            (this.phase !== 'streaming' ||
+                this.buffer.length !== 0 ||
+                this.pendingUnknownSizeBox !== null ||
+                this.pendingMoof !== null ||
+                this.multiTrack)
+        ) {
+            this.haltWithError('strict fMP4 finalization rejected incomplete or unsupported input');
+            return;
+        }
+
         // size == 0 (末尾まで) の box が保留されていた場合、残りバッファ全体をその box として扱う
         if (this.pendingUnknownSizeBox !== null) {
             const { type, headerSize } = this.pendingUnknownSizeBox;
@@ -1404,6 +1418,13 @@ class Fmp4Packager extends stream.Writable implements IFmp4Packager {
         for (const slot of this.slotQueue) {
             if (slot.duration === null) {
                 const fallback = slot.trackId !== null ? this.lastDurationByTrack.get(slot.trackId) : undefined;
+                if (
+                    this.strictFinalization &&
+                    (typeof fallback !== 'number' || !Number.isFinite(fallback) || fallback <= 0)
+                ) {
+                    this.haltWithError('strict fMP4 finalization could not establish tail duration');
+                    return;
+                }
                 slot.duration = typeof fallback === 'number' ? fallback : 0;
                 this.log?.stream.warn(
                     `末尾パートの継続時間を確定できないため推定値 (${slot.duration}s) を使用します (trackId=${slot.trackId})`,

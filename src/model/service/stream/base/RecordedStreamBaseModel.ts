@@ -39,6 +39,7 @@ import type { ExternalStreamSource } from '../../../dlna/playback/IExternalStrea
 import IRecordedStreamBaseModel, { RecordedStreamOption, VideoFileInfo } from './IRecordedStreamBaseModel';
 import { RecordedStreamInfo } from './IStreamBaseModel';
 import StreamBaseModel from './StreamBaseModel';
+import { acquireRecordingReference, RecordingReferenceScope } from '../../RecordingReferenceScope';
 
 class DelayedEndTransform extends internal.Transform {
     private readonly waitForEnd: Promise<void>;
@@ -123,6 +124,7 @@ export default abstract class RecordedStreamBaseModel
     private recordedSource: SourceCapabilities | null = null;
 
     private fileStream: Readable | null = null;
+    private referenceScope: RecordingReferenceScope | null = null;
     private id3MetadataTransoform: AribSubtitleTimedMetadataTransform | null = null;
     // TS 入力の m2tsll は入力側へ ID3 を map せず、出力 TS へ再挿入する
     private id3OutputTransform: AribSubtitleTimedMetadataTransform | null = null;
@@ -208,6 +210,21 @@ export default abstract class RecordedStreamBaseModel
      * @return Promise<void>
      */
     public async start(streamId: apid.StreamId): Promise<void> {
+        if (this.processOption !== null && this.processOption.externalSource === undefined) {
+            if (this.referenceScope !== null) throw new Error('RecordingReferenceAlreadyAcquired');
+            this.referenceScope = new RecordingReferenceScope(
+                await acquireRecordingReference(this.processOption.videoFileId),
+            );
+        }
+        try {
+            await this.startInner(streamId);
+        } catch (err) {
+            await this.stop().catch(stopErr => this.log.stream.error(stopErr));
+            throw err;
+        }
+    }
+
+    private async startInner(streamId: apid.StreamId): Promise<void> {
         // HLS stream ディレクトリ使用準備 (in-memory モードではディスクを一切使わない)
         if (this.getStreamType() === 'RecordedHLS' && this.isMemoryHLS() === false) {
             await this.prepStreamDir(streamId);
@@ -263,6 +280,14 @@ export default abstract class RecordedStreamBaseModel
                 );
             } else {
                 this.setFileStream();
+                if (this.fileStream !== null) {
+                    this.referenceScope?.trackReadable(this.fileStream);
+                    this.fileStream.on('error', err => {
+                        this.log.stream.error(err);
+                        this.setStopReason('upstream-end');
+                        this.emitExitStream();
+                    });
+                }
             }
         } catch (err: any) {
             this.log.stream.error('create file stream error');
@@ -275,6 +300,7 @@ export default abstract class RecordedStreamBaseModel
         const poption = await this.createProcessOption(streamId);
         try {
             this.streamProcess = await this.processManager.create(poption);
+            this.referenceScope?.trackChild(this.streamProcess);
         } catch (err: any) {
             this.recordEncoderCreateFailure(err);
             this.log.stream.error('create encode process failed');
@@ -373,7 +399,6 @@ export default abstract class RecordedStreamBaseModel
 
         // プロセスが即時終了していた場合
         if (ProcessUtil.isExited(this.streamProcess) === true) {
-            this.streamProcess.removeAllListeners();
             this.emitExitStream();
         }
     }
@@ -510,6 +535,7 @@ export default abstract class RecordedStreamBaseModel
             { stdio: ['ignore', 'pipe', 'pipe'] },
         );
         this.encodedSubtitleProcess = subtitleProcess;
+        this.referenceScope?.trackChild(subtitleProcess);
         this.encodedSubtitleProcessDone = new Promise(resolve => {
             let settled = false;
             const done = (): void => resolve();
@@ -1111,6 +1137,17 @@ export default abstract class RecordedStreamBaseModel
      * @return Promise<void>
      */
     public async stop(): Promise<void> {
+        // Managerは開始/停止を直列化する。停止失敗時も実リソースのcloseまでは解放しない。
+        try {
+            await this.stopInner();
+        } finally {
+            const scope = this.referenceScope;
+            this.referenceScope = null;
+            if (scope !== null) void scope.finish().catch(err => this.log.stream.error(err));
+        }
+    }
+
+    private async stopInner(): Promise<void> {
         if (this.offlineKeepTimerId !== null) {
             clearInterval(this.offlineKeepTimerId);
             this.offlineKeepTimerId = null;
