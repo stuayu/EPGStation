@@ -1,6 +1,7 @@
 'use strict';
 const { execFileSync } = require('node:child_process');
 const { BUILD_TARGETS, DOCKER_TARGETS } = require('./release-expected');
+const { neverStarted } = require('./gate');
 
 // Release が再利用できる成果物の名前 (release-<os> と docker-digest-<distro>-<arch>)。
 const REQUIRED_ARTIFACTS = [...Object.keys(BUILD_TARGETS).map(os => `release-${os}`), ...DOCKER_TARGETS.map(target => `docker-digest-${target}`)];
@@ -9,10 +10,18 @@ const CI_WORKFLOW_PATH = '.github/workflows/ci.yml';
 // 記録のみ (一致を要求しない): node / npm の patch と git 版。runner image の更新で変わるため再利用を妨げない。
 const REQUIRED_FIELDS = ['commit', 'mirakurun', 'os', 'arch', 'nodeMajor', 'lockHashes', 'buildConfigHash'];
 
+// 成功した run に加え、成功でない job が runner 未割り当ての macOS だけの run も候補にする (CI Gate の成功は別に要求する)
+function isAcceptableConclusion(run, jobs) {
+    if (run.conclusion === 'success') return true;
+    if (run.conclusion !== 'failure' && run.conclusion !== 'cancelled') return false;
+    const unfinished = (jobs?.jobs ?? []).filter(job => job.conclusion !== 'success' && job.conclusion !== 'skipped');
+    return unfinished.length > 0 && unfinished.every(neverStarted);
+}
+
 // API 応答だけから候補を判定する。manifest の検証はダウンロード後に行う。
 function resolveRun({ run, jobs, artifacts, sha, repository, now = 0, names = REQUIRED_ARTIFACTS }) {
     const workflowPath = typeof run?.path === 'string' ? run.path.split('@')[0] : '';
-    if (!run || run.head_sha !== sha || run.event !== 'push' || run.head_branch !== 'main' || run.status !== 'completed' || run.conclusion !== 'success' || run.head_repository?.full_name !== repository || workflowPath !== CI_WORKFLOW_PATH) return { reusable: false, reason: 'run' };
+    if (!run || run.head_sha !== sha || run.event !== 'push' || run.head_branch !== 'main' || run.status !== 'completed' || !isAcceptableConclusion(run, jobs) || run.head_repository?.full_name !== repository || workflowPath !== CI_WORKFLOW_PATH) return { reusable: false, reason: 'run' };
     const gate = jobs?.jobs?.find?.(job => job.name === 'CI Gate' && job.conclusion === 'success');
     // 新しい必須ジョブが含まれる Gate の証拠を要求する。以前の CI 結果はそのまま再利用しない。
     if (!gate?.steps?.some(step => step.name === 'Check required jobs including governance and UI' && step.conclusion === 'success')) return { reusable: false, reason: 'gate' };
@@ -59,7 +68,7 @@ function gh(endpoint) {
 function fetchAll(endpoint, key) { return gh(endpoint).flatMap(page => page[key] || []); }
 function findRun(repository, sha) {
     const base = `repos/${repository}/actions`;
-    const runs = fetchAll(`${base}/workflows/ci.yml/runs?event=push&branch=main&status=success&per_page=100`, 'workflow_runs');
+    const runs = fetchAll(`${base}/workflows/ci.yml/runs?event=push&branch=main&status=completed&per_page=100`, 'workflow_runs');
     for (const run of runs) {
         if (run.head_sha !== sha) continue;
         const jobs = { jobs: fetchAll(`${base}/runs/${run.id}/jobs?per_page=100`, 'jobs') };
