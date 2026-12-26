@@ -16,10 +16,11 @@ permissions:
 
 jobs:
   ios:
-    runs-on: macos-latest
+    # macos-latest は runner を確保できないことが多い。macos-15 の既定の Xcode は古いので、版を指定する
+    runs-on: macos-15
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

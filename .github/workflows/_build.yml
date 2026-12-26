@@ -12,7 +12,8 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ${{ matrix.os }}
+    # macos-latest は runner を確保できないことが多いので、macOS の脚だけ macos-15 で動かす (成果物の名前は os のまま)
+    runs-on: ${{ matrix.os == 'macOS-latest' && 'macos-15' || matrix.os }}
     timeout-minutes: 90
     strategy:
       fail-fast: false

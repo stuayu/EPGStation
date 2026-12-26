@@ -105,6 +105,13 @@ test('macOS runner が割り当てられず動かなかった job だけを、�
     assert.equal(result.needs.build.result, 'success');
     assert.equal(result.notes.length, 2);
 });
+test('needs の結果が abandoned でも、未割り当ての job は許し、失敗が混じれば許さない', () => {
+    const needs = { ios: { result: 'abandoned' }, build: { result: 'abandoned' } };
+    const failed = { name: 'build / build (windows-latest, X64)', conclusion: 'failure', runner_name: 'GitHub Actions 1', steps: [{}], labels: ['windows-latest'] };
+    const result = applyCapacityTolerance(needs, [neverStarted('ios / ios'), neverStarted('build / build (macOS-latest, ARM64)'), failed]);
+    assert.equal(result.needs.ios.result, 'success');
+    assert.equal(result.needs.build.result, 'abandoned');
+});
 test('実行が始まった job の失敗・停止、別の脚の失敗、macOS 以外のキャンセルは許さない', () => {
     const cancelled = { ios: { result: 'cancelled' } };
     const ran = { ...neverStarted('ios / ios'), steps: [{ name: 'Checkout' }] };

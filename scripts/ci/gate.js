@@ -23,7 +23,7 @@ function evaluateGate(needs, expected) {
  * GitHub の macOS runner が容量不足で割り当てられず、ステップが 1 つも動かないままキャンセルされた job は、
  * コードの検査結果ではない (job の annotation: "The job was not acquired by Runner of type hosted")。
  * 次をすべて満たす job だけを「検査できなかった」ものとして許し、gate には警告として残す。
- *   - 対象 workflow (needs の名前) の job で、conclusion が cancelled
+ *   - 対象 workflow (needs の名前) の job で、conclusion が cancelled (needs の結果は cancelled または abandoned)
  *   - runner が割り当てられていない (runner_name が空) かつ steps が 0 件
  *   - ラベルが macos 系
  * 同じ workflow の ほかの job (matrix の別の脚) は success でなければならない。
@@ -34,7 +34,8 @@ function applyCapacityTolerance(needs, jobs) {
     const notes = [];
     if (!Array.isArray(jobs)) return { needs: adjusted, notes };
     for (const [name, need] of Object.entries(needs)) {
-        if (need?.result !== 'cancelled') continue;
+        // 未割り当ての workflow の結果は、GitHub の版により cancelled か abandoned になる
+        if (need?.result !== 'cancelled' && need?.result !== 'abandoned') continue;
         const related = jobs.filter(job => typeof job?.name === 'string' && job.name.startsWith(`${name} /`));
         if (related.length === 0) continue;
         const neverStarted = job =>
