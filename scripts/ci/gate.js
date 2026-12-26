@@ -28,7 +28,7 @@ const isUnfinished = need => need?.result === 'cancelled' || need?.result === 'a
  * 次をすべて満たす job だけを「検査できなかった」ものとして許し、gate には警告として残す。
  *   - 対象 workflow (needs の名前) の job で、conclusion が cancelled (needs の結果は cancelled または abandoned)
  *   - runner が割り当てられていない (runner_name が空) かつ steps が 0 件
- *   - ラベルが macos 系
+ *   - ラベルが macOS の runner (macos-* / xcode-*)
  * 同じ workflow の ほかの job (matrix の別の脚) は success でなければならない。
  * 失敗した job や、実行が始まってから止まった job は許さない。
  */
@@ -46,7 +46,7 @@ function applyCapacityTolerance(needs, jobs) {
             Array.isArray(job.steps) &&
             job.steps.length === 0 &&
             Array.isArray(job.labels) &&
-            job.labels.some(label => /^macos/i.test(label));
+            job.labels.some(label => /^(macos|xcode)-/i.test(label));
         const tolerated = related.filter(neverStarted);
         const others = related.filter(job => !neverStarted(job));
         if (tolerated.length === 0 || !others.every(job => job.conclusion === 'success')) continue;

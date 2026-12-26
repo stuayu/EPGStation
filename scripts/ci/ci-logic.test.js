@@ -109,6 +109,11 @@ test('gate の実行でも、abandoned のときに job 一覧を読んで判定
     const source = require('node:fs').readFileSync(require('node:path').join(__dirname, 'gate.js'), 'utf8');
     assert.match(source, /Object\.values\(needs\)\.some\(isUnfinished\)/);
 });
+test('xcode ラベルの runner の未割り当ても許し、Linux の未割り当ては許さない', () => {
+    const run = label => applyCapacityTolerance({ 'ui-test': { result: 'abandoned' } }, [{ ...neverStarted('ui-test / ui'), labels: [label] }]).needs['ui-test'].result;
+    assert.equal(run('xcode-27'), 'success');
+    assert.equal(run('ubuntu-latest'), 'abandoned');
+});
 test('needs の結果が abandoned でも、未割り当ての job は許し、失敗が混じれば許さない', () => {
     const needs = { ios: { result: 'abandoned' }, build: { result: 'abandoned' } };
     const failed = { name: 'build / build (windows-latest, X64)', conclusion: 'failure', runner_name: 'GitHub Actions 1', steps: [{}], labels: ['windows-latest'] };
