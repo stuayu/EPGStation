@@ -608,6 +608,16 @@ final class GatewayTests: XCTestCase {
     XCTAssertTrue(isAllowedServerURL("http://example.com", hasCredentials: false))
     XCTAssertFalse(isAllowedServerURL("https://user:pass@example.com"))
     XCTAssertFalse(isAllowedServerURL("http://10.bad.1.2.3", hasCredentials: true))
+    XCTAssertTrue(isAllowedServerURL("http://100.64.0.1:8888", hasCredentials: true))
+    XCTAssertTrue(isAllowedServerURL("http://host.tail1234.ts.net:8888", hasCredentials: true))
+    XCTAssertFalse(isAllowedServerURL("http://100.128.0.1", hasCredentials: true))
+    for value in ["100.100.1.2:8888", "192.168.1.10:8888", "nas:8888", "host.tail1234.ts.net:8888"]
+    {
+      XCTAssertEqual(defaultScheme(for: value), "http", value)
+    }
+    for value in ["epg.example.com", "host.tail1234.ts.net", "8.8.8.8"] {
+      XCTAssertEqual(defaultScheme(for: value), "https", value)
+    }
     XCTAssertThrowsError(
       try ServerProfile(
         id: "a", externalURL: "https://example.com",

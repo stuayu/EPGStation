@@ -105,6 +105,22 @@ test('macOS runner が割り当てられず動かなかった job だけを、�
     assert.equal(result.needs.build.result, 'success');
     assert.equal(result.notes.length, 2);
 });
+test('gate の実行でも、abandoned のときに job 一覧を読んで判定する', () => {
+    const source = require('node:fs').readFileSync(require('node:path').join(__dirname, 'gate.js'), 'utf8');
+    assert.match(source, /Object\.values\(needs\)\.some\(isUnfinished\)/);
+});
+test('xcode ラベルの runner の未割り当ても許し、Linux の未割り当ては許さない', () => {
+    const run = label => applyCapacityTolerance({ 'ui-test': { result: 'abandoned' } }, [{ ...neverStarted('ui-test / ui'), labels: [label] }]).needs['ui-test'].result;
+    assert.equal(run('xcode-27'), 'success');
+    assert.equal(run('ubuntu-latest'), 'abandoned');
+});
+test('needs の結果が abandoned でも、未割り当ての job は許し、失敗が混じれば許さない', () => {
+    const needs = { ios: { result: 'abandoned' }, build: { result: 'abandoned' } };
+    const failed = { name: 'build / build (windows-latest, X64)', conclusion: 'failure', runner_name: 'GitHub Actions 1', steps: [{}], labels: ['windows-latest'] };
+    const result = applyCapacityTolerance(needs, [neverStarted('ios / ios'), neverStarted('build / build (macOS-latest, ARM64)'), failed]);
+    assert.equal(result.needs.ios.result, 'success');
+    assert.equal(result.needs.build.result, 'abandoned');
+});
 test('実行が始まった job の失敗・停止、別の脚の失敗、macOS 以外のキャンセルは許さない', () => {
     const cancelled = { ios: { result: 'cancelled' } };
     const ran = { ...neverStarted('ios / ios'), steps: [{ name: 'Checkout' }] };

@@ -78,6 +78,21 @@ public func isAllowedServerURL(_ value: String, hasCredentials: Bool = false) ->
   if scheme == "https" { return true }
   guard scheme == "http" else { return false }
   if !hasCredentials { return true }
+  return host.hasSuffix(".ts.net") || isLocalHost(host)
+}
+
+/// スキーム省略時に補う値。LAN と Tailscale の直接接続は http、それ以外は https
+public func defaultScheme(for value: String) -> String {
+  guard let c = URLComponents(string: "http://\(value)"), let host = c.host?.lowercased(),
+    !host.isEmpty
+  else { return "https" }
+  // ts.net はポート指定があれば EPGStation へ直接、無ければ tailscale serve (https) とみなす
+  if host.hasSuffix(".ts.net") { return c.port == nil || c.port == 443 ? "https" : "http" }
+  let singleLabel = !host.contains(".") && !host.contains(":")
+  return singleLabel || isLocalHost(host) ? "http" : "https"
+}
+
+private func isLocalHost(_ host: String) -> Bool {
   if host == "localhost" || host == "127.0.0.1" || host.hasSuffix(".local") { return true }
   let address = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
   if address.contains(":") {
@@ -100,4 +115,6 @@ public func isAllowedServerURL(_ value: String, hasCredentials: Bool = false) ->
   return parts[0] == 10 || (parts[0] == 172 && (16...31).contains(parts[1]))
     || (parts[0] == 192 && parts[1] == 168) || (parts[0] == 169 && parts[1] == 254)
     || parts[0] == 127
+    // Tailscale (CGNAT 100.64.0.0/10)
+    || (parts[0] == 100 && (64...127).contains(parts[1]))
 }

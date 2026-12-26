@@ -4,7 +4,10 @@
 <dict>
   <key>NSAppTransportSecurity</key>
   <dict>
-    <key>NSAllowsLocalNetworking</key>
+    <!-- Tailscale などへ http で接続する (Android と同じ)。認証情報を伴う平文の接続先は
+         isAllowedServerURL がローカルと Tailscale に限る。NSAllowsLocalNetworking を併記すると
+         この指定は無視される -->
+    <key>NSAllowsArbitraryLoads</key>
     <true/>
   </dict>
   <key>CAPACITOR_DEBUG</key>

@@ -62,7 +62,7 @@ class SeriesExternalLinks extends Vue {
     get syobocalUrl(): string | null {
         const tid = this.externalIds?.syobocalTid;
 
-        return typeof tid === 'number' && tid > 0 ? `https://cal.syoboi.jp/tid/${tid}` : null;
+        return typeof tid === 'number' && tid > 0 ? `https://bangumi.stuayu.com/titles/${tid}` : null;
     }
 
     /**

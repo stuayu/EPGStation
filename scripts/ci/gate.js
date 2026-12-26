@@ -19,13 +19,16 @@ function evaluateGate(needs, expected) {
     return errors;
 }
 
+// 未割り当ての workflow の結果は、GitHub の版により cancelled か abandoned になる
+const isUnfinished = need => need?.result === 'cancelled' || need?.result === 'abandoned';
+
 /**
  * GitHub の macOS runner が容量不足で割り当てられず、ステップが 1 つも動かないままキャンセルされた job は、
  * コードの検査結果ではない (job の annotation: "The job was not acquired by Runner of type hosted")。
  * 次をすべて満たす job だけを「検査できなかった」ものとして許し、gate には警告として残す。
- *   - 対象 workflow (needs の名前) の job で、conclusion が cancelled
+ *   - 対象 workflow (needs の名前) の job で、conclusion が cancelled (needs の結果は cancelled または abandoned)
  *   - runner が割り当てられていない (runner_name が空) かつ steps が 0 件
- *   - ラベルが macos 系
+ *   - ラベルが macOS の runner (macos-* / xcode-*)
  * 同じ workflow の ほかの job (matrix の別の脚) は success でなければならない。
  * 失敗した job や、実行が始まってから止まった job は許さない。
  */
@@ -34,7 +37,7 @@ function applyCapacityTolerance(needs, jobs) {
     const notes = [];
     if (!Array.isArray(jobs)) return { needs: adjusted, notes };
     for (const [name, need] of Object.entries(needs)) {
-        if (need?.result !== 'cancelled') continue;
+        if (!isUnfinished(need)) continue;
         const related = jobs.filter(job => typeof job?.name === 'string' && job.name.startsWith(`${name} /`));
         if (related.length === 0) continue;
         const neverStarted = job =>
@@ -43,7 +46,7 @@ function applyCapacityTolerance(needs, jobs) {
             Array.isArray(job.steps) &&
             job.steps.length === 0 &&
             Array.isArray(job.labels) &&
-            job.labels.some(label => /^macos/i.test(label));
+            job.labels.some(label => /^(macos|xcode)-/i.test(label));
         const tolerated = related.filter(neverStarted);
         const others = related.filter(job => !neverStarted(job));
         if (tolerated.length === 0 || !others.every(job => job.conclusion === 'success')) continue;
@@ -97,7 +100,7 @@ function expectedJobs(outputs = {}, { eventName, ref }) {
 async function main() {
     try {
         let needs = JSON.parse(process.env.NEEDS_JSON);
-        if (Object.values(needs).some(need => need?.result === 'cancelled')) {
+        if (Object.values(needs).some(isUnfinished)) {
             // API が使えないときは許容せず、従来どおり失敗にする
             const tolerance = applyCapacityTolerance(needs, await fetchRunJobs().catch(() => null));
             needs = tolerance.needs;

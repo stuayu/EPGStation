@@ -16,10 +16,11 @@ permissions:
 
 jobs:
   ios:
-    runs-on: macos-latest
+    # arm64 の macOS runner は確保できないことが多いので Intel 版を使う。既定の Xcode は古いので、版を指定する
+    runs-on: macos-15-intel
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
