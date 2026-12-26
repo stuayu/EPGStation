@@ -711,7 +711,7 @@ IPTV クライアントなどに URL を手で登録する場合は、`GET /api/
 | dropDetailLogLimit | number | no | Drop詳細ログの最大行数 (0〜100000、未指定は無制限)。PID別集計値は制限しない |
 | storageFlushOnClose | boolean | no | 既定false。trueは通常録画の終了時fsyncとclose確認を必須にし、保存先の応答が10秒を超える場合は失敗として原本保全。分割保全は常にtrueの扱い |
 | storageCapacityLeaseEnabled | boolean | no | 既定false。同一Operator内で録画開始前に予測容量を予約。容量不足・識別不能時は開始不可または別候補へ |
-| storageAutoDeleteEnabled | boolean | no | 既定true。保存先が action: remove のときに、空き容量が閾値を超えるまで古い録画 (ID順) から削除する。falseで停止 |
+| storageAutoDeleteEnabled | boolean | no | 既定true。保存先が action: remove のときに、空き容量が閾値以下の間、確認のたびに古い録画 (ID順) を保存先ごとに 1 件削除する。falseで停止 |
 | storageFallbackEnabled   | boolean | no   | 予想録画サイズに対して空きが足りない場合、`recorded` の次の保存先へ振り替える。省略時 true |
 | storageFallbackMarginMB  | number  | no   | 予想録画サイズに上乗せする余裕 (MB)。省略時 3072                                           |
 | storageFallbackBitrateMbps | number | no   | 全放送種別の上書き。0または省略時は放送種別ごとの設定を使用 |
@@ -807,7 +807,7 @@ recording dir has no room: reserveId: 13, using TS2, required: 5350MB, free: 900
 
 容量予測は開始・終了マージンと未定番組の計画終了時刻を含む。放送種別ごとの想定値を変更でき、全体上書き設定を優先する。空き容量の余裕と保存先の残容量閾値の大きい方を選択時に確保する。容量表示では同一デバイス上の複数ディレクトリを考慮するが、クォータや同時録画の容量予約までは保証しない。
 
-**自動削除の条件:** `action: remove` の保存先は、空き容量が `limitThreshold` を超えるまで古い録画 (ID順) から削除する (`recording.storageAutoDeleteEnabled: false` で停止)。保護していない録画が対象で、保存先や録画結果では絞らない。次の録画だけを飛ばして次に進む: 録画中、視聴などでファイルを使用中、エンコード待ち・エンコード中、転送中、分割保全・保存先への公開保留。`limitCmd` は閾値を下回るたびに実行する。HTTP直接配信・録画HLS/変換配信・オフライン変換・録画データ放送・エンコードはOperator内で録画ID単位に参照を管理する。同じ録画の参照中は手動削除を409で拒否し、通常tmp移動や保留コピー復旧を延期する。別録画の参照は妨げない。外部登録/所属不明の参照は全体cleanupだけを止める。削除退避にはハードリンク対応FSが必要。メタデータ/TS解析・サムネイル生成・CM検出・品質検査も録画参照を取得する。削除・通常tmp移動は別DB行の同じ正規化絶対パスを検知すると中止する。ただし字句パスの照合であり、同時登録や物理alias・転送・外部コマンド等の全参照管理、実環境検証は未完了。DLNA の直接配信は録画への参照を持たないため、配信中の録画も削除の対象になる。
+**自動削除の条件:** `action: remove` の保存先は、空き容量が `limitThreshold` 以下の間、確認 (`storageLimitCheckIntervalTime` ごと) のたびに古い録画 (ID順) を 1 件削除する (`recording.storageAutoDeleteEnabled: false` で停止)。保護していない録画が対象で、保存先や録画結果では絞らない。次の録画だけを飛ばして次に進む: 録画中、視聴などでファイルを使用中、エンコード待ち・エンコード中、転送中、分割保全・保存先への公開保留。`limitCmd` は閾値を下回るたびに実行する。HTTP直接配信・録画HLS/変換配信・オフライン変換・録画データ放送・エンコードはOperator内で録画ID単位に参照を管理する。同じ録画の参照中は手動削除を409で拒否し、通常tmp移動や保留コピー復旧を延期する。別録画の参照は妨げない。外部登録/所属不明の参照は全体cleanupだけを止める。削除退避にはハードリンク対応FSが必要。メタデータ/TS解析・サムネイル生成・CM検出・品質検査も録画参照を取得する。削除・通常tmp移動は別DB行の同じ正規化絶対パスを検知すると中止する。ただし字句パスの照合であり、同時登録や物理alias・転送・外部コマンド等の全参照管理、実環境検証は未完了。DLNA の直接配信は録画への参照を持たないため、配信中の録画も削除の対象になる。
 
 録画中の書き込み障害では原本を維持し失敗として記録する。録画途中に別保存先へ自動で継続する機能ではない。
 
@@ -1857,7 +1857,7 @@ recorded:
 ##### limitThreshold 説明
 
 - remove
-    - 空き容量が閾値を超えるまで古い録画から削除する (recording.storageAutoDeleteEnabled: false で停止)
+    - 空き容量が閾値以下の間、確認のたびに古い録画を 1 件削除する (recording.storageAutoDeleteEnabled: false で停止)
 - none
     - 何もしない
 
