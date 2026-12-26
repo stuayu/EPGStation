@@ -16,8 +16,8 @@ permissions:
 
 jobs:
   ios:
-    # macos-latest は runner を確保できないことが多い。macos-15 の既定の Xcode は古いので、版を指定する
-    runs-on: macos-15
+    # arm64 の macOS runner は確保できないことが多いので Intel 版を使う。既定の Xcode は古いので、版を指定する
+    runs-on: macos-15-intel
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
