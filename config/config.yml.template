@@ -72,7 +72,8 @@ dbtype: sqlite
 #     - '/hoge/regexp.dylib'
 #   regexp: true
 
-# PostgreSQL は現行ビルドでは使えない。
+# PostgreSQL を使う場合は、下の dbtype と postgres の例を有効にする (17 以降で確認)。
+# 空のデータベースを用意すれば起動時に表を作る。SQLite / MySQL のデータは移行されない。
 # dbtype: postgres
 # postgres:
 #     host: localhost

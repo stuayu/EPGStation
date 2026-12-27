@@ -4,6 +4,7 @@ import AnnictWork from '../../db/entities/AnnictWork';
 import AnnictWorkAlias from '../../db/entities/AnnictWorkAlias';
 import IAnnictWorkDB, { AnnictWorkAliasWithLink, AnnictWorkUpsert } from './IAnnictWorkDB';
 import IDBOperator from './IDBOperator';
+import { databaseColumns } from './databaseColumns';
 
 @injectable()
 export default class AnnictWorkDB implements IAnnictWorkDB {
@@ -126,7 +127,10 @@ export default class AnnictWorkDB implements IAnnictWorkDB {
                 .into(entity)
                 .values(chunk as any);
             if (updateColumns !== null && conflictColumns !== null) {
-                builder.orUpdate(updateColumns, conflictColumns);
+                builder.orUpdate(
+                    databaseColumns(connection, entity, updateColumns),
+                    databaseColumns(connection, entity, conflictColumns),
+                );
             }
             await builder.execute();
         }

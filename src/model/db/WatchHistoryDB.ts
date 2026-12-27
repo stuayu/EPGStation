@@ -3,6 +3,7 @@ import { In } from 'typeorm';
 import WatchHistory from '../../db/entities/WatchHistory';
 import IDBOperator from './IDBOperator';
 import IWatchHistoryDB, { FindWatchHistoryOption, UpsertWatchHistoryOption } from './IWatchHistoryDB';
+import { databaseColumns } from './databaseColumns';
 @injectable()
 export default class WatchHistoryDB implements IWatchHistoryDB {
     constructor(@inject('IDBOperator') private readonly op: IDBOperator) {}
@@ -28,7 +29,10 @@ export default class WatchHistoryDB implements IWatchHistoryDB {
                 status: o.status,
                 updatedAt: o.updatedAt,
             })
-            .orUpdate(['recordedId', 'position', 'duration', 'status', 'updatedAt'], ['videoFileId'])
+            .orUpdate(
+                databaseColumns(c, WatchHistory, ['recordedId', 'position', 'duration', 'status', 'updatedAt']),
+                databaseColumns(c, WatchHistory, ['videoFileId']),
+            )
             // 挿入後に生成列を読み戻す既定動作 (updateEntity) を切る。ON CONFLICT で既存行の更新に
             // なった場合は挿入 id が無く、TypeORM が "Cannot update entity because entity id is not set
             // in the entity." で失敗して PUT が 500 になる (再生位置が一切保存されなかった)。

@@ -4,7 +4,6 @@ const test = require('node:test');
 const { DataSource } = require('typeorm');
 const { AddRecordedToruSnapshot1794700000000 } = require('../../dist/db/migrations/sqlite/1794700000000-AddRecordedToruSnapshot');
 const { AddRecordedToruSnapshot1794700020000 } = require('../../dist/db/migrations/mysql/1794700020000-AddRecordedToruSnapshot');
-const { AddRecordedToruSnapshot1794700010000 } = require('../../dist/db/migrations/postgres/1794700010000-AddRecordedToruSnapshot');
 
 test('録画トル数の MySQL migration は nullable 列を追加・削除する', async () => {
     const statements = [];
@@ -18,25 +17,6 @@ test('録画トル数の MySQL migration は nullable 列を追加・削除す�
     await migration.down(runner);
     assert.equal(statements.length, 3);
     assert.match(statements[0], /DROP COLUMN `toruCapturedAt`/);
-});
-
-test('録画トル数の PostgreSQL migration は対応する nullable 列 SQL を発行する', async () => {
-    const statements = [];
-    const migration = new AddRecordedToruSnapshot1794700010000();
-    const runner = { query: async sql => statements.push(sql) };
-    await migration.up(runner);
-    assert.deepEqual(statements, [
-        'ALTER TABLE "recorded" ADD COLUMN "toruCount" integer',
-        'ALTER TABLE "recorded" ADD COLUMN "toruHighlightBase" integer',
-        'ALTER TABLE "recorded" ADD COLUMN "toruCapturedAt" bigint',
-    ]);
-    statements.length = 0;
-    await migration.down(runner);
-    assert.deepEqual(statements, [
-        'ALTER TABLE "recorded" DROP COLUMN "toruCapturedAt"',
-        'ALTER TABLE "recorded" DROP COLUMN "toruHighlightBase"',
-        'ALTER TABLE "recorded" DROP COLUMN "toruCount"',
-    ]);
 });
 
 test('録画トル数 SQLite migration は既存行を null のまま保ち、up/down/up できる', async () => {

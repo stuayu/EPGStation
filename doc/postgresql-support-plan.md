@@ -85,3 +85,30 @@
 
 - PostgreSQL 19: https://www.postgresql.org/about/news/postgresql-19-released-3449/
 - pg_bigm: https://github.com/pgbigm/pg_bigm
+
+## 段階0 の試作結果 (2026-12-27、手元の PostgreSQL 17.12)
+
+列名を小文字にする命名方式で、エンティティからスキーマを作り、アプリのコードは変えずに確かめた。
+
+- 62 テーブルを生成でき、生成直後の差分は 0 件。
+- 生成には 2 点の対応が必要: 列型 `datetime` を `timestamp` にする、`JoinColumn` の明示名も小文字にする。
+- 録画一覧 (キーワード・ジャンル・タグ・TS の有無・トル数順)、番組表、放送中、キーワード / 正規表現検索、予約・ルールの主な操作は動いた。
+- 直す必要があるもの:
+  - `ProgramDB.setMinuteTimesQuery`: SQLite の `datetime` / `strftime` を使う (分単位の時間指定)。
+  - `ReserveDB`: `is :param` (手動予約 ID、イベントリレー ID の取得)。
+  - `WatchHistoryDB.upsert`: 再生位置の保存が、大文字混じりの列名で失敗する。
+  - `RecordedDB.findChannelList`: 別名なしの `channelId` が `channelid` で返る。エラーにならず値が欠ける。
+  - `DownloadShareDB` / `DownloadShareAdmission`: ダウンロード共有の列名と DB 時刻。
+- 未確認:
+  - `SeriesDB` ほかの生 SQL は、空の DB で通っただけ。データを入れた戻り値の確認が必要。
+  - 自動エンコード引き継ぎのテスト失敗 (`AutoEncodeSessionChanged`) の原因。
+  - 既存テストの多くは SQLite 専用の準備をしているため、そのままは PostgreSQL の検証に使えない。
+
+## 実装状況 (2026-12-27)
+
+- 方針: 対応の追加だけにする。将来移行する可能性はあるので、全データのコピーツール (段階5) は移行を決めてから作る。
+- 段階1〜4 を実装した。上の試作で挙げた失敗は直し、`test/ita/postgres*.test.js` で確認する
+  (`EPGSTATION_TEST_PG=postgres://user@host:port/database npm run test:ita`)。
+- 未確認: 実際のサーバー起動と録画、同時実行時の挙動 (分離レベルは READ COMMITTED)、`DBTools` でのバックアップと復元の一連の操作。
+- ダウンロード共有も対応した (`test/ita/postgres-download-share.test.js`)。
+- 未着手: `pg_trgm` (段階6)、データ移行 (段階5、7)。

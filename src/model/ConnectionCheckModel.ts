@@ -112,8 +112,15 @@ class ConnectionCheckModel implements IConnectionCheckModel {
                 // MySQL DDL may have committed despite missing migration history: no automatic replay.
                 const code = err?.driverError?.code ?? err?.code;
                 const configured =
-                    ['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_BAD_DB_ERROR'].includes(code) ||
-                    err?.message === 'DBTypeError';
+                    [
+                        'ER_ACCESS_DENIED_ERROR',
+                        'ER_DBACCESS_DENIED_ERROR',
+                        'ER_BAD_DB_ERROR',
+                        // PostgreSQL: パスワード誤り、認証拒否、データベースが無い
+                        '28P01',
+                        '28000',
+                        '3D000',
+                    ].includes(code) || err?.message === 'DBTypeError';
                 const sqliteBusy = code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED';
                 const healthCheckDisconnected =
                     /^\s*select\s+1\s*;?\s*$/i.test(err?.query ?? '') &&

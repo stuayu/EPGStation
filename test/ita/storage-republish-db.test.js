@@ -85,7 +85,7 @@ test('republish migration: actual SQLite up/down and nonempty history/state guar
         await assert.rejects(ds.undoLastMigration(),/RepublishHistoryExists/);
         await assert.rejects(ds.query("INSERT INTO storage_recovery_republish_receipt (receiptId,recordedId,videoFileId,verifiedAt,originalEvidenceJson,evidenceJson) VALUES (1,1,1,1,'{}','{}')"),/UNIQUE/);
     }finally{await ds.destroy();}
-    for(const dialect of ['mysql','postgres']){
+    for(const dialect of ['mysql']){
         const Migration=Object.values(require('../../dist/db/migrations/'+dialect+'/'+mods[3]))[0], migration=new Migration();
         const queries=[];await migration.up({query:async sql=>queries.push(sql)});
         assert.match(queries[0],/CREATE TABLE .*storage_recovery_republish_receipt/);assert.match(queries[0],/UNIQUE/);

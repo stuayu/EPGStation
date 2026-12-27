@@ -7,6 +7,7 @@ import SeriesEpisode from '../../db/entities/SeriesEpisode';
 import WatchHistory from '../../db/entities/WatchHistory';
 import IDBOperator from './IDBOperator';
 import IEpisodeWatchStateDB, { EpisodeHistoryRow, UpsertEpisodeWatchStateOption } from './IEpisodeWatchStateDB';
+import { databaseColumns } from './databaseColumns';
 
 @injectable()
 export default class EpisodeWatchStateDB implements IEpisodeWatchStateDB {
@@ -98,7 +99,10 @@ export default class EpisodeWatchStateDB implements IEpisodeWatchStateDB {
                 manual: true,
                 updatedAt: o.now,
             })
-            .orUpdate(['userId', 'status', 'manual', 'updatedAt'], ['episodeId', 'ownerKey'])
+            .orUpdate(
+                databaseColumns(c, EpisodeWatchState, ['userId', 'status', 'manual', 'updatedAt']),
+                databaseColumns(c, EpisodeWatchState, ['episodeId', 'ownerKey']),
+            )
             .execute();
 
         const saved = await repo.findOne({

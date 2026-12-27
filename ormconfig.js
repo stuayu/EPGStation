@@ -51,6 +51,30 @@ switch (config.dbtype) {
         });
         break;
 
+    case 'postgres': {
+        const { PostgresNamingStrategy, preparePostgresEntities } = require('./dist/db/PostgresSchema');
+        preparePostgresEntities(path.join(__dirname, distDBBasePath, 'entities'));
+        ormConfig = new DataSource({
+            type: 'postgres',
+            host: config.postgres.host,
+            port: config.postgres.port,
+            username: config.postgres.user,
+            password: config.postgres.password,
+            database: config.postgres.database,
+            namingStrategy: new PostgresNamingStrategy(),
+            parseInt8: true,
+            installExtensions: false,
+            synchronize: false,
+            logging: false,
+            entities: [entitie],
+            subscribers: [subscriber],
+            migrationsRun: false,
+            migrations: migrations,
+            invalidWhereValuesBehavior: { null: 'throw', undefined: 'throw' },
+        });
+        break;
+    }
+
     default:
         throw new Error('db config error');
 }

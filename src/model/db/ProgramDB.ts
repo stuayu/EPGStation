@@ -932,14 +932,22 @@ export default class ProgramDB implements IProgramDB {
 
     private setMinuteTimesQuery(option: apid.RuleSearchOption, query: FindQuery, databaseType: string): void {
         // Minute-based ranges are translated to JST day/minute predicates, keeping full descriptions out of JS.
-        const minute =
-            databaseType === 'mysql'
-                ? 'MOD((program.startAt DIV 60000) + 540, 1440)'
-                : "CAST(strftime('%H', datetime(program.startAt / 1000, 'unixepoch', '+9 hours')) AS INTEGER) * 60 + CAST(strftime('%M', datetime(program.startAt / 1000, 'unixepoch', '+9 hours')) AS INTEGER)";
-        const day =
-            databaseType === 'mysql'
-                ? 'MOD(((program.startAt + 32400000) DIV 86400000) + 4, 7)'
-                : "CAST(strftime('%w', datetime(program.startAt / 1000, 'unixepoch', '+9 hours')) AS INTEGER)";
+        // PostgreSQL の整数同士の割り算は切り捨てになる
+        const expressions: { [type: string]: { minute: string; day: string } } = {
+            mysql: {
+                minute: 'MOD((program.startAt DIV 60000) + 540, 1440)',
+                day: 'MOD(((program.startAt + 32400000) DIV 86400000) + 4, 7)',
+            },
+            postgres: {
+                minute: 'MOD((program.startAt / 60000) + 540, 1440)',
+                day: 'MOD(((program.startAt + 32400000) / 86400000) + 4, 7)',
+            },
+            sqlite: {
+                minute: "CAST(strftime('%H', datetime(program.startAt / 1000, 'unixepoch', '+9 hours')) AS INTEGER) * 60 + CAST(strftime('%M', datetime(program.startAt / 1000, 'unixepoch', '+9 hours')) AS INTEGER)",
+                day: "CAST(strftime('%w', datetime(program.startAt / 1000, 'unixepoch', '+9 hours')) AS INTEGER)",
+            },
+        };
+        const { minute, day } = expressions[databaseType] ?? expressions.sqlite;
         const clauses: string[] = [];
         let index = 0;
         for (const time of option.times ?? []) {

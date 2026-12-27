@@ -123,9 +123,7 @@ export default class DownloadShareHttp {
 
     private enabled(): boolean {
         const config = this.configuration.getConfig();
-        // PostgreSQL は表を作るだけで実 DB の確認をしていないので、共有は使わせない
         return (
-            config.dbtype !== 'postgres' &&
             this.auth.isEnabled() &&
             config.auth?.allowAnonymous === false &&
             config.auth.downloadShare?.enabled === true
@@ -289,7 +287,7 @@ export default class DownloadShareHttp {
     /** Started only by ServiceServer.start, never by request fixtures or constructor.
      * The maintenance worker is independent of traffic, even after sharing is disabled. */
     public startMaintenance(): void {
-        if (this.maintenanceTimer !== null || this.configuration.getConfig().dbtype === 'postgres') return;
+        if (this.maintenanceTimer !== null) return;
         if (this.configuration.getConfig().auth?.downloadShare?.loadCluster !== undefined && this.enabled()) {
             this.loadTimer = setInterval(() => {
                 void this.reportLoad();

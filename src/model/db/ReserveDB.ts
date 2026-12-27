@@ -603,7 +603,7 @@ export default class ReserveDB implements IReserveDB {
             .createQueryBuilder()
             .select('reserve.id')
             .from(Reserve, 'reserve')
-            .where('reserve.ruleId is :ruleId', { ruleId: null });
+            .where('reserve.ruleId is null');
 
         if (option.hasTimeReserve === false) {
             queryBuilder = queryBuilder.andWhere('reserve.programId is not null');
@@ -631,7 +631,7 @@ export default class ReserveDB implements IReserveDB {
             .select('reserve.id')
             .from(Reserve, 'reserve')
             .andWhere('reserve.ruleId is not null')
-            .andWhere('reserve.isEventRelay is :isEventRelay', { isEventRelay: this.op.convertBoolean(true) })
+            .andWhere('reserve.isEventRelay = :isEventRelay', { isEventRelay: this.op.convertBoolean(true) })
             .orderBy('reserve.id', 'ASC');
 
         const result = await this.promieRetry.run(() => {
@@ -660,7 +660,8 @@ export default class ReserveDB implements IReserveDB {
         const queryBuilder = connection
             .getRepository(Reserve)
             .createQueryBuilder('reserve')
-            .select(['ruleId, count(ruleId) as ruleIdCnt'])
+            .select('reserve.ruleId', 'ruleId')
+            .addSelect('count(reserve.ruleId)', 'ruleIdCnt')
             .where(whereOption)
             .groupBy('ruleId');
 

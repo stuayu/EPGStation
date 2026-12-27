@@ -1,6 +1,7 @@
 import * as path from 'path';
 import { inject, injectable } from 'inversify';
 import { DataSource } from 'typeorm';
+import { PostgresNamingStrategy, preparePostgresEntities } from '../../db/PostgresSchema';
 import IConfigFile from '../IConfigFile';
 import IConfiguration from '../IConfiguration';
 import ILogger from '../ILogger';
@@ -74,6 +75,27 @@ export default class DBOperator implements IDBOperator {
                 database: this.config.mysql.database,
                 charset: typeof this.config.mysql.charset === 'undefined' ? 'utf8mb4' : this.config.mysql.charset,
                 bigNumberStrings: false,
+                synchronize: false,
+                logging: false,
+                entities: [entitie],
+                subscribers: [subscriber],
+                migrationsRun: true,
+                migrations: migrations,
+                invalidWhereValuesBehavior: { null: 'throw', undefined: 'throw' },
+            });
+        } else if (this.config.dbtype === 'postgres' && typeof this.config.postgres !== 'undefined') {
+            preparePostgresEntities(path.join(distDBBasePath, 'entities'));
+            connection = new DataSource({
+                type: 'postgres',
+                host: this.config.postgres.host,
+                port: this.config.postgres.port,
+                username: this.config.postgres.user,
+                password: this.config.postgres.password,
+                database: this.config.postgres.database,
+                namingStrategy: new PostgresNamingStrategy(),
+                // id や時刻の bigint を、他の DB と同じく number で受け取る
+                parseInt8: true,
+                installExtensions: false,
                 synchronize: false,
                 logging: false,
                 entities: [entitie],

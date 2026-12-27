@@ -1,9 +1,12 @@
 import type { DataSource } from 'typeorm';
+import { bindSql, changedRows, isNotStopped } from './DownloadShareSql';
 
 export type ShareAdmission = 'granted' | 'retry' | 'full' | 'unavailable';
 export function downloadShareDbClock(driver: string): string {
     if (driver === 'better-sqlite3') return "CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)";
     if (driver === 'mysql') return 'FLOOR(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000)';
+    // CURRENT_TIMESTAMP はトランザクションの開始時刻で止まるので、文の実行時刻を使う
+    if (driver === 'postgres') return 'FLOOR(EXTRACT(EPOCH FROM statement_timestamp())*1000)::bigint';
     throw new Error('DownloadShareDatabaseClockUnsupported');
 }
 
@@ -48,7 +51,8 @@ export async function compareAndAdmit(
     )
         throw new Error('InvalidDownloadShareAdmission');
     const controlSql = 'SELECT stopped FROM download_share_control WHERE id=1';
-    const shareSql = 'SELECT revision,revokedAt,activeSlotCount FROM download_share WHERE id=?';
+    const shareSql =
+        'SELECT revision,revokedAt AS "revokedAt",activeSlotCount AS "activeSlotCount" FROM download_share WHERE id=?';
     const updateSql =
         'UPDATE download_share SET revision=revision+1,stateJson=? WHERE id=? AND revision=? AND revokedAt IS NULL';
     type Slot = { revision: string | number; revokedAt: string | number | null; activeSlotCount: number };
@@ -85,16 +89,18 @@ export async function compareAndAdmit(
             })
             .immediate();
     }
-    if (ds.options.type !== 'mysql') throw new Error('DownloadShareAdmissionUnsupported');
+    const driver = ds.options.type;
+    if (driver !== 'mysql' && driver !== 'postgres') throw new Error('DownloadShareAdmissionUnsupported');
     return ds.transaction('READ COMMITTED', async em => {
         const [control] = await em.query(controlSql + ' FOR UPDATE');
-        if (!control || !(control.stopped === 0 || control.stopped === '0')) return 'unavailable';
-        const gate = check((await em.query(shareSql + ' FOR UPDATE', [id]))[0]);
+        if (!control || !isNotStopped(control.stopped)) return 'unavailable';
+        const share = bindSql(driver, shareSql);
+        const gate = check((await em.query(share + ' FOR UPDATE', [id]))[0]);
         if (gate !== 'granted') return gate;
         if (count((await em.query(occupancyQuery))[0]) >= maximum) return 'full';
         if (
-            (await em.query(updateSql, [stateJson, id, revision])).affectedRows !== 1 ||
-            Number((await em.query(shareSql, [id]))[0].activeSlotCount) !== previous + 1
+            (await changedRows(em, updateSql, [stateJson, id, revision])) !== 1 ||
+            Number((await em.query(share, [id]))[0].activeSlotCount) !== previous + 1
         )
             throw new Error('DownloadShareAdmissionUnconfirmed');
         return 'granted';

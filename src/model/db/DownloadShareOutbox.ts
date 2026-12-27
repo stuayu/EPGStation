@@ -1,4 +1,5 @@
 import type { DataSource } from 'typeorm';
+import { changedRows } from './DownloadShareSql';
 import { createNotificationEvent } from '../notification/NotificationRequest';
 import {
     encodeShareNotice,
@@ -66,12 +67,11 @@ export async function revokeAndQueue(
             })
             .immediate();
     }
-    if (ds.options.type !== 'mysql') throw Error('DownloadShareOutboxUnsupported');
+    if (ds.options.type !== 'mysql' && ds.options.type !== 'postgres') throw Error('DownloadShareOutboxUnsupported');
     return ds.transaction(async em => {
-        if ((await em.query(rev, args)).affectedRows !== 1) return false;
+        if ((await changedRows(em, rev, args)) !== 1) return false;
         for (const row of rows)
-            if ((await em.query(ins, row)).affectedRows !== 1)
-                throw Error('DownloadShareNotificationIntentUnconfirmed');
+            if ((await changedRows(em, ins, row)) !== 1) throw Error('DownloadShareNotificationIntentUnconfirmed');
         return true;
     });
 }
