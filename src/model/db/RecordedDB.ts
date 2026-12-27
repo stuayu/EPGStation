@@ -82,6 +82,9 @@ export default class RecordedDB implements IRecordedDB {
     // DLNA 公開対象の録画状態 (録画完了・部分録画・旧データの null)。失敗・録画中は含めない
     private static readonly DLNA_PUBLISHABLE_STATUSES: string[] = ['completed', 'partial'];
 
+    // 件数指定の無い一覧でも、IN 句のバインド変数が SQLite の上限を超えないように分割する
+    private static readonly FIND_IDS_CHUNK_SIZE = 1000;
+
     private op: IDBOperator;
     private promieRetry: IPromiseRetry;
     private config: IConfiguration;
@@ -1102,7 +1105,7 @@ export default class RecordedDB implements IRecordedDB {
         // オリジナルファイルだけを抽出する
         if (columnOption.isNeedVideoFiles === true && !!option.hasOriginalFile === true) {
             querys.push({
-                query: 'videoFiles.type <> :type',
+                query: 'exists (select 1 from video_file originalFile where originalFile.recordedId = recorded.id and originalFile.type <> :type)',
                 values: {
                     type: 'encoded',
                 },
@@ -1114,82 +1117,60 @@ export default class RecordedDB implements IRecordedDB {
             queryBuilder = queryBuilder.andWhere(q.query, q.values);
         }
 
+        // 件数の集計・並べ替え・ページの切り出しは recorded だけで DB に行わせる。関連表を結合したまま
+        // skip / take すると、全件を結合した結果から ID を DISTINCT で取り直すため、索引が効かない
+        const countBuilder = queryBuilder.clone().select('count(*)', 'total');
+        const pageBuilder = queryBuilder.select('recorded.id', 'id');
+
         // offset
-        if (typeof option.offset !== 'undefined') {
-            queryBuilder.skip(option.offset);
+        if (typeof option.offset !== 'undefined' && option.offset > 0) {
+            pageBuilder.offset(option.offset);
+            // MySQL は limit の無い offset を受け付けない
+            pageBuilder.limit(Number.MAX_SAFE_INTEGER);
         }
 
         // limit
-        if (typeof option.limit !== 'undefined') {
-            queryBuilder.take(option.limit);
+        if (typeof option.limit !== 'undefined' && option.limit > 0) {
+            pageBuilder.limit(option.limit);
         }
 
         // order by (トル数順も DB で offset / limit より前に適用する)
         if (option.sortBy === 'toruCount') {
-            queryBuilder = queryBuilder
-                // JOIN + skip/take は TypeORM が distinctAlias で ID を再取得する。
-                // 生の CASE 式を orderBy に渡すと「CASE WHEN recorded」全体を alias として
-                // 解釈して失敗するため、計算列を選択し、その列 alias で順序付ける。
+            pageBuilder
+                // 生の CASE 式は orderBy に渡せないので、計算列を選択して列 alias で順序付ける
                 .addSelect('CASE WHEN recorded.toruCount IS NULL THEN 1 ELSE 0 END', 'toruCountIsNull')
                 .orderBy('toruCountIsNull', 'ASC')
                 .addOrderBy('recorded.toruCount', 'DESC')
                 .addOrderBy('recorded.startAt', 'DESC')
                 .addOrderBy('recorded.id', 'DESC');
         } else {
-            queryBuilder = queryBuilder.orderBy('recorded.startAt', option.isReverse ? 'ASC' : 'DESC');
+            // 開始時刻が同じ録画がページの境目で入れ替わらないように id でも順序を決める。
+            // キーワードは部分一致なので、startAt の索引を順に辿ると全件走査より遅い (`+ 0` で索引を避ける)
+            const direction = option.isReverse ? 'ASC' : 'DESC';
+            const column = typeof option.keyword === 'undefined' ? 'recorded.startAt' : 'recorded.startAt + 0';
+            pageBuilder.orderBy(column, direction).addOrderBy('recorded.id', direction);
         }
 
-        // videoFiles
-        if (columnOption.isNeedVideoFiles === true) {
-            queryBuilder = queryBuilder.leftJoinAndSelect('recorded.videoFiles', 'videoFiles');
+        const [rows, count] = await this.promieRetry.run(() => {
+            return Promise.all([
+                pageBuilder.getRawMany<{ id: number }>(),
+                countBuilder.getRawOne<{ total: string | number }>(),
+            ]);
+        });
+
+        // ページに載る録画だけ関連データを読み込み、DB が返した順に並べ直す
+        const recordedIds = rows.map(row => row.id);
+        const found = new Map<number, Recorded>();
+        for (let i = 0; i < recordedIds.length; i += RecordedDB.FIND_IDS_CHUNK_SIZE) {
+            const chunk = recordedIds.slice(i, i + RecordedDB.FIND_IDS_CHUNK_SIZE);
+            const records = await this.promieRetry.run(() => {
+                return this.findIds(chunk, columnOption);
+            });
+            for (const record of records) found.set(record.id, record);
         }
+        const result = recordedIds.flatMap(id => found.get(id) ?? []);
 
-        if (!!option.hasOriginalFile === false) {
-            // thumbnails
-            if (columnOption.isNeedThumbnails === true) {
-                queryBuilder = queryBuilder.leftJoinAndSelect('recorded.thumbnails', 'thumbnails');
-            }
-
-            // dropLogFile
-            if (columnOption.isNeedsDropLog === true) {
-                queryBuilder = queryBuilder.leftJoinAndSelect('recorded.dropLogFile', 'dropLogFile');
-            }
-
-            // tags
-            if (columnOption.isNeedTags === true) {
-                queryBuilder = queryBuilder.leftJoinAndSelect('recorded.tags', 'tags');
-            }
-
-            return await this.promieRetry.run(() => {
-                return queryBuilder.getManyAndCount();
-            });
-        } else {
-            // option.hasOriginalFile が有効な場合は エンコード済みビデオを取得できないので id を指定して再取得する
-            const [records, total] = await this.promieRetry.run(() => {
-                return queryBuilder.getManyAndCount();
-            });
-
-            const recordedIds = records.map(r => {
-                return r.id;
-            });
-
-            const result = await this.promieRetry.run(() => {
-                return this.findIds(recordedIds, columnOption, option.isReverse);
-            });
-
-            if (option.sortBy === 'toruCount') {
-                // hasOriginalFile uses a second fetch to exclude encoded files. Keep the
-                // page's already sorted ID order after the relation fetch.
-                const orderById = new Map(recordedIds.map((id, index) => [id, index]));
-                result.sort(
-                    (a, b) =>
-                        (orderById.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
-                        (orderById.get(b.id) ?? Number.MAX_SAFE_INTEGER),
-                );
-            }
-
-            return [result, total];
-        }
+        return [result, Number(count?.total ?? 0)];
     }
 
     /**

@@ -2,6 +2,7 @@ import {
     BaseEntity,
     Column,
     Entity,
+    Index,
     JoinColumn,
     JoinTable,
     ManyToMany,
@@ -16,6 +17,12 @@ import VideoFile from './VideoFile';
 import type { RecordingResultStatus } from '../../util/RecordingResult';
 
 @Entity()
+@Index('IDX_recorded_startAt', ['startAt'])
+@Index('IDX_recorded_channelId_startAt', ['channelId', 'startAt'])
+@Index('IDX_recorded_ruleId', ['ruleId'])
+@Index('IDX_recorded_programId', ['programId'])
+@Index('IDX_recorded_reserveId', ['reserveId'])
+@Index('IDX_recorded_isRecording', ['isRecording'])
 export default class Recorded extends BaseEntity {
     @Column({ type: 'integer', nullable: true })
     public startMarginSec: number | null = null;
