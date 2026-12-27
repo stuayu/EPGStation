@@ -52,6 +52,7 @@ import container from './model/ModelContainer';
 import * as containerSetter from './model/ModelContainerSetter';
 import type { EntityManager, EntityTarget, ObjectLiteral, QueryRunner } from 'typeorm';
 import { IsNull } from 'typeorm';
+import { syncIdentitySequences } from './db/PostgresSchema';
 install();
 
 containerSetter.set(container);
@@ -221,6 +222,7 @@ class DBTools {
             await queryRunner.startTransaction();
             await this.assertNoUnbackedDependencies(queryRunner, backup);
             await this.applyBackup(backup, queryRunner);
+            await syncIdentitySequences(queryRunner);
             await queryRunner.commitTransaction();
         } catch (error) {
             try {
@@ -319,10 +321,12 @@ class DBTools {
         const [recordedColumn] = relation.junctionEntityMetadata.ownerColumns;
         const [tagColumn] = relation.junctionEntityMetadata.inverseColumns;
         const driver = connection.driver;
+        // PostgreSQL は引用符の無い別名を小文字にするので、FROM の別名と同じく引用する
+        const link = driver.escape('tagLink');
         return manager
             .createQueryBuilder()
-            .select(`tagLink.${driver.escape(recordedColumn.databaseName)}`, 'recordedId')
-            .addSelect(`tagLink.${driver.escape(tagColumn.databaseName)}`, 'recordedTagId')
+            .select(`${link}.${driver.escape(recordedColumn.databaseName)}`, 'recordedId')
+            .addSelect(`${link}.${driver.escape(tagColumn.databaseName)}`, 'recordedTagId')
             .from(relation.junctionEntityMetadata.tablePath, 'tagLink')
             .getRawMany<RecordedTagRelationItem>();
     }

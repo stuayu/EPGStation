@@ -43,8 +43,8 @@ test('SQLite: migration, process connection restart and nonempty rollback protec
         assert.equal(await ds.getRepository(Receipt).count(),0);
     }finally{await ds.destroy();}
 });
-test('MySQL/PostgreSQL: migration DDL is independent of the recorded table and refuses nonempty down',async()=>{
-    for(const dialect of ['mysql','postgres']){
+test('MySQL: migration DDL is independent of the recorded table and refuses nonempty down',async()=>{
+    for(const dialect of ['mysql']){
         const {AddStorageRecoveryReceipt1797600010000:Migration}=require('../../dist/db/migrations/'+dialect+'/1797600010000-AddStorageRecoveryReceipt');
         const statements=[];
         const migration=new Migration();
@@ -59,8 +59,8 @@ test('MySQL/PostgreSQL: migration DDL is independent of the recorded table and r
     }
 });
 
-test('review migration DDL is additive in MySQL/PostgreSQL and preserves nonempty review history',async()=>{
-    for(const dialect of ['mysql','postgres']){
+test('review migration DDL is additive in MySQL and preserves nonempty review history',async()=>{
+    for(const dialect of ['mysql']){
         const {AddStorageRecoveryReviewedAt1797600050000:Migration}=require('../../dist/db/migrations/'+dialect+'/1797600050000-AddStorageRecoveryReviewedAt');
         const queries=[];const migration=new Migration();
         await migration.up({query:async sql=>queries.push(sql)});

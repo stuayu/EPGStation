@@ -81,8 +81,8 @@ test('migration preserves nonempty evidence; empty migration is reversible',asyn
     assert.equal(await repo.count(),1);
     await repo.delete({recordedId:11});await ds.undoLastMigration();await ds.undoLastMigration();await ds.runMigrations();assert.equal(await repo.count(),0);
 });
-test('MySQL/PostgreSQL DDL guard',async()=>{
-    for(const dialect of ['mysql','postgres']){
+test('MySQL DDL guard',async()=>{
+    for(const dialect of ['mysql']){
         const {AddRecordingContinuationIndex1797600030000:M}=require('../../dist/db/migrations/'+dialect+'/1797600030000-AddRecordingContinuationIndex');
         const m=new M(),statements=[];
         await m.up({query:async sql=>statements.push(sql)});

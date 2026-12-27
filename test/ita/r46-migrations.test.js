@@ -10,7 +10,9 @@ const { DataSource } = require('typeorm');
 const root = path.resolve(__dirname, '../../dist/db/migrations');
 const FIRST = 1797600000000;
 const COUNT = 15;
-const DIALECTS = ['mysql', 'sqlite', 'postgres'];
+const DIALECTS = ['mysql', 'sqlite'];
+// PostgreSQL はここまでを初期スキーマ 1 本にまとめている。これより後の変更は 3 種の DB に追加する
+const POSTGRES_BASELINE = 1797600150000;
 
 const load = dialect =>
     fs
@@ -24,7 +26,19 @@ const load = dialect =>
             return { timestamp: Number(timestamp), className: name + timestamp, Migration: exported[0] };
         });
 
-test('r46 の migration は 3 種の DB で同じ名前を持ち、旧番号が残っていない', () => {
+test('PostgreSQL の初期スキーマより後の migration は 3 種の DB で同じ名前を持つ', () => {
+    const later = dialect =>
+        load(dialect)
+            .filter(item => item.timestamp > POSTGRES_BASELINE)
+            .map(item => item.Migration.name.replace(/\d{13}$/, ''));
+    const postgres = load('postgres');
+    assert.equal(postgres[0].timestamp, POSTGRES_BASELINE);
+    assert.equal(new postgres[0].Migration().name, postgres[0].className);
+    assert.deepEqual(later('postgres'), later('mysql'));
+    assert.deepEqual(later('postgres'), later('sqlite'));
+});
+
+test('r46 の migration は MySQL と SQLite で同じ名前を持ち、旧番号が残っていない', () => {
     const names = DIALECTS.map(dialect => {
         const added = load(dialect).filter(item => item.timestamp >= FIRST);
         for (const item of added) {
@@ -41,7 +55,6 @@ test('r46 の migration は 3 種の DB で同じ名前を持ち、旧番号が�
     });
     assert.equal(names[0].length, COUNT);
     assert.deepEqual(names[1], names[0]);
-    assert.deepEqual(names[2], names[0]);
 });
 
 test('SQLite は全 migration を適用した後、追加分を戻して再適用できる', async t => {

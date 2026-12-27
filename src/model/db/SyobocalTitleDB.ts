@@ -14,6 +14,7 @@ import ISyobocalTitleDB, {
     SyobocalTitleSeasonRecord,
     SyobocalTitleUpsert,
 } from './ISyobocalTitleDB';
+import { databaseColumns } from './databaseColumns';
 
 @injectable()
 export default class SyobocalTitleDB implements ISyobocalTitleDB {
@@ -127,7 +128,8 @@ export default class SyobocalTitleDB implements ISyobocalTitleDB {
             .andWhere('ep.titleSyobocalKey IS NOT NULL')
             .getMany();
         const quote = (name: string) => manager.connection.driver.escape(name);
-        const column = (table: string, name: string) => `${quote(table)}.${quote(name)}`;
+        const column = (table: string, name: string) =>
+            `${quote(table)}.${quote(databaseColumns(manager.connection, SeriesEpisode, [name])[0])}`;
         for (const current of copies) {
             if (!canRefreshSyobocalEpisodeTitle(current, tid, episodeNumber, previous, next)) continue;
             const manual = manager
@@ -238,7 +240,7 @@ export default class SyobocalTitleDB implements ISyobocalTitleDB {
                 .values(chunk as any);
             if (orUpdate === true) {
                 builder.orUpdate(
-                    [
+                    databaseColumns(manager.connection, entity, [
                         'title',
                         'lookupKey',
                         'shortTitle',
@@ -250,8 +252,8 @@ export default class SyobocalTitleDB implements ISyobocalTitleDB {
                         'totalEpisodes',
                         'lastUpdate',
                         'updatedAt',
-                    ],
-                    ['tid'],
+                    ]),
+                    databaseColumns(manager.connection, entity, ['tid']),
                 );
             }
             await builder.execute();

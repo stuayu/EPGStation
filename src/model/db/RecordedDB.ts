@@ -1183,8 +1183,9 @@ export default class RecordedDB implements IRecordedDB {
         const queryBuilder = await connection
             .getRepository(Recorded)
             .createQueryBuilder('recorded')
-            .select('count(*) as cnt, channelId')
-            .groupBy('channelId');
+            .select('count(*)', 'cnt')
+            .addSelect('recorded.channelId', 'channelId')
+            .groupBy('recorded.channelId');
 
         return await this.promieRetry.run(() => {
             return queryBuilder.getRawMany();

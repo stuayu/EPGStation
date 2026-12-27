@@ -13,6 +13,7 @@ import { CheckedRoster, ClusterState, loadClock, observeLoad, publishLoad } from
 import { revokeAndQueue } from './DownloadShareOutbox';
 import type { ShareNoticePlan } from '../notification/DownloadShareNotice';
 import { reservePace } from './DownloadSharePacing';
+import { bindSql } from './DownloadShareSql';
 
 @injectable()
 export default class DownloadShareDB implements IDownloadShareDB {
@@ -172,8 +173,9 @@ export default class DownloadShareDB implements IDownloadShareDB {
                 })
                 .immediate();
         }
-        if (ds.options.type !== 'mysql') throw new Error('DownloadShareControlUnsupported');
-        return ds.transaction(async em => {
+        if (ds.options.type !== 'mysql' && ds.options.type !== 'postgres')
+            throw new Error('DownloadShareControlUnsupported');
+        return ds.transaction('READ COMMITTED', async em => {
             // The issuance trigger takes this same record lock. Do not use an
             // idempotent UPDATE's affectedRows to decide whether the singleton exists.
             const control = em.getRepository(DownloadShareControl);
@@ -200,9 +202,12 @@ export default class DownloadShareDB implements IDownloadShareDB {
         if (!Number.isSafeInteger(now) || now < 0) return false;
         const ds = await this.op.getConnection();
         const rows = await ds.query(
-            'SELECT 1 AS live FROM download_share s JOIN download_share_control c ON c.id=1 ' +
-                'WHERE s.id=? AND c.stopped=0 AND s.revokedAt IS NULL AND s.expiresAt>? AND s.expiresAt>' +
-                downloadShareDbClock(ds.options.type),
+            bindSql(
+                ds.options.type,
+                'SELECT 1 AS live FROM download_share s JOIN download_share_control c ON c.id=1 ' +
+                    'WHERE s.id=? AND c.stopped=FALSE AND s.revokedAt IS NULL AND s.expiresAt>? AND s.expiresAt>' +
+                    downloadShareDbClock(ds.options.type),
+            ),
             [id, now],
         );
         return rows.length === 1;

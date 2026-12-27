@@ -2928,3 +2928,11 @@ SET GLOBAL log_bin_trust_function_creators = 1; -- binlog が有効な場合
 ```
 
 migration が途中で失敗した場合は、原因を直して再起動すれば続きから適用する。
+
+## データベースに PostgreSQL を使う
+
+`dbtype: postgres` と `postgres:` (host / port / user / password / database) を `config.yml` に書く。17 以降で確認している。
+
+- 空のデータベースを用意すれば、起動時に表を作る。
+- SQLite / MySQL からのデータは移行されない。
+- パスワードの誤りやデータベースが無い場合は、起動時のログに出る。

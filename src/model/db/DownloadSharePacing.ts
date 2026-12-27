@@ -1,4 +1,6 @@
 import type { DataSource } from 'typeorm';
+import { downloadShareDbClock } from './DownloadShareAdmission';
+import { bindSql, changedRows, isNotStopped } from './DownloadShareSql';
 
 export interface PaceSlot {
     granted: boolean;
@@ -42,7 +44,7 @@ export async function reservePace(
             !Number.isSafeInteger(now) ||
             now <= 0 ||
             !control ||
-            !(control.stopped === 0 || control.stopped === '0') ||
+            !isNotStopped(control.stopped) ||
             !share ||
             share.revokedAt !== null ||
             !validStamp(share.expiresAt) ||
@@ -58,8 +60,9 @@ export async function reservePace(
         return { granted: true, delayMs: Math.max(span(global), span(link)) };
     };
     const span = (rate: number): number => (rate ? Math.ceil(bytes / (rate * 125)) : 0);
-    const getControl = 'SELECT stopped,nextPaceMs FROM download_share_control WHERE id=1';
-    const getShare = 'SELECT revokedAt,expiresAt,nextPaceMs FROM download_share WHERE id=?';
+    const getControl = 'SELECT stopped,nextPaceMs AS "nextPaceMs" FROM download_share_control WHERE id=1';
+    const getShare =
+        'SELECT revokedAt AS "revokedAt",expiresAt AS "expiresAt",nextPaceMs AS "nextPaceMs" FROM download_share WHERE id=?';
     const putControl = 'UPDATE download_share_control SET nextPaceMs=? WHERE id=1';
     const putShare = 'UPDATE download_share SET nextPaceMs=? WHERE id=?';
     if (ds.options.type === 'better-sqlite3') {
@@ -96,17 +99,18 @@ export async function reservePace(
             })
             .immediate();
     }
-    if (ds.options.type !== 'mysql') throw new Error('DownloadSharePaceUnsupported');
+    const driver = ds.options.type;
+    if (driver !== 'mysql' && driver !== 'postgres') throw new Error('DownloadSharePaceUnsupported');
     return ds.transaction(async em => {
         const [control] = await em.query(getControl + ' FOR UPDATE');
-        const [share] = await em.query(getShare + ' FOR UPDATE', [id]);
-        const [{ now: stamp }] = await em.query('SELECT FLOOR(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000) AS now');
+        const [share] = await em.query(bindSql(driver, getShare) + ' FOR UPDATE', [id]);
+        const [{ now: stamp }] = await em.query('SELECT ' + downloadShareDbClock(driver) + ' AS now');
         const now = Number(stamp),
             slot = decide(control, share, now);
         if (slot.granted) {
-            if (global && (await em.query(putControl, [now + span(global)])).affectedRows !== 1)
+            if (global && (await changedRows(em, putControl, [now + span(global)])) !== 1)
                 throw new Error('DownloadSharePaceUnconfirmed');
-            if (link && (await em.query(putShare, [now + span(link), id])).affectedRows !== 1)
+            if (link && (await changedRows(em, putShare, [now + span(link), id])) !== 1)
                 throw new Error('DownloadSharePaceUnconfirmed');
         }
         return slot;

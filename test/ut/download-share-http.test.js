@@ -138,7 +138,6 @@ test('共有が無効になる条件では、管理者にも共有URLにも 404 
     const f = await setup(t);
     const issued = await f.issue();
     const disable = [
-        () => (f.config.dbtype = 'postgres'),
         () => (f.config.auth.enabled = false),
         () => (f.config.auth.allowAnonymous = true),
         () => delete f.config.auth.allowAnonymous,
@@ -342,17 +341,13 @@ test('帯域設定が不正な場合は配信も一覧も 503 にする', async 
     assert.ok(f.state.errors > 0);
 });
 
-test('保守処理は起動直後に期限切れの記録を整理し、postgres では起動しない', async t => {
+test('保守処理は起動直後に期限切れの記録を整理し、二重には起動しない', async t => {
     const f = await setup(t);
     let pruned = 0;
     f.store.pruneAccessWindows = async () => {
         pruned++;
         throw new Error('fixture');
     };
-    f.config.dbtype = 'postgres';
-    f.router.startMaintenance();
-    assert.equal(f.router.maintenanceTimer, null);
-    f.config.dbtype = 'sqlite';
     f.router.startMaintenance();
     f.router.startMaintenance();
     await waitUntil(() => f.state.errors === 1 && !f.router.maintenanceRunning);

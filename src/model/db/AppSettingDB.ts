@@ -69,6 +69,7 @@ export default class AppSettingDB implements IAppSettingDB {
         const value = wrapper.driverError ?? wrapper;
         return (
             value.code === 'ER_DUP_ENTRY' ||
+            value.code === '23505' || // PostgreSQL unique_violation
             value.code === 'SQLITE_CONSTRAINT_PRIMARYKEY' ||
             value.code === 'SQLITE_CONSTRAINT_UNIQUE' ||
             (value.code === 'SQLITE_CONSTRAINT' &&

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { DataSource } from 'typeorm';
 import { downloadShareDbClock } from './DownloadShareAdmission';
+import { bindSql } from './DownloadShareSql';
 
 export type ClusterState = 'busy' | 'idle' | 'unknown';
 export interface ShareLoadRoster {
@@ -78,6 +79,18 @@ export async function publishLoad(
         );
         return;
     }
+    if (ds.options.type === 'postgres') {
+        // PostgreSQL は更新側で既存行の列を表名で指定する必要がある
+        const peer = 'download_share_load_peer';
+        const same = `${peer}.ownerId=excluded.ownerId AND ${peer}.rosterHash=excluded.rosterHash`;
+        const next = `CASE WHEN ${same} AND ${peer}.loadState<>'conflict' THEN excluded.loadState ELSE 'conflict' END`;
+        await ds.query(
+            bindSql('postgres', sql) +
+                ` ON CONFLICT(rosterEpoch,memberId) DO UPDATE SET loadState=${next},sampledAt=excluded.sampledAt`,
+            values,
+        );
+        return;
+    }
     if (ds.options.type !== 'mysql') throw Error('DownloadShareClusterUnsupported');
     await ds.query(
         sql +
@@ -88,9 +101,12 @@ export async function publishLoad(
 export async function observeLoad(ds: DataSource, r: CheckedRoster): Promise<ClusterState> {
     // Server time and peer rows come from one statement. No cross-host wall-clock assumptions.
     const rows = await ds.query(
-        'SELECT memberId,rosterHash,loadState,sampledAt,' +
-            downloadShareDbClock(ds.options.type) +
-            ' AS dbNow FROM download_share_load_peer WHERE rosterEpoch=? LIMIT 65',
+        bindSql(
+            ds.options.type,
+            'SELECT memberId AS "memberId",rosterHash AS "rosterHash",loadState AS "loadState",sampledAt AS "sampledAt",' +
+                downloadShareDbClock(ds.options.type) +
+                ' AS "dbNow" FROM download_share_load_peer WHERE rosterEpoch=? LIMIT 65',
+        ),
         [r.epoch],
     );
     const expected = new Set(r.members);

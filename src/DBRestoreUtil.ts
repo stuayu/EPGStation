@@ -2,6 +2,7 @@ import type { DataSource, EntityManager, QueryRunner } from 'typeorm';
 import * as fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type IDBOperator from './model/db/IDBOperator';
+import { syncIdentitySequences } from './db/PostgresSchema';
 
 export interface BackupDocument {
     [key: string]: unknown;
@@ -140,6 +141,7 @@ export async function withRestoreTransaction<T>(
     try {
         await queryRunner.startTransaction();
         const result = await apply(queryRunner);
+        await syncIdentitySequences(queryRunner);
         await queryRunner.commitTransaction();
         return result;
     } catch (error) {

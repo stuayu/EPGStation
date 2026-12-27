@@ -40,6 +40,7 @@ import ISeriesDB, {
     SeriesChannelRow,
     SeriesRecordedRow,
 } from './ISeriesDB';
+import { databaseColumns } from './databaseColumns';
 // listRecorded の生の行。放送回コメントは手動確定の判定を経て SeriesRecordedRow の broadcastComment へ畳む
 type SeriesRecordedRawRow = Omit<SeriesRecordedRow, 'broadcastId' | 'broadcastComment'> & {
     broadcastId: number | string | null;
@@ -168,7 +169,7 @@ export default class SeriesDB implements ISeriesDB {
                 const proof = syobocalTitleProofIdentity(value.titleSyobocalKey);
                 if (proof === null) throw new Error('Invalid Syobocal episode title provenance');
                 const quote = (name: string) => c.driver.escape(name);
-                const episodeSeries = `${quote('series_episode')}.${quote('seriesId')}`;
+                const episodeSeries = `${quote('series_episode')}.${quote(databaseColumns(c, SeriesEpisode, ['seriesId'])[0])}`;
                 const current = c
                     .createQueryBuilder()
                     .select('1')

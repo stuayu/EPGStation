@@ -55,14 +55,3 @@ test('lineage survives actual ORM persistence and reading', async t => {
     assert.equal(buildRelayAncestry(row, 100), null);
     assert.equal(buildRelayAncestry(row, 400), '[100,200,300]');
 });
-
-test('PostgreSQL compatibility migration adds only the nullable lineage field', async () => {
-    const {AddReserveRelayAncestry1797600000000: PostgresMigration}=require('../../dist/db/migrations/postgres/1797600000000-AddReserveRelayAncestry');
-    const sql=[];
-    const runner={query:async statement=>sql.push(statement)};
-    assert.equal(PostgresMigration.name,SQLiteMigration.name);
-    const m=new PostgresMigration();
-    await m.up(runner);await m.down(runner);
-    assert.deepEqual(sql,['ALTER TABLE "reserve" ADD COLUMN "relayAncestorProgramIds" text',
-        'ALTER TABLE "reserve" DROP COLUMN "relayAncestorProgramIds"']);
-});
