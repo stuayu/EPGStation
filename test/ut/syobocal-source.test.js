@@ -260,3 +260,20 @@ test('only stations with enough broadcasts are taken from the mirror', async () 
     assert.deepEqual(await source.stations(), [{ chId: 5, networkId: 4, serviceId: 1 }]);
     assert.equal(await make({}, ORIGIN).source.stations(), null);
 });
+
+test('mirror and origin requests identify the EPGStation version and repository', async () => {
+    const agents = [];
+    const http = {
+        get: async (url, option) => {
+            agents.push(option?.headers?.['user-agent']);
+            if (url.includes('mirror.example.test')) throw new Error('down');
+            return { status: 200, text: titleXml };
+        },
+    };
+    const source = new SyobocalSource(http, { resolve: async () => MIRROR });
+    await source.titles({ TID: '1' });
+    assert.ok(agents.length >= 2);
+    for (const agent of agents) {
+        assert.match(agent, /^EPGStation\/\d+\.\d+\.\d+\S* \(\+https:\/\/github\.com\/stuayu\/EPGStation\)$/);
+    }
+});

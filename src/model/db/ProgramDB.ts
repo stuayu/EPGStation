@@ -776,8 +776,10 @@ export default class ProgramDB implements IProgramDB {
         const queryBuilder = select
             .from(Program, 'program')
             .where(str, query.param)
-            .andWhere(`${new Date().getTime()} <= program.endAt`)
-            .orderBy('program.startAt', 'ASC');
+            // `+ 0` は startAt / endAt の索引を使わせないためのもの。条件が本文の部分一致だと、索引を順に辿る方が
+            // 全件走査より遅い。放送局の指定は channelId の索引が効く
+            .andWhere(`${new Date().getTime()} <= program.endAt + 0`)
+            .orderBy('program.startAt + 0', 'ASC');
 
         // あいまい照合・分指定は SQL の半角列/時単位列で正確に表せないため、
         // 他の条件で候補を絞った後にメモリ上で評価する。

@@ -7,6 +7,20 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## 2026-12-27: しょぼいカレンダーへの要求で EPGStation のバージョンと配布元を名乗るようにした
+
+- **何をしたか**: 本家とミラーへの要求の User-Agent を `EPGStation/<バージョン> (+https://github.com/stuayu/EPGStation)` にした。
+- **実装場所**: `src/model/metadata/syobocal/SyobocalSource.ts`。ほかの取得先の User-Agent は変えていない。
+
+## 2026-12-27: 番組表と録画一覧の検索に索引を追加した
+
+- **背景**: `program` は主キー以外の索引がなく、`recorded` も開始時刻などに索引がなかったため、番組表や録画一覧の取得が全件走査になっていた。
+- **何をしたか**: `program` の `startAt`、`endAt`、`channelId + endAt` と、`recorded` の `startAt`、`channelId + startAt`、`ruleId`、`programId`、`reserveId`、`isRecording` に索引を追加した。
+- **実装場所**: `src/db/migrations/{mysql,sqlite,postgres}/1797600140000-AddQueryIndexes.ts` と `Program` / `Recorded` エンティティ。
+- **検索条件の調整**: 番組のキーワード検索 (`ProgramDB.findRule`) は、索引を使うと全件走査より遅くなったので、`startAt + 0` / `endAt + 0` として時刻の索引を使わせないようにした。
+- **録画一覧**: 件数の集計、並べ替え、ページの切り出しを `recorded` だけで DB に行わせ、関連表はページに載る録画の分だけ読むようにした (`RecordedDB.findAll`)。以前は全件を結合した結果から ID を `DISTINCT` で取り直していて、索引が効かなかった。
+- **注意点**: 起動時の migration で索引を作るので、番組や録画が多い環境では初回の起動が遅くなる。
+
 ## 2026-12-26: バージョンを 2.20.0-stuayu にした
 
 - 録画の堅牢化と録画ダウンロード共有の統合、視聴中の固まりの修正を含むリリース。アプリは 1.1 (ビルド 2)。

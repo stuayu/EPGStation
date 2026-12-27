@@ -1,3 +1,4 @@
+import { getCurrentVersion } from '../../../util/CurrentVersion';
 import IMetadataEndpointResolver from '../IMetadataEndpointResolver';
 import IProviderHttpClient, { ProviderHttpOption } from '../IProviderHttpClient';
 import { assertSyobocalResponse, xmlItems } from './SyobocalXml';
@@ -94,6 +95,15 @@ export default class SyobocalSource {
             .map(x => ({ chId: x.ch_id, networkId: x.network_id, serviceId: x.service_id }));
     }
 
+    /**
+     * しょぼいカレンダー (本家とミラー) への要求は、問い合わせ元を辿れるようにバージョンと配布元を名乗る
+     */
+    private get(url: string, option?: ProviderHttpOption): ReturnType<IProviderHttpClient['get']> {
+        const userAgent = `EPGStation/${getCurrentVersion()} (+https://github.com/stuayu/EPGStation)`;
+
+        return this.http.get(url, { ...option, headers: { ...option?.headers, 'user-agent': userAgent } });
+    }
+
     private async lookup(
         command: string,
         item: string,
@@ -106,7 +116,7 @@ export default class SyobocalSource {
         const xml = async (url: string, opt?: ProviderHttpOption, mirror = false): Promise<SyobocalRows> => {
             const request = async (query: Record<string, string>): Promise<SyobocalRows> => {
                 const search = new URLSearchParams({ Command: command, ...query });
-                const response = await this.http.get(`${url}?${search.toString()}`, opt);
+                const response = await this.get(`${url}?${search.toString()}`, opt);
                 // レート制限などで XML 以外が返った場合や Result/Code のエラーを、正常な「該当なし」と区別する
                 assertSyobocalResponse(response.text, `${command}Response`);
 
@@ -200,7 +210,7 @@ export default class SyobocalSource {
 
         let value: EndpointState;
         try {
-            const response = await this.http.get(`${root}/api/v1/meta.json`, { attempts: 1 });
+            const response = await this.get(`${root}/api/v1/meta.json`, { attempts: 1 });
             const done = SyobocalSource.parse(response.text)?.full_sync_done;
             value = done === true ? 'json' : done === false ? 'incomplete' : 'proxy';
         } catch (err) {
@@ -380,7 +390,7 @@ export default class SyobocalSource {
      * @param key: 'title' 以外は配列で持つ項目名
      */
     private async getJson(url: string, key: string, option?: ProviderHttpOption): Promise<Json | null> {
-        const response = await this.http.get(url, { ...option, attempts: 1 });
+        const response = await this.get(url, { ...option, attempts: 1 });
         if (response.status === 404) return null;
         if (typeof response.status === 'number' && response.status !== 200) {
             throw new Error(`ProviderHttpStatus:${response.status}`);

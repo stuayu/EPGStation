@@ -9,7 +9,7 @@ const { DataSource } = require('typeorm');
 
 const root = path.resolve(__dirname, '../../dist/db/migrations');
 const FIRST = 1797600000000;
-const COUNT = 14;
+const COUNT = 15;
 const DIALECTS = ['mysql', 'sqlite', 'postgres'];
 
 const load = dialect =>
