@@ -7,6 +7,12 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## 2026-12-27: 録画ライブラリが大きいと動画の登録が失敗する不具合を直した
+
+- **背景**: アップロードや一時フォルダーからの移動の前に、同じ実体を指す登録済みファイルが無いかを確かめる。この確認が登録済みの全ファイルを 1 件ずつ `stat` / `realpath` していて、約 2 万件の環境では制限時間の 3 秒を超え、`RecordingFileIdentityCheckTimeout` で毎回失敗した。
+- **何をしたか**: フォルダーごとに 1 回だけ一覧を読み、個別に調べるのはリンクと一覧に無い名前だけにした。
+- **実装場所**: `src/model/operator/storage/ManagedVideoPathGuard.ts`
+
 ## 2026-12-27: しょぼいカレンダーへの要求で EPGStation のバージョンと配布元を名乗るようにした
 
 - **何をしたか**: 本家とミラーへの要求の User-Agent を `EPGStation/<バージョン> (+https://github.com/stuayu/EPGStation)` にした。
