@@ -12,6 +12,12 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - **何をしたか**: `GET /api/schedules/{programId}/alternatives` を追加し、番組詳細を開いたときに同時放送の局の切り替えを出す。判定はランキングと同じ (番組名・説明・詳細・ジャンル・開始・終了が一致。説明が空の番組は対象外)。
 - **実装場所**: `src/model/api/schedule/ProgramAlternativesApiModel.ts`、`client/src/model/state/guide/GuideProgramDialogState.ts`
 
+## 2026-12-29: 録画字幕の索引と検索を追加した
+
+- **何をしたか**: 録画完了イベントから字幕抽出を 1 件ずつ実行し、`data/caption-index.sqlite` の FTS5 trigram へ保存する。字幕検索 API と録画検索メニューからの検索・該当位置再生を追加した。検索語は FTS5 のフレーズとして引用し、3 文字未満は録画 ID で絞ってから `LIKE` を使う。
+- **実装場所**: `src/model/recorded/caption/`、`src/model/service/api/recorded/captions.ts`、`client/src/components/recorded/RecordedSearchMenu.vue`
+- **注意点**: 録画完了時の字幕抽出は ffmpeg の ASS 出力を読む。検索から開く再生は TS ファイルを選ぶ。起動時は削除済み録画の索引行だけを掃除する。3 文字未満の検索は録画 ID 指定が必要で、過去の録画への一括索引作成は未実装。
+
 ## 2026-12-29: 同時放送の局の選択と、放映中・検索・トル数設定の改善
 
 - **背景**: 利用者の要望 (系列局から録画する局を選びたい、トル数の設定方法が分かりにくい) と、画面の使い勝手の改善。

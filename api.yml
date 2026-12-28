@@ -1245,6 +1245,24 @@ paths:
                 '404':
                     description: 直接配信可能な MPEG-TS が存在しない
 
+    /recorded/captions:
+        get:
+            summary: 録画字幕を検索
+            description: 3 文字以上は FTS5 trigram、3 文字未満は recordedId で候補を絞った後 LIKE で検索する
+            tags: [recorded]
+            parameters:
+                - { name: keyword, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 100 } }
+                - { name: recordedId, in: query, required: false, schema: { type: integer, minimum: 1 } }
+                - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }
+            responses:
+                '200':
+                    description: 字幕検索結果
+                    content:
+                        application/json:
+                            schema:
+                                type: array
+                                items: { $ref: '#/components/schemas/CaptionSearchResult' }
+                '400': { description: 検索条件が不正 }
     /recorded/{recordedId}/recording-sessions:
         get:
             summary: 録画セッションと接続試行を取得
@@ -3852,6 +3870,15 @@ components:
                 overlaps:
                     description: 重複予約数
                     type: integer
+
+        CaptionSearchResult:
+            description: 録画字幕の全文検索結果
+            type: object
+            required: [recordedId, positionMs, text]
+            properties:
+                recordedId: { type: integer }
+                positionMs: { type: integer, format: int64 }
+                text: { type: string }
 
         Records:
             description: 録画情報

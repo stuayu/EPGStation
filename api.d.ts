@@ -646,6 +646,13 @@ export interface Records {
     total: number;
 }
 
+/** 録画字幕の全文検索結果 */
+export interface CaptionSearchResult {
+    recordedId: RecordedId;
+    positionMs: number;
+    text: string;
+}
+
 /**
  * Recorded
  */

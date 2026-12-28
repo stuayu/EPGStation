@@ -51,6 +51,7 @@ import IPTVApiModel from './api/iptv/IPTVApiModel';
 import IRecordedItemUtil from './api/IRecordedItemUtil';
 import IRecordedApiModel from './api/recorded/IRecordedApiModel';
 import RecordedApiModel from './api/recorded/RecordedApiModel';
+import CaptionSearchApiModel from './api/recorded/CaptionSearchApiModel';
 import IRecordingSessionApiModel from './api/recorded/IRecordingSessionApiModel';
 import RecordingSessionApiModel from './api/recorded/RecordingSessionApiModel';
 import RecordedItemUtil from './api/RecordedItemUtil';
@@ -883,6 +884,7 @@ export const set = (container: Container): void => {
     container.bind<IReserveApiModel>('IReserveApiModel').to(ReserveApiModel).inSingletonScope();
 
     container.bind<IRecordedApiModel>('IRecordedApiModel').to(RecordedApiModel).inSingletonScope();
+    container.bind<CaptionSearchApiModel>('CaptionSearchApiModel').to(CaptionSearchApiModel).inSingletonScope();
     container
         .bind<IRecordingSessionApiModel>('IRecordingSessionApiModel')
         .to(RecordingSessionApiModel)

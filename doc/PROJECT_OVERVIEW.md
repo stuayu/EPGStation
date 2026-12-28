@@ -186,6 +186,7 @@ npm run recover-channel-name   # 過去の録画の放送局名を復元 (既定
 | --- | --- | --- |
 | シリーズ自動マッピング | `src/model/series/`, `src/model/metadata/` | 下記「シリーズ判定」参照 |
 | TS 解析 | `src/model/recorded/ts/TsInfoAnalyzer.ts`, `src/model/video/VideoFileAnalyzeModel.ts` | 下記「TS 解析」参照 |
+| 録画字幕の検索 | `src/model/recorded/caption/`, `src/model/service/api/recorded/captions.ts`, `client/src/components/recorded/RecordedSearchMenu.vue` | Operator が録画完了後に字幕を直列抽出し、`data/caption-index.sqlite` の FTS5 trigram へ記録する。Service は読み取り専用で検索し、3 文字未満は録画 ID 指定後に `LIKE` を使う。録画削除時は該当行を消す。 |
 | 放送局の系列 | `src/model/channel/BitParser.ts`, `BroadcastAffiliationData.ts` | 正は放送波の BIT (PID `0x0024`)。Mirakurun API では取れないため録画/配信経路から受動収集し `channel_affiliation` へ貯める。未受信の局は同梱データ (networkId 実測 127 局 + 局名 → 系列 129 局) で補い、どちらにも無い局だけ「未分類」。番組表・放映中のグルーピング軸 (地域別 / 系列別) は `/affiliations` のスイッチで切り替え |
 | 実況コメント | `client/src/util/Jikkyo*.ts`, `src/model/service/stream/util/BroadcastTimeExtractor.ts` | サーバが TS の TDT/TOT から放送時刻を取り `GET /api/streams` の `broadcastTime` で配る。クライアントは「サーバ遅延 + 再生バッファ + 手動オフセット」だけ描画を遅らせる。ライブでは NX-Jikkyo へ匿名投稿でき、端末設定の共通ミュート判定を弾幕・ライブ/過去ログ一覧・オフライン視聴へ適用する |
 | オフライン保存動画の実況 | `client/src/util/JikkyoKakologClient.ts`, `src/util/OfflineJikkyoParam.ts`, `client/src/services/OfflineVideos.ts`, `client/src/views/OfflineVideoWatch.vue` | 保存時に `videoFile.startAt` 基準の実況チャンネル・取得範囲とチャプターを保存。オンライン再生時は保存値を優先し、旧形式は EPGStation API で解決して書き戻す。コメント取得失敗は再生を止めず、`online` 復帰時に未取得区間を再試行。Service Worker は外部過去ログ API を passthrough。オフライン視聴では VirtualTimeline の全体時間軸、チャプターマーカー、SNS (回線接続時) を使える |

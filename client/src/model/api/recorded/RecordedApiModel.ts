@@ -56,6 +56,11 @@ export default class RecordedApiModel implements IRecordedApiModel {
         return result.data;
     }
 
+    /** 録画字幕を検索する */
+    public async searchCaptions(keyword: string, recordedId?: apid.RecordedId): Promise<apid.CaptionSearchResult[]> {
+        return (await this.repository.get('/recorded/captions', { params: { keyword, recordedId } })).data;
+    }
+
     /**
      * 録画番組の削除
      * @param recordedId: RecordedId
