@@ -7,6 +7,13 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## 2026-12-29: ライブ視聴画面から番組を録画予約できるようにした
+
+- **背景**: 視聴中の番組を録画したいとき、番組表へ戻って探す必要があった (計画書 C6)。
+- **何をしたか**: 視聴画面の番組情報パネルに「この番組を録画」を足し、既存の番組詳細ダイアログ (`ProgramDialog`) を開く。予約・取り消しはダイアログの操作で行う。録画が始まっていれば「録画を追いかけ再生」で録画の詳細 (`/recorded/detail/:id`) へ移れる。
+- **実装場所**: `client/src/components/watch/WatchRecordProgramAction.vue`、`client/src/util/WatchProgramRecordUtil.ts`、`client/src/views/WatchOnAir.vue`、`client/src/components/guide/ProgramDialog.vue` (`allowNavigation` プロパティ)
+- **注意点**: 視聴画面のダイアログでは「詳細・編集・ルール・シリーズ・検索」を出さない (別の画面へ移ると再生が止まるため)。再生のコンポーネントは変えていない。番組は視聴中の開始時刻で番組表から引く。
+
 ## 2026-12-29: 番組表・検索から開いた番組詳細でも同時放送の局を選べるようにした
 
 - **何をしたか**: `GET /api/schedules/{programId}/alternatives` を追加し、番組詳細を開いたときに同時放送の局の切り替えを出す。判定はランキングと同じ (番組名・説明・詳細・ジャンル・開始・終了が一致。説明が空の番組は対象外)。

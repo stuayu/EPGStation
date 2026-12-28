@@ -46,10 +46,21 @@
                 <v-icon>mdi-chevron-down</v-icon>
             </v-btn>
         </div>
+        <!-- 番組の詳細 (録画予約) ダイアログ。視聴画面では画面を移る操作を出さない (移ると再生が止まる) -->
+        <ProgramDialog v-bind:allowNavigation="false"></ProgramDialog>
         <template v-slot:panel>
             <WatchSidePanel ref="watchSidePanel" v-bind:tabs="panelTabs">
                 <template v-slot:program>
-                    <WatchPanelProgram v-bind:info="displayInfo"></WatchPanelProgram>
+                    <WatchPanelProgram v-bind:info="displayInfo">
+                        <template v-slot:actions>
+                            <WatchRecordProgramAction
+                                v-if="watchParam !== null && displayInfo !== null"
+                                v-bind:channelId="watchParam.channel"
+                                v-bind:startAt="displayInfo.startAt ?? null"
+                                v-bind:refreshKey="infoRefreshCount"
+                            ></WatchRecordProgramAction>
+                        </template>
+                    </WatchPanelProgram>
                 </template>
                 <template v-slot:channel>
                     <WatchPanelChannels v-bind:currentChannelId="watchParam === null ? null : watchParam.channel" v-on:select="moveChannel"></WatchPanelChannels>
@@ -70,7 +81,9 @@ import DataBroadcastingRemote from '@/components/dataBroadcasting/DataBroadcasti
 import WatchLayout from '@/components/watch/WatchLayout.vue';
 import WatchPanelChannels from '@/components/watch/WatchPanelChannels.vue';
 import WatchPanelComments from '@/components/watch/WatchPanelComments.vue';
+import ProgramDialog from '@/components/guide/ProgramDialog.vue';
 import WatchPanelProgram from '@/components/watch/WatchPanelProgram.vue';
+import WatchRecordProgramAction from '@/components/watch/WatchRecordProgramAction.vue';
 import WatchSidePanel from '@/components/watch/WatchSidePanel.vue';
 import WatchTopBar from '@/components/watch/WatchTopBar.vue';
 import SnsPostPanel from '@/components/watch/sns/SnsPostPanel.vue';
@@ -116,6 +129,8 @@ interface WatchParam {
         WatchTopBar,
         WatchSidePanel,
         WatchPanelProgram,
+        WatchRecordProgramAction,
+        ProgramDialog,
         WatchPanelChannels,
         WatchPanelComments,
         VideoContainer,
@@ -155,6 +170,9 @@ class WatchOnAir extends Vue {
      * 上部バー・右パネルに出す視聴中番組の情報
      */
     public displayInfo: DsiplayWatchInfo | null = null;
+
+    /** 番組情報を取り直した回数。録画予約の状態を取り直すきっかけに使う */
+    public infoRefreshCount: number = 0;
 
     /**
      * 右パネルのタブ構成 (SNS 投稿パネルは設定で無効化されていれば出さない)
@@ -513,6 +531,7 @@ class WatchOnAir extends Vue {
         });
 
         this.displayInfo = this.infoState.getInfo();
+        this.infoRefreshCount++;
         this.registerBackgroundAudio();
 
         if (this.infoUpdateTimer !== null) {
