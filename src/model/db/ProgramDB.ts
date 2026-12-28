@@ -1629,6 +1629,36 @@ export default class ProgramDB implements IProgramDB {
     }
 
     /**
+     * 指定した局と開始時刻の範囲から、番組名に keyword を含む番組だけを返す (遅れネットの候補を DB 側で絞る)
+     * @param channelIds: apid.ChannelId[] 対象の局
+     * @param from: apid.UnixtimeMS 開始時刻の下限 (含む)
+     * @param to: apid.UnixtimeMS 開始時刻の上限 (含む)
+     * @param keyword: string 番組名の一部 (小文字)
+     * @return Promise<Program[]>
+     */
+    public async findByTitleKeyword(
+        channelIds: apid.ChannelId[],
+        from: apid.UnixtimeMS,
+        to: apid.UnixtimeMS,
+        keyword: string,
+    ): Promise<Program[]> {
+        if (channelIds.length === 0 || keyword.length === 0) return [];
+        const connection = await this.op.getConnection();
+        const repository = connection.getRepository(Program);
+        const pattern = `%${keyword.replace(/[!%_]/g, '!$&')}%`;
+
+        return await this.promieRetry.run(() => {
+            return repository
+                .createQueryBuilder('p')
+                .where('p.channelId IN (:...channelIds)', { channelIds })
+                .andWhere('p.startAt >= :from AND p.startAt <= :to', { from, to })
+                .andWhere("LOWER(p.halfWidthName) LIKE :pattern ESCAPE '!'", { pattern })
+                .orderBy('p.startAt', 'ASC')
+                .getMany();
+        });
+    }
+
+    /**
      * 全件取得
      * @return Promise<Program[]>
      */
