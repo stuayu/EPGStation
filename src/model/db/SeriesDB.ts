@@ -28,6 +28,7 @@ import ISeriesDB, {
     SeriesListQuery,
     SeriesListRow,
     SeriesSummaryRow,
+    FirstBroadcastRow,
     SeriesBroadcastRow,
     SeriesSeasonRow,
     NewEpisode,
@@ -480,6 +481,40 @@ export default class SeriesDB implements ISeriesDB {
             .andWhere('s.seasonName = :seasonName', { seasonName })
             .orderBy('s.id', 'ASC')
             .getMany();
+    }
+
+    /**
+     * 放送開始が [from, to) の初回放送 (airType = 'first') を、シリーズの表示名つきで返す (C5 の新番組検出)
+     * @param from: number 範囲の開始 (ms, 含む)
+     * @param to: number 範囲の終了 (ms, 含まない)
+     * @return Promise<FirstBroadcastRow[]>
+     */
+    public async listFirstBroadcastsInRange(from: number, to: number): Promise<FirstBroadcastRow[]> {
+        const c = await this.op.getConnection();
+        const rows = await c
+            .getRepository(SeriesBroadcast)
+            .createQueryBuilder('b')
+            .innerJoin(Series, 's', 's.id = b.seriesId')
+            .where('b.airType = :airType', { airType: 'first' })
+            .andWhere('b.startAt >= :from', { from })
+            .andWhere('b.startAt < :to', { to })
+            .select('b.seriesId', 'seriesId')
+            .addSelect('s.title', 'seriesTitle')
+            .addSelect('b.channelId', 'channelId')
+            .addSelect('b.startAt', 'startAt')
+            .getRawMany<{
+                seriesId: number | string;
+                seriesTitle: string;
+                channelId: number | string;
+                startAt: number | string;
+            }>();
+        return rows.map(x => ({
+            seriesId: Number(x.seriesId),
+            seriesTitle: x.seriesTitle,
+            channelId: Number(x.channelId),
+            startAt: Number(x.startAt),
+            airType: 'first',
+        }));
     }
 
     public async listBroadcastsForSeriesIds(seriesIds: number[]): Promise<SeriesBroadcastRow[]> {

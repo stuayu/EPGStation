@@ -88,6 +88,8 @@ export default interface IProgramDB {
     /** 開始・終了時刻が一致する番組を返す (同時放送の候補を絞るため。開始時刻の索引を使い、全件は走査しない) */
     findSameTime(startAt: apid.UnixtimeMS, endAt: apid.UnixtimeMS): Promise<Program[]>;
     findAll(): Promise<Program[]>;
+    /** 放送開始が [from, to) で番組名に新番組記号「[新]」を含む番組 (C5 の新番組検出) */
+    findNewMarkedPrograms(from: apid.UnixtimeMS, to: apid.UnixtimeMS): Promise<Program[]>;
     findSchedule(option: FindScheduleOption | FindScheduleIdOption): Promise<Program[]>;
     findBroadcasting(option: apid.BroadcastingScheduleOption): Promise<Program[]>;
     applyEitProgram(channelId: apid.ChannelId, event: EitOnAirRecord): Promise<Program | null>;

@@ -43,6 +43,7 @@ const names: Record<DashboardWidgetType, [string, string, string, string]> = {
     reserveConflicts: ['予約競合', '競合している録画予約を表示します', 'mdi-alert', '予約'],
     onAirPrograms: ['放送中の番組', '現在放送中の番組を表示します', 'mdi-television-play', '番組'],
     upcomingPrograms: ['放送予定の番組', '放送予定の番組を表示します', 'mdi-calendar', '番組'],
+    newPrograms: ['新番組', '放送予定の新番組を表示し、ルールの下書きを作れます', 'mdi-new-box', '番組'],
     storage: ['ストレージ', '録画ストレージの使用状況を表示します', 'mdi-harddisk', 'システム'],
     missingEpisodes: ['録り逃しアラート', '録画できていないシリーズ番組を表示します', 'mdi-alert-circle', 'シリーズ'],
     followedSeries: ['フォロー中シリーズ', 'フォロー中のシリーズを表示します', 'mdi-bookmark', 'シリーズ'],
@@ -90,6 +91,7 @@ const defaultSettings = (type: DashboardWidgetType): WidgetSettings => {
             'reserves',
             'reserveConflicts',
             'missingEpisodes',
+            'newPrograms',
         ].includes(type)
     )
         return { limit: 5 };

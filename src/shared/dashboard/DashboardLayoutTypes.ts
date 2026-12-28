@@ -16,6 +16,7 @@ export const DASHBOARD_WIDGET_TYPES = [
     'reserveConflicts',
     'onAirPrograms',
     'upcomingPrograms',
+    'newPrograms',
     'storage',
     'missingEpisodes',
     'followedSeries',

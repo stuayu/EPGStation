@@ -52,6 +52,9 @@ export default class SeriesApiModel implements ISeriesApiModel {
         const params = typeof seasonYear === 'number' && typeof seasonName === 'string' ? { seasonYear, seasonName } : undefined;
         return (await this.repository.get('/series/season', { params })).data;
     }
+    async getNewPrograms(): Promise<apid.NewProgramList> {
+        return (await this.repository.get('/series/new-programs')).data;
+    }
     async refreshMetadata(seriesId?: number): Promise<RefreshSeriesMetadataResult> {
         return (await this.repository.post('/series/refresh-metadata', typeof seriesId === 'number' ? { seriesId } : {}))
             .data;

@@ -1,5 +1,15 @@
 import { inject, injectable } from 'inversify';
-import { FindOptionsWhere, In, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, ObjectLiteral } from 'typeorm';
+import {
+    And,
+    FindOptionsWhere,
+    In,
+    LessThan,
+    LessThanOrEqual,
+    Like,
+    MoreThan,
+    MoreThanOrEqual,
+    ObjectLiteral,
+} from 'typeorm';
 import type { QueryDeepPartialEntity, QueryRunner } from 'typeorm';
 import * as apid from '../../../api';
 import * as mapid from '../../../node_modules/mirakurun/api';
@@ -1592,6 +1602,28 @@ export default class ProgramDB implements IProgramDB {
                     startAt: startAt,
                     endAt: endAt,
                 },
+            });
+        });
+    }
+
+    /**
+     * 放送開始が [from, to) の範囲で、番組名に新番組記号 (「[新]」) を含む番組を返す (C5 の新番組検出)。
+     * 開始時刻の索引を使い、番組名の絞り込みは範囲の中だけで行う
+     * @param from: apid.UnixtimeMS 範囲の開始 (含む)
+     * @param to: apid.UnixtimeMS 範囲の終了 (含まない)
+     * @return Promise<Program[]>
+     */
+    public async findNewMarkedPrograms(from: apid.UnixtimeMS, to: apid.UnixtimeMS): Promise<Program[]> {
+        const connection = await this.op.getConnection();
+        const repository = connection.getRepository(Program);
+
+        return await this.promieRetry.run(() => {
+            return repository.find({
+                where: {
+                    startAt: And(MoreThanOrEqual(from), LessThan(to)),
+                    name: Like('%[新]%'),
+                },
+                order: { startAt: 'ASC' },
             });
         });
     }

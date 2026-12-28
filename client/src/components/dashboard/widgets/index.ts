@@ -12,6 +12,7 @@ import RecordingWidget from './RecordingWidget.vue';
 import ReserveConflictsWidget from './ReserveConflictsWidget.vue';
 import ReservesWidget from './ReservesWidget.vue';
 import SavedSearchesWidget from './SavedSearchesWidget.vue';
+import NewProgramsWidget from './NewProgramsWidget.vue';
 import SectionWidget from './SectionWidget.vue';
 import StorageWidget from './StorageWidget.vue';
 import SystemStatusWidget from './SystemStatusWidget.vue';
@@ -40,6 +41,7 @@ export const DASHBOARD_WIDGET_COMPONENTS: { [K in DashboardWidgetKind]: Componen
     onAirPrograms: OnAirProgramsWidget,
     upcomingPrograms: UpcomingProgramsWidget,
     savedSearches: SavedSearchesWidget,
+    newPrograms: NewProgramsWidget,
 };
 
 /**
@@ -63,4 +65,5 @@ export const DASHBOARD_WIDGET_TITLES: { [K in DashboardWidgetKind]: string } = {
     onAirPrograms: '放映中の番組',
     upcomingPrograms: '放送予定の番組',
     savedSearches: '保存した検索',
+    newPrograms: '新番組',
 };
