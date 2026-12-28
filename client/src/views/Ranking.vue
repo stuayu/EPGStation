@@ -295,8 +295,9 @@ class Ranking extends Vue {
      * @param item: ToruRankingItem
      */
     public openDetail(item: ToruRankingItem): void {
+        const isHalfWidth = this.settingModel.getSavedValue().isHalfWidthDisplayed;
         this.dialogState.open({
-            channel: null,
+            channel: this.channelModel.findChannel(item.program.channelId, isHalfWidth),
             program: item.program,
             reserve: this.dialogReserveOf(item.reservation),
         });

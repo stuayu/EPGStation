@@ -4,8 +4,10 @@ import * as apid from '../../../../../api';
 import { AudioComponentType, AudioSamplingRate, VideoComponentType } from '../../../lib/event';
 import DateUtil from '../../../util/DateUtil';
 import GenreUtil from '../../../util/GenreUtil';
+import IChannelModel, { Channel } from '../../channels/IChannelModel';
 import IReservesApiModel from '../../api/reserves/IReservesApiModel';
 import IServerConfigModel from '../../serverConfig/IServerConfigModel';
+import { ISettingStorageModel } from '../../storage/setting/ISettingStorageModel';
 import IGuideProgramDialogState, { DisplayProgramData, ProgramDialogOpenOption, ProgramDialogReseveItem } from './IGuideProgramDialogState';
 
 @injectable()
@@ -17,6 +19,8 @@ export default class GuideProgramDialogState implements IGuideProgramDialogState
     private reservesApiModel: IReservesApiModel;
     private serverConfig: IServerConfigModel;
     private setting: IGuideProgramDialogSettingStorageModel;
+    private channelModel: IChannelModel;
+    private settingModel: ISettingStorageModel;
     private programId: apid.ProgramId | null = null;
     private program: apid.ScheduleProgramItem | null = null;
 
@@ -24,10 +28,14 @@ export default class GuideProgramDialogState implements IGuideProgramDialogState
         @inject('IReservesApiModel') reservesApiModel: IReservesApiModel,
         @inject('IServerConfigModel') serverConfig: IServerConfigModel,
         @inject('IGuideProgramDialogSettingStorageModel') setting: IGuideProgramDialogSettingStorageModel,
+        @inject('IChannelModel') channelModel: IChannelModel,
+        @inject('ISettingStorageModel') settingModel: ISettingStorageModel,
     ) {
         this.reservesApiModel = reservesApiModel;
         this.serverConfig = serverConfig;
         this.setting = setting;
+        this.channelModel = channelModel;
+        this.settingModel = settingModel;
     }
 
     /**
@@ -60,8 +68,10 @@ export default class GuideProgramDialogState implements IGuideProgramDialogState
         const endAt = dialogData.program.endAt;
         const duration = Math.floor((endAt - startAt) / 1000 / 60);
 
+        // 局が渡されない場合 (ランキング等) は局情報から引く。引けなければ従来どおり ID を出す
+        const channel = dialogData.channel ?? this.findChannel(dialogData.program.channelId);
         const result: DisplayProgramData = {
-            channelName: dialogData.channel === null ? dialogData.program.channelId.toString(10) : dialogData.channel.name,
+            channelName: channel === null ? dialogData.program.channelId.toString(10) : channel.name,
             programName: dialogData.program.name,
             // 放送時間未定 (ARIB の duration = 0xFFFFFF) の番組は endAt が暫定値なので終了時刻を出さない
             time:
@@ -132,6 +142,16 @@ export default class GuideProgramDialogState implements IGuideProgramDialogState
         }
 
         this.displayData = result;
+    }
+
+    /**
+     * 局情報を引く
+     * @param channelId: apid.ChannelId
+     * @return Channel | null
+     */
+    private findChannel(channelId: apid.ChannelId): Channel | null {
+        const isHalfWidth = this.settingModel.getSavedValue().isHalfWidthDisplayed;
+        return this.channelModel.findChannel(channelId, isHalfWidth);
     }
 
     /**
