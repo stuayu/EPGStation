@@ -123,6 +123,7 @@ export default class ReserveApiModel implements IReserveApiModel {
             conflictInfo: typeof reserve.conflictInfo === 'string' ? JSON.parse(reserve.conflictInfo) : undefined,
             isOverlap: reserve.isOverlap,
             allowEndLack: reserve.allowEndLack,
+            recordAllServices: reserve.recordAllServices,
             startMarginSec: reserve.startMarginSec,
             endMarginSec: reserve.endMarginSec,
             finishCommandName: reserve.finishCommandName,

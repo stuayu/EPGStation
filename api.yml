@@ -3392,6 +3392,9 @@ components:
                 allowEndLack:
                     description: 末尾切れを許可するか
                     type: boolean
+                recordAllServices:
+                    description: 物理チャンネルの全 TS を保存する。予約時は program 取得モードを使わない
+                    type: boolean
                 startMarginSec:
                     description: 開始マージン (秒)。null または未指定なら全体設定を使う
                     type: integer
@@ -3492,6 +3495,9 @@ components:
             properties:
                 allowEndLack:
                     description: 末尾切れを許すか
+                    type: boolean
+                recordAllServices:
+                    description: 物理チャンネルの全サービスを録画する
                     type: boolean
                 startMarginSec:
                     description: 開始マージン (秒)。null または未指定なら全体設定を使う
@@ -3635,6 +3641,8 @@ components:
                 isOverlap:
                     type: boolean
                 allowEndLack:
+                    type: boolean
+                recordAllServices:
                     type: boolean
                 startMarginSec:
                     description: 開始マージン (秒)。null または未指定なら全体設定を使う

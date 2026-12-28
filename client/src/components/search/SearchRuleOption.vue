@@ -58,6 +58,8 @@
                                         hide-details
                                     ></v-select>
                                 </div>
+                                <v-checkbox v-model="reserveOptionValue.recordAllServices" label="全サービスを録画する" density="compact" hide-details></v-checkbox>
+                                <div class="text-caption text-medium-emphasis mb-3">物理チャンネルの TS 全体を保存します。録画配信では本編サービスを選びます。</div>
                                 <div class="text-caption text-medium-emphasis mb-3">競合時の扱い: 許可した欠け方の範囲で競合を許容します。優先度で下位の予約を押し出す設定もできます。</div>
                                 <v-select class="finish-command-input" v-model="finishCommandName" :items="finishCommandItems" label="録画後コマンド" clearable></v-select>
                             </SearchOptionRow>
@@ -275,6 +277,7 @@ class SearchRuleOption extends Vue {
             priority: settings.priority,
             conflictPolicy: settings.conflictPolicy as any,
             allowEndLack: settings.allowEndLack,
+            recordAllServices: this.reserveOptionValue.recordAllServices === true,
             startMarginSec: settings.startMarginSec,
             endMarginSec: settings.endMarginSec,
             tags: [...settings.tags],
@@ -306,6 +309,7 @@ class SearchRuleOption extends Vue {
             priority: this.reserveOptionValue.priority,
             conflictPolicy: this.reserveOptionValue.conflictPolicy,
             allowEndLack: this.reserveOptionValue.allowEndLack,
+            recordAllServices: this.reserveOptionValue.recordAllServices === true,
             startMarginSec: this.reserveOptionValue.startMarginSec,
             endMarginSec: this.reserveOptionValue.endMarginSec,
             tags: [...this.reserveOptionValue.tags],

@@ -4,6 +4,7 @@ import IConfiguration from '../IConfiguration';
 import IMirakurunClientModel from '../IMirakurunClientModel';
 import IBackendProvider, {
     BackendCapabilities,
+    BackendChannelStreamRequest,
     BackendKind,
     BackendProgramStreamRequest,
     BackendProgramsQuery,
@@ -33,6 +34,8 @@ export default class MirakurunBackendProvider implements IBackendProvider {
         epg: true,
         tuners: true,
         logo: true,
+        // Mirakurun client に getChannelStream がある。mirakc 実機は未確認。
+        channelStream: true,
     };
 
     private mirakurunClientModel: IMirakurunClientModel;
@@ -78,6 +81,17 @@ export default class MirakurunBackendProvider implements IBackendProvider {
     public async getProgramStream(req: BackendProgramStreamRequest): Promise<http.IncomingMessage> {
         return await this.mirakurunClientModel.getClient().getProgramStream({
             id: req.programId,
+            decode: req.decode,
+            priority: req.priority,
+            signal: req.signal,
+        });
+    }
+
+    /** 物理チャンネル全体のストリームを取得する (mirakc 実機での対応は未確認) */
+    public async getChannelStream(req: BackendChannelStreamRequest): Promise<http.IncomingMessage> {
+        return await this.mirakurunClientModel.getClient().getChannelStream({
+            type: req.channelType as mapid.ChannelType,
+            channel: req.channel,
             decode: req.decode,
             priority: req.priority,
             signal: req.signal,

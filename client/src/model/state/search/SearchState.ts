@@ -662,6 +662,7 @@ export default class SearchState implements ISearchState {
         this.reserveOption = {
             enable: true,
             allowEndLack: true,
+            recordAllServices: false,
             startMarginSec: null,
             endMarginSec: null,
             priority: 3,
@@ -901,6 +902,7 @@ export default class SearchState implements ISearchState {
 
         this.reserveOption.enable = reserveOption.enable;
         this.reserveOption.allowEndLack = reserveOption.allowEndLack;
+        this.reserveOption.recordAllServices = reserveOption.recordAllServices === true;
         this.reserveOption.startMarginSec = reserveOption.startMarginSec ?? null;
         this.reserveOption.endMarginSec = reserveOption.endMarginSec ?? null;
         this.reserveOption.priority = reserveOption.priority ?? 3;
@@ -2360,6 +2362,7 @@ export default class SearchState implements ISearchState {
         const reserveOption: apid.RuleReserveOption = {
             enable: option.enable,
             allowEndLack: option.conflictPolicy === 'ALLOW_END_LACK',
+            recordAllServices: option.recordAllServices,
             startMarginSec: option.startMarginSec,
             endMarginSec: option.endMarginSec,
             priority: option.priority,

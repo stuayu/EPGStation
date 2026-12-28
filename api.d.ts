@@ -195,6 +195,7 @@ export interface ChannelItem {
  */
 export interface EditManualReserveOption {
     allowEndLack: boolean; // 末尾切れを許すか
+    recordAllServices?: boolean;
     startMarginSec?: number | null;
     endMarginSec?: number | null;
     priority?: number;
@@ -258,6 +259,7 @@ export interface ReserveItem {
     conflictInfo?: ReservationConflict;
     isOverlap: boolean;
     allowEndLack: boolean;
+    recordAllServices?: boolean;
     startMarginSec?: number | null;
     endMarginSec?: number | null;
     priority: number;
@@ -581,6 +583,7 @@ export interface RuleSearchOption {
  */
 export interface RuleReserveOption {
     enable: boolean; // ルールが有効か
+    recordAllServices?: boolean;
     allowEndLack: boolean; // 末尾切れを許可するか
     startMarginSec?: number | null;
     endMarginSec?: number | null;

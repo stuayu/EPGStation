@@ -1,9 +1,11 @@
 'use strict';
+require('reflect-metadata');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const test = require('node:test');
 const { Readable } = require('node:stream');
 const TsServiceFilter = require('../../dist/util/TsServiceFilter').default;
+const MirakurunBackendProvider = require('../../dist/model/backend/MirakurunBackendProvider').default;
 const { mpegCrc32 } = require('../../dist/util/TsServiceFilter');
 
 /** 188 バイトの TS パケットを作る (payload は 0xFF 埋め) */
@@ -256,3 +258,24 @@ test(
         }
     },
 );
+
+test('偽 Mirakurun の物理チャンネル TS に複数サービスがあっても本編サービスだけへ絞れる', async () => {
+    const physicalTs = buildTs();
+    const provider = new MirakurunBackendProvider(
+        { getClient: () => ({ getChannelStream: async () => Readable.from([physicalTs]) }) },
+        { getConfig: () => ({ tunerServerType: 'mirakurun' }) },
+    );
+    const stream = await provider.getChannelStream({
+        channelType: 'GR',
+        channel: '27',
+        priority: 3,
+        decode: true,
+        purpose: 'record',
+    });
+    const chunks = [];
+    const filter = new TsServiceFilter(1024);
+    await new Promise((resolve, reject) => {
+        stream.pipe(filter).on('data', chunk => chunks.push(chunk)).on('end', resolve).on('error', reject);
+    });
+    assert.deepEqual([...pidsOf(Buffer.concat(chunks))].sort((a, b) => a - b), [0, 0x100, 0x111, 0x112]);
+});
