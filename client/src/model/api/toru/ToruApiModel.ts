@@ -2,7 +2,15 @@ import { inject, injectable } from 'inversify';
 import * as apid from '../../../../../api';
 import IRepositoryModel from '../IRepositoryModel';
 import IToruApiModel from './IToruApiModel';
-import { ToruCountsResponse, ToruRankingQuery, ToruRankingResponse, ToruRefreshResponse, ToruStatusResponse } from './ToruTypes';
+import {
+    ToruConnectionTestRequest,
+    ToruConnectionTestResponse,
+    ToruCountsResponse,
+    ToruRankingQuery,
+    ToruRankingResponse,
+    ToruRefreshResponse,
+    ToruStatusResponse,
+} from './ToruTypes';
 
 @injectable()
 export default class ToruApiModel implements IToruApiModel {
@@ -58,6 +66,17 @@ export default class ToruApiModel implements IToruApiModel {
      */
     public async refresh(): Promise<ToruRefreshResponse> {
         const result = await this.repository.post('/schedules/toru-refresh');
+
+        return result.data;
+    }
+
+    /**
+     * 入力中の認証情報で接続を試す (管理者のみ。保存はしない)
+     * @param body 未送信・伏せ字の項目は保存済みの値で補われる
+     * @return Promise<ToruConnectionTestResponse>
+     */
+    public async testConnection(body: ToruConnectionTestRequest): Promise<ToruConnectionTestResponse> {
+        const result = await this.repository.post('/schedules/toru-test', body);
 
         return result.data;
     }

@@ -58,25 +58,62 @@ function resolveTorneEnabledFlag(env: NodeJS.ProcessEnv, config?: IConfigFile['t
     return env.EPGSTATION_TORU_ENABLED ?? String(config?.enabled ?? true);
 }
 
+/** 認証情報 6 項目の名前 (順序は応答と検証の順) */
+export const TORNE_CREDENTIAL_KEYS: readonly (keyof TorneClientOptions['credentials'])[] = [
+    'username',
+    'password',
+    'mobileIdAuth',
+    'userId',
+    'deviceId',
+    'version',
+];
+
+const TORNE_CREDENTIAL_ENV_NAMES: Record<keyof TorneClientOptions['credentials'], string> = {
+    username: 'EPGSTATION_TORNE_USERNAME',
+    password: 'EPGSTATION_TORNE_PASSWORD',
+    mobileIdAuth: 'EPGSTATION_TORNE_MOBILE_ID_AUTH',
+    userId: 'EPGSTATION_TORNE_USER_ID',
+    deviceId: 'EPGSTATION_TORNE_DEVICE_ID',
+    version: 'EPGSTATION_TORNE_VERSION',
+};
+
+/**
+ * 認証情報 1 項目の実効値。環境変数を優先し、設定から読む値は暗号化されていれば復号する。
+ * 無ければ空文字。復号に失敗したときは例外を投げる (呼び出し側で握る)
+ * @param key 項目名
+ * @param env 環境変数
+ * @param config トル数連携設定
+ * @param crypto 保存済み資格情報の復号
+ * @return 実効値 (無ければ空文字)
+ */
+export function resolveTorneCredentialValue(
+    key: keyof TorneClientOptions['credentials'],
+    env: NodeJS.ProcessEnv = process.env,
+    config?: IConfigFile['torne'],
+    crypto?: Pick<ISecretCrypto, 'isEncrypted' | 'decrypt'>,
+): string {
+    const envName = TORNE_CREDENTIAL_ENV_NAMES[key];
+    const value = env[envName] ?? config?.[key];
+    if (typeof value !== 'string') return '';
+    return env[envName] === undefined && crypto?.isEncrypted(value) ? crypto.decrypt(value) : value;
+}
+
 /** 6 項目の認証情報を解決する。欠ける・復号できない場合は null */
 function resolveTorneCredentials(
     env: NodeJS.ProcessEnv,
     config?: IConfigFile['torne'],
     crypto?: Pick<ISecretCrypto, 'isEncrypted' | 'decrypt'>,
 ): TorneClientOptions['credentials'] | null {
-    const credential = (envName: string, key: keyof NonNullable<IConfigFile['torne']>): string => {
-        const value = env[envName] ?? config?.[key];
-        if (typeof value !== 'string') return '';
-        return env[envName] === undefined && crypto?.isEncrypted(value) ? crypto.decrypt(value) : value;
-    };
+    const credential = (key: keyof TorneClientOptions['credentials']): string =>
+        resolveTorneCredentialValue(key, env, config, crypto);
     try {
         const credentials = {
-            username: credential('EPGSTATION_TORNE_USERNAME', 'username'),
-            password: credential('EPGSTATION_TORNE_PASSWORD', 'password'),
-            mobileIdAuth: credential('EPGSTATION_TORNE_MOBILE_ID_AUTH', 'mobileIdAuth'),
-            userId: credential('EPGSTATION_TORNE_USER_ID', 'userId'),
-            deviceId: credential('EPGSTATION_TORNE_DEVICE_ID', 'deviceId'),
-            version: credential('EPGSTATION_TORNE_VERSION', 'version'),
+            username: credential('username'),
+            password: credential('password'),
+            mobileIdAuth: credential('mobileIdAuth'),
+            userId: credential('userId'),
+            deviceId: credential('deviceId'),
+            version: credential('version'),
         };
         if (Object.values(credentials).some(value => value.trim().length === 0)) return null;
         return credentials;
