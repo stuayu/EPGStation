@@ -8,13 +8,19 @@ import IChannelModel, { Channel } from '../../channels/IChannelModel';
 import IReservesApiModel from '../../api/reserves/IReservesApiModel';
 import IServerConfigModel from '../../serverConfig/IServerConfigModel';
 import { ISettingStorageModel } from '../../storage/setting/ISettingStorageModel';
-import IGuideProgramDialogState, { DisplayProgramData, ProgramDialogOpenOption, ProgramDialogReseveItem } from './IGuideProgramDialogState';
+import IGuideProgramDialogState, {
+    DisplayProgramData,
+    ProgramDialogAlternative,
+    ProgramDialogOpenOption,
+    ProgramDialogReseveItem,
+} from './IGuideProgramDialogState';
 
 @injectable()
 export default class GuideProgramDialogState implements IGuideProgramDialogState {
     public isOpen: boolean = false;
     public displayData: DisplayProgramData | null = null;
     public reserve: ProgramDialogReseveItem | null = null;
+    public alternatives: ProgramDialogAlternative[] = [];
 
     private reservesApiModel: IReservesApiModel;
     private serverConfig: IServerConfigModel;
@@ -44,6 +50,33 @@ export default class GuideProgramDialogState implements IGuideProgramDialogState
      */
     public open(option: ProgramDialogOpenOption): void {
         this.isOpen = true;
+        this.alternatives = [...(option.alternatives ?? [])];
+        this.applyProgram(option);
+    }
+
+    /**
+     * 開いたまま、候補の番組へ切り替える。候補に無い番組は無視する
+     * @param alternative: ProgramDialogAlternative
+     */
+    public selectAlternative(alternative: ProgramDialogAlternative): void {
+        if (this.isOpen === false) return;
+        const target = this.alternatives.find(item => item.program.id === alternative.program.id);
+        if (typeof target === 'undefined') return;
+        this.applyProgram(target);
+    }
+
+    /**
+     * 候補一覧を差し替える。表示中の番組の候補が入れ替わったときに使う (表示中の番組は変えない)
+     * @param alternatives: ProgramDialogAlternative[]
+     */
+    public updateAlternatives(alternatives: ProgramDialogAlternative[]): void {
+        this.alternatives = [...alternatives];
+    }
+
+    /**
+     * 表示する番組・予約状態・番組 ID を入れ替える (open と局の切り替えで共通)
+     */
+    private applyProgram(option: ProgramDialogOpenOption | ProgramDialogAlternative): void {
         this.program = option.program;
         this.setProgramData(option);
         this.reserve = typeof option.reserve === 'undefined' ? null : option.reserve;
@@ -58,12 +91,13 @@ export default class GuideProgramDialogState implements IGuideProgramDialogState
         this.displayData = null;
         this.reserve = null;
         this.programId = null;
+        this.alternatives = [];
     }
 
     /**
      * ダイアログに表示するデータをセットする
      */
-    private setProgramData(dialogData: ProgramDialogOpenOption): void {
+    private setProgramData(dialogData: ProgramDialogOpenOption | ProgramDialogAlternative): void {
         const startAt = dialogData.program.startAt;
         const endAt = dialogData.program.endAt;
         const duration = Math.floor((endAt - startAt) / 1000 / 60);

@@ -31,6 +31,7 @@
                             :summary="broadcastReservation(broadcast).summary"
                         ></ReserveStatusChip>
                         <v-chip v-if="broadcastReservation(broadcast).edcb" size="x-small" color="primary" variant="tonal">EDCB予約済み</v-chip>
+                        <v-btn size="x-small" variant="text" color="primary" :aria-label="`${broadcastChannelName(broadcast.program.channelId)} の詳細・予約`" @click="$emit('detail', item, broadcast)">詳細・予約</v-btn>
                     </div>
                 </div>
             </div>
