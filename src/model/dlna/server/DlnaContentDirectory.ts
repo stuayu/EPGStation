@@ -31,6 +31,10 @@ import {
 } from './DlnaBrowseCatalog';
 import { createTtsLayout } from './DlnaTtsFile';
 import { dlnaMimeTypeForPath, dlnaUriExtensionForPath } from './DlnaMediaType';
+import { terrestrialChannelNr } from '../../../util/TerrestrialChannelNr';
+
+// 既存の呼び出し元 (テスト・DLNA の内部) が従来の場所から読めるように再公開する
+export { terrestrialChannelNr };
 
 /** 1 回の Browse で返す件数の上限 (RequestedCount が 0 のときもこの件数) */
 export const DLNA_BROWSE_MAX_COUNT = 200;
@@ -652,17 +656,6 @@ const pageOf = (children: string[], totalMatches: number): DlnaBrowseResponse =>
         numberReturned: children.length,
         totalMatches,
     };
-};
-
-/**
- * 地上波の仮想チャンネル番号 (upnp:channelNr)。REGZA は 10 で割って「地デジ0XY」と表示する。
- * X はリモコン番号、Y は枝番 (サービス ID の下位 3 ビット + 1。NHK 総合1 は 031、総合2 は 032)。
- * リモコン番号が無いときは付けない (誤った番号を出さない)
- */
-export const terrestrialChannelNr = (channel: BrowseChannel): number | undefined => {
-    if (channel.remoteControlKeyId == null || channel.remoteControlKeyId < 1) return undefined;
-    const branch = ((channel.id % 100000) % 8) + 1;
-    return (channel.remoteControlKeyId * 10 + branch) * 10;
 };
 
 const noSuchObject = (): DlnaSoapFaultError => new DlnaSoapFaultError(DLNA_FAULT.noSuchObject, 'No such object');

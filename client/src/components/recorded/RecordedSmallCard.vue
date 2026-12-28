@@ -10,6 +10,7 @@
             eager
         ></v-img>
         <RecordedQualityOverlay class="quality-overlay" :recordedItem="item.recordedItem"></RecordedQualityOverlay>
+        <v-chip v-if="typeof item.display.broadcastWave !== 'undefined'" size="x-small" label class="wave-badge">{{ item.display.broadcastWave }}</v-chip>
         </div>
         <div v-on:click="gotoDetail" class="content pa-2 my-auto">
             <div class="d-flex align-center">
@@ -155,6 +156,14 @@ export default toNative(RecordedSmallCard);
             position: absolute
             top: 0
             right: 0
+        // 放送波のバッジは左上に置く (右上は画質表示)
+        .wave-badge
+            position: absolute
+            top: 4px
+            left: 4px
+            background: rgb(var(--v-theme-surface))
+            color: rgb(var(--v-theme-on-surface))
+            font-weight: bold
         flex-basis: 30%
         max-width: 200px
         border-bottom-left-radius: inherit
