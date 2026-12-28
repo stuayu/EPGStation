@@ -39,6 +39,7 @@
             :display-position="displayPosition"
             :total-duration="totalDuration"
             :chapters="chapters"
+            :scene-search="sceneSearch"
             :status-text="statusText"
             :stats-text="statsText"
             :buffered-end="bufferedEnd"
@@ -87,7 +88,7 @@
 
 <script lang="ts">
 import './NativeVideo.css';
-import type { VideoChapter } from '../../../../api';
+import type { VideoChapter, VideoSceneSearch } from '../../../../api';
 import container from '@/model/ModelContainer';
 import IStreamApiModel from '@/model/api/streams/IStreamApiModel';
 import IVideoApiModel from '@/model/api/video/IVideoApiModel';
@@ -540,6 +541,7 @@ class NativeVideo extends Vue {
     public displayPosition = 0;
     public totalDuration = 0;
     public chapters: VideoChapter[] = [];
+    public sceneSearch: VideoSceneSearch | null = null;
     private hlsOffset = 0;
     // 録画の読み込み方式。file は元ファイル (時計は絶対位置)、hls は変換 HLS (時計は開始位置からの相対値)
     private recordedSourceKind: 'file' | 'hls' | null = null;
@@ -1027,6 +1029,9 @@ class NativeVideo extends Vue {
                 } catch (err) { console.error(err); }
                 void videoApi.getChapters(this.videoFileId).then(chapters => {
                     if (!this.isStale(generation)) this.chapters = chapters;
+                }).catch(err => console.error(err));
+                void videoApi.getSceneSearch(this.videoFileId).then(sceneSearch => {
+                    if (!this.isStale(generation)) this.sceneSearch = sceneSearch;
                 }).catch(err => console.error(err));
                 if (this.isStale(generation)) return;
                 // 画質を変えた後は元ファイルを読まず変換 HLS へ回す (decideNativeSource は noDecoderSeen で HLS を選ぶ)

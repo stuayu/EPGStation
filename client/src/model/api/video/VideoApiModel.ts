@@ -36,6 +36,11 @@ export default class VideoApiModel implements IVideoApiModel {
         return result.data.chapters;
     }
 
+    public async getSceneSearch(videoFileId: apid.VideoFileId): Promise<apid.VideoSceneSearch | null> {
+        const result = await this.repository.get(`/videos/${videoFileId}/scenes`);
+        return result.data;
+    }
+
     public async detectCm(videoFileId: apid.VideoFileId): Promise<void> {
         await this.repository.post(`/videos/${videoFileId}/cm-detection`);
     }

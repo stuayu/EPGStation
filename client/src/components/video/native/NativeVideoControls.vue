@@ -7,6 +7,7 @@
             :display-position="displayPosition"
             :total-duration="totalDuration"
             :chapters="chapters"
+            :scene-search="sceneSearch"
             :buffered-end="bufferedEnd"
             :cm-ranges="cmRanges"
             @seek="$emit('seek', $event)"
@@ -98,12 +99,21 @@
                     @click="$emit('toggleFullscreen')"></v-btn>
             </div>
         </div>
+        <v-menu v-if="sceneSearch !== null" location="top start">
+            <template #activator="{ props: sceneMenuProps }">
+                <v-btn v-bind="sceneMenuProps" class="native-video-scene-list" size="small" variant="tonal" aria-label="シーン一覧">シーン一覧</v-btn>
+            </template>
+            <v-list class="native-video-scene-menu" density="compact" aria-label="シーン一覧">
+                <v-list-item v-for="(timestamp, index) in sceneSearch.timestamps" :key="index"
+                    :title="formatSceneTime(timestamp) + ' から'" @click="$emit('seek', timestamp)"></v-list-item>
+            </v-list>
+        </v-menu>
         <span v-if="showStatus" class="native-video-status" role="status">{{ statusText }}</span>
     </div>
 </template>
 
 <script lang="ts">
-import type { VideoChapter } from '../../../../../api';
+import type { VideoChapter, VideoSceneSearch } from '../../../../../api';
 import { PLAYER_PLAYBACK_SPEEDS } from '@/util/PlayerPlaybackSpeeds';
 import NativeSeekBar from './NativeSeekBar.vue';
 import { formatNativeTime } from '@/util/NativeTimeFormat';
@@ -148,6 +158,9 @@ class NativeVideoControls extends Vue {
 
     @Prop({ default: () => [] })
     public chapters!: VideoChapter[];
+
+    @Prop({ default: null })
+    public sceneSearch!: VideoSceneSearch | null;
 
     /** 状態・エラー文言。操作バーを埋めないよう、読み込み中・停止・エラーのときだけ小さく出す */
     @Prop({ default: '' })
@@ -294,6 +307,10 @@ class NativeVideoControls extends Vue {
         const position = resolveDisplayPosition(this.seekPreview, this.displayPosition, this.totalDuration);
 
         return `${formatNativeTime(position)} / ${formatNativeTime(this.totalDuration)}`;
+    }
+
+    public formatSceneTime(seconds: number): string {
+        return formatNativeTime(seconds);
     }
 
     /** 状態文言は、読み込み中・停止・エラーのときだけ出す (再生中・一時停止中はアイコンで足りる) */

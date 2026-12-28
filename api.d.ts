@@ -1927,6 +1927,19 @@ export interface VideoChapters {
     chapters: VideoChapter[];
 }
 
+/** 10秒刻みの縮小画像を並べたシーンサーチ用タイル */
+export interface VideoSceneSearch {
+    version: 1;
+    intervalSeconds: 10;
+    frameWidth: 320;
+    frameHeight: 180;
+    columns: number;
+    rows: number;
+    frameCount: number;
+    timestamps: number[];
+    tileUrl: string;
+}
+
 /**
  * 録画ファイルの音声トラック 1 件
  * 実 AAC がデュアルモノラルの ES だけ主音声・副音声の 2 件へ展開される

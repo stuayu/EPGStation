@@ -27,6 +27,7 @@ export default interface IVideoApiModel {
      * @return Promise<apid.VideoChapter[]> チャプターが無い場合は空配列
      */
     getChapters(videoFileId: apid.VideoFileId): Promise<apid.VideoChapter[]>;
+    getSceneSearch(videoFileId: apid.VideoFileId): Promise<apid.VideoSceneSearch | null>;
     detectCm(videoFileId: apid.VideoFileId): Promise<void>;
 
     /**
