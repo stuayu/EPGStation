@@ -36,6 +36,11 @@ export default class VideoApiModel implements IVideoApiModel {
         return result.data.chapters;
     }
 
+    public async getSceneSearch(videoFileId: apid.VideoFileId): Promise<apid.VideoSceneSearch | null> {
+        const result = await this.repository.get(`/videos/${videoFileId}/scenes`);
+        return result.data;
+    }
+
     public async detectCm(videoFileId: apid.VideoFileId): Promise<void> {
         await this.repository.post(`/videos/${videoFileId}/cm-detection`);
     }
@@ -150,6 +155,15 @@ export default class VideoApiModel implements IVideoApiModel {
      */
     public async getWatchHistories(option: apid.GetWatchHistoryOption): Promise<apid.WatchHistoryRecords> {
         return (await this.repository.get('/watch-history', { params: option })).data;
+    }
+
+    /**
+     * 録画ごとの視聴完了回数のランキングを取得する
+     * @param option: apid.GetWatchViewRankingOption
+     * @return Promise<apid.WatchViewRanking>
+     */
+    public async getWatchViewRanking(option: apid.GetWatchViewRankingOption): Promise<apid.WatchViewRanking> {
+        return (await this.repository.get('/watch-history/ranking', { params: option })).data;
     }
 
     /**

@@ -1,6 +1,8 @@
 'use strict';
 require('reflect-metadata');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { DataSource } = require('typeorm');
@@ -82,6 +84,10 @@ test('同時放送の候補は実 SQLite で同じ時刻の番組だけを判定
             { findProgramIds: async ids => reserveRows.filter(row => ids.includes(row.programId)) },
             { findProgramIds: async () => [] },
             { getSchedule: async id => ({ id, channelId: id * 100 }) },
+            // 局の情報が無い構成では遅れネットの候補は出ない
+            { findId: async () => null, findAll: async () => [] },
+            { getAffiliation: () => null },
+            { get: async () => null },
         );
 
         const result = await model.get(1, false);
@@ -109,4 +115,37 @@ test('同時放送の候補は実 SQLite で同じ時刻の番組だけを判定
     } finally {
         await source.destroy();
     }
+});
+
+test('番組名の一部と局と期間で DB 側を絞る', async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epgs-title-keyword-'));
+    const source = new DataSource({
+        type: 'better-sqlite3',
+        database: path.join(dir, 'database.db'),
+        entities: [require('../../dist/db/entities/Program').default],
+        synchronize: true,
+    });
+    await source.initialize();
+    t.after(async () => {
+        await source.destroy();
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+    const ProgramDB = require('../../dist/model/db/ProgramDB').default;
+    const db = Object.create(ProgramDB.prototype);
+    db.op = { getConnection: async () => source };
+    db.promieRetry = { run: f => f() };
+    const columns = source.getMetadata(require('../../dist/db/entities/Program').default).columns;
+    const row = (id, channelId, startAt, halfWidthName) => {
+        const value = {};
+        for (const column of columns) {
+            if (!column.isNullable) value[column.propertyName] = column.type === Number || /int/.test(String(column.type)) ? 0 : column.type === 'boolean' ? false : '';
+        }
+        return { ...value, id, channelId, startAt, endAt: startAt + 1, name: halfWidthName, halfWidthName };
+    };
+    await source
+        .getRepository(require('../../dist/db/entities/Program').default)
+        .insert([row(1, 10, 100, 'ABCの旅 #1'), row(2, 11, 100, 'ABCの旅 #1'), row(3, 10, 900, 'ABCの旅 #2'), row(4, 10, 100, '100%の話')]);
+    assert.deepEqual((await db.findByTitleKeyword([10], 0, 500, 'abcの旅')).map(x => x.id), [1]);
+    assert.deepEqual((await db.findByTitleKeyword([10, 11], 0, 500, '100%')).map(x => x.id), [4]);
+    assert.deepEqual(await db.findByTitleKeyword([10], 0, 500, ''), []);
 });

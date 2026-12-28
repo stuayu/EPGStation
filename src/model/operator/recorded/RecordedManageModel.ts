@@ -236,6 +236,20 @@ class RecordedManageModel implements IRecordedManageModel {
                 }
             }
 
+            // C2 scene tiles are recording-owned sidecars and follow the same staged-delete rollback path.
+            const thumbnailRoot = this.config.thumbnailStorageRoot || this.config.thumbnail;
+            for (const fileName of [`${recordedId}.tile.webp`, `${recordedId}.tile.json`]) {
+                const filePath = path.join(thumbnailRoot, fileName);
+                // タイルは無いのが普通 (未生成・生成失敗) なので、あるものだけ退避する
+                const exists = await fs.promises.access(filePath).then(
+                    () => true,
+                    () => false,
+                );
+                if (exists === false) continue;
+                this.log.system.info(`delete scene tile sidecar: ${filePath}`);
+                await stageFile(filePath);
+            }
+
             // 録画ファイル実ファイル削除 (register モードで取り込んだ外部ファイルは実ファイルを削除せず登録解除のみ行う)
             if (hasVideoFiles === true && typeof recorded.videoFiles !== 'undefined') {
                 const paths = recorded.videoFiles.some(v => v.isExternalFile !== true)

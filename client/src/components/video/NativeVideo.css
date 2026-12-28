@@ -194,6 +194,25 @@ html:has(.native-video-fullscreen) .v-overlay-container {
     transition: transform 0.15s ease;
 }
 
+.native-video-scene-preview {
+    position: absolute;
+    z-index: 4;
+    top: -94px;
+    width: 160px;
+    height: 90px;
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    background-color: #111;
+    background-repeat: no-repeat;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+    pointer-events: none;
+}
+
+.native-video-scene-menu {
+    max-height: min(60vh, 420px);
+    overflow-y: auto;
+    width: min(320px, calc(100vw - 24px));
+}
+
 /* 透明な input が操作を受ける。キーボードのフォーカスはつまみで示す */
 .native-video-input {
     position: absolute;

@@ -17,6 +17,7 @@ import SectionWidget from './SectionWidget.vue';
 import StorageWidget from './StorageWidget.vue';
 import SystemStatusWidget from './SystemStatusWidget.vue';
 import UpcomingProgramsWidget from './UpcomingProgramsWidget.vue';
+import ViewRankingWidget from './ViewRankingWidget.vue';
 import { DashboardWidgetKind } from './widgetSettings';
 
 /**
@@ -42,6 +43,7 @@ export const DASHBOARD_WIDGET_COMPONENTS: { [K in DashboardWidgetKind]: Componen
     upcomingPrograms: UpcomingProgramsWidget,
     savedSearches: SavedSearchesWidget,
     newPrograms: NewProgramsWidget,
+    viewRanking: ViewRankingWidget,
 };
 
 /**
@@ -66,4 +68,5 @@ export const DASHBOARD_WIDGET_TITLES: { [K in DashboardWidgetKind]: string } = {
     upcomingPrograms: '放送予定の番組',
     savedSearches: '保存した検索',
     newPrograms: '新番組',
+    viewRanking: '視聴数ランキング',
 };

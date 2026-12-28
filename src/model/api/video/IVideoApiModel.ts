@@ -33,6 +33,8 @@ export default interface IVideoApiModel {
      * @return Promise<apid.VideoChapter[]> チャプターが無い場合は空配列
      */
     getChapters(videoFileId: apid.VideoFileId): Promise<apid.VideoChapter[]>;
+    getSceneSearch(videoFileId: apid.VideoFileId): Promise<apid.VideoSceneSearch | null>;
+    getSceneTilePath(videoFileId: apid.VideoFileId): Promise<string | null>;
 
     /**
      * 指定した video file id のファイルの音声トラック一覧を返す

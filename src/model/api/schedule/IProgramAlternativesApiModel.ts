@@ -2,8 +2,8 @@ import * as apid from '../../../../api';
 
 export default interface IProgramAlternativesApiModel {
     /**
-     * 指定した番組と同時放送 (同じ番組を別の局で流すこと) の番組を返す。
-     * 判定はランキングと同じ (rankingBroadcastKey)。2 局以上そろったときだけ返し、そうでなければ空。
+     * 指定番組の同時放送と遅れネットの局候補を返す。
+     * 同時放送は rankingBroadcastKey、遅れネットは保存済みシリーズ対応または正規化番組名・説明・長さで判定する。
      * 番組表に無い番組 (録画済みなど) は空を返す。
      * @param programId 番組 ID
      * @param isHalfWidth 半角で返すか

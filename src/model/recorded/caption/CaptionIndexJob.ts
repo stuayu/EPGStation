@@ -19,22 +19,37 @@ export default class CaptionIndexJob {
         private readonly videoFileDB: IVideoFileDB,
         private readonly videoUtil: IVideoUtil,
         private readonly logger: ILogger,
+        private readonly schedule?: (job: () => Promise<void>) => Promise<void>,
     ) {}
 
     public enqueue(recordedId: apid.RecordedId): void {
-        this.queue = this.queue
-            .then(() => this.index(recordedId))
-            .catch(err =>
-                this.logger.system.error(`caption indexing failed for recordedId=${recordedId}: ${String(err)}`),
-            );
+        const job = async (): Promise<void> => {
+            try {
+                await this.index(recordedId);
+            } catch (err) {
+                this.logger.system.error(`caption indexing failed for recordedId=${recordedId}: ${String(err)}`);
+            }
+        };
+        if (this.schedule !== undefined) {
+            void this.schedule(job);
+            return;
+        }
+        this.queue = this.queue.then(job);
     }
 
     public remove(recordedId: apid.RecordedId): void {
-        this.queue = this.queue
-            .then(() => deleteCaptionCues(recordedId))
-            .catch(err =>
-                this.logger.system.error(`caption index deletion failed for recordedId=${recordedId}: ${String(err)}`),
-            );
+        const job = async (): Promise<void> => {
+            try {
+                await deleteCaptionCues(recordedId);
+            } catch (err) {
+                this.logger.system.error(`caption index deletion failed for recordedId=${recordedId}: ${String(err)}`);
+            }
+        };
+        if (this.schedule !== undefined) {
+            void this.schedule(job);
+            return;
+        }
+        this.queue = this.queue.then(job);
     }
 
     private async index(recordedId: apid.RecordedId): Promise<void> {

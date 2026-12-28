@@ -13,6 +13,8 @@ export interface ProgramDialogAlternative {
     program: apid.ScheduleProgramItem;
     reserve?: ProgramDialogReseveItem;
     relation: 'simulcast' | 'delayed';
+    certainty?: 'certain' | 'candidate' | null;
+    evidence?: string | null;
 }
 
 export interface ProgramDialogOpenOption {

@@ -130,7 +130,9 @@ export default class EventSetter implements IEventSetter {
         this.channelDB = channelDB;
         this.programReminderManage = programReminderManage;
         this.seriesRepairManage = seriesRepairManage;
-        this.captionIndexJob = new CaptionIndexJob(this.config, videoFileDB, videoUtil, this.log);
+        this.captionIndexJob = new CaptionIndexJob(this.config, videoFileDB, videoUtil, this.log, job =>
+            this.thumbnailManage.enqueueAnalysisJob(job),
+        );
         this.cmDetectionManage = cmDetectionManage;
     }
 
@@ -354,7 +356,6 @@ export default class EventSetter implements IEventSetter {
 
         // 録画完了
         this.recordingEvent.setFinishRecording(async (reserve, recorded, isNeedDeleteReservation) => {
-            if (isCaptionIndexableRecording(recorded)) this.captionIndexJob.enqueue(recorded.id);
             const policy = decideRecordingFinishPolicy(
                 (recorded.recordingStatus as RecordingResultStatus | null) ?? null,
                 recorded.endReason === 'storage-publish-failed' ||
@@ -394,6 +395,8 @@ export default class EventSetter implements IEventSetter {
             ) {
                 // サムネイル作成
                 this.thumbnailManage.add(recorded.id);
+                if (isCaptionIndexableRecording(recorded)) this.captionIndexJob.enqueue(recorded.id);
+                this.thumbnailManage.addSceneTile(recorded.id);
                 for (const videoFile of recorded.videoFiles) this.cmDetectionManage.add(videoFile.id);
 
                 // outbox で確定した依頼はここで再投入しない。参照台帳が使えないときだけ従来どおり依頼する。

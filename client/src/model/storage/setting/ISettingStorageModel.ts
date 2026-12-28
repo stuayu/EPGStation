@@ -2,6 +2,7 @@ import IStorageBaseModel from '../IStorageBaseModel';
 import ThemeColorUtil from '@/util/ThemeColorUtil';
 import ProgramHashtagUtil from '@/util/ProgramHashtagUtil';
 import type { CommentMuteSettings } from '@/util/CommentMuteUtil';
+import type { LShapeCropDirection } from '../../../../../src/util/LShapeCropUtil';
 
 export type DefaultRecorder = 'epgstation' | 'edcb';
 
@@ -80,6 +81,12 @@ export interface ISettingValue {
     useDictionaryEpisodeTitle: boolean;
     // 視聴画面でデータ放送 (BML) レイヤーを表示するか (featureFlags.dataBroadcasting が有効な場合のみ意味を持つ、既定 OFF)
     isEnableDataBroadcasting: boolean;
+    // L 字放送の情報帯を切り落として映像だけを拡大するか (既定 OFF)。端末ごと (映像の見え方と機器に依存するため同期しない)
+    isEnableLShapeCrop: boolean;
+    // L 字の切り取り割合 (映像の幅・高さに対する比率。選択肢は src/util/LShapeCropUtil.ts)
+    lShapeCropRatio: number;
+    // L 字の切り取り向き (情報帯のある二辺)
+    lShapeCropDirection: LShapeCropDirection;
     // 視聴画面の右パネルを開いているか (既定 開いている)
     isOpenWatchSidePanel: boolean;
     // 視聴画面の右パネルで選択しているタブ

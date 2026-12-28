@@ -1020,6 +1020,30 @@ export interface GetWatchHistoryOption {
 }
 
 /**
+ * 視聴完了回数のランキング 1 件 (録画単位。誰が見たかは含めない)
+ */
+export interface WatchViewRankingItem {
+    // 順位 (1 始まり)。同じ回数は同順位
+    rank: number;
+    recordedId: RecordedId;
+    // 視聴完了回数の合計
+    viewCount: number;
+    // 録画情報 (録画が削除済みの場合は null)
+    recorded: RecordedItem | null;
+}
+
+export interface WatchViewRanking {
+    records: WatchViewRankingItem[];
+    total: number;
+}
+
+export interface GetWatchViewRankingOption {
+    offset?: number;
+    limit?: number;
+    isHalfWidth: boolean;
+}
+
+/**
  * 話数の視聴状態 (話数に紐付く全録画のファイル単位履歴と手動設定から求める)
  */
 export interface SeriesEpisodeWatch {
@@ -1681,14 +1705,17 @@ export interface ToruReservationSummary {
     ruleId?: RuleId;
 }
 
-/** 同時放送の候補 1 件 (局と番組と予約状態)。ランキングと同じ判定で一致した番組 */
+/** 番組詳細で選べる局の候補 1 件 (局と番組と予約状態) */
 export interface ProgramAlternativeItem {
     channelId: ChannelId;
     program: ScheduleProgramItem;
+    relation: 'simulcast' | 'delayed';
+    certainty: 'certain' | 'candidate' | null;
+    evidence: string | null;
     reservation: ToruReservationSummary;
 }
 
-/** 同時放送の候補。2 局以上そろったときだけ items を返す。番組表に無い番組は空 */
+/** 同時放送・遅れネットの候補。番組表に無い番組は空 */
 export interface ProgramAlternativesResponse {
     items: ProgramAlternativeItem[];
 }
@@ -1975,6 +2002,19 @@ export interface VideoChapter {
  */
 export interface VideoChapters {
     chapters: VideoChapter[];
+}
+
+/** 10秒刻みの縮小画像を並べたシーンサーチ用タイル */
+export interface VideoSceneSearch {
+    version: 1;
+    intervalSeconds: 10;
+    frameWidth: 320;
+    frameHeight: 180;
+    columns: number;
+    rows: number;
+    frameCount: number;
+    timestamps: number[];
+    tileUrl: string;
 }
 
 /**

@@ -53,6 +53,9 @@ export type DataBroadcastingConnectParam =
       }
     | OfflineDataBroadcastingConnectParam;
 
+/** 映像枠 (mediaElement) が BML ブラウザへ移動・復帰したときに発火する DOM イベント名 */
+export const DATA_BROADCASTING_VIDEO_PLACEMENT_EVENT = 'epgstation-bml-video-placement';
+
 export interface DataBroadcastingManagerCallbacks {
     // BML ブラウザが数字キーを利用中かどうかが変化したとき (数字キーをリモコンの選局に使うか、BML へ渡すかの判定に使う)
     onUsedKeyListChanged?: (isUsingNumericKey: boolean) => void;
@@ -570,6 +573,7 @@ export default class DataBroadcastingManager {
         }
 
         this.isVideoElementMovedToBmlBrowser = true;
+        this.notifyVideoPlacementChanged();
     }
 
     /**
@@ -590,5 +594,14 @@ export default class DataBroadcastingManager {
         this.movedElementStyles = null;
 
         this.isVideoElementMovedToBmlBrowser = false;
+        this.notifyVideoPlacementChanged();
+    }
+
+    /**
+     * 映像枠が BML ブラウザへ移った・戻ったことを、映像枠 (mediaElement) の DOM イベントで知らせる。
+     * 映像に別の変換 (L 字の切り取りなど) を当てている側が、BML 中は外すために使う。
+     */
+    private notifyVideoPlacementChanged(): void {
+        this.mediaElement.dispatchEvent(new CustomEvent(DATA_BROADCASTING_VIDEO_PLACEMENT_EVENT));
     }
 }

@@ -9,6 +9,12 @@ export default interface IWatchHistoryApiModel {
      */
     gets(option: apid.GetWatchHistoryOption): Promise<apid.WatchHistoryRecords>;
     /**
+     * 録画ごとの視聴完了回数のランキングを取得する (回数と録画情報だけを返し、誰が見たかは返さない)
+     * @param option: apid.GetWatchViewRankingOption
+     * @return Promise<apid.WatchViewRanking>
+     */
+    getViewRanking(option: apid.GetWatchViewRankingOption): Promise<apid.WatchViewRanking>;
+    /**
      * 視聴履歴を 1 件削除する
      * @param id: apid.VideoFileId
      * @return Promise<void>

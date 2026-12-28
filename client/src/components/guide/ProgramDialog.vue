@@ -10,29 +10,35 @@
                         <span>{{ dialogState.displayData.channelName }}</span>
                     </div>
                     <div v-else class="alternative-list my-1" role="group" aria-label="放送局の切り替え">
-                        <button
-                            v-for="alternative in alternatives"
-                            :key="alternative.program.id"
-                            type="button"
-                            class="alternative-item"
-                            :class="{ 'is-selected': isSelectedAlternative(alternative) }"
-                            :aria-pressed="isSelectedAlternative(alternative) ? 'true' : 'false'"
-                            :aria-label="`${alternativeChannelName(alternative)} ${alternativeTimeText(alternative)}`"
-                            @click="selectAlternative(alternative)"
-                        >
-                            <img
-                                v-if="logoSrcOf(alternative.channel) !== null"
-                                :src="logoSrcOf(alternative.channel) ?? undefined"
-                                class="channel-logo"
-                                alt=""
-                                @error="markLogoFailed(alternative.channel?.id)"
-                            />
-                            <span class="alternative-text">
-                                <span class="text-body-2">{{ alternativeChannelName(alternative) }}</span>
-                                <span class="text-caption sub-text">{{ alternativeTimeText(alternative) }}</span>
-                            </span>
-                            <span v-if="alternativeReserveText(alternative) !== ''" class="text-caption alternative-reserve">{{ alternativeReserveText(alternative) }}</span>
-                        </button>
+                        <section v-for="group in alternativeGroups" :key="group.key" class="alternative-group">
+                            <div class="text-caption font-weight-bold sub-text">{{ group.title }}</div>
+                            <button
+                                v-for="alternative in group.items"
+                                :key="alternative.program.id"
+                                type="button"
+                                class="alternative-item"
+                                :class="{ 'is-selected': isSelectedAlternative(alternative) }"
+                                :aria-pressed="isSelectedAlternative(alternative) ? 'true' : 'false'"
+                                :aria-label="`${alternativeChannelName(alternative)} ${alternativeTimeText(alternative)} ${alternative.evidence ?? ''}`"
+                                @click="selectAlternative(alternative)"
+                            >
+                                <img
+                                    v-if="logoSrcOf(alternative.channel) !== null"
+                                    :src="logoSrcOf(alternative.channel) ?? undefined"
+                                    class="channel-logo"
+                                    alt=""
+                                    @error="markLogoFailed(alternative.channel?.id)"
+                                />
+                                <span class="alternative-text">
+                                    <span class="text-body-2">{{ alternativeChannelName(alternative) }}</span>
+                                    <span class="text-caption sub-text">{{ alternativeTimeText(alternative) }}</span>
+                                    <span v-if="alternative.relation === 'delayed'" class="text-caption alternative-evidence">
+                                        {{ alternative.certainty === 'certain' ? '確実' : '候補' }}・{{ alternative.evidence }}
+                                    </span>
+                                </span>
+                                <span v-if="alternativeReserveText(alternative) !== ''" class="text-caption alternative-reserve">{{ alternativeReserveText(alternative) }}</span>
+                            </button>
+                        </section>
                     </div>
                     <div class="sub-text">{{ dialogState.displayData.time }}</div>
                     <div class="genres sub-text my-1">
@@ -341,6 +347,17 @@ class ProgramDialog extends Vue {
     /** 開いている番組の候補 (2 つ以上のときだけ局の切り替えを出す) */
     get alternatives(): ProgramDialogAlternative[] {
         return this.dialogState.alternatives;
+    }
+
+    get alternativeGroups(): { key: string; title: string; items: ProgramDialogAlternative[] }[] {
+        const simulcast = this.alternatives.filter(item => item.relation === 'simulcast');
+        const certain = this.alternatives.filter(item => item.relation === 'delayed' && item.certainty === 'certain');
+        const candidate = this.alternatives.filter(item => item.relation === 'delayed' && item.certainty !== 'certain');
+        return [
+            ...(simulcast.length > 0 ? [{ key: 'simulcast', title: simulcast.length === 1 ? '現在の番組' : '同時放送', items: simulcast }] : []),
+            ...(certain.length > 0 ? [{ key: 'certain', title: '遅れネット・確実', items: certain }] : []),
+            ...(candidate.length > 0 ? [{ key: 'candidate', title: '遅れネット・候補', items: candidate }] : []),
+        ];
     }
 
     public isSelectedAlternative(alternative: ProgramDialogAlternative): boolean {
@@ -958,6 +975,9 @@ export default toNative(ProgramDialog);
     display: grid
     gap: 6px
 
+.alternative-group + .alternative-group
+    margin-top: 0.5rem
+
 .alternative-item
     display: flex
     align-items: center
@@ -982,6 +1002,9 @@ export default toNative(ProgramDialog);
     flex-direction: column
     flex: 1 1 auto
     min-width: 0
+
+.alternative-evidence
+    overflow-wrap: anywhere
 
 .alternative-reserve
     flex: 0 0 auto

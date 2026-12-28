@@ -8,6 +8,7 @@ import container from '@/model/ModelContainer';
 import IVideoApiModel from '@/model/api/video/IVideoApiModel';
 import IStreamApiModel from '@/model/api/streams/IStreamApiModel';
 import DPlayerUtil from '@/util/DPlayerUtil';
+import Util from '@/util/Util';
 import StreamSupportUtil from '@/util/StreamSupportUtil';
 import UaUtil from '@/util/UaUtil';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
@@ -43,6 +44,8 @@ class NormalVideo extends BaseVideo {
     private fragmentSeekRejected = false;
     private fragmentSeekTimer: ReturnType<typeof setTimeout> | undefined;
     private fragmentMediaCleanup: (() => void) | undefined;
+    private sceneSearch: apid.VideoSceneSearch | null = null;
+    private sceneUiCleanup: (() => void) | undefined;
 
     private clearFragmentSeek(): void {
         this.fragmentSeekPending = false;
@@ -89,6 +92,8 @@ class NormalVideo extends BaseVideo {
     }
 
     protected override destroyPlayer(preserveRecordedJikkyo = false): void {
+        this.sceneUiCleanup?.();
+        this.sceneUiCleanup = undefined;
         this.fragmentMediaCleanup?.();
         this.fragmentMediaCleanup = undefined;
         this.clearFragmentSeek();
@@ -168,6 +173,11 @@ class NormalVideo extends BaseVideo {
             }
             if (this.videoFileId !== null) {
                 await this.fetchChapters(this.videoFileId);
+                try {
+                    this.sceneSearch = await this.videoApiModel.getSceneSearch(this.videoFileId);
+                } catch (err) {
+                    console.error(err);
+                }
                 void this.fetchVideoFileSizeForDataBroadcasting(this.videoFileId);
             }
 
@@ -465,9 +475,144 @@ class NormalVideo extends BaseVideo {
         // ファイルを直接再生するため、動画長は video 要素のメタデータが読めるまで分からない。
         // チャプターのマーカーは DPlayer 生成時にしか渡せないので、メタデータ取得後に自前で描き足す
         this.applyChapterMarkersAfterLoad();
+        this.installSceneSearchControls();
 
         // 複数音声トラックを持つファイルはブラウザ側で切り替えられる (サーバー再エンコード不要)
         if (this.playbackType === 'normal') void this.setupNativeAudioTrackSwitch();
+    }
+
+    /** Add a seek preview and a compact scene list without changing DPlayer's seek handling. */
+    private formatSceneTime(seconds: number): string {
+        const total = Math.max(0, Math.floor(seconds));
+        const hours = Math.floor(total / 3600);
+        const minutes = Math.floor((total % 3600) / 60);
+        const remaining = total % 60;
+        return hours > 0
+            ? `${hours}:${String(minutes).padStart(2, '0')}:${String(remaining).padStart(2, '0')}`
+            : `${minutes}:${String(remaining).padStart(2, '0')}`;
+    }
+
+    private installSceneSearchControls(): void {
+        this.sceneUiCleanup?.();
+        this.sceneUiCleanup = undefined;
+        const dp = this.dp as any;
+        const sceneSearch = this.sceneSearch;
+        const bar = dp?.template?.playedBarWrap as HTMLElement | undefined;
+        const root = dp?.container as HTMLElement | undefined;
+        if (sceneSearch === null || root === undefined || bar === undefined || sceneSearch.frameCount <= 0) return;
+
+        const tileUrl = `${window.location.origin}${Util.getSubDirectory()}${sceneSearch.tileUrl}`;
+        const preview = document.createElement('div');
+        Object.assign(preview.style, {
+            position: 'absolute',
+            display: 'none',
+            width: '160px',
+            height: '90px',
+            zIndex: '30',
+            pointerEvents: 'none',
+            border: '1px solid #fff',
+            backgroundColor: '#111',
+            backgroundRepeat: 'no-repeat',
+            boxShadow: '0 2px 8px #0009',
+        });
+        root.appendChild(preview);
+        const list = document.createElement('div');
+        Object.assign(list.style, {
+            position: 'absolute',
+            zIndex: '31',
+            top: '8px',
+            right: '8px',
+            width: 'min(320px, calc(100% - 16px))',
+            maxHeight: 'min(60vh, 420px)',
+            overflowY: 'auto',
+            display: 'none',
+            padding: '8px',
+            color: 'white',
+            background: '#171717ee',
+            borderRadius: '4px',
+        });
+        list.setAttribute('aria-label', 'チャプター一覧');
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.textContent = 'シーン一覧';
+        toggle.setAttribute('aria-label', 'シーン一覧を開く');
+        Object.assign(toggle.style, {
+            position: 'absolute',
+            zIndex: '32',
+            top: '8px',
+            right: '8px',
+            padding: '6px 10px',
+            color: 'white',
+            background: '#111b',
+            border: '1px solid #fff8',
+            borderRadius: '4px',
+            cursor: 'pointer',
+        });
+        for (const [index, timestamp] of sceneSearch.timestamps.entries()) {
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.textContent = `${this.formatSceneTime(timestamp)} から`;
+            item.setAttribute('aria-label', `${this.formatSceneTime(timestamp)} から再生`);
+            Object.assign(item.style, {
+                display: 'block',
+                width: '100%',
+                padding: '8px',
+                marginBottom: '4px',
+                textAlign: 'left',
+                color: 'white',
+                background: '#333',
+                border: '0',
+                borderRadius: '3px',
+                cursor: 'pointer',
+            });
+            const col = index % sceneSearch.columns;
+            const row = Math.floor(index / sceneSearch.columns);
+            item.style.backgroundImage = `linear-gradient(90deg, #0009, #0009), url("${tileUrl}")`;
+            item.style.backgroundSize = `100% 100%, ${sceneSearch.columns * 80}px ${sceneSearch.rows * 45}px`;
+            item.style.backgroundPosition = `0 0, -${col * 80}px -${row * 45}px`;
+            item.onclick = () => {
+                this.setCurrentTime(timestamp, false);
+                list.style.display = 'none';
+                toggle.setAttribute('aria-expanded', 'false');
+            };
+            list.appendChild(item);
+        }
+        toggle.onclick = () => {
+            const opening = list.style.display === 'none';
+            list.style.display = opening ? 'block' : 'none';
+            toggle.setAttribute('aria-expanded', String(opening));
+        };
+        root.append(toggle, list);
+
+        const onPointerMove = (event: MouseEvent): void => {
+            const rect = bar.getBoundingClientRect();
+            const duration = Number(dp.video?.duration);
+            if (duration <= 0 || rect.width <= 0) return;
+            const progress = Math.max(0, Math.min(0.999999, (event.clientX - rect.left) / rect.width));
+            const index = Math.min(sceneSearch.frameCount - 1, Math.floor((progress * duration) / sceneSearch.intervalSeconds));
+            const col = index % sceneSearch.columns;
+            const row = Math.floor(index / sceneSearch.columns);
+            Object.assign(preview.style, {
+                display: 'block',
+                left: `${Math.max(4, Math.min(root.clientWidth - 164, event.clientX - root.getBoundingClientRect().left - 80))}px`,
+                top: `${Math.max(4, bar.getBoundingClientRect().top - root.getBoundingClientRect().top - 98)}px`,
+                backgroundImage: `url("${tileUrl}")`,
+                backgroundSize: `${sceneSearch.columns * 160}px ${sceneSearch.rows * 90}px`,
+                backgroundPosition: `-${col * 160}px -${row * 90}px`,
+            });
+        };
+        const onPointerLeave = (): void => {
+            preview.style.display = 'none';
+        };
+        bar.addEventListener('mousemove', onPointerMove);
+        bar.addEventListener('mouseleave', onPointerLeave);
+        this.sceneUiCleanup = () => {
+            bar.removeEventListener('mousemove', onPointerMove);
+            bar.removeEventListener('mouseleave', onPointerLeave);
+            preview.remove();
+            toggle.remove();
+            list.remove();
+        };
     }
 
     /** 設定 > 画質で選ばれた再生方式を親へ伝える。DPlayer 自身の切替 (同じ URL の再読み込み) は行わない */
