@@ -74,7 +74,7 @@ function makeSetter({ resolve = async () => {}, enqueue = async () => true } = {
         anyStub(), // recordingManage
         anyStub(), // recordedManage
         anyStub(), // recordedTagManage
-        { add() {} }, // thumbnailManage
+        { add() {}, addSceneTile() {} }, // thumbnailManage
         anyStub(), // externalCommandManage
         {
             notifyClient() {

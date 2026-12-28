@@ -7,6 +7,14 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## 2026-12-29: 録画のシーンサーチを追加した (計画 C2)
+
+- **背景**: 再生位置を画像で探し、録画のシーン一覧から移動できるようにする。
+- **何をしたか**: 録画完了後、ffmpeg の単一デコードで 10 秒刻みの 320×180 WebP スプライトと JSON を生成する。通常サムネイル、字幕索引、シーンタイルは Operator の直列キューで処理し、シーンタイルを最後に置く。Windows では ffmpeg を idle 優先度で起動する。
+- **再生と削除**: `GET /api/videos/{videoFileId}/scenes` と `/scenes/tile` を追加し、録画と同じ認証経路で metadata と画像を配信する。DPlayer と NativeSeekBar に縮小画像プレビュー、両プレイヤーにシーン時刻一覧を追加した。録画削除は sidecar をサムネイルと同じステージ退避・ロールバック経路に乗せる。
+- **実装場所**: `src/model/operator/scene/SceneTileGenerator.ts`、`ThumbnailManageModel`、`CaptionIndexJob`、video API と再生 UI。
+- **注意点**: 実録画の生成時間・CPU 負荷、ブラウザ実表示と Android / iOS の実機再生は未検証。
+
 ## 2026-12-29: 予約単位の全サービス録画 (C1-core)
 
 - **背景**: 臨時サブチャンネルやマルチ編成へ移る番組の TS を取りこぼさないようにする。

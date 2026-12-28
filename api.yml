@@ -1223,6 +1223,35 @@ paths:
                 '400': { description: TS 以外 }
                 '404': { description: 動画が存在しない }
                 '409': { description: 機能無効または既存チャプターあり }
+    /videos/{videoFileId}/scenes:
+        get:
+            summary: 録画シーンタイル情報
+            description: 録画完了後に生成される10秒刻みのタイル情報を返す。生成前は null。
+            parameters:
+                - $ref: '#/components/parameters/PathVideoFileId'
+            responses:
+                '200':
+                    description: シーンサーチ情報または未生成の null
+                    content:
+                        application/json:
+                            schema:
+                                allOf:
+                                    - $ref: '#/components/schemas/VideoSceneSearch'
+                                nullable: true
+                '404': { description: 録画ファイルが存在しない }
+    /videos/{videoFileId}/scenes/tile:
+        get:
+            summary: 録画シーンタイル画像
+            description: 録画に紐づくWebPタイルを認証付きで返す。
+            parameters:
+                - $ref: '#/components/parameters/PathVideoFileId'
+            responses:
+                '200':
+                    description: WebPタイル画像
+                    content:
+                        image/webp:
+                            schema: { type: string, format: binary }
+                '404': { description: 録画またはタイルが存在しない }
     /videos/{videoFileId}/offline:
         get:
             summary: 録画番組オフライン保存ストリーム
@@ -4522,6 +4551,21 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/VideoChapter'
+
+        VideoSceneSearch:
+            description: 録画のシーンサーチ用タイル情報
+            type: object
+            required: [version, intervalSeconds, frameWidth, frameHeight, columns, rows, frameCount, timestamps, tileUrl]
+            properties:
+                version: { type: integer, enum: [1] }
+                intervalSeconds: { type: integer, enum: [10] }
+                frameWidth: { type: integer, enum: [320] }
+                frameHeight: { type: integer, enum: [180] }
+                columns: { type: integer, minimum: 1 }
+                rows: { type: integer, minimum: 1 }
+                frameCount: { type: integer, minimum: 1 }
+                timestamps: { type: array, items: { type: number, minimum: 0 } }
+                tileUrl: { type: string }
 
         VideoAudioTrack:
             description: 録画ファイルの音声トラック 1 件 (実 AAC がデュアルモノラルの場合だけ主音声・副音声へ展開される)
