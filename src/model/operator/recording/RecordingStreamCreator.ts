@@ -458,7 +458,10 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
                     if (shareUpstream === false) this.retainUpstream(stream, provider.id, abortSignal);
                     this.streamBackends.set(stream, {
                         backendId: provider.id,
-                        failoverReason: failures.length > 0 ? `recordAllServices fallback candidates: ${failures.join('; ')}` : null,
+                        failoverReason:
+                            failures.length > 0
+                                ? `recordAllServices fallback candidates: ${failures.join('; ')}`
+                                : null,
                     });
                     return stream;
                 } catch (err: unknown) {
@@ -469,7 +472,9 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
                 }
             }
             const reason = failures.length > 0 ? failures.join('; ') : 'no recording backend';
-            this.log.system.warn(`recordAllServices unavailable; falling back to main service: reserveId: ${reserve.id}, reason: ${reason}`);
+            this.log.system.warn(
+                `recordAllServices unavailable; falling back to main service: reserveId: ${reserve.id}, reason: ${reason}`,
+            );
             const fallback =
                 shareUpstream === true
                     ? await this.getSharedServiceStream(reserve, priority, abortSignal)

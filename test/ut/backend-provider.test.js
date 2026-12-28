@@ -32,7 +32,7 @@ test('既定 provider の種類と能力は設定を反映する', () => {
     assert.equal(provider.kind, 'mirakurun');
     config.tunerServerType = 'mirakc';
     assert.equal(provider.kind, 'mirakc');
-    assert.deepEqual(provider.capabilities, { live: true, record: true, epg: true, tuners: true, logo: true });
+    assert.deepEqual(provider.capabilities, { live: true, record: true, epg: true, tuners: true, logo: true, channelStream: true });
 });
 
 test('EPG とサービス、チューナー、状態、ロゴの取得をクライアントへ委譲する', async () => {

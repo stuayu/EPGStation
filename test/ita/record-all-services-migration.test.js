@@ -3,11 +3,11 @@ require('reflect-metadata');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const test = require('node:test');
-const { RecordAllServices1797600150000 } = require('../../dist/db/migrations/sqlite/1797600150000-RecordAllServices');
+const { RecordAllServices1798500000000 } = require('../../dist/db/migrations/sqlite/1798500000000-RecordAllServices');
 
 test('全サービス録画の sqlite migration は既存予約とルールを false で保ち up/down できる', async () => {
     const statements = [];
-    const migration = new RecordAllServices1797600150000();
+    const migration = new RecordAllServices1798500000000();
     const runner = {
         addColumn: async (table, column) => statements.push(`ALTER TABLE "${table}" ADD "${column.name}" ${column.type} NOT NULL DEFAULT 0`),
         dropColumn: async (table, column) => statements.push(`ALTER TABLE "${table}" DROP COLUMN "${column}"`),

@@ -330,9 +330,7 @@ export default class PlaybackApiModel implements IPlaybackApiModel {
                     ? { serviceId: recorded.recordedServiceId ?? undefined }
                     : undefined;
 
-            return AudioTrackUtil.getAudioStreamCount(
-                await this.videoUtil.getAudioTracks(filePath, serviceOption),
-            );
+            return AudioTrackUtil.getAudioStreamCount(await this.videoUtil.getAudioTracks(filePath, serviceOption));
         } catch (_err: unknown) {
             return undefined;
         }
