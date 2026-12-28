@@ -3,6 +3,7 @@
         <div class="quality-thumbnail">
             <v-img aspect-ratio="1.7778" cover :min-width="width" :src="item.display.topThumbnailPath" v-on:error="onThumbnailError" v-on:click="gotoDetail" :eager="true"></v-img>
             <RecordedQualityOverlay class="quality-overlay" :recordedItem="item.recordedItem"></RecordedQualityOverlay>
+            <v-chip v-if="typeof item.display.broadcastWave !== 'undefined'" size="x-small" label class="wave-badge">{{ item.display.broadcastWave }}</v-chip>
         </div>
         <div class="pa-2" v-on:click="gotoDetail">
             <div class="d-flex align-center">
@@ -140,6 +141,14 @@ export default toNative(RecordedLargeCard);
         position: absolute
         top: 0
         right: 0
+    // 放送波のバッジは左上に置く (右上は画質表示)。色はテーマの面と文字の色を使う
+    .wave-badge
+        position: absolute
+        top: 4px
+        left: 4px
+        background: rgb(var(--v-theme-surface))
+        color: rgb(var(--v-theme-on-surface))
+        font-weight: bold
     .text
         overflow: hidden
         text-overflow: ellipsis

@@ -10,6 +10,7 @@ import Util from '../../../util/Util';
 import { isFeatureEnabled } from '../../../util/FeatureFlags';
 import IRecordedUtil, { RecordedDisplayData } from './IRecordedUtil';
 import RecordingReasonUtil from '../../../util/RecordingReasonUtil';
+import { BROADCAST_WAVE_LABELS, getBroadcastWaveGroup } from '../../../components/dashboard/widgets/widgetScheduleFlags';
 
 @injectable()
 export default class RecordedUtil implements IRecordedUtil {
@@ -150,6 +151,12 @@ export default class RecordedUtil implements IRecordedUtil {
         const channel = this.channelModel.findChannel(item.channelId, isHalfWidth);
         if (channel !== null && channel.hasLogoData === true) {
             result.display.logoSrc = `./api/channels/${channel.id.toString(10)}/logo`;
+        }
+
+        // 放送波 (録画サムネイルのバッジ用)。放送局が分からないときは出さない
+        const wave = channel === null ? null : getBroadcastWaveGroup(channel);
+        if (wave !== null) {
+            result.display.broadcastWave = BROADCAST_WAVE_LABELS[wave];
         }
 
         if (item.isRecording !== true && typeof item.dropLogFile !== 'undefined') {

@@ -74,6 +74,8 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
             nextUpSeriesSortOrder: 'episodeAsc',
             isShowRecordedAsSeries: false,
             isShowFollowingIndicatorInGuide: true,
+            isShowChannelNumberInGuide: false,
+            isOnAirCompactView: false,
             useDictionaryEpisodeTitle: true,
             isEnableDataBroadcasting: false,
             isOpenWatchSidePanel: true,
