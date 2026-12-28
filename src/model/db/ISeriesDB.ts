@@ -138,6 +138,16 @@ export interface SeriesListRow {
  */
 export type SeriesSummaryRow = Omit<SeriesListRow, 'series'>;
 
+/**
+ * 保存済みの放送回 1 件 (今期番組のカレンダーの曜日・時刻・局の判定に使う最小限の項目)
+ */
+export interface SeriesBroadcastRow {
+    seriesId: number;
+    channelId: number;
+    startAt: number;
+    airType: string;
+}
+
 export interface SeriesSeasonRow {
     seasonYear: number;
     seasonName: string;
@@ -297,6 +307,16 @@ export default interface ISeriesDB {
      * @return Promise<SeriesSeasonRow[]>
      */
     listSeasons(): Promise<SeriesSeasonRow[]>;
+    /**
+     * 指定のクールに属するシリーズを返す (今期番組のカレンダー用)
+     * @return Promise<Series[]>
+     */
+    listSeriesInSeason(seasonYear: number, seasonName: string): Promise<Series[]>;
+    /**
+     * シリーズ ID の一覧に対応する保存済みの放送回を返す (今期番組のカレンダーで曜日・時刻・局を決める用)
+     * @return Promise<SeriesBroadcastRow[]>
+     */
+    listBroadcastsForSeriesIds(seriesIds: number[]): Promise<SeriesBroadcastRow[]>;
     /**
      * シリーズごとの最古の録画開始日時を 1 クエリでまとめて引く (クール推測用)
      * @return Promise<Map<number, number>> シリーズ ID → 最古の startAt

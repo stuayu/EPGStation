@@ -28,6 +28,7 @@ import ISeriesDB, {
     SeriesListQuery,
     SeriesListRow,
     SeriesSummaryRow,
+    SeriesBroadcastRow,
     SeriesSeasonRow,
     NewEpisode,
     NewHistory,
@@ -468,6 +469,42 @@ export default class SeriesDB implements ISeriesDB {
             .orderBy('s.seasonYear', 'DESC')
             .addOrderBy('s.seasonName', 'ASC')
             .getRawMany<SeriesSeasonRow>();
+    }
+
+    public async listSeriesInSeason(seasonYear: number, seasonName: string): Promise<Series[]> {
+        const c = await this.op.getConnection();
+        return await c
+            .getRepository(Series)
+            .createQueryBuilder('s')
+            .where('s.seasonYear = :seasonYear', { seasonYear })
+            .andWhere('s.seasonName = :seasonName', { seasonName })
+            .orderBy('s.id', 'ASC')
+            .getMany();
+    }
+
+    public async listBroadcastsForSeriesIds(seriesIds: number[]): Promise<SeriesBroadcastRow[]> {
+        if (seriesIds.length === 0) return [];
+        const c = await this.op.getConnection();
+        const rows = await c
+            .getRepository(SeriesBroadcast)
+            .createQueryBuilder('b')
+            .where('b.seriesId IN (:...seriesIds)', { seriesIds })
+            .select('b.seriesId', 'seriesId')
+            .addSelect('b.channelId', 'channelId')
+            .addSelect('b.startAt', 'startAt')
+            .addSelect('b.airType', 'airType')
+            .getRawMany<{
+                seriesId: number | string;
+                channelId: number | string;
+                startAt: number | string;
+                airType: string;
+            }>();
+        return rows.map(x => ({
+            seriesId: Number(x.seriesId),
+            channelId: Number(x.channelId),
+            startAt: Number(x.startAt),
+            airType: x.airType,
+        }));
     }
 
     public async findFirstAiredAtMap(): Promise<Map<number, number>> {

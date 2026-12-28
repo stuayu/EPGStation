@@ -5,6 +5,9 @@
                 <v-btn icon variant="text" size="small" :to="'/series/pending'" title="未確定キュー">
                     <v-icon>mdi-help-box-outline</v-icon>
                 </v-btn>
+                <v-btn icon variant="text" size="small" :to="'/series/season'" title="今期の番組">
+                    <v-icon>mdi-calendar-week</v-icon>
+                </v-btn>
                 <v-btn
                     icon
                     variant="text"
