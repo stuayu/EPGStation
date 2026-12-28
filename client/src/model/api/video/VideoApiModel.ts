@@ -158,6 +158,15 @@ export default class VideoApiModel implements IVideoApiModel {
     }
 
     /**
+     * 録画ごとの視聴完了回数のランキングを取得する
+     * @param option: apid.GetWatchViewRankingOption
+     * @return Promise<apid.WatchViewRanking>
+     */
+    public async getWatchViewRanking(option: apid.GetWatchViewRankingOption): Promise<apid.WatchViewRanking> {
+        return (await this.repository.get('/watch-history/ranking', { params: option })).data;
+    }
+
+    /**
      * 視聴履歴を 1 件削除する
      * @param videoFileId: apid.VideoFileId
      * @return Promise<void>

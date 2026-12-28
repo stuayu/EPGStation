@@ -2118,7 +2118,7 @@ components:
                 id: { type: string, minLength: 1, maxLength: 128 }
                 type:
                     type: string
-                    enum: [continueWatching, featuredPrograms, toruRanking, recording, recentRecordings, reserves, reserveConflicts, onAirPrograms, upcomingPrograms, storage, missingEpisodes, followedSeries, savedSearches, quickAccess, systemStatus, edcbActivity, section, newPrograms]
+                    enum: [continueWatching, featuredPrograms, toruRanking, recording, recentRecordings, reserves, reserveConflicts, onAirPrograms, upcomingPrograms, storage, missingEpisodes, followedSeries, savedSearches, quickAccess, systemStatus, edcbActivity, section, newPrograms, viewRanking]
                 x: { type: integer, minimum: 0, maximum: 11 }
                 y: { type: integer, minimum: 0, maximum: 100 }
                 w: { type: integer, minimum: 1, maximum: 12 }
@@ -4785,6 +4785,30 @@ components:
                 records:
                     type: array
                     items: { $ref: '#/components/schemas/WatchHistoryRecord' }
+                total:
+                    type: integer
+
+        WatchViewRankingItem:
+            description: 視聴完了回数のランキング 1 件 (録画単位。誰が見たかは含めない)
+            type: object
+            required: [rank, recordedId, viewCount, recorded]
+            properties:
+                rank: { type: integer, minimum: 1, description: '順位 (1 始まり)。同じ回数は同順位' }
+                recordedId: { $ref: '#/components/schemas/RecordedId' }
+                viewCount: { type: integer, minimum: 1, description: '視聴完了回数の合計' }
+                recorded:
+                    type: object
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/RecordedItem'
+        WatchViewRanking:
+            description: 視聴完了回数のランキング (録画中の録画と回数 0 の録画は含まない)
+            type: object
+            required: [records, total]
+            properties:
+                records:
+                    type: array
+                    items: { $ref: '#/components/schemas/WatchViewRankingItem' }
                 total:
                     type: integer
 

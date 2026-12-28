@@ -29,7 +29,8 @@ export type DashboardWidgetKind =
     | 'onAirPrograms'
     | 'upcomingPrograms'
     | 'savedSearches'
-    | 'newPrograms';
+    | 'newPrograms'
+    | 'viewRanking';
 
 export const DASHBOARD_WIDGET_KINDS: readonly DashboardWidgetKind[] = [
     'continueWatching',
@@ -50,6 +51,7 @@ export const DASHBOARD_WIDGET_KINDS: readonly DashboardWidgetKind[] = [
     'upcomingPrograms',
     'savedSearches',
     'newPrograms',
+    'viewRanking',
 ];
 
 export type ReserveFilterStatus = 'normal' | 'conflict' | 'skip' | 'overlap';
@@ -149,6 +151,12 @@ export interface NewProgramsSettings extends WidgetCommonSettings {
     limit: number;
 }
 
+/** 視聴数ランキング: 録画ごとの視聴完了回数で並べる (誰が見たかは表示しない) */
+export interface ViewRankingSettings extends WidgetCommonSettings {
+    kind: 'viewRanking';
+    limit: number;
+}
+
 export interface SectionSettings extends WidgetCommonSettings {
     kind: 'section';
     /** 見出しの文字列。空なら区切り線だけを出す */
@@ -215,6 +223,7 @@ export interface WidgetSettingsByKind {
     upcomingPrograms: UpcomingProgramsSettings;
     savedSearches: SavedSearchesSettings;
     newPrograms: NewProgramsSettings;
+    viewRanking: ViewRankingSettings;
 }
 
 export type WidgetSettings = WidgetSettingsByKind[DashboardWidgetKind];
@@ -390,6 +399,7 @@ export const WIDGET_SETTINGS_SCHEMA: { [K in DashboardWidgetKind]: readonly Widg
         { ...LIMIT_FIELD, max: 20 },
         { key: 'pinnedOnly', label: 'ピン留めのみ', type: 'boolean' },
     ],
+    viewRanking: [{ ...LIMIT_FIELD, max: 20 }],
 };
 
 /**
@@ -436,6 +446,8 @@ export function defaultWidgetSettings(kind: DashboardWidgetKind): WidgetSettings
             return { kind, customTitle: '', sortBy: 'toru', limit: 10, hours: 24, genre: -1, channelType: 'all' };
         case 'savedSearches':
             return { kind, customTitle: '', limit: 5, pinnedOnly: false };
+        case 'viewRanking':
+            return { kind, customTitle: '', limit: 10 };
     }
 }
 
@@ -582,6 +594,8 @@ export function normalizeWidgetSettings(kind: DashboardWidgetKind, raw: unknown)
             };
         case 'savedSearches':
             return { kind: base.kind, customTitle, limit: clampInt(src.limit, 1, 20, base.limit), pinnedOnly: pickBool(src.pinnedOnly, base.pinnedOnly) };
+        case 'viewRanking':
+            return { kind: base.kind, customTitle, limit: clampInt(src.limit, 1, 20, base.limit) };
     }
 }
 

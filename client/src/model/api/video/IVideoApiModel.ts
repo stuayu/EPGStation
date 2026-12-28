@@ -14,6 +14,11 @@ export default interface IVideoApiModel {
     startAnalyzeJob(option: apid.StartVideoAnalyzeJobOption): Promise<apid.VideoAnalyzeJob>;
     cancelAnalyzeJob(): Promise<apid.VideoAnalyzeJob>;
     getWatchHistories(option: apid.GetWatchHistoryOption): Promise<apid.WatchHistoryRecords>;
+    /**
+     * 録画ごとの視聴完了回数のランキングを取得する (誰が見たかは含まない)
+     * @param option: apid.GetWatchViewRankingOption
+     */
+    getWatchViewRanking(option: apid.GetWatchViewRankingOption): Promise<apid.WatchViewRanking>;
     deleteWatchHistory(videoFileId: apid.VideoFileId): Promise<void>;
     getPlaybackPosition(videoFileId: apid.VideoFileId): Promise<apid.WatchHistory | null>;
     savePlaybackPosition(videoFileId: apid.VideoFileId, option: apid.UpdatePlaybackPositionOption): Promise<apid.WatchHistory>;
