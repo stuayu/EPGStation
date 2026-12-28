@@ -25,10 +25,88 @@ for (const scenario of [
             router,
         );
         const signal = new AbortController().signal;
-        const stream = await creator.getStream({ id: 1, channelId: 678, programId: scenario.programId, isConflict: true, endAt: Date.now() + 10000 }, signal);
+        const stream = await creator.getStream({ id: 1, channelId: 678, programId: scenario.programId, isConflict: true, endAt: Date.now() + 10000, recordAllServices: false }, signal);
         assert.deepEqual(selections, [{ channelId: 678, purpose: 'record' }]);
         assert.deepEqual(calls, [{ ...(scenario.method === 'getProgramStream' ? { programId: 123 } : { channelId: 678 }), decode: true, priority: 4, ...(scenario.shared ? {} : { signal }), purpose: 'record' }]);
         stream.destroy();
         upstream.destroy();
     });
 }
+
+test('全サービス予約は service ID が異なっても同じ物理チャンネルと priority なら共有する', async () => {
+    const calls = [];
+    const upstream = new PassThrough();
+    const provider = {
+        id: 'default',
+        capabilities: { channelStream: true },
+        getChannelStream: async req => { calls.push(req); return upstream; },
+    };
+    const router = {
+        hasAdditionalBackends: () => false,
+        selectPrimaryForStream: () => provider,
+        selectForStream: () => [provider],
+    };
+    const log = { info() {}, error() {}, debug() {}, warn() {} };
+    const creator = new RecordingStreamCreator(
+        { getLogger: () => ({ system: log }) },
+        { getConfig: () => ({ recPriority: 9, conflictPriority: 4, recording: {} }) },
+        { getClient: () => { throw new Error('stream must use provider'); } },
+        router,
+    );
+    const reserve = (id, channelId, priority) => ({
+        id,
+        channelId,
+        channelType: 'GR',
+        channel: '27',
+        programId: 101,
+        isConflict: false,
+        endAt: Date.now() + 10000,
+        priority,
+        recordAllServices: true,
+    });
+    const main = await creator.getStream(reserve(1, 101, 3));
+    const sub = await creator.getStream(reserve(2, 102, 3));
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0], {
+        channelType: 'GR',
+        channel: '27',
+        decode: true,
+        priority: 9,
+        purpose: 'record',
+    });
+    assert.notEqual(main, sub);
+    main.destroy();
+    sub.destroy();
+    upstream.destroy();
+});
+
+test('全サービス予約でも priority が違う物理チャンネル上流は混ぜない', async () => {
+    let openCount = 0;
+    const provider = {
+        id: 'default',
+        capabilities: { channelStream: true },
+        getChannelStream: async () => { openCount++; return new PassThrough(); },
+    };
+    const creator = new RecordingStreamCreator(
+        { getLogger: () => ({ system: { info() {}, error() {}, debug() {}, warn() {} } }) },
+        { getConfig: () => ({ recPriority: 9, conflictPriority: 4, recording: {} }) },
+        { getClient: () => { throw new Error('stream must use provider'); } },
+        { selectPrimaryForStream: () => provider },
+    );
+    const reserve = (id, channelId, priority) => ({
+        id,
+        channelId,
+        channelType: 'GR',
+        channel: '27',
+        programId: 101,
+        isConflict: false,
+        endAt: Date.now() + 10000,
+        priority,
+        recordAllServices: true,
+    });
+    const first = await creator.getStream(reserve(1, 101, 1));
+    const second = await creator.getStream(reserve(2, 102, 5));
+    assert.equal(openCount, 2);
+    first.destroy();
+    second.destroy();
+});

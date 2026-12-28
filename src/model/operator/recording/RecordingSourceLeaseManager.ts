@@ -37,6 +37,7 @@ export default class RecordingSourceLeaseManager {
      * @param openSource: () => Promise<internal.Readable>
      * @param compatibilityKey: string priority / decode / backendId など共有条件のキー
      * @param firstDataTimeoutMs: number | null 接続から初回データまでの上限 (ms)
+     * @param physicalChannel: { channelType: apid.ChannelType; channel: string } | undefined 全サービス録画で開いた物理チャンネル
      * @return Promise<RecordingSourceLease>
      */
     public async acquire(
@@ -46,8 +47,15 @@ export default class RecordingSourceLeaseManager {
         details: { reserveId: number; priority: number } = { reserveId: -1, priority: 0 },
         firstDataTimeoutMs: number | null = null,
         retainSource?: (stream: internal.Readable) => void,
+        physicalChannel?: { channelType: apid.ChannelType; channel: string },
     ): Promise<RecordingSourceLease> {
-        const sourceKey = `${channelId}:${compatibilityKey}`;
+        // サービス単位のキーは従来どおり維持する。物理チャンネルを指定するのは
+        // getChannelStream を実際に開く全サービス録画だけなので、フォールバックした
+        // サービス単位ストリームは別のキーになる。
+        const sourceKey =
+            physicalChannel === undefined
+                ? `${channelId}:${compatibilityKey}`
+                : `ch:${physicalChannel.channelType}/${physicalChannel.channel}:${compatibilityKey}`;
         let source = this.sources.get(sourceKey);
         if (source === undefined || source.closed === true) {
             let opening = this.openings.get(sourceKey);
@@ -63,7 +71,15 @@ export default class RecordingSourceLeaseManager {
         }
 
         if (source.closed === true || this.sources.get(sourceKey) !== source) {
-            return this.acquire(channelId, openSource, compatibilityKey, details, firstDataTimeoutMs, retainSource);
+            return this.acquire(
+                channelId,
+                openSource,
+                compatibilityKey,
+                details,
+                firstDataTimeoutMs,
+                retainSource,
+                physicalChannel,
+            );
         }
 
         const branch = new internal.PassThrough();

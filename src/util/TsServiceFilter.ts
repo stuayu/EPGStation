@@ -38,6 +38,7 @@ export default class TsServiceFilter extends Transform {
     private prefix = 0;
     private resolved = false;
     private passthrough = false;
+    private failure: Error | null = null;
     private pending: Buffer[] = [];
     private pendingBytes = 0;
     private pmtPid: number | null = null;
@@ -53,7 +54,10 @@ export default class TsServiceFilter extends Transform {
         return this.passthrough;
     }
 
-    public constructor(private readonly serviceId: number) {
+    public constructor(
+        private readonly serviceId: number,
+        private readonly failIfServiceNotFound: boolean = false,
+    ) {
         super();
     }
 
@@ -65,7 +69,7 @@ export default class TsServiceFilter extends Transform {
                 // 同期が取れるまで待つ。溜まりすぎたらそのまま流す
                 this.carry = data;
                 if (data.length > MAX_PREBUFFER) this.giveUp();
-                callback();
+                callback(this.failure ?? undefined);
                 return;
             }
             this.packetSize = detected.size;
@@ -76,13 +80,14 @@ export default class TsServiceFilter extends Transform {
         this.carry = Buffer.from(data.subarray(usable));
         for (let offset = 0; offset < usable; offset += this.packetSize) {
             this.handle(data.subarray(offset, offset + this.packetSize));
+            if (this.failure !== null) break;
         }
-        callback();
+        callback(this.failure ?? undefined);
     }
 
     public override _flush(callback: TransformCallback): void {
         if (this.resolved === false) this.giveUp();
-        callback();
+        callback(this.failure ?? undefined);
     }
 
     /** 先頭付近から、パケット長と最初の同期位置を調べる。決められなければ null */
@@ -102,6 +107,14 @@ export default class TsServiceFilter extends Transform {
     }
 
     private giveUp(): void {
+        if (this.failIfServiceNotFound === true) {
+            this.failure = new Error(`TsServiceFilterServiceNotFound:${this.serviceId}`);
+            this.resolved = true;
+            this.pending = [];
+            this.pendingBytes = 0;
+            this.carry = Buffer.alloc(0);
+            return;
+        }
         this.passthrough = true;
         this.resolved = true;
         if (this.carry.length > 0) {
@@ -130,6 +143,7 @@ export default class TsServiceFilter extends Transform {
         }
         if (this.resolved === false) {
             this.observe(header);
+            if (this.failure !== null) return;
             this.pending.push(Buffer.from(packet));
             this.pendingBytes += packet.length;
             if (this.resolved) {

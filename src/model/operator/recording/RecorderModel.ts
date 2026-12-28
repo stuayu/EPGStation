@@ -1043,7 +1043,12 @@ class RecorderModel implements IRecorderModel {
         if (this.config.isEnabledDropCheck === true && this.continuationFile === null) {
             let dropFilePath: string | null = null;
             try {
-                await this.dropChecker.start(this.config.dropLog, recPath.fullPath, this.passThroughStreamForWrite);
+                await this.dropChecker.start(
+                    this.config.dropLog,
+                    recPath.fullPath,
+                    this.passThroughStreamForWrite,
+                    this.reserve.recordAllServices === true ? this.reserve.channelId % 100000 : undefined,
+                );
                 dropFilePath = this.dropChecker.getFilePath();
             } catch (err: any) {
                 this.log.system.error(`drop check error: ${recPath.fullPath}`);
@@ -2003,6 +2008,8 @@ class RecorderModel implements IRecorderModel {
         recorded.ruleId = this.reserve.ruleId;
         recorded.programId = this.reserve.programId;
         recorded.channelId = this.reserve.channelId;
+        recorded.recordAllServices = this.reserve.recordAllServices === true;
+        if (recorded.recordAllServices === true) recorded.recordedServiceId = this.reserve.channelId % 100000;
 
         /**
          * 録画時点の放送局名を保持する
@@ -2013,6 +2020,7 @@ class RecorderModel implements IRecorderModel {
             if (channel !== null) {
                 recorded.channelName = channel.name;
                 recorded.halfWidthChannelName = channel.halfWidthName;
+                if (recorded.recordAllServices === true) recorded.recordedServiceId = channel.serviceId;
             }
         } catch (err: any) {
             this.log.system.warn(`get channel name error: ${this.reserve.channelId}`);

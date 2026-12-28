@@ -70,6 +70,14 @@ export default class Recorded extends BaseEntity {
     })
     public channelId!: number;
 
+    /** 録画予約時点で物理チャンネルの全サービスを取得したか */
+    @Column({ default: false })
+    public recordAllServices: boolean = false;
+
+    /** 全サービス録画で既定再生・解析に使う予約サービス ID のスナップショット */
+    @Column({ type: 'integer', nullable: true })
+    public recordedServiceId: number | null = null;
+
     /**
      * 録画時点の放送局名
      * 転居などで channel テーブルから放送局情報が失われても表示名を復元できるようにするため保持する

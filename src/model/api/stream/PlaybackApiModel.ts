@@ -322,7 +322,17 @@ export default class PlaybackApiModel implements IPlaybackApiModel {
             const filePath = await this.videoUtil.getFullFilePathFromId(videoFileId);
             if (filePath === null) return undefined;
 
-            return AudioTrackUtil.getAudioStreamCount(await this.videoUtil.getAudioTracks(filePath));
+            const video = await this.videoFileDB.findId(videoFileId);
+            const recorded =
+                video === null || this.recordedDB === undefined ? null : await this.recordedDB.findId(video.recordedId);
+            const serviceOption =
+                video?.type === 'ts' && recorded?.recordAllServices === true
+                    ? { serviceId: recorded.recordedServiceId ?? undefined }
+                    : undefined;
+
+            return AudioTrackUtil.getAudioStreamCount(
+                await this.videoUtil.getAudioTracks(filePath, serviceOption),
+            );
         } catch (_err: unknown) {
             return undefined;
         }

@@ -433,26 +433,29 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
             }
             const providers = this.getRecordingCandidates(reserve.channelId).candidates;
             const failures: string[] = [];
+            const shareUpstream = config.recording?.shareUpstreamStream !== false;
             for (const provider of providers) {
                 if (provider.capabilities.channelStream !== true) {
                     failures.push(`${provider.id}: channelStream capability is false`);
                     continue;
                 }
                 try {
-                    const stream = await waitForRecordingOpen(
-                        provider.getChannelStream({
-                            channelType: reserve.channelType as apid.ChannelType,
-                            channel: reserve.channel,
-                            decode: true,
-                            priority,
-                            signal: abortSignal,
-                            purpose: 'record',
-                        }) as Promise<http.IncomingMessage>,
-                        this.connectTimeoutMs(),
-                        abortSignal,
-                        late => this.closeStream(late, 'obsolete'),
-                    );
-                    this.retainUpstream(stream, provider.id, abortSignal);
+                    const stream = shareUpstream
+                        ? await this.acquireSharedChannelBranch(reserve, provider, priority, abortSignal)
+                        : await waitForRecordingOpen(
+                              provider.getChannelStream({
+                                  channelType: reserve.channelType as apid.ChannelType,
+                                  channel: reserve.channel,
+                                  decode: true,
+                                  priority,
+                                  signal: abortSignal,
+                                  purpose: 'record',
+                              }) as Promise<http.IncomingMessage>,
+                              this.connectTimeoutMs(),
+                              abortSignal,
+                              late => this.closeStream(late, 'obsolete'),
+                          );
+                    if (shareUpstream === false) this.retainUpstream(stream, provider.id, abortSignal);
                     this.streamBackends.set(stream, {
                         backendId: provider.id,
                         failoverReason: failures.length > 0 ? `recordAllServices fallback candidates: ${failures.join('; ')}` : null,
@@ -467,11 +470,15 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
             }
             const reason = failures.length > 0 ? failures.join('; ') : 'no recording backend';
             this.log.system.warn(`recordAllServices unavailable; falling back to main service: reserveId: ${reserve.id}, reason: ${reason}`);
-            const fallback = await this.openWithFailover(
-                reserve,
-                (provider, firstDataTimeoutMs) => this.openServiceCandidate(reserve, provider, priority, abortSignal, firstDataTimeoutMs),
-                abortSignal,
-            );
+            const fallback =
+                shareUpstream === true
+                    ? await this.getSharedServiceStream(reserve, priority, abortSignal)
+                    : await this.openWithFailover(
+                          reserve,
+                          (provider, firstDataTimeoutMs) =>
+                              this.openServiceCandidate(reserve, provider, priority, abortSignal, firstDataTimeoutMs),
+                          abortSignal,
+                      );
             const previous = this.streamBackends.get(fallback);
             this.streamBackends.set(fallback, {
                 backendId: previous?.backendId ?? DEFAULT_BACKEND_ID,
@@ -812,6 +819,54 @@ export default class RecordingStreamCreator implements IRecordingStreamCreator {
         );
         const branch = lease.stream as unknown as http.IncomingMessage;
         this.streamLeaseReleases.set(branch, () => lease.release());
+        this.streamBackends.set(branch, { backendId: provider.id, failoverReason: null });
+        return branch;
+    }
+
+    /** 物理チャンネル単位の全サービス上流から予約用の枝を取得する。 */
+    private async acquireSharedChannelBranch(
+        reserve: Reserve,
+        provider: IBackendProvider,
+        priority: number,
+        abortSignal?: AbortSignal,
+    ): Promise<http.IncomingMessage> {
+        const physicalChannel = {
+            channelType: reserve.channelType as apid.ChannelType,
+            channel: reserve.channel,
+        };
+        const lease = await this.sourceLeaseManager.acquire(
+            reserve.channelId,
+            () =>
+                waitForRecordingOpen(
+                    provider.getChannelStream({
+                        ...physicalChannel,
+                        decode: true,
+                        priority,
+                        purpose: 'record',
+                    }) as Promise<Readable>,
+                    this.connectTimeoutMs(),
+                    undefined,
+                    late => late.destroy(),
+                ),
+            // 同じ物理 multiplex でも backend / priority / decode の違う上流は混ぜない。
+            // service ID は含めないため、互換条件が揃えばサービス違いの予約間で共有する。
+            `priority:${priority}:decode:true:backend:${provider.id}`,
+            { reserveId: reserve.id, priority },
+            null,
+            this.backendRouter.hasAdditionalBackends?.() === true
+                ? stream => this.retainUpstream(stream, provider.id)
+                : undefined,
+            physicalChannel,
+        );
+        const branch = lease.stream as unknown as http.IncomingMessage;
+        const release = (): void => {
+            abortSignal?.removeEventListener('abort', release);
+            lease.release();
+        };
+        this.streamLeaseReleases.set(branch, release);
+        finished(branch, {}, release);
+        if (abortSignal?.aborted === true) release();
+        else abortSignal?.addEventListener('abort', release, { once: true });
         this.streamBackends.set(branch, { backendId: provider.id, failoverReason: null });
         return branch;
     }

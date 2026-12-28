@@ -10,9 +10,10 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 ## 2026-12-29: 予約単位の全サービス録画 (C1-core)
 
 - **背景**: 臨時サブチャンネルやマルチ編成へ移る番組の TS を取りこぼさないようにする。
-- **何をしたか**: 手動予約と録画ルールに `recordAllServices` を追加した (既定 false)。有効な予約は物理チャンネル単位のストリームを要求し、バックエンド非対応または HTTP 404 の場合は本編サービスへ縮退して理由を警告ログと録画試行情報に残す。予約単位の開始・終了判定は本編サービスを使う。
-- **DB/API/画面**: SQLite / MySQL / PostgreSQL migration、`api.yml` / `api.d.ts`、手動予約とルール編集画面を更新した。番組詳細からの手動予約も詳細設定で指定できる。
-- **注意点**: Mirakurun / mirakc の実機で物理チャンネル stream が動くかは未確認。録画後の HLS / エンコードで本編サービスだけを選ぶ処理はこの段階では未実装。
+- **何をしたか**: 手動予約と録画ルールに `recordAllServices` を追加した (既定 false)。有効な予約は物理チャンネル単位のストリームを要求し、`recording.shareUpstreamStream` が有効なら同じ backend / multiplex / priority / decode 条件の全サービス予約で上流を共有する。優先度の異なる予約は別上流とし、高い priority を低い要求へ吸収しない。バックエンド非対応または HTTP 404 の場合は本編サービスへ縮退して理由を警告ログと録画試行情報に残す。予約単位の開始・終了判定は本編サービスを使う。
+- **録画後の処理**: `recorded` に全サービス録画フラグと予約時 serviceId を保存する。録画 HLS は `TsServiceFilter`、stock エンコードテンプレートは `SERVICEID` による FFmpeg program map / rigaya 入力用 TS remux、サムネイル・無音 CM 検出・TS 解析・データ放送・ドロップ検査は本編 serviceId を使う。Amatsukaze CM 検出にも serviceId を渡す。
+- **DB/API/画面**: SQLite / MySQL / PostgreSQL migration、`api.yml` / `api.d.ts`、手動予約とルール編集画面を更新した。番組詳細からの手動予約も詳細設定で指定できる。録画済みメタデータの migration は既存行を通常録画 (`recordAllServices=false`) として保つ。
+- **注意点**: Mirakurun / mirakc の実機で物理チャンネル stream が動くかは未確認。利用者独自のエンコードコマンドは `SERVICEID` を使わないと本編選択を保証できない。Amatsukaze エンコード連携にはサービス選択の指定口を確認できていない。
 
 ## 2026-12-29: 同時放送の局の選択と、放映中・検索・トル数設定の改善
 

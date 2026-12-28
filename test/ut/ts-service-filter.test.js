@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const test = require('node:test');
 const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const TsServiceFilter = require('../../dist/util/TsServiceFilter').default;
 const MirakurunBackendProvider = require('../../dist/model/backend/MirakurunBackendProvider').default;
 const { mpegCrc32 } = require('../../dist/util/TsServiceFilter');
@@ -278,4 +279,11 @@ test('偽 Mirakurun の物理チャンネル TS に複数サービスがあっ�
         stream.pipe(filter).on('data', chunk => chunks.push(chunk)).on('end', resolve).on('error', reject);
     });
     assert.deepEqual([...pidsOf(Buffer.concat(chunks))].sort((a, b) => a - b), [0, 0x100, 0x111, 0x112]);
+});
+
+test('厳格なサービス選択は指定サービスの PAT が無ければ全 TS を流さず失敗する', async () => {
+    await assert.rejects(
+        pipeline(Readable.from([buildTs()]), new TsServiceFilter(4096, true)),
+        /TsServiceFilterServiceNotFound:4096/,
+    );
 });

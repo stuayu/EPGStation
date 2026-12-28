@@ -7,6 +7,7 @@ import * as path from 'path';
 import * as stream from 'stream';
 import DateUtil from '../../../util/DateUtil';
 import FileUtil from '../../../util/FileUtil';
+import TsServiceFilter from '../../../util/TsServiceFilter';
 import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
 import IDropCheckerModel from './IDropCheckerModel';
@@ -29,6 +30,7 @@ class DropCheckerModel implements IDropCheckerModel {
     private logFailed = false;
 
     private transformStream: stream.Transform | null = null;
+    private serviceFilter: TsServiceFilter | null = null;
     private tsReadableConnector: aribts.TsReadableConnector | null = null;
     private tsPacketParser: aribts.TsPacketParser | null = null;
     private tsPacketAnalyzer: aribts.TsPacketAnalyzer | null = null;
@@ -51,7 +53,12 @@ class DropCheckerModel implements IDropCheckerModel {
      * @param stream: stream.Readable drop をチェックするストリーム
      * @return Promise<void>
      */
-    public async start(logDirPath: string, srcFilePath: string, readableStream: stream.Readable): Promise<void> {
+    public async start(
+        logDirPath: string,
+        srcFilePath: string,
+        readableStream: stream.Readable,
+        serviceId?: number,
+    ): Promise<void> {
         this.dest = await this.getLogFilePath(logDirPath, srcFilePath);
 
         // 新規作成のみ。既存ログを上書きしない。
@@ -123,7 +130,18 @@ class DropCheckerModel implements IDropCheckerModel {
 
         this.tsSectionParser.on('pmt', this.tsPacketSelector.onPmt.bind(this.tsPacketSelector));
 
-        readableStream.pipe(this.transformStream);
+        let inputStream: stream.Readable = readableStream;
+        if (typeof serviceId === 'number') {
+            this.serviceFilter = new TsServiceFilter(serviceId, true);
+            this.serviceFilter.on('error', err => {
+                this.hasError = true;
+                this.log.system.error(`drop check service selection failed: ${srcFilePath}`);
+                this.log.system.error(err);
+                this.transformStream?.end();
+            });
+            inputStream = readableStream.pipe(this.serviceFilter);
+        }
+        inputStream.pipe(this.transformStream);
         this.transformStream.pipe(this.tsReadableConnector);
 
         this.tsReadableConnector.pipe(this.tsPacketParser as any);
@@ -419,6 +437,12 @@ class DropCheckerModel implements IDropCheckerModel {
 
         if (this.transformStream !== null) {
             this.transformStream.unpipe();
+        }
+
+        if (this.serviceFilter !== null) {
+            this.serviceFilter.unpipe();
+            this.serviceFilter.destroy();
+            this.serviceFilter = null;
         }
 
         if (this.tsReadableConnector !== null) {

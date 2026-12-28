@@ -17,6 +17,7 @@ import IConfiguration from '../../IConfiguration';
 import IConfigFile from '../../IConfigFile';
 import IHardwareEncoderDetector from '../../encoder/IHardwareEncoderDetector';
 import { getEncodeHardwarePreset } from '../../encoder/HardwareEncoderDetector';
+import { getRecordedServiceId } from '../../../util/RecordedServiceUtil';
 import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
 import IEncodeFileManageModel from './IEncodeFileManageModel';
@@ -142,6 +143,11 @@ class EncoderModel implements IEncoderModel {
         if (recorded === null) {
             throw new Error('RecordedIsNotFound');
         }
+        const recordedServiceId =
+            video.type === 'ts' && recorded.recordAllServices === true ? getRecordedServiceId(recorded) : null;
+        if (video.type === 'ts' && recorded.recordAllServices === true && recordedServiceId === null) {
+            throw new Error('RecordedMainServiceIdIsNotFound');
+        }
 
         // 放送局情報を取得する
         const channel = await this.channelDB.findId(recorded.channelId);
@@ -265,6 +271,7 @@ class EncoderModel implements IEncoderModel {
                                 ? recorded.audioComponentType.toString(10)
                                 : '',
                         CHANNELID: typeof recorded.channelId === 'number' ? recorded.channelId.toString(10) : '',
+                        SERVICEID: recordedServiceId === null ? '' : recordedServiceId.toString(10),
                         CHANNELNAME: typeof channel.name === 'string' ? channel.name : '',
                         HALF_WIDTH_CHANNELNAME: typeof channel.halfWidthName === 'string' ? channel.halfWidthName : '',
                         GENRE1: typeof recorded.genre1 === 'number' ? recorded.genre1.toString(10) : '',
