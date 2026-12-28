@@ -13,9 +13,7 @@
                         <div v-for="genre in reserve.display.genres" v-bind:key="genre">{{ genre }}</div>
                     </div>
                     <div class="description my-2">{{ reserve.display.description }}</div>
-                    <div v-if="typeof reserve.display.extended !== 'undefined'" class="extended my-2" id="reserve-extended">
-                        {{ reserve.display.extended }}
-                    </div>
+                    <div v-if="typeof reserve.display.extended !== 'undefined'" class="extended my-2"><template v-for="(segment, index) in extendedSegments" :key="index"><a v-if="segment.kind === 'link'" :href="segment.href" target="_blank" rel="noopener noreferrer">{{ segment.text }}</a><template v-else>{{ segment.text }}</template></template></div>
                 </v-card-text>
                 <div class="pa-2">
                     <div class="d-flex justify-end">
@@ -34,6 +32,7 @@ import container from '@/model/ModelContainer';
 import { ReserveStateData } from '@/model/state/reserve/IReserveStateUtil';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import DateUtil from '@/util/DateUtil';
+import { linkifyText, LinkifySegment } from '@/util/LinkifyTextUtil';
 import Util from '@/util/Util';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 
@@ -58,6 +57,11 @@ class ReserveDialog extends Vue {
      */
     get dialogModel(): boolean {
         return this.isOpen;
+    }
+
+    /** 番組詳細の本文を URL 付きの区間へ分ける。HTML は組み立てず、テンプレートの {{ }} でエスケープして描画する */
+    get extendedSegments(): LinkifySegment[] {
+        return linkifyText(this.reserve?.display.extended ?? '');
     }
     set dialogModel(value: boolean) {
         this.$emit('update:isOpen', value);
@@ -119,16 +123,6 @@ class ReserveDialog extends Vue {
             });
         } else if (newState === true && oldState === false) {
             // open
-            // extended の URL のリンクを貼る
-            this.$nextTick(() => {
-                const extended = document.getElementById('reserve-extended');
-                if (extended !== null) {
-                    let str = extended.innerHTML;
-                    str = str.replace(/(http:\/\/[\x21-\x7e]+)/gi, "<a href='$1' target='_blank'>$1</a>");
-                    str = str.replace(/(https:\/\/[\x21-\x7e]+)/gi, "<a href='$1' target='_blank'>$1</a>");
-                    extended.innerHTML = str;
-                }
-            });
         }
     }
 }

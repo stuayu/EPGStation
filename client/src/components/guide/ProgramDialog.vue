@@ -12,9 +12,7 @@
                     <div v-if="typeof dialogState.displayData.description !== 'undefined'" class="description my-2">
                         {{ dialogState.displayData.description }}
                     </div>
-                    <div v-if="typeof dialogState.displayData.extended !== 'undefined'" class="extended my-2" id="program-extended">
-                        {{ dialogState.displayData.extended }}
-                    </div>
+                    <div v-if="typeof dialogState.displayData.extended !== 'undefined'" class="extended my-2"><template v-for="(segment, index) in extendedSegments" :key="index"><a v-if="segment.kind === 'link'" :href="segment.href" target="_blank" rel="noopener noreferrer">{{ segment.text }}</a><template v-else>{{ segment.text }}</template></template></div>
                     <!-- トル数 (取得できた番組だけ。未取得は「取得できていません」、0 トルは 0 と出す) -->
                     <div v-if="toruDetail !== null" class="toru-detail my-2" id="program-toru">
                         <div class="text-body-2 font-weight-bold">
@@ -200,6 +198,7 @@ import {
     getToruLevelLabel,
     isToruAvailable,
 } from '@/util/ToruDisplayUtil.mjs';
+import { linkifyText, LinkifySegment } from '@/util/LinkifyTextUtil';
 import StrUtil from '@/util/StrUtil';
 import Util from '@/util/Util';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
@@ -295,6 +294,11 @@ class ProgramDialog extends Vue {
     public isTakeoverOpen: boolean = false;
     public isTakeoverBusy: boolean = false;
     public takeoverOutcome: EdcbOperationOutcomeView | null = null;
+
+    /** 番組詳細の本文を URL 付きの区間へ分ける。HTML は組み立てず、テンプレートの {{ }} でエスケープして描画する */
+    get extendedSegments(): LinkifySegment[] {
+        return linkifyText(this.dialogState.displayData?.extended ?? '');
+    }
 
     /** この予約を EDCB へ引き継げるか (EDCB の操作が許可されていて、ルールではない手動予約) */
     get canTakeoverToEdcb(): boolean {
@@ -747,16 +751,6 @@ class ProgramDialog extends Vue {
                     });
             }
             // open
-            // extended の URL のリンクを貼る
-            this.$nextTick(() => {
-                const extended = document.getElementById('program-extended');
-                if (extended !== null) {
-                    let str = extended.innerHTML;
-                    str = str.replace(/(http:\/\/[\x21-\x7e]+)/gi, "<a href='$1' target='_blank'>$1</a>");
-                    str = str.replace(/(https:\/\/[\x21-\x7e]+)/gi, "<a href='$1' target='_blank'>$1</a>");
-                    extended.innerHTML = str;
-                }
-            });
         }
     }
 
