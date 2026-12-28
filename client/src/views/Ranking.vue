@@ -29,9 +29,10 @@
             <div v-else-if="items.length === 0 && isToruDisabled === false && total === 0" class="text-center text-medium-emphasis my-6">条件に合う番組がありません</div>
 
             <RankingItemCard
-                v-for="item in items"
+                v-for="(item, index) in items"
                 :key="item.program.id"
                 :item="item"
+                :rank="rankingState.getFilter().sort === startSort ? null : index + 1"
                 :edcb-program-ids="edcbProgramIds"
                 :channelName="channelName(item.program.channelId)"
                 v-on:detail="openDetail"
@@ -59,7 +60,7 @@ import IRankingState from '@/model/state/ranking/IRankingState';
 import IToruState from '@/model/state/toru/IToruState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
-import { needsCrossRegionNotice, RANKING_MAX_ITEMS, RANKING_PAGE_SIZE, RankingFilter as RankingFilterType } from '@/util/RankingQueryUtil.mjs';
+import { needsCrossRegionNotice, RANKING_MAX_ITEMS, RANKING_PAGE_SIZE, RANKING_SORTS, RankingFilter as RankingFilterType } from '@/util/RankingQueryUtil.mjs';
 import { toDialogReserve } from '@/util/ToruDisplayUtil.mjs';
 import { resolveToruErrorLink, resolveToruSetupGuide } from '@/util/ToruSetupUtil.mjs';
 import type { ToruSetupGuide } from '@/util/ToruSetupUtil.mjs';
@@ -94,6 +95,7 @@ class Ranking extends Vue {
     private edcbPending = false;
     private edcbDisposed = false;
 
+    public startSort = RANKING_SORTS[2];
     public pageSize: number = RANKING_PAGE_SIZE;
     public maxItems: number = RANKING_MAX_ITEMS;
     public regions: number[] = [];
