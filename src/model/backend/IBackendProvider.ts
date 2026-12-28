@@ -22,12 +22,24 @@ export interface BackendCapabilities {
     epg: boolean;
     tuners: boolean;
     logo: boolean;
+    /** GET /channels/{type}/{channel}/stream 対応 */
+    channelStream: boolean;
 }
 
 /** サービス (論理チャンネル) のストリーム取得要求 */
 export interface BackendServiceStreamRequest {
     channelId: apid.ChannelId;
     /** 受信優先度。共有の client.priority は書き換えず、この値を要求ごとに渡す */
+    priority: number;
+    decode: boolean;
+    signal?: AbortSignal;
+    purpose: BackendPurpose;
+}
+
+/** 物理チャンネル単位のストリーム取得要求 */
+export interface BackendChannelStreamRequest {
+    channelType: apid.ChannelType;
+    channel: string;
     priority: number;
     decode: boolean;
     signal?: AbortSignal;
@@ -69,6 +81,8 @@ export default interface IBackendProvider {
      * @return Promise<http.IncomingMessage | Readable> 放送 TS の stream
      */
     getProgramStream(req: BackendProgramStreamRequest): Promise<http.IncomingMessage | Readable>;
+
+    getChannelStream(req: BackendChannelStreamRequest): Promise<http.IncomingMessage | Readable>;
 
     /**
      * 番組一覧を取得する

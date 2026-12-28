@@ -195,6 +195,7 @@ export interface ChannelItem {
  */
 export interface EditManualReserveOption {
     allowEndLack: boolean; // 末尾切れを許すか
+    recordAllServices?: boolean;
     startMarginSec?: number | null;
     endMarginSec?: number | null;
     priority?: number;
@@ -258,6 +259,7 @@ export interface ReserveItem {
     conflictInfo?: ReservationConflict;
     isOverlap: boolean;
     allowEndLack: boolean;
+    recordAllServices?: boolean;
     startMarginSec?: number | null;
     endMarginSec?: number | null;
     priority: number;
@@ -581,6 +583,7 @@ export interface RuleSearchOption {
  */
 export interface RuleReserveOption {
     enable: boolean; // ルールが有効か
+    recordAllServices?: boolean;
     allowEndLack: boolean; // 末尾切れを許可するか
     startMarginSec?: number | null;
     endMarginSec?: number | null;
@@ -644,6 +647,13 @@ export interface GetRuleOption {
 export interface Records {
     records: RecordedItem[];
     total: number;
+}
+
+/** 録画字幕の全文検索結果 */
+export interface CaptionSearchResult {
+    recordedId: RecordedId;
+    positionMs: number;
+    text: string;
 }
 
 /**
@@ -2308,6 +2318,73 @@ export interface SeriesSeasonItem {
     seasonYear: number;
     seasonName: string;
     count: number;
+}
+
+/**
+ * 今期番組のカレンダーの 1 件 (シリーズ 1 つ)
+ */
+export interface SeasonCalendarEntry {
+    seriesId: number;
+    title: string;
+    // 0 = 月曜 ... 6 = 日曜 (JST の放送日)。放送予定が無ければ null
+    weekday: number | null;
+    // 24 時間制の表示 (05:00〜28:59)。例: '25:30'
+    timeLabel: string | null;
+    // 代表の放送局。特定できなければ null (局不明)
+    channelId: number | null;
+    channelName: string | null;
+    recordedCount: number;
+    missingEpisodeCount: number;
+    hasImage: boolean;
+}
+
+export interface SeasonCalendarDay {
+    weekday: number;
+    entries: SeasonCalendarEntry[];
+}
+
+/**
+ * 今期番組のカレンダー
+ */
+export interface SeasonCalendar {
+    season: {
+        seasonYear: number;
+        seasonName: 'WINTER' | 'SPRING' | 'SUMMER' | 'AUTUMN';
+    };
+    // 月曜から日曜までの 7 件
+    days: SeasonCalendarDay[];
+    // 放送局が特定できない・放送予定が無いシリーズ
+    unknownChannel: SeasonCalendarEntry[];
+}
+
+/**
+ * 新番組の候補 (番組表の [新] または保存済みの初回放送。作品ごとに 1 件)
+ */
+export interface NewProgramCandidate {
+    // 表示名 (番組名の正規化後)
+    title: string;
+    // ルール作成の検索語 (title と同じ)
+    keyword: string;
+    // 代表の放送の放送局
+    channelId: ChannelId;
+    // 局名が引けないときは null
+    channelName: string | null;
+    // 代表の放送開始時刻 (ms)
+    startAt: UnixtimeMS;
+    // 番組表の番組 ID (番組表由来のとき)
+    programId: number | null;
+    // 保存済みのシリーズ ID (初回放送由来のとき)
+    seriesId: number | null;
+    sources: ('marker' | 'syobocal')[];
+}
+
+/**
+ * 新番組の候補の一覧
+ */
+export interface NewProgramList {
+    windowFrom: UnixtimeMS;
+    windowTo: UnixtimeMS;
+    items: NewProgramCandidate[];
 }
 
 /**

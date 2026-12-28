@@ -7,10 +7,55 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## 2026-12-29: 予約単位の全サービス録画 (C1-core)
+
+- **背景**: 臨時サブチャンネルやマルチ編成へ移る番組の TS を取りこぼさないようにする。
+- **何をしたか**: 手動予約と録画ルールに `recordAllServices` を追加した (既定 false)。有効な予約は物理チャンネル単位のストリームを要求し、`recording.shareUpstreamStream` が有効なら同じ backend / multiplex / priority / decode 条件の全サービス予約で上流を共有する。優先度の異なる予約は別上流とし、高い priority を低い要求へ吸収しない。バックエンド非対応または HTTP 404 の場合は本編サービスへ縮退して理由を警告ログと録画試行情報に残す。予約単位の開始・終了判定は本編サービスを使う。
+- **録画後の処理**: `recorded` に全サービス録画フラグと予約時 serviceId を保存する。録画 HLS は `TsServiceFilter`、stock エンコードテンプレートは `SERVICEID` による FFmpeg program map / rigaya 入力用 TS remux、サムネイル・無音 CM 検出・TS 解析・データ放送・ドロップ検査は本編 serviceId を使う。Amatsukaze CM 検出にも serviceId を渡す。
+- **DB/API/画面**: SQLite / MySQL / PostgreSQL migration、`api.yml` / `api.d.ts`、手動予約とルール編集画面を更新した。番組詳細からの手動予約も詳細設定で指定できる。録画済みメタデータの migration は既存行を通常録画 (`recordAllServices=false`) として保つ。
+- **注意点**: Mirakurun / mirakc の実機で物理チャンネル stream が動くかは未確認。利用者独自のエンコードコマンドは `SERVICEID` を使わないと本編選択を保証できない。Amatsukaze エンコード連携にはサービス選択の指定口を確認できていない。
+## 2026-12-29: 新番組の検出と、ルールの下書き (計画 C5)
+
+- **背景**: 新しく始まる番組を見落とさないようにしたい。ルールは利用者が確認してから登録する。
+- **何をしたか**:
+  - `GET /api/series/new-programs` を追加し、今から 7 日先まで (直前 1 時間の猶予つき) の新番組の候補を、作品ごとに 1 件にまとめて返す。候補は番組表の番組名の「[新]」と、保存済みの初回放送 (しょぼいカレンダーの `first`) から作る。外部への問い合わせはしない。
+  - ダッシュボードのウィジェット「新番組」を追加した。各行の「ルールの下書き」は、既存の検索画面 (ルール作成) を `newRule=1`・検索語・局つきで開くだけで、ルールは作らない。
+  - シリーズ詳細に「このシリーズを自動で録画」を足した。同じく検索画面をシリーズ名の検索語で開くだけ。
+- **判定の決め方**:
+  - 番組名は `normalizeSeriesTitle` で照合キーにし、同じ作品は最も早い放送を代表にする。検索語は `displaySeriesTitle` で作る。
+  - 放送開始が「直前 1 時間〜7 日先」の範囲に入るものだけを候補にする。再放送・記号の無い番組は含めない。
+  - 局名が引けないときは「局不明」と出し、ほかの局へ寄せない。
+- **実装場所**: `src/model/series/NewProgramDetector.ts` (判定の純粋関数)、`src/model/api/series/NewProgramApiModel.ts`、`src/model/service/api/series/new-programs.ts`、`ProgramDB.findNewMarkedPrograms`、`SeriesDB.listFirstBroadcastsInRange`、`client/src/components/dashboard/widgets/NewProgramsWidget.vue`
+- **注意点**: 通知はまだ送らない (ダッシュボードのウィジェットだけ)。ウィジェットは既定の配置に入れていないため、必要なら編集画面から追加する。番組表の取得が先行する期間しか候補は出ない。
+
+## 2026-12-29: 今期番組のカレンダー (`/series/season`) を追加した
+
+- **背景**: 今期のアニメやドラマを曜日ごとに並べ、録画済み・欠番の話数をひと目で分かるようにする (計画 C4)。
+- **何をしたか**: `GET /api/series/season` を追加し、クール (省略時は今期) のシリーズを曜日・時刻・局ごとに返す。画面は `/series/season` で、シリーズ一覧の上部から開く。外部への問い合わせはせず、保存済みのシリーズ・放送回・録画・局の一覧だけを使う。欠番は録画一覧と総話数から `analyzeSeriesContinuity` で求める。
+- **判定の決め方**:
+  - クールは 1・4・7・10 月で区切る (JST の月)。
+  - 放送日は JST 05:00 で切り替える。05:00 より前の放送は前日の曜日の 24〜28 時台として並べる (日曜 0:30 → 土曜 24:30)。
+  - 代表の放送は初回放送 (`first` / `unknown`) のうち、(局・曜日・時刻) の件数が最も多いもの。初回が無ければ再放送・遅れ放送を含めて選ぶ。
+  - 放送局の名前が引けないもの・放送予定が保存されていないものは「局不明」にまとめ、局名の近さで別の局へ寄せない。
+- **実装場所**: `src/model/series/SeasonCalendar.ts` (判定の純粋関数)、`src/model/api/series/SeasonCalendarApiModel.ts`、`src/model/service/api/series/season.ts`、`client/src/views/SeriesSeason.vue`、`client/src/components/series/SeasonCalendarCard.vue`
+- **注意点**: 放送予定は保存済みの放送回から求めるため、録画の解析が済んでいないシリーズは「局不明」に入る。局の保存は放送予定の取り込みに依存する。
+## 2026-12-29: ライブ視聴画面から番組を録画予約できるようにした
+
+- **背景**: 視聴中の番組を録画したいとき、番組表へ戻って探す必要があった (計画書 C6)。
+- **何をしたか**: 視聴画面の番組情報パネルに「この番組を録画」を足し、既存の番組詳細ダイアログ (`ProgramDialog`) を開く。予約・取り消しはダイアログの操作で行う。録画が始まっていれば「録画を追いかけ再生」で録画の詳細 (`/recorded/detail/:id`) へ移れる。
+- **実装場所**: `client/src/components/watch/WatchRecordProgramAction.vue`、`client/src/util/WatchProgramRecordUtil.ts`、`client/src/views/WatchOnAir.vue`、`client/src/components/guide/ProgramDialog.vue` (`allowNavigation` プロパティ)
+- **注意点**: 視聴画面のダイアログでは「詳細・編集・ルール・シリーズ・検索」を出さない (別の画面へ移ると再生が止まるため)。再生のコンポーネントは変えていない。番組は視聴中の開始時刻で番組表から引く。
+
 ## 2026-12-29: 番組表・検索から開いた番組詳細でも同時放送の局を選べるようにした
 
 - **何をしたか**: `GET /api/schedules/{programId}/alternatives` を追加し、番組詳細を開いたときに同時放送の局の切り替えを出す。判定はランキングと同じ (番組名・説明・詳細・ジャンル・開始・終了が一致。説明が空の番組は対象外)。
 - **実装場所**: `src/model/api/schedule/ProgramAlternativesApiModel.ts`、`client/src/model/state/guide/GuideProgramDialogState.ts`
+
+## 2026-12-29: 録画字幕の索引と検索を追加した
+
+- **何をしたか**: 録画完了イベントから字幕抽出を 1 件ずつ実行し、`data/caption-index.sqlite` の FTS5 trigram へ保存する。字幕検索 API と録画検索メニューからの検索・該当位置再生を追加した。検索語は FTS5 のフレーズとして引用し、3 文字未満は録画 ID で絞ってから `LIKE` を使う。
+- **実装場所**: `src/model/recorded/caption/`、`src/model/service/api/recorded/captions.ts`、`client/src/components/recorded/RecordedSearchMenu.vue`
+- **注意点**: 録画完了時の字幕抽出は ffmpeg の ASS 出力を読む。検索から開く再生は TS ファイルを選ぶ。起動時は削除済み録画の索引行だけを掃除する。3 文字未満の検索は録画 ID 指定が必要で、過去の録画への一括索引作成は未実装。
 
 ## 2026-12-29: 同時放送の局の選択と、放映中・検索・トル数設定の改善
 

@@ -883,6 +883,39 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/SeriesCollection'
                 '404': { description: 機能無効 / シリーズが存在しない }
+    /series/season:
+        get:
+            summary: 今期番組のカレンダー (曜日・時刻・局ごとのシリーズ)
+            description: 指定のクール (省略時は今期 = 放送月から求めたクール) のシリーズを、保存済みの放送回から曜日・時刻・局を決めて並べる。外部への問い合わせはしない。放送日は JST 05:00 区切りで、05:00 より前の放送は前日の 24〜28 時台として扱う。局が特定できない・放送予定が無いシリーズは unknownChannel に入る。
+            tags: [series]
+            parameters:
+                - name: seasonYear
+                  in: query
+                  schema: { type: integer, minimum: 1900, maximum: 3000 }
+                - name: seasonName
+                  in: query
+                  schema: { type: string, enum: [WINTER, SPRING, SUMMER, AUTUMN] }
+            responses:
+                '200':
+                    description: クールと曜日ごとのシリーズ
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SeasonCalendar'
+                '400': { description: seasonYear と seasonName は両方指定するか、両方省略する }
+                '404': { description: 機能無効 }
+    /series/new-programs:
+        get:
+            summary: 放送予定の新番組の候補
+            description: 番組表の番組名に新番組記号 [新] が付いたもの、または保存済みの初回放送 (しょぼいカレンダー) のものを、今から 7 日先までの範囲で作品ごとに 1 件にまとめて返す。外部への問い合わせはしない。ルールは作らない。
+            tags: [series]
+            responses:
+                '200':
+                    description: 新番組の候補
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/NewProgramList'
     /playback/sessions/{playbackSessionId}:
         get:
             summary: 再生セッションの状態と最新診断を取得
@@ -1245,6 +1278,24 @@ paths:
                 '404':
                     description: 直接配信可能な MPEG-TS が存在しない
 
+    /recorded/captions:
+        get:
+            summary: 録画字幕を検索
+            description: 3 文字以上は FTS5 trigram、3 文字未満は recordedId で候補を絞った後 LIKE で検索する
+            tags: [recorded]
+            parameters:
+                - { name: keyword, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 100 } }
+                - { name: recordedId, in: query, required: false, schema: { type: integer, minimum: 1 } }
+                - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }
+            responses:
+                '200':
+                    description: 字幕検索結果
+                    content:
+                        application/json:
+                            schema:
+                                type: array
+                                items: { $ref: '#/components/schemas/CaptionSearchResult' }
+                '400': { description: 検索条件が不正 }
     /recorded/{recordedId}/recording-sessions:
         get:
             summary: 録画セッションと接続試行を取得
@@ -1918,6 +1969,67 @@ components:
                 counts:
                     type: object
                     additionalProperties: { type: integer }
+        SeasonCalendarEntry:
+            type: object
+            required: [seriesId, title, weekday, timeLabel, channelId, channelName, recordedCount, missingEpisodeCount, hasImage]
+            properties:
+                seriesId: { type: integer }
+                title: { type: string }
+                weekday: { type: integer, nullable: true, minimum: 0, maximum: 6, description: '0 = 月曜 ... 6 = 日曜 (JST の放送日)' }
+                timeLabel: { type: string, nullable: true, description: '24 時間制の表示 (05:00〜28:59)。例 25:30' }
+                channelId: { type: integer, nullable: true }
+                channelName: { type: string, nullable: true }
+                recordedCount: { type: integer }
+                missingEpisodeCount: { type: integer }
+                hasImage: { type: boolean }
+        SeasonCalendar:
+            type: object
+            required: [season, days, unknownChannel]
+            properties:
+                season:
+                    type: object
+                    required: [seasonYear, seasonName]
+                    properties:
+                        seasonYear: { type: integer }
+                        seasonName: { type: string, enum: [WINTER, SPRING, SUMMER, AUTUMN] }
+                days:
+                    type: array
+                    description: 月曜から日曜までの 7 件
+                    items:
+                        type: object
+                        required: [weekday, entries]
+                        properties:
+                            weekday: { type: integer, minimum: 0, maximum: 6 }
+                            entries:
+                                type: array
+                                items: { $ref: '#/components/schemas/SeasonCalendarEntry' }
+                unknownChannel:
+                    type: array
+                    description: 放送局が特定できない・放送予定が無いシリーズ
+                    items: { $ref: '#/components/schemas/SeasonCalendarEntry' }
+        NewProgramCandidate:
+            type: object
+            required: [title, keyword, channelId, channelName, startAt, programId, seriesId, sources]
+            properties:
+                title: { type: string, description: '表示名 (番組名の正規化後)' }
+                keyword: { type: string, description: 'ルール作成の検索語 (title と同じ)' }
+                channelId: { type: integer, description: '代表の放送の放送局' }
+                channelName: { type: string, nullable: true, description: '局名が引けないときは null' }
+                startAt: { type: integer, description: '代表の放送開始時刻 (ms)' }
+                programId: { type: integer, nullable: true, description: '番組表の番組 ID (番組表由来のとき)' }
+                seriesId: { type: integer, nullable: true, description: '保存済みのシリーズ ID (初回放送由来のとき)' }
+                sources:
+                    type: array
+                    items: { type: string, enum: [marker, syobocal] }
+        NewProgramList:
+            type: object
+            required: [windowFrom, windowTo, items]
+            properties:
+                windowFrom: { type: integer }
+                windowTo: { type: integer }
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/NewProgramCandidate' }
         SeriesCollection:
             type: object
             required: [seriesId, title, totalEpisodes, truncated, summary, episodes]
@@ -1974,7 +2086,7 @@ components:
                 id: { type: string, minLength: 1, maxLength: 128 }
                 type:
                     type: string
-                    enum: [continueWatching, featuredPrograms, toruRanking, recording, recentRecordings, reserves, reserveConflicts, onAirPrograms, upcomingPrograms, storage, missingEpisodes, followedSeries, savedSearches, quickAccess, systemStatus, edcbActivity, section]
+                    enum: [continueWatching, featuredPrograms, toruRanking, recording, recentRecordings, reserves, reserveConflicts, onAirPrograms, upcomingPrograms, storage, missingEpisodes, followedSeries, savedSearches, quickAccess, systemStatus, edcbActivity, section, newPrograms]
                 x: { type: integer, minimum: 0, maximum: 11 }
                 y: { type: integer, minimum: 0, maximum: 100 }
                 w: { type: integer, minimum: 1, maximum: 12 }
@@ -3415,6 +3527,9 @@ components:
                 allowEndLack:
                     description: 末尾切れを許可するか
                     type: boolean
+                recordAllServices:
+                    description: 物理チャンネルの全 TS を保存する。予約時は program 取得モードを使わない
+                    type: boolean
                 startMarginSec:
                     description: 開始マージン (秒)。null または未指定なら全体設定を使う
                     type: integer
@@ -3515,6 +3630,9 @@ components:
             properties:
                 allowEndLack:
                     description: 末尾切れを許すか
+                    type: boolean
+                recordAllServices:
+                    description: 物理チャンネルの全サービスを録画する
                     type: boolean
                 startMarginSec:
                     description: 開始マージン (秒)。null または未指定なら全体設定を使う
@@ -3658,6 +3776,8 @@ components:
                 isOverlap:
                     type: boolean
                 allowEndLack:
+                    type: boolean
+                recordAllServices:
                     type: boolean
                 startMarginSec:
                     description: 開始マージン (秒)。null または未指定なら全体設定を使う
@@ -3852,6 +3972,15 @@ components:
                 overlaps:
                     description: 重複予約数
                     type: integer
+
+        CaptionSearchResult:
+            description: 録画字幕の全文検索結果
+            type: object
+            required: [recordedId, positionMs, text]
+            properties:
+                recordedId: { type: integer }
+                positionMs: { type: integer, format: int64 }
+                text: { type: string }
 
         Records:
             description: 録画情報

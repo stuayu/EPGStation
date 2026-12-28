@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const test = require('node:test');
-const { MirakurunRecordingStub, sendThenReset, sendAndHold, sendContinuous } = require('../support/MirakurunRecordingStub');
+const { MirakurunRecordingStub, sendThenReset, sendAndHold, sendContinuous, status } = require('../support/MirakurunRecordingStub');
 const { RecorderHarness } = require('../support/RecorderHarness');
 
 const makeReserve = id => {
@@ -109,6 +109,43 @@ test('shareUpstreamStream=false は同じチャンネルでも予約ごとに接
     );
     await waitFor(() => stub.requests.filter(request => request.url.includes('/stream')).length === 2);
     assert.equal(stub.requests.filter(request => request.url.includes('/stream')).length, 2);
+    streams.forEach(stream => harness.recordingStreamCreator.closeStream(stream, 'scheduled-end'));
+});
+
+test('全サービス予約はサービス ID が異なっても同じ priority なら物理チャンネル上流を共有する', async t => {
+    const stub = new MirakurunRecordingStub([sendAndHold(5)]);
+    const harness = new RecorderHarness(stub, { recording: { shareUpstreamStream: true } });
+    await harness.start();
+    harness.recorder.cancel = async () => {};
+    t.after(() => harness.cleanup());
+    const reserves = [
+        { ...makeReserve(99231), channelId: 12345, recordAllServices: true, priority: 3 },
+        { ...makeReserve(99232), channelId: 12346, recordAllServices: true, priority: 3 },
+    ];
+    const streams = await Promise.all(
+        reserves.map(reserve => harness.recordingStreamCreator.create(reserve, new AbortController().signal)),
+    );
+    await waitFor(() => stub.requests.filter(request => request.url.includes('/api/channels/GR/test/stream')).length === 1);
+    assert.equal(stub.requests.filter(request => request.url.includes('/api/channels/GR/test/stream')).length, 1);
+    streams.forEach(stream => harness.recordingStreamCreator.closeStream(stream, 'scheduled-end'));
+});
+
+test('全サービス取得の 404 縮退はサービス単位の上流を共有する', async t => {
+    const stub = new MirakurunRecordingStub([status(404), sendAndHold(5)]);
+    const harness = new RecorderHarness(stub, { recording: { shareUpstreamStream: true } });
+    await harness.start();
+    harness.recorder.cancel = async () => {};
+    t.after(() => harness.cleanup());
+    const reserves = [
+        { ...makeReserve(99233), channelId: 12345, recordAllServices: true },
+        { ...makeReserve(99234), channelId: 12345, recordAllServices: true },
+    ];
+    const streams = await Promise.all(
+        reserves.map(reserve => harness.recordingStreamCreator.create(reserve, new AbortController().signal)),
+    );
+    await waitFor(() => stub.requests.filter(request => request.url.includes('/stream')).length === 2);
+    assert.equal(stub.requests.filter(request => request.url.includes('/api/channels/GR/test/stream')).length, 1);
+    assert.equal(stub.requests.filter(request => request.url.includes('/api/services/12345/stream')).length, 1);
     streams.forEach(stream => harness.recordingStreamCreator.closeStream(stream, 'scheduled-end'));
 });
 

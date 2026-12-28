@@ -42,6 +42,21 @@ test('候補抽出は input-side seek で全区間デコードを行わない', 
     }
 });
 
+test('全サービス録画の候補抽出は本編サービスの映像だけを map する', async () => {
+    let args;
+    const extractor = new ThumbnailExtractor((_bin, currentArgs) => {
+        args = currentArgs;
+        const child = childProcess();
+        process.nextTick(() => {
+            child.stdout.write(Buffer.alloc(FRAME_BYTES));
+            child.emit('close', 0);
+        });
+        return child;
+    });
+    await extractor.extractCandidates('ffmpeg', 'input.ts', [{ timestamp: 20 }], undefined, 1024);
+    assert.deepEqual(args.slice(args.indexOf('-map'), args.indexOf('-map') + 2), ['-map', '0:p:1024:v:0']);
+});
+
 test('Managerで確定した候補配列をそのまま抽出する', async () => {
     const timestamps = [];
     const extractor = new ThumbnailExtractor((_bin, args) => {

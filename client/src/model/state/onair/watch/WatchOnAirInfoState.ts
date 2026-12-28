@@ -58,6 +58,7 @@ export default class WatchOnAirInfoState implements IWatchOnAirInfoState {
                             ? `${DateUtil.format(startAt, 'hh:mm ~ ')}(終了未定)`
                             : DateUtil.format(startAt, 'hh:mm ~ ') + DateUtil.format(endAt, 'hh:mm'),
                     name: item.name,
+                    startAt: item.startAt,
                     description: item.description,
                     extended: 'extended' in item ? item.extended : undefined,
                 };

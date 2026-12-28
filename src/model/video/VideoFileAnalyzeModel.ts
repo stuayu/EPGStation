@@ -18,6 +18,7 @@ import { resolveRecordingTimingConfig } from '../operator/recording/RecordingTim
 import ITsInfoAnalyzer, { TsInfo } from '../recorded/ts/ITsInfoAnalyzer';
 import TsPlaybackTimeResolver, { TsPlaybackTimeInfo } from '../recorded/ts/TsPlaybackTimeResolver';
 import resolveVideoStartAt from '../../util/VideoStartAtResolver';
+import { getRecordedServiceId } from '../../util/RecordedServiceUtil';
 import IVideoFileAnalyzeModel, { TsInfoApplyOption } from './IVideoFileAnalyzeModel';
 import { withVideoAnalysisReference } from './VideoAnalysisReference';
 
@@ -213,6 +214,11 @@ export default class VideoFileAnalyzeModel implements IVideoFileAnalyzeModel {
             const recorded = await this.recordedDB.findId(recordedId);
             if (recorded === null) {
                 return null;
+            }
+
+            if (recorded.recordAllServices === true) {
+                const serviceId = getRecordedServiceId(recorded);
+                if (serviceId !== null) return serviceId;
             }
 
             const channel = await this.channelDB.findId(recorded.channelId);

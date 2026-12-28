@@ -26,6 +26,7 @@ export default interface IRecordedApiModel {
     get(recordedId: apid.RecordedId, isHalfWidth: boolean): Promise<apid.RecordedItem>;
     getRecordingSessions(recordedId: apid.RecordedId): Promise<apid.RecordingSessions>;
     getSearchOptionList(): Promise<apid.RecordedSearchOptions>;
+    searchCaptions(keyword: string, recordedId?: apid.RecordedId): Promise<apid.CaptionSearchResult[]>;
     delete(recordedId: apid.RecordedId): Promise<void>;
     stopEncode(recordedId: apid.RecordedId): Promise<void>;
     protect(recordedId: apid.RecordedId): Promise<void>;

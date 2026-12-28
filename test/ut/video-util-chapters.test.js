@@ -308,6 +308,20 @@ test('録画中の音声 ES probe も完了録画と同じ有限上限を使い�
     ]);
 });
 
+test('全サービス録画の音声 probe は指定した本編サービスだけを見る', async () => {
+    let probeArgs;
+    await withStubbedFfprobe(
+        args => {
+            probeArgs = args;
+            return JSON.stringify({ streams: [{ codec_name: 'aac', channels: 2 }] });
+        },
+        async () => {
+            await makeVideoUtil().getAudioTracks('/fake/video.ts', { serviceId: 1024 });
+        },
+    );
+    assert.equal(probeArgs[probeArgs.indexOf('-select_streams') + 1], 'p:1024:a');
+});
+
 test('音声 ES が複数あり channels=0 の ES を含む場合も独立したトラックとして返す', async () => {
     const output = JSON.stringify({
         streams: [

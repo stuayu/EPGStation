@@ -390,6 +390,9 @@ export default class Rule extends BaseEntity {
     /**
      * 予約オプション
      */
+    @Column({ default: false })
+    public recordAllServices: boolean = false; // 物理チャンネルの全サービスを録画
+
     @Column({
         default: false,
     })

@@ -31,6 +31,8 @@ export interface VideoDetailInfo extends VideoInfo {
 export interface AudioTrackProbeOption {
     /** 録画中の追記ファイルか。完了・録画中とも有限の音声 ES probe を使い、録画中は末尾を待たない */
     isRecording?: boolean;
+    /** MPEG-TS の指定サービスだけを probe する。未指定なら従来どおり全入力を probe する */
+    serviceId?: number;
 }
 
 export default interface IVideoUtil {

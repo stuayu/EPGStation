@@ -111,6 +111,7 @@ const decodeAudioWindow = (
     mode: 'main' | 'sub',
     startAt: number,
     timeoutMs: number,
+    serviceId?: number,
 ): Promise<Buffer> =>
     new Promise<Buffer>((resolve, reject) => {
         execFile(
@@ -127,7 +128,7 @@ const decodeAudioWindow = (
                 '-i',
                 filePath,
                 '-map',
-                '0:a:0',
+                typeof serviceId === 'number' ? `0:p:${serviceId}:a:0` : '0:a:0',
                 '-t',
                 AAC_DUAL_MONO_PROBE_SECONDS.toString(10),
                 '-vn',
@@ -172,14 +173,15 @@ export const probeAacDualMono = async (
     filePath: string,
     probePositions: readonly number[],
     timeoutMs: number = AAC_DUAL_MONO_PROBE_TIMEOUT_MS,
+    serviceId?: number,
 ): Promise<boolean | undefined> => {
     if (probePositions.length === 0) return undefined;
 
     for (const position of probePositions) {
         try {
             const [main, sub] = await Promise.all([
-                decodeAudioWindow(ffmpegPath, filePath, 'main', position, timeoutMs),
-                decodeAudioWindow(ffmpegPath, filePath, 'sub', position, timeoutMs),
+                decodeAudioWindow(ffmpegPath, filePath, 'main', position, timeoutMs, serviceId),
+                decodeAudioWindow(ffmpegPath, filePath, 'sub', position, timeoutMs, serviceId),
             ]);
             const dualMono = isDecodedDualMono(compareDecodedAudio(main, sub));
             if (dualMono !== true) return dualMono === false ? false : undefined;

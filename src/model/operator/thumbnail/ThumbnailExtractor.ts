@@ -40,9 +40,10 @@ export default class ThumbnailExtractor {
         count: number,
         legacyPosition = 5,
         timeoutMs = DEFAULT_TIMEOUT_MS,
+        serviceId?: number,
     ): Promise<ThumbnailExtractedFrame[]> {
         const candidates = createThumbnailCandidates(duration, count, legacyPosition);
-        return await this.extractCandidates(ffmpeg, input, candidates, timeoutMs);
+        return await this.extractCandidates(ffmpeg, input, candidates, timeoutMs, serviceId);
     }
 
     /**
@@ -58,6 +59,7 @@ export default class ThumbnailExtractor {
         input: string,
         candidates: { timestamp: number }[],
         timeoutMs = DEFAULT_TIMEOUT_MS,
+        serviceId?: number,
     ): Promise<ThumbnailExtractedFrame[]> {
         const frames: ThumbnailExtractedFrame[] = [];
         const errors: unknown[] = [];
@@ -66,7 +68,7 @@ export default class ThumbnailExtractor {
             while (nextIndex < candidates.length) {
                 const candidate = candidates[nextIndex++];
                 try {
-                    frames.push(await this.extractAt(ffmpeg, input, candidate.timestamp, timeoutMs));
+                    frames.push(await this.extractAt(ffmpeg, input, candidate.timestamp, timeoutMs, serviceId));
                 } catch (err) {
                     errors.push(err);
                 }
@@ -86,6 +88,7 @@ export default class ThumbnailExtractor {
         input: string,
         timestamp: number,
         timeoutMs: number,
+        serviceId?: number,
     ): Promise<ThumbnailExtractedFrame> {
         const width = 320;
         const height = 180;
@@ -98,6 +101,7 @@ export default class ThumbnailExtractor {
             `${timestamp}`,
             '-i',
             input,
+            ...(typeof serviceId === 'number' ? ['-map', `0:p:${serviceId}:v:0`] : []),
             '-frames:v',
             '1',
             '-vf',

@@ -51,6 +51,7 @@ import IPTVApiModel from './api/iptv/IPTVApiModel';
 import IRecordedItemUtil from './api/IRecordedItemUtil';
 import IRecordedApiModel from './api/recorded/IRecordedApiModel';
 import RecordedApiModel from './api/recorded/RecordedApiModel';
+import CaptionSearchApiModel from './api/recorded/CaptionSearchApiModel';
 import IRecordingSessionApiModel from './api/recorded/IRecordingSessionApiModel';
 import RecordingSessionApiModel from './api/recorded/RecordingSessionApiModel';
 import RecordedItemUtil from './api/RecordedItemUtil';
@@ -69,6 +70,10 @@ import ReserveApiModel from './api/reserve/ReserveApiModel';
 import IRuleApiModel from './api/rule/IRuleApiModel';
 import RuleApiModel from './api/rule/RuleApiModel';
 import ISeriesApiModel from './api/series/ISeriesApiModel';
+import ISeasonCalendarApiModel from './api/series/ISeasonCalendarApiModel';
+import INewProgramApiModel from './api/series/INewProgramApiModel';
+import NewProgramApiModel from './api/series/NewProgramApiModel';
+import SeasonCalendarApiModel from './api/series/SeasonCalendarApiModel';
 import ISeriesEpisodesApiModel from './api/series/ISeriesEpisodesApiModel';
 import IEpisodeWatchApiModel from './api/series/IEpisodeWatchApiModel';
 import EpisodeWatchApiModel from './api/series/EpisodeWatchApiModel';
@@ -883,11 +888,14 @@ export const set = (container: Container): void => {
     container.bind<IReserveApiModel>('IReserveApiModel').to(ReserveApiModel).inSingletonScope();
 
     container.bind<IRecordedApiModel>('IRecordedApiModel').to(RecordedApiModel).inSingletonScope();
+    container.bind<CaptionSearchApiModel>('CaptionSearchApiModel').to(CaptionSearchApiModel).inSingletonScope();
     container
         .bind<IRecordingSessionApiModel>('IRecordingSessionApiModel')
         .to(RecordingSessionApiModel)
         .inSingletonScope();
     container.bind<ISeriesApiModel>('ISeriesApiModel').to(SeriesApiModel).inSingletonScope();
+    container.bind<ISeasonCalendarApiModel>('ISeasonCalendarApiModel').to(SeasonCalendarApiModel).inSingletonScope();
+    container.bind<INewProgramApiModel>('INewProgramApiModel').to(NewProgramApiModel).inSingletonScope();
     container.bind<ISeriesEpisodesApiModel>('ISeriesEpisodesApiModel').to(SeriesEpisodesApiModel).inSingletonScope();
     container
         .bind<ISeriesCollectionApiModel>('ISeriesCollectionApiModel')

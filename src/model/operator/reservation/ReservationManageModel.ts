@@ -505,6 +505,7 @@ class ReservationManageModel implements IReservationManageModel {
      */
     private setManualReserveOption(option: apid.ManualReserveOption, newReserve: Reserve): void {
         // option から必要な情報をセットする
+        newReserve.recordAllServices = option.recordAllServices === true;
         newReserve.priority = option.priority ?? 3;
         newReserve.startMarginSec = option.startMarginSec ?? null;
         newReserve.endMarginSec = option.endMarginSec ?? null;
@@ -1332,6 +1333,7 @@ class ReservationManageModel implements IReservationManageModel {
         reserve.ruleId = rule.id;
         reserve.ruleUpdateCnt = rule.updateCnt;
         reserve.updateTime = updateTime;
+        reserve.recordAllServices = rule.reserveOption.recordAllServices === true;
         reserve.priority = rule.reserveOption.priority ?? 3;
         reserve.conflictPolicy =
             rule.reserveOption.conflictPolicy ?? (rule.reserveOption.allowEndLack ? 'ALLOW_END_LACK' : 'STRICT');

@@ -26,6 +26,7 @@ import { resolveThumbnailSearchDuration } from './ThumbnailSearchDuration';
 import { hasStagedSibling } from '../recorded/StagedFileDeletion';
 import { withLocalRecordingReference } from '../storage/LocalRecordingReference';
 import { recordingFileReferences } from '../storage/RecordingFileReferences';
+import { getRecordedServiceId, getRecordedVideoMapArgs } from '../../../util/RecordedServiceUtil';
 
 export type ThumbnailProfile = 'fast' | 'balanced' | 'quality';
 
@@ -242,6 +243,11 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
             videoFile.duration ?? 0,
             this.config.thumbnailSearchDuration,
         );
+        const serviceId =
+            videoFile.type === 'ts' && recorded.recordAllServices === true ? getRecordedServiceId(recorded) : null;
+        if (videoFile.type === 'ts' && recorded.recordAllServices === true && serviceId === null) {
+            throw new Error('RecordedMainServiceIdIsNotFound');
+        }
         const extension = format === 'webp' ? 'webp' : 'jpg';
         const fileName = `${recordedId}-poster.${extension}`;
         const output = path.join(this.config.thumbnailStorageRoot || this.config.thumbnail, fileName);
@@ -265,7 +271,13 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
         let selectedFeatures: ThumbnailImageFeatures | null = null;
         if (shouldAnalyzeThumbnail(effectiveProfile)) {
             try {
-                const frames = await this.extractor.extractCandidates(this.config.ffmpeg, videoFilePath, candidates);
+                const frames = await this.extractor.extractCandidates(
+                    this.config.ffmpeg,
+                    videoFilePath,
+                    candidates,
+                    undefined,
+                    serviceId ?? undefined,
+                );
                 if (frames.length === 0) {
                     selectedTimestamp = Math.min(
                         videoFile.duration ?? this.config.thumbnailPosition,
@@ -309,6 +321,12 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
         }
         const cmdStr = this.config.thumbnailCmd.replace(/%FFMPEG%/g, this.config.ffmpeg);
         const cmds = ProcessUtil.parseCmdStr(cmdStr);
+        const serviceMapArgs =
+            videoFile.type === 'ts' && recorded.recordAllServices === true ? getRecordedVideoMapArgs(recorded) : [];
+        const inputArgIndex = cmds.args.findIndex(arg => arg.includes('%INPUT%'));
+        if (serviceMapArgs.length > 0 && inputArgIndex < 0) {
+            throw new Error('ThumbnailCommandInputIsNotFound');
+        }
 
         // コマンドの引数準備
         for (let i = 0; i < cmds.args.length; i++) {
@@ -318,6 +336,7 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
                 .replace(/%THUMBNAIL_POSITION%/, `${selectedTimestamp.toString(10)}`)
                 .replace(/%THUMBNAIL_SIZE%/, this.getPosterSize());
         }
+        if (serviceMapArgs.length > 0) cmds.args.splice(inputArgIndex + 1, 0, ...serviceMapArgs);
 
         // run ffmpeg
         const child = spawn(cmds.bin, cmds.args);

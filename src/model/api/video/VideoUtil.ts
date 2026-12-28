@@ -260,14 +260,19 @@ export default class VideoUtil implements IVideoUtil {
             '-show_streams',
             '-show_format',
             '-select_streams',
-            'a',
+            typeof option?.serviceId === 'number' ? `p:${option.serviceId}:a` : 'a',
             '-of',
             'json',
             filePath,
         ]);
         const result = <any>JSON.parse(stdout);
         const streams: any[] = Array.isArray(result.streams) ? result.streams : [];
-        const dualMono = await this.probeAacDualMonoIfNeeded(filePath, streams, result.format?.duration);
+        const dualMono = await this.probeAacDualMonoIfNeeded(
+            filePath,
+            streams,
+            result.format?.duration,
+            option?.serviceId,
+        );
 
         return VideoUtil.buildAudioTracks(streams, dualMono);
     }
@@ -277,6 +282,7 @@ export default class VideoUtil implements IVideoUtil {
         filePath: string,
         streams: any[],
         durationValue: unknown,
+        serviceId?: number,
     ): Promise<boolean | undefined> {
         if (
             streams.length !== 1 ||
@@ -288,14 +294,15 @@ export default class VideoUtil implements IVideoUtil {
             return undefined;
         }
 
-        let probe = this.aacDualMonoCache.get(filePath);
+        const cacheKey = serviceId === undefined ? filePath : `${filePath}\u0000service:${serviceId}`;
+        let probe = this.aacDualMonoCache.get(cacheKey);
         if (probe === undefined) {
             const duration = VideoUtil.toNumber(durationValue);
             const positions = [0, Math.max(0, (duration ?? 0) / 2 - 1.5), Math.max(0, (duration ?? 0) - 3)].filter(
                 (position, index, all) => all.indexOf(position) === index,
             );
-            probe = probeAacDualMono(this.config.ffmpeg, filePath, positions);
-            this.aacDualMonoCache.set(filePath, probe);
+            probe = probeAacDualMono(this.config.ffmpeg, filePath, positions, undefined, serviceId);
+            this.aacDualMonoCache.set(cacheKey, probe);
         }
 
         return await probe;

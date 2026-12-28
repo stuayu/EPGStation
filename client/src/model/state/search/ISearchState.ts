@@ -172,6 +172,7 @@ export interface SearchResultItem {
 export interface ReserveOption {
     enable: boolean; // ルールが有効か
     allowEndLack: boolean; // 末尾切れを許可するか
+    recordAllServices: boolean;
     startMarginSec: number | null;
     endMarginSec: number | null;
     priority: number;

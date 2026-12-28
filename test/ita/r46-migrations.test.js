@@ -9,7 +9,7 @@ const { DataSource } = require('typeorm');
 
 const root = path.resolve(__dirname, '../../dist/db/migrations');
 const FIRST = 1797600000000;
-const COUNT = 15;
+const COUNT = 17;
 const DIALECTS = ['mysql', 'sqlite'];
 // PostgreSQL はここまでを初期スキーマ 1 本にまとめている。これより後の変更は 3 種の DB に追加する
 const POSTGRES_BASELINE = 1797600150000;

@@ -2,8 +2,10 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import type internal from 'stream';
 import type WebSocket from 'ws';
-import { inject, injectable } from 'inversify';
+import { inject, injectable, optional } from 'inversify';
 import IChannelDB from '../../db/IChannelDB';
+import IRecordedDB from '../../db/IRecordedDB';
+import IVideoFileDB from '../../db/IVideoFileDB';
 import IConfigFile from '../../IConfigFile';
 import IConfiguration from '../../IConfiguration';
 import ILogger from '../../ILogger';
@@ -41,6 +43,8 @@ export default class DataBroadcastingManageModel implements IDataBroadcastingMan
     private channelDB: IChannelDB;
     private backendRouter: IBackendRouter;
     private videoUtil: IVideoUtil;
+    private recordedDB?: IRecordedDB;
+    private videoFileDB?: IVideoFileDB;
     private startingCount = 0;
     private streams: Map<string, DataBroadcastingStream> = new Map();
 
@@ -51,12 +55,16 @@ export default class DataBroadcastingManageModel implements IDataBroadcastingMan
         @inject('IMirakurunClientModel') _mirakurunClientModel: IMirakurunClientModel,
         @inject('IVideoUtil') videoUtil: IVideoUtil,
         @inject('IBackendRouter') backendRouter: IBackendRouter,
+        @inject('IRecordedDB') @optional() recordedDB?: IRecordedDB,
+        @inject('IVideoFileDB') @optional() videoFileDB?: IVideoFileDB,
     ) {
         this.log = logger.getLogger();
         this.config = configuration.getConfig();
         this.channelDB = channelDB;
         this.backendRouter = backendRouter;
         this.videoUtil = videoUtil;
+        this.recordedDB = recordedDB;
+        this.videoFileDB = videoFileDB;
     }
 
     /**
@@ -93,11 +101,16 @@ export default class DataBroadcastingManageModel implements IDataBroadcastingMan
                 return;
             }
 
+            const demultiplexServiceId =
+                param.demultiplexServiceId ??
+                (param.type === 'epgStationRecorded'
+                    ? await this.resolveRecordedServiceId(param.videoFileId)
+                    : undefined);
             const tsStream = loadDecodeTS()({
                 sendCallback: msg => {
                     if (entry !== null) this.send(entry, msg);
                 },
-                serviceId: param.demultiplexServiceId,
+                serviceId: demultiplexServiceId,
                 parsePES: false,
             });
             const stream = { id, ws, readStream, tsStream, closed: false };
@@ -165,6 +178,20 @@ export default class DataBroadcastingManageModel implements IDataBroadcastingMan
             await release().catch(releaseErr => this.log.system.error(releaseErr));
             throw err;
         }
+    }
+
+    /** 全サービス録画のデータ放送は、指定が無い場合に予約時の本編サービスを選ぶ。 */
+    private async resolveRecordedServiceId(videoFileId: number): Promise<number | undefined> {
+        if (this.videoFileDB === undefined || this.recordedDB === undefined) return undefined;
+        const video = await this.videoFileDB.findId(videoFileId);
+        if (video === null) return undefined;
+        const recorded = await this.recordedDB.findId(video.recordedId);
+        if (video.type !== 'ts' || recorded?.recordAllServices !== true) return undefined;
+        const serviceId = recorded.recordedServiceId;
+        if (Number.isSafeInteger(serviceId) && serviceId !== null && serviceId >= 0 && serviceId <= 0xffff) {
+            return serviceId;
+        }
+        throw new Error('RecordedMainServiceIdIsNotFound');
     }
 
     /**

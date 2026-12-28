@@ -1043,7 +1043,12 @@ class RecorderModel implements IRecorderModel {
         if (this.config.isEnabledDropCheck === true && this.continuationFile === null) {
             let dropFilePath: string | null = null;
             try {
-                await this.dropChecker.start(this.config.dropLog, recPath.fullPath, this.passThroughStreamForWrite);
+                await this.dropChecker.start(
+                    this.config.dropLog,
+                    recPath.fullPath,
+                    this.passThroughStreamForWrite,
+                    this.reserve.recordAllServices === true ? this.reserve.channelId % 100000 : undefined,
+                );
                 dropFilePath = this.dropChecker.getFilePath();
             } catch (err: any) {
                 this.log.system.error(`drop check error: ${recPath.fullPath}`);
@@ -1104,7 +1109,12 @@ class RecorderModel implements IRecorderModel {
             reserve: () => this.reserve,
             sink,
             deadline: () => this.reserve.endAt + this.getTimingConfig().endMarginMs,
-            managedEnd: usesManagedEnd(this.reserve.programId, this.config.recording?.programStreamMode ?? 'service'),
+            managedEnd: usesManagedEnd(
+                this.reserve.programId,
+                this.reserve.recordAllServices === true
+                    ? 'service'
+                    : (this.config.recording?.programStreamMode ?? 'service'),
+            ),
             reconnectEnabled: this.config.recording?.reconnectEnabled !== false,
             reconnectConfig: resolveRecordingReconnectConfig(this.config.recording),
             sharedUpstream: this.config.recording?.shareUpstreamStream !== false,
@@ -1231,7 +1241,12 @@ class RecorderModel implements IRecorderModel {
             recoverWriteError:
                 this.config.recording?.storageContinuationEnabled === true &&
                 this.config.recording?.reconnectEnabled !== false &&
-                usesManagedEnd(this.reserve.programId, this.config.recording?.programStreamMode ?? 'service')
+                usesManagedEnd(
+                    this.reserve.programId,
+                    this.reserve.recordAllServices === true
+                        ? 'service'
+                        : (this.config.recording?.programStreamMode ?? 'service'),
+                )
                     ? async err => {
                           if (!hasStartedRecording || this.storageRecoveryTask !== null) return null;
                           const task = this.openStorageContinuation(err, session);
@@ -1544,7 +1559,9 @@ class RecorderModel implements IRecorderModel {
                 reserveEndAt: this.reserve.endAt,
                 now: new Date().getTime(),
                 config: retryConfig,
-                serviceStream: eventId !== null && this.config.recording?.programStreamMode !== 'program',
+                serviceStream:
+                    eventId !== null &&
+                    (this.reserve.recordAllServices === true || this.config.recording?.programStreamMode !== 'program'),
             });
             const firstDataTimerId = setTimeout(() => {
                 cleanup();
@@ -1648,7 +1665,11 @@ class RecorderModel implements IRecorderModel {
                         `first TS received: reserveId: ${this.reserve.id}, bytes: ${chunk.length},` +
                             ` programId: ${this.reserve.programId ?? 'time-specified'}`,
                     );
-                    if (eventId !== null && this.config.recording?.programStreamMode === 'program') {
+                    if (
+                        eventId !== null &&
+                        this.reserve.recordAllServices !== true &&
+                        this.config.recording?.programStreamMode === 'program'
+                    ) {
                         this.log.system.info(
                             `program stream data detected by Mirakurun event filter: reserveId: ${this.reserve.id}`,
                         );
@@ -1734,7 +1755,10 @@ class RecorderModel implements IRecorderModel {
     }
 
     private attachProgramBoundaryMonitor(source: http.IncomingMessage, initialChunks: Buffer[] = []): void {
-        if (this.reserve.programId === null || this.config.recording?.programStreamMode === 'program') {
+        if (
+            this.reserve.programId === null ||
+            (this.reserve.recordAllServices !== true && this.config.recording?.programStreamMode === 'program')
+        ) {
             return;
         }
         const targetEventId = this.reserve.programId % 100000;
@@ -1930,7 +1954,11 @@ class RecorderModel implements IRecorderModel {
     }
 
     private isLegacyProgramStream(): boolean {
-        return this.reserve.programId !== null && this.config.recording?.programStreamMode === 'program';
+        return (
+            this.reserve.programId !== null &&
+            this.reserve.recordAllServices !== true &&
+            this.config.recording?.programStreamMode === 'program'
+        );
     }
 
     /** 既存 ITB 互換の終了監視ラッパー。通常録画は RecordingUpstreamSession が担当する。 */
@@ -2003,6 +2031,8 @@ class RecorderModel implements IRecorderModel {
         recorded.ruleId = this.reserve.ruleId;
         recorded.programId = this.reserve.programId;
         recorded.channelId = this.reserve.channelId;
+        recorded.recordAllServices = this.reserve.recordAllServices === true;
+        if (recorded.recordAllServices === true) recorded.recordedServiceId = this.reserve.channelId % 100000;
 
         /**
          * 録画時点の放送局名を保持する
@@ -2013,6 +2043,7 @@ class RecorderModel implements IRecorderModel {
             if (channel !== null) {
                 recorded.channelName = channel.name;
                 recorded.halfWidthChannelName = channel.halfWidthName;
+                if (recorded.recordAllServices === true) recorded.recordedServiceId = channel.serviceId;
             }
         } catch (err: any) {
             this.log.system.warn(`get channel name error: ${this.reserve.channelId}`);
@@ -2627,7 +2658,10 @@ class RecorderModel implements IRecorderModel {
                     // service stream は programId 予約でも EPG 追従の endAt をハード終了タイマーへ反映する。
                     // legacy program stream の終了は Mirakurun が管理するため、EPGStation 側の終了タイマーは変更しない。
                     if (this.reserve.endAt !== newReserve.endAt) {
-                        if (this.config.recording?.programStreamMode !== 'program') {
+                        if (
+                            this.reserve.recordAllServices === true ||
+                            this.config.recording?.programStreamMode !== 'program'
+                        ) {
                             // 録画準備中に届いた変更は changeEndAt が覚えておき、
                             // stream 取得時 (registerStream) に反映される
                             try {

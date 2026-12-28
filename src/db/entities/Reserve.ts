@@ -33,6 +33,9 @@ export default class Reserve extends BaseEntity {
     })
     public ruleUpdateCnt: number | null = null; // Rule の updateCnt と比較するために使う
 
+    @Column({ default: false })
+    public recordAllServices: boolean = false; // 物理チャンネルの全サービスを録画
+
     @Column({
         default: false,
     })

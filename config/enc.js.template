@@ -5,6 +5,10 @@ const ffprobe = process.env.FFPROBE;
 
 const input = process.env.INPUT;
 const output = process.env.OUTPUT;
+const serviceId = /^\d+$/.test(process.env.SERVICEID || '') ? process.env.SERVICEID : '';
+const serviceMapArgs = serviceId
+    ? ['-map', `0:p:${serviceId}:v:0`, '-map', `0:p:${serviceId}:a:0`]
+    : [];
 const analyzedurationSize = '10M'; // Mirakurun の設定に応じて変更すること
 const probesizeSize = '32M'; // Mirakurun の設定に応じて変更すること
 const dualMonoMode = 'main';
@@ -190,7 +194,8 @@ const maxHeight = typeof process.argv[3] === 'undefined' ? 720 : parseInt(proces
 const needsResize = maxHeight > 0 && isNaN(videoHeight) === false && videoHeight > maxHeight;
 
 const getInputInfo = () => new Promise(resolve => {
-    execFile(ffprobe, ['-v', '0', '-select_streams', 'v:0', '-show_frames', '-show_streams', '-read_intervals', '%+#1', '-of', 'json', input], (err, stdout) => {
+    const videoSpecifier = serviceId ? `p:${serviceId}:v:0` : 'v:0';
+    execFile(ffprobe, ['-v', '0', '-select_streams', videoSpecifier, '-show_frames', '-show_streams', '-read_intervals', '%+#1', '-of', 'json', input], (err, stdout) => {
         if (err) return resolve({ fieldOrder: null, colorTransfer: null, colorPrimaries: null });
         try {
             const result = JSON.parse(stdout);
@@ -216,6 +221,7 @@ const buildFfmpegArgs = (selectedPreset, inputInfo, filterListing) => {
     if (isDualMono) Array.prototype.push.apply(result, ['-dual_mono_mode', dualMonoMode]);
     if (selectedPreset.vaapi === true) Array.prototype.push.apply(result, ['-vaapi_device', '/dev/dri/renderD128']);
     Array.prototype.push.apply(result, ['-i', input, '-movflags', 'faststart']);
+    if (serviceMapArgs.length > 0) Array.prototype.push.apply(result, serviceMapArgs);
 
     const filters = [];
     if (inputInfo.fieldOrder !== 'progressive') filters.push('yadif');
@@ -281,7 +287,7 @@ const buildRigayaArgs = (preset, inputInfo) => {
     const rigayaArgs = [
         // ハードウェアデコード + ハードウェアエンコード
         '--avhw',
-        '-i', input,
+        '-i', serviceId ? '-' : input,
         '-c', preset.rigayaCodec,
         // iOS / Safari 互換のプロファイル・レベル・ビット深度
         '--profile', profile,
@@ -290,6 +296,7 @@ const buildRigayaArgs = (preset, inputInfo) => {
         // 録画済みファイルの保存用途なので GOP は 2 秒 (@30fps) にして圧縮効率を優先する
         '--gop-len', '60',
     ];
+    if (serviceId) Array.prototype.splice.apply(rigayaArgs, [1, 0, '--input-format', 'mpegts']);
     if (inputInfo.fieldOrder !== 'progressive') Array.prototype.push.apply(rigayaArgs, ['--interlace', 'tff']);
 
     // 速度プリセット + レート制御 (ツールごとにオプション名・値が違うため PRESETS 側で持つ)
@@ -391,21 +398,48 @@ const runEncoder = (execBin, execArgs) => new Promise(resolve => {
 
 const runRigayaEncoder = async (rigayaPreset, inputInfo) => {
     const rigayaArgs = buildRigayaArgs(rigayaPreset, inputInfo);
-    if (!needsHvc1Remux(rigayaPreset)) return runEncoder(bin, rigayaArgs);
-
-    const remuxArgs = buildHvc1RemuxArgs();
-    console.error(toCommandLine(ffmpeg, remuxArgs));
-    const remux = spawn(ffmpeg, remuxArgs);
+    const needsRemux = needsHvc1Remux(rigayaPreset);
+    if (!serviceId && !needsRemux) return runEncoder(bin, rigayaArgs);
+    const remux = needsRemux ? spawn(ffmpeg, buildHvc1RemuxArgs()) : null;
+    if (remux) console.error(toCommandLine(ffmpeg, buildHvc1RemuxArgs()));
     const encoder = spawn(bin, rigayaArgs);
-    remux.stderr.on('data', data => console.error(String(data)));
     encoder.stderr.on('data', data => console.error(String(data)));
-    encoder.stdout.pipe(remux.stdin);
-    process.on('SIGINT', () => { encoder.kill('SIGINT'); remux.kill('SIGINT'); });
+    if (remux) {
+        remux.stderr.on('data', data => console.error(String(data)));
+        encoder.stdout.pipe(remux.stdin);
+    } else {
+        encoder.stdout.resume();
+    }
+
+    let serviceSelector = null;
+    if (serviceId) {
+        serviceSelector = spawn(ffmpeg, [
+            '-hide_banner', '-nostats', '-i', input,
+            ...serviceMapArgs,
+            '-c', 'copy', '-f', 'mpegts', 'pipe:1',
+        ]);
+        serviceSelector.stdout.pipe(encoder.stdin);
+        serviceSelector.stderr.on('data', data => console.error(String(data)));
+        serviceSelector.on('error', err => {
+            console.error(err);
+            encoder.kill('SIGTERM');
+        });
+        serviceSelector.once('close', code => {
+            if (code !== 0 && encoder.exitCode === null) encoder.kill('SIGTERM');
+        });
+        encoder.stdin.on('error', () => {});
+    }
+    process.on('SIGINT', () => {
+        serviceSelector?.kill('SIGINT');
+        encoder.kill('SIGINT');
+        remux?.kill('SIGINT');
+    });
 
     const encoderExit = new Promise(resolve => {
-        encoder.on('error', err => { console.error(err); remux.kill('SIGINT'); resolve(1); });
+        encoder.on('error', err => { console.error(err); remux?.kill('SIGINT'); resolve(1); });
         encoder.on('close', code => resolve(code === null ? 1 : code));
     });
+    if (remux === null) return await encoderExit;
     const remuxExit = new Promise(resolve => {
         remux.on('error', err => { console.error(err); encoder.kill('SIGINT'); resolve(1); });
         remux.on('close', code => resolve(code === null ? 1 : code));

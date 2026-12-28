@@ -11,6 +11,11 @@ const mirakurunDocs = {
             { name: 'id', in: 'path', required: true, type: 'integer' },
             { name: 'decode', in: 'query', type: 'boolean' },
         ] } },
+        '/channels/{type}/{channel}/stream': { parameters: [], get: { operationId: 'getChannelStream', tags: ['stream'], parameters: [
+            { name: 'type', in: 'path', required: true, type: 'string' },
+            { name: 'channel', in: 'path', required: true, type: 'string' },
+            { name: 'decode', in: 'query', type: 'boolean' },
+        ] } },
     },
 };
 
@@ -49,7 +54,8 @@ class MirakurunRecordingStub {
                 response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(mirakurunDocs));
                 return;
             }
-            if (!/^\/api\/(?:services|programs)\/\d+\/stream(?:\?|$)/.test(request.url)) {
+            if (!/^\/api\/(?:services|programs)\/\d+\/stream(?:\?|$)/.test(request.url) &&
+                !/^\/api\/channels\/[^/]+\/[^/]+\/stream(?:\?|$)/.test(request.url)) {
                 response.writeHead(404).end();
                 return;
             }

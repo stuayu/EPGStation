@@ -12,6 +12,8 @@
                         <v-text-field
                             v-model="searchState.keyword"
                             label="キーワード"
+                            :hint="captionSearch ? '字幕検索は3文字以上。3文字未満は録画ID指定が必要です' : undefined"
+                            :persistent-hint="captionSearch"
                             clearable
                             v-on:keydown.enter="onSearch()"
                             ref="keyword"
@@ -31,6 +33,27 @@
                             </div>
                         </v-tooltip>
                     </div>
+                    <v-checkbox v-model="captionSearch" label="字幕も検索" density="compact" hide-details class="mb-2"></v-checkbox>
+                    <v-text-field
+                        v-if="captionSearch && isShortCaptionKeyword"
+                        v-model.number="captionRecordedId"
+                        type="number"
+                        min="1"
+                        label="検索対象の録画 ID"
+                        density="compact"
+                        hide-details
+                        class="mb-2"
+                    ></v-text-field>
+                    <v-alert v-if="captionSearch && captionHits.length === 0 && captionSearched" type="info" density="compact" class="mb-2">
+                        字幕の一致はありませんでした
+                    </v-alert>
+                    <v-progress-linear v-if="captionSearching" indeterminate class="mb-2"></v-progress-linear>
+                    <v-list v-if="captionHits.length > 0" density="compact" class="caption-hits mb-2">
+                        <v-list-item v-for="(hit, index) in captionHits" :key="`${hit.recordedId}-${hit.positionMs}-${index}`" @click="playCaption(hit)">
+                            <v-list-item-title>{{ hit.text }}</v-list-item-title>
+                            <v-list-item-subtitle>録画 #{{ hit.recordedId }} · {{ formatCaptionPosition(hit.positionMs) }}</v-list-item-subtitle>
+                        </v-list-item>
+                    </v-list>
                     <v-autocomplete
                         v-model="searchState.ruleId"
                         :disabled="isNoRule === true"
@@ -151,6 +174,11 @@ class RecordedSearchMenu extends Vue {
     public search: string | undefined;
     public isNoRule: boolean = false;
     public isTagManageOpen: boolean = false;
+    public captionSearch: boolean = false;
+    public captionSearching: boolean = false;
+    public captionSearched: boolean = false;
+    public captionHits: apid.CaptionSearchResult[] = [];
+    public captionRecordedId: apid.RecordedId | undefined;
 
     public savedSearches: apid.SavedSearchItem[] = [];
     public newSavedSearchName: string = '';
@@ -238,6 +266,10 @@ class RecordedSearchMenu extends Vue {
     }
 
     public onSearch(): void {
+        if (this.captionSearch === true) {
+            void this.searchCaptions();
+            return;
+        }
         this.isOpen = false;
 
         this.$nextTick(async () => {
@@ -252,6 +284,50 @@ class RecordedSearchMenu extends Vue {
                 query: this.buildSearchQuery(),
             }, true);
         });
+    }
+
+    public async searchCaptions(): Promise<void> {
+        const keyword = this.searchState.keyword?.trim() ?? '';
+        if (keyword.length === 0) return;
+        if (this.isShortCaptionKeyword && (typeof this.captionRecordedId !== 'number' || this.captionRecordedId < 1)) {
+            this.snackbarState.open({ color: 'warning', text: '3文字未満の字幕検索には録画 ID が必要です' });
+            return;
+        }
+        this.captionSearching = true;
+        this.captionSearched = false;
+        try {
+            this.captionHits = await container
+                .get<import('@/model/api/recorded/IRecordedApiModel').default>('IRecordedApiModel')
+                .searchCaptions(keyword, this.captionRecordedId);
+            this.captionSearched = true;
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: '字幕検索に失敗しました' });
+        } finally {
+            this.captionSearching = false;
+        }
+    }
+
+    public get isShortCaptionKeyword(): boolean {
+        const length = Array.from(this.searchState.keyword?.trim() ?? '').length;
+        return length > 0 && length < 3;
+    }
+
+    public formatCaptionPosition(positionMs: number): string {
+        const seconds = Math.floor(positionMs / 1000);
+        return `${Math.floor(seconds / 60)}:${(seconds % 60).toString().padStart(2, '0')}`;
+    }
+
+    public async playCaption(hit: apid.CaptionSearchResult): Promise<void> {
+        try {
+            const item = await container.get<import('@/model/api/recorded/IRecordedApiModel').default>('IRecordedApiModel').get(hit.recordedId, true);
+            const video = item.videoFiles?.find(file => file.type === 'ts') ?? item.videoFiles?.[0];
+            if (video === undefined) throw new Error('CaptionVideoFileMissing');
+            await this.$router.push({ path: `/recorded/streaming/${video.id}`, query: { position: String(hit.positionMs / 1000) } });
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: '字幕の位置から再生できませんでした' });
+        }
     }
 
     public onClickMenuBackground(e: Event): boolean {

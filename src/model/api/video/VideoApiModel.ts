@@ -211,8 +211,11 @@ export default class VideoApiModel implements IVideoApiModel {
         }
         const filePath = await this.getExistingFilePath(videoFileId);
         const recorded = await this.recordedDB.findId(video.recordedId);
-
-        return await this.videoUtil.getAudioTracks(filePath, { isRecording: recorded?.isRecording === true });
+        const option = { isRecording: recorded?.isRecording === true } as { isRecording: boolean; serviceId?: number };
+        if (video.type === 'ts' && recorded?.recordAllServices === true) {
+            option.serviceId = recorded.recordedServiceId ?? undefined;
+        }
+        return await this.videoUtil.getAudioTracks(filePath, option);
     }
 
     /**

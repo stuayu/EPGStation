@@ -40,6 +40,8 @@ import IRecordedStreamBaseModel, { RecordedStreamOption, VideoFileInfo } from '.
 import { RecordedStreamInfo } from './IStreamBaseModel';
 import StreamBaseModel from './StreamBaseModel';
 import { acquireRecordingReference, RecordingReferenceScope } from '../../RecordingReferenceScope';
+import TsServiceFilter from '../../../../util/TsServiceFilter';
+import { getRecordedServiceId } from '../../../../util/RecordedServiceUtil';
 
 class DelayedEndTransform extends internal.Transform {
     private readonly waitForEnd: Promise<void>;
@@ -124,6 +126,7 @@ export default abstract class RecordedStreamBaseModel
     private recordedSource: SourceCapabilities | null = null;
 
     private fileStream: Readable | null = null;
+    private tsServiceFilter: TsServiceFilter | null = null;
     private referenceScope: RecordingReferenceScope | null = null;
     private id3MetadataTransoform: AribSubtitleTimedMetadataTransform | null = null;
     // TS 入力の m2tsll は入力側へ ID3 を map せず、出力 TS へ再挿入する
@@ -134,6 +137,8 @@ export default abstract class RecordedStreamBaseModel
     private videoFileType: apid.VideoFileType = 'encoded';
     private isRecording: boolean = false;
     private recordedId: number | null = null;
+    private recordAllServices = false;
+    private recordedServiceId: number | null = null;
     private fmp4Packager: IFmp4Packager | null = null;
     // in-memory HLS で ARIB 字幕 (ID3 timed metadata) を取り出すための Transform
     private aribId3Extractor: IAribId3Extractor | null = null;
@@ -359,6 +364,16 @@ export default abstract class RecordedStreamBaseModel
 
         // パイプ処理
         if (this.streamProcess.stdin !== null && this.fileStream !== null) {
+            let inputStream: Readable = this.fileStream;
+            if (this.recordAllServices === true) {
+                this.tsServiceFilter = new TsServiceFilter(this.recordedServiceId as number, true);
+                this.tsServiceFilter.on('error', err => {
+                    this.log.stream.error(`recorded TS service filter failed: ${String(err)}`);
+                    this.setStopReason('upstream-end');
+                    this.emitExitStream();
+                });
+                inputStream = this.fileStream.pipe(this.tsServiceFilter);
+            }
             // ts が入力かつ HLS 配信の場合は ARIB 字幕を ID3 timed metadata へ変換する
             // ローカルの字幕 ES → ID3 変換器を通す (エンコード済みファイルには ARIB 字幕が含まれない)
             if (
@@ -368,10 +383,10 @@ export default abstract class RecordedStreamBaseModel
                 this.log.stream.info('use ARIB subtitle to ID3 timed metadata transform');
                 if (this.useOutputSideId3() === true) {
                     // ID3 (PID 0x1FFE) は入力側へ map せず、エンコード後の MPEG-TS へ挿入し直す。
-                    this.fileStream.pipe(this.streamProcess.stdin);
+                    inputStream.pipe(this.streamProcess.stdin);
                 } else {
                     this.id3MetadataTransoform = new AribSubtitleTimedMetadataTransform();
-                    this.fileStream.pipe(this.id3MetadataTransoform);
+                    inputStream.pipe(this.id3MetadataTransoform);
                 }
 
                 if (this.isMemoryHLS() === true) {
@@ -388,7 +403,7 @@ export default abstract class RecordedStreamBaseModel
                     this.id3MetadataTransoform?.pipe(this.streamProcess.stdin);
                 }
             } else {
-                this.fileStream.pipe(this.streamProcess.stdin);
+                inputStream.pipe(this.streamProcess.stdin);
             }
         }
 
@@ -840,6 +855,11 @@ export default abstract class RecordedStreamBaseModel
         }
         this.isRecording = recorded.isRecording;
         this.recordedId = recorded.id;
+        this.recordAllServices = recorded.recordAllServices === true && video.type === 'ts';
+        this.recordedServiceId = this.recordAllServices === true ? getRecordedServiceId(recorded) : null;
+        if (this.recordAllServices === true && this.recordedServiceId === null) {
+            throw new Error('RecordedMainServiceIdIsNotFound');
+        }
 
         // videoFilePath セット
         this.videoFilePath = await this.videoUtil.getFullFilePathFromId(video.id);
@@ -930,9 +950,12 @@ export default abstract class RecordedStreamBaseModel
         // 外部機器の録画は標準入力で渡すためファイルを probe できない。音声 ES 数は不明のまま従来の判定にする
         try {
             if (this.processOption.externalSource === undefined) {
-                const audioTracks = await this.videoUtil.getAudioTracks(this.videoFilePath, {
-                    isRecording: this.isRecording,
-                });
+                const audioProbeOption = { isRecording: this.isRecording } as {
+                    isRecording: boolean;
+                    serviceId?: number;
+                };
+                if (this.recordAllServices === true) audioProbeOption.serviceId = this.recordedServiceId as number;
+                const audioTracks = await this.videoUtil.getAudioTracks(this.videoFilePath, audioProbeOption);
                 audioStreamCount = AudioTrackUtil.getAudioStreamCount(audioTracks);
             }
         } catch (err: unknown) {
@@ -1078,6 +1101,12 @@ export default abstract class RecordedStreamBaseModel
             this.fileStream.unpipe();
             this.fileStream.destroy();
             this.fileStream = null;
+        }
+
+        if (this.tsServiceFilter !== null) {
+            this.tsServiceFilter.unpipe();
+            this.tsServiceFilter.destroy();
+            this.tsServiceFilter = null;
         }
 
         if (this.delayedFmp4Input !== null) {

@@ -34,6 +34,9 @@ import { decideRecordingFinishPolicy, RecordingResultStatus } from '../../util/R
 import IProgramReminderManageModel from '../operator/reminder/IProgramReminderManageModel';
 import ICmDetectionManageModel from '../operator/cmDetection/ICmDetectionManageModel';
 import ISeriesRepairManageModel from '../operator/series/ISeriesRepairManageModel';
+import IVideoUtil from '../api/video/IVideoUtil';
+import CaptionIndexJob, { isCaptionIndexableRecording } from '../recorded/caption/CaptionIndexJob';
+import { initializeCaptionIndexDB, listCaptionRecordedIds } from '../recorded/caption/CaptionIndexDB';
 
 @injectable()
 export default class EventSetter implements IEventSetter {
@@ -64,6 +67,7 @@ export default class EventSetter implements IEventSetter {
     private channelDB: IChannelDB;
     private programReminderManage: IProgramReminderManageModel;
     private seriesRepairManage: ISeriesRepairManageModel;
+    private captionIndexJob: CaptionIndexJob;
 
     private recordingUpdateQueue: Promise<void> = Promise.resolve();
 
@@ -98,6 +102,7 @@ export default class EventSetter implements IEventSetter {
         @inject('IProgramReminderManageModel') programReminderManage: IProgramReminderManageModel,
         @inject('ICmDetectionManageModel') cmDetectionManage: ICmDetectionManageModel,
         @inject('ISeriesRepairManageModel') seriesRepairManage: ISeriesRepairManageModel,
+        @inject('IVideoUtil') videoUtil: IVideoUtil,
     ) {
         this.log = logger.getLogger();
         this.epgUpdateEvent = epgUpdateEvent;
@@ -125,6 +130,7 @@ export default class EventSetter implements IEventSetter {
         this.channelDB = channelDB;
         this.programReminderManage = programReminderManage;
         this.seriesRepairManage = seriesRepairManage;
+        this.captionIndexJob = new CaptionIndexJob(this.config, videoFileDB, videoUtil, this.log);
         this.cmDetectionManage = cmDetectionManage;
     }
 
@@ -132,6 +138,12 @@ export default class EventSetter implements IEventSetter {
      * event をセットする
      */
     public set(): void {
+        try {
+            initializeCaptionIndexDB();
+        } catch (err: unknown) {
+            this.log.system.error(`caption index initialization failed: ${String(err)}`);
+        }
+        void this.cleanOrphanedCaptionIndexes();
         this.programReminderManage.start();
         this.eitPresentStore.onChange((channelId, event) => {
             void this.applyEitProgram(channelId, event);
@@ -342,6 +354,7 @@ export default class EventSetter implements IEventSetter {
 
         // 録画完了
         this.recordingEvent.setFinishRecording(async (reserve, recorded, isNeedDeleteReservation) => {
+            if (isCaptionIndexableRecording(recorded)) this.captionIndexJob.enqueue(recorded.id);
             const policy = decideRecordingFinishPolicy(
                 (recorded.recordingStatus as RecordingResultStatus | null) ?? null,
                 recorded.endReason === 'storage-publish-failed' ||
@@ -494,6 +507,7 @@ export default class EventSetter implements IEventSetter {
 
         // 録画削除
         this.recordedEvent.setDeleteRecorded(recorded => {
+            this.captionIndexJob.remove(recorded.id);
             this.ipc.notifyClient();
 
             // cancel reserve
@@ -576,6 +590,22 @@ export default class EventSetter implements IEventSetter {
         this.encodeEvent.setFinishEncode(info => {
             this.externalCommandManage.addEncodingFinishCmd(info);
         });
+    }
+
+    /** Remove index rows whose recording was deleted while the operator was stopped. */
+    private async cleanOrphanedCaptionIndexes(): Promise<void> {
+        try {
+            const ids = listCaptionRecordedIds();
+            for (let offset = 0; offset < ids.length; offset += 500) {
+                const chunk = ids.slice(offset, offset + 500);
+                const existing = new Set((await this.recordedDB.findIds(chunk)).map(recorded => recorded.id));
+                for (const id of chunk) {
+                    if (existing.has(id) === false) this.captionIndexJob.remove(id);
+                }
+            }
+        } catch (err: unknown) {
+            this.log.system.error(`caption index cleanup failed: ${String(err)}`);
+        }
     }
 
     private async reevaluateRulesAfterRecording(
