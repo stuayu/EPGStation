@@ -23,6 +23,14 @@
                         <v-list-item-title>関連する録画を検索</v-list-item-title>
                     </div>
                 </v-list-item>
+                <v-list-item v-if="aiAssistEnabled('programSummary')" v-on:click="openAiAssist('programSummary')" slim>
+                    <template #prepend><v-icon>mdi-text-box-search-outline</v-icon></template>
+                    <v-list-item-title>AI で番組を要約</v-list-item-title>
+                </v-list-item>
+                <v-list-item v-if="aiAssistEnabled('recordedQuestion')" v-on:click="openAiAssist('recordedQuestion')" slim>
+                    <template #prepend><v-icon>mdi-comment-question-outline</v-icon></template>
+                    <v-list-item-title>字幕について AI に質問</v-list-item-title>
+                </v-list-item>
                 <v-list-item v-on:click="createRule" slim>
                     <template #prepend>
                         <v-icon>mdi-playlist-plus</v-icon>
@@ -109,6 +117,7 @@ class RecordedItemMenu extends Vue {
 
     public serverConfig: IServerConfigModel = container.get<IServerConfigModel>('IServerConfigModel');
     public recordedApiModel = container.get<IRecordedApiModel>('IRecordedApiModel');
+    private serverConfigModel = container.get<IServerConfigModel>('IServerConfigModel');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
 
     public async gotoRule(): Promise<void> {
@@ -158,6 +167,18 @@ class RecordedItemMenu extends Vue {
             query: {
                 keyword: StrUtil.createSearchKeyword(this.recordedItem.name),
             },
+        });
+    }
+
+    public aiAssistEnabled(feature: 'programSummary' | 'recordedQuestion'): boolean {
+        return this.serverConfigModel.getConfig()?.aiAssist?.[feature] === true;
+    }
+
+    public async openAiAssist(feature: 'programSummary' | 'recordedQuestion'): Promise<void> {
+        await Util.sleep(300);
+        Util.move(this.$router, {
+            path: '/ai-assist',
+            query: { feature, recordedId: this.recordedItem.id.toString(10), target: 'recorded' },
         });
     }
 

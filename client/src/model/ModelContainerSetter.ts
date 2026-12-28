@@ -5,6 +5,8 @@ import ConfigApiModel from './api/config/ConfigApiModel';
 import ISystemSettingApiModel from './api/config/ISystemSettingApiModel';
 import SystemSettingApiModel from './api/config/SystemSettingApiModel';
 import IConfigApiModel from './api/config/IConfigApiModel';
+import IAiAssistApiModel from './api/aiAssist/IAiAssistApiModel';
+import AiAssistApiModel from './api/aiAssist/AiAssistApiModel';
 import DropLogApiModel from './api/dropLog/DropLogApiModel';
 import IDropLogApiModel from './api/dropLog/IDropLogApiModel';
 import EncodeApiModel from './api/encode/EncodeApiModel';
@@ -210,6 +212,7 @@ export default (container: Container): void => {
     container.bind<IRecordingResultsApiModel>('IRecordingResultsApiModel').to(RecordingResultsApiModel).inSingletonScope();
 
     container.bind<IConfigApiModel>('IConfigApiModel').to(ConfigApiModel).inSingletonScope();
+    container.bind<IAiAssistApiModel>('IAiAssistApiModel').to(AiAssistApiModel).inSingletonScope();
     container.bind<ISystemSettingApiModel>('ISystemSettingApiModel').to(SystemSettingApiModel).inSingletonScope();
 
     container.bind<IChannelsApiModel>('IChannelsApiModel').to(ChannelsApiModel).inSingletonScope();

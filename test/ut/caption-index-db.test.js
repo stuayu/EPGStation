@@ -9,6 +9,7 @@ const {
     deleteCaptionCues,
     initializeCaptionIndexDB,
     replaceCaptionCues,
+    sampleCaptionCues,
     searchCaptionCues,
 } = require('../../dist/model/recorded/caption/CaptionIndexDB');
 
@@ -27,6 +28,13 @@ test('字幕索引は trigram 検索・短語 LIKE・録画単位削除を扱う
         file,
     );
     replaceCaptionCues(12, [{ positionMs: 500, text: '銀河鉄道が走る' }], file);
+
+    assert.deepEqual(sampleCaptionCues(11, 100, 10, file), [
+        { positionMs: 1000, text: '銀河鉄道の夜です' },
+        { positionMs: 2000, text: 'A" OR * はただの字幕です' },
+    ]);
+    assert.deepEqual(sampleCaptionCues(12, 3, 10, file), [{ positionMs: 500, text: '銀河鉄' }]);
+    assert.deepEqual(sampleCaptionCues(99, 100, 10, file), []);
 
     assert.deepEqual(searchCaptionCues('銀河鉄', { limit: 10 }, file), [
         { recordedId: 11, positionMs: 1000, text: '銀河鉄道の夜です' },

@@ -1338,6 +1338,51 @@ stream:
 # nvidia/nemotron-3-ultra-550b-a55b:free は書式指示に従わないことがあり非推奨。
 # なお OpenRouter のフリーモデルはほぼ reasoning 系なので maxTokens は既定 (2000) のままにすること
 
+# AI による自然文検索・番組要約・録画字幕への質問 (既定は全機能無効)。
+# 有効にした機能の入力だけを、各項目で指定した OpenAI 互換 Chat Completions API へ送る。
+# 音声・映像・画像・視聴履歴・ほかの録画・アカウント情報・EPGStation の資格情報は送信しない。
+# 録画に関する送信内容は選択した録画の番組情報と字幕索引だけ。音声の外部文字起こしは行わない。
+# 送信内容は画面の確認欄に表示され、AI の応答はテキストとして表示する。
+# aiAssist:
+#     # 1 日あたりの全機能の呼び出し上限。既定 20
+#     maxCallsPerDay: 20
+#     # 1 回に送る文字数の上限。番組情報・入力文を含む。既定 12000
+#     maxInputChars: 12000
+#     # 1 回に送る字幕の上限文字数。既定 10000
+#     maxCaptionChars: 10000
+#     # 認証が有効な環境で管理者以外のログイン利用者にも使わせる。既定 false
+#     allowNonAdmin: false
+#     naturalSearch:
+#         # 既定 false。利用者の自然文と局名・ジャンル名だけを条件変換 API へ送る
+#         enabled: false
+#         url: 'http://localhost:11434/v1'
+#         model: 'qwen2.5:7b-instruct'
+#         # apiKey: ''
+#         timeoutMs: 30000
+#     programSummary:
+#         # 既定 false。選択した番組の名前・説明・局名・放送日時を送る。録画の場合は字幕索引があれば抜粋も送る
+#         enabled: false
+#         url: 'http://localhost:11434/v1'
+#         model: 'qwen2.5:7b-instruct'
+#         # apiKey: ''
+#         timeoutMs: 30000
+#     recordedQuestion:
+#         # 既定 false。質問文と選択した録画 1 件の字幕索引を送る
+#         enabled: false
+#         url: 'http://localhost:11434/v1'
+#         model: 'qwen2.5:7b-instruct'
+#         # apiKey: ''
+#         timeoutMs: 30000
+#
+# 各機能の URL・モデル・API キー・タイムアウト・有効状態は環境変数でも指定でき、環境変数が優先される。
+# 例: EPGSTATION_AIASSIST_NATURAL_SEARCH_ENABLED=true
+#     EPGSTATION_AIASSIST_NATURAL_SEARCH_URL=https://example.invalid/v1
+#     EPGSTATION_AIASSIST_NATURAL_SEARCH_MODEL=model-name
+#     EPGSTATION_AIASSIST_NATURAL_SEARCH_API_KEY=secret
+#     EPGSTATION_AIASSIST_NATURAL_SEARCH_TIMEOUT_MS=30000
+# グローバル設定は EPGSTATION_AIASSIST_MAX_CALLS_PER_DAY / MAX_INPUT_CHARS / MAX_CAPTION_CHARS /
+# ALLOW_NON_ADMIN で指定する。API キーはブラウザーへ返さず、設定画面で保存した場合は暗号化する。
+
 # 既存録画の自動メタデータ修復 (話数・サブタイトル・放送回が欠けた録画を放送予定と作品辞書で補完。LLM は使わない)
 # seriesRepair:
 #     # false で定期実行と起動後の実行を止める (既定 true)

@@ -407,6 +407,15 @@ namespace Configuration {
             commands: {},
         },
         featureFlags: {},
+        aiAssist: {
+            naturalSearch: { enabled: false },
+            programSummary: { enabled: false },
+            recordedQuestion: { enabled: false },
+            maxCallsPerDay: 20,
+            maxInputChars: 12000,
+            maxCaptionChars: 10000,
+            allowNonAdmin: false,
+        },
         torne: { enabled: true },
         cmDetection: { enabled: false, engine: 'silence', runOnImport: true },
         reservation: {

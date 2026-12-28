@@ -1,10 +1,11 @@
-import axios from 'axios';
 import { inject, injectable } from 'inversify';
+import IAiAssistProvider from '../aiAssist/IAiAssistProvider';
 import IMetadataProviderCacheDB from '../db/IMetadataProviderCacheDB';
 import IConfigFile from '../IConfigFile';
 import IConfiguration from '../IConfiguration';
 import ILogger from '../ILogger';
 import ILoggerModel from '../ILoggerModel';
+import ISecretCrypto from '../security/ISecretCrypto';
 import ILlmTitleExtractor from './ILlmTitleExtractor';
 
 /**
@@ -92,6 +93,8 @@ export default class LlmTitleExtractor implements ILlmTitleExtractor {
         @inject('ILoggerModel') logger: ILoggerModel,
         @inject('IConfiguration') configuration: IConfiguration,
         @inject('IMetadataProviderCacheDB') private cacheDB: IMetadataProviderCacheDB,
+        @inject('IAiAssistProvider') private readonly provider: IAiAssistProvider,
+        @inject('ISecretCrypto') private readonly crypto: ISecretCrypto,
     ) {
         this.log = logger.getLogger();
         this.config = configuration.getConfig();
@@ -189,38 +192,31 @@ export default class LlmTitleExtractor implements ILlmTitleExtractor {
         maxTokens: number,
     ): Promise<{ ok: true; title: string | null } | { ok: false; truncated: boolean; message: string }> {
         const llm = this.config.seriesLlm as NonNullable<IConfigFile['seriesLlm']>;
-        const baseUrl = (llm.url as string).replace(/\/+$/u, '');
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (typeof llm.apiKey === 'string' && llm.apiKey !== '') headers.Authorization = `Bearer ${llm.apiKey}`;
-
+        const apiKey =
+            typeof llm.apiKey === 'string' && this.crypto.isEncrypted(llm.apiKey)
+                ? this.crypto.decrypt(llm.apiKey)
+                : llm.apiKey;
         await this.throttle(llm.minIntervalMs);
+        const response = await this.provider.complete({
+            url: llm.url as string,
+            model: llm.model as string,
+            apiKey,
+            timeoutMs: llm.timeoutMs ?? LlmTitleExtractor.DEFAULT_TIMEOUT_MS,
+            maxTokens,
+            messages: [
+                { role: 'system', content: LlmTitleExtractor.SYSTEM_PROMPT },
+                { role: 'user', content: recordedTitle },
+            ],
+        });
 
-        const response = await axios.post(
-            `${baseUrl}/chat/completions`,
-            {
-                model: llm.model,
-                messages: [
-                    { role: 'system', content: LlmTitleExtractor.SYSTEM_PROMPT },
-                    { role: 'user', content: recordedTitle },
-                ],
-                temperature: 0,
-                max_tokens: maxTokens,
-                stream: false,
-                // 思考を切れるモデルでは切る (OpenRouter 等が解釈する。未知のキーは無視される)
-                reasoning: { enabled: false },
-            },
-            { headers, timeout: llm.timeoutMs ?? LlmTitleExtractor.DEFAULT_TIMEOUT_MS },
-        );
-
-        const choice = response.data?.choices?.[0];
-        const finishReason = choice?.finish_reason;
-        const content = choice?.message?.content;
+        const finishReason = response.finishReason;
+        const content = response.content;
         if (typeof content === 'string' && content !== '') {
             return { ok: true, title: this.parseContent(content, finishReason) };
         }
 
         // 本文を出さず思考欄にだけ答えを書くモデルがあるため、そこに JSON があれば拾う
-        const reasoning = choice?.message?.reasoning;
+        const reasoning = response.reasoning;
         if (typeof reasoning === 'string' && /\{[\s\S]*?\}/u.test(reasoning) === true) {
             return { ok: true, title: this.parseContent(reasoning, finishReason) };
         }
@@ -231,7 +227,7 @@ export default class LlmTitleExtractor implements ILlmTitleExtractor {
             truncated: finishReason === 'length',
             message:
                 `llm response has no content (finish_reason: ${finishReason ?? 'unknown'}, ` +
-                `completion_tokens: ${response.data?.usage?.completion_tokens ?? 'unknown'}, ` +
+                `completion_tokens: ${response.completionTokens ?? 'unknown'}, ` +
                 `max_tokens: ${maxTokens})`,
         };
     }
@@ -282,9 +278,9 @@ export default class LlmTitleExtractor implements ILlmTitleExtractor {
      * レート制限 (429) の応答なら待つべきミリ秒を返す。それ以外のエラーなら null
      */
     private static retryAfterMsOf(err: any): number | null {
-        if (err?.response?.status !== 429) return null;
+        if ((err?.status ?? err?.response?.status) !== 429) return null;
         // Retry-After は秒数指定 (HTTP-date 形式は LLM API では使われないため扱わない)
-        const header = err.response?.headers?.['retry-after'];
+        const header = err?.retryAfter ?? err?.response?.headers?.['retry-after'];
         const sec = Number(header);
         return Number.isFinite(sec) && sec > 0
             ? Math.min(sec * 1000, LlmTitleExtractor.COOLDOWN_MS)
@@ -295,14 +291,10 @@ export default class LlmTitleExtractor implements ILlmTitleExtractor {
      * LLM の応答文字列から {"title": ...} を取り出す。
      * コードフェンスや前後の説明文が付いていても最初の JSON オブジェクトを拾う
      */
-    private parseContent(content: string, finishReason?: string): string | null {
+    private parseContent(content: string, finishReason?: string | null): string | null {
         const json = content.match(/\{[\s\S]*?\}/u);
         if (json === null) {
-            // 応答の冒頭を載せる (プロンプト無視・途中切れのどちらかをログだけで判別できるように)
-            throw new Error(
-                `llm response has no json (finish_reason: ${finishReason ?? 'unknown'}, ` +
-                    `content: ${JSON.stringify(content.slice(0, 120))})`,
-            );
+            throw new Error(`llm response has no json (finish_reason: ${finishReason ?? 'unknown'})`);
         }
         const parsed = JSON.parse(json[0]);
         const title = parsed?.title;

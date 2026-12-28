@@ -89,7 +89,11 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
      */
     public async get(): Promise<Record<string, unknown>> {
         this.ensureEnabled();
-        const { [SOURCE_PROFILE_SETTING_KEY]: _sourceSelection, ...values } = await this.db.getAll();
+        const {
+            [SOURCE_PROFILE_SETTING_KEY]: _sourceSelection,
+            __aiAssistUsage: _aiAssistUsage,
+            ...values
+        } = await this.db.getAll();
         return this.transformSecrets(values, null, 'mask') as Record<string, unknown>;
     }
 
@@ -391,8 +395,9 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
             // config は個々のキーごとに再起動要否が違う
             ...configOverlayRequiresRestart(changedConfigKeys).map(key => `config.${key}`),
         ];
+        const { __aiAssistUsage: _aiAssistUsage, ...visibleSettings } = await this.db.getAll();
         return {
-            settings: this.transformSecrets(await this.db.getAll(), null, 'mask') as Record<string, unknown>,
+            settings: this.transformSecrets(visibleSettings, null, 'mask') as Record<string, unknown>,
             requiresRestart: requiresRestartKeys.length > 0,
             requiresRestartKeys,
         };
@@ -439,12 +444,12 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
             parentPath === 'notifications.targets'
                 ? AppSettingApiModel.TARGET_SECRET_KEYS
                 : AppSettingApiModel.SECRET_KEYS;
-        const isTorneSecret = path.startsWith('config.torne.') && CONFIG_SCHEMA_SECRET_PATHS.has(path.slice(7));
-        if (!isTorneSecret && !secretKeys.has(key)) return value;
+        const isConfigSchemaSecret = path.startsWith('config.') && CONFIG_SCHEMA_SECRET_PATHS.has(path.slice(7));
+        if (!isConfigSchemaSecret && !secretKeys.has(key)) return value;
 
         if (mode === 'mask') {
             if (value === '') return '';
-            if (isTorneSecret) return AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER;
+            if (isConfigSchemaSecret) return AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER;
             try {
                 return this.crypto.isEncrypted(value) ? this.crypto.mask(value) : `********${value.slice(-4)}`;
             } catch {
@@ -513,8 +518,8 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
             const result: Record<string, unknown> = {};
             for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
                 const childPath = path === '' ? childKey : `${path}.${childKey}`;
-                const keepTorneSecret = path === 'torne' && CONFIG_SCHEMA_SECRET_PATHS.has(childPath);
-                if (child === AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER && !keepTorneSecret) continue;
+                const keepConfigSecret = CONFIG_SCHEMA_SECRET_PATHS.has(childPath);
+                if (child === AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER && !keepConfigSecret) continue;
                 result[childKey] = AppSettingApiModel.stripMaskedPlaceholders(child, childPath);
             }
             return result;
