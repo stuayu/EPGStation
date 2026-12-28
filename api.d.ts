@@ -1621,6 +1621,18 @@ export interface ToruReservationSummary {
     ruleId?: RuleId;
 }
 
+/** 同時放送の候補 1 件 (局と番組と予約状態)。ランキングと同じ判定で一致した番組 */
+export interface ProgramAlternativeItem {
+    channelId: ChannelId;
+    program: ScheduleProgramItem;
+    reservation: ToruReservationSummary;
+}
+
+/** 同時放送の候補。2 局以上そろったときだけ items を返す。番組表に無い番組は空 */
+export interface ProgramAlternativesResponse {
+    items: ProgramAlternativeItem[];
+}
+
 export interface ToruRankingBroadcast {
     program: ScheduleProgramItem;
     toru: ToruCountItem | null;

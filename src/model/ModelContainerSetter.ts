@@ -116,6 +116,8 @@ import { resolveTorneClientOptions } from './torne/TorneEnvironment';
 import ToruConnectionTestModel from './torne/ToruConnectionTestModel';
 import IToruConnectionTestModel from './torne/IToruConnectionTestModel';
 import IProgramSeriesApiModel from './api/schedule/IProgramSeriesApiModel';
+import IProgramAlternativesApiModel from './api/schedule/IProgramAlternativesApiModel';
+import ProgramAlternativesApiModel from './api/schedule/ProgramAlternativesApiModel';
 import ProgramSeriesApiModel from './api/schedule/ProgramSeriesApiModel';
 import ILogApiModel from './api/log/ILogApiModel';
 import LogApiModel from './api/log/LogApiModel';
@@ -873,6 +875,10 @@ export const set = (container: Container): void => {
     container.bind<IToruConnectionTestModel>('IToruConnectionTestModel').to(ToruConnectionTestModel).inSingletonScope();
     container.bind<IToruApiModel>('IToruApiModel').to(ToruApiModel).inSingletonScope();
     container.bind<IProgramSeriesApiModel>('IProgramSeriesApiModel').to(ProgramSeriesApiModel).inSingletonScope();
+    container
+        .bind<IProgramAlternativesApiModel>('IProgramAlternativesApiModel')
+        .to(ProgramAlternativesApiModel)
+        .inSingletonScope();
 
     container.bind<IReserveApiModel>('IReserveApiModel').to(ReserveApiModel).inSingletonScope();
 
