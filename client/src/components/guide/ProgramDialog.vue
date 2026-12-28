@@ -148,13 +148,15 @@
                 <v-card-actions class="program-primary-actions">
                     <!-- 閉じる -->
                     <v-btn color="blue-darken-1" variant="text" v-on:click="dialogState.isOpen = false">閉じる</v-btn>
-                    <!-- 詳細予約 or 手動予約編集 or ルール編集 -->
-                    <v-btn v-if="dialogState.reserve === null" color="blue-darken-1" variant="text" v-on:click="manualReserve">詳細</v-btn>
-                    <v-btn v-else-if="typeof dialogState.reserve.ruleId !== 'undefined'" color="blue-darken-1" variant="text" v-on:click="editRule">ルール</v-btn>
-                    <v-btn v-else color="blue-darken-1" variant="text" v-on:click="editManualReserve">編集</v-btn>
-                    <v-btn v-if="isEnabledProgramSeriesMapping === true" color="blue-darken-1" variant="text" v-on:click="gotoSeries">シリーズ</v-btn>
-                    <!-- 検索 -->
-                    <v-btn color="blue-darken-1" variant="text" v-on:click="search">検索</v-btn>
+                    <!-- 詳細予約 or 手動予約編集 or ルール編集 (画面を移る操作。allowNavigation が false の画面 (視聴画面) では出さない) -->
+                    <template v-if="allowNavigation === true">
+                        <v-btn v-if="dialogState.reserve === null" color="blue-darken-1" variant="text" v-on:click="manualReserve">詳細</v-btn>
+                        <v-btn v-else-if="typeof dialogState.reserve.ruleId !== 'undefined'" color="blue-darken-1" variant="text" v-on:click="editRule">ルール</v-btn>
+                        <v-btn v-else color="blue-darken-1" variant="text" v-on:click="editManualReserve">編集</v-btn>
+                        <v-btn v-if="isEnabledProgramSeriesMapping === true" color="blue-darken-1" variant="text" v-on:click="gotoSeries">シリーズ</v-btn>
+                        <!-- 検索 -->
+                        <v-btn color="blue-darken-1" variant="text" v-on:click="search">検索</v-btn>
+                    </template>
                     <!-- 予約 or 削除 or 除外 or 除外解除 or 重複解除 -->
                     <!-- EPGStation の予約を EDCB へ引き継ぐ (EDCB の操作が許可されている手動予約だけ) -->
                     <v-btn
@@ -250,6 +252,13 @@ interface ToruDetail {
     },
 })
 class ProgramDialog extends Vue {
+    /**
+     * 詳細・編集・ルール・シリーズ・検索など、別の画面へ移る操作を出すか。
+     * 視聴画面では移ると再生が止まるため false にする
+     */
+    @Prop({ required: false, default: true })
+    public allowNavigation!: boolean;
+
     public dialogState: IGuideProgramDialogState = container.get<IGuideProgramDialogState>('IGuideProgramDialogState');
     private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
     public dialogSetting = container.get<IGuideProgramDialogSettingStorageModel>('IGuideProgramDialogSettingStorageModel');

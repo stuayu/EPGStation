@@ -25,6 +25,12 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
   - 放送局の名前が引けないもの・放送予定が保存されていないものは「局不明」にまとめ、局名の近さで別の局へ寄せない。
 - **実装場所**: `src/model/series/SeasonCalendar.ts` (判定の純粋関数)、`src/model/api/series/SeasonCalendarApiModel.ts`、`src/model/service/api/series/season.ts`、`client/src/views/SeriesSeason.vue`、`client/src/components/series/SeasonCalendarCard.vue`
 - **注意点**: 放送予定は保存済みの放送回から求めるため、録画の解析が済んでいないシリーズは「局不明」に入る。局の保存は放送予定の取り込みに依存する。
+## 2026-12-29: ライブ視聴画面から番組を録画予約できるようにした
+
+- **背景**: 視聴中の番組を録画したいとき、番組表へ戻って探す必要があった (計画書 C6)。
+- **何をしたか**: 視聴画面の番組情報パネルに「この番組を録画」を足し、既存の番組詳細ダイアログ (`ProgramDialog`) を開く。予約・取り消しはダイアログの操作で行う。録画が始まっていれば「録画を追いかけ再生」で録画の詳細 (`/recorded/detail/:id`) へ移れる。
+- **実装場所**: `client/src/components/watch/WatchRecordProgramAction.vue`、`client/src/util/WatchProgramRecordUtil.ts`、`client/src/views/WatchOnAir.vue`、`client/src/components/guide/ProgramDialog.vue` (`allowNavigation` プロパティ)
+- **注意点**: 視聴画面のダイアログでは「詳細・編集・ルール・シリーズ・検索」を出さない (別の画面へ移ると再生が止まるため)。再生のコンポーネントは変えていない。番組は視聴中の開始時刻で番組表から引く。
 
 ## 2026-12-29: 番組表・検索から開いた番組詳細でも同時放送の局を選べるようにした
 
