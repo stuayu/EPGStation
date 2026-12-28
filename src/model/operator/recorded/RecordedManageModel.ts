@@ -240,6 +240,12 @@ class RecordedManageModel implements IRecordedManageModel {
             const thumbnailRoot = this.config.thumbnailStorageRoot || this.config.thumbnail;
             for (const fileName of [`${recordedId}.tile.webp`, `${recordedId}.tile.json`]) {
                 const filePath = path.join(thumbnailRoot, fileName);
+                // タイルは無いのが普通 (未生成・生成失敗) なので、あるものだけ退避する
+                const exists = await fs.promises.access(filePath).then(
+                    () => true,
+                    () => false,
+                );
+                if (exists === false) continue;
                 this.log.system.info(`delete scene tile sidecar: ${filePath}`);
                 await stageFile(filePath);
             }

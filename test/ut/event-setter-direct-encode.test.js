@@ -13,7 +13,7 @@ test('outbox を使わない録画完了だけ、従来の指定でエンコー�
         const fields = Object.assign(Object.create(EventSetter.prototype), {
             log: { system: { info() {}, debug() {}, warn() {}, error() {}, fatal() {} } },
             recordingEvent: events,
-            thumbnailManage: { add() {} },
+            thumbnailManage: { add() {}, addSceneTile() {} },
             cmDetectionManage: { add() {} },
             notification: { dispatch: async () => {} },
             seriesResolver: { resolve: async () => {} },
