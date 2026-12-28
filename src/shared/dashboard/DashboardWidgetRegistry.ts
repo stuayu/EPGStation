@@ -57,6 +57,12 @@ const names: Record<DashboardWidgetType, [string, string, string, string]> = {
         'システム',
     ],
     section: ['見出し・区切り線', 'ダッシュボードを区切ります', 'mdi-format-header-1', 'レイアウト'],
+    viewRanking: [
+        '視聴数ランキング',
+        '録画ごとの視聴完了回数で並べます (複数ユーザーの拠点向け)',
+        'mdi-podium',
+        '録画',
+    ],
 };
 
 const sizeFor = (type: DashboardWidgetType): WidgetDeviceSizes => {
@@ -92,6 +98,7 @@ const defaultSettings = (type: DashboardWidgetType): WidgetSettings => {
             'reserveConflicts',
             'missingEpisodes',
             'newPrograms',
+            'viewRanking',
         ].includes(type)
     )
         return { limit: 5 };
@@ -118,7 +125,7 @@ export const dashboardWidgetRegistry: Readonly<Record<DashboardWidgetType, Dashb
                 minSize: min,
                 maxSize: max,
                 devices: DASHBOARD_DEVICES,
-                featureFlags: type === 'toruRanking' ? ['toruCount'] : [],
+                featureFlags: type === 'toruRanking' ? ['toruCount'] : type === 'viewRanking' ? ['watchHistory'] : [],
                 permissions: type === 'systemStatus' ? ['admin'] : [],
                 multiple: type !== 'systemStatus',
                 settingsSchemaVersion: 1,

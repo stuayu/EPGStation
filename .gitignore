@@ -41,3 +41,4 @@ data/series-comment-repair/
 # 録画参照の台帳と識別ファイル、Operator の起動ロック
 /data/recording-reference-journal.db*
 /data/operator-lock.db*
+/data/caption-index.sqlite*
