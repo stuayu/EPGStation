@@ -133,6 +133,10 @@
                                 録画を再問い合わせ
                             </v-btn>
                             <v-btn variant="outlined" size="small" :loading="annictSyncing" @click="syncAnnict">Annict同期</v-btn>
+                            <!-- このシリーズの番組をルールで自動録画する。ルールは作らず、検索画面 (ルール作成) を検索語入りで開くだけ -->
+                            <v-btn variant="outlined" size="small" prepend-icon="mdi-playlist-plus" :to="autoRecordRoute" title="検索画面をこのシリーズの検索語で開く (保存は利用者が行う)">
+                                このシリーズを自動で録画
+                            </v-btn>
                         </div>
                     </div>
                 </div>
@@ -549,6 +553,13 @@ class SeriesDetailView extends Vue {
     /**
      * 概要ヘッダのクール表記
      */
+    /**
+     * 「このシリーズを自動で録画」の遷移先。既存の検索画面をルール作成のモードで開き、シリーズ名を検索語に入れる
+     */
+    get autoRecordRoute(): { path: string; query: Record<string, string> } {
+        return { path: '/search', query: { newRule: '1', keyword: this.detail?.title ?? '' } };
+    }
+
     get seasonText(): string {
         return this.detail === null ? '-' : SeriesDisplay.seasonText(this.detail);
     }

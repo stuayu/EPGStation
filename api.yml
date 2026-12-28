@@ -904,6 +904,18 @@ paths:
                                 $ref: '#/components/schemas/SeasonCalendar'
                 '400': { description: seasonYear と seasonName は両方指定するか、両方省略する }
                 '404': { description: 機能無効 }
+    /series/new-programs:
+        get:
+            summary: 放送予定の新番組の候補
+            description: 番組表の番組名に新番組記号 [新] が付いたもの、または保存済みの初回放送 (しょぼいカレンダー) のものを、今から 7 日先までの範囲で作品ごとに 1 件にまとめて返す。外部への問い合わせはしない。ルールは作らない。
+            tags: [series]
+            responses:
+                '200':
+                    description: 新番組の候補
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/NewProgramList'
     /playback/sessions/{playbackSessionId}:
         get:
             summary: 再生セッションの状態と最新診断を取得
@@ -1995,6 +2007,29 @@ components:
                     type: array
                     description: 放送局が特定できない・放送予定が無いシリーズ
                     items: { $ref: '#/components/schemas/SeasonCalendarEntry' }
+        NewProgramCandidate:
+            type: object
+            required: [title, keyword, channelId, channelName, startAt, programId, seriesId, sources]
+            properties:
+                title: { type: string, description: '表示名 (番組名の正規化後)' }
+                keyword: { type: string, description: 'ルール作成の検索語 (title と同じ)' }
+                channelId: { type: integer, description: '代表の放送の放送局' }
+                channelName: { type: string, nullable: true, description: '局名が引けないときは null' }
+                startAt: { type: integer, description: '代表の放送開始時刻 (ms)' }
+                programId: { type: integer, nullable: true, description: '番組表の番組 ID (番組表由来のとき)' }
+                seriesId: { type: integer, nullable: true, description: '保存済みのシリーズ ID (初回放送由来のとき)' }
+                sources:
+                    type: array
+                    items: { type: string, enum: [marker, syobocal] }
+        NewProgramList:
+            type: object
+            required: [windowFrom, windowTo, items]
+            properties:
+                windowFrom: { type: integer }
+                windowTo: { type: integer }
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/NewProgramCandidate' }
         SeriesCollection:
             type: object
             required: [seriesId, title, totalEpisodes, truncated, summary, episodes]
@@ -2051,7 +2086,7 @@ components:
                 id: { type: string, minLength: 1, maxLength: 128 }
                 type:
                     type: string
-                    enum: [continueWatching, featuredPrograms, toruRanking, recording, recentRecordings, reserves, reserveConflicts, onAirPrograms, upcomingPrograms, storage, missingEpisodes, followedSeries, savedSearches, quickAccess, systemStatus, edcbActivity, section]
+                    enum: [continueWatching, featuredPrograms, toruRanking, recording, recentRecordings, reserves, reserveConflicts, onAirPrograms, upcomingPrograms, storage, missingEpisodes, followedSeries, savedSearches, quickAccess, systemStatus, edcbActivity, section, newPrograms]
                 x: { type: integer, minimum: 0, maximum: 11 }
                 y: { type: integer, minimum: 0, maximum: 100 }
                 w: { type: integer, minimum: 1, maximum: 12 }

@@ -2358,6 +2358,36 @@ export interface SeasonCalendar {
 }
 
 /**
+ * 新番組の候補 (番組表の [新] または保存済みの初回放送。作品ごとに 1 件)
+ */
+export interface NewProgramCandidate {
+    // 表示名 (番組名の正規化後)
+    title: string;
+    // ルール作成の検索語 (title と同じ)
+    keyword: string;
+    // 代表の放送の放送局
+    channelId: ChannelId;
+    // 局名が引けないときは null
+    channelName: string | null;
+    // 代表の放送開始時刻 (ms)
+    startAt: UnixtimeMS;
+    // 番組表の番組 ID (番組表由来のとき)
+    programId: number | null;
+    // 保存済みのシリーズ ID (初回放送由来のとき)
+    seriesId: number | null;
+    sources: ('marker' | 'syobocal')[];
+}
+
+/**
+ * 新番組の候補の一覧
+ */
+export interface NewProgramList {
+    windowFrom: UnixtimeMS;
+    windowTo: UnixtimeMS;
+    items: NewProgramCandidate[];
+}
+
+/**
  * シリーズ一覧項目
  */
 export interface SeriesListItem {

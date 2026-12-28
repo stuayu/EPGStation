@@ -28,7 +28,8 @@ export type DashboardWidgetKind =
     | 'edcbActivity'
     | 'onAirPrograms'
     | 'upcomingPrograms'
-    | 'savedSearches';
+    | 'savedSearches'
+    | 'newPrograms';
 
 export const DASHBOARD_WIDGET_KINDS: readonly DashboardWidgetKind[] = [
     'continueWatching',
@@ -48,6 +49,7 @@ export const DASHBOARD_WIDGET_KINDS: readonly DashboardWidgetKind[] = [
     'onAirPrograms',
     'upcomingPrograms',
     'savedSearches',
+    'newPrograms',
 ];
 
 export type ReserveFilterStatus = 'normal' | 'conflict' | 'skip' | 'overlap';
@@ -142,6 +144,11 @@ export interface MissingEpisodesSettings extends WidgetCommonSettings {
     limit: number;
 }
 
+export interface NewProgramsSettings extends WidgetCommonSettings {
+    kind: 'newPrograms';
+    limit: number;
+}
+
 export interface SectionSettings extends WidgetCommonSettings {
     kind: 'section';
     /** 見出しの文字列。空なら区切り線だけを出す */
@@ -207,6 +214,7 @@ export interface WidgetSettingsByKind {
     onAirPrograms: OnAirProgramsSettings;
     upcomingPrograms: UpcomingProgramsSettings;
     savedSearches: SavedSearchesSettings;
+    newPrograms: NewProgramsSettings;
 }
 
 export type WidgetSettings = WidgetSettingsByKind[DashboardWidgetKind];
@@ -358,6 +366,7 @@ export const WIDGET_SETTINGS_SCHEMA: { [K in DashboardWidgetKind]: readonly Widg
         { key: 'displayStyle', label: '表示形式', type: 'select', options: STORAGE_DISPLAY_OPTIONS },
     ],
     missingEpisodes: [{ ...LIMIT_FIELD, max: 10 }],
+    newPrograms: [{ ...LIMIT_FIELD, max: 10 }],
     section: [
         { key: 'title', label: '見出し (空なら区切り線のみ)', type: 'text', maxLength: 60 },
         { key: 'spacing', label: '余白', type: 'select', options: SPACING_OPTIONS },
@@ -408,6 +417,8 @@ export function defaultWidgetSettings(kind: DashboardWidgetKind): WidgetSettings
         case 'storage':
             return { kind, customTitle: '', targetIndex: 0, displayStyle: 'bar' };
         case 'missingEpisodes':
+            return { kind, customTitle: '', limit: 5 };
+        case 'newPrograms':
             return { kind, customTitle: '', limit: 5 };
         case 'followedSeries':
             return { kind, customTitle: '', limit: 5, seriesIds: [] };
@@ -528,6 +539,8 @@ export function normalizeWidgetSettings(kind: DashboardWidgetKind, raw: unknown)
                 displayStyle: src.displayStyle === 'text' ? 'text' : 'bar',
             };
         case 'missingEpisodes':
+            return { kind: base.kind, customTitle, limit: clampInt(src.limit, 1, 10, base.limit) };
+        case 'newPrograms':
             return { kind: base.kind, customTitle, limit: clampInt(src.limit, 1, 10, base.limit) };
         case 'followedSeries':
             return {
