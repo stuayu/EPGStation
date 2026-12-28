@@ -12,23 +12,58 @@ const JST_DAY = 24 * 60 * 60 * 1000;
 // 2026-12-28 (月) 00:00 JST
 const MON_JST = Date.UTC(2026, 11, 27, 15);
 
-const setup = async () => {
-    const ds = new DataSource({
-        type: 'better-sqlite3',
-        database: ':memory:',
-        entities: [path.resolve(__dirname, '../../dist/db/entities/**/*.js')],
-        synchronize: true,
-        logging: false,
-    });
-    await ds.initialize();
+// EPGSTATION_TEST_PG を指定したときは、同じ内容を PostgreSQL の一時データベースでも確かめる
+const pgUrl = process.env.EPGSTATION_TEST_PG;
+
+const setup = async dbType => {
+    let ds;
+    let close;
+    if (dbType === 'postgres') {
+        // 本番と同じく DBOperator 経由で接続する (エンティティの型の読み替えと migration が効く)
+        const { Client } = require('pg');
+        const DBOperator = require('../../dist/model/db/DBOperator').default;
+        const database = `epgs_test_filter_${process.pid}`;
+        const admin = new Client({ connectionString: pgUrl });
+        await admin.connect();
+        await admin.query(`CREATE DATABASE ${database}`);
+        const url = new URL(pgUrl);
+        const config = {
+            dbtype: 'postgres',
+            postgres: {
+                host: url.hostname,
+                port: Number(url.port || 5432),
+                user: decodeURIComponent(url.username),
+                password: decodeURIComponent(url.password),
+                database,
+            },
+        };
+        const logger = { getLogger: () => ({ system: { info() {}, warn() {}, error() {}, debug() {}, fatal() {} } }) };
+        const operator = new DBOperator(logger, { getConfig: () => config });
+        ds = await operator.getConnection();
+        close = async () => {
+            await operator.closeConnection();
+            await admin.query(`DROP DATABASE ${database} WITH (FORCE)`);
+            await admin.end();
+        };
+    } else {
+        ds = new DataSource({
+            type: 'better-sqlite3',
+            database: ':memory:',
+            entities: [path.resolve(__dirname, '../../dist/db/entities/**/*.js')],
+            synchronize: true,
+            logging: false,
+        });
+        await ds.initialize();
+        close = () => ds.destroy();
+    }
     const fill = name => {
         const metadata = ds.getMetadata(name);
         return Object.fromEntries(
             metadata.columns
-                .filter(c => !c.isNullable && c.default === undefined && !c.isGenerated)
+                .filter(c => !c.isNullable && c.default === undefined && !c.isGenerated && !c.isCreateDate && !c.isUpdateDate)
                 .map(c => [
                     c.propertyName,
-                    c.type === 'boolean' ? false : c.type === String || c.type === 'text' ? '' : 0,
+                    c.type === 'boolean' || c.type === Boolean ? false : c.type === String || /text|char/.test(String(c.type)) ? '' : 0,
                 ]),
         );
     };
@@ -69,11 +104,11 @@ const setup = async () => {
         {},
         { getLogger: () => ({ system: console }) },
     );
-    return { ds, db };
+    return { db, destroy: close };
 };
 
-test('録画一覧は未視聴と曜日 (日本時間) で絞り込み、件数とページを絞り込み後に返す', async () => {
-    const { ds, db } = await setup();
+const verify = async dbType => {
+    const { db, destroy } = await setup(dbType);
     try {
         const list = async option => {
             const [records, total] = await db.findAll({ isHalfWidth: false, ...option }, columns);
@@ -101,6 +136,10 @@ test('録画一覧は未視聴と曜日 (日本時間) で絞り込み、件数�
         // 該当する録画がない曜日 (木) は空と 0 件
         assert.deepEqual(await list({ weekdays: 0x10 }), { ids: [], total: 0 });
     } finally {
-        await ds.destroy();
+        await destroy();
     }
-});
+};
+
+const name = '録画一覧は未視聴と曜日 (日本時間) で絞り込み、件数とページを絞り込み後に返す';
+test(`SQLite: ${name}`, () => verify('better-sqlite3'));
+test(`PostgreSQL: ${name}`, { skip: pgUrl === undefined ? 'EPGSTATION_TEST_PG が未設定' : false }, () => verify('postgres'));
