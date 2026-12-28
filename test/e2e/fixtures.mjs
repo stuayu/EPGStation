@@ -154,6 +154,8 @@ export const test = base.extend({
             const key = `${request.method()} ${url.pathname}`;
             if (/^GET \/api\/dlna\/devices\/\d+\/items\/\d+\/stream$/.test(key)) return route.abort();
             if (responses.has(key)) return route.fulfill(responses.get(key));
+            // 番組詳細を開くと呼ばれる同時放送の候補。指定がなければ候補なし
+            if (/^GET \/api\/schedules\/\d+\/alternatives$/.test(key)) return route.fulfill({ json: { items: [] } });
             if (key === 'GET /api/dlna/devices/1/items') {
                 const items = url.searchParams.get('parentId') === '0' ? [folder] : [];
                 return route.fulfill({ json: { total: items.length, items } });

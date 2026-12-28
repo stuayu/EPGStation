@@ -14,6 +14,10 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - **録画後の処理**: `recorded` に全サービス録画フラグと予約時 serviceId を保存する。録画 HLS は `TsServiceFilter`、stock エンコードテンプレートは `SERVICEID` による FFmpeg program map / rigaya 入力用 TS remux、サムネイル・無音 CM 検出・TS 解析・データ放送・ドロップ検査は本編 serviceId を使う。Amatsukaze CM 検出にも serviceId を渡す。
 - **DB/API/画面**: SQLite / MySQL / PostgreSQL migration、`api.yml` / `api.d.ts`、手動予約とルール編集画面を更新した。番組詳細からの手動予約も詳細設定で指定できる。録画済みメタデータの migration は既存行を通常録画 (`recordAllServices=false`) として保つ。
 - **注意点**: Mirakurun / mirakc の実機で物理チャンネル stream が動くかは未確認。利用者独自のエンコードコマンドは `SERVICEID` を使わないと本編選択を保証できない。Amatsukaze エンコード連携にはサービス選択の指定口を確認できていない。
+## 2026-12-29: 番組表・検索から開いた番組詳細でも同時放送の局を選べるようにした
+
+- **何をしたか**: `GET /api/schedules/{programId}/alternatives` を追加し、番組詳細を開いたときに同時放送の局の切り替えを出す。判定はランキングと同じ (番組名・説明・詳細・ジャンル・開始・終了が一致。説明が空の番組は対象外)。
+- **実装場所**: `src/model/api/schedule/ProgramAlternativesApiModel.ts`、`client/src/model/state/guide/GuideProgramDialogState.ts`
 
 ## 2026-12-29: 同時放送の局の選択と、放映中・検索・トル数設定の改善
 

@@ -32,7 +32,10 @@ export default class ToruConnectionTestModel implements IToruConnectionTestModel
 
     public async test(input: unknown): Promise<ToruConnectionTestResult> {
         const now = Date.now();
-        if (this.running || (this.lastStartedAt !== null && now - this.lastStartedAt < TORU_CONNECTION_TEST_MIN_INTERVAL_MS)) {
+        if (
+            this.running ||
+            (this.lastStartedAt !== null && now - this.lastStartedAt < TORU_CONNECTION_TEST_MIN_INTERVAL_MS)
+        ) {
             throw new Error('ToruConnectionTestRateLimited');
         }
         this.lastStartedAt = now;
@@ -53,7 +56,8 @@ export default class ToruConnectionTestModel implements IToruConnectionTestModel
      * 1 項目でも空なら null
      */
     private resolveCredentials(input: unknown): TorneCredentials | null {
-        const body: Record<string, unknown> = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
+        const body: Record<string, unknown> =
+            typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
         const resolved: Partial<TorneCredentials> = {};
         for (const key of TORNE_CREDENTIAL_KEYS) {
             const raw = body[key];

@@ -10,6 +10,8 @@ import IScheduleApiModel from '../schedule/IScheduleApiModel';
 import { IToruCountModel } from '../../torne/IToruCountModel';
 import IToruCountManageModel from '../../torne/IToruCountManageModel';
 import IToruApiModel from './IToruApiModel';
+import { rankingBroadcastKey } from './RankingBroadcastKey';
+import { reservationSummary } from './ReservationSummary';
 
 @injectable()
 export default class ToruApiModel implements IToruApiModel {
@@ -325,34 +327,6 @@ function groupForType(type?: string): 1 | 2 | 5 | null {
     if (type === 'CS') return 5;
     return null;
 }
-function reservationSummary(reserves: any[], recorded: any[]): apid.ToruReservationSummary {
-    const completedRecords = recorded.filter(row => !row.isRecording && row.recordingStatus === 'completed');
-    const hasUnconfirmedRecording = recorded.some(row => !row.isRecording && row.recordingStatus !== 'completed');
-    const status: apid.ToruReservationStatus = recorded.some(row => row.isRecording)
-        ? 'recording'
-        : reserves.some(row => row.isConflict)
-          ? 'conflict'
-          : reserves.some(row => row.isSkip)
-            ? 'skipped'
-            : reserves.some(row => row.isOverlap)
-              ? 'duplicate'
-              : completedRecords.length > 0
-                ? 'recorded'
-                : reserves.some(row => row.ruleId !== null)
-                  ? 'rule'
-                  : reserves.length > 0
-                    ? 'manual'
-                    : hasUnconfirmedRecording
-                      ? 'unknown'
-                      : 'unreserved';
-    return {
-        status,
-        reserveIds: reserves.map(row => row.id),
-        recordedIds: recorded.map(row => row.id),
-        ruleId: reserves.find(row => row.ruleId !== null)?.ruleId ?? undefined,
-    };
-}
-
 function reservationCategory(status: apid.ToruReservationStatus): string {
     if (status === 'manual' || status === 'rule' || status === 'recorded' || status === 'recording') return 'reserved';
     return status;
@@ -392,18 +366,6 @@ function groupRankingBroadcasts(rows: RankingRow[]): RankingRow[] {
         });
     }
     return result;
-}
-
-function rankingBroadcastKey(program: Program): string {
-    const name = normalizeBroadcastText(program.name);
-    const description = normalizeBroadcastText(program.description ?? '');
-    const extended = normalizeBroadcastText(program.extended ?? '');
-    if (description === '' && extended === '') return JSON.stringify([program.id]);
-    return JSON.stringify([name, description, extended, program.genre1, program.startAt, program.endAt]);
-}
-
-function normalizeBroadcastText(value: string): string {
-    return value.normalize('NFKC').replace(/\s+/g, ' ').trim();
 }
 
 function compareRankingCount(a: RankingRow, b: RankingRow): number {
