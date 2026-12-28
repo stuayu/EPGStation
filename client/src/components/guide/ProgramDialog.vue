@@ -4,7 +4,36 @@
             <v-card v-if="dialogState.displayData !== null" class="epgs-program-card">
                 <v-card-text class="epgs-program-body pa-4" tabindex="0" aria-label="番組の内容と録画設定">
                     <div class="text-subtitle-1 font-weight-black mb-1">{{ dialogState.displayData.programName }}</div>
-                    <div class="sub-text">{{ dialogState.displayData.channelName }}</div>
+                    <!-- 局の行: 候補が 2 つ以上あるときだけ局の切り替えにする (同時放送などの別の局の放送を選べる) -->
+                    <div v-if="alternatives.length < 2" class="sub-text d-flex align-center ga-2">
+                        <img v-if="headerLogoSrc !== null" :src="headerLogoSrc" class="channel-logo" alt="" @error="markLogoFailed(headerChannelId)" />
+                        <span>{{ dialogState.displayData.channelName }}</span>
+                    </div>
+                    <div v-else class="alternative-list my-1" role="group" aria-label="放送局の切り替え">
+                        <button
+                            v-for="alternative in alternatives"
+                            :key="alternative.program.id"
+                            type="button"
+                            class="alternative-item"
+                            :class="{ 'is-selected': isSelectedAlternative(alternative) }"
+                            :aria-pressed="isSelectedAlternative(alternative) ? 'true' : 'false'"
+                            :aria-label="`${alternativeChannelName(alternative)} ${alternativeTimeText(alternative)}`"
+                            @click="selectAlternative(alternative)"
+                        >
+                            <img
+                                v-if="logoSrcOf(alternative.channel) !== null"
+                                :src="logoSrcOf(alternative.channel) ?? undefined"
+                                class="channel-logo"
+                                alt=""
+                                @error="markLogoFailed(alternative.channel?.id)"
+                            />
+                            <span class="alternative-text">
+                                <span class="text-body-2">{{ alternativeChannelName(alternative) }}</span>
+                                <span class="text-caption sub-text">{{ alternativeTimeText(alternative) }}</span>
+                            </span>
+                            <span v-if="alternativeReserveText(alternative) !== ''" class="text-caption alternative-reserve">{{ alternativeReserveText(alternative) }}</span>
+                        </button>
+                    </div>
                     <div class="sub-text">{{ dialogState.displayData.time }}</div>
                     <div class="genres sub-text my-1">
                         <div v-for="genre in dialogState.displayData.genres" v-bind:key="genre">{{ genre }}</div>
@@ -181,9 +210,10 @@ import container from '@/model/ModelContainer';
 import IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
 import IScheduleApiModel from '@/model/api/schedule/IScheduleApiModel';
 import IReminderApiModel, { ProgramReminder } from '@/model/api/reminder/IReminderApiModel';
+import IChannelModel from '@/model/channels/IChannelModel';
 import IGuideState from '@/model/state/guide/IGuideState';
 import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
-import IGuideProgramDialogState from '@/model/state/guide/IGuideProgramDialogState';
+import IGuideProgramDialogState, { ProgramDialogAlternative } from '@/model/state/guide/IGuideProgramDialogState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { IGuideProgramDialogSettingStorageModel } from '@/model/storage/guide/IGuideProgramDialogSettingStorageModel';
 import { DefaultRecorder, ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
@@ -200,6 +230,7 @@ import {
 } from '@/util/ToruDisplayUtil.mjs';
 import { linkifyText, LinkifySegment } from '@/util/LinkifyTextUtil';
 import StrUtil from '@/util/StrUtil';
+import DateUtil from '@/util/DateUtil';
 import Util from '@/util/Util';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 
@@ -231,6 +262,9 @@ class ProgramDialog extends Vue {
     private serverConfigModel: IServerConfigModel = container.get<IServerConfigModel>('IServerConfigModel');
     private toruState: IToruState = container.get<IToruState>('IToruState');
     private edcbApi: IEdcbApiModel = container.get<IEdcbApiModel>('IEdcbApiModel');
+    private channelModel: IChannelModel = container.get<IChannelModel>('IChannelModel');
+    /** 局ロゴの読み込みに失敗した局 ID (番組を切り替えたら空に戻す) */
+    public failedLogoChannelIds: number[] = [];
     public activeReminder: ProgramReminder | null = null;
     public isReminderLoading: boolean = false;
     public reminderMinutesBefore: number = 5;
@@ -294,6 +328,77 @@ class ProgramDialog extends Vue {
     public isTakeoverOpen: boolean = false;
     public isTakeoverBusy: boolean = false;
     public takeoverOutcome: EdcbOperationOutcomeView | null = null;
+
+    /** 開いている番組の候補 (2 つ以上のときだけ局の切り替えを出す) */
+    get alternatives(): ProgramDialogAlternative[] {
+        return this.dialogState.alternatives;
+    }
+
+    public isSelectedAlternative(alternative: ProgramDialogAlternative): boolean {
+        return alternative.program.id === this.dialogState.getProgramId();
+    }
+
+    /**
+     * 候補の局へ切り替える。番組情報・予約状態・トル数・通知・EDCB の表示は、切り替えた番組のものに作り直す
+     */
+    public selectAlternative(alternative: ProgramDialogAlternative): void {
+        if (this.isSelectedAlternative(alternative)) return;
+        this.dialogState.selectAlternative(alternative);
+        this.onProgramChanged();
+    }
+
+    public alternativeChannelName(alternative: ProgramDialogAlternative): string {
+        return alternative.channel?.name ?? alternative.program.channelId.toString(10);
+    }
+
+    public alternativeTimeText(alternative: ProgramDialogAlternative): string {
+        const start = DateUtil.getJaDate(new Date(alternative.program.startAt));
+        const end = DateUtil.getJaDate(new Date(alternative.program.endAt));
+        return `${DateUtil.format(start, 'MM/dd hh:mm')} ～ ${DateUtil.format(end, 'hh:mm')}`;
+    }
+
+    /**
+     * 候補の予約状態の文言。予約情報が無い (未予約・未確認) ときは空にする
+     */
+    public alternativeReserveText(alternative: ProgramDialogAlternative): string {
+        const reserve = alternative.reserve;
+        if (typeof reserve === 'undefined') return '';
+        switch (reserve.type) {
+            case 'skip':
+                return '除外';
+            case 'overlap':
+                return '重複';
+            case 'conflict':
+                return '競合';
+            default:
+                return typeof reserve.ruleId === 'undefined' ? '予約済み' : 'ルール予約';
+        }
+    }
+
+    /**
+     * 局ロゴの URL。ロゴが無い・読み込みに失敗した局は null (RankingItemCard と同じ作り)
+     */
+    public logoSrcOf(channel: { id: number; hasLogoData: boolean } | null | undefined): string | null {
+        if (channel === null || channel === undefined || channel.hasLogoData !== true) return null;
+        return this.failedLogoChannelIds.includes(channel.id) ? null : `./api/channels/${channel.id}/logo`;
+    }
+
+    public markLogoFailed(channelId: number | undefined): void {
+        if (typeof channelId === 'undefined' || this.failedLogoChannelIds.includes(channelId)) return;
+        this.failedLogoChannelIds = [...this.failedLogoChannelIds, channelId];
+    }
+
+    get headerChannelId(): number | undefined {
+        const channelId = this.dialogState.getProgram()?.channelId;
+        return typeof channelId === 'undefined' ? undefined : this.channelModel.findChannel(channelId, true)?.id;
+    }
+
+    /** 見出しの局ロゴ (局名の横)。局が引けない・ロゴが無い・読み込み失敗のときは出さない */
+    get headerLogoSrc(): string | null {
+        const channelId = this.dialogState.getProgram()?.channelId;
+        if (typeof channelId === 'undefined') return null;
+        return this.logoSrcOf(this.channelModel.findChannel(channelId, true));
+    }
 
     /** 番組詳細の本文を URL 付きの区間へ分ける。HTML は組み立てず、テンプレートの {{ }} でエスケープして描画する */
     get extendedSegments(): LinkifySegment[] {
@@ -723,34 +828,46 @@ class ProgramDialog extends Vue {
                 });
             });
         } else if (newState === true && oldState === false) {
-            const program = this.dialogState.getProgram();
-            this.activeReminder = null;
-            this.reminderMinutesBefore = 5;
-            this.edcbAllowControl = false;
-            this.recorder = 'epgstation';
-            this.isEdcbReserved = false;
-            this.edcbDialogGeneration++;
-            this.edcbAdvanced = false;
-            this.edcbDraft = this.defaultEdcbDraft();
-            this.edcbCustomMargins = false;
-            this.edcbStartMargin = this.edcbEndMargin = '0';
-            this.edcbTunersLoading = this.edcbTunersError = false;
-            this.edcbTunerOptions = [{title:'自動割当', value:0}];
-            void this.loadEdcbAllowControl();
-            if (program !== null) {
-                void this.loadToru(program.id);
-                void this.reminderApi
-                    .getByProgramId(program.id)
-                    .then(reminder => {
-                        this.activeReminder = reminder;
-                        this.reminderMinutesBefore = reminder?.minutesBefore ?? 5;
-                    })
-                    .catch(err => {
-                        this.snackbarState.open({ color: 'error', text: '番組通知状態の取得に失敗しました' });
-                        console.error(err);
-                    });
-            }
             // open
+            this.onProgramChanged();
+        }
+    }
+
+    /**
+     * 表示する番組が決まったとき (開いたときと、局を切り替えたとき) に、番組ごとの状態を作り直して読み直す。
+     * 切り替えで前の番組の非同期結果が後から届いても、表示中の番組と違えば反映しない
+     */
+    private onProgramChanged(): void {
+        const program = this.dialogState.getProgram();
+        this.failedLogoChannelIds = [];
+        this.activeReminder = null;
+        this.reminderMinutesBefore = 5;
+        this.edcbAllowControl = false;
+        this.recorder = 'epgstation';
+        this.isEdcbReserved = false;
+        this.edcbDialogGeneration++;
+        this.edcbAdvanced = false;
+        this.edcbDraft = this.defaultEdcbDraft();
+        this.edcbCustomMargins = false;
+        this.edcbStartMargin = this.edcbEndMargin = '0';
+        this.edcbTunersLoading = this.edcbTunersError = false;
+        this.edcbTunerOptions = [{title:'自動割当', value:0}];
+        void this.loadEdcbAllowControl();
+        if (program !== null) {
+            const programId = program.id;
+            void this.loadToru(programId);
+            void this.reminderApi
+                .getByProgramId(programId)
+                .then(reminder => {
+                    if (this.dialogState.getProgramId() !== programId) return;
+                    this.activeReminder = reminder;
+                    this.reminderMinutesBefore = reminder?.minutesBefore ?? 5;
+                })
+                .catch(err => {
+                    if (this.dialogState.getProgramId() !== programId) return;
+                    this.snackbarState.open({ color: 'error', text: '番組通知状態の取得に失敗しました' });
+                    console.error(err);
+                });
         }
     }
 
@@ -821,6 +938,44 @@ export default toNative(ProgramDialog);
 
 .encode-selector
     max-width: 120px
+
+.channel-logo
+    width: 43px
+    height: 24px
+    flex: 0 0 auto
+    object-fit: contain
+
+.alternative-list
+    display: grid
+    gap: 6px
+
+.alternative-item
+    display: flex
+    align-items: center
+    gap: 8px
+    width: 100%
+    min-height: 44px
+    padding: 6px 8px
+    border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity))
+    border-radius: 8px
+    background: transparent
+    color: inherit
+    font: inherit
+    text-align: left
+    cursor: pointer
+
+.alternative-item.is-selected
+    border-color: rgb(var(--v-theme-primary))
+    background: rgba(var(--v-theme-primary), 0.08)
+
+.alternative-text
+    display: flex
+    flex-direction: column
+    flex: 1 1 auto
+    min-width: 0
+
+.alternative-reserve
+    flex: 0 0 auto
 </style>
 
 <style lang="sass">

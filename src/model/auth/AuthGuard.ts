@@ -102,6 +102,8 @@ const ADMIN_API_PREFIXES: readonly string[] = [
     '/update',
     // ログ閲覧 (設定値や環境情報が出るため管理者限定にする)
     '/logs',
+    // トル数の接続テスト (Torne へ認証を試すため、管理者だけに許す)
+    '/schedules/toru-test',
     // 放送回コメントの修復 (シリーズ全体の書き換えとロールバック)
     '/series/comment-repair',
     // 既存録画の自動メタデータ修復 (話数・放送回の一括補完。録画の書き換えを伴う)

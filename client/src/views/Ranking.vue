@@ -54,14 +54,14 @@ import TitleBar from '@/components/titleBar/TitleBar.vue';
 import IChannelModel from '@/model/channels/IChannelModel';
 import container from '@/model/ModelContainer';
 import ISocketIOModel from '@/model/socketio/ISocketIOModel';
-import { ToruRankingItem } from '@/model/api/toru/ToruTypes';
-import IGuideProgramDialogState, { ProgramDialogReseveItem } from '@/model/state/guide/IGuideProgramDialogState';
+import { ToruRankingBroadcast, ToruRankingItem } from '@/model/api/toru/ToruTypes';
+import IGuideProgramDialogState from '@/model/state/guide/IGuideProgramDialogState';
 import IRankingState from '@/model/state/ranking/IRankingState';
 import IToruState from '@/model/state/toru/IToruState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import { needsCrossRegionNotice, RANKING_MAX_ITEMS, RANKING_PAGE_SIZE, RANKING_SORTS, RankingFilter as RankingFilterType } from '@/util/RankingQueryUtil.mjs';
-import { toDialogReserve } from '@/util/ToruDisplayUtil.mjs';
+import { buildRankingDialogOption } from '@/util/RankingDialogOption.mjs';
 import { resolveToruErrorLink, resolveToruSetupGuide } from '@/util/ToruSetupUtil.mjs';
 import type { ToruSetupGuide } from '@/util/ToruSetupUtil.mjs';
 import { canOpenServerSettings } from '@/util/ServerSettingsAccessUtil';
@@ -285,31 +285,31 @@ class Ranking extends Vue {
         if (this.dialogState.isOpen !== true) return;
         const programId = this.dialogState.getProgramId();
         if (programId === null) return;
-        const row = this.items.find(item => item.program.id === programId);
+        // 代表の番組だけでなく、局ごとの行の番組を開いているときも、その行の予約状態へ合わせる
+        const row = this.items.find(item => item.program.id === programId || (item.broadcasts ?? []).some(b => b.program.id === programId));
         if (row === undefined) return;
-        this.dialogState.updateReserve(this.dialogReserveOf(row.reservation) ?? null);
+        const option = this.rankingDialogOptionOf(row, programId);
+        this.dialogState.updateReserve(option.reserve ?? null);
+        this.dialogState.updateAlternatives(option.alternatives ?? []);
     }
 
     /**
-     * 番組詳細 (予約・削除のダイアログ) を開く
+     * ランキングの 1 件から番組詳細の内容を作る。候補は同時放送 (broadcasts) だけ
      * @param item: ToruRankingItem
+     * @param selectedProgramId: 開く番組 ID (null なら代表)
      */
-    public openDetail(item: ToruRankingItem): void {
+    private rankingDialogOptionOf(item: ToruRankingItem, selectedProgramId: number | null) {
         const isHalfWidth = this.settingModel.getSavedValue().isHalfWidthDisplayed;
-        this.dialogState.open({
-            channel: this.channelModel.findChannel(item.program.channelId, isHalfWidth),
-            program: item.program,
-            reserve: this.dialogReserveOf(item.reservation),
-        });
+        return buildRankingDialogOption(item, selectedProgramId, channelId => this.channelModel.findChannel(channelId, isHalfWidth));
     }
 
     /**
-     * 予約状態をダイアログの予約表示へ変換する (型の付け替えはここだけで行う)
-     * @param summary: ToruRankingItem['reservation']
-     * @return ProgramDialogReseveItem | undefined
+     * 番組詳細 (予約・削除のダイアログ) を開く。局ごとの行から開いたときは、その局の番組を開く
+     * @param item: ToruRankingItem
+     * @param broadcast: 局ごとの行 (省略時は代表)
      */
-    public dialogReserveOf(summary: ToruRankingItem['reservation']): ProgramDialogReseveItem | undefined {
-        return toDialogReserve(summary) as ProgramDialogReseveItem | undefined;
+    public openDetail(item: ToruRankingItem, broadcast?: ToruRankingBroadcast): void {
+        this.dialogState.open(this.rankingDialogOptionOf(item, broadcast?.program.id ?? null));
     }
 
     /**

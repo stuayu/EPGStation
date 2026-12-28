@@ -37,6 +37,7 @@ export const CLIENT_SETTINGS_SYNC_KEYS: Record<string, readonly string[]> = {
         'isShowRecordedAsSeries',
         'channelGroupingType',
         'isShowFollowingIndicatorInGuide',
+        'isShowChannelNumberInGuide',
         'useDictionaryEpisodeTitle',
         'isEnableDataBroadcasting',
         'watchSidePanelTab',
@@ -59,6 +60,7 @@ export const CLIENT_SETTINGS_SYNC_KEYS: Record<string, readonly string[]> = {
         // jikkyoServerUrl は接続先、jikkyoLiveOffsetSec は端末ごとの時刻ずれ。
         // isOpenWatchSidePanel / isWatchVideoCompact / snsUseSplitPanelView / snsSplitPanelRatio は画面サイズ依存。
         // isUseDocumentPictureInPicture はブラウザの Document PiP 対応に依存するため端末ごと。
+        // isOnAirCompactView は放映中画面の表示の好みだが、画面サイズと端末ごとの見え方に合わせるため端末ごと (localStorage のみ)。
     ],
     GuideGenreSetting: Array.from({ length: 16 }, (_, index) => String(index)),
     // 同期しない: AddEncodeSeting.encodeMode / parentDirectory / isSaveSameDirectory / removeOriginal はサーバー設定・保存先・元ファイル削除に関わる。

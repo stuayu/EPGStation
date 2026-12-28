@@ -736,6 +736,7 @@ export default class ProgramDB implements IProgramDB {
         this.setDurationMinQuery(option.searchOption, query);
         this.setDurationMaxQuery(option.searchOption, query);
         this.setSearchPeriodsQuery(option.searchOption, query);
+        if (typeof option.onAirAt !== 'undefined') this.setOnAirQuery(option.onAirAt, query);
 
         // joint query str
         let str = '';
@@ -1496,6 +1497,17 @@ export default class ProgramDB implements IProgramDB {
         }
 
         query.strs.push(DBUtil.createOrQuery(or));
+    }
+
+    /**
+     * 放送中の番組だけに絞る条件をセットする (開始時刻が指定時刻以前で、終了時刻が指定時刻より後)
+     * searchPeriods は開始時刻が期間内の番組を拾うため、放送中の判定には使えない
+     * @param onAirAt: apid.UnixtimeMS 判定時刻
+     * @param query: FindQuery
+     */
+    private setOnAirQuery(onAirAt: apid.UnixtimeMS, query: FindQuery): void {
+        query.strs.push('program.startAt <= :onAirAt and program.endAt > :onAirAt');
+        query.param.onAirAt = onAirAt;
     }
 
     /**

@@ -23,6 +23,8 @@ export interface FindRuleOption {
     limit?: number;
     /** Cache-based ranking needs every matched candidate before applying its final page limit. */
     skipLimit?: boolean;
+    /** 指定時刻に放送中の番組だけに絞る (開始 <= 時刻 < 終了)。ルールの検索条件には使わない */
+    onAirAt?: apid.UnixtimeMS;
 }
 
 /**

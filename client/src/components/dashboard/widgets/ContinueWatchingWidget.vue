@@ -14,6 +14,7 @@
                 <div class="card-title">{{ title(record) }}</div>
                 <div class="card-subtitle">{{ subtitle(record) }}</div>
                 <v-progress-linear :model-value="progress(record)" color="primary" bg-color="surface" height="3"></v-progress-linear>
+                <div v-if="remainingText(record) !== ''" class="card-remaining">{{ remainingText(record) }}</div>
             </v-btn>
         </div>
         <WatchHistoryPlayDialog v-model="isOpenPlayDialog" :videoFile="selectedVideoFile" :recordedId="selectedRecordedId" :title="selectedTitle"></WatchHistoryPlayDialog>
@@ -119,6 +120,16 @@ class ContinueWatchingWidget extends Vue {
         return typeof thumbnail === 'number' ? `./api/thumbnails/${thumbnail}` : './img/noimg.png';
     }
 
+    /**
+     * 残りの視聴時間 (分、切り上げ)。長さが分からないときや視聴済みのときは空文字
+     */
+    public remainingText(record: apid.WatchHistoryRecord): string {
+        if (record.duration <= 0) return '';
+        const remainingSec = record.duration - record.position;
+        if (remainingSec <= 0) return '';
+        return `残り ${Math.ceil(remainingSec / 60)} 分`;
+    }
+
     public progress(record: apid.WatchHistoryRecord): number {
         if (record.duration <= 0) return 0;
         return Math.max(0, Math.min(100, Math.round((record.position / record.duration) * 100)));
@@ -177,4 +188,10 @@ export default toNative(ContinueWatchingWidget);
     white-space: nowrap
     width: 100%
     margin-bottom: 4px
+
+.card-remaining
+    font-size: 0.75rem
+    font-weight: 600
+    margin-top: 2px
+    white-space: nowrap
 </style>

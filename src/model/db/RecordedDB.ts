@@ -69,6 +69,7 @@ import IRecordedDB, {
     SeriesRepairFilter,
 } from './IRecordedDB';
 import IRecordedTagDB from './IRecordedTagDB';
+import { jstWeekdaySql, weekdayNumbersFromMask } from './JstWeekdayQuery';
 
 // MySQL commonly uses a case/accent-insensitive TEXT collation. Recovery evidence
 // is an immutable byte snapshot, not user-facing prose. Keep the compare bound.
@@ -1108,6 +1109,32 @@ export default class RecordedDB implements IRecordedDB {
                 query: 'exists (select 1 from video_file originalFile where originalFile.recordedId = recorded.id and originalFile.type <> :type)',
                 values: {
                     type: 'encoded',
+                },
+            });
+        }
+
+        // 未視聴のみ (録画単位。視聴履歴に完了 (watched) がない録画)
+        if (option.unwatched === true) {
+            querys.push({
+                query:
+                    'not exists (select 1 from watch_history watchedHistory' +
+                    ' where watchedHistory.recordedId = recorded.id and watchedHistory.status = :watchedStatus)',
+                values: {
+                    watchedStatus: 'watched',
+                },
+            });
+        }
+
+        // 曜日 (日本時間。開始時刻から求める。件数とページの両方に効くよう DB 側で絞る)
+        if (typeof option.weekdays !== 'undefined') {
+            const weekdayNumbers = weekdayNumbersFromMask(option.weekdays);
+            querys.push({
+                query:
+                    weekdayNumbers.length === 0
+                        ? '1 = 0'
+                        : `${jstWeekdaySql(connection.options.type, 'recorded.startAt')} in (:...weekdayNumbers)`,
+                values: {
+                    weekdayNumbers,
                 },
             });
         }

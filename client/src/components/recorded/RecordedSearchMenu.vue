@@ -61,6 +61,19 @@
                     <div class="check-boxes">
                         <v-checkbox v-model="searchState.hasOriginalFile" label="元ファイルを含む" class="mt-2"></v-checkbox>
                         <v-checkbox v-model="isNoRule" label="手動録画のみ" class="mt-2"></v-checkbox>
+                        <v-checkbox v-model="searchState.unwatched" label="未視聴のみ" class="mt-2" title="視聴履歴に完了がない録画だけを表示します"></v-checkbox>
+                    </div>
+                    <div class="text-caption mt-2">曜日 (開始時刻の日本時間)</div>
+                    <div class="check-boxes">
+                        <v-checkbox
+                            v-for="w in weekdayItems"
+                            :key="w.bit"
+                            :label="w.label"
+                            :model-value="(searchState.weekdays & w.bit) !== 0"
+                            density="compact"
+                            hide-details
+                            @update:model-value="toggleWeekday(w.bit, $event)"
+                        ></v-checkbox>
                     </div>
 
                     <template v-if="isAdvancedSearchEnabled === true">
@@ -144,6 +157,16 @@ class RecordedSearchMenu extends Vue {
     public savingSearch: boolean = false;
     public renamingId: apid.SavedSearchId | null = null;
     public renameValue: string = '';
+    // 曜日の選択肢 (ビットは録画検索 API の weekdays と同じ。日=1 ... 土=64)
+    public weekdayItems: { label: string; bit: number }[] = [
+        { label: '日', bit: 1 },
+        { label: '月', bit: 2 },
+        { label: '火', bit: 4 },
+        { label: '水', bit: 8 },
+        { label: '木', bit: 16 },
+        { label: '金', bit: 32 },
+        { label: '土', bit: 64 },
+    ];
 
     @Watch('search', { immediate: true })
     public async onChangeSearch(newKeyword: string | undefined): Promise<void> {
@@ -173,6 +196,15 @@ class RecordedSearchMenu extends Vue {
         this.isOpen = false;
     }
 
+    /**
+     * 曜日の選択を切り替える
+     * @param bit: number 曜日のビット
+     * @param checked: boolean | null 切り替え後の状態
+     */
+    public toggleWeekday(bit: number, checked: boolean | null): void {
+        this.searchState.weekdays = checked === true ? this.searchState.weekdays | bit : this.searchState.weekdays & ~bit;
+    }
+
     private buildSearchQuery(): Record<string, any> {
         const searchQuery: Record<string, any> = {};
         if (typeof this.searchState.keyword !== 'undefined' && this.searchState.keyword.length > 0) {
@@ -194,6 +226,12 @@ class RecordedSearchMenu extends Vue {
         }
         if (this.searchState.hasOriginalFile === true) {
             searchQuery.hasOriginalFile = true;
+        }
+        if (this.searchState.unwatched === true) {
+            searchQuery.unwatched = true;
+        }
+        if (this.searchState.weekdays > 0) {
+            searchQuery.weekdays = this.searchState.weekdays;
         }
 
         return searchQuery;
@@ -358,6 +396,13 @@ class RecordedSearchMenu extends Vue {
             }
             if (typeof this.$route.query.hasOriginalFile !== 'undefined') {
                 this.searchState.hasOriginalFile = (this.$route.query.hasOriginalFile as any) === true || this.$route.query.hasOriginalFile === 'true';
+            }
+            if (typeof this.$route.query.unwatched !== 'undefined') {
+                this.searchState.unwatched = (this.$route.query.unwatched as any) === true || this.$route.query.unwatched === 'true';
+            }
+            if (typeof this.$route.query.weekdays !== 'undefined') {
+                const weekdays = parseInt(this.$route.query.weekdays as string, 10);
+                this.searchState.weekdays = isNaN(weekdays) ? 0 : weekdays & 127;
             }
 
             if (this.isAdvancedSearchEnabled === true) {

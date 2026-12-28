@@ -1335,6 +1335,21 @@ paths:
                 '429': { description: 15分間の頻度制限 }
                 '502': { description: Torne 更新失敗 }
                 '503': { description: 機能無効または認証情報不足 }
+    /schedules/toru-test:
+        post:
+            summary: トル数の認証情報で接続を試す (管理者のみ)
+            description: 入力中の値で Torne へ 1 回だけ接続を試す。値は保存しない。伏せ字・未送信の項目は保存済みの値を使う。
+            requestBody:
+                required: true
+                content: { application/json: { schema: { $ref: '#/components/schemas/ToruConnectionTestRequest' } } }
+            responses:
+                '200': { description: 試行の結果 (成功・認証失敗・通信失敗と理由の種類), content: { application/json: { schema: { $ref: '#/components/schemas/ToruConnectionTestResponse' } } } }
+                '400': { description: 認証情報が空 }
+                '401': { description: 未ログイン }
+                '403': { description: 管理者ではない、または認証が無効 }
+                '404': { description: 機能が無効 }
+                '429': { description: 試行の間隔制限中 }
+                '500': { description: 試行を実行できない }
 
     /recording-results/{sessionId}:
         get:
@@ -1592,6 +1607,22 @@ components:
                 accepted: { type: boolean }
                 refreshing: { type: boolean }
                 retryAfterMs: { type: integer, nullable: true }
+        ToruConnectionTestRequest:
+            type: object
+            description: 未送信の項目と伏せ字は保存済みの値で補う。空文字は未入力として扱う
+            properties:
+                username: { type: string, maxLength: 500 }
+                password: { type: string, maxLength: 500 }
+                mobileIdAuth: { type: string, maxLength: 500 }
+                userId: { type: string, maxLength: 500 }
+                deviceId: { type: string, maxLength: 500 }
+                version: { type: string, maxLength: 500 }
+        ToruConnectionTestResponse:
+            type: object
+            required: [result, reason]
+            properties:
+                result: { type: string, enum: [success, auth_failed, network_failed] }
+                reason: { type: string, enum: [ok, credentials_rejected, timeout, connection_failed, http_error, invalid_response] }
         BackendInfo:
             type: object
             required: [id, name, kind, isDefault, priority, enabled, useForLive, useForRecording, channels, maxConcurrent, displayUrl, runtime]
@@ -3001,6 +3032,9 @@ components:
                     description: 放送グループ (地デジ 1、BS 2、CS 5)
                     type: integer
                     enum: [1, 2, 5]
+                onAirOnly:
+                    description: 放送中の番組だけを返すか。判定時刻は検索を実行した時刻。ルールの検索条件には保存されない
+                    type: boolean
 
         Rules:
             description: ルール情報
@@ -9825,6 +9859,22 @@ components:
             in: query
             schema:
                 $ref: '#/components/schemas/RecordedTagId'
+
+        QueryUnwatched:
+            description: 未視聴のみ (視聴履歴に完了がない録画)
+            name: unwatched
+            in: query
+            schema:
+                type: boolean
+
+        QueryWeekdays:
+            description: 曜日のビット (日=1, 月=2, 火=4, 水=8, 木=16, 金=32, 土=64) を足した値。開始時刻の日本時間で判定する
+            name: weekdays
+            in: query
+            schema:
+                type: integer
+                minimum: 1
+                maximum: 127
 
         requiredGR:
             description: GR

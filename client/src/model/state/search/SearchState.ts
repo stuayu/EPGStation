@@ -422,6 +422,7 @@ export default class SearchState implements ISearchState {
             startPeriod: null,
             endPeriod: null,
             isFree: false,
+            onAirOnly: false,
         };
 
         // 放送波の表示をサーバの設定と合わせる
@@ -1650,6 +1651,10 @@ export default class SearchState implements ISearchState {
         // 並び替えはサーバ側で件数を切る前に行う (取得済みページだけを並べ替えない)
         if (this.toruSort !== 'none') {
             result.toruSort = this.toruSort === 'popularity' ? 'popularity' : 'toruCount';
+        }
+        // 放送中のみは検索の送信時だけ付ける (createRuleSearchOption には入れないため、ルールには保存されない)
+        if (option.onAirOnly === true) {
+            result.onAirOnly = true;
         }
         return result;
     }

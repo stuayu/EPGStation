@@ -284,7 +284,10 @@
                             <SettingsRow title="検索時にジャンル情報を含むか" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isIncludeGenreWhenSearching"></v-switch>
                             </SettingsRow>
-                            <div v-if="isShowFollowingIndicatorSetting === true" class="my-2 d-flex flex-row align-center">
+                            <SettingsRow title="局ヘッダーに 3 桁番号を出す" description="地上波の局に、リモコン番号に基づく番号 (例: 031) を表示する" v-slot="{ label }">
+                                <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isShowChannelNumberInGuide"></v-switch>
+                            </SettingsRow>
+            <div v-if="isShowFollowingIndicatorSetting === true" class="my-2 d-flex flex-row align-center">
                                 <div>
                                     <v-list-item-title class="text-subtitle-1">追いかけ中インジケータ</v-list-item-title>
                                     <v-list-item-subtitle>録画済みシリーズにつながる番組に印を表示する (簡易判定)</v-list-item-subtitle>

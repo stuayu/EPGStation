@@ -32,6 +32,8 @@ export interface RecordedDisplayData {
         watchProgress?: number;
         // 放送局ロゴの URL (放送局が現在ロゴを保持している場合のみ設定)
         logoSrc?: string;
+        // 放送波の表示名 (地上波 / BS / CS など)。放送局が分からない録画では入らない
+        broadcastWave?: string;
         recordingStatusLabel?: string;
     };
     recordedItem: apid.RecordedItem;

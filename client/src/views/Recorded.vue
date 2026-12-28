@@ -620,6 +620,13 @@ class Recorded extends Vue {
         if (typeof this.$route.query.tagId !== 'undefined') {
             option.tagId = parseInt(this.$route.query.tagId as string, 10);
         }
+        if (typeof this.$route.query.unwatched !== 'undefined') {
+            option.unwatched = (this.$route.query.unwatched as any) === true || this.$route.query.unwatched === 'true';
+        }
+        if (typeof this.$route.query.weekdays !== 'undefined') {
+            const weekdays = parseInt(this.$route.query.weekdays as string, 10);
+            if (isNaN(weekdays) === false && weekdays > 0) option.weekdays = weekdays & 127;
+        }
 
         return option;
     }

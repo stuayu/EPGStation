@@ -185,7 +185,7 @@ export default class ToruCountModel implements IToruCountModel {
     }
 }
 
-function getJstDayStart(now: Date): Date {
+export function getJstDayStart(now: Date): Date {
     const jst = new Date(now.getTime() + 9 * 60 * 60_000);
     jst.setUTCHours(0, 0, 0, 0);
     return new Date(jst.getTime() - 9 * 60 * 60_000);

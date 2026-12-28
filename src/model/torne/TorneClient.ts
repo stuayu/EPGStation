@@ -68,12 +68,38 @@ export default class TorneClient implements ITorneClient {
                 maxContentLength: 64 * 1024 * 1024,
                 maxBodyLength: 1024 * 1024,
             });
-        } catch (_error) {
+        } catch (error) {
             // Axios errors can retain request headers and form bodies. Do not let credentials escape via logs.
-            throw new Error('Torne count request failed');
+            // 種類だけを渡し、応答本文・ヘッダー・例外の文面は含めない。
+            throw new TorneRequestFailure(classifyTorneRequestFailure(error));
         }
         return Buffer.from(response.data);
     }
+}
+
+/** Torne への要求が失敗した理由の種類。文面や応答本文は持たない */
+export type TorneRequestFailureKind = 'auth' | 'timeout' | 'connection' | 'http';
+
+export class TorneRequestFailure extends Error {
+    public constructor(public readonly kind: TorneRequestFailureKind) {
+        super('Torne count request failed');
+        this.name = 'TorneRequestFailure';
+    }
+}
+
+/**
+ * 通信失敗の種類を決める。401 / 403 は認証の拒否、ほかの HTTP 応答は http、
+ * 時間切れは timeout、それ以外 (接続不能など) は connection。
+ * @param error axios などが投げた例外
+ * @return 失敗の種類
+ */
+export function classifyTorneRequestFailure(error: unknown): TorneRequestFailureKind {
+    if (!axios.isAxiosError(error)) return 'connection';
+    const status = error.response?.status;
+    if (status === 401 || status === 403) return 'auth';
+    if (typeof status === 'number') return 'http';
+    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') return 'timeout';
+    return 'connection';
 }
 
 function formatTorneDate(date: Date): string {

@@ -514,13 +514,15 @@ export default class ScheduleApiModel implements IScheduleApiModel {
         option: apid.RuleSearchOption,
         isHalfWidth: boolean,
         limit?: number,
-        toru?: Pick<apid.ScheduleSearchOption, 'toruSort' | 'toruRegionId' | 'toruGroupId'>,
+        toru?: Pick<apid.ScheduleSearchOption, 'toruSort' | 'toruRegionId' | 'toruGroupId' | 'onAirOnly'>,
     ): Promise<apid.ScheduleProgramItem[]> {
         const programs = await this.programDB.findRule({
             searchOption: option,
             // popularity/count sorting must happen before page truncation.
             limit,
             skipLimit: toru?.toruSort !== undefined,
+            // 放送中の判定は検索を実行した時刻で行う (保存された検索条件には時刻を持たせない)
+            onAirAt: toru?.onAirOnly === true ? Date.now() : undefined,
         });
 
         if (toru?.toruSort !== undefined) {
