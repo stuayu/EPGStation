@@ -883,6 +883,27 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/SeriesCollection'
                 '404': { description: 機能無効 / シリーズが存在しない }
+    /series/season:
+        get:
+            summary: 今期番組のカレンダー (曜日・時刻・局ごとのシリーズ)
+            description: 指定のクール (省略時は今期 = 放送月から求めたクール) のシリーズを、保存済みの放送回から曜日・時刻・局を決めて並べる。外部への問い合わせはしない。放送日は JST 05:00 区切りで、05:00 より前の放送は前日の 24〜28 時台として扱う。局が特定できない・放送予定が無いシリーズは unknownChannel に入る。
+            tags: [series]
+            parameters:
+                - name: seasonYear
+                  in: query
+                  schema: { type: integer, minimum: 1900, maximum: 3000 }
+                - name: seasonName
+                  in: query
+                  schema: { type: string, enum: [WINTER, SPRING, SUMMER, AUTUMN] }
+            responses:
+                '200':
+                    description: クールと曜日ごとのシリーズ
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SeasonCalendar'
+                '400': { description: seasonYear と seasonName は両方指定するか、両方省略する }
+                '404': { description: 機能無効 }
     /playback/sessions/{playbackSessionId}:
         get:
             summary: 再生セッションの状態と最新診断を取得
@@ -1936,6 +1957,44 @@ components:
                 counts:
                     type: object
                     additionalProperties: { type: integer }
+        SeasonCalendarEntry:
+            type: object
+            required: [seriesId, title, weekday, timeLabel, channelId, channelName, recordedCount, missingEpisodeCount, hasImage]
+            properties:
+                seriesId: { type: integer }
+                title: { type: string }
+                weekday: { type: integer, nullable: true, minimum: 0, maximum: 6, description: '0 = 月曜 ... 6 = 日曜 (JST の放送日)' }
+                timeLabel: { type: string, nullable: true, description: '24 時間制の表示 (05:00〜28:59)。例 25:30' }
+                channelId: { type: integer, nullable: true }
+                channelName: { type: string, nullable: true }
+                recordedCount: { type: integer }
+                missingEpisodeCount: { type: integer }
+                hasImage: { type: boolean }
+        SeasonCalendar:
+            type: object
+            required: [season, days, unknownChannel]
+            properties:
+                season:
+                    type: object
+                    required: [seasonYear, seasonName]
+                    properties:
+                        seasonYear: { type: integer }
+                        seasonName: { type: string, enum: [WINTER, SPRING, SUMMER, AUTUMN] }
+                days:
+                    type: array
+                    description: 月曜から日曜までの 7 件
+                    items:
+                        type: object
+                        required: [weekday, entries]
+                        properties:
+                            weekday: { type: integer, minimum: 0, maximum: 6 }
+                            entries:
+                                type: array
+                                items: { $ref: '#/components/schemas/SeasonCalendarEntry' }
+                unknownChannel:
+                    type: array
+                    description: 放送局が特定できない・放送予定が無いシリーズ
+                    items: { $ref: '#/components/schemas/SeasonCalendarEntry' }
         SeriesCollection:
             type: object
             required: [seriesId, title, totalEpisodes, truncated, summary, episodes]

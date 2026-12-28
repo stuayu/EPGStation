@@ -70,6 +70,8 @@ import ReserveApiModel from './api/reserve/ReserveApiModel';
 import IRuleApiModel from './api/rule/IRuleApiModel';
 import RuleApiModel from './api/rule/RuleApiModel';
 import ISeriesApiModel from './api/series/ISeriesApiModel';
+import ISeasonCalendarApiModel from './api/series/ISeasonCalendarApiModel';
+import SeasonCalendarApiModel from './api/series/SeasonCalendarApiModel';
 import ISeriesEpisodesApiModel from './api/series/ISeriesEpisodesApiModel';
 import IEpisodeWatchApiModel from './api/series/IEpisodeWatchApiModel';
 import EpisodeWatchApiModel from './api/series/EpisodeWatchApiModel';
@@ -890,6 +892,7 @@ export const set = (container: Container): void => {
         .to(RecordingSessionApiModel)
         .inSingletonScope();
     container.bind<ISeriesApiModel>('ISeriesApiModel').to(SeriesApiModel).inSingletonScope();
+    container.bind<ISeasonCalendarApiModel>('ISeasonCalendarApiModel').to(SeasonCalendarApiModel).inSingletonScope();
     container.bind<ISeriesEpisodesApiModel>('ISeriesEpisodesApiModel').to(SeriesEpisodesApiModel).inSingletonScope();
     container
         .bind<ISeriesCollectionApiModel>('ISeriesCollectionApiModel')

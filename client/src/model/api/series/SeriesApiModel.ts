@@ -48,6 +48,10 @@ export default class SeriesApiModel implements ISeriesApiModel {
     async listSeasons(): Promise<apid.SeriesSeasonItem[]> {
         return (await this.repository.get('/series/seasons')).data;
     }
+    async getSeasonCalendar(seasonYear?: number, seasonName?: string): Promise<apid.SeasonCalendar> {
+        const params = typeof seasonYear === 'number' && typeof seasonName === 'string' ? { seasonYear, seasonName } : undefined;
+        return (await this.repository.get('/series/season', { params })).data;
+    }
     async refreshMetadata(seriesId?: number): Promise<RefreshSeriesMetadataResult> {
         return (await this.repository.post('/series/refresh-metadata', typeof seriesId === 'number' ? { seriesId } : {}))
             .data;

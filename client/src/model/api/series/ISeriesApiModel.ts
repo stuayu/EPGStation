@@ -1,5 +1,7 @@
 import * as apid from '../../../../../api';
 export type SeriesListItem = apid.SeriesListItem;
+export type SeasonCalendar = apid.SeasonCalendar;
+export type SeasonCalendarEntry = apid.SeasonCalendarEntry;
 export type SeriesListResult = apid.SeriesListResult;
 export type SeriesChannel = apid.SeriesDetail['channels'][number];
 export type SeriesRecording = apid.SeriesRecordedRow;
@@ -97,6 +99,13 @@ export default interface ISeriesApiModel {
      * @return Promise<apid.SeriesSeasonItem[]>
      */
     listSeasons(): Promise<apid.SeriesSeasonItem[]>;
+    /**
+     * 今期番組のカレンダー (曜日・時刻・局ごと)。省略時は今期。保存済みのデータだけを使う
+     * @param seasonYear: number | undefined
+     * @param seasonName: string | undefined 'WINTER' | 'SPRING' | 'SUMMER' | 'AUTUMN'
+     * @return Promise<SeasonCalendar>
+     */
+    getSeasonCalendar(seasonYear?: number, seasonName?: string): Promise<SeasonCalendar>;
     /**
      * 既存シリーズのクール・読み仮名・総話数・外部 ID を作品辞書から埋め直す
      * @param seriesId: number | undefined 指定するとそのシリーズだけを対象にし、埋まっている項目も引き直す

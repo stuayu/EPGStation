@@ -2321,6 +2321,43 @@ export interface SeriesSeasonItem {
 }
 
 /**
+ * 今期番組のカレンダーの 1 件 (シリーズ 1 つ)
+ */
+export interface SeasonCalendarEntry {
+    seriesId: number;
+    title: string;
+    // 0 = 月曜 ... 6 = 日曜 (JST の放送日)。放送予定が無ければ null
+    weekday: number | null;
+    // 24 時間制の表示 (05:00〜28:59)。例: '25:30'
+    timeLabel: string | null;
+    // 代表の放送局。特定できなければ null (局不明)
+    channelId: number | null;
+    channelName: string | null;
+    recordedCount: number;
+    missingEpisodeCount: number;
+    hasImage: boolean;
+}
+
+export interface SeasonCalendarDay {
+    weekday: number;
+    entries: SeasonCalendarEntry[];
+}
+
+/**
+ * 今期番組のカレンダー
+ */
+export interface SeasonCalendar {
+    season: {
+        seasonYear: number;
+        seasonName: 'WINTER' | 'SPRING' | 'SUMMER' | 'AUTUMN';
+    };
+    // 月曜から日曜までの 7 件
+    days: SeasonCalendarDay[];
+    // 放送局が特定できない・放送予定が無いシリーズ
+    unknownChannel: SeasonCalendarEntry[];
+}
+
+/**
  * シリーズ一覧項目
  */
 export interface SeriesListItem {

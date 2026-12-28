@@ -27,6 +27,7 @@ import Series from './views/Series.vue';
 import SeriesDetail from './views/SeriesDetail.vue';
 import SeriesMapping from './views/SeriesMapping.vue';
 import SeriesPending from './views/SeriesPending.vue';
+import SeriesSeason from './views/SeriesSeason.vue';
 import Logs from './views/Logs.vue';
 import Storages from './views/Storages.vue';
 import WatchHistory from './views/WatchHistory.vue';
@@ -60,6 +61,7 @@ const router = createRouter({
         { path: '/recorded', name: 'recorded', component: Recorded },
         { path: '/series', name: 'series', component: Series },
         { path: '/series/pending', name: 'series-pending', component: SeriesPending },
+        { path: '/series/season', name: 'series-season', component: SeriesSeason },
         { path: '/series/:id', name: 'series-detail', component: SeriesDetail },
         { path: '/recorded/:id/series-mapping', name: 'series-mapping', component: SeriesMapping },
         { path: '/recorded/upload', name: 'recorded-upload', component: RecordedUpload },
