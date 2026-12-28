@@ -3001,6 +3001,9 @@ components:
                     description: 放送グループ (地デジ 1、BS 2、CS 5)
                     type: integer
                     enum: [1, 2, 5]
+                onAirOnly:
+                    description: 放送中の番組だけを返すか。判定時刻は検索を実行した時刻。ルールの検索条件には保存されない
+                    type: boolean
 
         Rules:
             description: ルール情報
@@ -9825,6 +9828,22 @@ components:
             in: query
             schema:
                 $ref: '#/components/schemas/RecordedTagId'
+
+        QueryUnwatched:
+            description: 未視聴のみ (視聴履歴に完了がない録画)
+            name: unwatched
+            in: query
+            schema:
+                type: boolean
+
+        QueryWeekdays:
+            description: 曜日のビット (日=1, 月=2, 火=4, 水=8, 木=16, 金=32, 土=64) を足した値。開始時刻の日本時間で判定する
+            name: weekdays
+            in: query
+            schema:
+                type: integer
+                minimum: 1
+                maximum: 127
 
         requiredGR:
             description: GR

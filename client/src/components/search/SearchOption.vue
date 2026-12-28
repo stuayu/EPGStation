@@ -437,6 +437,13 @@
                 <SearchOptionRow title="その他">
                     <div class="d-flex flex-wrap">
                         <v-checkbox v-model="searchOptionValue.isFree" class="mx-1 my-0" label="無料放送"></v-checkbox>
+                        <v-checkbox
+                            v-if="ruleEditor !== true"
+                            v-model="searchOptionValue.onAirOnly"
+                            class="mx-1 my-0"
+                            label="放送中のみ"
+                            title="検索を実行した時刻に放送中の番組だけを表示します。ルールには保存されません"
+                        ></v-checkbox>
                     </div>
                 </SearchOptionRow>
                 </details>

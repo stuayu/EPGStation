@@ -1103,6 +1103,10 @@ export interface GetRecordedOption {
     keyword?: string;
     hasOriginalFile?: boolean;
     tagId?: RecordedTagId;
+    /** 視聴履歴に完了 (watched) がない録画だけに絞る (録画単位) */
+    unwatched?: boolean;
+    /** 曜日のビット (日=1, 月=2, 火=4, 水=8, 木=16, 金=32, 土=64)。開始時刻の日本時間で判定する */
+    weekdays?: number;
 }
 
 /**
@@ -1585,6 +1589,8 @@ export interface ScheduleSearchOption {
     toruSort?: 'popularity' | 'toruCount';
     toruRegionId?: number;
     toruGroupId?: 1 | 2 | 5;
+    /** 放送中の番組だけを返す。判定時刻は検索を実行した時刻。ルールの検索条件には保存されない */
+    onAirOnly?: boolean;
 }
 
 /** Torne キャッシュに収録されている番組のトル数。未取得番組は応答 items に含まれない。 */
