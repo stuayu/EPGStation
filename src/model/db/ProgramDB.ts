@@ -1577,6 +1577,26 @@ export default class ProgramDB implements IProgramDB {
     }
 
     /**
+     * 開始・終了時刻が一致する番組を取得する (同時放送の候補を絞るため)。
+     * 開始時刻の索引 (IDX_program_startAt) で絞り、全件は走査しない。
+     * @param startAt 開始時刻
+     * @param endAt 終了時刻
+     * @return Promise<Program[]>
+     */
+    public async findSameTime(startAt: apid.UnixtimeMS, endAt: apid.UnixtimeMS): Promise<Program[]> {
+        const connection = await this.op.getConnection();
+        const repository = connection.getRepository(Program);
+        return await this.promieRetry.run(() => {
+            return repository.find({
+                where: {
+                    startAt: startAt,
+                    endAt: endAt,
+                },
+            });
+        });
+    }
+
+    /**
      * 全件取得
      * @return Promise<Program[]>
      */

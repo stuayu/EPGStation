@@ -7,4 +7,6 @@ export default interface IScheduleApiModel {
     getChannelSchedule(option: apid.ChannelScheduleOption): Promise<apid.Schedule[]>;
     getScheduleSearch(option: apid.ScheduleSearchOption): Promise<apid.ScheduleProgramItem[]>;
     getScheduleOnAir(option: apid.BroadcastingScheduleOption): Promise<apid.Schedule[]>;
+    /** 同時放送の局の候補 (2 局以上のときだけ items を返す) */
+    getProgramAlternatives(programId: apid.ProgramId, isHalfWidth: boolean): Promise<apid.ProgramAlternativesResponse>;
 }

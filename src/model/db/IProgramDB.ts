@@ -85,6 +85,8 @@ export default interface IProgramDB {
     ): Promise<Program | null>;
     findRule(option: FindRuleOption): Promise<ProgramWithOverlap[]>;
     findChannelIdAndTime(channelId: apid.ChannelId, startAt: apid.UnixtimeMS): Promise<Program | null>;
+    /** 開始・終了時刻が一致する番組を返す (同時放送の候補を絞るため。開始時刻の索引を使い、全件は走査しない) */
+    findSameTime(startAt: apid.UnixtimeMS, endAt: apid.UnixtimeMS): Promise<Program[]>;
     findAll(): Promise<Program[]>;
     findSchedule(option: FindScheduleOption | FindScheduleIdOption): Promise<Program[]>;
     findBroadcasting(option: apid.BroadcastingScheduleOption): Promise<Program[]>;
