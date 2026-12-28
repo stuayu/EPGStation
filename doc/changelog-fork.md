@@ -7,6 +7,11 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## 2026-12-29: 番組表・検索から開いた番組詳細でも同時放送の局を選べるようにした
+
+- **何をしたか**: `GET /api/schedules/{programId}/alternatives` を追加し、番組詳細を開いたときに同時放送の局の切り替えを出す。判定はランキングと同じ (番組名・説明・詳細・ジャンル・開始・終了が一致。説明が空の番組は対象外)。
+- **実装場所**: `src/model/api/schedule/ProgramAlternativesApiModel.ts`、`client/src/model/state/guide/GuideProgramDialogState.ts`
+
 ## 2026-12-29: 同時放送の局の選択と、放映中・検索・トル数設定の改善
 
 - **背景**: 利用者の要望 (系列局から録画する局を選びたい、トル数の設定方法が分かりにくい) と、画面の使い勝手の改善。
