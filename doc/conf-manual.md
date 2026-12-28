@@ -2849,6 +2849,8 @@ kodiHosts:
 
 `enabled` の既定値は `true` です。連携には `username`、`password`、`mobileIdAuth`、`userId`、`deviceId`、`version` の6項目が必要です。既存の `EPGSTATION_TORU_ENABLED` と `EPGSTATION_TORNE_*` 環境変数は対応項目ごとに優先します。[設定方法と環境変数一覧](toru-integration.md#有効化と認証情報)
 
+保存前に「接続テスト」で入力中の値を試せます (値は保存されず、管理者だけが実行できます)。
+
 
 #### 録画中の保存先障害からの分割保全（実験的）
 

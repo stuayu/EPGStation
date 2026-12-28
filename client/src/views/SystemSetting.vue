@@ -4,6 +4,9 @@
         <v-container fluid class="system-settings">
             <v-alert v-if="requiresRestartKeys.length > 0" type="warning" closable class="mb-4" @click:close="requiresRestartKeys = []">
                 再起動が必要です ({{ requiresRestartKeys.join('、') }})。変更を反映するには Operator プロセスの再起動が必要です。
+                <div v-if="isUpdateEnabled === true" class="mt-2">
+                    <v-btn size="small" variant="outlined" @click="tab = 'update'">更新タブで再起動する</v-btn>
+                </div>
             </v-alert>
             <v-card variant="flat" color="transparent">
                 <v-tabs v-model="tab" show-arrows>

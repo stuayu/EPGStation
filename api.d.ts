@@ -1648,6 +1648,20 @@ export interface ToruRefreshResponse {
     retryAfterMs: number | null;
 }
 
+export interface ToruConnectionTestRequest {
+    username?: string;
+    password?: string;
+    mobileIdAuth?: string;
+    userId?: string;
+    deviceId?: string;
+    version?: string;
+}
+
+export interface ToruConnectionTestResponse {
+    result: 'success' | 'auth_failed' | 'network_failed';
+    reason: 'ok' | 'credentials_rejected' | 'timeout' | 'connection_failed' | 'http_error' | 'invalid_response';
+}
+
 /**
  * Encode
  */
