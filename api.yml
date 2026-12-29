@@ -1340,6 +1340,55 @@ paths:
                 '404':
                     description: 録画が存在しない
 
+    /recorded/{recordedId}/services/{serviceId}/split:
+        post:
+            summary: 全サービス録画からサービスを切り出す
+            description: 元 TS は維持し、指定サービスを新しい録画として保存する
+            tags: [recorded]
+            parameters:
+                - $ref: '#/components/parameters/PathRecordedId'
+                - { name: serviceId, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 65535 } }
+            responses:
+                '200': { description: 切り出した録画 ID }
+                '400': { description: サービス ID が不正 }
+                '404': { description: 録画または TS が存在しない }
+                '409': { description: 録画状態またはサービスが切り出し条件を満たさない }
+
+    /recorded/{recordedId}/services:
+        get:
+            summary: 全サービス録画に含まれるサービス一覧
+            description: 録画 ID に紐づく TS を読み取り専用で調べる
+            tags: [recorded]
+            parameters:
+                - $ref: '#/components/parameters/PathRecordedId'
+            responses:
+                '200':
+                    description: サービス一覧
+                    content: { application/json: { schema: { $ref: '#/components/schemas/RecordedServiceList' } } }
+                '404': { description: 録画または TS が存在しない }
+                '409': { description: 全サービス録画ではない }
+
+    /recorded/{recordedId}/services/default:
+        put:
+            summary: 全サービス録画の再生・エンコードに使うサービスを選択
+            tags: [recorded]
+            parameters:
+                - $ref: '#/components/parameters/PathRecordedId'
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [serviceId]
+                            properties:
+                                serviceId: { type: integer, minimum: 1, maximum: 65535 }
+            responses:
+                '200': { description: 既定サービスを更新しました }
+                '400': { description: サービス ID が不正 }
+                '404': { description: 録画または TS が存在しない }
+                '409': { description: 録画状態またはサービスが選択条件を満たさない }
+
     /recording-results:
         get:
             summary: 録画結果一覧を取得
@@ -4026,6 +4075,36 @@ components:
                     description: 録画総件数
                     type: integer
 
+        RecordedService:
+            type: object
+            required: [serviceId, name, kind, video, audioCount]
+            properties:
+                serviceId: { type: integer, minimum: 1, maximum: 65535 }
+                name: { type: string }
+                kind: { type: string, enum: [video, oneseg, audio] }
+                video:
+                    type: object
+                    nullable: true
+                    required: [codec, width, height]
+                    properties:
+                        codec: { type: string }
+                        width: { type: integer, minimum: 0 }
+                        height: { type: integer, minimum: 0 }
+                audioCount: { type: integer, minimum: 0 }
+                programName: { type: string, nullable: true }
+                programStartAt: { $ref: '#/components/schemas/UnixtimeMS' }
+        RecordedServiceList:
+            type: object
+            required: [services, defaultServiceId]
+            properties:
+                services:
+                    type: array
+                    items: { $ref: '#/components/schemas/RecordedService' }
+                defaultServiceId:
+                    type: integer
+                    nullable: true
+                    minimum: 1
+                    maximum: 65535
         RecordedItem:
             description: 録画番組情報
             type: object
@@ -4046,6 +4125,14 @@ components:
                     $ref: '#/components/schemas/ProgramId'
                 channelId:
                     $ref: '#/components/schemas/ChannelId'
+                recordAllServices:
+                    description: 全サービス TS を含む録画か
+                    type: boolean
+                recordedServiceId:
+                    description: 再生・エンコードに使う既定サービス
+                    type: integer
+                    minimum: 1
+                    maximum: 65535
                 channelName:
                     description: 録画時点の放送局名 (channel から放送局情報が失われた場合の表示用)
                     type: string

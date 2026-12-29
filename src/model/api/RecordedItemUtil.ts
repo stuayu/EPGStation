@@ -20,6 +20,8 @@ export default class RecordedItemUtil implements IRecordedItemUtil {
         const item: apid.RecordedItem = {
             id: recorded.id,
             channelId: recorded.channelId,
+            recordAllServices: recorded.recordAllServices === true,
+            recordedServiceId: recorded.recordedServiceId ?? undefined,
             startAt: recorded.startAt,
             endAt: recorded.endAt,
             name: isHalfWidth === true ? recorded.halfWidthName : recorded.name,

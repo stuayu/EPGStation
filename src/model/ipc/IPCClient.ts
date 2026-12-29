@@ -426,6 +426,21 @@ export default class IPCClient implements IIPCClient {
                     },
                 });
             },
+            splitRecordedService: (recordedId: apid.RecordedId, serviceId: number) =>
+                this.send<apid.RecordedId>(
+                    {
+                        model: ModelName.recorded,
+                        func: RecordedFunctions.splitRecordedService,
+                        args: { recordedId, serviceId },
+                    },
+                    10 * 60 * 1000,
+                ),
+            selectRecordedService: (recordedId: apid.RecordedId, serviceId: number) =>
+                this.send<void>({
+                    model: ModelName.recorded,
+                    func: RecordedFunctions.selectRecordedService,
+                    args: { recordedId, serviceId },
+                }),
             startContinuationMerge: (recordedId, sessionId) =>
                 this.send<apid.ContinuationMergeStatus>({
                     model: ModelName.recorded,

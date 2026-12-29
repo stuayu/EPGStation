@@ -747,6 +747,18 @@ export default class RecordedDB implements IRecordedDB {
         );
     }
 
+    public async updateRecordedServiceId(recordedId: apid.RecordedId, serviceId: number): Promise<void> {
+        const connection = await this.op.getConnection();
+        await this.promieRetry.run(() =>
+            connection
+                .createQueryBuilder()
+                .update(Recorded)
+                .set({ recordedServiceId: serviceId })
+                .where({ id: recordedId })
+                .execute(),
+        );
+    }
+
     /**
      * 指定した録画情報の番組情報 (概要・詳細・ジャンル・映像音声情報) を更新する。
      * TS 解析から未設定の項目を補完する用途で使う

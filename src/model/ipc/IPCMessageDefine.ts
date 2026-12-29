@@ -172,6 +172,8 @@ export enum RecordedFunctions {
     delete = 'delete',
     updateVideoFileSize = 'updateVideoFileSize',
     addVideoFile = 'addVideoFile',
+    splitRecordedService = 'splitRecordedService',
+    selectRecordedService = 'selectRecordedService',
     startContinuationMerge = 'startContinuationMerge',
     getContinuationMergeStatus = 'getContinuationMergeStatus',
     addUploadedVideoFile = 'addUploadedVideoFile',

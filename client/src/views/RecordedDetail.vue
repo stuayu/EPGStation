@@ -62,6 +62,22 @@
                                     <div v-if="typeof recorded.display.recordedTimeText !== 'undefined'" class="text-subtitle-2 font-weight-light text-medium-emphasis">
                                         録画 {{ recorded.display.recordedTimeText }}
                                     </div>
+                                    <v-card v-if="recorded.recordedItem.recordAllServices === true" class="mt-3 pa-3" variant="tonal">
+                                        <div class="text-subtitle-2 font-weight-medium">全サービス録画</div>
+                                        <div class="text-body-2 text-medium-emphasis mb-2">再生・エンコードの既定サービス: {{ recorded.recordedItem.recordedServiceId ?? '未設定' }}</div>
+                                        <v-progress-linear v-if="serviceListLoading" indeterminate class="mb-2"></v-progress-linear>
+                                        <v-alert v-else-if="serviceListError" type="warning" density="compact" variant="tonal" class="mb-2">サービス一覧を取得できませんでした</v-alert>
+                                        <template v-else-if="recordedServices.length > 0">
+                                            <v-select v-model="selectedServiceId" :items="recordedServiceItems" label="切り出すサービス" density="compact" hide-details class="mb-2"></v-select>
+                                            <v-btn class="mr-2 mb-1" variant="tonal" :disabled="selectedServiceId === null || selectedServiceId === recorded.recordedItem.recordedServiceId" :loading="selectingService" v-on:click="selectServiceForPlayback">
+                                                <v-icon start>mdi-play-box-multiple</v-icon>再生・エンコードの既定にする
+                                            </v-btn>
+                                            <v-btn color="primary" :loading="splittingService" :disabled="selectedServiceId === null" v-on:click="splitSelectedService">
+                                                <v-icon start>mdi-content-cut</v-icon>別の録画として切り出す
+                                            </v-btn>
+                                        </template>
+                                        <div v-else class="text-body-2">切り出せる映像・音声サービスがありません</div>
+                                    </v-card>
                                     <v-alert
                                         v-if="recorded.recordedItem.recordingStatus === 'partial' || recorded.recordedItem.recordingStatus === 'failed'"
                                         class="mt-2"
@@ -219,6 +235,7 @@ import { isNativeApp } from '@/platform/nativeApp';
 import { pickPrimaryVideoFile, readNativePlayerSettings, resolveDirectPlaybackRoute, resolveRecordedPlayButtonLayout } from '@/platform/nativePlayerSettingsUtils';
 import { getNativeOs } from '@/platform/NativePlayer';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
+import type IRepositoryModel from '@/model/api/IRepositoryModel';
 import * as apid from '../../../api';
 import IRecordedDetailState from '../model/state/recorded/detail/IRecordedDetailState';
 
@@ -240,6 +257,74 @@ import IRecordedDetailState from '../model/state/recorded/detail/IRecordedDetail
     },
 })
 class RecordedDetail extends Vue {
+    private repository: IRepositoryModel = container.get<IRepositoryModel>('IRepositoryModel');
+    public recordedServices: apid.RecordedService[] = [];
+    public selectedServiceId: number | null = null;
+    public serviceListLoading = false;
+    public serviceListError = false;
+    public splittingService = false;
+    public selectingService = false;
+
+    public get recordedServiceItems(): Array<{ title: string; value: number }> {
+        return this.recordedServices.map(service => ({
+            title: `${service.name || `サービス ${service.serviceId}`} · ${service.kind === 'video' ? `${service.video?.width ?? 0}×${service.video?.height ?? 0}` : service.kind === 'oneseg' ? 'ワンセグ' : '音声のみ'}${service.programName ? ` · ${service.programName}` : ''}`,
+            value: service.serviceId,
+        }));
+    }
+
+    private async loadRecordedServices(recordedId: number): Promise<void> {
+        this.recordedServices = [];
+        this.selectedServiceId = null;
+        this.serviceListError = false;
+        if (this.recordedDetailState.getRecorded()?.recordedItem.recordAllServices !== true) return;
+        this.serviceListLoading = true;
+        try {
+            const { data } = await this.repository.get(`/recorded/${recordedId}/services`);
+            const result = data as apid.RecordedServiceList;
+            if (recordedId !== this.currentRecordedRouteId()) return;
+            this.recordedServices = result.services;
+            this.selectedServiceId = result.defaultServiceId ?? result.services[0]?.serviceId ?? null;
+        } catch (err) {
+            if (recordedId === this.currentRecordedRouteId()) this.serviceListError = true;
+            console.error(err);
+        } finally {
+            if (recordedId === this.currentRecordedRouteId()) this.serviceListLoading = false;
+        }
+    }
+
+    public async splitSelectedService(): Promise<void> {
+        const recordedId = this.currentRecordedRouteId();
+        const serviceId = this.selectedServiceId;
+        if (!Number.isSafeInteger(recordedId) || recordedId < 1 || serviceId === null) return;
+        this.splittingService = true;
+        try {
+            const { data } = await this.repository.post(`/recorded/${recordedId}/services/${serviceId}/split`);
+            const result = data as { recordedId: number };
+            await Util.move(this.$router, { path: `/recorded/${result.recordedId}` });
+        } catch (err) {
+            this.snackbarState.open({ color: 'error', text: 'サービスの切り出しに失敗しました' });
+            console.error(err);
+        } finally {
+            this.splittingService = false;
+        }
+    }
+
+    public async selectServiceForPlayback(): Promise<void> {
+        const recordedId = this.currentRecordedRouteId();
+        const serviceId = this.selectedServiceId;
+        if (!Number.isSafeInteger(recordedId) || recordedId < 1 || serviceId === null) return;
+        this.selectingService = true;
+        try {
+            await this.repository.put(`/recorded/${recordedId}/services/default`, { serviceId });
+            await this.fetchData(recordedId);
+            this.snackbarState.open({ color: 'success', text: '再生・エンコードの既定サービスを更新しました' });
+        } catch (err) {
+            this.snackbarState.open({ color: 'error', text: '既定サービスの更新に失敗しました' });
+            console.error(err);
+        } finally {
+            this.selectingService = false;
+        }
+    }
     public onThumbnailError(_source: string | undefined): void {
         if (this.recorded !== null) {
             this.recorded.display.topThumbnailPath = './img/noimg.png';
@@ -447,6 +532,7 @@ class RecordedDetail extends Vue {
             if (!this.isCurrentRouteRequest(generation, recordedId)) return;
             try {
                 await this.fetchData(recordedId);
+                await this.loadRecordedServices(recordedId);
             } catch (err) {
                 if (!this.isCurrentRouteRequest(generation, recordedId)) return;
                 this.snackbarState.open({

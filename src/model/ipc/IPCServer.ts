@@ -610,6 +610,17 @@ export default class IPCServer implements IIPCServer {
             return await this.recordedManage.addVideoFile(option);
         };
 
+        index[RecordedFunctions.splitRecordedService] = async msg =>
+            this.recordedManage.splitRecordedService(
+                this.getArgsValue<apid.RecordedId>(msg, 'recordedId'),
+                this.getArgsValue<number>(msg, 'serviceId'),
+            );
+        index[RecordedFunctions.selectRecordedService] = async msg =>
+            this.recordedManage.selectRecordedService(
+                this.getArgsValue<apid.RecordedId>(msg, 'recordedId'),
+                this.getArgsValue<number>(msg, 'serviceId'),
+            );
+
         index[RecordedFunctions.startContinuationMerge] = async msg =>
             this.recordedManage.startContinuationMerge(
                 this.getArgsValue<number>(msg, 'recordedId'),

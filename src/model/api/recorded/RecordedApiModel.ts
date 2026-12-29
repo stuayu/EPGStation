@@ -112,6 +112,15 @@ export default class RecordedApiModel implements IRecordedApiModel {
         return result;
     }
 
+    /** 全サービス TS から指定したサービスを派生録画として切り出す。ファイル作成は Operator に委譲する。 */
+    public async splitRecordedService(recordedId: apid.RecordedId, serviceId: number): Promise<apid.RecordedId> {
+        return this.ipc.recorded.splitRecordedService(recordedId, serviceId);
+    }
+
+    public async selectRecordedService(recordedId: apid.RecordedId, serviceId: number): Promise<void> {
+        return this.ipc.recorded.selectRecordedService(recordedId, serviceId);
+    }
+
     public async getNextUp(
         recordedId: apid.RecordedId,
         isHalfWidth: boolean,
