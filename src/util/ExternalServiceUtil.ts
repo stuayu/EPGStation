@@ -13,6 +13,9 @@ export interface ExternalService {
     kind: ExternalServiceKind;
     video: { codec: string; width: number; height: number } | null;
     audioCount: number;
+    /** 録画 TS の EIT から取得できた放送中・現在時間帯の番組情報 */
+    programName?: string | null;
+    programStartAt?: number | null;
 }
 
 export interface ExternalServiceList {

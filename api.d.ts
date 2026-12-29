@@ -664,6 +664,10 @@ export interface RecordedItem {
     ruleId?: RuleId;
     programId?: ProgramId;
     channelId: ChannelId;
+    /** 全サービス TS を含む録画か */
+    recordAllServices?: boolean;
+    /** 既定再生サービス ID */
+    recordedServiceId?: number;
     channelName?: string; // 録画時点の放送局名 (channel テーブルから放送局情報が失われた場合の表示用)
     // TS 解析 (SDT) で読み取った放送局名。実際に録画されたストリームに入っていた名前なので
     // 表示ではこれを最優先で使う (解析していない録画・局名を取れなかった録画では入らない)
@@ -707,6 +711,21 @@ export interface RecordedItem {
     // シリーズに紐づいている場合の作品・話数情報 (一覧のタイトル表示に使う)。
     // featureFlags.seriesLibrary が無効な場合と、シリーズ未確定の録画では入らない
     series?: RecordedSeriesInfo;
+}
+
+export interface RecordedService {
+    serviceId: number;
+    name: string;
+    kind: 'video' | 'oneseg' | 'audio';
+    video: { codec: string; width: number; height: number } | null;
+    audioCount: number;
+    programName?: string | null;
+    programStartAt?: UnixtimeMS | null;
+}
+
+export interface RecordedServiceList {
+    services: RecordedService[];
+    defaultServiceId: number | null;
 }
 
 /** 一覧・詳細で返す録画結果。gapSec は受信断の合計秒数 (区間の終わりが不明なら null) */

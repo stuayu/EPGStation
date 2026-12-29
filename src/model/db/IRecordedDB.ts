@@ -252,6 +252,7 @@ export default interface IRecordedDB {
     updateChannel(recordedId: apid.RecordedId, values: RecordedChannelUpdateValues): Promise<void>;
     updateRecordingResult(recordedId: apid.RecordedId, values: RecordedResultUpdateValues): Promise<void>;
     updateProgramInfo(recordedId: apid.RecordedId, values: RecordedProgramUpdateValues): Promise<void>;
+    updateRecordedServiceId(recordedId: apid.RecordedId, serviceId: number): Promise<void>;
     finishWithAutoEncode(input: OutboxFinish): Promise<void>;
     holdAutoEncodeForReview(input: OutboxFinish): Promise<void>;
     autoEncodeHoldsFile(recordedId: number, videoFileId: number): Promise<boolean>;

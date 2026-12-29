@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import * as fs from 'node:fs';
 import { inject, injectable } from 'inversify';
 import { classifyServices, ExternalServiceList } from '../../../util/ExternalServiceUtil';
 import IConfiguration from '../../IConfiguration';
@@ -10,6 +11,7 @@ export interface IExternalServiceProbe {
      * データの先頭だけを読み、ffprobe に渡す。ファイルには保存しない。
      */
     probe(deviceId: number, itemId: number, resourceIndex: number): Promise<ExternalServiceList>;
+    probeLocalFile(filePath: string): Promise<ExternalServiceList>;
 }
 
 /**
@@ -43,6 +45,18 @@ export default class ExternalServiceProbe implements IExternalServiceProbe {
         if (this.cache.size > 50) this.cache.delete(this.cache.keys().next().value as string);
 
         return value;
+    }
+
+    /** 管理下の録画 TS のサービス一覧を調べる。呼び出し元は DB ID から解決したパスだけを渡す。 */
+    public async probeLocalFile(filePath: string): Promise<ExternalServiceList> {
+        const handle = await fs.promises.open(filePath, 'r');
+        try {
+            const sample = Buffer.alloc(ExternalServiceProbe.SAMPLE_BYTES);
+            const { bytesRead } = await handle.read(sample, 0, sample.length, 0);
+            return classifyServices(await this.runFfprobe(sample.subarray(0, bytesRead)));
+        } finally {
+            await handle.close();
+        }
     }
 
     /** 先頭のデータを上限まで読んで、接続を閉じる */

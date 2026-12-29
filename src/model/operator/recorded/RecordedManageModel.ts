@@ -2,6 +2,7 @@ import { inject, injectable } from 'inversify';
 import * as fs from 'fs';
 import { mkdirp } from 'mkdirp';
 import * as path from 'path';
+import { pipeline } from 'node:stream/promises';
 import * as apid from '../../../../api';
 import DropLogFile from '../../../db/entities/DropLogFile';
 import Recorded from '../../../db/entities/Recorded';
@@ -61,6 +62,7 @@ import {
     normalizeImportFilePath,
 } from '../../../util/ImportDuplicateMatcher';
 import { isImportTsFile } from '../../../util/ImportTsFileExtension';
+import TsServiceFilter from '../../../util/TsServiceFilter';
 
 @injectable()
 class RecordedManageModel implements IRecordedManageModel {
@@ -536,6 +538,170 @@ class RecordedManageModel implements IRecordedManageModel {
 
     public async addVideoFile(option: AddVideoFileOption): Promise<apid.VideoFileId> {
         return this.mutateFiles(() => this.addVideoFileShared(option));
+    }
+
+    /**
+     * 全サービス TS からサービス ID の PSI/ES だけを切り出し、独立した録画として登録する。
+     * 利用者からファイルパスを受け取らず、元ファイルは recordedId に紐づく VideoFile から解決する。
+     */
+    public async splitRecordedService(recordedId: apid.RecordedId, serviceId: number): Promise<apid.RecordedId> {
+        if (!Number.isSafeInteger(serviceId) || serviceId < 1 || serviceId > 0xffff) {
+            throw new Error('RecordedServiceIdIsInvalid');
+        }
+
+        // 数 GB のコピー中に削除 (空き容量の自動整理を含む) を止めないよう、ファイル操作の排他は登録の間だけ取る。
+        // 元ファイルは share で保持し、出力は O_EXCL で作るので二重実行でも上書きしない
+        return (async () => {
+            const release = recordingFileReferences.share(recordedId);
+            let outputPath: string | null = null;
+            let outputCreated = false;
+            let preserveOutputForRecovery = false;
+            let childRecordedId: apid.RecordedId | null = null;
+            try {
+                const recorded = await this.recordedDB.findId(recordedId);
+                if (recorded === null) throw new Error('RecordedIdIsNotFound');
+                if (
+                    recorded.recordAllServices !== true ||
+                    recorded.isRecording === true ||
+                    recorded.endReason === 'storage-segmented'
+                ) {
+                    throw new Error('RecordedServiceSplitIsNotAllowed');
+                }
+
+                const sourceVideo = (await this.videoFileDB.findRecordedId(recordedId)).find(
+                    video => video.type === 'ts',
+                );
+                if (sourceVideo === undefined) throw new Error('RecordedTsIsNotFound');
+                await this.assertVideoStorage(sourceVideo);
+                const sourcePath = this.videoUtil.getFullFilePathFromVideoFile(sourceVideo);
+                if (sourcePath === null) throw new Error('VideoFileIsNotFound');
+
+                const parentPath = this.videoUtil.getParentDirPath(sourceVideo.parentDirectoryName);
+                if (parentPath === null) throw new Error('ParentDirectoryIsNull');
+                const sourceDirectory = path.dirname(sourcePath);
+                const relativeDirectory = path.relative(path.resolve(parentPath), sourceDirectory);
+                if (
+                    relativeDirectory === '..' ||
+                    relativeDirectory.startsWith('..' + path.sep) ||
+                    path.isAbsolute(relativeDirectory)
+                ) {
+                    throw new Error('RecordingDestinationOutsideRoot');
+                }
+
+                const sourceBase = path.parse(sourceVideo.filePath).name;
+                const suffix = `.service-${serviceId}-${sourceVideo.id}`;
+                const extension = path.extname(sourceVideo.filePath) || '.ts';
+                const relativeOutputPath = path.join(
+                    path.dirname(sourceVideo.filePath),
+                    `${sourceBase}${suffix}${extension}`,
+                );
+                outputPath = path.resolve(parentPath, relativeOutputPath);
+                const relativeOutput = path.relative(path.resolve(parentPath), outputPath);
+                if (
+                    relativeOutput === '..' ||
+                    relativeOutput.startsWith('..' + path.sep) ||
+                    path.isAbsolute(relativeOutput)
+                ) {
+                    throw new Error('RecordingDestinationOutsideRoot');
+                }
+
+                // 録画先を満杯にして実行中の録画を失敗させないよう、元ファイル分と余裕を残せるときだけ始める
+                const [sourceStat, volume] = await Promise.all([
+                    fs.promises.stat(sourcePath),
+                    fs.promises.statfs(sourceDirectory),
+                ]);
+                if (volume.bavail * volume.bsize < sourceStat.size + 1024 * 1024 * 1024) {
+                    throw new Error('RecordedServiceSplitDiskSpaceIsNotEnough');
+                }
+
+                // O_EXCL で作り、既存ファイルを決して上書きしない
+                const outputHandle = await fs.promises.open(outputPath, 'wx');
+                outputCreated = true;
+                await pipeline(
+                    fs.createReadStream(sourcePath),
+                    new TsServiceFilter(serviceId, true),
+                    fs.createWriteStream(outputPath, { fd: outputHandle.fd, autoClose: true }),
+                );
+
+                const tsInfo = await this.tsInfoAnalyzer.analyze(outputPath, { expectedServiceId: serviceId });
+                if (tsInfo.serviceId !== serviceId || tsInfo.networkId === null) throw new Error('TsInfoAnalyzeError');
+                const channel = await this.channelDB.findNetworkIdAndServiceId(tsInfo.networkId, serviceId);
+                // 臨時サービスは EPG 更新で Channel 行が作られていないことがある。
+                // channelId は networkId * 100000 + serviceId の既存規則で復元する。
+                const channelId = channel?.id ?? tsInfo.networkId * 100000 + serviceId;
+                if (!Number.isSafeInteger(channelId) || channelId < 1) throw new Error('TsInfoAnalyzeError');
+
+                const startAt = tsInfo.eventStartAt ?? recorded.startAt;
+                const endAt =
+                    tsInfo.eventStartAt !== null && tsInfo.eventDuration !== null
+                        ? tsInfo.eventStartAt + tsInfo.eventDuration * 1000
+                        : recorded.endAt;
+                if (!Number.isSafeInteger(startAt) || !Number.isSafeInteger(endAt) || endAt <= startAt) {
+                    throw new Error('TsInfoAnalyzeError');
+                }
+                const createOption: apid.CreateNewRecordedOption = {
+                    channelId,
+                    startAt,
+                    endAt,
+                    name: tsInfo.eventName?.trim() || recorded.name,
+                    programId: getImportProgramId(tsInfo) ?? undefined,
+                    ruleId: recorded.ruleId ?? undefined,
+                    description: tsInfo.eventDescription ?? undefined,
+                    extended: tsInfo.eventExtended ?? undefined,
+                };
+                RecordedManageModel.applyTsInfoToCreateOption(createOption, tsInfo);
+
+                const registeredPath = relativeOutputPath;
+                await this.mutateFiles(async () => {
+                    childRecordedId = await this.createNewRecorded(createOption);
+                    await this.addVideoFileShared({
+                        recordedId: childRecordedId,
+                        parentDirectoryName: sourceVideo.parentDirectoryName,
+                        filePath: registeredPath,
+                        type: 'ts',
+                        name: `サービス ${serviceId} 切り出し`,
+                    });
+                });
+                return childRecordedId as unknown as apid.RecordedId;
+            } catch (err) {
+                if (childRecordedId !== null) {
+                    await this.recordedDB
+                        .deleteRecordedWithRelatedData(childRecordedId, null)
+                        .then(() => {
+                            const deletedRecorded = new Recorded();
+                            deletedRecorded.id = childRecordedId as apid.RecordedId;
+                            this.recordedEvent.emitDeleteRecorded(deletedRecorded);
+                        })
+                        .catch(cleanupErr => {
+                            preserveOutputForRecovery = true;
+                            this.log.system.error(
+                                `failed to remove incomplete service recording ${childRecordedId}: ${String(cleanupErr)}`,
+                            );
+                        });
+                }
+                if (outputCreated === true && outputPath !== null && preserveOutputForRecovery === false) {
+                    await fs.promises.unlink(outputPath).catch(cleanupErr => {
+                        this.log.system.error(
+                            `failed to remove incomplete service TS ${outputPath}: ${String(cleanupErr)}`,
+                        );
+                    });
+                }
+                throw err;
+            } finally {
+                release();
+            }
+        })();
+    }
+
+    /** 次回の再生・エンコードで使う全サービス録画の既定サービスを更新する。 */
+    public async selectRecordedService(recordedId: apid.RecordedId, serviceId: number): Promise<void> {
+        if (!Number.isSafeInteger(serviceId) || serviceId < 1 || serviceId > 0xffff)
+            throw new Error('RecordedServiceIdIsInvalid');
+        const recorded = await this.recordedDB.findId(recordedId);
+        if (recorded === null) throw new Error('RecordedIdIsNotFound');
+        if (recorded.recordAllServices !== true || recorded.isRecording === true)
+            throw new Error('RecordedServiceSelectionIsNotAllowed');
+        await this.recordedDB.updateRecordedServiceId(recordedId, serviceId);
     }
 
     private async addVideoFileInner(option: AddVideoFileOption): Promise<apid.VideoFileId> {

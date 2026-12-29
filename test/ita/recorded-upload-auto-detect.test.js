@@ -6,10 +6,37 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const RecordedManageModel = require('../../dist/model/operator/recorded/RecordedManageModel').default;
+const { mpegCrc32 } = require('../../dist/util/TsServiceFilter');
 
 const mkTmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'epgs-upload-auto-'));
 const noopLogger = { system: { info: () => {}, warn: () => {}, error: () => {} } };
 const logger = { getLogger: () => noopLogger };
+
+const tsPacket = (pid, payload) => {
+    const packet = Buffer.alloc(188, 0xff);
+    packet[0] = 0x47;
+    packet[1] = 0x40 | ((pid >> 8) & 0x1f);
+    packet[2] = pid & 0xff;
+    packet[3] = 0x10;
+    Buffer.from([0, ...payload]).copy(packet, 4);
+    return packet;
+};
+
+const withCrc = body => {
+    const section = Buffer.concat([body, Buffer.alloc(4)]);
+    section.writeUInt32BE(mpegCrc32(section.subarray(0, -4)), section.length - 4);
+    return section;
+};
+
+const serviceTs = serviceId => {
+    const patBody = Buffer.from([0x00, 0xb0, 0x0d, 0x00, 0x01, 0xc1, 0x00, 0x00, serviceId >> 8, serviceId & 0xff, 0xe1, 0x00]);
+    const pmtBody = Buffer.from([0x02, 0xb0, 0x12, serviceId >> 8, serviceId & 0xff, 0xc1, 0x00, 0x00, 0xe1, 0x10, 0xf0, 0x00, 0x02, 0xe1, 0x10, 0xf0, 0x00]);
+    return Buffer.concat([
+        tsPacket(0, withCrc(patBody)),
+        tsPacket(0x100, withCrc(pmtBody)),
+        ...Array.from({ length: 4 }, () => tsPacket(0x1fff, Buffer.alloc(20, 0xff))),
+    ]);
+};
 
 /**
  * 放送 TS から取れた想定の解析結果
@@ -96,6 +123,7 @@ function buildModel(options) {
         {
             getInfo: async () => ({ duration: 120, size: 1, bitRate: 1 }),
             getFullFilePathFromId: async () => null,
+            getFullFilePathFromVideoFile: video => (video.filePath === 'source.ts' ? path.join(dir, 'source.ts') : null),
             getParentDirPath: name => (name === 'recorded' ? dir : null),
         },
         { formatFilePathString: async str => str },
@@ -139,6 +167,93 @@ test('a TS upload without recordedId builds the program info from the broadcast 
     assert.equal(recorded.genre1, 0);
     assert.equal(recorded.subGenre1, 9);
     assert.equal(state.insertedVideoFiles[0].recordedId, 500);
+});
+
+test('service extraction failure leaves the original TS intact and removes its partial output', async () => {
+    const dir = mkTmpDir();
+    const sourcePath = path.join(dir, 'source.ts');
+    fs.writeFileSync(sourcePath, 'not a transport stream');
+    const sourceRecorded = {
+        id: 701,
+        recordAllServices: true,
+        isRecording: false,
+        endReason: null,
+        startAt: 1785544200000,
+        endAt: 1785545100000,
+        channelId: 3241621504,
+        name: '親番組',
+        ruleId: null,
+    };
+    const { model, state } = buildModel({ dir, existingRecorded: sourceRecorded });
+    model.videoFileDB.findRecordedId = async () => [
+        { id: 702, recordedId: 701, type: 'ts', parentDirectoryName: 'recorded', filePath: 'source.ts' },
+    ];
+
+    await assert.rejects(model.splitRecordedService(701, 21505), /TsServiceFilterServiceNotFound:21505/);
+
+    assert.equal(fs.readFileSync(sourcePath, 'utf8'), 'not a transport stream');
+    assert.deepEqual(fs.readdirSync(dir), ['source.ts']);
+    assert.equal(state.inserted.length, 0);
+});
+
+test('service extraction failure never removes a pre-existing output path', async () => {
+    const dir = mkTmpDir();
+    const sourcePath = path.join(dir, 'source.ts');
+    const existingOutputPath = path.join(dir, 'source.service-21505-702.ts');
+    fs.writeFileSync(sourcePath, 'not a transport stream');
+    fs.writeFileSync(existingOutputPath, 'owned by another recording');
+    const sourceRecorded = {
+        id: 701,
+        recordAllServices: true,
+        isRecording: false,
+        endReason: null,
+        startAt: 1785544200000,
+        endAt: 1785545100000,
+        channelId: 3241621504,
+        name: '親番組',
+        ruleId: null,
+    };
+    const { model } = buildModel({ dir, existingRecorded: sourceRecorded });
+    model.videoFileDB.findRecordedId = async () => [
+        { id: 702, recordedId: 701, type: 'ts', parentDirectoryName: 'recorded', filePath: 'source.ts' },
+    ];
+
+    await assert.rejects(model.splitRecordedService(701, 21505), /EEXIST/);
+
+    assert.equal(fs.readFileSync(existingOutputPath, 'utf8'), 'owned by another recording');
+});
+
+test('service extraction writes a derived recording when the service has no Channel row', async () => {
+    const dir = mkTmpDir();
+    const sourcePath = path.join(dir, 'source.ts');
+    const sourceData = serviceTs(21505);
+    fs.writeFileSync(sourcePath, sourceData);
+    const sourceRecorded = {
+        id: 701,
+        recordAllServices: true,
+        isRecording: false,
+        endReason: null,
+        startAt: 1785544200000,
+        endAt: 1785545100000,
+        channelId: 3241621504,
+        name: '親番組',
+        ruleId: null,
+    };
+    const serviceInfo = tsInfo({ serviceId: 21505, eventName: '臨時サービス番組' });
+    const { model, state } = buildModel({ dir, existingRecorded: sourceRecorded, tsInfo: serviceInfo, channelDB: { findId: async () => null, findNetworkIdAndServiceId: async () => null } });
+    model.videoFileDB.findRecordedId = async () => [
+        { id: 702, recordedId: 701, type: 'ts', parentDirectoryName: 'recorded', filePath: 'source.ts' },
+    ];
+
+    const childRecordedId = await model.splitRecordedService(701, 21505);
+
+    assert.equal(childRecordedId, 500);
+    assert.equal(state.inserted[0].channelId, 3241621505);
+    assert.equal(state.inserted[0].name, '臨時サービス番組');
+    assert.equal(state.insertedVideoFiles[0].recordedId, 500);
+    assert.equal(fs.readFileSync(sourcePath).equals(sourceData), true);
+    assert.equal(fs.existsSync(path.join(dir, 'source.service-21505-702.ts')), true);
+    assert.equal(fs.readdirSync(dir).some(name => name.includes('.partial-')), false);
 });
 
 test('a tsreplace output (fileType encoded, .ts extension) is accepted because it still has PSI/SI', async () => {

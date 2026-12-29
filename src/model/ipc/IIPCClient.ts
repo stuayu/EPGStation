@@ -44,6 +44,8 @@ export interface IPCRecordedManageModel {
     delete(recordedId: apid.RecordedId): Promise<void>;
     updateVideoFileSize(videoFileId: apid.VideoFileId): Promise<void>;
     addVideoFile(option: AddVideoFileOption): Promise<apid.VideoFileId>;
+    splitRecordedService(recordedId: apid.RecordedId, serviceId: number): Promise<apid.RecordedId>;
+    selectRecordedService(recordedId: apid.RecordedId, serviceId: number): Promise<void>;
     startContinuationMerge(recordedId: number, sessionId: number): Promise<apid.ContinuationMergeStatus>;
     getContinuationMergeStatus(recordedId: number, sessionId: number): Promise<apid.ContinuationMergeStatus | null>;
     addUploadedVideoFile(option: UploadedVideoFileOption): Promise<apid.RecordedId>;
