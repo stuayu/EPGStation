@@ -8,12 +8,13 @@ import ILogger from '../../ILogger';
 import IRecordedDB from '../../db/IRecordedDB';
 import IVideoFileDB from '../../db/IVideoFileDB';
 import IVideoUtil from '../../api/video/IVideoUtil';
-import { withLocalRecordingReference } from '../../operator/storage/LocalRecordingReference';
+import { withLocalRecordingReference, withLocalVideoReference } from '../../operator/storage/LocalRecordingReference';
 import { getRecordedAudioMapArgs } from '../../../util/RecordedServiceUtil';
 import { getSceneTileManifestPath, SceneTileManifest } from '../../operator/scene/SceneTileGenerator';
 import { hasCaptionSource, replaceCaptionSource } from '../caption/CaptionIndexDB';
 import OcrTileAnalyzer from './OcrTileAnalyzer';
 import WhisperTranscriber from './WhisperTranscriber';
+import { isCompletedRecording } from '../RecordingEligibility';
 
 const MAX_PROBE_OUTPUT_BYTES = 64 * 1024;
 const PROBE_TIMEOUT_MS = 30 * 1000;
@@ -36,8 +37,13 @@ export default class HeavyAnalysisIndexJob {
         recordedId: apid.RecordedId,
         options: { persist?: boolean; requireEligible?: boolean } = {},
     ): Promise<number> {
-        return withLocalRecordingReference(recordedId, () =>
-            this.transcribeInner(recordedId, options.persist !== false, options.requireEligible === true),
+        return this.withTranscriptSourceReference(recordedId, expectedVideoFileId =>
+            this.transcribeInner(
+                recordedId,
+                options.persist !== false,
+                options.requireEligible === true,
+                expectedVideoFileId,
+            ),
         );
     }
 
@@ -54,6 +60,7 @@ export default class HeavyAnalysisIndexJob {
         recordedId: apid.RecordedId,
         persist: boolean,
         requireEligible: boolean,
+        expectedVideoFileId: apid.VideoFileId | null,
     ): Promise<number> {
         const task = this.config.heavyAnalysis?.d1;
         if (typeof task?.command !== 'string' || Array.isArray(task.args) === false)
@@ -66,7 +73,7 @@ export default class HeavyAnalysisIndexJob {
         const source =
             files.find(file => file.type === 'ts' && file.isExternalFile !== true) ??
             files.find(file => file.type === 'ts');
-        if (source === undefined) return this.notEligible(requireEligible);
+        if (source === undefined || source.id !== expectedVideoFileId) return this.notEligible(requireEligible);
         const filePath = await this.videoUtil.getFullFilePathFromId(source.id);
         if (filePath === null) return this.notEligible(requireEligible);
         // Fail closed: D1 may run only when a local probe confirms the recording has no subtitle stream.
@@ -139,6 +146,18 @@ export default class HeavyAnalysisIndexJob {
     private notEligible(requireEligible: boolean): number {
         if (requireEligible === true) throw new Error('HeavyAnalysisBenchmarkRecordingNotEligible');
         return 0;
+    }
+
+    private async withTranscriptSourceReference<T>(
+        recordedId: apid.RecordedId,
+        operation: (expectedVideoFileId: apid.VideoFileId | null) => Promise<T>,
+    ): Promise<T> {
+        const files = await this.videoFileDB.findRecordedId(recordedId);
+        const source =
+            files.find(file => file.type === 'ts' && file.isExternalFile !== true) ??
+            files.find(file => file.type === 'ts');
+        if (source === undefined) return operation(null);
+        return withLocalVideoReference(this.videoFileDB, source.id, () => operation(source.id));
     }
 }
 
@@ -246,8 +265,3 @@ export const isOcrGenre = (recorded: Pick<Recorded, 'genre1' | 'genre2' | 'genre
         genre => typeof genre === 'number' && permitted.has(genre),
     );
 };
-
-const isCompletedRecording = (
-    recorded: Pick<Recorded, 'isRecording' | 'recordingStatus'> | null,
-): recorded is Recorded =>
-    recorded !== null && recorded.isRecording === false && recorded.recordingStatus === 'completed';

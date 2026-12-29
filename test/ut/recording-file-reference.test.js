@@ -10,6 +10,7 @@ const http=require('node:http');
 const express=require('express');
 const {randomUUID}=require('node:crypto');
 const {RecordingFileReferences,recordingFileReferences}=require('../../dist/model/operator/storage/RecordingFileReferences');
+const {withLocalVideoReference}=require('../../dist/model/operator/storage/LocalRecordingReference');
 const {serveReferencedVideoFile}=require('../../dist/model/service/RecordedFileReference');
 const IPCServer=require('../../dist/model/ipc/IPCServer').default;
 const IPCClient=require('../../dist/model/ipc/IPCClient').default;
@@ -220,6 +221,18 @@ test('DB照会中のrelease/Service終了・所属変更で参照が復活しな
     assert.equal(r.isBusy(),false);
     await assert.rejects(r.acquireResolved(owner,token,async()=>{throw Error('DB offline');}),/DB offline/);
     assert.equal(r.isBusy(),false);
+});
+test('ローカル TS は録画を参照保護し、外部 TS はサムネイル生成と同じく録画ロックを取らない',async()=>{
+    const recordedId=987654321;
+    const videoDB={findId:async id=>({id,recordedId,isExternalFile:id===2})};
+    await withLocalVideoReference(videoDB,1,async()=>{
+        assert.equal(recordingFileReferences.tryExclusive(recordedId),null);
+    });
+    await withLocalVideoReference(videoDB,2,async()=>{
+        const unlock=recordingFileReferences.tryExclusive(recordedId);
+        assert.equal(typeof unlock,'function');
+        unlock();
+    });
 });
 test('所属再確認中は対象録画の削除を拒否し、別録画の削除は許可する',async()=>{
     const r=new RecordingFileReferences(),owner={},token=randomUUID();let complete,calls=0;

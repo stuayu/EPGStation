@@ -116,6 +116,36 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         ],
     },
     {
+        key: 'analysisBackfill',
+        label: '字幕索引・シーンタイルの過去録画処理',
+        hint: '字幕索引とシーンタイルが足りない録画を、指定時間帯に新しい録画から順に少しずつ処理します。既定では無効です',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [
+            { path: 'analysisBackfill.enabled', label: '過去録画の処理を有効にする', type: 'boolean' },
+            {
+                path: 'analysisBackfill.windowStart',
+                label: '開始時刻 (HH:mm)',
+                type: 'string',
+                hint: '既定 02:00。サーバーのローカル時刻',
+            },
+            {
+                path: 'analysisBackfill.windowEnd',
+                label: '終了時刻 (HH:mm)',
+                type: 'string',
+                hint: '既定 05:00。この時刻を過ぎたら新しい処理を始めません',
+            },
+            {
+                path: 'analysisBackfill.maxPerNight',
+                label: '1 夜の最大録画数',
+                type: 'number',
+                minimum: 1,
+                maximum: 1000,
+                hint: '既定 20。失敗した録画も試行数に含みます',
+            },
+        ],
+    },
+    {
         key: 'power',
         label: '省電力',
         hint: '録画や配信などの処理がなく、次の予約まで時間がある場合に PC を休止する。既定では無効',

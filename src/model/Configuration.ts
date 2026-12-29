@@ -425,6 +425,12 @@ namespace Configuration {
             d1: { enabled: false, command: '', args: [] },
             d2: { enabled: false, command: '', args: [], programGenres: [0, 2] },
         },
+        analysisBackfill: {
+            enabled: false,
+            windowStart: '02:00',
+            windowEnd: '05:00',
+            maxPerNight: 20,
+        },
         torne: { enabled: true },
         cmDetection: { enabled: false, engine: 'silence', runOnImport: true },
         reservation: {

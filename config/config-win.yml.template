@@ -283,6 +283,13 @@ recorded:
 #         args: ['%INPUT%', 'stdout']
 #         programGenres: [0, 2] # ニュース・報道 (0)、情報・ワイドショー (2)
 
+# 字幕索引・シーンタイルがない過去録画を夜間に新しい順で少しずつ処理する
+# analysisBackfill:
+#     enabled: false # 既定無効
+#     windowStart: '02:00' # サーバーのローカル時刻。開始を含む
+#     windowEnd: '05:00' # 終了を含まない。時間帯を過ぎたら次の録画を始めない
+#     maxPerNight: 20 # 1 夜の最大試行数。失敗した録画も含む
+
 # ===== サムネイル =====
 # サムネイル生成時に実行されるコマンド
 # thumbnailCmd: '%FFMPEG% -ss %THUMBNAIL_POSITION% -y -i %INPUT% -vframes 1 -f image2 -s %THUMBNAIL_SIZE% %OUTPUT%'

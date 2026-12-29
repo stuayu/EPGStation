@@ -404,6 +404,7 @@ import StoragePublishRetryModel from './operator/storage/StoragePublishRetryMode
 import IThumbnailManageModel from './operator/thumbnail/IThumbnailManageModel';
 import ThumbnailManageModel from './operator/thumbnail/ThumbnailManageModel';
 import HeavyAnalysisManageModel from './recorded/analysis/HeavyAnalysisManageModel';
+import AnalysisBackfillManageModel from './recorded/analysis/AnalysisBackfillManageModel';
 import ICmDetectionManageModel from './operator/cmDetection/ICmDetectionManageModel';
 import CmDetectionManageModel from './operator/cmDetection/CmDetectionManageModel';
 import PromiseQueue from './PromiseQueue';
@@ -781,6 +782,10 @@ export const set = (container: Container): void => {
     container
         .bind<HeavyAnalysisManageModel>('HeavyAnalysisManageModel')
         .to(HeavyAnalysisManageModel)
+        .inSingletonScope();
+    container
+        .bind<AnalysisBackfillManageModel>('AnalysisBackfillManageModel')
+        .to(AnalysisBackfillManageModel)
         .inSingletonScope();
     container.bind<ICmDetectionManageModel>('ICmDetectionManageModel').to(CmDetectionManageModel).inSingletonScope();
 
