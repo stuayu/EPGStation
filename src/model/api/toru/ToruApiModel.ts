@@ -11,6 +11,7 @@ import { IToruCountModel } from '../../torne/IToruCountModel';
 import IToruCountManageModel from '../../torne/IToruCountManageModel';
 import IToruApiModel from './IToruApiModel';
 import { rankingBroadcastKey } from './RankingBroadcastKey';
+import { compareStationScale, StationScaleTarget } from '../../../util/StationScaleUtil';
 import { reservationSummary } from './ReservationSummary';
 
 @injectable()
@@ -195,7 +196,8 @@ export default class ToruApiModel implements IToruApiModel {
                 recordedByProgram.get(program.id) ?? [],
             ),
         }));
-        if (query.groupBroadcasts === true) rows = groupRankingBroadcasts(rows, query.toruDisplayMode === 'local');
+        if (query.groupBroadcasts === true)
+            rows = groupRankingBroadcasts(rows, query.toruDisplayMode === 'local', channelsById);
         if (reservationFilter !== null)
             rows = rows.filter(row => {
                 const reservations = row.broadcasts?.map(broadcast => broadcast.reservation) ?? [row.reservation];
@@ -357,7 +359,14 @@ type RankingRow = {
     broadcasts?: RankingRow[];
 };
 
-function groupRankingBroadcasts(rows: RankingRow[], localMode: boolean): RankingRow[] {
+function groupRankingBroadcasts(
+    rows: RankingRow[],
+    localMode: boolean,
+    channelsById: ReadonlyMap<number, StationScaleTarget>,
+): RankingRow[] {
+    const compareStation = (a: RankingRow, b: RankingRow): number =>
+        compareStationScale(channelsById.get(a.program.channelId), channelsById.get(b.program.channelId)) ||
+        a.program.channelId - b.program.channelId;
     const groups = new Map<string, RankingRow[]>();
     for (const row of rows) {
         const key = rankingBroadcastKey(row.program);
@@ -373,14 +382,13 @@ function groupRankingBroadcasts(rows: RankingRow[], localMode: boolean): Ranking
             result.push(...group);
             continue;
         }
-        const ordered = [...group].sort((a, b) => compareRankingCount(a, b, localMode));
-        const representative = ordered[0];
+        // 表示する局は一番大規模な局、順位に使うトル数は集約した局の中の最大値
+        const stations = [...group].sort(compareStation);
+        const mostRecorded = [...group].sort((a, b) => compareRankingCount(a, b, localMode))[0];
         result.push({
-            ...representative,
-            toru: representative.toru,
-            broadcasts: [...group].sort(
-                (a, b) => a.program.startAt - b.program.startAt || a.program.channelId - b.program.channelId,
-            ),
+            ...stations[0],
+            toru: mostRecorded.toru,
+            broadcasts: stations.sort((a, b) => a.program.startAt - b.program.startAt || compareStation(a, b)),
         });
     }
     return result;

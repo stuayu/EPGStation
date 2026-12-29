@@ -7,6 +7,7 @@ import IReserveDB from '../../db/IReserveDB';
 import IBroadcastAffiliation from '../../channel/IBroadcastAffiliation';
 import { normalizeSeriesTitle, parseSeriesInfo } from '../../series/SeriesNormalizer';
 import { rankingBroadcastKey } from '../toru/RankingBroadcastKey';
+import { compareStationScale } from '../../../util/StationScaleUtil';
 import { reservationSummary } from '../toru/ReservationSummary';
 import IProgramAlternativesApiModel from './IProgramAlternativesApiModel';
 import IProgramSeriesApiModel from './IProgramSeriesApiModel';
@@ -79,7 +80,11 @@ export default class ProgramAlternativesApiModel implements IProgramAlternatives
                 if (targetAffiliation !== null && affiliationId === targetAffiliation.id) return 1;
                 return /^NW\d+$/u.test(channel.channelType) ? 3 : 2;
             };
-            return category(a.channelId) - category(b.channelId) || a.channelId - b.channelId;
+            return (
+                category(a.channelId) - category(b.channelId) ||
+                compareStationScale(channelById.get(a.channelId), channelById.get(b.channelId)) ||
+                a.channelId - b.channelId
+            );
         });
         const seriesByProgram = new Map<number, Awaited<ReturnType<IProgramSeriesApiModel['get']>>>();
         const getSeries = async (id: number): Promise<Awaited<ReturnType<IProgramSeriesApiModel['get']>>> => {

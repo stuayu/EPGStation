@@ -1565,7 +1565,7 @@ paths:
                 - { name: includeOnAir, in: query, schema: { type: boolean, default: true } }
                 - { name: genre, in: query, schema: { type: integer, minimum: 0, maximum: 15 } }
                 - { name: reservation, in: query, description: カンマ区切りの予約状態カテゴリ, schema: { type: string } }
-                - { name: groupBroadcasts, in: query, description: 時刻・番組名・説明が一致する複数局の放送を最大トル数の放送で代表する (判定は全国のトル数合算と同じ), schema: { type: boolean, default: false } }
+                - { name: groupBroadcasts, in: query, description: 時刻・番組名・説明が一致する複数局の放送をまとめ、一番大規模な局 (関東広域のキー局を優先) を代表にする。トル数は最大値 (判定は全国のトル数合算と同じ), schema: { type: boolean, default: false } }
             responses:
                 '200': { description: 人気番組, content: { application/json: { schema: { $ref: '#/components/schemas/ToruRankingResponse' } } } }
                 '400': { description: 期間または予約フィルターが不正 }
