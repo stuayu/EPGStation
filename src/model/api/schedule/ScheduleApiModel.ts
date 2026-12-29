@@ -514,7 +514,10 @@ export default class ScheduleApiModel implements IScheduleApiModel {
         option: apid.RuleSearchOption,
         isHalfWidth: boolean,
         limit?: number,
-        toru?: Pick<apid.ScheduleSearchOption, 'toruSort' | 'toruRegionId' | 'toruGroupId' | 'onAirOnly'>,
+        toru?: Pick<
+            apid.ScheduleSearchOption,
+            'toruSort' | 'toruDisplayMode' | 'toruRegionId' | 'toruGroupId' | 'onAirOnly'
+        >,
     ): Promise<apid.ScheduleProgramItem[]> {
         const programs = await this.programDB.findRule({
             searchOption: option,
@@ -553,12 +556,25 @@ export default class ScheduleApiModel implements IScheduleApiModel {
                 return [{ program, count }];
             });
             withCount.sort((a, b) => {
+                const local = toru.toruDisplayMode === 'local';
                 if (toru.toruSort === 'popularity') {
-                    const ratioA = a.count.ratio ?? -1;
-                    const ratioB = b.count.ratio ?? -1;
+                    const ratioA =
+                        (local
+                            ? a.count.localRatio !== undefined
+                                ? a.count.localRatio
+                                : a.count.ratio
+                            : a.count.ratio) ?? -1;
+                    const ratioB =
+                        (local
+                            ? b.count.localRatio !== undefined
+                                ? b.count.localRatio
+                                : b.count.ratio
+                            : b.count.ratio) ?? -1;
                     if (ratioA !== ratioB) return ratioB - ratioA;
                 }
-                if (a.count.count !== b.count.count) return b.count.count - a.count.count;
+                const countA = local ? (a.count.localCount ?? a.count.count) : a.count.count;
+                const countB = local ? (b.count.localCount ?? b.count.count) : b.count.count;
+                if (countA !== countB) return countB - countA;
                 if (a.program.startAt !== b.program.startAt) return a.program.startAt - b.program.startAt;
                 return a.program.id - b.program.id;
             });

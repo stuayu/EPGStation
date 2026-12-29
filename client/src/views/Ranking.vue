@@ -72,6 +72,8 @@ import { shouldShowEdcbControl } from '@/util/EdcbViewUtil';
 import { enabledEdcbProgramIds } from '@/util/RankingEdcbDisplay.mjs';
 import { withTimeout } from '@/util/AsyncTimeoutUtil';
 import * as apid from '../../../api';
+import { IToruDisplaySettingStorageModel } from '@/model/storage/toru/IToruDisplaySettingStorageModel';
+import { TORU_DISPLAY_SETTING_CHANGE_EVENT } from '@/util/ToruDisplayTypes';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 
 /**
@@ -110,6 +112,7 @@ class Ranking extends Vue {
     private channelModel: IChannelModel = container.get<IChannelModel>('IChannelModel');
     private dialogState: IGuideProgramDialogState = container.get<IGuideProgramDialogState>('IGuideProgramDialogState');
     private settingModel: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
+    private toruDisplaySetting: IToruDisplaySettingStorageModel = container.get<IToruDisplaySettingStorageModel>('IToruDisplaySettingStorageModel');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
     private socketIoModel: ISocketIOModel = container.get<ISocketIOModel>('ISocketIOModel');
 
@@ -143,6 +146,8 @@ class Ranking extends Vue {
     }
 
     public async created(): Promise<void> {
+        window.addEventListener(TORU_DISPLAY_SETTING_CHANGE_EVENT, this.onToruDisplaySettingChanged);
+        window.addEventListener('storage', this.onToruDisplaySettingStorageChange);
         // 復帰・再接続・予約変更で予約状態を取り直す (メソッドを直接渡す)
         this.socketIoModel.onUpdateState(this.onUpdateStatus);
         this.socketIoModel.onConnect(this.onSocketConnect);
@@ -202,6 +207,17 @@ class Ranking extends Vue {
         this.socketIoModel.offUpdateState(this.onUpdateStatus);
         this.socketIoModel.offConnect(this.onSocketConnect);
         document.removeEventListener('visibilitychange', this.onVisibilityChange, false);
+        window.removeEventListener(TORU_DISPLAY_SETTING_CHANGE_EVENT, this.onToruDisplaySettingChanged);
+        window.removeEventListener('storage', this.onToruDisplaySettingStorageChange);
+    }
+
+    public onToruDisplaySettingChanged(): void {
+        if (!this.preferencesReady || this.isToruDisabled) return;
+        void this.load(() => this.rankingState.fetchFirst());
+    }
+
+    public onToruDisplaySettingStorageChange(event: StorageEvent): void {
+        if (event.key === this.toruDisplaySetting.getStorageKey()) this.onToruDisplaySettingChanged();
     }
 
     /**

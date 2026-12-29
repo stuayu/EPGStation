@@ -2,6 +2,7 @@ import { inject, injectable } from 'inversify';
 import IToruApiModel from '../../api/toru/IToruApiModel';
 import { ToruRankingItem } from '../../api/toru/ToruTypes';
 import IToruState from '../toru/IToruState';
+import { IToruDisplaySettingStorageModel } from '../../storage/toru/IToruDisplaySettingStorageModel';
 import { buildRankingQuery, DEFAULT_RANKING_FILTER, nextRankingOffset, normalizeRankingFilter, RANKING_PAGE_SIZE, RankingFilter } from '../../../util/RankingQueryUtil.mjs';
 import { rankingJapanDay, rankingPageCalendarRange } from '../../../util/RankingPagePreferences.mjs';
 import IRankingState from './IRankingState';
@@ -14,6 +15,7 @@ import IRankingState from './IRankingState';
 export default class RankingState implements IRankingState {
     private apiModel: IToruApiModel;
     private toruState: IToruState;
+    private toruDisplaySetting: IToruDisplaySettingStorageModel;
     private filter: RankingFilter = normalizeRankingFilter(DEFAULT_RANKING_FILTER);
     private items: ToruRankingItem[] = [];
     private total: number | null = null;
@@ -23,9 +25,14 @@ export default class RankingState implements IRankingState {
     /** 同一条件のページ追加・Socket 再同期では期間を動かさない */
     private queryNow: number | null = null;
 
-    constructor(@inject('IToruApiModel') apiModel: IToruApiModel, @inject('IToruState') toruState: IToruState) {
+    constructor(
+        @inject('IToruApiModel') apiModel: IToruApiModel,
+        @inject('IToruState') toruState: IToruState,
+        @inject('IToruDisplaySettingStorageModel') toruDisplaySetting: IToruDisplaySettingStorageModel,
+    ) {
         this.apiModel = apiModel;
         this.toruState = toruState;
+        this.toruDisplaySetting = toruDisplaySetting;
     }
 
     public getFilter(): RankingFilter {
@@ -85,7 +92,10 @@ export default class RankingState implements IRankingState {
         this.loading = true;
         try {
             const now = this.queryNow ?? Date.now();
-            const query = buildRankingQuery(this.filter, now, offset, limit);
+            const query = buildRankingQuery(this.filter, now, offset, limit) as ReturnType<typeof buildRankingQuery> & {
+                toruDisplayMode?: 'national' | 'local';
+            };
+            query.toruDisplayMode = this.toruDisplaySetting.getSavedValue().countMode ?? 'national';
             const jst = rankingPageCalendarRange(this.filter.range, now);
             if (jst !== null) Object.assign(query, jst);
             const result = await this.apiModel.getRanking(query);

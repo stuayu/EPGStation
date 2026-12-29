@@ -5,15 +5,14 @@ import ToruCountCache from './ToruCountCache';
 import ToruCountMatcher from './ToruCountMatcher';
 import ToruCountParser from './ToruCountParser';
 import ToruCountStatistics from './ToruCountStatistics';
-import { RegionalToruRecord, ToruCacheSnapshot, ToruProgramCount, ToruProgramIdentity } from './ToruCountTypes';
-import { toruRegionsOfService } from './ToruRegion';
-
-const GROUP_BY_TYPE: Record<string, 1 | 2 | 5> = {
-    GR: 1,
-    BS: 2,
-    CS: 5,
-    ...Object.fromEntries(Array.from({ length: 40 }, (_value, index) => [`NW${index + 1}`, 1])),
-};
+import { toruProgramGroupKey } from './ToruProgramKey';
+import {
+    RegionalToruRecord,
+    ToruBroadcastGroup,
+    ToruCacheSnapshot,
+    ToruProgramCount,
+    ToruProgramIdentity,
+} from './ToruCountTypes';
 
 @injectable()
 export default class ToruCountModel implements IToruCountModel {
@@ -29,7 +28,7 @@ export default class ToruCountModel implements IToruCountModel {
     public constructor(@inject('ITorneClient') private readonly client: ITorneClient) {}
 
     /**
-     * 全地域を取得し、全解析が成功した場合に限って旧キャッシュを置換する。
+     * 地域 10〜62 を順に取得し、少なくとも 1 地域を解析できたときにキャッシュを置き換える。
      * 同時更新は一本化し、失敗時は直近成功データを保持する。
      * @param channels 受信可能なEPGチャンネル
      * @param programs 現在のEPG番組
@@ -37,7 +36,7 @@ export default class ToruCountModel implements IToruCountModel {
      * @return 更新成功
      */
     public refresh(
-        channels: readonly ToruChannelIdentity[],
+        _channels: readonly ToruChannelIdentity[],
         programs: readonly ToruProgramIdentity[],
         now = new Date(),
     ): Promise<boolean> {
@@ -49,7 +48,7 @@ export default class ToruCountModel implements IToruCountModel {
                 : 3 * 60 * 60_000;
         if (this.lastAttemptAt > 0 && now.getTime() - this.lastAttemptAt < waitMs) return Promise.resolve(false);
         this.lastAttemptAt = now.getTime();
-        this.refreshPromise = this.doRefresh(channels, programs, now).finally(() => {
+        this.refreshPromise = this.doRefresh(programs, now).finally(() => {
             this.refreshPromise = null;
         });
         return this.refreshPromise;
@@ -63,7 +62,7 @@ export default class ToruCountModel implements IToruCountModel {
      * @return 更新成功
      */
     public refreshManually(
-        channels: readonly ToruChannelIdentity[],
+        _channels: readonly ToruChannelIdentity[],
         programs: readonly ToruProgramIdentity[],
         now = new Date(),
     ): Promise<boolean> {
@@ -73,19 +72,18 @@ export default class ToruCountModel implements IToruCountModel {
         }
         this.lastManualAttemptAt = now.getTime();
         this.lastAttemptAt = now.getTime();
-        this.refreshPromise = this.doRefresh(channels, programs, now).finally(() => {
+        this.refreshPromise = this.doRefresh(programs, now).finally(() => {
             this.refreshPromise = null;
         });
         return this.refreshPromise;
     }
 
     /** EPG 更新後に外部取得をせず既存データを再照合する。 */
-    public rematch(programs: readonly ToruProgramIdentity[]): void {
+    public async rematch(programs: readonly ToruProgramIdentity[]): Promise<void> {
         const previous = this.cache.snapshot();
         if (previous === null) return;
-        const counts = this.buildProgramCounts(
+        const built = await this.buildProgramCounts(
             previous.regionalRecords,
-            previous.statistics,
             programs,
             previous.updatedAt,
             new Date(previous.rangeStart),
@@ -93,11 +91,12 @@ export default class ToruCountModel implements IToruCountModel {
         );
         this.cache.replaceData(
             previous.regionalRecords,
-            previous.statistics,
+            built.statistics,
             previous.updatedAt,
             previous.rangeStart,
             previous.rangeDays,
-            counts,
+            built.programCounts,
+            previous.regions,
         );
     }
 
@@ -115,33 +114,37 @@ export default class ToruCountModel implements IToruCountModel {
         return this.cache.serialize();
     }
 
-    private async doRefresh(
-        channels: readonly ToruChannelIdentity[],
-        programs: readonly ToruProgramIdentity[],
-        now: Date,
-    ): Promise<boolean> {
-        const serviceMap = new Map<string, number>();
-        const regions = new Set<number>();
-        for (const channel of channels) {
-            const group = GROUP_BY_TYPE[channel.type];
-            if (!channel.isWatchable || group === undefined) continue;
-            serviceMap.set(`${group}/${channel.serviceId}`, channel.networkId);
-            if (channel.type === 'GR' || /^NW(?:[1-9]|[1-3]\d|40)$/.test(channel.type)) {
-                for (const regionId of toruRegionsOfService(channel.serviceId)) regions.add(regionId);
-            }
-        }
-        if (serviceMap.size === 0) return false;
-        if (regions.size === 0) regions.add(23);
+    public serializeCacheChunks(): AsyncIterable<string> {
+        return this.cache.serializeChunks();
+    }
+
+    private async doRefresh(programs: readonly ToruProgramIdentity[], now: Date): Promise<boolean> {
         const startDate = getJstDayStart(now);
         const records: RegionalToruRecord[] = [];
+        const successfulRegions: number[] = [];
         try {
-            for (const regionId of [...regions].sort((a, b) => a - b)) {
-                const payload = await this.client.fetchRegion(regionId, startDate, 8);
-                for (const record of this.parser.parse(payload)) records.push({ ...record, regionId });
+            // Torne は地域番号 10〜62 を順番に要求する。存在しない地域の失敗は欠損として扱う。
+            for (let regionId = 10; regionId <= 62; regionId += 1) {
+                try {
+                    const payload = await this.client.fetchRegion(regionId, startDate, 8);
+                    for (const record of await this.parser.parseYielding(payload))
+                        records.push({ ...record, regionId });
+                    successfulRegions.push(regionId);
+                } catch (_error) {
+                    // 全国に存在しない地域や応答不能な地域があっても、残りの地域を集計する。
+                }
             }
-            const statistics = this.statistics.calculate(records);
-            const programCounts = this.buildProgramCounts(records, statistics, programs, now.getTime(), startDate, 8);
-            this.cache.replaceData(records, statistics, now.getTime(), startDate.toISOString(), 8, programCounts);
+            if (successfulRegions.length === 0) throw new Error('No Torne regions could be read');
+            const built = await this.buildProgramCounts(records, programs, now.getTime(), startDate, 8);
+            this.cache.replaceData(
+                records,
+                built.statistics,
+                now.getTime(),
+                startDate.toISOString(),
+                8,
+                built.programCounts,
+                successfulRegions,
+            );
             this.failures = 0;
             return true;
         } catch (_error) {
@@ -150,41 +153,192 @@ export default class ToruCountModel implements IToruCountModel {
         }
     }
 
-    private buildProgramCounts(
+    private async buildProgramCounts(
         records: readonly RegionalToruRecord[],
-        statistics: ToruCacheSnapshot['statistics'],
         programs: readonly ToruProgramIdentity[],
         updatedAt: number,
         rangeStart: Date,
         rangeDays: number,
-    ): Record<string, ToruProgramCount> {
-        const result: Record<string, ToruProgramCount> = {};
+    ): Promise<{ programCounts: Record<string, ToruProgramCount>; statistics: ToruCacheSnapshot['statistics'] }> {
         const rangeEnd = rangeStart.getTime() + rangeDays * 24 * 60 * 60_000;
-        const inRangePrograms = programs.filter(program => {
+        const inRangePrograms: ToruProgramIdentity[] = [];
+        for (let index = 0; index < programs.length; index += 1) {
+            const program = programs[index];
             const start = program.startAt instanceof Date ? program.startAt.getTime() : program.startAt;
-            return start >= rangeStart.getTime() && start < rangeEnd;
-        });
-        for (const { programId, record } of this.matcher.match(records, inRangePrograms)) {
-            const base = statistics[record.regionId]?.highlightBases[record.group] ?? null;
-            const ratio = this.statistics.ratio(record.count, base);
-            const current = result[programId];
-            if (current !== undefined && current.count >= record.count) {
-                // 広域局は複数の都府県で同じ番組に当たる。地域の絞り込みで拾えるように覚える
-                if (!current.regions.includes(record.regionId)) current.regions.push(record.regionId);
-                continue;
-            }
-            result[programId] = {
-                count: record.count,
-                highlightBase: base,
-                ratio,
-                popularityLevel: this.statistics.level(ratio),
-                // 先頭は採用したトル数の地域
-                regions: [record.regionId, ...(current?.regions.filter(id => id !== record.regionId) ?? [])],
-                updatedAt,
-            };
+            if (start >= rangeStart.getTime() && start < rangeEnd) inRangePrograms.push(program);
+            if (index > 0 && index % BUILD_YIELD_INTERVAL === 0) await yieldToEventLoop();
         }
-        return result;
+
+        const localByProgram = new Map<string, LocalToruProgram>();
+        await this.matcher.forEachMatchYielding(records, inRangePrograms, (record, candidates) => {
+            if (Array.isArray(candidates)) {
+                for (const program of candidates) addMatchedProgram(localByProgram, program, record);
+            } else {
+                addMatchedProgram(localByProgram, candidates, record);
+            }
+        });
+
+        const pairOwners = new Map<string, string>();
+        const conflictingPairs = new Set<string>();
+        let processed = 0;
+        for (const local of localByProgram.values()) {
+            const owner = pairOwners.get(local.pairKey);
+            if (owner === undefined) pairOwners.set(local.pairKey, local.nationalKey);
+            else if (owner !== local.nationalKey) conflictingPairs.add(local.pairKey);
+            if (++processed % BUILD_YIELD_INTERVAL === 0) await yieldToEventLoop();
+        }
+
+        const nationalGroups = new Map<string, NationalToruGroup>();
+        processed = 0;
+        for (const [programId, local] of localByProgram) {
+            if (conflictingPairs.has(local.pairKey)) continue;
+            let national = nationalGroups.get(local.nationalKey);
+            if (national === undefined) {
+                national = {
+                    group: local.group,
+                    programIds: [],
+                    firstPairKey: local.pairKey,
+                    firstCount: local.count,
+                };
+                nationalGroups.set(local.nationalKey, national);
+            } else if (national.stationCounts !== undefined) {
+                national.stationCounts.set(
+                    local.pairKey,
+                    Math.max(national.stationCounts.get(local.pairKey) ?? 0, local.count),
+                );
+            } else if (national.firstPairKey === local.pairKey) {
+                national.firstCount = Math.max(national.firstCount, local.count);
+            } else {
+                national.stationCounts = new Map([
+                    [national.firstPairKey, national.firstCount],
+                    [local.pairKey, local.count],
+                ]);
+            }
+            national.programIds.push(programId);
+            if (++processed % BUILD_YIELD_INTERVAL === 0) await yieldToEventLoop();
+        }
+
+        const nationalValues: Array<{ group: ToruBroadcastGroup; count: number }> = [];
+        processed = 0;
+        for (const national of nationalGroups.values()) {
+            if (national.group === 1) {
+                nationalValues.push({
+                    group: national.group,
+                    count:
+                        national.stationCounts === undefined
+                            ? national.firstCount
+                            : await sumStationCounts(national.stationCounts),
+                });
+            }
+            if (++processed % BUILD_YIELD_INTERVAL === 0) await yieldToEventLoop();
+        }
+        // BS / CS の基準値は EPG の照合可否に左右されない全国値の分布から出す。
+        const nationalSatelliteCounts = new Map<string, { group: ToruBroadcastGroup; count: number }>();
+        for (const record of records) {
+            if (record.group !== 2 && record.group !== 5) continue;
+            const key = `${record.group}/${record.serviceId}/${record.eventId}`;
+            const current = nationalSatelliteCounts.get(key);
+            if (current === undefined) nationalSatelliteCounts.set(key, { group: record.group, count: record.count });
+            else current.count = Math.max(current.count, record.count);
+            if (++processed % BUILD_YIELD_INTERVAL === 0) await yieldToEventLoop();
+        }
+        for (const value of nationalSatelliteCounts.values()) {
+            nationalValues.push(value);
+            if (++processed % BUILD_YIELD_INTERVAL === 0) await yieldToEventLoop();
+        }
+        const statistics = this.statistics.calculateNational(nationalValues);
+        // Keep the pre-national regional thresholds available for the local display mode.
+        const localStatistics = this.statistics.calculate(records);
+        const programCounts: Record<string, ToruProgramCount> = {};
+        processed = 0;
+        for (const [nationalKey, national] of nationalGroups) {
+            const count =
+                national.stationCounts === undefined
+                    ? national.firstCount
+                    : await sumStationCounts(national.stationCounts);
+            const stationCount = national.stationCounts?.size ?? 1;
+            const highlightBase = statistics.highlightBases[national.group] ?? null;
+            const ratio = this.statistics.ratio(count, highlightBase);
+            for (const programId of national.programIds) {
+                const local = localByProgram.get(programId);
+                if (local === undefined || local.nationalKey !== nationalKey) continue;
+                const localHighlightBase = localStatistics[local.winningRegionId]?.highlightBases[local.group] ?? null;
+                const localRatio = this.statistics.ratio(local.count, localHighlightBase);
+                programCounts[programId] = {
+                    count,
+                    stationCount,
+                    localCount: local.count,
+                    localHighlightBase,
+                    localRatio,
+                    localPopularityLevel: this.statistics.level(localRatio),
+                    highlightBase,
+                    ratio,
+                    popularityLevel: this.statistics.level(ratio),
+                    regions: [...local.regions].sort((a, b) => a - b),
+                    updatedAt,
+                };
+                if (++processed % BUILD_YIELD_INTERVAL === 0) await yieldToEventLoop();
+            }
+        }
+        return { programCounts, statistics };
     }
+}
+
+const BUILD_YIELD_INTERVAL = 8192;
+
+interface NationalToruGroup {
+    group: ToruBroadcastGroup;
+    programIds: string[];
+    firstPairKey: string;
+    firstCount: number;
+    stationCounts?: Map<string, number>;
+}
+
+interface LocalToruProgram {
+    pairKey: string;
+    group: ToruBroadcastGroup;
+    count: number;
+    winningRegionId: number;
+    regions: Set<number>;
+    nationalKey: string;
+}
+
+function addMatchedProgram(
+    localByProgram: Map<string, LocalToruProgram>,
+    program: ToruProgramIdentity,
+    record: RegionalToruRecord,
+): void {
+    const pairKey = `${record.group}/${record.serviceId}/${record.eventId}`;
+    const nationalKey = toruProgramGroupKey(program, record.group);
+    const current = localByProgram.get(program.id);
+    if (current === undefined) {
+        localByProgram.set(program.id, {
+            pairKey,
+            group: record.group,
+            count: record.count,
+            winningRegionId: record.regionId,
+            regions: new Set([record.regionId]),
+            nationalKey,
+        });
+    } else if (current.pairKey === pairKey && current.nationalKey === nationalKey) {
+        if (record.count > current.count) current.winningRegionId = record.regionId;
+        current.count = Math.max(current.count, record.count);
+        current.regions.add(record.regionId);
+    }
+}
+
+async function sumStationCounts(stationCounts: Map<string, number>): Promise<number> {
+    let sum = 0;
+    let processed = 0;
+    for (const count of stationCounts.values()) {
+        sum += count;
+        if (++processed % BUILD_YIELD_INTERVAL === 0) await yieldToEventLoop();
+    }
+    return sum;
+}
+
+function yieldToEventLoop(): Promise<void> {
+    return new Promise(resolve => setImmediate(resolve));
 }
 
 export function getJstDayStart(now: Date): Date {

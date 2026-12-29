@@ -36,6 +36,8 @@ import IScrollPositionState from '@/model/state/IScrollPositionState';
 import ISearchState, { EncodedOption, QuerySearchOption, ReserveOption, SaveOption, SearchOption, TimeReserveOption } from '@/model/state/search/ISearchState';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISettingStorageModel';
+import { IToruDisplaySettingStorageModel } from '@/model/storage/toru/IToruDisplaySettingStorageModel';
+import { TORU_DISPLAY_SETTING_CHANGE_EVENT } from '@/util/ToruDisplayTypes';
 import Util from '@/util/Util';
 import { hasRuleEditorBack, hasUnsavedRuleChanges, isRuleEditorQuery, ruleDraftKey } from '@/util/RuleEditorPresentation';
 import { cloneDeep } from 'lodash';
@@ -102,6 +104,7 @@ class Search extends Vue {
     private scrollState: IScrollPositionState = container.get<IScrollPositionState>('IScrollPositionState');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
     private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
+    private toruDisplaySetting = container.get<IToruDisplaySettingStorageModel>('IToruDisplaySettingStorageModel');
     private socketIoModel: ISocketIOModel = container.get<ISocketIOModel>('ISocketIOModel');
     // socket.io の通知はメソッドで受ける (クラスフィールドのコールバックだと this が Vue インスタンスにならず、画面へ反映されない)
     public onUpdateStatus(): void {
@@ -112,6 +115,8 @@ class Search extends Vue {
         // socket.io イベント
         this.socketIoModel.onUpdateState(this.onUpdateStatus);
         window.addEventListener('beforeunload', this.onBeforeUnload);
+        window.addEventListener(TORU_DISPLAY_SETTING_CHANGE_EVENT, this.onToruDisplaySettingChanged);
+        window.addEventListener('storage', this.onToruDisplaySettingStorageChange);
     }
 
     public beforeUnmount(): void {
@@ -120,8 +125,20 @@ class Search extends Vue {
         // 破棄後に残っている非同期処理・nextTick が画面に反映されないよう世代を進める
         this.viewGeneration++;
         window.removeEventListener('beforeunload', this.onBeforeUnload);
+        window.removeEventListener(TORU_DISPLAY_SETTING_CHANGE_EVENT, this.onToruDisplaySettingChanged);
+        window.removeEventListener('storage', this.onToruDisplaySettingStorageChange);
 
         this.isShow = false;
+    }
+
+    public onToruDisplaySettingChanged(): void {
+        if (!this.isRuleEditor && this.searchState.toruSort !== 'none' && this.searchState.getSearchResult() !== null) {
+            void this.search(false);
+        }
+    }
+
+    public onToruDisplaySettingStorageChange(event: StorageEvent): void {
+        if (event.key === this.toruDisplaySetting.getStorageKey()) this.onToruDisplaySettingChanged();
     }
 
     /**

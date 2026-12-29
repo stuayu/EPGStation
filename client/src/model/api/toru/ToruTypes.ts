@@ -40,4 +40,5 @@ export interface ToruRankingQuery {
     regionId?: number;
     genre?: number;
     isFree?: boolean;
+    toruDisplayMode?: 'national' | 'local';
 }

@@ -51,7 +51,7 @@ test('ランキングの次ページ・予約再同期で期間の基準時刻�
                 };
             },
         };
-        const state = new RankingState(api, { putCounts() {} });
+        const state = new RankingState(api, { putCounts() {} }, { getSavedValue: () => ({ countMode: 'national' }) });
         await state.fetchFirst();
         now += 2000;
         await state.fetchMore();
@@ -61,7 +61,23 @@ test('ランキングの次ページ・予約再同期で期間の基準時刻�
         assert.equal(queries[0].endAt, queries[1].endAt);
         assert.equal(queries[0].startAt, queries[2].startAt);
         assert.equal(queries[0].endAt, queries[2].endAt);
+        assert.equal(queries[0].toruDisplayMode, 'national');
     } finally {
         Date.now = previousNow;
     }
+});
+
+test('ランキング API に地域別の集計範囲を渡す', async () => {
+    const RankingState = loadTs(
+        path.resolve(__dirname, '../../client/src/model/state/ranking/RankingState.ts'),
+        new Map(),
+    ).default;
+    let query;
+    const state = new RankingState(
+        { getRanking: async value => { query = value; return { total: 0, items: [] }; } },
+        { putCounts() {} },
+        { getSavedValue: () => ({ countMode: 'local' }) },
+    );
+    await state.fetchFirst();
+    assert.equal(query.toruDisplayMode, 'local');
 });

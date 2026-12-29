@@ -10,11 +10,11 @@ const program = (id, channelId, networkId, genre1 = 1) => ({
     endAt: NOW + 3_600_000, isFree: true, genre1, genre2: null, genre3: null,
 });
 const snapshot = {
-    schemaVersion: 1, updatedAt: NOW, rangeStart: new Date(NOW).toISOString(), rangeDays: 8, regions: [23],
-    regionalRecords: [], statistics: {},
+    schemaVersion: 2, updatedAt: NOW, rangeStart: new Date(NOW).toISOString(), rangeDays: 8, regions: [23, 24],
+    regionalRecords: [], statistics: { highlightBases: { 1: 10 }, countsByGroup: { 1: 2 } },
     programCounts: {
-        1: { count: 100, highlightBase: 10, ratio: 10, popularityLevel: 'festival', regions: [23], updatedAt: NOW },
-        2: { count: 30, highlightBase: 10, ratio: 3, popularityLevel: 'many', regions: [23], updatedAt: NOW },
+        1: { count: 100, stationCount: 2, localCount: 50, localHighlightBase: 25, localRatio: 2, localPopularityLevel: 'normal', highlightBase: 10, ratio: 10, popularityLevel: 'festival', regions: [23, 24], updatedAt: NOW },
+        2: { count: 30, stationCount: 1, localCount: 70, localHighlightBase: 10, localRatio: 7, localPopularityLevel: 'so-many', highlightBase: 10, ratio: 3, popularityLevel: 'many', regions: [23], updatedAt: NOW },
     },
 };
 
@@ -54,7 +54,26 @@ test('トル数一覧は地域・放送グループで絞り、0を有効値と�
     assert.equal(result.items.length, 1);
     assert.equal(result.items[0].programId, 1);
     assert.equal(result.items[0].count, 100);
+    assert.deepEqual([result.items[0].stationCount, result.items[0].localCount], [2, 50]);
+    assert.deepEqual(
+        [result.items[0].localHighlightBase, result.items[0].localRatio, result.items[0].localPopularityLevel],
+        [25, 2, 'normal'],
+    );
     assert.equal(result.items[0].stale, false);
+    const broadArea = await model.counts([1], 24, 1);
+    assert.equal(broadArea.items.length, 1);
+    assert.equal(broadArea.items[0].count, 100);
+});
+
+test('ランキングの local モードは地域別トル数で並べ替える', async () => {
+    const { model } = createModel([] , []);
+    const result = await model.ranking({
+        startAt: NOW,
+        endAt: NOW + 86_400_000,
+        sort: 'toruCount',
+        toruDisplayMode: 'local',
+    });
+    assert.deepEqual(result.items.map(item => item.program.id), [2, 1]);
 });
 
 test('ランキングは予約情報を一括取得し、人気度順で絞り込み後にページを返す', async () => {
@@ -187,6 +206,8 @@ function createLargeRankingModel(count, schedulesCalls) {
             String(row.id),
             {
                 count: index,
+                stationCount: 1,
+                localCount: index,
                 highlightBase: 10,
                 ratio: index / 10,
                 popularityLevel: 'normal',

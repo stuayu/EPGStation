@@ -71,7 +71,7 @@ import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { IGuideSizeSettingStorageModel } from '@/model/storage/guide/IGuideSizeSettingStorageModel';
 import IToruState from '@/model/state/toru/IToruState';
 import { IToruDisplaySettingStorageModel } from '@/model/storage/toru/IToruDisplaySettingStorageModel';
-import { ToruGuideDisplayMode } from '@/util/ToruDisplayTypes';
+import { ToruCountDisplayMode, ToruGuideDisplayMode } from '@/util/ToruDisplayTypes';
 import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISettingStorageModel';
 import GuideRouteUtil from '@/util/GuideRouteUtil';
 import UaUtil from '@/util/UaUtil';
@@ -184,6 +184,15 @@ class Guide extends Vue {
     public onUpdateToruDisplayMode(mode: string): void {
         const value = mode as ToruGuideDisplayMode;
         this.guideState.setToruDisplayMode(value);
+        const countMode = this.toruDisplaySetting.getSavedValue().countMode as ToruCountDisplayMode;
+        this.guideState.setToruCountDisplayMode(countMode === 'local' ? 'local' : 'national');
+    }
+
+    /** 別タブで集計範囲が変わったときも番組表を再描画する */
+    public onToruDisplaySettingStorageChange(event: StorageEvent): void {
+        if (event.key !== this.toruDisplaySetting.getStorageKey()) return;
+        const mode = this.toruDisplaySetting.getSavedValue().countMode;
+        this.guideState.setToruCountDisplayMode(mode === 'local' ? 'local' : 'national');
     }
 
     /**
@@ -325,7 +334,9 @@ class Guide extends Vue {
 
         // トル数: 表示モードと変更通知、復帰時の取り直し
         this.guideState.setToruDisplayMode(this.toruDisplaySetting.getSavedValue().guide);
+        this.guideState.setToruCountDisplayMode(this.toruDisplaySetting.getSavedValue().countMode ?? 'national');
         this.toruState.addChangeListener(this.onToruChanged);
+        window.addEventListener('storage', this.onToruDisplaySettingStorageChange);
         document.addEventListener('visibilitychange', this.onVisibilityChange, false);
 
         if (UaUtil.isiOS() === true) {
@@ -349,6 +360,7 @@ class Guide extends Vue {
         this.socketIoModel.offUpdateProgram(this.onUpdateProgramUpdated);
         this.socketIoModel.offConnect(this.onSocketConnect);
         this.toruState.removeChangeListener(this.onToruChanged);
+        window.removeEventListener('storage', this.onToruDisplaySettingStorageChange);
         document.removeEventListener('visibilitychange', this.onVisibilityChange, false);
 
         if (this.pendingRefreshTimer !== null) {
@@ -1124,25 +1136,32 @@ $window-width: 600px
 
             .description
                 white-space: pre-wrap
-            /* トル数: 色・アイコン・数値で示す。セル全体の背景色は変えない */
+            /* トル数: 時刻の行の右端に薄く出し、多い番組だけ色と太字にする。セルの背景色は変えない */
             .toru
-                display: flex
-                align-items: center
-                gap: 2px
-                font-weight: bold
-                line-height: 1.1
+                float: right
+                padding: 0 3px
+                border-radius: 3px
+                font-size: 0.9em
+                font-weight: normal
+                line-height: 1.3
                 white-space: nowrap
-                overflow: hidden
+                font-variant-numeric: tabular-nums
+                opacity: 0.7
                 .toru-icon
-                    font-size: 1.1em
-                &.toru-level-many .toru-icon
-                    color: #1e88e5
-                &.toru-level-so-many .toru-icon
-                    color: #ef6c00
-                &.toru-level-festival .toru-icon
-                    color: #c62828
-            &.toru-popular
-                box-shadow: inset 4px 0 0 #ef6c00
+                    margin-right: 2px
+                .toru-unit
+                    font-size: 0.8em
+                /* ジャンルの背景色に埋もれないよう、多い番組は白地に濃い色で出す */
+                &.toru-level-many, &.toru-level-so-many, &.toru-level-festival
+                    background-color: rgba(255, 255, 255, 0.92)
+                    font-weight: bold
+                    opacity: 1
+                &.toru-level-many
+                    color: #9a5b10
+                &.toru-level-so-many
+                    color: #b83a22
+                &.toru-level-festival
+                    color: #c2184b
 
         &.is-dark
             --edcb-reserved-outline: #ff666d
