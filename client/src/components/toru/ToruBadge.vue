@@ -3,7 +3,7 @@
         <template v-if="item !== null && item !== undefined">
             <v-chip :size="compact ? 'x-small' : 'small'" variant="tonal" :class="['toru-chip', getToruLevelClass(item.popularityLevel)]" :title="tooltip" :aria-label="tooltip">
                 <v-icon start :size="compact ? 'small' : 'default'" aria-hidden="true">{{ getToruLevelIcon(item.popularityLevel) }}</v-icon>
-                <span class="toru-count">トル {{ formatToruCount(item.count) }}</span>
+                <span class="toru-count">{{ formatToruCount(item.count) }} トル</span>
                 <span v-if="levelLabel !== '' && compact === false" class="toru-level-label ml-1">{{ levelLabel }}</span>
             </v-chip>
             <span v-if="ratioText !== null && compact === false" class="text-caption ml-1 toru-ratio">{{ ratioText }}</span>
