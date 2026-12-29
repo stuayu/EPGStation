@@ -7,6 +7,19 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## 2026-12-29: ライブ HLS の巻き戻し保持 (D4)
+
+- **何をしたか**: `liveTimeshiftMinutes` (既定 0、最大 30 分) で、Web のライブ HLS セグメントを `streamFilePath` に保持する。5 GiB 未満または空き容量を確認できない場合は従来の in-memory LL-HLS へ戻る。
+- **後片付けと制約**: streamId prefix で該当配信のファイルだけを終了時に削除する。ネイティブプレイヤーはシーク可能窓の時計がないため開始 API で opt-out。timeshift disk mode は LL-HLS / ARIB 字幕 ID3 / 複数音声 rendition を保証しない。
+- **実装場所**: `LiveTimeshiftPolicy.ts`, `LiveStreamBaseModel.ts`, `/streams/live/{channelId}/hls`, 両 YAML テンプレート、`doc/conf-manual.md`
+- **注意点**: 設定 0 の ffmpeg command と in-memory playlist はそのまま。実放送波・実端末での再生確認は未実施。
+## 2026-12-29: Whisper 文字起こしと OCR テロップ検索を追加した (計画 D1 / D2)
+
+- **何をしたか**: D1 は字幕トラックのない録画だけをローカル Whisper に渡し、D2 は C2 シーンタイルの上下帯だけをローカル OCR に渡す。由来を `subtitle` / `transcription` / `ocr` で保存し、既存の録画内検索に統合した。
+- **安全・実行条件**: D1 / D2 は既定無効。外部コマンドと引数は config.yml 専用で、`spawn` の引数配列と `shell: false` で実行する。管理者専用の試験 API で番組長の半分以内と確認した設定だけを有効にできる。サムネイル・字幕索引・タイルと共有する直列キューで、時間帯、録画中件数、予約開始前のガードを適用する。
+- **実装場所**: `src/model/recorded/analysis/`、`src/model/recorded/caption/CaptionIndexDB.ts`、Operator / Service IPC、`src/model/service/api/recorded/`、`client/src/components/recorded/RecordedSearchMenu.vue`
+- **注意点**: 試験状況は Operator のメモリー内、合否だけは設定ハッシュと時間を `data/d12-analysis-benchmark.json` に保存する。試験 API は CPU / GPU 使用率を測らず所要時間だけを返す。字幕索引は本体 DB とは別の SQLite ファイルなので DB migration は不要。外部エンジンの導入と実録画での処理速度は利用者側で確認する。
+
 ## 2026-12-29: AI 自然文検索・番組要約・録画字幕への質問 (C7)
 
 - **何をしたか**: 自然文を番組検索条件に変換し、番組・録画を要約し、録画字幕について質問できる `/ai-assist` 画面と API を追加した。各機能は既定で無効。送信前の確認内容と宛先を表示し、確認後の本文・宛先・モデルが変われば送信を止める。字幕は既存の `data/caption-index.sqlite` から時刻付きで間引き、上限文字数を超えない範囲だけ使う。

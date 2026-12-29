@@ -16,15 +16,17 @@ export const get: Operation = async (req, res) => {
     if (playbackSession === null) return;
 
     try {
-        const streamId = await streamApiModel.startLiveHLSStream({
+        const startInfo = await streamApiModel.startLiveHLSStream({
             playbackSession,
             channelId: api.parseRequestParamInt(req.params.channelId, 'channelId'),
             mode: streamOption.mode,
             profile: streamOption.profile,
             audioTrack: streamOption.audioTrack,
+            disableLiveTimeshift: String(req.query.disableLiveTimeshift) === 'true',
         });
         api.responseJSON(res, 200, {
-            streamId: streamId,
+            streamId: startInfo.streamId,
+            liveTimeshiftEnabled: startInfo.liveTimeshiftEnabled,
             playbackSessionId: playbackSession.playbackSessionId,
         });
     } catch (err: unknown) {
@@ -50,6 +52,13 @@ get.apiDoc = {
         },
         {
             $ref: '#/components/parameters/StreamAudioTrack',
+        },
+        {
+            name: 'disableLiveTimeshift',
+            in: 'query',
+            description: 'ライブシーク窓を公開できないクライアントは true を指定する',
+            required: false,
+            schema: { type: 'boolean', default: false },
         },
     ],
     responses: {

@@ -265,6 +265,24 @@ recorded:
 # thumbnailStorageRoot: '%ROOT%/thumbnail'
 # thumbnailPosterWidth: 1280
 
+# 録画後の重い解析。Whisper/OCR はローカルの外部プログラムを引数配列で起動する。
+# enabled は既定 false。先に短い録画 1 本で試験し、番組長の半分以内で終わった拠点だけ有効にする。
+# コマンドと引数は config.yml 専用で、画面や API から変更できない。
+# heavyAnalysis:
+#     windowStart: '01:00' # 実行時間帯 (サーバーのローカル時刻、開始を含む)
+#     windowEnd: '06:00' # 終了を含まない。開始と同じ時刻なら終日
+#     recordingStartGuardMinutes: 15 # 予約開始が近いときは待つ
+#     maxActiveRecordings: 0 # 録画中を許す最大件数。0 は録画中に実行しない
+#     d1:
+#         enabled: false
+#         command: '' # whisper.cpp whisper-cli または faster-whisper CLI の実行ファイル
+#         args: [] # 例: ['-m', 'C:/models/ggml.bin', '-f', '%INPUT%', '-osrt', '-of', '%OUTPUT%']
+#     d2:
+#         enabled: false
+#         command: '' # 例: tesseract
+#         args: ['%INPUT%', 'stdout']
+#         programGenres: [0, 2] # ニュース・報道 (0)、情報・ワイドショー (2)
+
 # ===== サムネイル =====
 # サムネイル生成時に実行されるコマンド
 # thumbnailCmd: '%FFMPEG% -ss %THUMBNAIL_POSITION% -y -i %INPUT% -vframes 1 -f image2 -s %THUMBNAIL_SIZE% %OUTPUT%'
@@ -965,6 +983,11 @@ stream:
 
 # HLS 配信時に使用される一時領域 (省略時 EPGStation 直下の data/streamfiles ディレクトリ)
 # streamFilePath: '%ROOT%/data/streamfiles'
+
+# ライブ HLS の巻き戻し保持時間 (分)。0 は無効 (既定の in-memory LL-HLS)、最大 30 分。
+# streamFilePath の空きが 5 GiB 未満、または容量を確認できない場合は通常の低遅延配信へ戻る。
+# ライブ視聴終了時にこの視聴用の HLS ファイルを削除する。
+# liveTimeshiftMinutes: 0
 
 # 配信先 kodi 設定
 # kodiHosts:

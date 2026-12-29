@@ -654,6 +654,24 @@ export interface CaptionSearchResult {
     recordedId: RecordedId;
     positionMs: number;
     text: string;
+    source: 'subtitle' | 'transcription' | 'ocr';
+}
+
+export interface HeavyAnalysisBenchmarkRequest {
+    kind: 'd1' | 'd2';
+}
+
+export interface HeavyAnalysisBenchmarkStatus {
+    jobId: string;
+    kind: 'd1' | 'd2';
+    recordedId: RecordedId;
+    status: 'queued' | 'running' | 'completed' | 'failed';
+    programDurationMs: number;
+    queuedAt: number;
+    startedAt?: number;
+    finishedAt?: number;
+    elapsedMs?: number;
+    passed?: boolean;
 }
 
 /**
@@ -1930,6 +1948,7 @@ export interface LiveStreamOption {
     mode?: number; // config 設定 (旧形式 index)。profile 未指定時は必須
     profile?: string; // config 設定 (新形式 StreamProfile.id)。指定時は mode より優先される
     audioTrack?: AudioTrackSpecifier; // 再生する音声トラック (省略時は主音声)
+    disableLiveTimeshift?: boolean; // ネイティブ側など、ライブシーク UI が無いクライアントはディスク保持窓を使わない
 }
 
 export interface RecordedStreamOption {

@@ -63,3 +63,20 @@ export function getHlsLiveBufferConfig(profile: LiveBufferProfile, autoLevel: Au
         backBufferLength: 30,
     };
 }
+
+/** Disk HLS is a normal segment playlist; do not let latency recovery jump a rewind back to LIVE. */
+export function getHlsTimeshiftBufferConfig(
+    profile: LiveBufferProfile,
+    autoLevel: AutoLiveBufferLevel = 0,
+    timeshiftEnabled = false,
+) {
+    const config = getHlsLiveBufferConfig(profile, autoLevel);
+    if (timeshiftEnabled === false) return config;
+
+    return {
+        ...config,
+        lowLatencyMode: false,
+        // 30 分上限 / 3 秒セグメント (600 個) の保持窓を latency recovery の範囲に含める。
+        liveMaxLatencyDurationCount: 602,
+    };
+}

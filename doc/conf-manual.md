@@ -2153,6 +2153,53 @@ thumbnailStorageRoot: '%ROOT%/thumbnail'
 thumbnailPosterWidth: 1280
 ```
 
+### heavyAnalysis
+
+#### Whisper 文字起こし・OCR テロップ索引
+
+```yaml
+heavyAnalysis:
+    windowStart: '01:00'
+    windowEnd: '06:00'
+    recordingStartGuardMinutes: 15
+    maxActiveRecordings: 0
+    d1:
+        enabled: false
+        command: ''
+        args: []
+    d2:
+        enabled: false
+        command: ''
+        args: ['%INPUT%', 'stdout']
+        programGenres: [0, 2]
+```
+
+既定は D1 / D2 とも無効です。どの拠点でも録画と解析はその拠点の中だけで行い、録画ファイルを別拠点へ送る処理はありません。Whisper は `ffmpeg` で音声をローカルの mono 16 kHz WAV にし、管理者が指定した Whisper プログラムへ渡します。音声や画像を外部 API へ送信しません。OCR は C2 のシーンタイルを再利用して各フレームの上下 20% だけを切り出し、D2 の設定コマンドへ渡します。D2 は `programGenres` に含まれる番組だけを処理します (0 はニュース・報道、2 は情報・ワイドショー)。
+
+`command` と `args` は配列引数で実行され、シェルを介しません。値は画面・API の応答では伏せられ、画面や API から変更できません。`config.yml` に管理者が設定してください。
+
+- D1 は `%INPUT%` に一時 WAV、`%OUTPUT%` に拡張子なしの SRT 出力先を渡します。完了後に `%OUTPUT%.srt` を読みます。whisper.cpp では `-f %INPUT% -osrt -of %OUTPUT%` を指定できます。faster-whisper CLI では `%INPUT%` と `--output_dir` を指定してください (一時 WAV の名前は `audio.wav` です)。
+- D2 は `%INPUT%` に一時 PNG を渡します。`%OUTPUT%` は任意のファイル出力先で、空の場合は標準出力を読みます。Tesseract では `['%INPUT%', 'stdout']` を使えます。
+- `windowStart` を含み `windowEnd` を含まないサーバーのローカル時刻です。開始・終了が同じなら終日、開始が終了より遅ければ日をまたぎます。録画中の件数が `maxActiveRecordings` を超えたときや、開始が `recordingStartGuardMinutes` 以内にあるときは待ちます。D1 / D2 は既存のサムネイル・字幕索引・シーンタイルと同じ直列キューで 1 件ずつ実行します。
+- `enabled: true` にする前に、短い録画 1 本で管理者専用の試験 API を実行します。D1 は字幕トラックがない録画、D2 は C2 タイルがあるニュース・情報番組を使います。
+
+```http
+POST /api/recorded/{recordedId}/heavy-analysis-benchmark
+Content-Type: application/json
+
+{"kind":"d1"}
+```
+
+応答の `jobId` を使って進捗と結果を取得します。
+
+```http
+GET /api/heavy-analysis-benchmarks/{jobId}
+```
+
+`status` が `completed` かつ `passed` が `true` で、`elapsedMs` が `programDurationMs` の半分以下のときだけ、その種類を有効にできます。D1 と D2 は別々に試験します。結果は拠点ローカルの `data/d12-analysis-benchmark.json` に設定のハッシュと時間だけを保存します。コマンド、引数、ffmpeg 設定を変えると再試験が必要です。試験は通常の解析キューで実行し、生成した文字列は索引へ保存しません。API は認証が有効な環境の管理者だけが使えます。ジョブ状況は Operator の再起動後に消えます。**現在の試験結果は所要時間だけで、CPU / GPU 使用率は測定しません。**
+
+検索結果には「字幕」「文字起こし」「OCR テロップ」の由来を表示します。録画字幕を使う AI 補助は従来どおり字幕由来の行だけを読みます。
+
 ### uploadTempDir
 
 #### ファイルアップロード時の利用する一時領域
@@ -2666,6 +2713,20 @@ urlscheme:
 ```yaml
 'streamFilePath': '/tmp/hlsfile'
 ```
+
+### liveTimeshiftMinutes
+
+#### ライブ HLS の巻き戻し保持時間
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| number | 0            | no   |
+
+```yaml
+liveTimeshiftMinutes: 10
+```
+
+`0` は無効で、今までどおり in-memory LL-HLS を使います。1〜30 分を指定すると、Web/DPlayer のライブ HLS 保持窓を `streamFilePath` にディスク保存し、設定した範囲まで戻せます。30 分を超える値は 30 分に制限します。`streamFilePath` の空き容量が 5 GiB 未満、または OS から空き容量を取得できない場合は、通常の in-memory LL-HLS に戻ります。ネイティブプレイヤーはシーク可能窓の時計を公開できないため開始要求で opt-out し、M2TS-LL やその他のライブ配信方式も対象外です。timeshift 中は LL-HLS、ARIB 字幕 ID3、再接続なしの複数音声切替を提供しません。視聴終了時に該当 stream ID の HLS ファイルを削除します。
 
 ### stream
 

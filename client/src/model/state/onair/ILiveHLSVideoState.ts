@@ -7,5 +7,6 @@ export default interface ILiveHLSVideoState {
     stopCurrentStream(): Promise<void>;
     stopPreviousStream(): Promise<void>;
     getStreamId(): apid.StreamId | null;
+    isTimeshiftEnabled(): boolean;
     isEnabled(): Promise<boolean>;
 }

@@ -48,7 +48,7 @@ export type ConfigEditable = 'gui' | 'ymlOnly';
 
 /** GUI から編集できない理由コード */
 export type YmlOnlyReasonCode =
-    'selfReference' | 'authLockout' | 'listenerExposure' | 'shadowedByAppSetting' | 'notYetWired';
+    'selfReference' | 'authLockout' | 'listenerExposure' | 'shadowedByAppSetting' | 'notYetWired' | 'commandExecution';
 
 /** 理由コードに対応する、利用者向けの日本語説明文 (API 応答・画面表示の両方で共用する) */
 export const YML_ONLY_REASONS: Readonly<Record<YmlOnlyReasonCode, string>> = {
@@ -59,6 +59,8 @@ export const YML_ONLY_REASONS: Readonly<Record<YmlOnlyReasonCode, string>> = {
         'ログイン認証は画面に入るための手段そのものであり、画面から変更できるとロックアウトの危険があります。config.yml を直接編集してください。',
     shadowedByAppSetting: '画面 (システム設定) 側に対応する項目があり、そちらが未入力のときにのみ使われる既定値です。',
     notYetWired: '現時点では画面に対応する編集 UI が用意されていません。config.yml を直接編集してください。',
+    commandExecution:
+        '外部プログラムを起動する設定です。任意コマンドの実行を防ぐため、画面や API から変更できません。管理者が config.yml を直接編集してください。',
 };
 
 /**
@@ -76,6 +78,7 @@ export const YML_ONLY_REASON_CATEGORY: Readonly<Record<YmlOnlyReasonCode, 'safet
     listenerExposure: 'safety',
     shadowedByAppSetting: 'notImplemented',
     notYetWired: 'notImplemented',
+    commandExecution: 'safety',
 };
 
 export interface ConfigSchemaEntry {
@@ -98,6 +101,20 @@ export interface ConfigSchemaEntry {
 }
 
 export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
+    {
+        key: 'heavyAnalysis',
+        label: 'Whisper / OCR の録画解析',
+        hint: 'ローカルの外部コマンドを起動するため config.yml のみで設定します。既定は無効で、拠点ごとの試験結果が基準を満たした場合だけ処理します',
+        requiresRestart: true,
+        editable: 'ymlOnly',
+        reason: 'commandExecution',
+        fields: [
+            { path: 'heavyAnalysis.d1.command', label: 'Whisper 実行ファイル', type: 'string', secret: true },
+            { path: 'heavyAnalysis.d1.args', label: 'Whisper 引数', type: 'lines', itemType: 'string', secret: true },
+            { path: 'heavyAnalysis.d2.command', label: 'OCR 実行ファイル', type: 'string', secret: true },
+            { path: 'heavyAnalysis.d2.args', label: 'OCR 引数', type: 'lines', itemType: 'string', secret: true },
+        ],
+    },
     {
         key: 'power',
         label: '省電力',
@@ -1644,6 +1661,16 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         requiresRestart: true,
         editable: 'gui',
         fields: [{ path: 'streamFilePath', label: 'ストリーミング用一時ファイルの保存先', type: 'string' }],
+    },
+    {
+        key: 'liveTimeshiftMinutes',
+        label: 'ライブ HLS の巻き戻し保持時間',
+        hint: '0 は無効。最大 30 分。空き容量が 5 GiB 未満、または容量を確認できない場合は通常の低遅延配信に戻ります。',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [
+            { path: 'liveTimeshiftMinutes', label: '保持時間 (分、0〜30)', type: 'number', minimum: 0, maximum: 30 },
+        ],
     },
     {
         key: 'kodiHosts',

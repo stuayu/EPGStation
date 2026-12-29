@@ -1309,7 +1309,7 @@ paths:
 
     /recorded/captions:
         get:
-            summary: 録画字幕を検索
+            summary: 録画字幕・文字起こし・テロップを検索
             description: 3 文字以上は FTS5 trigram、3 文字未満は recordedId で候補を絞った後 LIKE で検索する
             tags: [recorded]
             parameters:
@@ -1325,6 +1325,48 @@ paths:
                                 type: array
                                 items: { $ref: '#/components/schemas/CaptionSearchResult' }
                 '400': { description: 検索条件が不正 }
+    /recorded/{recordedId}/heavy-analysis-benchmark:
+        post:
+            summary: Whisper / OCR の処理時間を試験
+            description: 認証済み管理者専用。試験は Operator の既存直列解析キューで行い、外部コマンドは config.yml の設定だけを使用する
+            tags: [recorded]
+            parameters:
+                - { name: recordedId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/HeavyAnalysisBenchmarkRequest' }
+            responses:
+                '202':
+                    description: 試験をキューへ追加
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/HeavyAnalysisBenchmarkStatus' }
+                '400': { description: 指定が不正、または録画時間を取得できない }
+                '401': { description: 未ログイン }
+                '403': { description: 管理者ではない、または認証が無効 }
+                '404': { description: 完了録画が見つからない }
+                '409': { description: 外部コマンドが config.yml に設定されていない }
+                default: { description: 試験を開始できない }
+    /heavy-analysis-benchmarks/{jobId}:
+        get:
+            summary: Whisper / OCR の試験状況を取得
+            description: 認証済み管理者専用。状況は Operator のメモリー上に保持され、再起動後は取得できない
+            tags: [recorded]
+            parameters:
+                - { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
+            responses:
+                '200':
+                    description: 試験状況
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/HeavyAnalysisBenchmarkStatus' }
+                '400': { description: ジョブ ID が不正 }
+                '401': { description: 未ログイン }
+                '403': { description: 管理者ではない、または認証が無効 }
+                '404': { description: 試験ジョブが見つからない }
+                default: { description: 状況を取得できない }
     /ai-assist/preview:
         post:
             summary: AI 送信内容をプレビュー
@@ -4132,13 +4174,37 @@ components:
                     type: integer
 
         CaptionSearchResult:
-            description: 録画字幕の全文検索結果
+            description: 録画の字幕・文字起こし・OCR 全文検索結果
             type: object
-            required: [recordedId, positionMs, text]
+            required: [recordedId, positionMs, text, source]
             properties:
                 recordedId: { type: integer }
                 positionMs: { type: integer, format: int64 }
                 text: { type: string }
+                source: { type: string, enum: [subtitle, transcription, ocr] }
+
+        HeavyAnalysisBenchmarkRequest:
+            description: 実行するローカル解析器。コマンド自体は指定できず config.yml からのみ取得する
+            type: object
+            required: [kind]
+            properties:
+                kind: { type: string, enum: [d1, d2] }
+
+        HeavyAnalysisBenchmarkStatus:
+            description: 番組長に対するローカル試験結果
+            type: object
+            required: [jobId, kind, recordedId, status, programDurationMs, queuedAt]
+            properties:
+                jobId: { type: string, format: uuid }
+                kind: { type: string, enum: [d1, d2] }
+                recordedId: { type: integer }
+                status: { type: string, enum: [queued, running, completed, failed] }
+                programDurationMs: { type: integer, format: int64 }
+                queuedAt: { type: integer, format: int64 }
+                startedAt: { type: integer, format: int64 }
+                finishedAt: { type: integer, format: int64 }
+                elapsedMs: { type: integer, format: int64 }
+                passed: { type: boolean }
 
         AiAssistOption:
             description: AI 補助の送信内容を作る指定
@@ -6291,6 +6357,8 @@ components:
                 playbackSessionId:
                     type: string
                     format: uuid
+                liveTimeshiftEnabled:
+                    type: boolean
 
         SourceCapabilities:
             description: 入力映像の特性

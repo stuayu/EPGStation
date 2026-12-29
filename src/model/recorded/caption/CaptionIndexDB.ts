@@ -4,7 +4,7 @@ import { CaptionCue, quoteFtsPhrase } from './CaptionTextUtil';
 
 interface Statement {
     run(...params: unknown[]): unknown;
-    all(...params: unknown[]): Array<{ recordedId: number; positionMs: number; text: string }>;
+    all<T = Record<string, unknown>>(...params: unknown[]): T[];
 }
 
 interface CaptionDatabase {
@@ -26,9 +26,15 @@ const openDatabase = (readOnly = false, filePath = getDefaultCaptionIndexPath())
     });
     if (readOnly === true) return db;
     db.pragma('journal_mode = WAL');
+    db.exec(
+        `CREATE TABLE IF NOT EXISTS caption (recordedId INTEGER NOT NULL, positionMs INTEGER NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'subtitle')`,
+    );
+    const columns = db.prepare('PRAGMA table_info(caption)').all<{ name?: string }>();
+    if (columns.some(column => column.name === 'source') === false) {
+        db.exec("ALTER TABLE caption ADD COLUMN source TEXT NOT NULL DEFAULT 'subtitle'");
+    }
     db.exec(`
-        CREATE TABLE IF NOT EXISTS caption (recordedId INTEGER NOT NULL, positionMs INTEGER NOT NULL, text TEXT NOT NULL);
-        CREATE INDEX IF NOT EXISTS caption_recordedId_positionMs ON caption(recordedId, positionMs);
+        CREATE INDEX IF NOT EXISTS caption_recordedId_source_positionMs ON caption(recordedId, source, positionMs);
         CREATE VIRTUAL TABLE IF NOT EXISTS caption_fts USING fts5(text, content='caption', content_rowid='rowid', tokenize='trigram');
         CREATE TRIGGER IF NOT EXISTS caption_ai AFTER INSERT ON caption BEGIN
             INSERT INTO caption_fts(rowid, text) VALUES (new.rowid, new.text);
@@ -50,13 +56,42 @@ export const initializeCaptionIndexDB = (filePath?: string): void => {
 };
 
 export const replaceCaptionCues = (recordedId: apid.RecordedId, cues: CaptionCue[], filePath?: string): void => {
+    replaceCaptionSource(recordedId, 'subtitle', cues, filePath);
+};
+
+export type CaptionSource = 'subtitle' | 'transcription' | 'ocr';
+
+export const replaceCaptionSource = (
+    recordedId: apid.RecordedId,
+    source: CaptionSource,
+    cues: CaptionCue[],
+    filePath?: string,
+): void => {
     const db = openDatabase(false, filePath);
     try {
         db.transaction(() => {
-            db.prepare('DELETE FROM caption WHERE recordedId = ?').run(recordedId);
-            const insert = db.prepare('INSERT INTO caption(recordedId, positionMs, text) VALUES (?, ?, ?)');
-            for (const cue of cues) insert.run(recordedId, cue.positionMs, cue.text);
+            db.prepare('DELETE FROM caption WHERE recordedId = ? AND source = ?').run(recordedId, source);
+            const insert = db.prepare('INSERT INTO caption(recordedId, positionMs, text, source) VALUES (?, ?, ?, ?)');
+            for (const cue of cues) {
+                const text = cue.text.trim();
+                if (text.length > 0 && Number.isFinite(cue.positionMs)) {
+                    insert.run(recordedId, Math.max(0, Math.trunc(cue.positionMs)), text, source);
+                }
+            }
         })();
+    } finally {
+        db.close();
+    }
+};
+
+export const hasCaptionSource = (recordedId: apid.RecordedId, source: CaptionSource, filePath?: string): boolean => {
+    const db = openDatabase(true, filePath);
+    try {
+        return (
+            db
+                .prepare('SELECT 1 AS found FROM caption WHERE recordedId = ? AND source = ? LIMIT 1')
+                .all(recordedId, source).length > 0
+        );
     } finally {
         db.close();
     }
@@ -76,7 +111,7 @@ export const listCaptionRecordedIds = (filePath?: string): apid.RecordedId[] => 
     try {
         return db
             .prepare('SELECT DISTINCT recordedId FROM caption ORDER BY recordedId')
-            .all()
+            .all<{ recordedId: number }>()
             .map(row => row.recordedId);
     } finally {
         db.close();
@@ -96,6 +131,7 @@ export const searchCaptionCues = (
     recordedId: apid.RecordedId;
     positionMs: number;
     text: string;
+    source: CaptionSource;
 }> => {
     const db = openDatabase(true, filePath);
     try {
@@ -103,19 +139,19 @@ export const searchCaptionCues = (
             if (typeof filter.recordedId === 'undefined') throw new Error('CaptionSearchNeedsRecordedFilter');
             return db
                 .prepare(
-                    'SELECT recordedId, positionMs, text FROM caption ' +
-                        "WHERE recordedId = ? AND text LIKE ? ESCAPE '!' ORDER BY positionMs LIMIT ?",
+                    'SELECT recordedId, positionMs, text, source FROM caption ' +
+                        "WHERE recordedId = ? AND text LIKE ? ESCAPE '!' ORDER BY positionMs, source LIMIT ?",
                 )
                 .all(filter.recordedId, `%${term.replace(/[!%_]/g, '!$&')}%`, filter.limit) as any;
         }
         const sql =
             typeof filter.recordedId === 'number'
-                ? 'SELECT c.recordedId, c.positionMs, c.text FROM caption_fts f ' +
+                ? 'SELECT c.recordedId, c.positionMs, c.text, c.source FROM caption_fts f ' +
                   'JOIN caption c ON c.rowid = f.rowid WHERE caption_fts MATCH ? ' +
-                  'AND c.recordedId = ? ORDER BY c.positionMs LIMIT ?'
-                : 'SELECT c.recordedId, c.positionMs, c.text FROM caption_fts f ' +
+                  'AND c.recordedId = ? ORDER BY c.positionMs, c.source LIMIT ?'
+                : 'SELECT c.recordedId, c.positionMs, c.text, c.source FROM caption_fts f ' +
                   'JOIN caption c ON c.rowid = f.rowid WHERE caption_fts MATCH ? ' +
-                  'ORDER BY c.recordedId, c.positionMs LIMIT ?';
+                  'ORDER BY c.recordedId, c.positionMs, c.source LIMIT ?';
         const stmt = db.prepare(sql);
         return (
             typeof filter.recordedId === 'number'
@@ -140,13 +176,15 @@ export const sampleCaptionCues = (
         const rows =
             sampleCount === 1
                 ? (db
-                      .prepare('SELECT positionMs, text FROM caption WHERE recordedId = ? ORDER BY positionMs LIMIT 1')
+                      .prepare(
+                          "SELECT positionMs, text FROM caption WHERE recordedId = ? AND source = 'subtitle' ORDER BY positionMs LIMIT 1",
+                      )
                       .all(recordedId) as Array<{ positionMs: number; text: string }>)
                 : (db
                       .prepare(
                           'SELECT positionMs, text FROM (' +
                               'SELECT positionMs, text, ROW_NUMBER() OVER (ORDER BY positionMs) AS rowNum, COUNT(*) OVER () AS total ' +
-                              'FROM caption WHERE recordedId = ?' +
+                              "FROM caption WHERE recordedId = ? AND source = 'subtitle'" +
                               ') WHERE rowNum = 1 OR rowNum = total OR ' +
                               '(rowNum - 1) % MAX(1, CAST((total - 1 + ? - 2) / MAX(1, ? - 1) AS INTEGER)) = 0 ' +
                               'ORDER BY positionMs LIMIT ?',
