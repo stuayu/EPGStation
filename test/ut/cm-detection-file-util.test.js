@@ -28,7 +28,8 @@ test('チャプター未作成の判定JSONや同じbase名の別動画は副フ
     const evidencePath = CmDetectionFileUtil.getEvidencePath(videoPath);
     fs.writeFileSync(evidencePath, JSON.stringify({ videoFileName: 'foo.ts', chapterWritten: false }));
     fs.writeFileSync(chapterPath, 'Amatsukaze chapter');
-    assert.deepEqual(CmDetectionFileUtil.getOwnedSidecarPaths(videoPath), []);
+    // 判定 JSON は消し、利用者のチャプターは残す
+    assert.deepEqual(CmDetectionFileUtil.getOwnedSidecarPaths(videoPath), [evidencePath]);
 
     fs.writeFileSync(evidencePath, JSON.stringify({ videoFileName: 'foo.ts', chapterWritten: true }));
     const siblingPath = path.join(directory, 'foo.mp4');
