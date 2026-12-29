@@ -44,6 +44,7 @@
 </template>
 
 <script lang="ts">
+import { compareStationScale } from '../../../../../src/util/StationScaleUtil';
 import WidgetStatus from '@/components/dashboard/widgets/WidgetStatus.vue';
 import {
     BROADCAST_WAVE_LABELS,
@@ -319,12 +320,20 @@ class UpcomingProgramsWidget extends Vue {
 
             rows.sort((a, b) => a.startAt - b.startAt);
             const bySimulcast = new Map<string, ScheduleRow>();
+            const stations = new Map(schedules.map(schedule => [schedule.channel.id, schedule.channel]));
             for (const row of rows) {
                 const key = JSON.stringify([row.wave, row.programName, row.startAt, row.endAt]);
                 const first = bySimulcast.get(key);
                 if (first) {
                     first.channelCount++;
                     first.programIds.push(...row.programIds);
+                    // 表示するのは、受信できる中で一番大規模な局
+                    if (compareStationScale(stations.get(row.channelId), stations.get(first.channelId)) < 0) {
+                        first.key = row.key;
+                        first.channelId = row.channelId;
+                        first.channelType = row.channelType;
+                        first.channelName = row.channelName;
+                    }
                 } else {
                     bySimulcast.set(key, row);
                 }
