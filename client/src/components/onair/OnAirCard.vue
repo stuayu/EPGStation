@@ -15,7 +15,7 @@
                 >
                     <div class="card-head">
                         <div class="channel-head" v-on:click="openGuideProgramDialog(item.schedule, $event)">
-                            <img v-if="typeof item.display.logoSrc !== 'undefined'" :src="item.display.logoSrc" class="channel-logo" />
+                            <img v-if="typeof item.display.logoSrc !== 'undefined' && failedLogos[item.display.logoSrc] !== true" :src="item.display.logoSrc" class="channel-logo" v-on:error="onLogoError(item.display.logoSrc)" />
                             <div class="channel-name text-subtitle-2 font-weight-black">{{ item.display.channelName }}</div>
                         </div>
                         <v-btn
@@ -54,7 +54,7 @@
                     <div class="py-2" style="cursor: pointer">
                         <div class="d-flex align-center mb-1">
                             <div v-on:click="openGuideProgramDialog(item.schedule, $event)" class="d-flex align-center flex-grow-1 channel-head">
-                                <img v-if="typeof item.display.logoSrc !== 'undefined'" :src="item.display.logoSrc" height="24" class="pr-2" />
+                                <img v-if="typeof item.display.logoSrc !== 'undefined' && failedLogos[item.display.logoSrc] !== true" :src="item.display.logoSrc" height="24" class="pr-2" v-on:error="onLogoError(item.display.logoSrc)" />
                                 <div class="pt-1 text-subtitle-1 font-weight-black channel-name">{{ item.display.channelName }}</div>
                             </div>
                             <v-btn
@@ -128,6 +128,15 @@ class OnAirCard extends Vue {
 
     // トル数が届いたら再描画する (共有キャッシュは Vue の監視対象外のため、通知で番号を進める)
     public toruRevision: number = 0;
+
+    // 読み込めなかったロゴ。壊れた画像のアイコンを出さないために img 自体を外す
+    public failedLogos: { [src: string]: boolean } = {};
+
+    public onLogoError(src: string | undefined): void {
+        if (typeof src !== 'undefined') {
+            this.failedLogos[src] = true;
+        }
+    }
 
     public created(): void {
         this.toruState.addChangeListener(this.onToruChanged);
