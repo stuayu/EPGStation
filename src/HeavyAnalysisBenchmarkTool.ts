@@ -9,6 +9,7 @@ import IVideoFileDB from './model/db/IVideoFileDB';
 import IConfiguration from './model/IConfiguration';
 import IConfigFile from './model/IConfigFile';
 import ILogger from './model/ILogger';
+import ILoggerModel from './model/ILoggerModel';
 import IVideoUtil from './model/api/video/IVideoUtil';
 import VideoUtil from './model/api/video/VideoUtil';
 import HeavyAnalysisIndexJob from './model/recorded/analysis/HeavyAnalysisIndexJob';
@@ -35,6 +36,7 @@ export interface HeavyAnalysisBenchmarkCommandResult {
     gpuUtilizationAveragePercent?: number;
     gpuUtilizationMaxPercent?: number;
     gpuUtilizationAvailable: boolean;
+    error?: string;
 }
 
 export type HeavyAnalysisReadOnlyQuery = <T>(operation: (manager: EntityManager) => Promise<T>) => Promise<T>;
@@ -127,6 +129,7 @@ export const runHeavyAnalysisBenchmarkCommand = async (
     output(`recordedId=${result.recordedId} kind=${result.kind}`);
     output(`elapsedMs=${result.elapsedMs} programDurationMs=${result.programDurationMs}`);
     output(`cpu=${cpu} gpu=${gpu}`);
+    if (result.error !== undefined) output(`error=${result.error}`);
     output(`result=${result.passed ? 'PASS' : 'FAIL'}`);
     return result.passed ? 0 : 1;
 };
@@ -264,6 +267,7 @@ export const executeHeavyAnalysisBenchmark = async (
     const cpuSamples: number[] = [];
     const gpuSamples: number[] = [];
     let completed = false;
+    let failure: string | undefined;
     try {
         sampler.start((sample: HeavyAnalysisResourceSample) => {
             if (sample.cpuPercent !== undefined) cpuSamples.push(sample.cpuPercent);
@@ -271,8 +275,9 @@ export const executeHeavyAnalysisBenchmark = async (
         });
         await runTask();
         completed = true;
-    } catch (_err: unknown) {
+    } catch (err: unknown) {
         completed = false;
+        failure = err instanceof Error ? err.message : String(err);
     } finally {
         await sampler.stop();
     }
@@ -291,6 +296,7 @@ export const executeHeavyAnalysisBenchmark = async (
         gpuUtilizationAveragePercent: gpu.average,
         gpuUtilizationMaxPercent: gpu.max,
         gpuUtilizationAvailable: gpuSamples.length > 0,
+        error: failure,
     };
     recordHeavyAnalysisBenchmark(
         config,
@@ -349,6 +355,8 @@ const run = async (): Promise<number> => {
     const { default: container } = await import('./model/ModelContainer');
     const containerSetter = await import('./model/ModelContainerSetter');
     containerSetter.set(container);
+    // 設定の読み込みがロガーを使うので、先に初期化する。無いと起動直後に終了する
+    container.get<ILoggerModel>('ILoggerModel').initialize();
     const config = container.get<IConfiguration>('IConfiguration').getConfig();
     const appRoot = path.resolve(__dirname, '..');
     const readOnly = await openHeavyAnalysisReadOnlyDatabase(config, appRoot);
@@ -363,14 +371,17 @@ const run = async (): Promise<number> => {
     }
 };
 
+/** ロガーや DB のハンドルが残るとプロセスが終わらないので、出力を流し切ってから明示的に終了する。 */
+const exitAfterFlush = (code: number): void => {
+    process.stdout.write('', () => process.stderr.write('', () => process.exit(code)));
+};
+
 if (require.main === module) {
     run()
-        .then(code => {
-            process.exitCode = code;
-        })
+        .then(exitAfterFlush)
         .catch(error => {
             const message = error instanceof Error ? error.message : 'HeavyAnalysisBenchmarkFailed';
             process.stderr.write(`${message}\n`);
-            process.exitCode = 1;
+            exitAfterFlush(1);
         });
 }

@@ -19,7 +19,7 @@ export const get: Operation = async (req, res) => {
 get.apiDoc = {
     summary: 'システム標準レイアウトの下書き・履歴取得',
     tags: ['dashboard'],
-    description: '管理者だけに公開済み標準、編集下書き、公開履歴を返す。',
+    description: '認証有効時は管理者だけに公開済み標準、編集下書き、公開履歴を返す。認証無効時は全利用者に許可する。',
     responses: {
         200: {
             description: '標準レイアウト状態',

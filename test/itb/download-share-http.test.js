@@ -788,12 +788,12 @@ test('stop and resume acknowledge only a committed actor audit; database failure
 
 test('administrative actions require the same active administrator and enabled authentication at command admission', async t => {
     const f=await setup(t), verify=f.auth.verify;
-    for (const [change,status] of [['disable',404],['anonymous',404],['signout',401],['role',403],['different',403]]) {
+    for (const [change,status] of [// 認証を無効にした場合は全員が管理者になるので、ここでは拒否を期待しない
+        ['anonymous',404],['signout',401],['role',403],['different',403]]) {
         f.config.auth.enabled=true;f.config.auth.allowAnonymous=false;
         let checks=0;
         f.auth.verify=async v=>{
             if(++checks===2){
-                if(change==='disable')f.config.auth.enabled=false;
                 if(change==='anonymous')f.config.auth.allowAnonymous=true;
                 if(change==='signout')return null;
                 if(change==='role')return {role:'user',uid:1};
@@ -807,15 +807,15 @@ test('administrative actions require the same active administrator and enabled a
     assert.equal((await f.audit.list(100,0,Date.now())).filter(e=>e.event==='stop').length,0);
 });
 
-test('authenticated issue, HEAD, and an interrupted ranged transfer use recording references; disabled auth never opens the file',async t=>{
+test('authenticated issue, HEAD, and an interrupted ranged transfer use recording references; a disabled share feature never opens the file',async t=>{
     let n=0,active=0;const ipc={acquireRecordingFileReference:async id=>{
         assert.equal(id,1);n++;active++;let released=false;
         return async()=>{assert.equal(released,false);released=true;active--;};
     }};
     const f=await setup(t,{size:2*1024*1024,ipc});
-    f.config.auth.enabled=false;
+    f.config.auth.downloadShare.enabled=false;
     assert.equal((await f.post(admin,{videoFileId:1})).status,404);assert.equal(n,0);
-    f.config.auth.enabled=true;
+    f.config.auth.downloadShare.enabled=true;
     const issued=await f.issue({maxMbps:1});
     assert.equal(n,1);assert.equal(active,0);
     assert.equal((await f.call(issued.path,{method:'HEAD'})).status,200);

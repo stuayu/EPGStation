@@ -9,8 +9,7 @@ import container from '../../../ModelContainer';
 import * as api from '../../api';
 
 /**
- * 接続テストの認可。設定系 API (settings/system/dtcp-source) と同じ順序で判定する。
- * 認証が無効な環境では、外部へ認証を試す API を開けないため 403 にする。
+ * 接続テストの認可。認証が無効なら管理者相当として通し、設定機能の有効判定は維持する。
  * @return 拒否するなら応答の code と message、許可なら null
  */
 export function decideToruTestAccess(input: {
@@ -18,9 +17,10 @@ export function decideToruTestAccess(input: {
     user: { role: string } | null;
     systemSettingsEnabled: boolean;
 }): { code: number; message: string } | null {
-    if (input.authEnabled === false) return { code: 403, message: 'Forbidden' };
-    if (input.user === null) return { code: 401, message: 'Unauthorized' };
-    if (input.user.role !== 'admin') return { code: 403, message: 'Forbidden' };
+    if (input.authEnabled) {
+        if (input.user === null) return { code: 401, message: 'Unauthorized' };
+        if (input.user.role !== 'admin') return { code: 403, message: 'Forbidden' };
+    }
     if (input.systemSettingsEnabled === false) return { code: 404, message: 'SystemSettingsFeatureIsDisabled' };
     return null;
 }
@@ -53,7 +53,7 @@ export const post: Operation = async (req, res) => {
 };
 
 post.apiDoc = {
-    summary: 'トル数の認証情報で接続を試す (管理者のみ)',
+    summary: 'トル数の認証情報で接続を試す (認証有効時は管理者のみ)',
     tags: ['schedules'],
     description:
         '入力中の値で Torne へ 1 回だけ接続を試す。値は保存しない。伏せ字・未送信の項目は保存済みの値を使う。結果は成功・認証失敗・通信失敗と理由の種類だけを返す。',
@@ -68,7 +68,7 @@ post.apiDoc = {
         },
         400: { description: '認証情報が空' },
         401: { description: '未ログイン' },
-        403: { description: '管理者ではない、または認証が無効' },
+        403: { description: '認証有効時に管理者ではない' },
         404: { description: '機能が無効' },
         429: { description: '試行の間隔制限中' },
         default: { description: '失敗' },

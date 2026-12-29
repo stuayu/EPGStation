@@ -176,13 +176,14 @@ test('TorneClient の失敗分類は HTTP 状態と通信の種類だけで決�
     assert.equal(new TorneRequestFailure('auth').message, 'Torne count request failed');
 });
 
-test('接続テストは管理者だけ、認証が無効な環境は 403、機能が無効なら 404', () => {
+test('接続テストは認証無効なら許可し、認証有効時は管理者だけ、機能無効は 404', () => {
     const admin = { role: 'admin' };
     assert.equal(decideToruTestAccess({ authEnabled: true, user: admin, systemSettingsEnabled: true }), null);
-    assert.deepEqual(decideToruTestAccess({ authEnabled: false, user: null, systemSettingsEnabled: true }), { code: 403, message: 'Forbidden' });
+    assert.equal(decideToruTestAccess({ authEnabled: false, user: null, systemSettingsEnabled: true }), null);
     assert.deepEqual(decideToruTestAccess({ authEnabled: true, user: null, systemSettingsEnabled: true }), { code: 401, message: 'Unauthorized' });
     assert.deepEqual(decideToruTestAccess({ authEnabled: true, user: { role: 'user' }, systemSettingsEnabled: true }), { code: 403, message: 'Forbidden' });
     assert.deepEqual(decideToruTestAccess({ authEnabled: true, user: admin, systemSettingsEnabled: false }), { code: 404, message: 'SystemSettingsFeatureIsDisabled' });
+    assert.deepEqual(decideToruTestAccess({ authEnabled: false, user: null, systemSettingsEnabled: false }), { code: 404, message: 'SystemSettingsFeatureIsDisabled' });
 });
 
 test('接続テストのパスは管理者 API として判定される', () => {

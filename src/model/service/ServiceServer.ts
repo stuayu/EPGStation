@@ -396,6 +396,13 @@ class ServiceServer implements IServiceServer {
             express.static(this.config.thumbnailStorageRoot || this.config.thumbnail, this.getStaticOptions()),
         );
 
+        // 配信のファイル名は次の配信でも使い回す。CDN やブラウザに残ると、古い初期化セグメントを
+        // 読んで再生できなくなるので保存させない (Cloudflare は指定が弱いと 4 時間に書き換える)
+        this.app.use(this.createUrl('/streamfiles'), (_req, res, next) => {
+            res.setHeader('Cache-Control', 'no-store');
+            next();
+        });
+
         // in-memory HLS (ディスクに書き出さないライブ / 録画済み HLS 配信)
         // メモリストアに存在しないファイルは next() で従来のディスク配信 (express.static) へフォールバックする
         this.app.get(this.createUrl('/streamfiles/:filename'), (req, res, next) => {

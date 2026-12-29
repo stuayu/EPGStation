@@ -91,6 +91,7 @@ export default class AuthModel implements IAuthModel {
                 providers: [],
                 allowSignUp: false,
                 allowAnonymous: false,
+                downloadShareEnabled: this.configuration.getConfig().auth?.downloadShare?.enabled === true,
             };
         }
         const initialized = (await this.db.count()) > 0;

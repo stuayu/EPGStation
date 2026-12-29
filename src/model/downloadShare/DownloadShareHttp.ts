@@ -33,6 +33,20 @@ const tokenPattern = /^[A-Za-z0-9_-]{43}$/u;
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const positive = (value: string): number =>
     /^\d+$/u.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
+export const isDownloadShareEnabled = (
+    authEnabled: boolean,
+    authConfig: { allowAnonymous?: boolean; downloadShare?: { enabled?: boolean } } | undefined,
+): boolean =>
+    (authEnabled === false || authConfig?.allowAnonymous === false) && authConfig?.downloadShare?.enabled === true;
+
+export const decideDownloadShareAdminActor = (
+    authEnabled: boolean,
+    payload: { uid: number; role: string } | null,
+): { uid: number; role: string } | null => {
+    if (!authEnabled) return { uid: 0, role: 'admin' };
+    return payload === null ? null : { uid: payload.uid, role: payload.role };
+};
+
 const noStore = (res: Response): void => {
     res.set({
         'Cache-Control': 'private, no-store, no-cache, max-age=0, no-transform',
@@ -123,11 +137,14 @@ export default class DownloadShareHttp {
 
     private enabled(): boolean {
         const config = this.configuration.getConfig();
-        return (
-            this.auth.isEnabled() &&
-            config.auth?.allowAnonymous === false &&
-            config.auth.downloadShare?.enabled === true
-        );
+        return isDownloadShareEnabled(this.auth.isEnabled(), config.auth);
+    }
+
+    /** 認証無効時は前段の認証を信頼する合成管理者を使う (ID 0 は共有記録の system actor)。 */
+    private async adminActor(cookie: string | undefined): Promise<{ uid: number; role: string } | null> {
+        const authEnabled = this.auth.isEnabled();
+        const payload = authEnabled ? await this.auth.verify(readCookie(cookie, SESSION_COOKIE_NAME)) : null;
+        return decideDownloadShareAdminActor(authEnabled, payload);
     }
 
     private trafficConfig() {
@@ -357,7 +374,7 @@ export default class DownloadShareHttp {
     }
 
     private async admin(req: Request, res: Response, suffix: string): Promise<void> {
-        const payload = await this.auth.verify(readCookie(req.headers.cookie, SESSION_COOKIE_NAME));
+        const payload = await this.adminActor(req.headers.cookie);
         if (payload === null) {
             deny(res, 401);
             return;
@@ -420,7 +437,7 @@ export default class DownloadShareHttp {
                 deny(res, 404);
                 return;
             }
-            const current = await this.auth.verify(readCookie(req.headers.cookie, SESSION_COOKIE_NAME));
+            const current = await this.adminActor(req.headers.cookie);
             if (!this.enabled()) {
                 deny(res, 404);
                 return;

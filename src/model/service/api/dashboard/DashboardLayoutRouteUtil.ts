@@ -48,18 +48,30 @@ export async function getDashboardLayoutResponse(
     };
 }
 
-export async function requireDashboardAdmin(req: Request, res: Response): Promise<number | null> {
+export type DashboardAdminDecision =
+    | { allowed: true; adminId: number | null }
+    | { allowed: false; code: 401 | 403; message: 'DashboardLayoutAdminRequired' };
+
+export function decideDashboardAdminAccess(
+    authEnabled: boolean,
+    user: { id: number; role: string } | null,
+): DashboardAdminDecision {
+    if (!authEnabled) return { allowed: true, adminId: null };
+    if (user === null) return { allowed: false, code: 401, message: 'DashboardLayoutAdminRequired' };
+    if (user.role !== 'admin') return { allowed: false, code: 403, message: 'DashboardLayoutAdminRequired' };
+    return { allowed: true, adminId: user.id };
+}
+
+export async function requireDashboardAdmin(req: Request, res: Response): Promise<{ adminId: number | null } | null> {
     const auth = container.get<IAuthModel>('IAuthModel');
-    if (auth.isEnabled() === false) {
-        api.responseError(res, { code: 403, message: 'DashboardLayoutAdminRequired' });
+    const authEnabled = auth.isEnabled();
+    const status = authEnabled ? await auth.getStatus(readCookie(req.headers.cookie, SESSION_COOKIE_NAME)) : null;
+    const decision = decideDashboardAdminAccess(authEnabled, status?.user ?? null);
+    if (!decision.allowed) {
+        api.responseError(res, { code: decision.code, message: decision.message });
         return null;
     }
-    const status = await auth.getStatus(readCookie(req.headers.cookie, SESSION_COOKIE_NAME));
-    if (status.user?.role !== 'admin') {
-        api.responseError(res, { code: status.user === null ? 401 : 403, message: 'DashboardLayoutAdminRequired' });
-        return null;
-    }
-    return status.user.id;
+    return { adminId: decision.adminId };
 }
 
 export function respondDashboardLayoutError(res: Response, error: unknown): void {
