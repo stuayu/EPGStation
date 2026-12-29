@@ -6,7 +6,7 @@ import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { isOfflineStartup } from '@/util/OfflineStartup';
 import { normalizeSeriesTitleForGuide } from '@/util/SeriesTitleNormalizer';
 import { resolveSingleStationAppend } from '@/util/GuideAppendPolicy.mjs';
-import { getToruLevelClass, getToruLevelIcon, formatToruCount, getToruLevelLabel, resolveGuideToruMode, shouldOmitToruForCell } from '@/util/ToruDisplayUtil.mjs';
+import { getToruLevelClass, formatToruCount, getToruLevelLabel, resolveGuideToruMode, shouldOmitToruForCell } from '@/util/ToruDisplayUtil.mjs';
 import { ToruGuideDisplayMode } from '@/util/ToruDisplayTypes';
 import { ToruCountItem } from '../../api/toru/ToruTypes';
 import { inject, injectable } from 'inversify';
@@ -575,7 +575,7 @@ class GuideState implements IGuideState {
         const durationMin = Number(element.getAttribute('data-duration-min') ?? NaN);
         const isReserved = Number.isFinite(programId) && this.isReservedForToru(programId);
         const view = resolveGuideToruMode(this.toruDisplayMode, item, isReserved);
-        const old = element.querySelector(':scope > .toru');
+        const old = element.querySelector('.toru');
         element.classList.toggle('toru-popular', view.visible && view.emphasized);
 
         if (view.visible === false || item === undefined || shouldOmitToruForCell(durationMin)) {
@@ -583,30 +583,28 @@ class GuideState implements IGuideState {
             return;
         }
 
-        const toruEl = old !== null ? (old as HTMLElement) : document.createElement('div');
+        const toruEl = old !== null ? (old as HTMLElement) : document.createElement('span');
         toruEl.setAttribute('class', `toru ${getToruLevelClass(item.popularityLevel)}`);
         const levelLabel = getToruLevelLabel(item.popularityLevel);
         toruEl.setAttribute('title', levelLabel === '' ? `トル数 ${formatToruCount(item.count)}` : `トル数 ${formatToruCount(item.count)} (${levelLabel})`);
         toruEl.setAttribute('aria-label', toruEl.getAttribute('title') ?? '');
         if (old === null) {
-            const icon = document.createElement('i');
-            icon.setAttribute('class', `mdi ${getToruLevelIcon(item.popularityLevel)} toru-icon`);
-            icon.setAttribute('aria-hidden', 'true');
-            const text = document.createElement('span');
-            text.setAttribute('class', 'toru-count');
-            toruEl.appendChild(icon);
-            toruEl.appendChild(text);
+            const count = document.createElement('span');
+            count.setAttribute('class', 'toru-count');
+            const unit = document.createElement('span');
+            unit.setAttribute('class', 'toru-unit');
+            unit.textContent = 'トル';
+            toruEl.appendChild(count);
+            toruEl.appendChild(unit);
         }
         const countEl = toruEl.querySelector('.toru-count');
         if (countEl !== null) countEl.textContent = formatToruCount(item.count);
-        const iconEl = toruEl.querySelector('.toru-icon');
-        if (iconEl !== null) iconEl.setAttribute('class', `mdi ${getToruLevelIcon(item.popularityLevel)} toru-icon`);
 
         if (old === null) {
-            // 番組名・時刻の直後に置く (表示優先順位: 番組名 > 時刻 > 予約 > トル数 > 概要)
+            // 時刻の行の右端に置き、番組名と概要の行数を減らさない (KonomiTV の番組表と同じ配置)
             const timeEl = element.querySelector(':scope > .time');
             if (timeEl !== null) {
-                timeEl.after(toruEl);
+                timeEl.appendChild(toruEl);
             } else {
                 element.appendChild(toruEl);
             }
