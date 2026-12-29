@@ -187,7 +187,9 @@ test('判定キー: 番組名・説明・時刻・ジャンルが同じなら一
     assert.equal(rankingBroadcastKey(base(2, 202)), same);
     assert.notEqual(rankingBroadcastKey(base(2, 202, { description: '別' })), same);
     assert.notEqual(rankingBroadcastKey(base(2, 202, { endAt: END + 1 })), same);
-    assert.notEqual(rankingBroadcastKey(base(2, 202, { genre1: 1 })), same);
+    // 局ごとに書き方が違う詳細・ジャンル・字幕などの記号は見ない (全国のトル数合算と揃える)
+    assert.equal(rankingBroadcastKey(base(2, 202, { genre1: 1, extended: '局ごとの告知' })), same);
+    assert.equal(rankingBroadcastKey(base(2, 202, { name: `${base(1, 101).name}[字][二][デ]` })), same);
     assert.notEqual(rankingBroadcastKey(base(1, 101, { description: null })), same);
 });
 
