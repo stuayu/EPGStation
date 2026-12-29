@@ -2196,7 +2196,7 @@ Content-Type: application/json
 GET /api/heavy-analysis-benchmarks/{jobId}
 ```
 
-`status` が `completed` かつ `passed` が `true` で、`elapsedMs` が `programDurationMs` の半分以下のときだけ、その種類を有効にできます。D1 と D2 は別々に試験します。結果は拠点ローカルの `data/d12-analysis-benchmark.json` に設定のハッシュと時間だけを保存します。コマンド、引数、ffmpeg 設定を変えると再試験が必要です。試験は通常の解析キューで実行し、生成した文字列は索引へ保存しません。API は認証が有効な環境の管理者だけが使えます。ジョブ状況は Operator の再起動後に消えます。**現在の試験結果は所要時間だけで、CPU / GPU 使用率は測定しません。**
+`status` が `completed` かつ `passed` が `true` で、`elapsedMs` が `programDurationMs` の半分以下のときだけ、その種類を有効にできます。CPU / GPU 使用率は合否判定に使いません。D1 と D2 は別々に試験します。試験実行中は 2 秒間隔で標本を取り、状態 API に平均と最大 (%) を返します。CPU は `os.cpus()` の時間差分から計算するホスト全体の使用率です。GPU は `nvidia-smi` が使える NVIDIA GPU のみ対応し、複数 GPU がある場合は各標本で最も高い値を使います。`gpuUtilizationAvailable` が `false` の場合は GPU 値を返しません。NVIDIA 以外の GPU は未対応です。結果は拠点ローカルの `data/d12-analysis-benchmark.json` に設定のハッシュ、時間、取得できた使用率を保存します。以前の使用率項目がない保存結果も読み込めます。コマンド、引数、ffmpeg 設定を変えると再試験が必要です。試験は通常の解析キューで実行し、生成した文字列は索引へ保存しません。API は認証が有効な環境の管理者だけが使えます。ジョブ状況は Operator の再起動後に消えます。
 
 検索結果には「字幕」「文字起こし」「OCR テロップ」の由来を表示します。録画字幕を使う AI 補助は従来どおり字幕由来の行だけを読みます。
 
