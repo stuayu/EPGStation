@@ -7,6 +7,33 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## 2026-12-29: AI 自然文検索・番組要約・録画字幕への質問 (C7)
+
+- **何をしたか**: 自然文を番組検索条件に変換し、番組・録画を要約し、録画字幕について質問できる `/ai-assist` 画面と API を追加した。各機能は既定で無効。送信前の確認内容と宛先を表示し、確認後の本文・宛先・モデルが変われば送信を止める。字幕は既存の `data/caption-index.sqlite` から時刻付きで間引き、上限文字数を超えない範囲だけ使う。
+- **安全・上限**: API キーは設定画面から保存すると `ISecretCrypto` で暗号化し、環境変数は各項目で優先する。API キー・送信本文・応答本文はブラウザー応答やログへ出さない。自然文検索と編集後の条件は許可した検索フィールド・登録済み局 ID だけを検証して通常検索へ渡し、録画予約やルールを AI 応答だけで作らない。東京日付で全機能共通の日次上限を `app_setting` へ CAS 保存する。
+- **実装場所**: `src/model/aiAssist/`、`src/model/service/api/ai-assist/`、`src/model/series/LlmTitleExtractor.ts` (共通 Chat Completions transport)、`client/src/views/AiAssist.vue`、`client/src/components/aiAssist/AiAssistDisclosure.vue`、`src/model/config/ConfigSchema.ts`、両 YAML テンプレート、`doc/conf-manual.md`
+- **注意点**: 番組情報・字幕の要約結果は Vue のテキスト表示だけで扱い、検索条件もサーバーで再検証する。外部 API の実呼び出し・E2E・実ブラウザでの操作はこの変更では実施していない。
+## 2026-12-29: 番組詳細から遅れネット局を選べるようにした (B1 step 3)
+
+- **背景**: 番組表・検索・ランキングから開いた番組詳細で、系列局や受信可能な NW 局の遅れネットも録画先に選べるようにする。
+- **何をしたか**: 既存の alternatives API が同時放送に加えて、対象番組の前後 8 日にある保存済み番組表を局単位で検索する。保存済みシリーズ・話数の一致を「確実」、番組名・説明・放送時間の一致を「候補」として根拠と日時を返す。録画予約の初期値は対象番組のままにする。
+- **実装場所**: `ProgramAlternativesApiModel`、`ProgramDialog`、`GuideProgramDialogState`、`api.yml` / `api.d.ts`。
+- **注意点**: 実ブラウザ、360px 実測、実環境での候補精度と予約操作は未検証。
+## 2026-12-29: L 字放送の情報帯を切り落として映像を拡大する (計画 D5)
+
+- **背景**: L 字放送は画面の左・下などに情報帯が出るため、映像の見える部分が小さくなる。
+- **何をしたか**: 再生画面の DPlayer 設定メニューに「L 字クロップ」(オン・オフ)、切り取り量 (5〜25%)、情報帯の位置 (左と下 / 左と上 / 右と下 / 右と上) を追加した。既定はオフ。選択は端末ごとに localStorage へ保存する (同期しない)。有効のときは映像の要素だけに `transform` を当てて拡大し、字幕・コメントの層は拡大しない。
+- **データ放送との関係**: データ放送が映像枠を BML ブラウザへ移している間は切り取りを外し、戻ったときに当て直す。BML 側の縮小とは重ねない。
+- **実装場所**: `src/util/LShapeCropUtil.ts` (計算)、`client/src/components/video/BaseVideo.ts` (メニューと適用)、`DataBroadcastingManager.ts` (映像枠の移動イベント)、設定モデル。
+- **注意点**: ネイティブ再生は映像をネイティブ側の面に描くため、Web 側の transform が効かない。切り取りはネイティブ再生では出さない。実機・実ブラウザでの見え方、字幕の位置が切り取り後の映像と合うかは未検証。
+## 2026-12-29: 視聴数ランキングを追加した (計画 D6)
+
+- **背景**: 複数ユーザーで使う拠点で、よく見られている録画を一覧したい。視聴履歴は録画ファイル単位の 1 行で、回数を持っていなかった。
+- **何をしたか**: 視聴履歴に `viewCount` (視聴完了回数) を足した。位置の保存で状態が完了 (`watched`) へ遷移したときだけ 1 増やし、完了済みの行の定期保存では増やさない。加算は保存と同じトランザクションで行い、条件 `status <> 'watched'` を DB 側で判定する。`GET /api/watch-history/ranking` は録画ごとの回数を集計し、回数の多い順・最後に見た新しい順・録画 ID の大きい順で並べる。同じ回数は同順位にする (1, 2, 2, 4)。録画中の録画と回数 0 の録画は含めない。返すのは順位・回数・録画情報だけで、利用者や視聴箇所は含めない。ダッシュボードに「視聴数ランキング」ウィジェットを追加した。既定の配置には入れない。視聴履歴機能が無効なら 404 を返し、ウィジェットは「機能が無効」と表示する。
+- **migration**: SQLite / MySQL / PostgreSQL に `1798700100000-WatchHistoryViewCount` を追加した。既存の完了行は 1 として数える。それ以前の回数は分からないため、既存の録画は実際より少なく出る。
+- **実装場所**: `src/model/db/WatchHistoryDB.ts` (`upsert` の加算、`findViewCountsByRecorded`)、`src/model/api/video/ViewRanking.ts` (順位付け)、`src/model/api/video/WatchHistoryApiModel.ts`、`src/model/service/api/watch-history/ranking.ts`、`client/src/components/dashboard/widgets/ViewRankingWidget.vue`、`src/shared/dashboard/DashboardWidgetRegistry.ts`。
+- **注意点**: 回数は「完了」の回数で、途中で止めた再生は数えない。ウィジェットは表示時に取得するだけで、録画の追加・完了の変化では自動で更新しない。実機・3 種の DB 上での migration と、ブラウザでの表示は未検証 (SQLite のみ自動試験)。
+
 ## 2026-12-29: 録画のシーンサーチを追加した (計画 C2)
 
 - **背景**: 再生位置を画像で探し、録画のシーン一覧から移動できるようにする。

@@ -320,6 +320,12 @@ import ISeriesMetadataFiller from './series/ISeriesMetadataFiller';
 import SeriesMetadataFiller from './series/SeriesMetadataFiller';
 import ILlmTitleExtractor from './series/ILlmTitleExtractor';
 import LlmTitleExtractor from './series/LlmTitleExtractor';
+import IAiAssistProvider from './aiAssist/IAiAssistProvider';
+import OpenAiCompatibleChatClient from './aiAssist/OpenAiCompatibleChatClient';
+import IAiAssistService from './aiAssist/IAiAssistService';
+import AiAssistService from './aiAssist/AiAssistService';
+import IAiAssistCaptionSource from './aiAssist/IAiAssistCaptionSource';
+import AiAssistCaptionSource from './aiAssist/AiAssistCaptionSource';
 import IAnnictProvider from './metadata/annict/IAnnictProvider';
 import AnnictProvider from './metadata/annict/AnnictProvider';
 import IAnnictSyncQueueModel from './metadata/annict/IAnnictSyncQueueModel';
@@ -580,6 +586,9 @@ export const set = (container: Container): void => {
     container.bind<IWorkDictionary>('IWorkDictionary').to(WorkDictionary).inSingletonScope();
     container.bind<ISeriesMetadataFiller>('ISeriesMetadataFiller').to(SeriesMetadataFiller).inSingletonScope();
     container.bind<ILlmTitleExtractor>('ILlmTitleExtractor').to(LlmTitleExtractor).inSingletonScope();
+    container.bind<IAiAssistProvider>('IAiAssistProvider').to(OpenAiCompatibleChatClient).inSingletonScope();
+    container.bind<IAiAssistService>('IAiAssistService').to(AiAssistService).inSingletonScope();
+    container.bind<IAiAssistCaptionSource>('IAiAssistCaptionSource').to(AiAssistCaptionSource).inSingletonScope();
     container.bind<IAnnictProvider>('IAnnictProvider').to(AnnictProvider).inSingletonScope();
     container.bind<IAnnictSyncQueueModel>('IAnnictSyncQueueModel').to(AnnictSyncQueueModel).inSingletonScope();
     container

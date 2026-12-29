@@ -901,6 +901,65 @@ seriesLlm:
 
 ---
 
+### aiAssist
+
+#### AI による検索・番組要約・録画字幕への質問
+
+OpenAI 互換 Chat Completions API を使い、自然文を既存の番組検索条件へ変換し、番組を要約し、録画字幕について質問できる。各機能は個別に有効化する必要があり、既定では全て無効。外部サービスを指定した場合、送信内容はそのサービスへ送られる。
+
+| 機能 | 有効にしたときに送るもの | 送らないもの |
+| --- | --- | --- |
+| `naturalSearch` | 利用者の入力文、検索条件を作るための放送局名・ジャンル名 | 番組表、録画一覧、視聴履歴 |
+| `programSummary` | 選択した番組の番組名・説明・詳細・放送局名・放送日時、利用者が入力した要約への希望。録画を選んだ場合は、その録画の字幕索引から取り出した字幕テキスト | 映像・音声・画像、ほかの録画 |
+| `recordedQuestion` | 質問文と、選択した録画 1 件の字幕索引から取り出した時刻付き字幕テキスト | 映像・音声・画像、ほかの録画 |
+
+どの機能も利用者のアカウント情報、EPGStation の設定や資格情報は送らない。`apiKey` を設定した場合は、選択した AI 接続先へ認証用 Authorization ヘッダーとして送る (キーの値はブラウザー応答・ログへ出さない)。録画に関する送信元は選択した録画だけで、音声を外部の文字起こし API へ送る機能はない。入力文と字幕には番組情報などの外部テキストが含まれ得るため、接続先とモデルの扱いを確認してから有効化すること。送信前には画面で実際のメッセージを確認できる。AI の応答はテキストとして表示し、予約やルールは自動作成しない。
+
+`url` は OpenAI 互換 API のベース URL、`model` はモデル名、`apiKey` は任意の認証キー、`timeoutMs` は応答待ちの上限。ローカルの Ollama などでは通常 API キーを省略できる。設定画面から登録した API キーは `ISecretCrypto` で暗号化して `app_setting` に保存し、ブラウザーの応答には返さない。環境変数で指定した項目は config.yml や画面表示より優先され、API キーも表示されない。
+
+| プロパティ | 種類 | 既定値 | 説明 |
+| --- | --- | --- | --- |
+| `naturalSearch.enabled` | boolean | `false` | 自然文検索を有効にする |
+| `programSummary.enabled` | boolean | `false` | 番組要約を有効にする |
+| `recordedQuestion.enabled` | boolean | `false` | 録画字幕への質問を有効にする |
+| 各機能の `url` | string | - | OpenAI 互換 API のベース URL |
+| 各機能の `model` | string | - | モデル名 |
+| 各機能の `apiKey` | string | - | API キー。ローカル API では通常不要 |
+| 各機能の `timeoutMs` | number | `30000` | 1 回の要求のタイムアウト |
+| `maxCallsPerDay` | number | `20` | 全機能を合算した 1 日あたりの呼び出し上限 |
+| `maxInputChars` | number | `12000` | 1 回に送る入力の文字数上限 |
+| `maxCaptionChars` | number | `10000` | 1 回に送る字幕テキストの文字数上限 |
+| `allowNonAdmin` | boolean | `false` | 認証有効時、管理者以外のログイン利用者にも許可する |
+
+例として自然文検索だけをローカル API で有効にする場合:
+
+```yaml
+aiAssist:
+    naturalSearch:
+        enabled: true
+        url: 'http://localhost:11434/v1'
+        model: 'qwen2.5:7b-instruct'
+        timeoutMs: 30000
+```
+
+認証有効時は既定で管理者のみ利用できる。利用者にも許可する場合は `allowNonAdmin: true` にする。1 日あたりの上限は Tokyo の日付で数え、上限へ達するとその日の要求を拒否する。
+
+次の環境変数は個別の設定項目を上書きする。機能名は `NATURAL_SEARCH`、`PROGRAM_SUMMARY`、`RECORDED_QUESTION`。
+
+| 環境変数 | 上書きする項目 |
+| --- | --- |
+| `EPGSTATION_AIASSIST_<FEATURE>_ENABLED` | 各機能の有効・無効 |
+| `EPGSTATION_AIASSIST_<FEATURE>_URL` | 各機能の接続先 URL |
+| `EPGSTATION_AIASSIST_<FEATURE>_MODEL` | 各機能のモデル名 |
+| `EPGSTATION_AIASSIST_<FEATURE>_API_KEY` | 各機能の API キー |
+| `EPGSTATION_AIASSIST_<FEATURE>_TIMEOUT_MS` | 各機能のタイムアウト |
+| `EPGSTATION_AIASSIST_MAX_CALLS_PER_DAY` | 全機能の 1 日あたり上限 |
+| `EPGSTATION_AIASSIST_MAX_INPUT_CHARS` | 1 回の入力文字数上限 |
+| `EPGSTATION_AIASSIST_MAX_CAPTION_CHARS` | 字幕テキストの文字数上限 |
+| `EPGSTATION_AIASSIST_ALLOW_NON_ADMIN` | 管理者以外への許可 |
+
+---
+
 ### seriesRepair
 
 #### 既存録画のシリーズ情報の自動補完

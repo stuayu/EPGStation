@@ -23,7 +23,7 @@ const base = (id, channelId, overrides = {}) => ({
  * 判定に使う依存を差し替えて作る。findSameTime は渡された行をそのまま返す
  * (時刻での絞り込みは DB の役目。ここでは判定ロジックだけを見る)
  */
-function createModel(rows, { reserves = [], recorded = [] } = {}) {
+function createModel(rows, { reserves = [], recorded = [], links = new Map(), channels = [] } = {}) {
     const calls = { findSameTime: [] };
     const programs = {
         findId: async id => rows.find(row => row.id === id) ?? null,
@@ -31,6 +31,14 @@ function createModel(rows, { reserves = [], recorded = [] } = {}) {
             calls.findSameTime.push([startAt, endAt]);
             return rows.filter(row => row.startAt === startAt && row.endAt === endAt);
         },
+        findByTitleKeyword: async (channelIds, from, to, keyword) =>
+            rows.filter(
+                row =>
+                    channelIds.includes(row.channelId) &&
+                    row.startAt >= from &&
+                    row.startAt <= to &&
+                    (row.halfWidthName ?? row.name).toLowerCase().includes(keyword),
+            ),
     };
     const reserveDB = { findProgramIds: async ids => reserves.filter(row => ids.includes(row.programId)) };
     const recordedDB = { findProgramIds: async ids => recorded.filter(row => ids.includes(row.programId)) };
@@ -40,7 +48,15 @@ function createModel(rows, { reserves = [], recorded = [] } = {}) {
             return row === undefined ? null : { ...row };
         },
     };
-    return { model: new ProgramAlternativesApiModel(programs, reserveDB, recordedDB, schedules), calls };
+    const channelDB = {
+        findId: async id => channels.find(channel => channel.id === id) ?? null,
+        findAll: async () => channels,
+    };
+    const affiliation = {
+        getAffiliation: ({ networkId }) => networkId === 1 ? { id: 'ntv', name: '日テレ系', order: 1 } : null,
+    };
+    const programSeries = { get: async id => links.get(id) ?? null };
+    return { model: new ProgramAlternativesApiModel(programs, reserveDB, recordedDB, schedules, channelDB, affiliation, programSeries), calls };
 }
 
 test('同じ番組名・説明・ジャンル・時刻の別局の放送を同時放送の候補にする', async () => {
@@ -49,7 +65,65 @@ test('同じ番組名・説明・ジャンル・時刻の別局の放送を同�
     const result = await model.get(1, false);
     assert.deepEqual(result.items.map(item => item.channelId), [101, 202]);
     assert.deepEqual(result.items.map(item => item.program.id), [1, 2]);
+    assert.deepEqual(result.items.map(item => item.relation), ['simulcast', 'simulcast']);
     assert.deepEqual(calls.findSameTime, [[START, END]]);
+});
+
+test('保存済みシリーズと話数が一致する遅れネットを確実として返す', async () => {
+    const target = base(1, 101, { name: '作品 第1話', description: '本編' });
+    const delayed = base(2, 202, { name: '作品 第1話', description: '別表記', startAt: START + 86_400_000, endAt: END + 86_400_000 });
+    const channels = [
+        { id: 101, networkId: 1, channelType: 'GR', name: 'キー局' },
+        { id: 202, networkId: 1, channelType: 'GR', name: '系列局' },
+    ];
+    const links = new Map([[1, { seriesId: 9, episodeId: 4 }], [2, { seriesId: 9, episodeId: 4 }]]);
+    const { model } = createModel([target, delayed], { channels, links });
+    const result = await model.get(1, false);
+    assert.deepEqual(result.items.map(item => [item.program.id, item.relation, item.certainty, item.evidence]), [
+        [1, 'simulcast', null, null],
+        [2, 'delayed', 'certain', '話数が一致'],
+    ]);
+});
+
+test('番組名・説明・長さだけで一致する遅れネットは候補として返す', async () => {
+    const target = base(1, 101, { name: '作品 第1話', description: '本編' });
+    const delayed = base(2, 202, { name: '作品 第1話', description: '本編', startAt: START + 86_400_000, endAt: END + 86_400_000 });
+    const channels = [
+        { id: 101, networkId: 1, channelType: 'GR', name: 'キー局' },
+        { id: 202, networkId: 1, channelType: 'GR', name: '系列局' },
+    ];
+    const { model } = createModel([target, delayed], { channels });
+    const result = await model.get(1, false);
+    assert.deepEqual(result.items.map(item => [item.program.id, item.certainty, item.evidence]), [
+        [1, null, null],
+        [2, 'candidate', '番組名と説明が一致'],
+    ]);
+});
+
+test('説明が空の場合は番組名と長さだけを候補にする', async () => {
+    const target = base(1, 101, { name: '作品 第1話', description: null });
+    const delayed = base(2, 202, { name: '作品 第1話', description: null, startAt: START + 86_400_000, endAt: END + 86_400_000 });
+    const channels = [
+        { id: 101, networkId: 1, channelType: 'GR', name: 'キー局' },
+        { id: 202, networkId: 1, channelType: 'GR', name: '系列局' },
+    ];
+    const { model } = createModel([target, delayed], { channels });
+    const result = await model.get(1, false);
+    assert.deepEqual(result.items.map(item => [item.program.id, item.certainty, item.evidence]), [
+        [1, null, null],
+        [2, 'candidate', '番組名と長さが一致'],
+    ]);
+});
+
+test('遅れネット候補は放送時間の長さが違えば返さない', async () => {
+    const target = base(1, 101, { name: '作品 第1話', description: '本編' });
+    const delayed = base(2, 202, { name: '作品 第1話', startAt: START + 86_400_000, endAt: END + 86_400_000 + 60_000 });
+    const channels = [
+        { id: 101, networkId: 1, channelType: 'GR', name: 'キー局' },
+        { id: 202, networkId: 1, channelType: 'GR', name: '系列局' },
+    ];
+    const { model } = createModel([target, delayed], { channels });
+    assert.deepEqual((await model.get(1, false)).items, []);
 });
 
 test('説明が違う番組は候補にしない', async () => {
@@ -58,11 +132,11 @@ test('説明が違う番組は候補にしない', async () => {
     assert.deepEqual((await model.get(1, false)).items, []);
 });
 
-test('開始・終了時刻が違う番組は候補にしない', async () => {
-    const rows = [base(1, 101), base(2, 202, { startAt: START + 60_000, endAt: END + 60_000 })];
+test('開始・終了時刻が違い説明も異なる番組は候補にしない', async () => {
+    const rows = [base(1, 101), base(2, 202, { description: '別番組', startAt: START + 60_000, endAt: END + 60_000 })];
     const { model, calls } = createModel(rows);
     assert.deepEqual((await model.get(1, false)).items, []);
-    // 時刻が違う行は DB の絞り込みで外れる。ここでは同じ時刻の行だけが判定に入ることを確かめる
+    // 時刻違いは同時放送にならず、説明も違うため遅れネット候補にもならない
     assert.deepEqual(calls.findSameTime, [[START, END]]);
 });
 

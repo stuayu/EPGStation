@@ -824,6 +824,17 @@ export default interface IConfigFile {
         maxTokensLimit?: number;
     };
 
+    // 利用者の明示操作でのみ呼び出す AI 補助。機能ごとに接続先・モデル・有効化を分ける。
+    aiAssist?: {
+        naturalSearch?: AiAssistFeatureConfig;
+        programSummary?: AiAssistFeatureConfig;
+        recordedQuestion?: AiAssistFeatureConfig;
+        maxCallsPerDay?: number;
+        maxInputChars?: number;
+        maxCaptionChars?: number;
+        allowNonAdmin?: boolean;
+    };
+
     // 既存録画の自動メタデータ修復 (SERIES-04)。話数・サブタイトル・放送回が欠落した録画だけを、
     // 情報源 (放送予定・作品辞書) で後から補完する。LLM は使わない。featureFlags.seriesLibrary が有効な場合のみ動く
     seriesRepair?: {
@@ -1000,4 +1011,12 @@ export default interface IConfigFile {
             httpPort?: number;
         };
     };
+}
+
+export interface AiAssistFeatureConfig {
+    enabled?: boolean;
+    url?: string;
+    model?: string;
+    apiKey?: string;
+    timeoutMs?: number;
 }

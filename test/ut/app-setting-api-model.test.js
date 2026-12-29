@@ -435,3 +435,11 @@ test('設定画面の一覧に torne (トル数) が GUI 編集可能な項目�
     ]);
     assert.ok(torne.fields.filter(field => field.path !== 'torne.enabled').every(field => field.secret === true));
 });
+
+test('stripMaskedPlaceholders: 画面で保存済みの API キーは伏せ字のまま送り返しても引き継ぐ', () => {
+    const result = AppSettingApiModel.stripMaskedPlaceholders(
+        { seriesLlm: { apiKey: PLACEHOLDER }, aiAssist: { naturalSearch: { apiKey: PLACEHOLDER } } },
+        { seriesLlm: { apiKey: 'enc:v2:stored' } },
+    );
+    assert.deepEqual(result, { seriesLlm: { apiKey: PLACEHOLDER }, aiAssist: { naturalSearch: {} } });
+});

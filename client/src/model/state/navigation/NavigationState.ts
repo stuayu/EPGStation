@@ -387,6 +387,13 @@ export default class NavigationState implements INavigationState {
                 path: '/search',
             },
         });
+        if (config?.aiAssist?.naturalSearch === true || config?.aiAssist?.programSummary === true || config?.aiAssist?.recordedQuestion === true) {
+            newItems.push({
+                icon: 'mdi-creation',
+                title: 'AI アシスト',
+                herf: { path: '/ai-assist' },
+            });
+        }
         newItems.push({
             icon: 'mdi-trophy-outline',
             title: '人気番組',
