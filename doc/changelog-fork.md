@@ -7,6 +7,12 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## 2026-12-29: AI 自然文検索・番組要約・録画字幕への質問 (C7)
+
+- **何をしたか**: 自然文を番組検索条件に変換し、番組・録画を要約し、録画字幕について質問できる `/ai-assist` 画面と API を追加した。各機能は既定で無効。送信前の確認内容と宛先を表示し、確認後の本文・宛先・モデルが変われば送信を止める。字幕は既存の `data/caption-index.sqlite` から時刻付きで間引き、上限文字数を超えない範囲だけ使う。
+- **安全・上限**: API キーは設定画面から保存すると `ISecretCrypto` で暗号化し、環境変数は各項目で優先する。API キー・送信本文・応答本文はブラウザー応答やログへ出さない。自然文検索と編集後の条件は許可した検索フィールド・登録済み局 ID だけを検証して通常検索へ渡し、録画予約やルールを AI 応答だけで作らない。東京日付で全機能共通の日次上限を `app_setting` へ CAS 保存する。
+- **実装場所**: `src/model/aiAssist/`、`src/model/service/api/ai-assist/`、`src/model/series/LlmTitleExtractor.ts` (共通 Chat Completions transport)、`client/src/views/AiAssist.vue`、`client/src/components/aiAssist/AiAssistDisclosure.vue`、`src/model/config/ConfigSchema.ts`、両 YAML テンプレート、`doc/conf-manual.md`
+- **注意点**: 番組情報・字幕の要約結果は Vue のテキスト表示だけで扱い、検索条件もサーバーで再検証する。外部 API の実呼び出し・E2E・実ブラウザでの操作はこの変更では実施していない。
 ## 2026-12-29: 番組詳細から遅れネット局を選べるようにした (B1 step 3)
 
 - **背景**: 番組表・検索・ランキングから開いた番組詳細で、系列局や受信可能な NW 局の遅れネットも録画先に選べるようにする。

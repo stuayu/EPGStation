@@ -1325,6 +1325,69 @@ paths:
                                 type: array
                                 items: { $ref: '#/components/schemas/CaptionSearchResult' }
                 '400': { description: 検索条件が不正 }
+    /ai-assist/preview:
+        post:
+            summary: AI 送信内容をプレビュー
+            description: 設定済み AI 接続先へは送信せず、実際に送るメッセージと送信先を返す。API キーや識別子は含めない。
+            tags: [aiAssist]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/AiAssistOption' }
+            responses:
+                '200':
+                    description: 外部送信前のプレビュー
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/AiAssistPreview' }
+                '400': { description: 入力・設定が不正、または入力上限超過 }
+                '401': { description: ログインが必要 }
+                '403': { description: 管理者権限が必要 }
+                '404': { description: 対象番組・録画・字幕索引が存在しない }
+    /ai-assist/run:
+        post:
+            summary: AI 補助を実行
+            description: 確認済みプレビューのハッシュを照合してから、設定した OpenAI 互換 API へ送信する。検索条件は検証済みの RuleSearchOption だけを返し、予約やルールは作成しない。
+            tags: [aiAssist]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/AiAssistPreviewOption' }
+            responses:
+                '200':
+                    description: AI 応答 (テキストまたは検証済み検索条件)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/AiAssistRunResult' }
+                '400': { description: 入力・AI 応答が不正、または入力上限超過 }
+                '401': { description: ログインが必要 }
+                '403': { description: 管理者権限が必要 }
+                '404': { description: 対象番組・録画・字幕索引が存在しない }
+                '409': { description: プレビュー後に送信内容が変化 }
+                '429': { description: 1 日あたりの呼び出し上限 }
+                '502': { description: AI サービスへの接続または応答に失敗 }
+                '503': { description: 上限保存の競合 }
+    /ai-assist/search:
+        post:
+            summary: 検証済み AI 条件で番組を検索
+            description: 編集された RuleSearchOption を再検証し、通常の番組検索を実行する。予約やルールは作成しない。
+            tags: [aiAssist]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/AiAssistSearchOption' }
+            responses:
+                '200':
+                    description: 検証済み条件と検索結果
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/AiAssistSearchResult' }
+                '400': { description: 検索条件が不正 }
+                '401': { description: ログインが必要 }
+                '403': { description: AI 自然文検索が無効または権限がない }
     /recorded/{recordedId}/recording-sessions:
         get:
             summary: 録画セッションと接続試行を取得
@@ -2590,6 +2653,20 @@ components:
                 - isEnableTSRecordedStream
                 - isEnableEncodedRecordedStream
             properties:
+                aiAssist:
+                    description: 有効化された AI 機能と接続先 origin のみ。URL path・モデル・キーは公開しない
+                    type: object
+                    required: [naturalSearch, programSummary, recordedQuestion]
+                    properties:
+                        naturalSearch: { type: boolean }
+                        programSummary: { type: boolean }
+                        recordedQuestion: { type: boolean }
+                        destinations:
+                            type: object
+                            properties:
+                                naturalSearch: { type: string }
+                                programSummary: { type: string }
+                                recordedQuestion: { type: string }
                 socketIOPort:
                     description: socket.io 通信で使用するポート
                     type: integer
@@ -4013,6 +4090,75 @@ components:
                 recordedId: { type: integer }
                 positionMs: { type: integer, format: int64 }
                 text: { type: string }
+
+        AiAssistOption:
+            description: AI 補助の送信内容を作る指定
+            type: object
+            required: [feature]
+            properties:
+                feature:
+                    type: string
+                    enum: [naturalSearch, programSummary, recordedQuestion]
+                prompt: { type: string, maxLength: 2000 }
+                programId: { type: integer, minimum: 1 }
+                recordedId: { type: integer, minimum: 1 }
+
+        AiAssistPreviewOption:
+            allOf:
+                - $ref: '#/components/schemas/AiAssistOption'
+                - type: object
+                  required: [previewHash]
+                  properties:
+                    previewHash: { type: string, pattern: '^[a-f0-9]{64}$' }
+
+        AiAssistPreview:
+            description: API キーを含まない、実際に送信するメッセージの確認用データ
+            type: object
+            required: [feature, destination, model, messages, previewHash, inputChars, maxInputChars, apiKeySent, sentFields, notSent]
+            properties:
+                feature: { type: string, enum: [naturalSearch, programSummary, recordedQuestion] }
+                destination: { type: string }
+                model: { type: string }
+                messages:
+                    type: array
+                    items:
+                        type: object
+                        required: [role, content]
+                        properties:
+                            role: { type: string, enum: [system, user] }
+                            content: { type: string }
+                previewHash: { type: string }
+                inputChars: { type: integer }
+                maxInputChars: { type: integer }
+                apiKeySent: { type: boolean }
+                sentFields: { type: array, items: { type: string } }
+                notSent: { type: array, items: { type: string } }
+
+        AiAssistRunResult:
+            type: object
+            required: [feature]
+            properties:
+                feature: { type: string, enum: [naturalSearch, programSummary, recordedQuestion] }
+                text: { type: string }
+                searchOption: { $ref: '#/components/schemas/RuleSearchOption' }
+                citationPositionsMs: { type: array, items: { type: integer, format: int64 } }
+                promptTokens: { type: integer }
+                completionTokens: { type: integer }
+
+        AiAssistSearchOption:
+            type: object
+            required: [option]
+            properties:
+                option: { $ref: '#/components/schemas/RuleSearchOption' }
+
+        AiAssistSearchResult:
+            type: object
+            required: [searchOption, results]
+            properties:
+                searchOption: { $ref: '#/components/schemas/RuleSearchOption' }
+                results:
+                    type: array
+                    items: { $ref: '#/components/schemas/ScheduleProgramItem' }
 
         Records:
             description: 録画情報

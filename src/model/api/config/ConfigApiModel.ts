@@ -9,6 +9,7 @@ import IConfigApiModel from './IConfigApiModel';
 import IHardwareEncoderDetector from '../../encoder/IHardwareEncoderDetector';
 import { resolveRecordingTimingConfig } from '../../operator/recording/RecordingTimingConfig';
 import IDBOperator from '../../db/IDBOperator';
+import { isAiAssistFeatureEnabled, resolveAiAssistPublicDestination } from '../../aiAssist/AiAssistUtil';
 
 @injectable()
 export default class ConfigApiModel implements IConfigApiModel {
@@ -142,6 +143,17 @@ export default class ConfigApiModel implements IConfigApiModel {
         const result: apid.Config = <any>{};
         result.reservationScheduler = this.configuration.getConfig().reservation?.scheduler ?? 'planner';
         result.cmDetection = { enabled: config.cmDetection?.enabled === true };
+        result.aiAssist = {
+            naturalSearch: isAiAssistFeatureEnabled('naturalSearch', config, process.env),
+            programSummary: isAiAssistFeatureEnabled('programSummary', config, process.env),
+            recordedQuestion: isAiAssistFeatureEnabled('recordedQuestion', config, process.env),
+            destinations: {
+                naturalSearch: resolveAiAssistPublicDestination('naturalSearch', config, process.env) ?? undefined,
+                programSummary: resolveAiAssistPublicDestination('programSummary', config, process.env) ?? undefined,
+                recordedQuestion:
+                    resolveAiAssistPublicDestination('recordedQuestion', config, process.env) ?? undefined,
+            },
+        };
 
         // socket.io ポート設定
         // 専用ポートの指定が無い場合は Web API と同じ待ち受けを共有しているため、

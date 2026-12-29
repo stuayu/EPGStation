@@ -40,6 +40,7 @@ import WatchExternalDlna from './views/WatchExternalDlna.vue';
 import OfflineVideos from './views/OfflineVideos.vue';
 import OfflineVideoDetail from './views/OfflineVideoDetail.vue';
 import OfflineVideoWatch from './views/OfflineVideoWatch.vue';
+import AiAssist from './views/AiAssist.vue';
 import { logApp } from './platform/AppLog';
 const scrollBehavior: RouterScrollBehavior = async (_to, _from, savedPosition) => {
     await container.get<IScrollPositionState>('IScrollPositionState').onDoneGetData();
@@ -77,6 +78,7 @@ const router = createRouter({
         { path: '/offline-videos/:key/watch', name: 'offline-video-watch', component: OfflineVideoWatch },
         { path: '/encode', name: 'encode', component: Encode },
         { path: '/search', name: 'search', component: Search },
+        { path: '/ai-assist', name: 'ai-assist', component: AiAssist },
         { path: '/ranking', name: 'ranking', component: Ranking },
         { path: '/rule', name: 'rule', component: Rule },
         { path: '/settings', name: 'settings', component: Settings },

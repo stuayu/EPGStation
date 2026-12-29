@@ -126,3 +126,48 @@ export const searchCaptionCues = (
         db.close();
     }
 };
+
+/** Return a bounded, evenly spaced sample from one recording's subtitle index. */
+export const sampleCaptionCues = (
+    recordedId: apid.RecordedId,
+    maxChars: number,
+    maxCues: number = 200,
+    filePath?: string,
+): Array<{ positionMs: number; text: string }> => {
+    const db = openDatabase(true, filePath);
+    try {
+        const sampleCount = Math.max(1, Math.min(500, maxCues));
+        const rows =
+            sampleCount === 1
+                ? (db
+                      .prepare('SELECT positionMs, text FROM caption WHERE recordedId = ? ORDER BY positionMs LIMIT 1')
+                      .all(recordedId) as Array<{ positionMs: number; text: string }>)
+                : (db
+                      .prepare(
+                          'SELECT positionMs, text FROM (' +
+                              'SELECT positionMs, text, ROW_NUMBER() OVER (ORDER BY positionMs) AS rowNum, COUNT(*) OVER () AS total ' +
+                              'FROM caption WHERE recordedId = ?' +
+                              ') WHERE rowNum = 1 OR rowNum = total OR ' +
+                              '(rowNum - 1) % MAX(1, CAST((total - 1 + ? - 2) / MAX(1, ? - 1) AS INTEGER)) = 0 ' +
+                              'ORDER BY positionMs LIMIT ?',
+                      )
+                      .all(recordedId, sampleCount, sampleCount, sampleCount + 1) as Array<{
+                      positionMs: number;
+                      text: string;
+                  }>);
+        if (rows.length === 0) return [];
+
+        const result: Array<{ positionMs: number; text: string }> = [];
+        let usedChars = 0;
+        for (const cue of rows) {
+            const text = cue.text.slice(0, Math.max(0, maxChars - usedChars));
+            if (text.length === 0) break;
+            result.push({ positionMs: cue.positionMs, text });
+            usedChars += text.length;
+            if (usedChars >= maxChars || result.length >= sampleCount) break;
+        }
+        return result;
+    } finally {
+        db.close();
+    }
+};

@@ -1391,6 +1391,12 @@ export interface LogFileContent {
  * クライアントが受け取る設定情報
  */
 export interface Config {
+    aiAssist?: {
+        naturalSearch: boolean;
+        programSummary: boolean;
+        recordedQuestion: boolean;
+        destinations?: Partial<Record<AiAssistFeature, string>>;
+    };
     cmDetection?: { enabled?: boolean };
     reservationScheduler?: 'legacy' | 'planner';
     socketIOPort: number;
@@ -1459,6 +1465,50 @@ export interface Config {
     featureFlags?: FeatureFlags;
     // 外部録画ファイル取り込みが許可されたディレクトリ名一覧 (featureFlags.externalFileImport が有効な場合のみ意味を持つ)
     importDirs?: string[];
+}
+
+export type AiAssistFeature = 'naturalSearch' | 'programSummary' | 'recordedQuestion';
+
+export interface AiAssistOption {
+    feature: AiAssistFeature;
+    prompt?: string;
+    programId?: ProgramId;
+    recordedId?: RecordedId;
+}
+
+export interface AiAssistPreviewOption extends AiAssistOption {
+    previewHash?: string;
+}
+
+export interface AiAssistPreview {
+    feature: AiAssistFeature;
+    destination: string;
+    model: string;
+    messages: Array<{ role: 'system' | 'user'; content: string }>;
+    previewHash: string;
+    inputChars: number;
+    maxInputChars: number;
+    apiKeySent: boolean;
+    sentFields: string[];
+    notSent: string[];
+}
+
+export interface AiAssistRunResult {
+    feature: AiAssistFeature;
+    text?: string;
+    searchOption?: RuleSearchOption;
+    citationPositionsMs?: number[];
+    promptTokens?: number;
+    completionTokens?: number;
+}
+
+export interface AiAssistSearchResult {
+    searchOption: RuleSearchOption;
+    results: ScheduleProgramItem[];
+}
+
+export interface AiAssistSearchOption {
+    option: RuleSearchOption;
 }
 
 /**

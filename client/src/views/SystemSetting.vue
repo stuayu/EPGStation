@@ -2,6 +2,7 @@
     <v-main>
         <TitleBar title="サーバー設定"></TitleBar>
         <v-container fluid class="system-settings">
+            <AiAssistDisclosure v-if="tab === 'config'"></AiAssistDisclosure>
             <v-alert v-if="requiresRestartKeys.length > 0" type="warning" closable class="mb-4" @click:close="requiresRestartKeys = []">
                 再起動が必要です ({{ requiresRestartKeys.join('、') }})。変更を反映するには Operator プロセスの再起動が必要です。
                 <div v-if="isUpdateEnabled === true" class="mt-2">
@@ -1085,6 +1086,7 @@
 </template>
 <script lang="ts">
 import SettingsSection from '@/components/settings/SettingsSection.vue';
+import AiAssistDisclosure from '@/components/aiAssist/AiAssistDisclosure.vue';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
 import UpdatePanel from '@/components/update/UpdatePanel.vue';
 import ConfigFormPanel from '@/components/settings/ConfigFormPanel.vue';
@@ -1147,7 +1149,7 @@ interface ChannelMapEntryForm {
     syobocal: boolean;
 }
 
-@Component({ components: { SettingsSection, TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager, DtcpSourceProfileSettings, SeriesMaintenanceJobPanel, DashboardSystemDefaults, DownloadSharePanel } })
+@Component({ components: { SettingsSection, TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager, DtcpSourceProfileSettings, SeriesMaintenanceJobPanel, DashboardSystemDefaults, DownloadSharePanel, AiAssistDisclosure } })
 class SystemSetting extends Vue {
     // 一括解析ジョブの進捗ポーリング間隔
     private static readonly ANALYZE_JOB_POLLING_INTERVAL = 2000;
