@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { HttpStubServer } = require('../support/HttpStubServer');
 const LlmTitleExtractor = require('../../dist/model/series/LlmTitleExtractor').default;
+const ChatClient = require('../../dist/model/aiAssist/OpenAiCompatibleChatClient').default;
 
 const logger = {
     getLogger: () => ({
@@ -44,7 +45,7 @@ function makeExtractor(baseUrl, seriesLlm = {}) {
             seriesLlm: { url: `${baseUrl}/v1`, model: 'test-model', ...seriesLlm },
         }),
     };
-    return new LlmTitleExtractor(logger, config, cacheDB);
+    return new LlmTitleExtractor(logger, config, cacheDB, new ChatClient(), { isEncrypted: () => false });
 }
 
 test('llm extractor returns the title from a normal response', async t => {

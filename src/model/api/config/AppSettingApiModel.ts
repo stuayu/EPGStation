@@ -259,10 +259,11 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
             }
             // 伏せ字 (maskConfig() が返した値) のまま送り返された項目は「変更なし」とみなし、
             // 既存の秘密情報が伏せ字で上書きされる事故を防ぐため全て取り除く (§指摘6の汎用化)
-            const withoutMaskedPlaceholders = AppSettingApiModel.stripMaskedPlaceholders(overlay) as Record<
-                string,
-                unknown
-            >;
+            const storedOverlay = (await this.db.getAll()).config;
+            const withoutMaskedPlaceholders = AppSettingApiModel.stripMaskedPlaceholders(
+                overlay,
+                storedOverlay,
+            ) as Record<string, unknown>;
             // config.yml の値と厳密に同じ (leaf 単位) になった項目は、差分として残さず落とす。
             // 一度触って元の値に戻した項目が差分として永久に残ってしまうのを防ぐ (§指摘7)。
             // 配列項目 (recorded / encode / stream 等) は「丸ごと置き換え」の単位のため
@@ -510,17 +511,23 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
      * 伏せ字のまま提出されるため、それをそのまま保存すると本物のシークレットが伏せ字で
      * 上書きされてしまう事故を防ぐ (§指摘6)
      */
-    private static stripMaskedPlaceholders(value: unknown, path = ''): unknown {
+    private static stripMaskedPlaceholders(value: unknown, stored?: unknown, path = ''): unknown {
         if (Array.isArray(value)) {
-            return value.map(item => AppSettingApiModel.stripMaskedPlaceholders(item, path));
+            return value.map(item => AppSettingApiModel.stripMaskedPlaceholders(item, undefined, path));
         }
         if (typeof value === 'object' && value !== null) {
+            const storedObject =
+                typeof stored === 'object' && stored !== null ? (stored as Record<string, unknown>) : {};
             const result: Record<string, unknown> = {};
             for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
                 const childPath = path === '' ? childKey : `${path}.${childKey}`;
-                const keepConfigSecret = CONFIG_SCHEMA_SECRET_PATHS.has(childPath);
+                // トル数は従来どおり伏せ字を残す。ほかの秘密項目は、画面で保存済みの値があるときだけ残して引き継ぐ。
+                // config.yml だけに値があるときに残すと、対応する暗号文が無く保存に失敗する
+                const keepConfigSecret =
+                    CONFIG_SCHEMA_SECRET_PATHS.has(childPath) &&
+                    (path === 'torne' || (typeof storedObject[childKey] === 'string' && storedObject[childKey] !== ''));
                 if (child === AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER && !keepConfigSecret) continue;
-                result[childKey] = AppSettingApiModel.stripMaskedPlaceholders(child, childPath);
+                result[childKey] = AppSettingApiModel.stripMaskedPlaceholders(child, storedObject[childKey], childPath);
             }
             return result;
         }

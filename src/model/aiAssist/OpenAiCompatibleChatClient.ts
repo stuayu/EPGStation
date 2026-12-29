@@ -37,15 +37,11 @@ export default class OpenAiCompatibleChatClient implements IAiAssistProvider {
             const choice = response.data?.choices?.[0];
             const content = choice?.message?.content;
             const reasoning = typeof choice?.message?.reasoning === 'string' ? choice.message.reasoning : null;
+            // 本文が空でも返す (max_tokens で切れた応答は、呼び出し側が上限を上げて再試行する)。可否は呼び出し側が決める
             if (
-                (typeof content !== 'string' || content.length === 0) &&
-                (reasoning === null || reasoning.length === 0)
-            ) {
-                throw new OpenAiCompatibleProviderError('AiAssistInvalidProviderResponse');
-            }
-            if (
-                (typeof content === 'string' && content.length > 20000) ||
-                (reasoning !== null && reasoning.length > 20000)
+                typeof choice !== 'object' ||
+                choice === null ||
+                (typeof content === 'string' && content.length > 20000)
             ) {
                 throw new OpenAiCompatibleProviderError('AiAssistInvalidProviderResponse');
             }
