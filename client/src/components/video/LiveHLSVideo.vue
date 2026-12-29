@@ -5,7 +5,11 @@
 <script lang="ts">
 import BaseVideo from '@/components/video/BaseVideo';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
-import { createAutoLiveBufferState, transitionAutoLiveBufferState, getHlsLiveBufferConfig } from '@/util/LiveBufferProfileUtil';
+import {
+    createAutoLiveBufferState,
+    getHlsTimeshiftBufferConfig,
+    transitionAutoLiveBufferState,
+} from '@/util/LiveBufferProfileUtil';
 import { SelectablePlaybackContainer } from '../../../../src/util/PlaybackQualityOptionUtil';
 import container from '@/model/ModelContainer';
 import IChannelsApiModel from '@/model/api/channels/IChannelsApiModel';
@@ -15,6 +19,14 @@ import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import DPlayerUtil from '@/util/DPlayerUtil';
 import HlsAudioTrackUtil from '@/util/HlsAudioTrackUtil';
 import StreamQualityUtil from '@/util/StreamQualityUtil';
+import {
+    getLiveSeekableWindow,
+    getLiveTimeshiftPercent,
+    isLiveTimeshiftEnabled,
+    resolveLiveHlsUiMode,
+    resolveLiveTimeshiftPosition,
+    rewindLiveTimeshift,
+} from '@/util/LiveTimeshiftUtil';
 import UaUtil from '@/util/UaUtil';
 import { DPlayerType } from 'dplayer';
 import { Component, Prop, toNative } from 'vue-facing-decorator';
@@ -83,10 +95,29 @@ class LiveHLSVideo extends BaseVideo {
     private autoBufferState = createAutoLiveBufferState(Date.now());
     private autoBufferTimer: ReturnType<typeof setInterval> | undefined;
     private liveStartGeneration = 0;
+    private liveTimeshiftEnabled = false;
+    private liveTimeshiftInput: HTMLInputElement | null = null;
+    private liveTimeshiftRewindButton: HTMLButtonElement | null = null;
+    private liveTimeshiftVideo: HTMLVideoElement | null = null;
+    private liveTimeshiftSeeking = false;
+    private liveTimeshiftTimerId: ReturnType<typeof setInterval> | undefined;
+
+    private updateLiveTimeshiftControls(): void {
+        const input = this.liveTimeshiftInput;
+        const video = this.liveTimeshiftVideo;
+        if (input === null || video === null) return;
+
+        const window = getLiveSeekableWindow(video.seekable);
+        input.disabled = window === null;
+        if (this.liveTimeshiftRewindButton !== null) this.liveTimeshiftRewindButton.disabled = window === null;
+        if (window !== null && this.liveTimeshiftSeeking === false) {
+            input.value = Math.round(getLiveTimeshiftPercent(video.currentTime, window) * 1000).toString(10);
+        }
+    }
 
     private getLiveBufferConfig() {
         const profile = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile;
-        return getHlsLiveBufferConfig(profile, this.autoBufferState.level);
+        return getHlsTimeshiftBufferConfig(profile, this.autoBufferState.level, this.liveTimeshiftEnabled);
     }
 
     protected onWaiting(): void {
@@ -134,6 +165,8 @@ class LiveHLSVideo extends BaseVideo {
         const generation = ++this.liveStartGeneration;
         try {
             const streamId = await this.videoState.start(this.channelId, this.currentMode, this.resolveStreamAudioTrack(this.currentAudioTrack));
+            this.liveTimeshiftEnabled = isLiveTimeshiftEnabled(this.videoState.isTimeshiftEnabled());
+            if (this.liveTimeshiftEnabled === true) this.currentAudioTrack = 'main';
             await this.waitForEnabled(streamId);
             if (generation !== this.liveStartGeneration) return;
             if (this.videoState.getStreamId() === null) throw new Error('StreamIdIsNull');
@@ -158,6 +191,7 @@ class LiveHLSVideo extends BaseVideo {
 
     public async beforeUnmount(): Promise<void> {
         this.invalidateLiveStart();
+        this.removeLiveTimeshiftControls();
         clearInterval(this.autoBufferTimer);
         this.socketIoModel.offUpdateOnAirProgram(this.onUpdateOnAirProgram);
         clearInterval(this.checkEnabledTimerId);
@@ -189,6 +223,10 @@ class LiveHLSVideo extends BaseVideo {
             const previous = this.currentAudioTrack;
             this.audioTracks = tracks;
             this.audioTracksKnown = true;
+            if (this.liveTimeshiftEnabled === true) {
+                this.currentAudioTrack = 'main';
+                return;
+            }
             const next = ProgramAudioTrackUtil.resolveCurrentTrack(tracks, previous);
             this.currentAudioTrack = next;
             this.setupLiveAudioTrackSwitch();
@@ -247,6 +285,8 @@ class LiveHLSVideo extends BaseVideo {
                           url: videoSrc,
                           type: videoType,
                       },
+            // Plugin は視聴セッション中に維持し、ディスク保持窓の間だけコントロールを隠す。
+            // 品質切替で容量判定が変わっても、標準窓へ戻れば字幕を再び使える。
             subtitle: {
                 type: 'aribb24',
             },
@@ -269,6 +309,7 @@ class LiveHLSVideo extends BaseVideo {
         };
 
         this.createPlayer(options);
+        this.attachLiveTimeshiftControls();
         this.setPlaybackProfiles(this.playbackProfiles, 'hls', undefined, undefined, undefined, this.currentMode);
         this.setupLiveAudioTrackSwitch();
 
@@ -281,6 +322,9 @@ class LiveHLSVideo extends BaseVideo {
                 this.currentMode = mode;
             },
             onPlaybackReady: () => {
+                this.liveTimeshiftEnabled = isLiveTimeshiftEnabled(this.videoState.isTimeshiftEnabled());
+                this.attachLiveTimeshiftControls();
+                this.setupLiveAudioTrackSwitch();
                 void this.reapplyEmbeddedAudioTrack();
                 void this.videoState.stopPreviousStream().catch(err => console.error(err));
             },
@@ -316,6 +360,82 @@ class LiveHLSVideo extends BaseVideo {
     }
 
     /**
+     * ディスク保持窓が実際に有効なセッションだけ、HLS の seekable 範囲へ合わせたバーと 30 秒戻る操作を出す。
+     * DPlayer の通常のライブ UI と LIVE 同期は残し、0 設定や空き不足のフォールバック時は DOM を追加しない。
+     */
+    private attachLiveTimeshiftControls(): void {
+        this.removeLiveTimeshiftControls();
+        const dp = this.dp;
+        if (resolveLiveHlsUiMode(this.liveTimeshiftEnabled).timeshiftControls === false || dp === null) return;
+
+        const controller = dp.container.querySelector<HTMLElement>('.dplayer-controller');
+        const iconsLeft = dp.container.querySelector<HTMLElement>('.dplayer-icons-left');
+        const barWrap = dp.container.querySelector<HTMLElement>('.dplayer-bar-wrap');
+        if (controller === null || iconsLeft === null || barWrap === null) return;
+
+        const input = document.createElement('input');
+        input.className = 'dplayer-live-timeshift-range';
+        input.type = 'range';
+        input.min = '0';
+        input.max = '1000';
+        input.step = '1';
+        input.value = '1000';
+        input.disabled = true;
+        input.setAttribute('aria-label', 'ライブ保持窓の再生位置');
+        input.title = '保持窓内をシーク';
+        input.addEventListener('input', () => {
+            this.liveTimeshiftSeeking = true;
+        });
+        input.addEventListener('change', () => {
+            const window = getLiveSeekableWindow(dp.video.seekable);
+            if (window !== null) dp.video.currentTime = resolveLiveTimeshiftPosition(Number(input.value) / 1000, window);
+            this.liveTimeshiftSeeking = false;
+            this.updateLiveTimeshiftControls();
+        });
+        input.addEventListener('blur', () => {
+            this.liveTimeshiftSeeking = false;
+            this.updateLiveTimeshiftControls();
+        });
+        controller.insertBefore(input, barWrap);
+
+        const rewindButton = document.createElement('button');
+        rewindButton.type = 'button';
+        rewindButton.className = 'dplayer-icon dplayer-live-rewind-button';
+        rewindButton.textContent = '−30';
+        rewindButton.setAttribute('aria-label', '30 秒戻る');
+        rewindButton.title = '30 秒戻る';
+        rewindButton.addEventListener('click', () => {
+            const window = getLiveSeekableWindow(dp.video.seekable);
+            if (window === null) return;
+            dp.video.currentTime = rewindLiveTimeshift(dp.video.currentTime, window);
+        });
+        const syncButton = iconsLeft.querySelector<HTMLElement>('.dplayer-live-badge');
+        iconsLeft.insertBefore(rewindButton, syncButton);
+
+        this.liveTimeshiftInput = input;
+        this.liveTimeshiftRewindButton = rewindButton;
+        this.liveTimeshiftVideo = dp.video;
+        dp.container.classList.add('dplayer-live-timeshift-enabled');
+        this.liveTimeshiftTimerId = setInterval(() => this.updateLiveTimeshiftControls(), 500);
+        this.updateLiveTimeshiftControls();
+    }
+
+    /** DPlayer の品質切替・終了時に seekable observer と追加 DOM を回収する。 */
+    private removeLiveTimeshiftControls(): void {
+        if (this.liveTimeshiftTimerId !== undefined) {
+            clearInterval(this.liveTimeshiftTimerId);
+            this.liveTimeshiftTimerId = undefined;
+        }
+        this.liveTimeshiftInput?.remove();
+        this.liveTimeshiftRewindButton?.remove();
+        this.dp?.container.classList.remove('dplayer-live-timeshift-enabled');
+        this.liveTimeshiftInput = null;
+        this.liveTimeshiftRewindButton = null;
+        this.liveTimeshiftVideo = null;
+        this.liveTimeshiftSeeking = false;
+    }
+
+    /**
      * 指定した mode でサーバー側の HLS ストリームを作り直し、新しい m3u8 の url を返す
      * @param mode: number
      * @return Promise<string> m3u8 の url
@@ -325,11 +445,20 @@ class LiveHLSVideo extends BaseVideo {
         let started: apid.StreamId | null = null;
         try {
             started = await this.videoState.start(this.channelId, mode, this.resolveStreamAudioTrack(this.currentAudioTrack));
+            this.liveTimeshiftEnabled = isLiveTimeshiftEnabled(this.videoState.isTimeshiftEnabled());
+            if (this.liveTimeshiftEnabled === true) this.currentAudioTrack = 'main';
             await this.waitForEnabled(started);
             if (generation !== this.liveStartGeneration) throw new Error('LiveHLSStartSuperseded');
         } catch (err) {
             // 切替前のストリームは再生継続用に残し、新しく作ったストリームだけ回収する。
-            if (generation === this.liveStartGeneration && started !== null && this.videoState.getStreamId() === started) await this.videoState.stopCurrentStream().catch(cleanupErr => console.error(cleanupErr));
+            if (generation === this.liveStartGeneration) {
+                if (started !== null && this.videoState.getStreamId() === started) {
+                    await this.videoState.stopCurrentStream().catch(cleanupErr => console.error(cleanupErr));
+                }
+                this.liveTimeshiftEnabled = isLiveTimeshiftEnabled(this.videoState.isTimeshiftEnabled());
+                this.attachLiveTimeshiftControls();
+                this.setupLiveAudioTrackSwitch();
+            }
             throw err;
         }
 
@@ -354,6 +483,7 @@ class LiveHLSVideo extends BaseVideo {
      * その場合はストリームを作り直さず、hls.js / ネイティブ HLS のレンディション切替だけで済ませる
      */
     private setupLiveAudioTrackSwitch(): void {
+        if (resolveLiveHlsUiMode(this.liveTimeshiftEnabled).audioTrackSwitch === false) return;
         this.setupAudioTrackSwitch({
             tracks: this.audioTracksKnown ? this.audioTracks : LiveHLSVideo.FALLBACK_AUDIO_TRACKS,
             current: this.currentAudioTrack,
@@ -378,8 +508,10 @@ class LiveHLSVideo extends BaseVideo {
 
         await this.videoState.stop();
         await this.videoState.start(this.channelId, this.currentMode, this.resolveStreamAudioTrack(track));
+        this.liveTimeshiftEnabled = isLiveTimeshiftEnabled(this.videoState.isTimeshiftEnabled());
+        if (this.liveTimeshiftEnabled === true) this.currentAudioTrack = 'main';
         await this.waitForEnabled();
-        this.currentAudioTrack = track;
+        if (this.liveTimeshiftEnabled === false) this.currentAudioTrack = track;
         this.initVideoSetting();
         // 再接続で作り直したストリームは音声レンディションの選択が主音声へ戻る。
         // 画質切替の onPlaybackReady からしか選び直していなかったため、音声切替の
@@ -403,7 +535,7 @@ class LiveHLSVideo extends BaseVideo {
      * current === next で `noop` を返し、二度と切り替えられなくなる
      */
     private async reapplyEmbeddedAudioTrack(): Promise<void> {
-        if (HlsAudioTrackUtil.isSecondaryAudioTrack(this.currentAudioTrack) === false) {
+        if (this.liveTimeshiftEnabled === true || HlsAudioTrackUtil.isSecondaryAudioTrack(this.currentAudioTrack) === false) {
             return;
         }
 
@@ -428,6 +560,7 @@ class LiveHLSVideo extends BaseVideo {
      * @return boolean
      */
     private isEmbeddedAudioSwitchMode(mode: number): boolean {
+        if (this.liveTimeshiftEnabled === true) return false;
         const profile = this.playbackProfiles.find(item => item.modes?.hls === mode);
 
         return profile?.embeddedAudioSwitch?.hls === true;
@@ -504,3 +637,44 @@ namespace LiveHLSVideo {
 
 export default toNative(LiveHLSVideo);
 </script>
+
+<style lang="sass" scoped>
+.dplayer-wrap :deep(.dplayer-live-timeshift-enabled .dplayer-bar-wrap)
+    display: none
+
+.dplayer-wrap :deep(.dplayer-live-timeshift-enabled .dplayer-setting-audio)
+    display: none
+
+.dplayer-wrap :deep(.dplayer-live-timeshift-enabled .dplayer-subtitle-btn)
+    display: none
+
+.dplayer-wrap :deep(.dplayer-live-timeshift-range)
+    position: absolute
+    z-index: 3
+    left: 20px
+    bottom: 41px
+    width: calc(100% - 40px)
+    height: 23px
+    margin: 0
+    padding: 0
+    cursor: pointer
+    accent-color: #ffffff
+
+.dplayer-wrap :deep(.dplayer-live-rewind-button)
+    width: 36px
+    min-width: 36px
+    margin: 0 2px
+    padding: 0
+    color: #ffffff
+    font-size: 11px
+    line-height: 1
+
+.dplayer-wrap :deep(.dplayer-mobile .dplayer-live-timeshift-range)
+    bottom: 35px
+
+@media (max-width: 380px)
+    .dplayer-wrap :deep(.dplayer-live-rewind-button)
+        width: 32px
+        min-width: 32px
+        font-size: 10px
+</style>

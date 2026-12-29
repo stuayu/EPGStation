@@ -10,6 +10,7 @@ class LiveHLSVideoState implements ILiveHLSVideoState {
     private streamIds = new Set<apid.StreamId>();
     private keepTimerId: ReturnType<typeof setTimeout> | undefined;
     private startGeneration = 0;
+    private liveTimeshiftByStreamId = new Map<apid.StreamId, boolean>();
 
     constructor(@inject('IStreamApiModel') streamApiModel: IStreamApiModel) {
         this.streamApiModel = streamApiModel;
@@ -24,12 +25,14 @@ class LiveHLSVideoState implements ILiveHLSVideoState {
      */
     public async start(channelId: apid.ChannelId, mode: number, audioTrack?: apid.AudioTrackSpecifier): Promise<apid.StreamId> {
         const generation = ++this.startGeneration;
-        const streamId = await this.streamApiModel.startLiveHLS(channelId, mode, audioTrack);
+        const startInfo = await this.streamApiModel.startLiveHLS(channelId, mode, audioTrack);
+        const streamId = startInfo.streamId;
         if (generation !== this.startGeneration) {
             await this.streamApiModel.stop(streamId).catch(err => console.error(err));
             throw new Error('LiveHLSStartSuperseded');
         }
         this.streamId = streamId;
+        this.liveTimeshiftByStreamId.set(streamId, startInfo.liveTimeshiftEnabled === true);
         this.streamIds.add(streamId);
 
         // ストリームを保持し続ける
@@ -62,6 +65,7 @@ class LiveHLSVideoState implements ILiveHLSVideoState {
         const streamIds = [...this.streamIds];
         this.streamIds.clear();
         this.streamId = null;
+        this.liveTimeshiftByStreamId.clear();
         let firstError: unknown = null;
         for (const streamId of streamIds) {
             try {
@@ -84,6 +88,7 @@ class LiveHLSVideoState implements ILiveHLSVideoState {
         if (current === null) return;
 
         this.streamIds.delete(current);
+        this.liveTimeshiftByStreamId.delete(current);
         this.streamId = [...this.streamIds].at(-1) ?? null;
 
         let firstError: unknown = null;
@@ -105,6 +110,7 @@ class LiveHLSVideoState implements ILiveHLSVideoState {
             try {
                 await this.streamApiModel.stop(streamId);
                 this.streamIds.delete(streamId);
+                this.liveTimeshiftByStreamId.delete(streamId);
             } catch (err) {
                 firstError ??= err;
             }
@@ -118,6 +124,11 @@ class LiveHLSVideoState implements ILiveHLSVideoState {
      */
     public getStreamId(): apid.StreamId | null {
         return this.streamId;
+    }
+
+    /** サーバーがこの視聴セッションでディスク保持窓を有効にしたか。 */
+    public isTimeshiftEnabled(): boolean {
+        return this.streamId !== null && this.liveTimeshiftByStreamId.get(this.streamId) === true;
     }
 
     /**

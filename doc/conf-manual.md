@@ -2667,6 +2667,20 @@ urlscheme:
 'streamFilePath': '/tmp/hlsfile'
 ```
 
+### liveTimeshiftMinutes
+
+#### ライブ HLS の巻き戻し保持時間
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| number | 0            | no   |
+
+```yaml
+liveTimeshiftMinutes: 10
+```
+
+`0` は無効で、今までどおり in-memory LL-HLS を使います。1〜30 分を指定すると、Web/DPlayer のライブ HLS 保持窓を `streamFilePath` にディスク保存し、設定した範囲まで戻せます。30 分を超える値は 30 分に制限します。`streamFilePath` の空き容量が 5 GiB 未満、または OS から空き容量を取得できない場合は、通常の in-memory LL-HLS に戻ります。ネイティブプレイヤーはシーク可能窓の時計を公開できないため開始要求で opt-out し、M2TS-LL やその他のライブ配信方式も対象外です。timeshift 中は LL-HLS、ARIB 字幕 ID3、再接続なしの複数音声切替を提供しません。視聴終了時に該当 stream ID の HLS ファイルを削除します。
+
 ### stream
 
 #### ストリーミング設定

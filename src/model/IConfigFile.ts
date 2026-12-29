@@ -904,6 +904,8 @@ export default interface IConfigFile {
     };
 
     streamFilePath: string;
+    /** ライブ HLS のディスク巻き戻し保持時間 (分)。0 は従来の in-memory LL-HLS。最大 30 分。 */
+    liveTimeshiftMinutes?: number;
     stream?: {
         live?: {
             ts?: {

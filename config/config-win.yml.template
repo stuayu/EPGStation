@@ -966,6 +966,11 @@ stream:
 # HLS 配信時に使用される一時領域 (省略時 EPGStation 直下の data/streamfiles ディレクトリ)
 # streamFilePath: '%ROOT%/data/streamfiles'
 
+# ライブ HLS の巻き戻し保持時間 (分)。0 は無効 (既定の in-memory LL-HLS)、最大 30 分。
+# streamFilePath の空きが 5 GiB 未満、または容量を確認できない場合は通常の低遅延配信へ戻る。
+# ライブ視聴終了時にこの視聴用の HLS ファイルを削除する。
+# liveTimeshiftMinutes: 0
+
 # 配信先 kodi 設定
 # kodiHosts:
 #     - name: 'livingroom'

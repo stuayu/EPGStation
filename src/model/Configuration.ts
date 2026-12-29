@@ -407,6 +407,7 @@ namespace Configuration {
             commands: {},
         },
         featureFlags: {},
+        liveTimeshiftMinutes: 0,
         aiAssist: {
             naturalSearch: { enabled: false },
             programSummary: { enabled: false },

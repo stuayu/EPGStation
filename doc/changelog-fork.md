@@ -7,6 +7,13 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## 2026-12-29: ライブ HLS の巻き戻し保持 (D4)
+
+- **何をしたか**: `liveTimeshiftMinutes` (既定 0、最大 30 分) で、Web のライブ HLS セグメントを `streamFilePath` に保持する。5 GiB 未満または空き容量を確認できない場合は従来の in-memory LL-HLS へ戻る。
+- **後片付けと制約**: streamId prefix で該当配信のファイルだけを終了時に削除する。ネイティブプレイヤーはシーク可能窓の時計がないため開始 API で opt-out。timeshift disk mode は LL-HLS / ARIB 字幕 ID3 / 複数音声 rendition を保証しない。
+- **実装場所**: `LiveTimeshiftPolicy.ts`, `LiveStreamBaseModel.ts`, `/streams/live/{channelId}/hls`, 両 YAML テンプレート、`doc/conf-manual.md`
+- **注意点**: 設定 0 の ffmpeg command と in-memory playlist はそのまま。実放送波・実端末での再生確認は未実施。
+
 ## 2026-12-29: AI 自然文検索・番組要約・録画字幕への質問 (C7)
 
 - **何をしたか**: 自然文を番組検索条件に変換し、番組・録画を要約し、録画字幕について質問できる `/ai-assist` 画面と API を追加した。各機能は既定で無効。送信前の確認内容と宛先を表示し、確認後の本文・宛先・モデルが変われば送信を止める。字幕は既存の `data/caption-index.sqlite` から時刻付きで間引き、上限文字数を超えない範囲だけ使う。

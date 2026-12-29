@@ -10,9 +10,21 @@ export type PlaybackQueryPreference = {
     saveData?: boolean;
 };
 
+/** ライブ HLS 開始時のサーバー選択。通常窓へフォールバックした場合は false。 */
+export interface LiveHLSStartResult {
+    streamId: apid.StreamId;
+    liveTimeshiftEnabled?: boolean;
+}
+
 export default interface IStreamApiModel {
     getStreamInfo(isHalfWidth: boolean): Promise<apid.StreamInfo>;
-    startLiveHLS(channelId: apid.ChannelId, mode: number, audioTrack?: apid.AudioTrackSpecifier): Promise<apid.StreamId>;
+    startLiveHLS(
+        channelId: apid.ChannelId,
+        mode: number,
+        audioTrack?: apid.AudioTrackSpecifier,
+        profile?: string,
+        disableLiveTimeshift?: boolean,
+    ): Promise<LiveHLSStartResult>;
     startRecordedHLS(
         videoFileId: apid.VideoFileId,
         ss: number,

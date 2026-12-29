@@ -2,3 +2,10 @@
 export function belongsToHlsStream(fileName: string, streamId: number): boolean {
     return /^stream(\d+)/.exec(fileName)?.[1] === String(streamId);
 }
+
+/** HLS init maps belong to a stream but do not count as media segments for startup readiness. */
+export function isHlsMediaSegment(fileName: string, streamId: number): boolean {
+    return (
+        belongsToHlsStream(fileName, streamId) && !/\.(?:m3u8|vtt)$/iu.test(fileName) && !/-init\.mp4$/iu.test(fileName)
+    );
+}

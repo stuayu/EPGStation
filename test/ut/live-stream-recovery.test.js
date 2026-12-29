@@ -109,7 +109,7 @@ test('停止後に遅れて到着した HLS 開始応答は配信を停止し現
     });
     const start = state.start(1, 0);
     await state.stop();
-    resolveStart(42);
+    resolveStart({ streamId: 42, liveTimeshiftEnabled: false });
     await start.catch(() => {});
     assert.deepEqual(stopped, [42]);
     assert.equal(state.getStreamId(), null);
@@ -126,7 +126,7 @@ test('旧 HLS 停止の応答待ち中に新規開始しても新しい配信を
     let resolveStop;
     const stopped = [];
     const state = new stateModule.exports.default({
-        startLiveHLS: async () => ++nextId,
+        startLiveHLS: async () => ({ streamId: ++nextId, liveTimeshiftEnabled: false }),
         stop: id => {
             stopped.push(id);
             return id === 41 ? new Promise(resolve => { resolveStop = resolve; }) : Promise.resolve();

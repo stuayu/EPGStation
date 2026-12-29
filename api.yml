@@ -6291,6 +6291,8 @@ components:
                 playbackSessionId:
                     type: string
                     format: uuid
+                liveTimeshiftEnabled:
+                    type: boolean
 
         SourceCapabilities:
             description: 入力映像の特性

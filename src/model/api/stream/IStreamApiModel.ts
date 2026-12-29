@@ -26,6 +26,11 @@ export interface StreamResponse {
     stream: internal.Readable;
 }
 
+export interface LiveHLSStartInfo {
+    streamId: apid.StreamId;
+    liveTimeshiftEnabled: boolean;
+}
+
 export default interface IStreamApiModel {
     startLiveAacStream(option: apid.LiveAudioStreamOption): Promise<StreamResponse>;
     startRecordedAacStream(option: apid.RecordedAudioStreamOption): Promise<StreamResponse>;
@@ -34,7 +39,7 @@ export default interface IStreamApiModel {
     startLiveM2TsLLStream(option: apid.LiveStreamOption): Promise<StreamResponse>;
     startLiveWebmStream(option: apid.LiveStreamOption): Promise<StreamResponse>;
     startMp4Stream(option: apid.LiveStreamOption): Promise<StreamResponse>;
-    startLiveHLSStream(option: apid.LiveStreamOption): Promise<apid.StreamId>;
+    startLiveHLSStream(option: apid.LiveStreamOption): Promise<LiveHLSStartInfo>;
     startRecordedWebMStream(option: apid.RecordedStreamOption): Promise<StreamResponse>;
     startRecordedMp4Stream(option: apid.RecordedStreamOption): Promise<StreamResponse>;
     startRecordedM2TsLLStream(option: apid.RecordedStreamOption): Promise<StreamResponse>;
