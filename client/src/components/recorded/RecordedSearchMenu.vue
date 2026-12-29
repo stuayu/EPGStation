@@ -155,6 +155,8 @@
 </template>
 
 <script lang="ts">
+import { toStreamingType } from '@/util/StreamingTypeUtil';
+import IRecordedDetailSelectStreamState from '@/model/state/recorded/detail/IRecordedDetailSelectStreamState';
 import container from '@/model/ModelContainer';
 import ISavedSearchApiModel from '@/model/api/savedSearch/ISavedSearchApiModel';
 import IRecordedSearchState from '@/model/state/recorded/search/IRecordedSearchState';
@@ -327,7 +329,36 @@ class RecordedSearchMenu extends Vue {
             const item = await container.get<import('@/model/api/recorded/IRecordedApiModel').default>('IRecordedApiModel').get(hit.recordedId, true);
             const video = item.videoFiles?.find(file => file.type === 'ts') ?? item.videoFiles?.[0];
             if (video === undefined) throw new Error('CaptionVideoFileMissing');
-            await this.$router.push({ path: `/recorded/streaming/${video.id}`, query: { position: String(hit.positionMs / 1000) } });
+            const position = String(hit.positionMs / 1000);
+            const config = container.get<IServerConfigModel>('IServerConfigModel').getConfig();
+            const canStream = video.type === 'ts' ? config?.isEnableTSRecordedStream === true : config?.isEnableEncodedRecordedStream === true;
+            const playDirectly = async (): Promise<void> => {
+                await this.$router.push({ path: '/recorded/watch', query: { videoId: String(video.id), recordedId: String(hit.recordedId), position } });
+            };
+            if (canStream === false) {
+                await playDirectly();
+                return;
+            }
+            // 視聴画面は recordedId・配信方式・mode が揃わないと開けないので、録画詳細の再生と同じ既定の選択を使う
+            const stream = container.get<IRecordedDetailSelectStreamState>('IRecordedDetailSelectStreamState');
+            try {
+                stream.open(video, hit.recordedId);
+            } catch (err) {
+                // 機能フラグだけ有効で配信 preset が無い設定では、直接再生へ戻す。
+                if (!(err instanceof Error) || err.message !== 'VideoTypeError') throw err;
+                stream.isOpen = false;
+                await playDirectly();
+                return;
+            }
+            stream.isOpen = false;
+            if (stream.selectedStreamType === undefined || stream.selectedStreamMode === undefined) {
+                await playDirectly();
+                return;
+            }
+            await this.$router.push({
+                path: `/recorded/streaming/${video.id}`,
+                query: { recordedId: String(hit.recordedId), streamingType: toStreamingType(stream.selectedStreamType), mode: String(stream.selectedStreamMode), position },
+            });
         } catch (err) {
             console.error(err);
             this.snackbarState.open({ color: 'error', text: '字幕の位置から再生できませんでした' });

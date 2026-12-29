@@ -28,6 +28,7 @@
 import type { VideoChapter, VideoSceneSearch } from '../../../../../api';
 import type { NativeSeekRange } from '@/util/NativeSeekBarUtil';
 import Util from '@/util/Util';
+import { getSceneFrameIndex } from '@/util/SceneSearchControls';
 import {
     computeBufferedRatio,
     computeChapterPositions,
@@ -106,7 +107,7 @@ class NativeSeekBar extends Vue {
     public get scenePreviewStyle(): Record<string, string> {
         const search = this.sceneSearch;
         if (search === null || this.dragValue === null) return {};
-        const index = Math.max(0, Math.min(search.frameCount - 1, Math.floor(this.dragValue / search.intervalSeconds)));
+        const index = getSceneFrameIndex(this.dragValue, search);
         const column = index % search.columns;
         const row = Math.floor(index / search.columns);
         const tileUrl = `${window.location.origin}${Util.getSubDirectory()}${search.tileUrl}`;
