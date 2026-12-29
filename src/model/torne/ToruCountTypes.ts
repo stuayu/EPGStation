@@ -20,6 +20,12 @@ export interface ToruProgramCount {
     readonly stationCount: number;
     /** EPG 上のこの局・番組に対応する値 */
     readonly localCount: number;
+    /** 地域別統計で算出した基準値。複数地域の局は最大 localCount の地域を使う。 */
+    readonly localHighlightBase: number | null;
+    /** 地域別基準値に対する倍率 */
+    readonly localRatio: number | null;
+    /** 地域別基準値に対する人気度 */
+    readonly localPopularityLevel: ToruPopularityLevel;
     readonly highlightBase: number | null;
     readonly ratio: number | null;
     readonly popularityLevel: ToruPopularityLevel;

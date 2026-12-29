@@ -72,7 +72,7 @@ const program = id => ({
 /**
  * 外部 API を遅延解決できる Promise のスタブに置き換えた SearchState を作る
  */
-function createState() {
+function createState(countMode = 'national') {
     const SearchState = loadSearchState();
     const calls = { rulesGet: [], rulesUpdate: [], reservesGets: [], searches: [] };
     const ruleApiModel = {
@@ -94,9 +94,9 @@ function createState() {
         },
     };
     const scheduleApiModel = {
-        getScheduleSearch: () => {
+        getScheduleSearch: option => {
             const d = deferred();
-            calls.searches.push({ d });
+            calls.searches.push({ option, d });
             return d.promise;
         },
     };
@@ -111,9 +111,21 @@ function createState() {
         { close: () => {} },
         { getSavedValue: () => ({ isHalfWidthDisplayed: false, searchLength: 100 }) },
         { fetchStatus: async () => {}, fetchCounts: async () => {} },
+        { getSavedValue: () => ({ countMode }) },
     );
     return { state, calls };
 }
+
+test('検索のトル数順にはブラウザ設定の集計範囲を送る', async () => {
+    const { state, calls } = createState('local');
+    await state.init();
+    state.setToruSort('toruCount');
+    const search = state.fetchSearchResult();
+    assert.equal(calls.searches[0].option.toruSort, 'toruCount');
+    assert.equal(calls.searches[0].option.toruDisplayMode, 'local');
+    calls.searches[0].d.resolve([]);
+    await search;
+});
 
 test('ordinary edit flow: init loads the rule and updateRule writes it to the same rule', async () => {
     const { state, calls } = createState();

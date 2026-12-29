@@ -71,7 +71,7 @@ import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { IGuideSizeSettingStorageModel } from '@/model/storage/guide/IGuideSizeSettingStorageModel';
 import IToruState from '@/model/state/toru/IToruState';
 import { IToruDisplaySettingStorageModel } from '@/model/storage/toru/IToruDisplaySettingStorageModel';
-import { ToruGuideDisplayMode } from '@/util/ToruDisplayTypes';
+import { ToruCountDisplayMode, ToruGuideDisplayMode } from '@/util/ToruDisplayTypes';
 import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISettingStorageModel';
 import GuideRouteUtil from '@/util/GuideRouteUtil';
 import UaUtil from '@/util/UaUtil';
@@ -184,6 +184,15 @@ class Guide extends Vue {
     public onUpdateToruDisplayMode(mode: string): void {
         const value = mode as ToruGuideDisplayMode;
         this.guideState.setToruDisplayMode(value);
+        const countMode = this.toruDisplaySetting.getSavedValue().countMode as ToruCountDisplayMode;
+        this.guideState.setToruCountDisplayMode(countMode === 'local' ? 'local' : 'national');
+    }
+
+    /** 別タブで集計範囲が変わったときも番組表を再描画する */
+    public onToruDisplaySettingStorageChange(event: StorageEvent): void {
+        if (event.key !== this.toruDisplaySetting.getStorageKey()) return;
+        const mode = this.toruDisplaySetting.getSavedValue().countMode;
+        this.guideState.setToruCountDisplayMode(mode === 'local' ? 'local' : 'national');
     }
 
     /**
@@ -325,7 +334,9 @@ class Guide extends Vue {
 
         // トル数: 表示モードと変更通知、復帰時の取り直し
         this.guideState.setToruDisplayMode(this.toruDisplaySetting.getSavedValue().guide);
+        this.guideState.setToruCountDisplayMode(this.toruDisplaySetting.getSavedValue().countMode ?? 'national');
         this.toruState.addChangeListener(this.onToruChanged);
+        window.addEventListener('storage', this.onToruDisplaySettingStorageChange);
         document.addEventListener('visibilitychange', this.onVisibilityChange, false);
 
         if (UaUtil.isiOS() === true) {
@@ -349,6 +360,7 @@ class Guide extends Vue {
         this.socketIoModel.offUpdateProgram(this.onUpdateProgramUpdated);
         this.socketIoModel.offConnect(this.onSocketConnect);
         this.toruState.removeChangeListener(this.onToruChanged);
+        window.removeEventListener('storage', this.onToruDisplaySettingStorageChange);
         document.removeEventListener('visibilitychange', this.onVisibilityChange, false);
 
         if (this.pendingRefreshTimer !== null) {

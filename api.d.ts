@@ -1715,6 +1715,8 @@ export interface ScheduleSearchOption {
     limit?: number;
     /** Toru cache sort is applied before the response limit. */
     toruSort?: 'popularity' | 'toruCount';
+    /** Selects national (default) or local Toru metrics for sorting. */
+    toruDisplayMode?: 'national' | 'local';
     toruRegionId?: number;
     toruGroupId?: 1 | 2 | 5;
     /** 放送中の番組だけを返す。判定時刻は検索を実行した時刻。ルールの検索条件には保存されない */
@@ -1730,6 +1732,12 @@ export interface ToruCountItem {
     stationCount?: number;
     /** この局のトル数。旧 API 応答では省略される */
     localCount?: number;
+    /** この局の地域統計による基準値。旧 API 応答では省略される */
+    localHighlightBase?: number | null;
+    /** この局の地域統計による倍率。旧 API 応答では省略される */
+    localRatio?: number | null;
+    /** この局の地域統計による人気度。旧 API 応答では省略される */
+    localPopularityLevel?: 'normal' | 'many' | 'so-many' | 'festival' | null;
     highlightBase: number | null;
     ratio: number | null;
     popularityLevel: 'normal' | 'many' | 'so-many' | 'festival' | null;

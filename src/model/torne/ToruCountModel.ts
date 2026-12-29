@@ -247,6 +247,8 @@ export default class ToruCountModel implements IToruCountModel {
             if (++processed % BUILD_YIELD_INTERVAL === 0) await yieldToEventLoop();
         }
         const statistics = this.statistics.calculateNational(nationalValues);
+        // Keep the pre-national regional thresholds available for the local display mode.
+        const localStatistics = this.statistics.calculate(records);
         const programCounts: Record<string, ToruProgramCount> = {};
         processed = 0;
         for (const [nationalKey, national] of nationalGroups) {
@@ -260,10 +262,15 @@ export default class ToruCountModel implements IToruCountModel {
             for (const programId of national.programIds) {
                 const local = localByProgram.get(programId);
                 if (local === undefined || local.nationalKey !== nationalKey) continue;
+                const localHighlightBase = localStatistics[local.winningRegionId]?.highlightBases[local.group] ?? null;
+                const localRatio = this.statistics.ratio(local.count, localHighlightBase);
                 programCounts[programId] = {
                     count,
                     stationCount,
                     localCount: local.count,
+                    localHighlightBase,
+                    localRatio,
+                    localPopularityLevel: this.statistics.level(localRatio),
                     highlightBase,
                     ratio,
                     popularityLevel: this.statistics.level(ratio),
@@ -291,6 +298,7 @@ interface LocalToruProgram {
     pairKey: string;
     group: ToruBroadcastGroup;
     count: number;
+    winningRegionId: number;
     regions: Set<number>;
     nationalKey: string;
 }
@@ -308,10 +316,12 @@ function addMatchedProgram(
             pairKey,
             group: record.group,
             count: record.count,
+            winningRegionId: record.regionId,
             regions: new Set([record.regionId]),
             nationalKey,
         });
     } else if (current.pairKey === pairKey && current.nationalKey === nationalKey) {
+        if (record.count > current.count) current.winningRegionId = record.regionId;
         current.count = Math.max(current.count, record.count);
         current.regions.add(record.regionId);
     }

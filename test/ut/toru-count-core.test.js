@@ -82,6 +82,35 @@ test('statistics use population deviation, CS follows BS base, and thresholds ar
     assert.equal(national.highlightBases[1], 100);
 });
 
+test('地域別人気度は地域全体の統計で判定し全国の基準値とは分ける', async () => {
+    const serviceId = (23 << 10) | 1;
+    const model = new Model({
+        fetchRegion: async regionId => regionId === 23
+            ? response([
+                  [serviceId, 7, 99],
+                  [12001, 8, 1],
+                  [12002, 9, 1],
+                  [12003, 10, 1],
+                  [12004, 11, 100],
+              ])
+            : response([]),
+    });
+    const startAt = Date.parse('2026-01-01T16:00:00Z');
+    const program = {
+        id: 'regional', networkId: 1, serviceId, eventId: 7,
+        startAt, endAt: startAt + 3_600_000, channelType: 'GR',
+        name: '地域別テスト', description: '地域統計',
+    };
+    assert.equal(await model.refresh([], [program], new Date('2026-01-01T12:00:00Z')), true);
+    const count = model.snapshot().programCounts.regional;
+    assert.equal(count.localCount, 99);
+    assert.equal(count.highlightBase, 99);
+    assert.equal(count.ratio, 1);
+    assert.equal(count.localHighlightBase, 100);
+    assert.equal(count.localRatio, 0.99);
+    assert.equal(count.localPopularityLevel, 'normal');
+});
+
 test('matcher requires a unique supported broadcast identity and drops event zero', () => {
     const matcher = new Matcher();
     const record = { regionId: 10, group: 1, serviceId: 10241, eventId: 7, count: 5 };
@@ -503,6 +532,15 @@ test('地域が存在しない応答に失敗しても取得できた地域の�
     const restored = new Model({ fetchRegion: async () => response([]) });
     assert.equal(restored.restoreCache(serialized), true);
     assert.equal(restored.snapshot().programCounts['cache-program'].localCount, 15);
+    const legacyCache = JSON.parse(serialized);
+    delete legacyCache.programCounts['cache-program'].localHighlightBase;
+    delete legacyCache.programCounts['cache-program'].localRatio;
+    delete legacyCache.programCounts['cache-program'].localPopularityLevel;
+    const legacyRestored = new Model({ fetchRegion: async () => response([]) });
+    assert.equal(legacyRestored.restoreCache(JSON.stringify(legacyCache)), true);
+    await legacyRestored.rematch([program]);
+    assert.equal(legacyRestored.snapshot().programCounts['cache-program'].localHighlightBase, 15);
+    assert.equal(legacyRestored.snapshot().programCounts['cache-program'].localRatio, 1);
     assert.equal(restored.restoreCache(serialized.replace('"schemaVersion":2', '"schemaVersion":1')), false);
     assert.equal(restored.snapshot().programCounts['cache-program'].count, 15);
 });

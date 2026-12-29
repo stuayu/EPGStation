@@ -51,10 +51,12 @@ import ReserveStatusChip from '@/components/toru/ReserveStatusChip.vue';
 import ToruBadge from '@/components/toru/ToruBadge.vue';
 import { ToruRankingBroadcast, ToruRankingItem } from '@/model/api/toru/ToruTypes';
 import { rankingReservationDisplay } from '@/util/RankingEdcbDisplay.mjs';
-import { formatToruCount, formatToruRatio, getToruLevelClass, getToruLevelLabel } from '@/util/ToruDisplayUtil.mjs';
+import { formatToruCount, formatToruRatio, getToruLevelClass, getToruLevelLabel, resolveToruDisplayValues } from '@/util/ToruDisplayUtil.mjs';
 import container from '@/model/ModelContainer';
 import IChannelModel from '@/model/channels/IChannelModel';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
+import { IToruDisplaySettingStorageModel } from '@/model/storage/toru/IToruDisplaySettingStorageModel';
+import { TORU_DISPLAY_SETTING_CHANGE_EVENT, ToruCountDisplayMode } from '@/util/ToruDisplayTypes';
 import DateUtil from '@/util/DateUtil';
 import Util from '@/util/Util';
 import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
@@ -69,6 +71,8 @@ class RankingItemCard extends Vue {
     @Prop({ type: Object, required: true }) public item!: ToruRankingItem;
     private channelModel = container.get<IChannelModel>('IChannelModel');
     private settingModel = container.get<ISettingStorageModel>('ISettingStorageModel');
+    private toruDisplaySetting = container.get<IToruDisplaySettingStorageModel>('IToruDisplaySettingStorageModel');
+    public countMode: ToruCountDisplayMode = 'national';
     @Prop({ type: String, default: '' }) public channelName!: string;
 
     // 順位を出さない並び順 (放送開始時刻順) では null
@@ -76,25 +80,48 @@ class RankingItemCard extends Vue {
 
     public logoFailed = false;
 
+    public created(): void {
+        this.syncCountMode();
+        window.addEventListener(TORU_DISPLAY_SETTING_CHANGE_EVENT, this.syncCountMode);
+        window.addEventListener('storage', this.onStorageChange);
+    }
+
+    public beforeUnmount(): void {
+        window.removeEventListener(TORU_DISPLAY_SETTING_CHANGE_EVENT, this.syncCountMode);
+        window.removeEventListener('storage', this.onStorageChange);
+    }
+
+    public syncCountMode(): void {
+        this.countMode = this.toruDisplaySetting.getSavedValue().countMode ?? 'national';
+    }
+
+    public onStorageChange(event: StorageEvent): void {
+        if (event.key === this.toruDisplaySetting.getStorageKey()) this.syncCountMode();
+    }
+
+    get display() {
+        return resolveToruDisplayValues(this.item.toru, this.countMode);
+    }
+
     get logoSrc(): string | null {
         const channel = this.channelModel.findChannel(this.item.program.channelId, true);
         return channel?.hasLogoData === true && this.logoFailed === false ? `./api/channels/${channel.id}/logo` : null;
     }
 
     get countText(): string {
-        return this.item.toru ? String(formatToruCount(this.item.toru.count)) : '—';
+        return this.item.toru ? String(formatToruCount(this.display.count)) : '—';
     }
 
     get levelLabel(): string {
-        return getToruLevelLabel(this.item.toru?.popularityLevel ?? null);
+        return getToruLevelLabel(this.display.popularityLevel);
     }
 
     get levelClass(): string {
-        return String(getToruLevelClass(this.item.toru?.popularityLevel ?? null));
+        return String(getToruLevelClass(this.display.popularityLevel));
     }
 
     get ratioText(): string | null {
-        return formatToruRatio(this.item.toru?.ratio ?? null);
+        return formatToruRatio(this.display.ratio);
     }
 
     @Prop({ default: null }) public edcbProgramIds!: ReadonlySet<number> | null;

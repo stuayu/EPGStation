@@ -46,6 +46,9 @@ export default class ToruCountManageModel implements IToruCountManageModel {
         this.started = true;
         if (!this.enabled) return;
         await this.restore();
+        // schemaVersion 2 caches may predate regional popularity fields; rebuild from the preserved
+        // regional records and current EPG without an external Torne request.
+        await this.rematch();
         fs.watchFile(this.cachePath, { interval: 1000, persistent: false }, (current, previous) => {
             if (current.mtimeMs <= previous.mtimeMs || current.mtimeMs <= this.cacheMtime) return;
             void this.restore();

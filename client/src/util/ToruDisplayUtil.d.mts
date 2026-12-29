@@ -6,6 +6,19 @@ export declare const RESERVATION_TONES: readonly ['reserved', 'warning', 'unrese
 export interface ToruCountLike {
     count: number;
     popularityLevel: string | null;
+    localCount?: number;
+    highlightBase?: number | null;
+    ratio?: number | null;
+    localHighlightBase?: number | null;
+    localRatio?: number | null;
+    localPopularityLevel?: string | null;
+}
+
+export interface ToruDisplayValues {
+    count: number;
+    highlightBase: number | null;
+    ratio: number | null;
+    popularityLevel: string | null;
 }
 
 export interface ReservationSummaryLike {
@@ -28,6 +41,8 @@ export declare function getToruLevelIcon(level: string | null | undefined): stri
 export declare function getToruLevelClass(level: string | null | undefined): string;
 export declare function formatToruCount(count: number): string;
 export declare function formatToruNationalSummary(count: number, stationCount: number | null | undefined, localCount: number | null | undefined): string | null;
+export declare function formatToruCountSummary(count: number, stationCount: number | null | undefined, localCount: number | null | undefined, mode?: 'national' | 'local'): string | null;
+export declare function resolveToruDisplayValues(item: ToruCountLike | null | undefined, mode?: 'national' | 'local'): ToruDisplayValues;
 export declare function formatToruRatio(ratio: number | null | undefined): string | null;
 export declare function getToruGroupLabel(groupId: number | null | undefined): string;
 export declare function isToruAvailable(item: ToruCountLike | null | undefined): boolean;

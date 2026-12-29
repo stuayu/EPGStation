@@ -1558,6 +1558,7 @@ paths:
                 - { name: startAt, in: query, schema: { $ref: '#/components/schemas/UnixtimeMS' } }
                 - { name: endAt, in: query, schema: { $ref: '#/components/schemas/UnixtimeMS' } }
                 - { name: sort, in: query, schema: { type: string, enum: [popularity, toruCount, startAt], default: popularity } }
+                - { name: toruDisplayMode, in: query, description: 人気度とトル数の評価に使う集計範囲, schema: { type: string, enum: [national, local], default: national } }
                 - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
                 - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
                 - { name: isFree, in: query, schema: { type: boolean } }
@@ -1797,6 +1798,9 @@ components:
                 count: { type: integer, minimum: 0, description: 全国計。地上波は同時ネット局の値を合算し、BS / CS は取得値を維持 }
                 stationCount: { type: integer, minimum: 0, description: 全国集計に含めた局数。後方互換のため省略可能 }
                 localCount: { type: integer, minimum: 0, description: この局のトル数。後方互換のため省略可能 }
+                localHighlightBase: { type: integer, nullable: true, description: この局の地域統計による基準値。旧 API 応答では省略可能 }
+                localRatio: { type: number, nullable: true, description: この局の地域統計による倍率。旧 API 応答では省略可能 }
+                localPopularityLevel: { type: string, nullable: true, enum: [normal, many, so-many, festival], description: この局の地域統計による人気度。旧 API 応答では省略可能 }
                 highlightBase: { type: integer, nullable: true }
                 ratio: { type: number, nullable: true }
                 popularityLevel: { type: string, nullable: true, enum: [normal, many, so-many, festival] }
@@ -3372,6 +3376,10 @@ components:
                     description: トル数キャッシュで全候補を並び替えてから limit を適用
                     type: string
                     enum: [popularity, toruCount]
+                toruDisplayMode:
+                    description: 人気度とトル数の評価に使う集計範囲。省略時は全国
+                    type: string
+                    enum: [national, local]
                 toruRegionId:
                     description: 地域を指定したトル数順検索
                     type: integer

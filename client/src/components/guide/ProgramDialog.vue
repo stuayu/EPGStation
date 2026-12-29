@@ -52,7 +52,7 @@
                     <div v-if="toruDetail !== null" class="toru-detail my-2" id="program-toru">
                         <div class="text-body-2 font-weight-bold">
                             <i :class="['mdi', toruDetail.icon, 'toru-detail-icon']" aria-hidden="true"></i>
-                            <template v-if="toruDetail.nationalSummary !== null">{{ toruDetail.nationalSummary }}</template>
+                            <template v-if="toruDetail.summary !== null">{{ toruDetail.summary }}</template>
                             <template v-else>トル数 {{ toruDetail.count }}</template>
                             <span v-if="toruDetail.levelLabel !== ''">（{{ toruDetail.levelLabel }}）</span>
                         </div>
@@ -229,14 +229,17 @@ import { DefaultRecorder, ISettingStorageModel } from '@/model/storage/setting/I
 import { describeEdcbControlError, describeEdcbTakeoverResult, EdcbOperationOutcomeView } from '@/util/EdcbViewUtil';
 import { isFeatureEnabled } from '@/util/FeatureFlags';
 import IToruState from '@/model/state/toru/IToruState';
+import { IToruDisplaySettingStorageModel } from '@/model/storage/toru/IToruDisplaySettingStorageModel';
+import { TORU_DISPLAY_SETTING_CHANGE_EVENT, ToruCountDisplayMode } from '@/util/ToruDisplayTypes';
 import {
     formatToruCount,
-    formatToruNationalSummary,
+    formatToruCountSummary,
     formatToruRatio,
     getToruGroupLabel,
     getToruLevelIcon,
     getToruLevelLabel,
     isToruAvailable,
+    resolveToruDisplayValues,
 } from '@/util/ToruDisplayUtil.mjs';
 import { linkifyText, LinkifySegment } from '@/util/LinkifyTextUtil';
 import StrUtil from '@/util/StrUtil';
@@ -246,7 +249,7 @@ import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 
 interface ToruDetail {
     count: string;
-    nationalSummary: string | null;
+    summary: string | null;
     icon: string;
     levelLabel: string;
     groupLabel: string;
@@ -279,6 +282,8 @@ class ProgramDialog extends Vue {
     private guideState: IGuideState = container.get<IGuideState>('IGuideState');
     private serverConfigModel: IServerConfigModel = container.get<IServerConfigModel>('IServerConfigModel');
     private toruState: IToruState = container.get<IToruState>('IToruState');
+    private toruDisplaySetting: IToruDisplaySettingStorageModel = container.get<IToruDisplaySettingStorageModel>('IToruDisplaySettingStorageModel');
+    public countMode: ToruCountDisplayMode = 'national';
     private edcbApi: IEdcbApiModel = container.get<IEdcbApiModel>('IEdcbApiModel');
     private channelModel: IChannelModel = container.get<IChannelModel>('IChannelModel');
     /** 局ロゴの読み込みに失敗した局 ID (番組を切り替えたら空に戻す) */
@@ -315,6 +320,25 @@ class ProgramDialog extends Vue {
 
     private defaultEdcbDraft(): Omit<apid.EdcbControlReserveAddOption, 'programId'> {
         return { priority:2, recMode:1, serviceDataMode:'default', tuijyuu:true, pittari:false, continueRec:false, partialRec:false, tunerId:0 };
+    }
+
+    public created(): void {
+        this.syncToruCountMode();
+        window.addEventListener(TORU_DISPLAY_SETTING_CHANGE_EVENT, this.syncToruCountMode);
+        window.addEventListener('storage', this.onToruSettingStorageChange);
+    }
+
+    public beforeUnmount(): void {
+        window.removeEventListener(TORU_DISPLAY_SETTING_CHANGE_EVENT, this.syncToruCountMode);
+        window.removeEventListener('storage', this.onToruSettingStorageChange);
+    }
+
+    public syncToruCountMode(): void {
+        this.countMode = this.toruDisplaySetting.getSavedValue().countMode ?? 'national';
+    }
+
+    public onToruSettingStorageChange(event: StorageEvent): void {
+        if (event.key === this.toruDisplaySetting.getStorageKey()) this.syncToruCountMode();
     }
 
     public async loadEdcbTuners(): Promise<void> {
@@ -484,14 +508,15 @@ class ProgramDialog extends Vue {
         if (programId === null) return null;
         const item = this.toruState.getCount(programId);
         if (item === undefined || isToruAvailable(item) === false) return null;
+        const display = resolveToruDisplayValues(item, this.countMode);
         return {
-            count: formatToruCount(item.count),
-            nationalSummary: formatToruNationalSummary(item.count, item.stationCount, item.localCount),
-            icon: getToruLevelIcon(item.popularityLevel),
-            levelLabel: getToruLevelLabel(item.popularityLevel),
+            count: formatToruCount(display.count),
+            summary: formatToruCountSummary(item.count, item.stationCount, item.localCount, this.countMode),
+            icon: getToruLevelIcon(display.popularityLevel),
+            levelLabel: getToruLevelLabel(display.popularityLevel),
             groupLabel: getToruGroupLabel(item.groupId),
-            base: item.highlightBase === null ? '未算出' : formatToruCount(item.highlightBase),
-            ratio: formatToruRatio(item.ratio),
+            base: display.highlightBase === null ? '未算出' : formatToruCount(display.highlightBase),
+            ratio: formatToruRatio(display.ratio),
             stale: this.toruState.isStale(programId),
         };
     }

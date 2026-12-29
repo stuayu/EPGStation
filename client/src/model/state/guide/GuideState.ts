@@ -6,8 +6,8 @@ import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { isOfflineStartup } from '@/util/OfflineStartup';
 import { normalizeSeriesTitleForGuide } from '@/util/SeriesTitleNormalizer';
 import { resolveSingleStationAppend } from '@/util/GuideAppendPolicy.mjs';
-import { getToruLevelClass, getToruLevelIcon, formatToruCount, getToruLevelLabel, resolveGuideToruMode, shouldOmitToruForCell } from '@/util/ToruDisplayUtil.mjs';
-import { ToruGuideDisplayMode } from '@/util/ToruDisplayTypes';
+import { getToruLevelClass, getToruLevelIcon, formatToruCount, getToruLevelLabel, resolveGuideToruMode, resolveToruDisplayValues, shouldOmitToruForCell } from '@/util/ToruDisplayUtil.mjs';
+import { ToruCountDisplayMode, ToruGuideDisplayMode } from '@/util/ToruDisplayTypes';
 import { ToruCountItem } from '../../api/toru/ToruTypes';
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../../../api';
@@ -61,6 +61,7 @@ class GuideState implements IGuideState {
     // トル数 (番組 ID -> 取得済み値)。未取得の番組はキーが無い
     private toruIndex: { [programId: number]: ToruCountItem } = {};
     private toruDisplayMode: ToruGuideDisplayMode = 'standard';
+    private toruCountDisplayMode: ToruCountDisplayMode = 'national';
 
     constructor(
         @inject('IScheduleApiModel') scheduleApiModel: IScheduleApiModel,
@@ -574,19 +575,26 @@ class GuideState implements IGuideState {
         const programId = Number(element.getAttribute('data-program-id') ?? NaN);
         const durationMin = Number(element.getAttribute('data-duration-min') ?? NaN);
         const isReserved = Number.isFinite(programId) && this.isReservedForToru(programId);
-        const view = resolveGuideToruMode(this.toruDisplayMode, item, isReserved);
         const old = element.querySelector('.toru');
+        if (item === undefined || shouldOmitToruForCell(durationMin)) {
+            element.classList.remove('toru-popular');
+            if (old !== null) old.remove();
+            return;
+        }
+        const display = resolveToruDisplayValues(item, this.toruCountDisplayMode);
+        const displayItem = { ...item, popularityLevel: display.popularityLevel };
+        const view = resolveGuideToruMode(this.toruDisplayMode, displayItem, isReserved);
         element.classList.toggle('toru-popular', view.visible && view.emphasized);
 
-        if (view.visible === false || item === undefined || shouldOmitToruForCell(durationMin)) {
+        if (view.visible === false) {
             if (old !== null) old.remove();
             return;
         }
 
         const toruEl = old !== null ? (old as HTMLElement) : document.createElement('span');
-        toruEl.setAttribute('class', `toru ${getToruLevelClass(item.popularityLevel)}`);
-        const levelLabel = getToruLevelLabel(item.popularityLevel);
-        toruEl.setAttribute('title', levelLabel === '' ? `トル数 ${formatToruCount(item.count)}` : `トル数 ${formatToruCount(item.count)} (${levelLabel})`);
+        toruEl.setAttribute('class', `toru ${getToruLevelClass(display.popularityLevel)}`);
+        const levelLabel = getToruLevelLabel(display.popularityLevel);
+        toruEl.setAttribute('title', levelLabel === '' ? `トル数 ${formatToruCount(display.count)}` : `トル数 ${formatToruCount(display.count)} (${levelLabel})`);
         toruEl.setAttribute('aria-label', toruEl.getAttribute('title') ?? '');
         if (old === null) {
             const icon = document.createElement('i');
@@ -601,9 +609,9 @@ class GuideState implements IGuideState {
             toruEl.appendChild(unit);
         }
         const iconEl = toruEl.querySelector('i');
-        if (iconEl !== null) iconEl.setAttribute('class', `mdi ${getToruLevelIcon(item.popularityLevel)} toru-icon`);
+        if (iconEl !== null) iconEl.setAttribute('class', `mdi ${getToruLevelIcon(display.popularityLevel)} toru-icon`);
         const countEl = toruEl.querySelector('.toru-count');
-        if (countEl !== null) countEl.textContent = formatToruCount(item.count);
+        if (countEl !== null) countEl.textContent = formatToruCount(display.count);
 
         if (old === null) {
             // 時刻の行の右端に置き、番組名と概要の行数を減らさない (KonomiTV の番組表と同じ配置)
@@ -808,6 +816,12 @@ class GuideState implements IGuideState {
      */
     public setToruDisplayMode(mode: ToruGuideDisplayMode): void {
         this.toruDisplayMode = mode;
+        this.refreshToruDisplay(Object.keys(this.toruIndex).map(Number));
+    }
+
+    /** 全国計・地域値の切替後、現在表示中の番組だけ再描画する */
+    public setToruCountDisplayMode(mode: ToruCountDisplayMode): void {
+        this.toruCountDisplayMode = mode === 'local' ? 'local' : 'national';
         this.refreshToruDisplay(Object.keys(this.toruIndex).map(Number));
     }
 
