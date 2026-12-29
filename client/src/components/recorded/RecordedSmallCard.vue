@@ -14,7 +14,7 @@
         </div>
         <div v-on:click="gotoDetail" class="content pa-2 my-auto">
             <div class="d-flex align-center">
-                <div class="recorded-title mt-1 text-subtitle-2 font-weight-bold">{{ item.display.name }}</div>
+                <div class="recorded-title mt-1 text-subtitle-2 font-weight-bold" :class="{ 'has-menu': isEditMode === false }">{{ item.display.name }}</div>
                 <RecordedQualityOverlay v-if="noThumbnail" :recordedItem="item.recordedItem"></RecordedQualityOverlay>
                 <v-chip
                     v-if="item.recordedItem.recordingStatus === 'partial' || item.recordedItem.recordingStatus === 'failed'"
@@ -189,6 +189,9 @@ export default toNative(RecordedSmallCard);
             white-space: normal
             overflow: hidden
             line-height: 1.35
+            // 右上に重ねて置くメニューの分を空ける
+            &.has-menu
+                padding-right: 36px
         .description
             white-space: normal
             overflow-wrap: anywhere
