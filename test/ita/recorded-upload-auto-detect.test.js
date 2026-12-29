@@ -6,18 +6,19 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const RecordedManageModel = require('../../dist/model/operator/recorded/RecordedManageModel').default;
+const TsInfoAnalyzer = require('../../dist/model/recorded/ts/TsInfoAnalyzer').default;
 const { mpegCrc32 } = require('../../dist/util/TsServiceFilter');
 
 const mkTmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'epgs-upload-auto-'));
 const noopLogger = { system: { info: () => {}, warn: () => {}, error: () => {} } };
 const logger = { getLogger: () => noopLogger };
 
-const tsPacket = (pid, payload) => {
+const tsPacket = (pid, payload, counter = 0) => {
     const packet = Buffer.alloc(188, 0xff);
     packet[0] = 0x47;
     packet[1] = 0x40 | ((pid >> 8) & 0x1f);
     packet[2] = pid & 0xff;
-    packet[3] = 0x10;
+    packet[3] = 0x10 | (counter & 0x0f);
     Buffer.from([0, ...payload]).copy(packet, 4);
     return packet;
 };
@@ -26,6 +27,142 @@ const withCrc = body => {
     const section = Buffer.concat([body, Buffer.alloc(4)]);
     section.writeUInt32BE(mpegCrc32(section.subarray(0, -4)), section.length - 4);
     return section;
+};
+
+const aribText = text => Buffer.concat([Buffer.from([0x1b, 0x28, 0x4a]), Buffer.from(text, 'ascii')]);
+
+const section = (tableId, body, crc = true) => {
+    const length = body.length + (crc ? 4 : 0);
+    const header = Buffer.from([tableId, 0xb0 | ((length >> 8) & 0x0f), length & 0xff]);
+    const raw = Buffer.concat([header, body]);
+    return crc ? withCrc(raw) : raw;
+};
+
+const tablePacket = (pid, payload, counter = 0) => tsPacket(pid, payload, counter);
+
+const patMulti = services => {
+    const body = Buffer.alloc(5 + services.length * 4);
+    body.writeUInt16BE(0x7e87, 0);
+    body[2] = 0xc1;
+    services.forEach((service, index) => {
+        body.writeUInt16BE(service.serviceId, 5 + index * 4);
+        body.writeUInt16BE(0xe000 | service.pmtPid, 7 + index * 4);
+    });
+    return section(0x00, body);
+};
+
+const pmt = (serviceId, videoPid, audioPid) => {
+    const body = Buffer.alloc(19);
+    body.writeUInt16BE(serviceId, 0);
+    body[2] = 0xc1;
+    body.writeUInt16BE(0xe000 | videoPid, 5);
+    body.writeUInt16BE(0xf000, 7);
+    body[9] = 0x02;
+    body.writeUInt16BE(0xe000 | videoPid, 10);
+    body.writeUInt16BE(0xf000, 12);
+    body[14] = 0x0f;
+    body.writeUInt16BE(0xe000 | audioPid, 15);
+    body.writeUInt16BE(0xf000, 17);
+    return section(0x02, body);
+};
+
+const sdt = services => {
+    const entries = services.map(service => {
+        const provider = aribText('NHK');
+        const name = aribText(service.name);
+        const descriptorBody = Buffer.concat([
+            Buffer.from([0x01, provider.length]),
+            provider,
+            Buffer.from([name.length]),
+            name,
+        ]);
+        const descriptor = Buffer.concat([Buffer.from([0x48, descriptorBody.length]), descriptorBody]);
+        const row = Buffer.alloc(5);
+        row.writeUInt16BE(service.serviceId, 0);
+        row[2] = 0xfc;
+        row.writeUInt16BE(0x8000 | descriptor.length, 3);
+        return Buffer.concat([row, descriptor]);
+    });
+    const header = Buffer.alloc(8);
+    header.writeUInt16BE(0x7e87, 0);
+    header[2] = 0xc1;
+    header.writeUInt16BE(0x7e87, 5);
+    header[7] = 0xff;
+    return section(0x42, Buffer.concat([header, ...entries]));
+};
+
+const nit = () => {
+    const name = aribText('TEST NETWORK');
+    const descriptor = Buffer.concat([Buffer.from([0x40, name.length]), name]);
+    const body = Buffer.alloc(7);
+    body.writeUInt16BE(0x7e87, 0);
+    body[2] = 0xc1;
+    body.writeUInt16BE(0xf000 | descriptor.length, 5);
+    return section(0x40, Buffer.concat([body, descriptor, Buffer.from([0xf0, 0x00])]));
+};
+
+const jstTime = (year, month, day, hour, minute, second) => {
+    let y = year - 1900;
+    let m = month;
+    if (m <= 2) {
+        y -= 1;
+        m += 12;
+    }
+    const mjd = Math.floor(365.25 * y) + Math.floor(30.6001 * (m + 1)) + day + 14956;
+    const bcd = value => ((Math.floor(value / 10) << 4) | (value % 10)) & 0xff;
+    const result = Buffer.alloc(5);
+    result.writeUInt16BE(mjd, 0);
+    result[2] = bcd(hour);
+    result[3] = bcd(minute);
+    result[4] = bcd(second);
+    return result;
+};
+
+const eit = (serviceId, name) => {
+    const encodedName = aribText(name);
+    const text = aribText('TEST DESCRIPTION');
+    const shortEventBody = Buffer.concat([
+        Buffer.from([0x6a, 0x70, 0x6e, encodedName.length]),
+        encodedName,
+        Buffer.from([text.length]),
+        text,
+    ]);
+    const descriptor = Buffer.concat([Buffer.from([0x4d, shortEventBody.length]), shortEventBody]);
+    const event = Buffer.alloc(12);
+    event.writeUInt16BE(1234, 0);
+    jstTime(2026, 12, 28, 20, 0, 0).copy(event, 2);
+    event.set([0x00, 0x15, 0x00], 7);
+    event.writeUInt16BE(0x8000 | descriptor.length, 10);
+    const header = Buffer.alloc(11);
+    header.writeUInt16BE(serviceId, 0);
+    header[2] = 0xc1;
+    header.writeUInt16BE(0x7e87, 5);
+    header.writeUInt16BE(0x7e87, 7);
+    header[10] = 0x4e;
+    return section(0x4e, Buffer.concat([header, event, descriptor]));
+};
+
+const allServiceTs = () => {
+    const services = [
+        { serviceId: 21505, pmtPid: 0x100, name: 'NHK MAIN', videoPid: 0x110, audioPid: 0x111 },
+        { serviceId: 21513, pmtPid: 0x200, name: 'NHK SUB', videoPid: 0x210, audioPid: 0x211 },
+    ];
+    const packets = [];
+    for (let repeat = 0; repeat < 4; repeat++) {
+        packets.push(tablePacket(0, patMulti(services), repeat));
+        for (const [index, service] of services.entries()) {
+            packets.push(tablePacket(service.pmtPid, pmt(service.serviceId, service.videoPid, service.audioPid), repeat));
+            packets.push(tablePacket(0x12, eit(service.serviceId, service.name), repeat * services.length + index));
+        }
+        packets.push(tablePacket(0x10, nit(), repeat));
+        packets.push(tablePacket(0x11, sdt(services), repeat));
+        packets.push(tablePacket(0x14, section(0x70, jstTime(2026, 12, 28, 19, 59, 55), false), repeat));
+        for (const service of services) {
+            packets.push(tsPacket(service.videoPid, Buffer.from([0x00, 0x00, 0x01, 0xb3])));
+            packets.push(tsPacket(service.audioPid, Buffer.from([0xff, 0xf1])));
+        }
+    }
+    return Buffer.concat(packets);
 };
 
 const serviceTs = serviceId => {
@@ -127,7 +264,7 @@ function buildModel(options) {
             getParentDirPath: name => (name === 'recorded' ? dir : null),
         },
         { formatFilePathString: async str => str },
-        { analyze: async () => opt.tsInfo ?? tsInfo() },
+        opt.tsInfoAnalyzer ?? { analyze: async () => opt.tsInfo ?? tsInfo() },
         {
             analyzeAll: async () => {},
             analyzeMetadata: async () => ({}),
@@ -254,6 +391,42 @@ test('service extraction writes a derived recording when the service has no Chan
     assert.equal(fs.readFileSync(sourcePath).equals(sourceData), true);
     assert.equal(fs.existsSync(path.join(dir, 'source.service-21505-702.ts')), true);
     assert.equal(fs.readdirSync(dir).some(name => name.includes('.partial-')), false);
+});
+
+test('service extraction preserves PSI/SI so TsInfoAnalyzer reads network, service, and program from the output', async () => {
+    const dir = mkTmpDir();
+    const sourcePath = path.join(dir, 'source.ts');
+    fs.writeFileSync(sourcePath, allServiceTs());
+    const sourceRecorded = {
+        id: 701,
+        recordAllServices: true,
+        isRecording: false,
+        endReason: null,
+        startAt: 1785544200000,
+        endAt: 1785545100000,
+        channelId: 3241621504,
+        name: '親番組',
+        ruleId: null,
+    };
+    const analyzer = new TsInfoAnalyzer(logger);
+    const { model } = buildModel({ dir, existingRecorded: sourceRecorded, tsInfoAnalyzer: analyzer });
+    model.videoFileDB.findRecordedId = async () => [
+        { id: 702, recordedId: 701, type: 'ts', parentDirectoryName: 'recorded', filePath: 'source.ts' },
+    ];
+
+    await model.splitRecordedService(701, 21505);
+
+    const outputPath = path.join(dir, 'source.service-21505-702.ts');
+    const info = await analyzer.analyze(outputPath, { expectedServiceId: 21505 });
+    assert.equal(info.serviceId, 21505);
+    assert.equal(info.networkId, 0x7e87);
+    assert.equal(info.eventName, 'ＮＨＫ　ＭＡＩＮ');
+    const pids = new Set();
+    const output = fs.readFileSync(outputPath);
+    for (let offset = 0; offset + 188 <= output.length; offset += 188) {
+        pids.add(((output[offset + 1] & 0x1f) << 8) | output[offset + 2]);
+    }
+    for (const pid of [0x10, 0x11, 0x12, 0x14]) assert.ok(pids.has(pid), `missing SI PID 0x${pid.toString(16)}`);
 });
 
 test('a tsreplace output (fileType encoded, .ts extension) is accepted because it still has PSI/SI', async () => {

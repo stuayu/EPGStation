@@ -30,6 +30,7 @@
         "v1migrate": "node dist/V1MigrationTool.js -i",
         "recover-channel-name": "node dist/RecoverChannelNameTool.js",
         "analyze-series": "node dist/SeriesAnalyzeTool.js",
+        "benchmark-heavy-analysis": "node dist/HeavyAnalysisBenchmarkTool.js",
         "install-win-service": "node scripts/win-service.js install",
         "uninstall-win-service": "node scripts/win-service.js uninstall",
         "status-win-service": "node scripts/win-service.js status",

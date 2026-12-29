@@ -7,6 +7,14 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## 2026-12-29: 全サービス録画の SI 保持・局名復号・Whisper/OCR 試験 CLI・巻き戻しの音声
+
+- **何をしたか**: サブサービス切り出しでは NIT / SDT・BAT / EIT / TDT・TOT の PID を残し、`TsInfoAnalyzer` が派生 TS から局・番組情報を読めるようにした。配信とドロップ検査は従来どおり SI を除外する。サービス一覧は SDT の ARIB 文字列を復号し、名称が無い・安全に読めない場合は `サービス <serviceId>` と表示する。録画一覧 API と DLNA 外部録画が同じ復号経路を使う。
+- **Whisper / OCR 試験**: `npm run benchmark-heavy-analysis -- <recordedId> <d1|d2>` を追加した。認証のない拠点でもサーバー上で試験でき、SQLite は読み取り専用、MySQL / PostgreSQL はクエリごとの読み取り専用 transaction で開く。試験中は読み取り transaction を保持せず、録画中の件数と録画開始ガードも Operator と同じ条件で確認する。合否、計測時間、CPU / GPU 使用率は Operator と同じ署名で `data/d12-analysis-benchmark.json` に原子的に保存し、稼働中 Operator が次の判定で読み込む。
+- **ライブ巻き戻し**: ディスク HLS は映像と音声を 1 つの fMP4 にまとめるので、`audioTrack=all` でも主音声 1 本だけを map する。2 本入ると Chrome が初期化セグメントを拒んで再接続を繰り返した (実機で確認)。
+- **実装場所**: `TsServiceFilter` / `RecordedManageModel`、`ExternalServiceProbe` / `ExternalServiceUtil`、`HeavyAnalysisBenchmarkTool` / `HeavyAnalysisGate`、`AudioTrackUtil.resolveForDiskHls`、`doc/conf-manual.md`。
+- **注意点**: 実機 TS ではなく合成 TS で SI 解析を確認した。外部 Whisper / OCR、実 MySQL / PostgreSQL、GPU の実動作も未確認。sandbox では listener を開始できないため、listen を使う既存 UT / ITA は `EPERM` で失敗した。
+
 ## 2026-12-29: 字幕検索再生と録画ストリーミングのシーンサーチを修正
 
 - **何をしたか**: 字幕検索から視聴するときに録画 ID・配信方式・mode・位置を引き継ぐ。シーンタイルの縮小画像とシーン一覧を共通化し、直接再生、録画の MP4 / WebM / M2TS-LL / Original / HLS と NativeVideo で使う。

@@ -619,7 +619,9 @@ class RecordedManageModel implements IRecordedManageModel {
                 outputCreated = true;
                 await pipeline(
                     fs.createReadStream(sourcePath),
-                    new TsServiceFilter(serviceId, true),
+                    // 切り出し後も局・番組・時刻の解析ができるよう SI を残す。
+                    // 配信とドロップ検査のフィルターには既定の除外動作を保つ。
+                    new TsServiceFilter(serviceId, true, true),
                     fs.createWriteStream(outputPath, { fd: outputHandle.fd, autoClose: true }),
                 );
 

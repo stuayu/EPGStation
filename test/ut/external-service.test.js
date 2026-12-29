@@ -2,8 +2,12 @@
 require('reflect-metadata');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
 const { PassThrough, Readable } = require('node:stream');
+const { TsCrc32 } = require('aribts');
 const { classifyServices, pickDefaultService, parseServiceId } = require('../../dist/util/ExternalServiceUtil');
 const ExternalServiceProbe = require('../../dist/model/dlna/playback/ExternalServiceProbe').default;
 const DlnaExternalStreamSourceFactory = require('../../dist/model/dlna/playback/DlnaExternalStreamSource').default;
@@ -11,6 +15,53 @@ const DlnaExternalStreamSourceFactory = require('../../dist/model/dlna/playback/
 const program = (id, name, streams) => ({ program_id: id, tags: name === null ? {} : { service_name: name }, streams });
 const video = (width, height, codec = 'mpeg2video') => ({ codec_type: 'video', codec_name: codec, width, height });
 const audio = () => ({ codec_type: 'audio', codec_name: 'aac' });
+
+const makeSdtSample = (serviceId, serviceName = 'NHK MAIN') => {
+    const aribText = text => Buffer.concat([Buffer.from([0x1b, 0x28, 0x4a]), Buffer.from(text, 'ascii')]);
+    const provider = aribText('NHK');
+    const name = aribText(serviceName);
+    const descriptorBody = Buffer.concat([
+        Buffer.from([0x01, provider.length]),
+        provider,
+        Buffer.from([name.length]),
+        name,
+    ]);
+    const descriptor = Buffer.concat([Buffer.from([0x48, descriptorBody.length]), descriptorBody]);
+    const row = Buffer.alloc(5);
+    row.writeUInt16BE(serviceId, 0);
+    row[2] = 0xfc;
+    row.writeUInt16BE(0x8000 | descriptor.length, 3);
+    const sdtHeader = Buffer.alloc(8);
+    sdtHeader.writeUInt16BE(0x7e87, 0);
+    sdtHeader[2] = 0xc1;
+    sdtHeader.writeUInt16BE(0x7e87, 5);
+    sdtHeader[7] = 0xff;
+    const body = Buffer.concat([sdtHeader, row, descriptor]);
+    const sectionLength = body.length + 4;
+    const sectionHeader = Buffer.from([0x42, 0xb0 | ((sectionLength >> 8) & 0x0f), sectionLength & 0xff]);
+    const withoutCrc = Buffer.concat([sectionHeader, body]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(TsCrc32.calc(withoutCrc) >>> 0, 0);
+    const packet = Buffer.alloc(188, 0xff);
+    packet[0] = 0x47;
+    packet[1] = 0x40;
+    packet[2] = 0x11;
+    packet[3] = 0x10;
+    packet[4] = 0;
+    Buffer.concat([withoutCrc, crc]).copy(packet, 5);
+    return packet;
+};
+
+class StubExternalServiceProbe extends ExternalServiceProbe {
+    constructor(ffprobeResult, factory) {
+        super({ getConfig: () => ({ ffprobe: 'unused' }) }, factory);
+        this.ffprobeResult = ffprobeResult;
+    }
+
+    async runFfprobe() {
+        return this.ffprobeResult;
+    }
+}
 
 test('全サービスの録画: ワンセグ (320 幅以下・名前) を避け、最も大きい映像を既定にする', () => {
     const list = classifyServices({
@@ -58,6 +109,54 @@ test('service クエリ: 未指定は undefined、1〜65535 の整数だけ通�
     assert.equal(parseServiceId(16440), 16440);
     for (const bad of ['0', '65536', '-1', '1.5', 'abc', '1e3', 0, 70000, 1.5, null, {}])
         assert.equal(parseServiceId(bad), null, String(bad));
+});
+
+test('放送局名は SDT の ARIB 文字列から復号し、ffprobe の制御文字列を使わない', async () => {
+    const serviceId = 21505;
+    const sample = makeSdtSample(serviceId);
+    const ffprobeResult = {
+        programs: [program(serviceId, '\u000eNHK\u000fAm9g\u000e1...', [video(1440, 1080), audio()])],
+    };
+    const streamed = new StubExternalServiceProbe(ffprobeResult, {
+        create: async () => ({
+            open: async () => Readable.from([sample]),
+            durationSec: 1,
+            supportsTimeSeek: false,
+            isProtected: true,
+        }),
+    });
+    const streamedList = await streamed.probe(1, 2, 3);
+    assert.equal(streamedList.services[0].name, 'ＮＨＫ　ＭＡＩＮ');
+
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'epg-external-service-'));
+    const filePath = path.join(directory, 'recorded.ts');
+    fs.writeFileSync(filePath, sample);
+    try {
+        const local = new StubExternalServiceProbe(ffprobeResult, {});
+        const localList = await local.probeLocalFile(filePath);
+        assert.equal(localList.services[0].name, 'ＮＨＫ　ＭＡＩＮ');
+        assert.equal(fs.readFileSync(filePath).equals(sample), true);
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test('SDT が無い場合は ffprobe の制御文字列を捨ててサービス ID を表示する', async () => {
+    const serviceId = 21505;
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'epg-external-service-'));
+    const filePath = path.join(directory, 'recorded.ts');
+    fs.writeFileSync(filePath, Buffer.alloc(188));
+    try {
+        const probe = new StubExternalServiceProbe(
+            { programs: [program(serviceId, '\u000eNHK\u000fAm9g', [video(1440, 1080)])] },
+            {},
+        );
+        const list = await probe.probeLocalFile(filePath);
+        assert.equal(list.services[0].name, `サービス ${serviceId}`);
+        assert.doesNotMatch(list.services[0].name, /[\u0000-\u001f\u007f-\u009f]/u);
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
 });
 
 const hasFfmpeg =

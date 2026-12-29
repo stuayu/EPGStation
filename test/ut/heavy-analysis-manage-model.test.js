@@ -89,6 +89,38 @@ test('D1 は試験合格後だけ既存の直列解析キューへ追加する',
     assert.equal(other.jobs.length, 0);
 });
 
+test('稼働中 Operator は再起動なしで外部の合格記録を次の自動解析判定に反映する', async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epg-d12-live-gate-'));
+    const benchmarkPath = path.join(dir, 'result.json');
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const config = {
+        ffmpeg: 'ffmpeg-local',
+        heavyAnalysis: {
+            windowStart: '00:00',
+            windowEnd: '00:00',
+            recordingStartGuardMinutes: 0,
+            maxActiveRecordings: 0,
+            d1: { enabled: true, command: 'whisper-local', args: ['-f', '%INPUT%'] },
+        },
+    };
+    const { manager, jobs } = createManager(config);
+    manager.benchmarkPath = benchmarkPath;
+    manager.indexJob = { transcribe: async () => 1 };
+    manager.enqueue('d1', 12);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(jobs.length, 0);
+
+    recordHeavyAnalysisBenchmark(
+        config,
+        'd1',
+        { elapsedMs: 1000, programDurationMs: 10000, passed: true, testedAt: 1800000000000 },
+        benchmarkPath,
+    );
+    manager.enqueue('d1', 12);
+    await waitUntil(() => jobs.length === 1);
+    assert.equal(jobs.length, 1);
+});
+
 test('自動解析は録画中・録画開始直前にブロックされる', async t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epg-d12-recording-gate-'));
     const benchmarkPath = path.join(dir, 'result.json');

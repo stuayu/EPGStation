@@ -76,23 +76,90 @@ export const recordHeavyAnalysisBenchmark = (
     result: Omit<HeavyAnalysisBenchmarkResult, 'signature'>,
     filePath: string,
 ): void => {
-    let previous: HeavyAnalysisBenchmarkFile = { version: 1, results: {} };
-    try {
-        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<HeavyAnalysisBenchmarkFile>;
-        if (parsed.version === 1 && typeof parsed.results === 'object' && parsed.results !== null) {
-            previous = { version: 1, results: parsed.results };
-        }
-    } catch (_err: unknown) {
-        // A missing or malformed benchmark file is replaced with a fresh result for this one feature.
-    }
-    previous.results[kind] = { ...result, signature: getHeavyAnalysisSignature(config, kind) };
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const temporaryPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    const releaseLock = acquireBenchmarkFileLock(`${filePath}.lock`);
     try {
-        fs.writeFileSync(temporaryPath, `${JSON.stringify(previous, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-        fs.renameSync(temporaryPath, filePath);
+        let previous: HeavyAnalysisBenchmarkFile = { version: 1, results: {} };
+        try {
+            const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<HeavyAnalysisBenchmarkFile>;
+            if (parsed.version === 1 && typeof parsed.results === 'object' && parsed.results !== null) {
+                previous = { version: 1, results: parsed.results };
+            }
+        } catch (_err: unknown) {
+            // A missing or malformed benchmark file is replaced with a fresh result for this one feature.
+        }
+        previous.results[kind] = { ...result, signature: getHeavyAnalysisSignature(config, kind) };
+        const temporaryPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+        try {
+            fs.writeFileSync(temporaryPath, `${JSON.stringify(previous, null, 2)}\n`, {
+                encoding: 'utf8',
+                mode: 0o600,
+            });
+            fs.renameSync(temporaryPath, filePath);
+        } finally {
+            fs.rmSync(temporaryPath, { force: true });
+        }
     } finally {
-        fs.rmSync(temporaryPath, { force: true });
+        releaseLock();
+    }
+};
+
+/** Serialize read/modify/rename across Operator and standalone CLI processes. */
+const acquireBenchmarkFileLock = (lockPath: string): (() => void) => {
+    const startedAt = Date.now();
+    const token = JSON.stringify({ pid: process.pid, token: crypto.randomUUID(), createdAt: startedAt });
+    const waitCell = new Int32Array(new SharedArrayBuffer(4));
+    let fd: number;
+    for (;;) {
+        try {
+            fd = fs.openSync(lockPath, 'wx', 0o600);
+            fs.writeFileSync(fd, token, 'utf8');
+            break;
+        } catch (err: unknown) {
+            if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+            removeStaleBenchmarkLock(lockPath);
+            if (Date.now() - startedAt > 30_000) throw new Error('HeavyAnalysisBenchmarkFileLockTimeout');
+            Atomics.wait(waitCell, 0, 0, 20);
+        }
+    }
+    return () => {
+        try {
+            fs.closeSync(fd);
+        } catch (_err: unknown) {
+            // A failed close leaves a stale lock that the next writer can remove by PID.
+        }
+        try {
+            if (fs.readFileSync(lockPath, 'utf8') === token) fs.unlinkSync(lockPath);
+        } catch (_err: unknown) {
+            // Lock cleanup is best effort; stale locks are removed by the next writer.
+        }
+    };
+};
+
+const removeStaleBenchmarkLock = (lockPath: string): void => {
+    try {
+        const text = fs.readFileSync(lockPath, 'utf8');
+        let pid: number | undefined;
+        try {
+            const parsed = JSON.parse(text) as { pid?: unknown };
+            if (Number.isSafeInteger(parsed.pid) && (parsed.pid as number) > 0) pid = parsed.pid as number;
+        } catch (_err: unknown) {
+            // A creator may have opened the lock just before writing its token. Wait for it to finish.
+        }
+        if (pid !== undefined) {
+            try {
+                process.kill(pid, 0);
+                return;
+            } catch (err: unknown) {
+                if ((err as NodeJS.ErrnoException).code !== 'ESRCH') return;
+            }
+        } else {
+            const stat = fs.statSync(lockPath);
+            if (Date.now() - stat.mtimeMs < 5000) return;
+        }
+        fs.unlinkSync(lockPath);
+    } catch (err: unknown) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
 };
 

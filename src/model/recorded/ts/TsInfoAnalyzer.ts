@@ -1453,7 +1453,7 @@ export default class TsInfoAnalyzer implements ITsInfoAnalyzer {
     /**
      * ARIB 8 単位符号の文字列をデコードする
      */
-    private static decodeChar(buffer: unknown): string | null {
+    public static decodeChar(buffer: unknown): string | null {
         if (Buffer.isBuffer(buffer) === false || (buffer as Buffer).length === 0) {
             return null;
         }

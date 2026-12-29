@@ -5,6 +5,8 @@ const PACKET_188 = 188;
 const PACKET_192 = 192;
 /** サービスを決めるための PAT / PMT を待つ間に溜めてよい上限 (バイト)。超えたらフィルターせずそのまま流す */
 const MAX_PREBUFFER = 4 * 1024 * 1024;
+/** 番組・局・時刻の解析に使う SI。通常の配信・ドロップ検査では従来どおり除外する */
+const BROADCAST_SI_PIDS = new Set([0x10, 0x11, 0x12, 0x14, 0x26, 0x27]);
 
 /** MPEG-2 の CRC-32 (PSI セクション用) */
 const crcTable = (() => {
@@ -57,6 +59,7 @@ export default class TsServiceFilter extends Transform {
     public constructor(
         private readonly serviceId: number,
         private readonly failIfServiceNotFound: boolean = false,
+        private readonly preserveBroadcastSi: boolean = false,
     ) {
         super();
     }
@@ -169,7 +172,13 @@ export default class TsServiceFilter extends Transform {
 
             return pusi ? this.buildPat(packet) : null;
         }
-        if (pid === this.pmtPid || this.keep.has(pid)) return packet;
+        if (
+            pid === this.pmtPid ||
+            this.keep.has(pid) ||
+            (this.preserveBroadcastSi === true && BROADCAST_SI_PIDS.has(pid))
+        ) {
+            return packet;
+        }
 
         return null;
     }
