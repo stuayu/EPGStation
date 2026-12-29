@@ -22,7 +22,18 @@
                         <span class="toru-unit">トル</span>
                     </div>
                 </div>
-                <div v-if="item.broadcasts && item.broadcasts.length > 1" class="broadcast-details mt-2">
+                <v-btn
+                    v-if="hasBroadcasts"
+                    size="small"
+                    variant="text"
+                    class="mt-1 px-1"
+                    :append-icon="isExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+                    :aria-expanded="isExpanded"
+                    @click="isExpanded = !isExpanded"
+                >
+                    同時放送 {{ item.broadcasts?.length }} 局
+                </v-btn>
+                <div v-if="hasBroadcasts && isExpanded" class="broadcast-details mt-2">
                     <div v-for="broadcast in item.broadcasts" :key="broadcast.program.id" class="broadcast-row text-caption">
                         <span>{{ broadcastChannelName(broadcast.program.channelId) }}・{{ broadcastTimeText(broadcast.program.startAt, broadcast.program.endAt) }}</span>
                         <ToruBadge :item="broadcast.toru" :compact="true"></ToruBadge>
@@ -79,6 +90,13 @@ class RankingItemCard extends Vue {
     @Prop({ type: Number, default: null }) public rank!: number | null;
 
     public logoFailed = false;
+
+    // 全国の同時ネットは数十局になるため、局の一覧は畳んでおく
+    public isExpanded = false;
+
+    get hasBroadcasts(): boolean {
+        return (this.item.broadcasts?.length ?? 0) > 1;
+    }
 
     public created(): void {
         this.syncCountMode();
