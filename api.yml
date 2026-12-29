@@ -4205,6 +4205,11 @@ components:
                 finishedAt: { type: integer, format: int64 }
                 elapsedMs: { type: integer, format: int64 }
                 passed: { type: boolean }
+                cpuUtilizationAveragePercent: { type: number, minimum: 0, maximum: 100, description: ホスト全体の CPU 使用率標本の平均 (%) }
+                cpuUtilizationMaxPercent: { type: number, minimum: 0, maximum: 100, description: ホスト全体の CPU 使用率標本の最大 (%) }
+                gpuUtilizationAvailable: { type: boolean, description: NVIDIA GPU 使用率を取得できたか。false の場合は GPU 使用率の値を省略 }
+                gpuUtilizationAveragePercent: { type: number, minimum: 0, maximum: 100, description: NVIDIA GPU 使用率標本の平均 (%)。複数 GPU は各標本の最大値 }
+                gpuUtilizationMaxPercent: { type: number, minimum: 0, maximum: 100, description: NVIDIA GPU 使用率標本の最大 (%) }
 
         AiAssistOption:
             description: AI 補助の送信内容を作る指定

@@ -672,6 +672,13 @@ export interface HeavyAnalysisBenchmarkStatus {
     finishedAt?: number;
     elapsedMs?: number;
     passed?: boolean;
+    /** Host-wide CPU utilization sampled during the benchmark. */
+    cpuUtilizationAveragePercent?: number;
+    cpuUtilizationMaxPercent?: number;
+    /** False means NVIDIA GPU utilization could not be sampled. */
+    gpuUtilizationAvailable?: boolean;
+    gpuUtilizationAveragePercent?: number;
+    gpuUtilizationMaxPercent?: number;
 }
 
 /**

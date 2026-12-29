@@ -18,6 +18,11 @@ import {
     recordHeavyAnalysisBenchmark,
 } from './HeavyAnalysisGate';
 import HeavyAnalysisIndexJob from './HeavyAnalysisIndexJob';
+import {
+    HeavyAnalysisResourceSample,
+    HeavyAnalysisResourceSampler,
+    SystemHeavyAnalysisResourceSampler,
+} from './HeavyAnalysisResourceSampler';
 
 export interface HeavyAnalysisBenchmarkStatus {
     jobId: string;
@@ -30,6 +35,13 @@ export interface HeavyAnalysisBenchmarkStatus {
     finishedAt?: number;
     elapsedMs?: number;
     passed?: boolean;
+    /** Host-wide CPU utilization sampled during the benchmark. */
+    cpuUtilizationAveragePercent?: number;
+    cpuUtilizationMaxPercent?: number;
+    /** NVIDIA GPU utilization; omitted when nvidia-smi is unavailable. */
+    gpuUtilizationAveragePercent?: number;
+    gpuUtilizationMaxPercent?: number;
+    gpuUtilizationAvailable?: boolean;
 }
 
 interface PendingJob {
@@ -55,6 +67,7 @@ export default class HeavyAnalysisManageModel {
     private readonly benchmarkPath: string;
     private readonly indexJob: HeavyAnalysisIndexJob;
     private readonly logger: ILogger;
+    private resourceSampler: HeavyAnalysisResourceSampler = new SystemHeavyAnalysisResourceSampler();
     private now: () => number = () => Date.now();
 
     constructor(
@@ -149,16 +162,30 @@ export default class HeavyAnalysisManageModel {
                 status.status = 'running';
                 status.startedAt = Date.now();
                 const started = process.hrtime.bigint();
+                const cpuSamples: number[] = [];
+                const gpuSamples: number[] = [];
                 try {
+                    this.resourceSampler.start((sample: HeavyAnalysisResourceSample) => {
+                        if (sample.cpuPercent !== undefined) cpuSamples.push(sample.cpuPercent);
+                        if (sample.gpuPercent !== undefined) gpuSamples.push(sample.gpuPercent);
+                        status.gpuUtilizationAvailable = gpuSamples.length > 0;
+                        this.applyUtilizationSummary(status, cpuSamples, gpuSamples);
+                    });
                     if (kind === 'd1')
                         await this.indexJob.transcribe(recordedId, { persist: false, requireEligible: true });
                     else await this.indexJob.recognizeTelops(recordedId, { persist: false, requireEligible: true });
+                    await this.resourceSampler.stop();
+                    this.applyUtilizationSummary(status, cpuSamples, gpuSamples);
+                    status.gpuUtilizationAvailable = gpuSamples.length > 0;
                     status.elapsedMs = Number((process.hrtime.bigint() - started) / 1000000n);
                     const passed = status.elapsedMs <= status.programDurationMs / 2;
                     const persisted = this.persistBenchmark(kind, status, passed);
                     status.passed = passed && persisted;
                     status.status = persisted ? 'completed' : 'failed';
                 } catch (err: unknown) {
+                    await this.resourceSampler.stop();
+                    this.applyUtilizationSummary(status, cpuSamples, gpuSamples);
+                    status.gpuUtilizationAvailable = gpuSamples.length > 0;
                     status.elapsedMs = Number((process.hrtime.bigint() - started) / 1000000n);
                     status.passed = false;
                     this.persistBenchmark(kind, status, false);
@@ -167,6 +194,7 @@ export default class HeavyAnalysisManageModel {
                     );
                     status.status = 'failed';
                 } finally {
+                    await this.resourceSampler.stop();
                     status.finishedAt = Date.now();
                 }
             },
@@ -295,6 +323,11 @@ export default class HeavyAnalysisManageModel {
                     programDurationMs: status.programDurationMs,
                     passed,
                     testedAt: Date.now(),
+                    cpuUtilizationAveragePercent: status.cpuUtilizationAveragePercent,
+                    cpuUtilizationMaxPercent: status.cpuUtilizationMaxPercent,
+                    gpuUtilizationAveragePercent: status.gpuUtilizationAveragePercent,
+                    gpuUtilizationMaxPercent: status.gpuUtilizationMaxPercent,
+                    gpuUtilizationAvailable: status.gpuUtilizationAvailable,
                 },
                 this.benchmarkPath,
             );
@@ -304,7 +337,24 @@ export default class HeavyAnalysisManageModel {
             return false;
         }
     }
+
+    private applyUtilizationSummary(
+        status: HeavyAnalysisBenchmarkStatus,
+        cpuSamples: number[],
+        gpuSamples: number[],
+    ): void {
+        if (cpuSamples.length > 0) {
+            status.cpuUtilizationAveragePercent = average(cpuSamples);
+            status.cpuUtilizationMaxPercent = Math.max(...cpuSamples);
+        }
+        if (gpuSamples.length > 0) {
+            status.gpuUtilizationAveragePercent = average(gpuSamples);
+            status.gpuUtilizationMaxPercent = Math.max(...gpuSamples);
+        }
+    }
 }
+
+const average = (values: number[]): number => values.reduce((sum, value) => sum + value, 0) / values.length;
 
 export const isCompletedRecording = (
     recorded: Pick<Recorded, 'isRecording' | 'recordingStatus'> | null,

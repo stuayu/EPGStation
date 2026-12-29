@@ -14,6 +14,11 @@ interface HeavyAnalysisBenchmarkResult {
     programDurationMs: number;
     passed: boolean;
     testedAt: number;
+    cpuUtilizationAveragePercent?: number;
+    cpuUtilizationMaxPercent?: number;
+    gpuUtilizationAveragePercent?: number;
+    gpuUtilizationMaxPercent?: number;
+    gpuUtilizationAvailable?: boolean;
 }
 
 interface HeavyAnalysisBenchmarkFile {
