@@ -1,19 +1,23 @@
 import Program from '../../../db/entities/Program';
+import { normalizeToruProgramText } from '../../torne/ToruProgramKey';
 
 /**
  * 同時放送 (局をまたいで同じ番組が流れること) の判定キーを返す。
  * ランキングの局間集約 (ToruApiModel) と番組詳細の同時放送候補 (ProgramAlternativesApiModel) で共通に使い、両者の結果を一致させる。
- * 番組名・説明・詳細・ジャンル1・開始・終了が一致する番組を同じキーにする。
- * 説明と詳細が両方とも空の番組は、番組 ID だけのキーにして集約しない (説明が無い番組を同じ番組とみなさない)。
+ * 説明がある番組は、全国のトル数合算 (ToruProgramKey) と同じく番組名 ([字] などの記号を除く)・説明・開始・終了で判定する。
+ * 詳細やジャンルは局ごとに書き方が違うので見ない。
+ * 説明が無い番組は詳細まで一致するものだけをまとめ、説明と詳細が両方とも空なら番組 ID だけのキーにして集約しない。
  * @param program 判定する番組
  * @return 同じ文字列なら同時放送とみなすキー
  */
 export function rankingBroadcastKey(program: Program): string {
-    const name = normalizeBroadcastText(program.name);
-    const description = normalizeBroadcastText(program.description ?? '');
+    const description = normalizeToruProgramText(program.description ?? '');
+    if (description !== '') {
+        return JSON.stringify([normalizeToruProgramText(program.name), description, program.startAt, program.endAt]);
+    }
     const extended = normalizeBroadcastText(program.extended ?? '');
-    if (description === '' && extended === '') return JSON.stringify([program.id]);
-    return JSON.stringify([name, description, extended, program.genre1, program.startAt, program.endAt]);
+    if (extended === '') return JSON.stringify([program.id]);
+    return JSON.stringify([normalizeBroadcastText(program.name), '', extended, program.startAt, program.endAt]);
 }
 
 /**
