@@ -94,6 +94,7 @@ class RecordedHLSStreamingVideo extends BaseVideo {
     private currentProfile: string | undefined;
     private videoApiModel: IVideoApiModel = container.get<IVideoApiModel>('IVideoApiModel');
     private audioTracks: apid.VideoAudioTrack[] = []; // 選択できる音声トラック
+    private sceneSearch: apid.VideoSceneSearch | null = null;
     private currentAudioTrack: apid.AudioTrackSpecifier = 'main'; // 再生中の音声トラック
 
     /**
@@ -190,6 +191,13 @@ class RecordedHLSStreamingVideo extends BaseVideo {
         } catch (err) {
             console.error(err);
             this.audioTracks = [];
+        }
+
+        try {
+            this.sceneSearch = await this.videoApiModel.getSceneSearch(this.videoFileId);
+        } catch (err) {
+            console.error(err);
+            this.sceneSearch = null;
         }
     }
 
@@ -318,6 +326,7 @@ class RecordedHLSStreamingVideo extends BaseVideo {
             this.applyChapterHighlights(options, this.getDuration());
 
             this.createPlayer(options);
+            this.installSceneSearchControls(this.sceneSearch);
             this.installSeekToggle();
             this.setPlaybackProfiles(this.playbackProfiles, 'hls', this.currentProfile ?? 'auto', undefined, undefined, this.currentMode);
             // ストリームを作り直した直後 (シーク・画質切替) は音声レンディションの選択が主音声へ戻る

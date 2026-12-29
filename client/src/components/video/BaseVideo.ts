@@ -27,6 +27,7 @@ import {
 } from '../../../../src/util/LShapeCropUtil';
 import { resolveDataBroadcastingTime } from '../../../../src/model/service/dataBroadcasting/DataBroadcastingTime';
 import DPlayerEnhancer from '@/util/DPlayerEnhancer';
+import { attachDPlayerSceneSearchControls } from '@/util/SceneSearchControls';
 import UaUtil from '@/util/UaUtil';
 import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { compileCommentMuteSettings, CompiledCommentMuteSettings } from '@/util/CommentMuteUtil';
@@ -192,6 +193,7 @@ export default abstract class BaseVideo extends Vue {
     // 操作バーの再読み込みボタン (DPlayer ごとに 1 個。destroyPlayer で外す)
     private playerRestartButton: HTMLElement | null = null;
     private playerRestartClickHandler: (() => void) | null = null;
+    private sceneSearchControlsCleanup: (() => void) | null = null;
     protected audioContext: AudioContext | null = null;
     protected audioSource: MediaElementAudioSourceNode | null = null;
     protected audioSplitter: ChannelSplitterNode | null = null;
@@ -2690,6 +2692,7 @@ export default abstract class BaseVideo extends Vue {
      * DPlayer インスタンスを破棄する
      */
     protected destroyPlayer(preserveRecordedJikkyo: boolean = false): void {
+        this.destroySceneSearchControls();
         this.destroyPlayerRestartControl();
         this.isCommentMuteDisposed = true;
         window.removeEventListener('storage', this.onCommentMuteSettingsStorage);
@@ -2741,6 +2744,23 @@ export default abstract class BaseVideo extends Vue {
 
         this.dp.destroy();
         this.dp = null;
+    }
+
+    /** Install recording-wide scene search UI on this player's seek bar. */
+    protected installSceneSearchControls(sceneSearch: apid.VideoSceneSearch | null): void {
+        this.destroySceneSearchControls();
+        if (sceneSearch === null || this.dp === null) return;
+        this.sceneSearchControlsCleanup = attachDPlayerSceneSearchControls(
+            this.dp as any,
+            sceneSearch,
+            () => this.getDuration(),
+            position => this.setCurrentTime(position, false),
+        );
+    }
+
+    private destroySceneSearchControls(): void {
+        this.sceneSearchControlsCleanup?.();
+        this.sceneSearchControlsCleanup = null;
     }
 
     /**

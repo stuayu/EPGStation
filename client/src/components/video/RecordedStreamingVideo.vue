@@ -110,9 +110,12 @@ class RecordedStreamingVideo extends BaseVideo {
     private videoApiModel: IVideoApiModel = container.get<IVideoApiModel>('IVideoApiModel'); // 再生中の視聴設定 (画質切替で更新される)
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
     private audioTracks: apid.VideoAudioTrack[] = [];
+    private sceneSearch: apid.VideoSceneSearch | null = null;
     private currentAudioTrack: apid.AudioTrackSpecifier = 'main';
     private deferredMpegtsCleanups = new Set<() => void>();
     private seekGeneration = 0;
+    private disposed = false;
+    private mountGeneration = 0;
     private initialPlaybackGateTimerId: ReturnType<typeof setTimeout> | undefined;
     private initialPlaybackGateActive = false;
 
@@ -139,15 +142,24 @@ class RecordedStreamingVideo extends BaseVideo {
     }
 
     public async mounted(): Promise<void> {
+        const generation = ++this.mountGeneration;
+        const isCurrent = (): boolean => this.disposed === false && generation === this.mountGeneration;
         this.containerElement = this.$refs.container as HTMLElement;
         this.basePlayPosition = Math.max(0, Number.isFinite(this.playPosition) ? this.playPosition : 0);
 
         await this.videoState.clear();
+        if (!isCurrent()) return;
         await this.updateVideoInfo();
+        if (!isCurrent()) return;
         await this.fetchVideoFileSizeForDataBroadcasting(this.videoFileId);
+        if (!isCurrent()) return;
         await this.fetchChapters();
+        if (!isCurrent()) return;
+        await this.fetchSceneSearch();
+        if (!isCurrent()) return;
         if (this.streamingType === 'm2tsll' || this.streamingType === 'mp4' || this.streamingType === 'webm' || this.isOriginalHevc()) {
             await this.fetchAudioTracks();
+            if (!isCurrent()) return;
         }
 
         // 画質切替用に視聴設定一覧を取得する
@@ -180,6 +192,15 @@ class RecordedStreamingVideo extends BaseVideo {
             this.setChapters(await this.videoApiModel.getChapters(this.videoFileId));
         } catch (err) {
             console.error(err);
+        }
+    }
+
+    private async fetchSceneSearch(): Promise<void> {
+        try {
+            this.sceneSearch = await this.videoApiModel.getSceneSearch(this.videoFileId);
+        } catch (err) {
+            console.error(err);
+            this.sceneSearch = null;
         }
     }
 
@@ -220,6 +241,8 @@ class RecordedStreamingVideo extends BaseVideo {
     }
 
     public async beforeUnmount(): Promise<void> {
+        this.disposed = true;
+        this.mountGeneration++;
         // socket.io イベント
         this.socketIoModel.offUpdateState(this.onUpdateStatus);
 
@@ -370,6 +393,7 @@ class RecordedStreamingVideo extends BaseVideo {
         this.applyChapterHighlights(options, this.getDuration());
 
         this.createPlayer(options);
+        this.installSceneSearchControls(this.sceneSearch);
         if (isM2TsLL === true) {
             this.setupInitialPlaybackBufferGate();
         }
