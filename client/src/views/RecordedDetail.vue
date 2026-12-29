@@ -276,9 +276,10 @@ class RecordedDetail extends Vue {
         this.recordedServices = [];
         this.selectedServiceId = null;
         this.serviceListError = false;
-        if (this.recordedDetailState.getRecorded()?.recordedItem.recordAllServices !== true) return;
-        this.serviceListLoading = true;
+        this.serviceListLoading = false;
         try {
+            if (this.recordedDetailState.getRecorded?.()?.recordedItem.recordAllServices !== true) return;
+            this.serviceListLoading = true;
             const { data } = await this.repository.get(`/recorded/${recordedId}/services`);
             const result = data as apid.RecordedServiceList;
             if (recordedId !== this.currentRecordedRouteId()) return;
@@ -532,7 +533,8 @@ class RecordedDetail extends Vue {
             if (!this.isCurrentRouteRequest(generation, recordedId)) return;
             try {
                 await this.fetchData(recordedId);
-                await this.loadRecordedServices(recordedId);
+                // サービス一覧は本体の表示を待たせない (失敗はカード内に出す)
+                void this.loadRecordedServices(recordedId);
             } catch (err) {
                 if (!this.isCurrentRouteRequest(generation, recordedId)) return;
                 this.snackbarState.open({

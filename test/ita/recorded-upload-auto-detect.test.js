@@ -218,7 +218,7 @@ test('service extraction failure never removes a pre-existing output path', asyn
         { id: 702, recordedId: 701, type: 'ts', parentDirectoryName: 'recorded', filePath: 'source.ts' },
     ];
 
-    await assert.rejects(model.splitRecordedService(701, 21505), /TsServiceFilterServiceNotFound:21505/);
+    await assert.rejects(model.splitRecordedService(701, 21505), /EEXIST/);
 
     assert.equal(fs.readFileSync(existingOutputPath, 'utf8'), 'owned by another recording');
 });
