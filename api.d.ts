@@ -723,7 +723,7 @@ export interface RecordedItem {
     isEncoding: boolean;
     isProtected: boolean;
     recordingStatus?: 'completed' | 'partial' | 'failed' | 'canceled';
-    /** 録画開始時にキャッシュから取得したトル数。0 は取得済み、未取得は未設定 */
+    /** 録画開始時にキャッシュから取得した全国トル数。変更前に保存した録画は当該局の値。0 は取得済み、未取得は未設定 */
     toruCount?: number;
     /** toruCount の人気度計算に使われた基準値 */
     toruHighlightBase?: number;
@@ -1724,7 +1724,12 @@ export interface ScheduleSearchOption {
 /** Torne キャッシュに収録されている番組のトル数。未取得番組は応答 items に含まれない。 */
 export interface ToruCountItem {
     programId: ProgramId;
+    /** 全国集計したトル数。地上波は同時ネット局の値を合算、BS / CS は取得値を維持 */
     count: number;
+    /** 全国集計に含めた局数。旧 API 応答では省略される */
+    stationCount?: number;
+    /** この局のトル数。旧 API 応答では省略される */
+    localCount?: number;
     highlightBase: number | null;
     ratio: number | null;
     popularityLevel: 'normal' | 'many' | 'so-many' | 'festival' | null;

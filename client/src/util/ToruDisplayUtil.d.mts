@@ -27,6 +27,7 @@ export declare function getToruLevelLabel(level: string | null | undefined): str
 export declare function getToruLevelIcon(level: string | null | undefined): string;
 export declare function getToruLevelClass(level: string | null | undefined): string;
 export declare function formatToruCount(count: number): string;
+export declare function formatToruNationalSummary(count: number, stationCount: number | null | undefined, localCount: number | null | undefined): string | null;
 export declare function formatToruRatio(ratio: number | null | undefined): string | null;
 export declare function getToruGroupLabel(groupId: number | null | undefined): string;
 export declare function isToruAvailable(item: ToruCountLike | null | undefined): boolean;

@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { once } from 'events';
 import { inject, injectable, optional } from 'inversify';
+import { finished } from 'stream/promises';
 import Channel from '../../db/entities/Channel';
 import Program from '../../db/entities/Program';
 import IConfiguration from '../IConfiguration';
@@ -76,7 +78,7 @@ export default class ToruCountManageModel implements IToruCountManageModel {
             setupState: this.setupState,
             updatedAt,
             stale: updatedAt === null || Date.now() - updatedAt >= 6 * HOUR,
-            regions: snapshot?.regions ?? [],
+            regions: [...(snapshot?.regions ?? [])],
             refreshing: this.busy,
             lastError: this.lastError,
         };
@@ -99,9 +101,7 @@ export default class ToruCountManageModel implements IToruCountManageModel {
             const channelTypes = new Map(
                 channels.map(channel => [`${channel.networkId}:${channel.serviceId}`, channel.channelType]),
             );
-            const identities = programs.map(program =>
-                toIdentity(program, channelTypes.get(`${program.networkId}:${program.serviceId}`)),
-            );
+            const identities = await toIdentities(programs, channelTypes);
             const ok = manual
                 ? await this.model.refreshManually(channels.map(toChannel), identities)
                 : await this.model.refresh(channels.map(toChannel), identities);
@@ -122,11 +122,7 @@ export default class ToruCountManageModel implements IToruCountManageModel {
             const channelTypes = new Map(
                 channels.map(channel => [`${channel.networkId}:${channel.serviceId}`, channel.channelType]),
             );
-            this.model.rematch(
-                programs.map(program =>
-                    toIdentity(program, channelTypes.get(`${program.networkId}:${program.serviceId}`)),
-                ),
-            );
+            await this.model.rematch(await toIdentities(programs, channelTypes));
             await this.persist();
         } catch (_error) {
             // EPG refresh must not fail because Toru cache rematching failed.
@@ -153,15 +149,20 @@ export default class ToruCountManageModel implements IToruCountManageModel {
     }
 
     private async persist(): Promise<void> {
-        const serialized = this.model.serializeCache();
-        if (serialized === null) return;
+        if (this.model.snapshot() === null) return;
         await fs.promises.mkdir(path.dirname(this.cachePath), { recursive: true });
         const tempPath = `${this.cachePath}.${process.pid}.${Date.now()}.tmp`;
+        const output = fs.createWriteStream(tempPath, { encoding: 'utf8', mode: 0o600 });
         try {
-            await fs.promises.writeFile(tempPath, serialized, { encoding: 'utf8', mode: 0o600 });
+            for await (const chunk of this.model.serializeCacheChunks()) {
+                if (output.write(chunk) === false) await once(output, 'drain');
+            }
+            output.end();
+            await finished(output);
             await fs.promises.rename(tempPath, this.cachePath);
             this.cacheMtime = (await fs.promises.stat(this.cachePath)).mtimeMs;
         } finally {
+            if (!output.destroyed) output.destroy();
             await fs.promises.rm(tempPath, { force: true }).catch(() => undefined);
         }
     }
@@ -179,7 +180,23 @@ function toIdentity(program: Program, channelType?: string): ToruProgramIdentity
         startAt: program.startAt,
         endAt: program.endAt,
         channelType,
+        name: program.name,
+        description: program.description,
     };
 }
+async function toIdentities(
+    programs: readonly Program[],
+    channelTypes: ReadonlyMap<string, string>,
+): Promise<ToruProgramIdentity[]> {
+    const identities: ToruProgramIdentity[] = [];
+    for (let index = 0; index < programs.length; index += 1) {
+        const program = programs[index];
+        identities.push(toIdentity(program, channelTypes.get(`${program.networkId}:${program.serviceId}`)));
+        if (index > 0 && index % IDENTITY_YIELD_INTERVAL === 0)
+            await new Promise<void>(resolve => setImmediate(resolve));
+    }
+    return identities;
+}
+const IDENTITY_YIELD_INTERVAL = 8192;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

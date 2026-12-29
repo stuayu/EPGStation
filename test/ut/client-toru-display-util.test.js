@@ -14,6 +14,14 @@ test('トル数 0 は未取得ではなく有効な値として扱う', async ()
     assert.equal(u.formatToruCount(0), '0');
 });
 
+test('番組詳細に全国計・集計局数・この局の値を表示し、旧応答では従来表示へ戻す', async () => {
+    const u = await import('../../client/src/util/ToruDisplayUtil.mjs');
+    assert.equal(u.formatToruNationalSummary(12345, 47, 321), '全国 12,345 トル (47局計)・この局 321');
+    assert.equal(u.formatToruNationalSummary(0, 1, 0), '全国 0 トル (1局計)・この局 0');
+    assert.equal(u.formatToruNationalSummary(100, undefined, 25), null);
+    assert.equal(u.formatToruNationalSummary(100, 4, null), null);
+});
+
 test('人気度の段階はラベル・色クラス・アイコンを持つ (色だけに頼らない)', async () => {
     const u = await import('../../client/src/util/ToruDisplayUtil.mjs');
     assert.equal(u.getToruLevelLabel('festival'), 'お祭り');

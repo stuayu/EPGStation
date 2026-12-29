@@ -52,7 +52,8 @@
                     <div v-if="toruDetail !== null" class="toru-detail my-2" id="program-toru">
                         <div class="text-body-2 font-weight-bold">
                             <i :class="['mdi', toruDetail.icon, 'toru-detail-icon']" aria-hidden="true"></i>
-                            トル数 {{ toruDetail.count }}
+                            <template v-if="toruDetail.nationalSummary !== null">{{ toruDetail.nationalSummary }}</template>
+                            <template v-else>トル数 {{ toruDetail.count }}</template>
                             <span v-if="toruDetail.levelLabel !== ''">（{{ toruDetail.levelLabel }}）</span>
                         </div>
                         <div class="text-caption sub-text">
@@ -230,6 +231,7 @@ import { isFeatureEnabled } from '@/util/FeatureFlags';
 import IToruState from '@/model/state/toru/IToruState';
 import {
     formatToruCount,
+    formatToruNationalSummary,
     formatToruRatio,
     getToruGroupLabel,
     getToruLevelIcon,
@@ -244,6 +246,7 @@ import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 
 interface ToruDetail {
     count: string;
+    nationalSummary: string | null;
     icon: string;
     levelLabel: string;
     groupLabel: string;
@@ -483,6 +486,7 @@ class ProgramDialog extends Vue {
         if (item === undefined || isToruAvailable(item) === false) return null;
         return {
             count: formatToruCount(item.count),
+            nationalSummary: formatToruNationalSummary(item.count, item.stationCount, item.localCount),
             icon: getToruLevelIcon(item.popularityLevel),
             levelLabel: getToruLevelLabel(item.popularityLevel),
             groupLabel: getToruGroupLabel(item.groupId),

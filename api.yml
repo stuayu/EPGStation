@@ -1794,7 +1794,9 @@ components:
             required: [programId, count, highlightBase, ratio, popularityLevel, regionId, groupId, updatedAt, stale]
             properties:
                 programId: { $ref: '#/components/schemas/ProgramId' }
-                count: { type: integer, minimum: 0 }
+                count: { type: integer, minimum: 0, description: 全国計。地上波は同時ネット局の値を合算し、BS / CS は取得値を維持 }
+                stationCount: { type: integer, minimum: 0, description: 全国集計に含めた局数。後方互換のため省略可能 }
+                localCount: { type: integer, minimum: 0, description: この局のトル数。後方互換のため省略可能 }
                 highlightBase: { type: integer, nullable: true }
                 ratio: { type: number, nullable: true }
                 popularityLevel: { type: string, nullable: true, enum: [normal, many, so-many, festival] }
@@ -4436,7 +4438,7 @@ components:
                     type: string
                     enum: [completed, partial, failed, canceled]
                 toruCount:
-                    description: 録画開始時点で利用可能だったトル数。未取得は null、0 は取得済み
+                    description: 録画開始時点で利用可能だった全国トル数。変更前に保存した録画は当該局の値。未取得は null、0 は取得済み
                     type: integer
                     nullable: true
                 toruHighlightBase:

@@ -118,6 +118,18 @@ export function formatToruCount(count) {
 }
 
 /**
+ * 番組詳細で全国計・集計局数・この局の値を表示する。旧 API 応答では詳細値が無い。
+ * @param {number|null|undefined} count 全国計
+ * @param {number|null|undefined} stationCount 集計局数
+ * @param {number|null|undefined} localCount この局の値
+ * @return {string|null}
+ */
+export function formatToruNationalSummary(count, stationCount, localCount) {
+    if (![count, stationCount, localCount].every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)) return null;
+    return `全国 ${formatToruCount(count)} トル (${formatToruCount(stationCount)}局計)・この局 ${formatToruCount(localCount)}`;
+}
+
+/**
  * 基準値に対する倍率を表示する。基準値が無い (ratio が null) ときは null
  * @param {number|null|undefined} ratio
  * @return {string|null}

@@ -57,7 +57,7 @@ export default class ToruApiModel implements IToruApiModel {
             );
             if (item === null) return [];
             return item &&
-                (regionId === undefined || item.regionId === regionId) &&
+                (regionId === undefined || count.regions.includes(regionId)) &&
                 (groupId === undefined || item.groupId === groupId)
                 ? [item]
                 : [];
@@ -277,6 +277,8 @@ export default class ToruApiModel implements IToruApiModel {
         return {
             programId: program.id,
             count: count.count,
+            stationCount: count.stationCount,
+            localCount: count.localCount,
             highlightBase: count.highlightBase,
             ratio: count.ratio,
             popularityLevel: count.popularityLevel,
@@ -292,7 +294,9 @@ export default class ToruApiModel implements IToruApiModel {
             const cachePath = 'data/toru-cache.json';
             const stat = await fs.promises.stat(cachePath);
             if (stat.mtimeMs <= this.cacheMtime) return;
-            if (this.toru.restoreCache(await fs.promises.readFile(cachePath, 'utf8'))) this.cacheMtime = stat.mtimeMs;
+            this.toru.restoreCache(await fs.promises.readFile(cachePath, 'utf8'));
+            // Unsupported old schemas are also remembered until the file changes. Otherwise every request rereads it.
+            this.cacheMtime = stat.mtimeMs;
         } catch (_error) {
             /* cache unavailable */
         }
