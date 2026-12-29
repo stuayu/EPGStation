@@ -12,7 +12,7 @@
                         <v-text-field
                             v-model="searchState.keyword"
                             label="キーワード"
-                            :hint="captionSearch ? '字幕検索は3文字以上。3文字未満は録画ID指定が必要です' : undefined"
+                            :hint="captionSearch ? '3文字未満の検索は録画 ID の指定が必要です' : undefined"
                             :persistent-hint="captionSearch"
                             clearable
                             v-on:keydown.enter="onSearch()"
@@ -33,7 +33,7 @@
                             </div>
                         </v-tooltip>
                     </div>
-                    <v-checkbox v-model="captionSearch" label="字幕も検索" density="compact" hide-details class="mb-2"></v-checkbox>
+                    <v-checkbox v-model="captionSearch" label="字幕・文字起こし・テロップを検索" density="compact" hide-details class="mb-2"></v-checkbox>
                     <v-text-field
                         v-if="captionSearch && isShortCaptionKeyword"
                         v-model.number="captionRecordedId"
@@ -45,13 +45,13 @@
                         class="mb-2"
                     ></v-text-field>
                     <v-alert v-if="captionSearch && captionHits.length === 0 && captionSearched" type="info" density="compact" class="mb-2">
-                        字幕の一致はありませんでした
+                        一致する字幕・文字起こし・テロップはありませんでした
                     </v-alert>
                     <v-progress-linear v-if="captionSearching" indeterminate class="mb-2"></v-progress-linear>
                     <v-list v-if="captionHits.length > 0" density="compact" class="caption-hits mb-2">
                         <v-list-item v-for="(hit, index) in captionHits" :key="`${hit.recordedId}-${hit.positionMs}-${index}`" @click="playCaption(hit)">
                             <v-list-item-title>{{ hit.text }}</v-list-item-title>
-                            <v-list-item-subtitle>録画 #{{ hit.recordedId }} · {{ formatCaptionPosition(hit.positionMs) }}</v-list-item-subtitle>
+                            <v-list-item-subtitle>録画 #{{ hit.recordedId }} · {{ formatCaptionPosition(hit.positionMs) }} · {{ captionSourceLabel(hit.source) }}</v-list-item-subtitle>
                         </v-list-item>
                     </v-list>
                     <v-autocomplete
@@ -290,7 +290,7 @@ class RecordedSearchMenu extends Vue {
         const keyword = this.searchState.keyword?.trim() ?? '';
         if (keyword.length === 0) return;
         if (this.isShortCaptionKeyword && (typeof this.captionRecordedId !== 'number' || this.captionRecordedId < 1)) {
-            this.snackbarState.open({ color: 'warning', text: '3文字未満の字幕検索には録画 ID が必要です' });
+            this.snackbarState.open({ color: 'warning', text: '3文字未満の録画索引検索には録画 ID が必要です' });
             return;
         }
         this.captionSearching = true;
@@ -302,7 +302,7 @@ class RecordedSearchMenu extends Vue {
             this.captionSearched = true;
         } catch (err) {
             console.error(err);
-            this.snackbarState.open({ color: 'error', text: '字幕検索に失敗しました' });
+            this.snackbarState.open({ color: 'error', text: '録画索引検索に失敗しました' });
         } finally {
             this.captionSearching = false;
         }
@@ -316,6 +316,10 @@ class RecordedSearchMenu extends Vue {
     public formatCaptionPosition(positionMs: number): string {
         const seconds = Math.floor(positionMs / 1000);
         return `${Math.floor(seconds / 60)}:${(seconds % 60).toString().padStart(2, '0')}`;
+    }
+
+    public captionSourceLabel(source: apid.CaptionSearchResult['source']): string {
+        return source === 'transcription' ? '文字起こし' : source === 'ocr' ? 'OCR テロップ' : '字幕';
     }
 
     public async playCaption(hit: apid.CaptionSearchResult): Promise<void> {

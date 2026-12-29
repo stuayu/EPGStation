@@ -11,6 +11,8 @@ import * as apid from '../../../api';
 import { OperatorFinishEncodeInfo } from '../event/IOperatorEncodeEvent';
 import { ImportJobId, ImportJobStatus } from '../operator/recorded/IImportJobManageModel';
 import { ImportWatchStatus } from '../operator/recorded/IImportWatchManageModel';
+import type { HeavyAnalysisBenchmarkStatus } from '../recorded/analysis/HeavyAnalysisManageModel';
+import type { HeavyAnalysisKind } from '../recorded/analysis/HeavyAnalysisGate';
 import {
     AddVideoFileOption,
     ImportedExternalRecordedFileOption,
@@ -121,6 +123,11 @@ export interface IPCSeriesManageModel {
     cancelQualityInspection(): Promise<void>;
 }
 
+export interface IPCHeavyAnalysisManageModel {
+    startBenchmark(kind: HeavyAnalysisKind, recordedId: apid.RecordedId): Promise<HeavyAnalysisBenchmarkStatus>;
+    getBenchmarkStatus(jobId: string): Promise<HeavyAnalysisBenchmarkStatus | null>;
+}
+
 export interface IPCAppSettingManageModel {
     /**
      * システム設定が更新されたことを Operator プロセスへ通知する (§6.3, fire-and-forget)。
@@ -180,6 +187,7 @@ export default interface IIPCClient {
     cmDetection: IPCCmDetectionManageModel;
     encodeEvent: IPCOperatorEncodeEvent;
     series: IPCSeriesManageModel;
+    heavyAnalysis: IPCHeavyAnalysisManageModel;
     appSetting: IPCAppSettingManageModel;
     update: IPCUpdateManageModel;
     reminder: IPCProgramReminderManageModel;

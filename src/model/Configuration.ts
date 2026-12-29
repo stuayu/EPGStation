@@ -416,6 +416,14 @@ namespace Configuration {
             maxCaptionChars: 10000,
             allowNonAdmin: false,
         },
+        heavyAnalysis: {
+            windowStart: '01:00',
+            windowEnd: '06:00',
+            recordingStartGuardMinutes: 15,
+            maxActiveRecordings: 0,
+            d1: { enabled: false, command: '', args: [] },
+            d2: { enabled: false, command: '', args: [], programGenres: [0, 2] },
+        },
         torne: { enabled: true },
         cmDetection: { enabled: false, engine: 'silence', runOnImport: true },
         reservation: {

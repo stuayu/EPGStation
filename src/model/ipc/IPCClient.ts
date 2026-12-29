@@ -29,6 +29,7 @@ import IIPCClient, {
     IPCSeriesManageModel,
     IPCUpdateManageModel,
     IPCThumbnailManageModel,
+    IPCHeavyAnalysisManageModel,
 } from './IIPCClient';
 import {
     AppSettingFunctions,
@@ -46,6 +47,7 @@ import {
     RuleFuntions,
     SendMessage,
     SeriesFunctions,
+    HeavyAnalysisFunctions,
     ThumbnailFunctions,
     CmDetectionFunctions,
 } from './IPCMessageDefine';
@@ -64,6 +66,7 @@ export default class IPCClient implements IIPCClient {
     public cmDetection!: import('./IIPCClient').IPCCmDetectionManageModel;
     public encodeEvent!: IPCOperatorEncodeEvent;
     public series!: IPCSeriesManageModel;
+    public heavyAnalysis!: IPCHeavyAnalysisManageModel;
     public appSetting!: IPCAppSettingManageModel;
     public update!: IPCUpdateManageModel;
     public reminder!: import('./IIPCClient').IPCProgramReminderManageModel;
@@ -98,6 +101,7 @@ export default class IPCClient implements IIPCClient {
         this.setCmDetection();
         this.setEncodeEvent();
         this.setSeries();
+        this.setHeavyAnalysis();
         this.setAppSetting();
         this.setUpdate();
         this.setReminder();
@@ -908,6 +912,26 @@ export default class IPCClient implements IIPCClient {
                     0, // タイムアウトなし (変更件数が多いと数十秒かかるため)
                 );
             },
+        };
+    }
+
+    private setHeavyAnalysis(): void {
+        this.heavyAnalysis = {
+            startBenchmark: (kind, recordedId) =>
+                this.send(
+                    {
+                        model: ModelName.heavyAnalysis,
+                        func: HeavyAnalysisFunctions.startBenchmark,
+                        args: { kind, recordedId },
+                    },
+                    0,
+                ),
+            getBenchmarkStatus: jobId =>
+                this.send({
+                    model: ModelName.heavyAnalysis,
+                    func: HeavyAnalysisFunctions.getBenchmarkStatus,
+                    args: { jobId },
+                }),
         };
     }
 
