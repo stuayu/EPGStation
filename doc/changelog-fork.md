@@ -7,6 +7,13 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## 2026-12-29: 字幕索引・シーンタイルの取り込み起動と夜間バックフィル
+
+- **何をしたか**: 取り込み TS も録画完了 TS と同じ字幕索引・シーンタイル・設定済み Whisper/OCR の対象にした。過去録画の不足分は `analysisBackfill` で夜間に新しい録画から 1 件ずつ処理できる。
+- **上限と再開**: バックフィルは既定無効、既定時間帯 02:00〜05:00、既定上限 20 件/夜。録画中と時間帯外では次を開始せず、処理済み・失敗と試行数を `data/analysis-backfill.json` に保存する。字幕なしも処理済みに含める。
+- **実装場所**: `EventSetter`、字幕・シーン・Heavy Analysis の適格性、`AnalysisBackfillManageModel`、`analysisBackfill` 設定と両 YAML テンプレート、`doc/conf-manual.md`
+- **注意点**: 設定は既定無効。実録画での外部コマンドと長時間の運用動作はローカル単体検証の対象外。
+
 ## 2026-12-29: ライブ HLS の巻き戻し保持 (D4)
 
 - **何をしたか**: `liveTimeshiftMinutes` (既定 0、最大 30 分) で、Web のライブ HLS セグメントを `streamFilePath` に保持する。5 GiB 未満または空き容量を確認できない場合は従来の in-memory LL-HLS へ戻る。

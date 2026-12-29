@@ -98,6 +98,14 @@ export interface HeavyAnalysisConfig {
     };
 }
 
+/** Nightly, low-priority backfill for recordings that lack subtitle or scene indexes. */
+export interface AnalysisBackfillConfig {
+    enabled?: boolean;
+    windowStart?: string;
+    windowEnd?: string;
+    maxPerNight?: number;
+}
+
 // 配信コンテナ種別 (LL-HLS は別フェーズで追加予定のためまだ含めない)
 export type StreamContainer = 'm2ts' | 'm2tsll' | 'mp4' | 'webm' | 'hls';
 
@@ -335,6 +343,7 @@ export interface AmatsukazeConfig {
  */
 export default interface IConfigFile {
     heavyAnalysis?: HeavyAnalysisConfig;
+    analysisBackfill?: AnalysisBackfillConfig;
     power?: PowerConfig;
     // File-only, restart required. Covers ordinary HTTP/HTTPS and their Socket.IO listeners.
     listenLoopbackOnly?: boolean;

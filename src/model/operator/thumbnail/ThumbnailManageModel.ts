@@ -24,7 +24,8 @@ import ThumbnailImageAnalyzer, { ThumbnailImageFeatures } from './ThumbnailImage
 import BasicThumbnailScorer from './ThumbnailScorer';
 import { resolveThumbnailSearchDuration } from './ThumbnailSearchDuration';
 import { hasStagedSibling } from '../recorded/StagedFileDeletion';
-import { withLocalRecordingReference } from '../storage/LocalRecordingReference';
+import { withLocalRecordingReference, withLocalVideoReference } from '../storage/LocalRecordingReference';
+import { isCompletedRecording } from '../../recorded/RecordingEligibility';
 import { recordingFileReferences } from '../storage/RecordingFileReferences';
 import { getRecordedServiceId, getRecordedVideoMapArgs } from '../../../util/RecordedServiceUtil';
 import SceneTileGenerator from '../scene/SceneTileGenerator';
@@ -45,6 +46,7 @@ export function shouldAnalyzeThumbnail(profile: ThumbnailProfile): boolean {
 interface ThumbnailVideoFile {
     id: apid.VideoFileId;
     type: string;
+    isExternalFile?: boolean;
     recordedId?: apid.RecordedId;
     size?: number;
     analyzedAt?: number | null;
@@ -55,6 +57,15 @@ interface ThumbnailVideoFile {
 export function selectThumbnailVideoFile<T extends ThumbnailVideoFile>(videoFiles: T[]): T | undefined {
     const encoded = videoFiles.filter(videoFile => videoFile.type === 'encoded').sort((a, b) => b.id - a.id);
     return encoded[0] ?? videoFiles[0];
+}
+
+/** Prefer the original TS for indexed analysis, then fall back to the representative video. */
+function selectSceneTileVideoFile<T extends ThumbnailVideoFile>(videoFiles: T[]): T | undefined {
+    return (
+        videoFiles.find(videoFile => videoFile.type === 'ts' && videoFile.isExternalFile !== true) ??
+        videoFiles.find(videoFile => videoFile.type === 'ts') ??
+        selectThumbnailVideoFile(videoFiles)
+    );
 }
 
 /** Thumbnailが現在の代表VideoFileから生成された世代か判定する。 */
@@ -109,6 +120,7 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
     private config: IConfigFile;
     private queue: IPromiseQueue;
     private recordedDB: IRecordedDB;
+    private videoFileDB: IVideoFileDB;
     private thumbnailDB: IThumbnailDB;
     private thumbnailEvent: IThumbnailEvent;
     private videoUtil: IVideoUtil;
@@ -129,7 +141,7 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
         @inject('IConfiguration') configuration: IConfiguration,
         @inject('IPromiseQueue') queue: IPromiseQueue,
         @inject('IRecordedDB') recordedDB: IRecordedDB,
-        @inject('IVideoFileDB') _videoFileDB: IVideoFileDB,
+        @inject('IVideoFileDB') videoFileDB: IVideoFileDB,
         @inject('IThumbnailDB') thumbnailDB: IThumbnailDB,
         @inject('IThumbnailEvent') thumbnailEvent: IThumbnailEvent,
         @inject('IVideoUtil') videoUtil: IVideoUtil,
@@ -138,6 +150,7 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
         this.config = configuration.getConfig();
         this.queue = queue;
         this.recordedDB = recordedDB;
+        this.videoFileDB = videoFileDB;
         this.thumbnailDB = thumbnailDB;
         this.thumbnailEvent = thumbnailEvent;
         this.videoUtil = videoUtil;
@@ -191,7 +204,7 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
     }
 
     /** Add a serialized task to the same queue used by thumbnail generation. */
-    public enqueueAnalysisJob(job: () => Promise<void>): Promise<void> {
+    public enqueueAnalysisJob<T>(job: () => Promise<T>): Promise<T> {
         this.pendingAnalysisJobs++;
         return this.queue.add(job).finally(() => {
             this.pendingAnalysisJobs--;
@@ -211,51 +224,77 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
             .finally(() => this.queuedSceneTileIds.delete(recordedId));
     }
 
-    private async createSceneTile(recordedId: apid.RecordedId): Promise<void> {
-        await withLocalRecordingReference(recordedId, () => this.createSceneTileInner(recordedId));
+    public addSceneTileAndWait(
+        recordedId: apid.RecordedId,
+        shouldStart?: () => Promise<boolean> | boolean,
+    ): Promise<boolean> {
+        return this.queue.add(async () => {
+            if (shouldStart !== undefined && (await shouldStart()) === false) return false;
+            return this.createSceneTile(recordedId, false);
+        });
     }
 
-    private async createSceneTileInner(recordedId: apid.RecordedId): Promise<void> {
+    private async createSceneTile(recordedId: apid.RecordedId, deferWhenBusy = true): Promise<boolean> {
+        const initial = await this.recordedDB.findId(recordedId);
+        const source = selectSceneTileVideoFile(initial?.videoFiles ?? []);
+        if (source === undefined) throw new Error('SceneTileVideoFileIsNotFound');
+        return withLocalVideoReference(this.videoFileDB, source.id, () =>
+            this.createSceneTileInner(recordedId, source.id, source.isExternalFile === true, deferWhenBusy),
+        );
+    }
+
+    private async createSceneTileInner(
+        recordedId: apid.RecordedId,
+        expectedVideoId: apid.VideoFileId,
+        expectedExternal: boolean,
+        deferWhenBusy: boolean,
+    ): Promise<boolean> {
         if (this.queuedRecordedIds.size > 0 || this.pendingAnalysisJobs > 0) {
-            this.deferSceneTile(recordedId, 'thumbnail or caption job is queued');
-            return;
+            if (deferWhenBusy) this.deferSceneTile(recordedId, 'thumbnail or caption job is queued');
+            return false;
         }
         const recorded = await this.recordedDB.findId(recordedId);
-        if (recorded === null || recorded.isRecording === true || recorded.recordingStatus !== 'completed') return;
+        if (recorded === null || isCompletedRecording(recorded) === false) return false;
         const [activeRecordings] = await this.recordedDB.findAll(
             { isHalfWidth: false, isRecording: true },
             { isNeedVideoFiles: false, isNeedThumbnails: false, isNeedsDropLog: false, isNeedTags: false },
         );
         if (activeRecordings.length > 0) {
-            this.deferSceneTile(recordedId, 'recording is active');
-            return;
+            if (deferWhenBusy) this.deferSceneTile(recordedId, 'recording is active');
+            return false;
         }
-        const source =
-            recorded.videoFiles?.find(file => file.type === 'ts' && file.isExternalFile !== true) ??
-            recorded.videoFiles?.find(file => file.type === 'ts') ??
-            selectThumbnailVideoFile(recorded.videoFiles ?? []);
-        if (source === undefined) return;
+        const source = selectSceneTileVideoFile(recorded.videoFiles ?? []);
+        if (source === undefined) throw new Error('SceneTileVideoFileIsNotFound');
+        if (source.id !== expectedVideoId || (source.isExternalFile === true) !== expectedExternal) {
+            throw new Error('RecordingFileReferenceBusy');
+        }
         const filePath = await this.videoUtil.getFullFilePathFromId(source.id);
-        if (filePath === null) return;
+        if (filePath === null) throw new Error('SceneTileVideoFilePathIsNotFound');
         const durationSeconds =
             source.duration && source.duration > 0
                 ? source.duration
                 : Math.max(0, (recorded.endAt - recorded.startAt) / 1000);
-        if (durationSeconds <= 0) return;
+        if (durationSeconds <= 0) throw new Error('SceneTileDurationIsInvalid');
 
         const root = this.config.thumbnailStorageRoot || this.config.thumbnail;
         await FileUtil.mkdir(root);
         const outputPath = path.join(root, `${recordedId}.tile.webp`);
         const manifestPath = getSceneTileManifestPath(outputPath);
         try {
-            const [manifestText] = await Promise.all([
+            const [manifestText, tileStat] = await Promise.all([
                 fs.promises.readFile(manifestPath, 'utf8'),
-                fs.promises.access(outputPath),
+                fs.promises.stat(outputPath),
             ]);
             const previous = JSON.parse(manifestText) as { version?: number; frameCount?: number };
-            if (previous.version === 1 && Number.isSafeInteger(previous.frameCount) && (previous.frameCount ?? 0) > 0) {
+            if (
+                previous.version === 1 &&
+                Number.isSafeInteger(previous.frameCount) &&
+                (previous.frameCount ?? 0) > 0 &&
+                tileStat.isFile() &&
+                tileStat.size > 0
+            ) {
                 this.log.system.debug(`skip existing scene tile: recordedId=${recordedId}`);
-                return;
+                return true;
             }
         } catch (err) {
             if ((err as NodeJS.ErrnoException).code !== 'ENOENT' && !(err instanceof SyntaxError)) throw err;
@@ -263,16 +302,26 @@ export default class ThumbnailManageModel implements IThumbnailManageModel {
         // Hide any invalid or stale pair while the replacement is being written.
         await fs.promises.rm(manifestPath, { force: true });
         const videoMapArgs = source.type === 'ts' ? getRecordedVideoMapArgs(recorded) : [];
-        await this.sceneTileGenerator.generate({
+        const generatedManifest = await this.sceneTileGenerator.generate({
             ffmpeg: this.config.ffmpeg,
             inputPath: filePath,
             outputPath,
             durationSeconds,
             videoMapArgs,
         });
+        const generatedTile = await fs.promises.stat(outputPath);
+        if (
+            generatedManifest.version !== 1 ||
+            generatedManifest.frameCount <= 0 ||
+            !generatedTile.isFile() ||
+            generatedTile.size <= 0
+        ) {
+            throw new Error('SceneTileOutputIsInvalid');
+        }
         this.log.system.info(
             `created scene tile: recordedId=${recordedId}, frames=${Math.ceil(durationSeconds / 10)}, manifest=${getSceneTileManifestPath(outputPath)}`,
         );
+        return true;
     }
 
     private deferSceneTile(recordedId: apid.RecordedId, reason: string): void {

@@ -38,6 +38,7 @@ import IVideoUtil from '../api/video/IVideoUtil';
 import CaptionIndexJob, { isCaptionIndexableRecording } from '../recorded/caption/CaptionIndexJob';
 import { initializeCaptionIndexDB, listCaptionRecordedIds } from '../recorded/caption/CaptionIndexDB';
 import HeavyAnalysisManageModel from '../recorded/analysis/HeavyAnalysisManageModel';
+import { isCompletedRecording } from '../recorded/RecordingEligibility';
 
 @injectable()
 export default class EventSetter implements IEventSetter {
@@ -536,7 +537,14 @@ export default class EventSetter implements IEventSetter {
         this.recordedEvent.setAddVideoFile(async newVideoFileId => {
             this.ipc.notifyClient();
             const videoFile = await this.videoFileDB.findId(newVideoFileId);
-            if (videoFile !== null) this.thumbnailManage.add(videoFile.recordedId);
+            if (videoFile !== null) {
+                this.thumbnailManage.add(videoFile.recordedId);
+                // External registrations are followed by ADD_UPLOADED after TS metadata is saved.
+                // Let that event enqueue once; local service splits and other local TS additions use this one.
+                if (videoFile.type === 'ts' && videoFile.isExternalFile !== true) {
+                    await this.enqueueImportedTsAnalysis(videoFile.recordedId);
+                }
+            }
         });
 
         // 録画済み番組新規追加
@@ -545,7 +553,7 @@ export default class EventSetter implements IEventSetter {
         });
 
         // upload video file
-        this.recordedEvent.setAddUploadedVideoFile((videoFileId, needsCreateThumbnail, recordedId) => {
+        this.recordedEvent.setAddUploadedVideoFile(async (videoFileId, needsCreateThumbnail, recordedId) => {
             this.ipc.notifyClient();
             // CM 検出 (cmDetection が有効で、runOnImport が false でないとき。録画完了時と同じ検出を取り込みでも行う)
             this.cmDetectionManage.addImported(videoFileId);
@@ -553,6 +561,9 @@ export default class EventSetter implements IEventSetter {
             if (needsCreateThumbnail === true) {
                 this.thumbnailManage.add(recordedId);
             }
+
+            const videoFile = await this.videoFileDB.findId(videoFileId);
+            if (videoFile?.type === 'ts') await this.enqueueImportedTsAnalysis(videoFile.recordedId ?? recordedId);
 
             // シリーズ自動マッピング
             // TS 解析 (放送局・番組名・開始時刻の確定) が済んだ後に発行されるイベントなので、
@@ -599,6 +610,18 @@ export default class EventSetter implements IEventSetter {
         this.encodeEvent.setFinishEncode(info => {
             this.externalCommandManage.addEncodingFinishCmd(info);
         });
+    }
+
+    /** Queue analysis for TS sources added after a recording row exists (imports and service splits). */
+    private async enqueueImportedTsAnalysis(recordedId: apid.RecordedId): Promise<void> {
+        const recorded = await this.recordedDB.findId(recordedId);
+        if (isCompletedRecording(recorded) === false) {
+            return;
+        }
+        this.captionIndexJob.enqueue(recordedId);
+        this.thumbnailManage.addSceneTile(recordedId);
+        this.heavyAnalysisManage?.enqueue('d1', recordedId);
+        this.heavyAnalysisManage?.enqueue('d2', recordedId);
     }
 
     /** Remove index rows whose recording was deleted while the operator was stopped. */

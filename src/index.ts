@@ -211,6 +211,9 @@ const runOperator = async () => {
     container.get<import('./model/transfer/ITransferJobManageModel').default>('ITransferJobManageModel').start();
     const eventSetter = container.get<IEventSetter>('IEventSetter');
     eventSetter.set();
+    container
+        .get<import('./model/recorded/analysis/AnalysisBackfillManageModel').default>('AnalysisBackfillManageModel')
+        .start();
 
     await setTunersWithRetry();
 
@@ -340,6 +343,11 @@ const installShutdownHandlers = (): void => {
             beginChildShutdown();
             log.system.info(`Operator shutdown requested: ${signal}`);
             container.get<import('./model/operator/power/IPowerManageModel').default>('IPowerManageModel').stop();
+            container
+                .get<import('./model/recorded/analysis/AnalysisBackfillManageModel').default>(
+                    'AnalysisBackfillManageModel',
+                )
+                .stop();
             container.get<StoragePublishRetryModel>('StoragePublishRetryModel').stop();
             container.get<IStorageManageModel>('IStorageManageModel').stop();
             await container.get<IRecordingManageModel>('IRecordingManageModel').shutdown();

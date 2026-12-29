@@ -1,7 +1,6 @@
 import { randomUUID } from 'crypto';
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../../api';
-import Recorded from '../../../db/entities/Recorded';
 import IConfiguration from '../../IConfiguration';
 import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
@@ -18,6 +17,7 @@ import {
     recordHeavyAnalysisBenchmark,
 } from './HeavyAnalysisGate';
 import HeavyAnalysisIndexJob from './HeavyAnalysisIndexJob';
+import { isCompletedRecording } from '../RecordingEligibility';
 import {
     HeavyAnalysisResourceSample,
     HeavyAnalysisResourceSampler,
@@ -356,10 +356,7 @@ export default class HeavyAnalysisManageModel {
 
 const average = (values: number[]): number => values.reduce((sum, value) => sum + value, 0) / values.length;
 
-export const isCompletedRecording = (
-    recorded: Pick<Recorded, 'isRecording' | 'recordingStatus'> | null,
-): recorded is Recorded =>
-    recorded !== null && recorded.isRecording === false && recorded.recordingStatus === 'completed';
+export { isCompletedRecording } from '../RecordingEligibility';
 
 const isConfigured = (command: unknown, args: unknown): boolean =>
     typeof command === 'string' &&
