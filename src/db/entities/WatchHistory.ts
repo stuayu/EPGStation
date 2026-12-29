@@ -14,4 +14,6 @@ export default class WatchHistory extends BaseEntity {
     // (既存 DB は 1785090020000-FixWatchHistoryStatusColumn マイグレーションで移行する)
     @Column({ type: 'varchar', length: 20, default: 'unwatched' }) public status: WatchStatus = 'unwatched';
     @Column({ type: 'bigint' }) public updatedAt!: number;
+    // 視聴完了 (status が watched へ遷移) した回数。録画ファイル単位で数え、録画単位の集計は視聴数ランキングで足し合わせる
+    @Column({ type: 'integer', default: 0 }) public viewCount = 0;
 }

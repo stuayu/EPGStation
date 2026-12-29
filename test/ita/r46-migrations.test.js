@@ -9,6 +9,8 @@ const { DataSource } = require('typeorm');
 
 const root = path.resolve(__dirname, '../../dist/db/migrations');
 const FIRST = 1797600000000;
+// r46 の範囲の上限 (これより後の migration は後続の変更で、この検査の対象外)
+const LAST = 1798600000000;
 const COUNT = 17;
 const DIALECTS = ['mysql', 'sqlite'];
 // PostgreSQL はここまでを初期スキーマ 1 本にまとめている。これより後の変更は 3 種の DB に追加する
@@ -40,7 +42,7 @@ test('PostgreSQL の初期スキーマより後の migration は 3 種の DB で
 
 test('r46 の migration は MySQL と SQLite で同じ名前を持ち、旧番号が残っていない', () => {
     const names = DIALECTS.map(dialect => {
-        const added = load(dialect).filter(item => item.timestamp >= FIRST);
+        const added = load(dialect).filter(item => item.timestamp >= FIRST && item.timestamp <= LAST);
         for (const item of added) {
             assert.equal(item.Migration.name, item.className, dialect);
             const declared = new item.Migration().name;

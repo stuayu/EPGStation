@@ -87,7 +87,9 @@ export default class GuideProgramDialogState implements IGuideProgramDialogState
                 channel: this.findChannel(item.channelId),
                 program: item.program,
                 ...(reserve !== undefined ? { reserve } : {}),
-                relation: 'simulcast',
+                relation: item.relation,
+                certainty: item.certainty,
+                evidence: item.evidence,
             };
         });
         // 呼び出し元が予約状態を渡さなかったときは、候補の中の開いている番組の予約状態で補う (渡されていれば変えない)

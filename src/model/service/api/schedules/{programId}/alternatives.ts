@@ -16,10 +16,10 @@ export const get: Operation = async (req, res) => {
 };
 
 get.apiDoc = {
-    summary: '同時放送の局の候補を取得',
+    summary: '同時放送・遅れネットの局候補を取得',
     tags: ['schedules'],
     description:
-        '番組名・説明・詳細・ジャンル1・開始・終了が一致する他局の番組を返す (ランキングの同時放送と同じ判定)。2 局以上そろったときだけ返し、説明が空の番組は対象外。番組表に無い番組 (録画済みなど) は空を返す。',
+        'ランキングと同じ同時放送に加え、同系列局・受信可能な NW 局の保存済み番組表から遅れネットを返す。保存済みシリーズと話数の一致を確実、番組名・説明・長さの一致を候補として分類する。対象番組の前後 8 日を局ごとに検索し、外部サービスへ問い合わせない。',
     parameters: [
         {
             $ref: '#/components/parameters/PathProgramId',
@@ -30,7 +30,7 @@ get.apiDoc = {
     ],
     responses: {
         200: {
-            description: '同時放送の候補 (2 局以上のときだけ)',
+            description: '同時放送・遅れネットの局候補',
             content: {
                 'application/json': {
                     schema: {
