@@ -37,6 +37,7 @@ import ISeriesRepairManageModel from '../operator/series/ISeriesRepairManageMode
 import IVideoUtil from '../api/video/IVideoUtil';
 import CaptionIndexJob, { isCaptionIndexableRecording } from '../recorded/caption/CaptionIndexJob';
 import { initializeCaptionIndexDB, listCaptionRecordedIds } from '../recorded/caption/CaptionIndexDB';
+import HeavyAnalysisManageModel from '../recorded/analysis/HeavyAnalysisManageModel';
 
 @injectable()
 export default class EventSetter implements IEventSetter {
@@ -68,6 +69,7 @@ export default class EventSetter implements IEventSetter {
     private programReminderManage: IProgramReminderManageModel;
     private seriesRepairManage: ISeriesRepairManageModel;
     private captionIndexJob: CaptionIndexJob;
+    private heavyAnalysisManage?: HeavyAnalysisManageModel;
 
     private recordingUpdateQueue: Promise<void> = Promise.resolve();
 
@@ -103,6 +105,7 @@ export default class EventSetter implements IEventSetter {
         @inject('ICmDetectionManageModel') cmDetectionManage: ICmDetectionManageModel,
         @inject('ISeriesRepairManageModel') seriesRepairManage: ISeriesRepairManageModel,
         @inject('IVideoUtil') videoUtil: IVideoUtil,
+        @inject('HeavyAnalysisManageModel') heavyAnalysisManage?: HeavyAnalysisManageModel,
     ) {
         this.log = logger.getLogger();
         this.epgUpdateEvent = epgUpdateEvent;
@@ -133,6 +136,7 @@ export default class EventSetter implements IEventSetter {
         this.captionIndexJob = new CaptionIndexJob(this.config, videoFileDB, videoUtil, this.log, job =>
             this.thumbnailManage.enqueueAnalysisJob(job),
         );
+        this.heavyAnalysisManage = heavyAnalysisManage;
         this.cmDetectionManage = cmDetectionManage;
     }
 
@@ -397,6 +401,8 @@ export default class EventSetter implements IEventSetter {
                 this.thumbnailManage.add(recorded.id);
                 if (isCaptionIndexableRecording(recorded)) this.captionIndexJob.enqueue(recorded.id);
                 this.thumbnailManage.addSceneTile(recorded.id);
+                this.heavyAnalysisManage?.enqueue('d1', recorded.id);
+                this.heavyAnalysisManage?.enqueue('d2', recorded.id);
                 for (const videoFile of recorded.videoFiles) this.cmDetectionManage.add(videoFile.id);
 
                 // outbox で確定した依頼はここで再投入しない。参照台帳が使えないときだけ従来どおり依頼する。

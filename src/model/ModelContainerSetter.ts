@@ -52,6 +52,8 @@ import IRecordedItemUtil from './api/IRecordedItemUtil';
 import IRecordedApiModel from './api/recorded/IRecordedApiModel';
 import RecordedApiModel from './api/recorded/RecordedApiModel';
 import CaptionSearchApiModel from './api/recorded/CaptionSearchApiModel';
+import HeavyAnalysisBenchmarkApiModel from './api/recorded/HeavyAnalysisBenchmarkApiModel';
+import IHeavyAnalysisBenchmarkApiModel from './api/recorded/IHeavyAnalysisBenchmarkApiModel';
 import IRecordingSessionApiModel from './api/recorded/IRecordingSessionApiModel';
 import RecordingSessionApiModel from './api/recorded/RecordingSessionApiModel';
 import RecordedItemUtil from './api/RecordedItemUtil';
@@ -401,6 +403,7 @@ import StorageManageModel from './operator/storage/StorageManageModel';
 import StoragePublishRetryModel from './operator/storage/StoragePublishRetryModel';
 import IThumbnailManageModel from './operator/thumbnail/IThumbnailManageModel';
 import ThumbnailManageModel from './operator/thumbnail/ThumbnailManageModel';
+import HeavyAnalysisManageModel from './recorded/analysis/HeavyAnalysisManageModel';
 import ICmDetectionManageModel from './operator/cmDetection/ICmDetectionManageModel';
 import CmDetectionManageModel from './operator/cmDetection/CmDetectionManageModel';
 import PromiseQueue from './PromiseQueue';
@@ -775,6 +778,10 @@ export const set = (container: Container): void => {
     container.bind<IRecordedTagManadeModel>('IRecordedTagManadeModel').to(RecordedTagManadeModel).inSingletonScope();
 
     container.bind<IThumbnailManageModel>('IThumbnailManageModel').to(ThumbnailManageModel).inSingletonScope();
+    container
+        .bind<HeavyAnalysisManageModel>('HeavyAnalysisManageModel')
+        .to(HeavyAnalysisManageModel)
+        .inSingletonScope();
     container.bind<ICmDetectionManageModel>('ICmDetectionManageModel').to(CmDetectionManageModel).inSingletonScope();
 
     container.bind<IStorageManageModel>('IStorageManageModel').to(StorageManageModel).inSingletonScope();
@@ -898,6 +905,10 @@ export const set = (container: Container): void => {
 
     container.bind<IRecordedApiModel>('IRecordedApiModel').to(RecordedApiModel).inSingletonScope();
     container.bind<CaptionSearchApiModel>('CaptionSearchApiModel').to(CaptionSearchApiModel).inSingletonScope();
+    container
+        .bind<IHeavyAnalysisBenchmarkApiModel>('IHeavyAnalysisBenchmarkApiModel')
+        .to(HeavyAnalysisBenchmarkApiModel)
+        .inSingletonScope();
     container
         .bind<IRecordingSessionApiModel>('IRecordingSessionApiModel')
         .to(RecordingSessionApiModel)

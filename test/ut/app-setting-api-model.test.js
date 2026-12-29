@@ -436,6 +436,30 @@ test('設定画面の一覧に torne (トル数) が GUI 編集可能な項目�
     assert.ok(torne.fields.filter(field => field.path !== 'torne.enabled').every(field => field.secret === true));
 });
 
+test('heavyAnalysis の実行ファイル・引数は設定 API の応答で伏せて GUI 編集から除外する', async () => {
+    const model = createInstance();
+    model.ensureEnabled = () => {};
+    const fileConfig = {
+        heavyAnalysis: {
+            d1: { command: '/private/whisper-cli', args: ['-m', '/private/model.bin'] },
+            d2: { command: '/private/tesseract', args: ['%INPUT%', 'stdout'] },
+        },
+    };
+    model.configuration = {
+        getOverlay: () => ({}),
+        getRawFileConfig: () => fileConfig,
+        getConfig: () => fileConfig,
+        getFileConfig: () => fileConfig,
+    };
+    const result = await model.getEditableConfig();
+    const section = result.fields.find(field => field.key === 'heavyAnalysis');
+    assert.equal(section.editable, 'ymlOnly');
+    assert.equal(section.reasonCategory, 'safety');
+    assert.ok(section.fields.every(field => field.secret === true));
+    assert.deepEqual(result.effective.heavyAnalysis.d1, { command: PLACEHOLDER, args: [PLACEHOLDER, PLACEHOLDER] });
+    assert.deepEqual(result.effective.heavyAnalysis.d2, { command: PLACEHOLDER, args: [PLACEHOLDER, PLACEHOLDER] });
+});
+
 test('stripMaskedPlaceholders: 画面で保存済みの API キーは伏せ字のまま送り返しても引き継ぐ', () => {
     const result = AppSettingApiModel.stripMaskedPlaceholders(
         { seriesLlm: { apiKey: PLACEHOLDER }, aiAssist: { naturalSearch: { apiKey: PLACEHOLDER } } },

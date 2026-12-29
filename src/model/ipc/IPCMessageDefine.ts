@@ -139,6 +139,7 @@ export enum ModelName {
     power = 'power',
     dlna = 'dlna',
     transfer = 'transfer',
+    heavyAnalysis = 'heavyAnalysis',
 }
 
 export enum PowerFunctions {
@@ -264,6 +265,11 @@ export enum SeriesFunctions {
     startQualityInspection = 'startQualityInspection',
     getQualityInspectionStatus = 'getQualityInspectionStatus',
     cancelQualityInspection = 'cancelQualityInspection',
+}
+
+export enum HeavyAnalysisFunctions {
+    startBenchmark = 'startBenchmark',
+    getBenchmarkStatus = 'getBenchmarkStatus',
 }
 
 /**

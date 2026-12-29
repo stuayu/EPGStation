@@ -76,6 +76,28 @@ export interface PowerConfig {
     };
 }
 
+/** Local, opt-in post-recording analysis. Executable settings are config.yml-only. */
+export interface HeavyAnalysisTaskConfig {
+    enabled?: boolean;
+    command?: string;
+    args?: string[];
+}
+
+export interface HeavyAnalysisConfig {
+    /** Local wall-clock run window, start inclusive and end exclusive (HH:mm). */
+    windowStart?: string;
+    windowEnd?: string;
+    /** Defer while a reservation is due within this many minutes. */
+    recordingStartGuardMinutes?: number;
+    /** Maximum active recordings allowed; default 0 means none. */
+    maxActiveRecordings?: number;
+    d1?: HeavyAnalysisTaskConfig;
+    d2?: HeavyAnalysisTaskConfig & {
+        /** ARIB major genre codes eligible for OCR (news=0, information=2 by default). */
+        programGenres?: number[];
+    };
+}
+
 // 配信コンテナ種別 (LL-HLS は別フェーズで追加予定のためまだ含めない)
 export type StreamContainer = 'm2ts' | 'm2tsll' | 'mp4' | 'webm' | 'hls';
 
@@ -312,6 +334,7 @@ export interface AmatsukazeConfig {
  * config ファイル形式
  */
 export default interface IConfigFile {
+    heavyAnalysis?: HeavyAnalysisConfig;
     power?: PowerConfig;
     // File-only, restart required. Covers ordinary HTTP/HTTPS and their Socket.IO listeners.
     listenLoopbackOnly?: boolean;

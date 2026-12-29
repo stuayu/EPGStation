@@ -654,6 +654,24 @@ export interface CaptionSearchResult {
     recordedId: RecordedId;
     positionMs: number;
     text: string;
+    source: 'subtitle' | 'transcription' | 'ocr';
+}
+
+export interface HeavyAnalysisBenchmarkRequest {
+    kind: 'd1' | 'd2';
+}
+
+export interface HeavyAnalysisBenchmarkStatus {
+    jobId: string;
+    kind: 'd1' | 'd2';
+    recordedId: RecordedId;
+    status: 'queued' | 'running' | 'completed' | 'failed';
+    programDurationMs: number;
+    queuedAt: number;
+    startedAt?: number;
+    finishedAt?: number;
+    elapsedMs?: number;
+    passed?: boolean;
 }
 
 /**

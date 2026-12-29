@@ -34,9 +34,10 @@ export const get: Operation = async (req, res) => {
 };
 
 get.apiDoc = {
-    summary: '録画字幕を検索',
+    summary: '録画字幕・文字起こし・テロップを検索',
     tags: ['recorded'],
-    description: '録画完了後に作成した字幕索引を検索し、録画内の再生位置を返す。3 文字未満は録画 ID の指定が必要。',
+    description:
+        '録画完了後に作成した字幕・文字起こし・OCR 索引を由来付きで検索し、録画内の再生位置を返す。3 文字未満は録画 ID の指定が必要。',
     parameters: [
         { name: 'keyword', in: 'query', required: true, schema: { type: 'string', minLength: 1, maxLength: 100 } },
         { name: 'recordedId', in: 'query', required: false, schema: { type: 'integer', minimum: 1 } },

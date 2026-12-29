@@ -53,10 +53,12 @@ import {
     ThumbnailFunctions,
     CmDetectionFunctions,
     UpdateFunctions,
+    HeavyAnalysisFunctions,
 } from './IPCMessageDefine';
 import { EitOnAirRecord } from '../api/schedule/EitOnAirResolver';
 import IEitPresentStore from '../service/stream/util/IEitPresentStore';
 import IBackendHealthMonitor from '../backend/IBackendHealthMonitor';
+import HeavyAnalysisManageModel from '../recorded/analysis/HeavyAnalysisManageModel';
 
 interface IFunctionIndex {
     [functionName: string]: (msg: SendMessage) => Promise<any>;
@@ -87,6 +89,7 @@ export default class IPCServer implements IIPCServer {
     private seriesCommentRepair: ISeriesCommentRepairModel;
     private seriesRepairManage: ISeriesRepairManageModel;
     private seriesQualityInspectionManage: ISeriesQualityInspectionManageModel;
+    private heavyAnalysisManage: HeavyAnalysisManageModel;
     private appSettingChangeEvent: IAppSettingChangeEvent;
     private updateManage: IUpdateManageModel;
     private eitPresentStore: IEitPresentStore;
@@ -116,6 +119,7 @@ export default class IPCServer implements IIPCServer {
         @inject('ISeriesQualityInspectionManageModel')
         seriesQualityInspectionManage: ISeriesQualityInspectionManageModel,
         @inject('IImportWatchManageModel') importWatchManage: IImportWatchManageModel,
+        @inject('HeavyAnalysisManageModel') heavyAnalysisManage: HeavyAnalysisManageModel,
     ) {
         this.reservationManage = reservationManage;
         this.recordedManage = recordedManage;
@@ -131,6 +135,7 @@ export default class IPCServer implements IIPCServer {
         this.seriesCommentRepair = seriesCommentRepair;
         this.seriesRepairManage = seriesRepairManage;
         this.seriesQualityInspectionManage = seriesQualityInspectionManage;
+        this.heavyAnalysisManage = heavyAnalysisManage;
         this.appSettingChangeEvent = appSettingChangeEvent;
         this.updateManage = updateManage;
         this.eitPresentStore = eitPresentStore;
@@ -400,6 +405,7 @@ export default class IPCServer implements IIPCServer {
         this.functions[ModelName.cmDetection] = this.getCmDetectionFunctions();
         this.functions[ModelName.encodeEvent] = this.getOperatorEncodeEventFunctions();
         this.functions[ModelName.series] = this.getSeriesFunctions();
+        this.functions[ModelName.heavyAnalysis] = this.getHeavyAnalysisFunctions();
         this.functions[ModelName.appSetting] = this.getAppSettingFunctions();
         this.functions[ModelName.update] = this.getUpdateFunctions();
         this.functions[ModelName.reminder] = this.getReminderFunctions();
@@ -986,6 +992,26 @@ export default class IPCServer implements IIPCServer {
             await this.seriesQualityInspectionManage.cancel();
         };
 
+        return index;
+    }
+
+    private getHeavyAnalysisFunctions(): IFunctionIndex {
+        const index: IFunctionIndex = {};
+        index[HeavyAnalysisFunctions.startBenchmark] = async msg => {
+            const kind = this.getArgsValue<'d1' | 'd2'>(msg, 'kind');
+            const recordedId = this.getArgsValue<apid.RecordedId>(msg, 'recordedId');
+            if ((kind !== 'd1' && kind !== 'd2') || !Number.isSafeInteger(recordedId) || recordedId < 1) {
+                throw new Error('HeavyAnalysisBenchmarkRequestIsInvalid');
+            }
+            return await this.heavyAnalysisManage.startBenchmark(kind, recordedId);
+        };
+        index[HeavyAnalysisFunctions.getBenchmarkStatus] = async msg => {
+            const jobId = this.getArgsValue<string>(msg, 'jobId');
+            if (typeof jobId !== 'string' || jobId.length < 16 || jobId.length > 64) {
+                throw new Error('HeavyAnalysisBenchmarkJobIdIsInvalid');
+            }
+            return this.heavyAnalysisManage.getBenchmarkStatus(jobId);
+        };
         return index;
     }
 
