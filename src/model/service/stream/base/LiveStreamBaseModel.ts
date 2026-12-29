@@ -215,7 +215,10 @@ export default abstract class LiveStreamBaseModel
         // 音声トラック指定・フィルタ (%DUALMONOMODE% / %AUDIOMAP% / %AUDIOFILTER%) を展開する
         cmd = AudioTrackUtil.replacePlaceholders(
             cmd,
-            this.processOption.audioTrack,
+            AudioTrackUtil.resolveForDiskHls(
+                this.processOption.audioTrack,
+                this.getStreamType() === 'LiveHLS' && this.isMemoryHLS() === false,
+            ),
             this.config.audioBoost,
             'ts',
             isNormalizedByTsreadex,

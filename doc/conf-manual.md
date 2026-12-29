@@ -2181,7 +2181,17 @@ heavyAnalysis:
 - D1 は `%INPUT%` に一時 WAV、`%OUTPUT%` に拡張子なしの SRT 出力先を渡します。完了後に `%OUTPUT%.srt` を読みます。whisper.cpp では `-f %INPUT% -osrt -of %OUTPUT%` を指定できます。faster-whisper CLI では `%INPUT%` と `--output_dir` を指定してください (一時 WAV の名前は `audio.wav` です)。
 - D2 は `%INPUT%` に一時 PNG を渡します。`%OUTPUT%` は任意のファイル出力先で、空の場合は標準出力を読みます。Tesseract では `['%INPUT%', 'stdout']` を使えます。
 - `windowStart` を含み `windowEnd` を含まないサーバーのローカル時刻です。開始・終了が同じなら終日、開始が終了より遅ければ日をまたぎます。録画中の件数が `maxActiveRecordings` を超えたときや、開始が `recordingStartGuardMinutes` 以内にあるときは待ちます。D1 / D2 は既存のサムネイル・字幕索引・シーンタイルと同じ直列キューで 1 件ずつ実行します。
-- `enabled: true` にする前に、短い録画 1 本で管理者専用の試験 API を実行します。D1 は字幕トラックがない録画、D2 は C2 タイルがあるニュース・情報番組を使います。
+- `enabled: true` にする前に、短い録画 1 本で試験します。D1 は字幕トラックがない録画、D2 は C2 タイルがあるニュース・情報番組を使います。試験結果は `data/d12-analysis-benchmark.json` に保存され、Operator は次の解析判定から再起動なしで読み込みます。
+
+ログイン認証が無効な拠点では、サーバー上で次のコマンドを実行します。CLI は設定済みのコマンドだけを使い、録画 DB を読み取り専用で開いて通常の索引処理を試します。録画中の件数が上限を超えている場合と、録画開始ガード時間内に予約がある場合は試験を開始しません。DB の各読み取りは短い処理として閉じ、Whisper / OCR 実行中に読み取り transaction を保持しません。生成した字幕・OCR 索引は保存しません。
+
+```sh
+node dist/HeavyAnalysisBenchmarkTool.js <recordedId> <d1|d2>
+# または
+npm run benchmark-heavy-analysis -- <recordedId> <d1|d2>
+```
+
+例えば録画 ID 123 の D1 を試す場合は `npm run benchmark-heavy-analysis -- 123 d1` です。完了時に所要時間、番組長、CPU/GPU 使用率、合否を表示します。終了コード 0 は合格、1 は不合格または実行失敗です。GPU 非対応時は `unavailable` と表示します。CLI と稼働中 Operator は同じ結果ファイルを原子的に更新し、コマンドの設定・引数を変えた場合は再試験が必要です。
 
 ```http
 POST /api/recorded/{recordedId}/heavy-analysis-benchmark
@@ -2196,7 +2206,7 @@ Content-Type: application/json
 GET /api/heavy-analysis-benchmarks/{jobId}
 ```
 
-`status` が `completed` かつ `passed` が `true` で、`elapsedMs` が `programDurationMs` の半分以下のときだけ、その種類を有効にできます。CPU / GPU 使用率は合否判定に使いません。D1 と D2 は別々に試験します。試験実行中は 2 秒間隔で標本を取り、状態 API に平均と最大 (%) を返します。CPU は `os.cpus()` の時間差分から計算するホスト全体の使用率です。GPU は `nvidia-smi` が使える NVIDIA GPU のみ対応し、複数 GPU がある場合は各標本で最も高い値を使います。`gpuUtilizationAvailable` が `false` の場合は GPU 値を返しません。NVIDIA 以外の GPU は未対応です。結果は拠点ローカルの `data/d12-analysis-benchmark.json` に設定のハッシュ、時間、取得できた使用率を保存します。以前の使用率項目がない保存結果も読み込めます。コマンド、引数、ffmpeg 設定を変えると再試験が必要です。試験は通常の解析キューで実行し、生成した文字列は索引へ保存しません。API は認証が有効な環境の管理者だけが使えます。ジョブ状況は Operator の再起動後に消えます。
+`status` が `completed` かつ `passed` が `true` で、`elapsedMs` が `programDurationMs` の半分以下のときだけ、その種類を有効にできます。CPU / GPU 使用率は合否判定に使いません。D1 と D2 は別々に試験します。試験実行中は 2 秒間隔で標本を取り、状態 API に平均と最大 (%) を返します。CPU は `os.cpus()` の時間差分から計算するホスト全体の使用率です。GPU は `nvidia-smi` が使える NVIDIA GPU のみ対応し、複数 GPU がある場合は各標本で最も高い値を使います。`gpuUtilizationAvailable` が `false` の場合は GPU 値を返しません。NVIDIA 以外の GPU は未対応です。結果は拠点ローカルの `data/d12-analysis-benchmark.json` に設定のハッシュ、時間、取得できた使用率を保存します。以前の使用率項目がない保存結果も読み込めます。コマンド、引数、ffmpeg 設定を変えると再試験が必要です。API は認証が有効な環境の管理者だけが使えます。API 経由の一時ジョブ状況は Operator の再起動後に消えます。
 
 検索結果には「字幕」「文字起こし」「OCR テロップ」の由来を表示します。録画字幕を使う AI 補助は従来どおり字幕由来の行だけを読みます。
 

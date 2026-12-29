@@ -89,8 +89,8 @@ const buildTs = () => {
     return Buffer.concat(parts);
 };
 
-const run = async (input, serviceId, chunkSize) => {
-    const filter = new TsServiceFilter(serviceId);
+const run = async (input, serviceId, chunkSize, preserveBroadcastSi = false) => {
+    const filter = new TsServiceFilter(serviceId, false, preserveBroadcastSi);
     const chunks = [];
     filter.on('data', chunk => chunks.push(chunk));
     const reader = Readable.from(
@@ -138,6 +138,18 @@ test('もう 1 つのサービス (ワンセグ側) も選べる', async () => {
     assert.deepEqual(
         [...pidsOf(out)].sort((a, b) => a - b),
         [0, 0x200, 0x211, 0x212],
+    );
+});
+
+test('番組情報・局情報・時刻を解析する用途だけ放送 SI PID を残せる', async () => {
+    const input = Buffer.concat([
+        buildTs(),
+        ...[0x10, 0x11, 0x14, 0x26, 0x27].map(pid => packet(pid, Buffer.from([pid & 0xff]))),
+    ]);
+    const { out } = await run(input, 1024, 188 * 7, true);
+    assert.deepEqual(
+        [...pidsOf(out)].sort((a, b) => a - b),
+        [0, 0x10, 0x11, 0x12, 0x14, 0x26, 0x27, 0x100, 0x111, 0x112],
     );
 });
 

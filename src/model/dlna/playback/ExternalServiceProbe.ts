@@ -1,8 +1,11 @@
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as stream from 'node:stream';
+import * as aribts from 'aribts';
 import { inject, injectable } from 'inversify';
 import { classifyServices, ExternalServiceList } from '../../../util/ExternalServiceUtil';
 import IConfiguration from '../../IConfiguration';
+import TsInfoAnalyzer from '../../recorded/ts/TsInfoAnalyzer';
 import { IExternalStreamSourceFactory } from './IExternalStreamSource';
 
 export interface IExternalServiceProbe {
@@ -40,7 +43,8 @@ export default class ExternalServiceProbe implements IExternalServiceProbe {
 
         const source = await this.factory.create(deviceId, itemId, resourceIndex, null);
         const sample = await this.readSample(await source.open(null));
-        const value = classifyServices(await this.runFfprobe(sample));
+        const [ffprobe, serviceNames] = await Promise.all([this.runFfprobe(sample), this.decodeServiceNames(sample)]);
+        const value = classifyServices(ffprobe, serviceNames);
         this.cache.set(key, { at: Date.now(), value });
         if (this.cache.size > 50) this.cache.delete(this.cache.keys().next().value as string);
 
@@ -53,10 +57,63 @@ export default class ExternalServiceProbe implements IExternalServiceProbe {
         try {
             const sample = Buffer.alloc(ExternalServiceProbe.SAMPLE_BYTES);
             const { bytesRead } = await handle.read(sample, 0, sample.length, 0);
-            return classifyServices(await this.runFfprobe(sample.subarray(0, bytesRead)));
+            const data = sample.subarray(0, bytesRead);
+            const [ffprobe, serviceNames] = await Promise.all([this.runFfprobe(data), this.decodeServiceNames(data)]);
+            return classifyServices(ffprobe, serviceNames);
         } finally {
             await handle.close();
         }
+    }
+
+    /** SDT actual の service_descriptor から ARIB STD-B24 の局名を読む。 */
+    private async decodeServiceNames(sample: Buffer): Promise<Map<number, string>> {
+        const names = new Map<number, string>();
+        if (sample.length === 0) return names;
+
+        const readable = stream.Readable.from([sample]);
+        const tsReadableConnector = new aribts.TsReadableConnector();
+        const tsPacketParser = new aribts.TsPacketParser();
+        const tsSectionParser = new aribts.TsSectionParser();
+        tsSectionParser.on('sdt', (section: aribts.TsSectionServiceDescription) => {
+            try {
+                const sdt = section.decode();
+                if (sdt.table_id !== 0x42) return;
+                for (const service of sdt.services) {
+                    try {
+                        for (const descriptor of service.descriptors.decode()) {
+                            const decoded = descriptor.decode();
+                            if (decoded.descriptor_tag !== 0x48) continue;
+                            const name = TsInfoAnalyzer.decodeChar(decoded.service_name)?.trim();
+                            if (name !== undefined && name.length > 0) names.set(service.service_id, name);
+                        }
+                    } catch {
+                        // 壊れた service descriptor はそのサービス名だけ無視する
+                    }
+                }
+            } catch {
+                // 壊れた SDT は他のサービス情報を止めない
+            }
+        });
+
+        await new Promise<void>(resolve => {
+            let done = false;
+            const finish = (): void => {
+                if (done) return;
+                done = true;
+                resolve();
+            };
+            readable.once('error', finish);
+            readable.once('end', () => setImmediate(finish));
+            tsReadableConnector.once('error', finish);
+            tsPacketParser.once('error', finish);
+            tsSectionParser.once('error', finish);
+            tsSectionParser.once('end', finish);
+            tsReadableConnector.pipe(tsPacketParser as any);
+            tsPacketParser.pipe(tsSectionParser as any);
+            readable.pipe(tsReadableConnector as unknown as stream.Writable);
+        });
+
+        return names;
     }
 
     /** 先頭のデータを上限まで読んで、接続を閉じる */

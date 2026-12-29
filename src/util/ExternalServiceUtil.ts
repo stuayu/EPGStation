@@ -41,6 +41,14 @@ interface ProbeProgram {
 const ONESEG_MAX_WIDTH = 320;
 const ONESEG_NAME = /ワンセグ|1seg|oneseg|モバイル/iu;
 
+const hasControlCharacters = (value: string): boolean => {
+    for (const character of value) {
+        const codePoint = character.codePointAt(0) as number;
+        if (codePoint <= 0x1f || (codePoint >= 0x7f && codePoint <= 0x9f)) return true;
+    }
+    return false;
+};
+
 const pixels = (service: ExternalService): number =>
     service.video === null ? 0 : service.video.width * service.video.height;
 
@@ -50,7 +58,7 @@ const pixels = (service: ExternalService): number =>
  * @param probe ffprobe の JSON
  * @return ExternalServiceList
  */
-export const classifyServices = (probe: unknown): ExternalServiceList => {
+export const classifyServices = (probe: unknown, serviceNames?: ReadonlyMap<number, string>): ExternalServiceList => {
     const programs: ProbeProgram[] =
         typeof probe === 'object' && probe !== null && Array.isArray((probe as { programs?: unknown }).programs)
             ? (probe as { programs: ProbeProgram[] }).programs
@@ -62,7 +70,16 @@ export const classifyServices = (probe: unknown): ExternalServiceList => {
         const video = streams.find(stream => stream.codec_type === 'video');
         const audioCount = streams.filter(stream => stream.codec_type === 'audio').length;
         if (video === undefined && audioCount === 0) continue;
-        const name = typeof program.tags?.service_name === 'string' ? program.tags.service_name.trim() : '';
+        const probeName = typeof program.tags?.service_name === 'string' ? program.tags.service_name.trim() : '';
+        const probeNameHasControl = hasControlCharacters(probeName);
+        const cleanProbeName = probeNameHasControl ? '' : probeName;
+        const decodedName = serviceNames?.get(program.program_id)?.trim() ?? '';
+        const cleanDecodedName = hasControlCharacters(decodedName) ? '' : decodedName;
+        const name =
+            serviceNames === undefined
+                ? cleanProbeName
+                : (probeNameHasControl ? cleanDecodedName : cleanProbeName || cleanDecodedName) ||
+                  `サービス ${program.program_id}`;
         const width = typeof video?.width === 'number' ? video.width : 0;
         const height = typeof video?.height === 'number' ? video.height : 0;
         let kind: ExternalServiceKind = 'audio';
