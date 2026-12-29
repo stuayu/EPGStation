@@ -1,4 +1,4 @@
-import { belongsToHlsStream } from '../util/HLSFileOwnership';
+import { isHlsMediaSegment } from '../util/HLSFileOwnership';
 import * as events from 'events';
 import * as fs from 'fs';
 import { inject, injectable } from 'inversify';
@@ -212,7 +212,7 @@ abstract class StreamBaseModel<T> implements IStreamBaseModel<T> {
      * ディレクトリが存在しなければ生成する
      * @return Promise<void>
      */
-    private async checkStreamDir(): Promise<void> {
+    protected async checkStreamDir(): Promise<void> {
         // streamFilePath の存在チェック
         try {
             await FileUtil.access(this.config.streamFilePath, fs.constants.R_OK | fs.constants.W_OK);
@@ -303,9 +303,7 @@ abstract class StreamBaseModel<T> implements IStreamBaseModel<T> {
                 const parent = `stream${streamId}.m3u8`;
                 const child = `stream${streamId}-child.m3u8`;
                 const subtitle = `stream${streamId}-child_vtt.m3u8`;
-                const segmentCount = fileList.filter(
-                    file => belongsToHlsStream(file, streamId) && !file.endsWith('.m3u8') && !file.endsWith('.vtt'),
-                ).length;
+                const segmentCount = fileList.filter(file => isHlsMediaSegment(file, streamId)).length;
                 if (!fileList.includes(parent) || segmentCount < 2) return;
 
                 if (fileList.includes(child) && fileList.includes(subtitle)) {

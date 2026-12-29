@@ -1080,7 +1080,8 @@ class NativeVideo extends Vue {
 
         if (decision.kind !== 'hls') return;
         this.currentContainer = 'hls';
-        const streamId = await this.streamApi.startLiveHLS(decision.channelId, decision.mode);
+        // ネイティブ時計はライブ HLS の seekable 範囲を公開しないため、DVR 用ファイルを作らない。
+        const { streamId } = await this.streamApi.startLiveHLS(decision.channelId, decision.mode, undefined, undefined, true);
         if (this.isStale(generation) === true) {
             await this.streamApi.stop(streamId).catch(err => console.error(err));
 

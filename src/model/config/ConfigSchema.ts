@@ -1646,6 +1646,16 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
         fields: [{ path: 'streamFilePath', label: 'ストリーミング用一時ファイルの保存先', type: 'string' }],
     },
     {
+        key: 'liveTimeshiftMinutes',
+        label: 'ライブ HLS の巻き戻し保持時間',
+        hint: '0 は無効。最大 30 分。空き容量が 5 GiB 未満、または容量を確認できない場合は通常の低遅延配信に戻ります。',
+        requiresRestart: false,
+        editable: 'gui',
+        fields: [
+            { path: 'liveTimeshiftMinutes', label: '保持時間 (分、0〜30)', type: 'number', minimum: 0, maximum: 30 },
+        ],
+    },
+    {
         key: 'kodiHosts',
         label: '配信先 Kodi 設定',
         requiresRestart: false,

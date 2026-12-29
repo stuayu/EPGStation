@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const HLSFileDeleterModel = require('../../dist/model/service/stream/util/HLSFileDeleterModel').default;
+const { isHlsMediaSegment } = require('../../dist/model/service/stream/util/HLSFileOwnership');
 const StreamBaseModel = require('../../dist/model/service/stream/base/StreamBaseModel').default;
 const FileUtil = require('../../dist/util/FileUtil').default;
 
@@ -26,8 +27,12 @@ test('stream1 の停止は stream10 の同時配信ファイルを消さない',
 
 test('HLS 初期出力は別 ID のセグメントでは準備完了にならない', async t => {
     const instance = Object.assign(Object.create(StreamBaseModel.prototype), {
-        streamCheckTimer: null, log, config: { streamFilePath: '/unused' },
-        getStreamType: () => 'LiveHLS', recordFirstOutput() {}, socketIO: { notifyClient() {} },
+        streamCheckTimer: null,
+        log,
+        config: { streamFilePath: '/unused' },
+        getStreamType: () => 'LiveHLS',
+        recordFirstOutput() {},
+        socketIO: { notifyClient() {} },
     });
     let tick;
     t.mock.method(globalThis, 'setInterval', callback => {
@@ -41,6 +46,34 @@ test('HLS 初期出力は別 ID のセグメントでは準備完了にならな
     await tick();
     assert.notEqual(instance.isEnableStream, true);
     files.push('stream1-001.ts', 'stream1-002.ts');
+    await tick();
+    assert.equal(instance.isEnableStream, true);
+});
+
+test('fMP4 HLS の init map は media segment に数えず、2 セグメント到着後に準備完了にする', async t => {
+    const instance = Object.assign(Object.create(StreamBaseModel.prototype), {
+        streamCheckTimer: null,
+        log,
+        config: { streamFilePath: '/unused' },
+        getStreamType: () => 'LiveHLS',
+        recordFirstOutput() {},
+        socketIO: { notifyClient() {} },
+    });
+    let tick;
+    t.mock.method(globalThis, 'setInterval', callback => {
+        tick = callback;
+        return 42;
+    });
+    t.mock.method(globalThis, 'clearInterval', () => {});
+    const files = ['stream42.m3u8', 'stream42-init.mp4', 'stream42-000000001.m4s'];
+    t.mock.method(FileUtil, 'readDir', async () => files);
+    assert.equal(isHlsMediaSegment('stream42-init.mp4', 42), false);
+    assert.equal(isHlsMediaSegment('stream42-000000001.m4s', 42), true);
+
+    instance.startCheckStreamEnable(42);
+    await tick();
+    assert.notEqual(instance.isEnableStream, true);
+    files.push('stream42-000000002.m4s');
     await tick();
     assert.equal(instance.isEnableStream, true);
 });
@@ -73,7 +106,11 @@ test('HLS の重複起動と停止後に返るディレクトリ結果を無視�
         config: { streamFilePath: '/unused' },
         getStreamType: () => 'LiveHLS',
         recordFirstOutput() {},
-        socketIO: { notifyClient() { notifications++; } },
+        socketIO: {
+            notifyClient() {
+                notifications++;
+            },
+        },
     });
     let tick;
     const schedule = t.mock.method(globalThis, 'setInterval', callback => {
@@ -82,7 +119,14 @@ test('HLS の重複起動と停止後に返るディレクトリ結果を無視�
     });
     t.mock.method(globalThis, 'clearInterval', () => {});
     let finishRead;
-    t.mock.method(FileUtil, 'readDir', () => new Promise(resolve => { finishRead = resolve; }));
+    t.mock.method(
+        FileUtil,
+        'readDir',
+        () =>
+            new Promise(resolve => {
+                finishRead = resolve;
+            }),
+    );
     instance.startCheckStreamEnable(1);
     instance.startCheckStreamEnable(1);
     assert.equal(schedule.mock.callCount(), 1);

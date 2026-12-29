@@ -381,6 +381,14 @@ HLS の遅延を詰める場合はエンコードコマンドに GOP 固定を�
 
 in-memory HLS はパッケージング開始から15秒たっても最初の init またはセグメントが来なければ、ストリームを破棄する既存動作を変えずに warn ログを出す。ライブで rigaya 系エンコーダを手書きする場合は `--input-analyze` / `--input-probesize`、ffmpeg は `-analyzeduration` / `-probesize` を小さくし、probe 中に出力が止まる設定を避ける。**セグメントが 1 本もできないまま破棄される事象は probe 設定だけが原因とは限らない** (実測: `--input-analyze 20 --input-probesize 50000000` を 1 秒 / 2MB へ縮めても解消せず、パイプ最上流の tsreadex まで CPU 0 秒 = TS が届いていない状態だった環境がある)。警告が出たら cmd を手で実行し、tsreadex / エンコーダ / ffmpeg のどこで止まっているかを切り分ける。
 
+## ライブ HLS のディスク巻き戻し
+
+`liveTimeshiftMinutes` は既定 0 (無効)、有効値は最大 30 分。0 では容量確認も HLS command の変更も行わず、in-memory LL-HLS の ffmpeg 引数・playlist・UI 条件を保つ。1〜30 分では自動生成 HLS の fMP4 stdout 出力を有限の disk fMP4 HLS へ置き換え、`hls_time=3` 秒、`hls_list_size=floor(保持秒数 / 3)`、`delete_segments+temp_file` で古いセグメントを削除する。HEVC と `hvc1` は fMP4 のままなので Safari / WebKit でも再生形式を変えない。既存の手書き disk HLS は指定済み `hls_time` に合わせて list size を更新し、有限の削除を有効にする。手書き HEVC disk command は出力形式や init file の所有範囲を判定できない場合は変更しない。M2TS-LL / original 等のほかのライブ方式は対象外。
+
+開始時に `streamFilePath` の空き容量を `statfs` で確認する。5 GiB 未満または容量取得失敗時は通常の profile command に戻る。開始応答 `liveTimeshiftEnabled` は実際にディスク保持を選んだかを示す。ディスク保持中も共通の stream keep / stop lifecycle を使い、終了処理は `stream{id}` prefix に一致する playlist とセグメントだけを削除する。
+
+timeshift disk mode は従来の in-memory `Fmp4Packager` / LL-HLS path を通らないため、ARIB 字幕 ID3 と複数音声 rendition の保証対象外。ネイティブプレイヤーは seekable range と相対 live clock がないため、開始 API の `disableLiveTimeshift=true` で容量確認・ディスク保存を行わない。実効選択は開始応答の `liveTimeshiftEnabled` に返す。通常の 0 分設定と容量 fallback の LL-HLS では既存の字幕・音声・cleanup path を保つ。実機・実放送波の timeshift 再生品質は別途計測が必要。
+
 録画済みのエンコードは実時間より速く進むため、再生が終わるより先に必ずエンコーダが終了する。エンコーダの正常終了 (exit code 0) をそのままストリーム停止に結び付けると、`HLSMemoryStoreModel.delete()` でまだプレイヤーが取得していない末尾のセグメントまで失われてしまう (実測: 9.8 分の録画で 363 秒地点まで再生できていたのに、エンコーダ終了と同時にストアごと削除され、以後再生が戻らなくなった)。そのため正常終了時は `RecordedStreamBaseModel.onStreamProcessExit()` がストリームを止めず `HLSMemoryStoreModel.markEnded()` を呼ぶだけに留め、プレイリストへ `#EXT-X-ENDLIST` を付けて終端を伝える (待機中のブロッキングプレイリスト要求もここで解決する)。ストア自体の破棄はクライアント切断や keep タイマー切れ (`StreamBaseModel.setStopTimer()`、15 秒) による通常の `stop()` に任せる。異常終了 (0 以外の exit code) は録り直しようがないため従来どおり即座に停止する。
 
 録画 M2TS-LL / MP4 / WebM の通常配信も同じ問題を持つ。正常なエンコーダ終了で `RecordedStreamBaseModel` が直ちに `emitExitStream()` すると、実時間より速く読み切った時点で「再生中のストリーム停止」と記録される。正常終了は EOF として扱い、レスポンスの `finish` 後に route が keep タイマーとサーバーストリームを回収する。異常終了やクライアント切断は従来どおり即時停止する。したがって EOF 時点で既に送信済みのブラウザバッファは再生を継続し、未送信データを切り捨てない。
