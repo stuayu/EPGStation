@@ -41,7 +41,7 @@ export const post: Operation = async (req, res) => {
 };
 
 post.apiDoc = {
-    summary: 'ローカル Whisper / OCR の処理時間を試験する (管理者のみ)',
+    summary: 'ローカル Whisper / OCR の処理時間を試験する (認証有効時は管理者のみ)',
     tags: ['recorded'],
     description:
         '既存の C2/C3 と同じ Operator 直列キューで、指定した完了録画 1 件を試験する。外部コマンドは config.yml の設定だけを使い、本文から指定できない。結果が番組長の半分以内の場合に限り、同じ設定で自動解析を有効にできる。D1 は字幕の無い録画だけ、D2 は C2 タイルがあるニュース・情報番組だけを受け付ける。',
@@ -56,8 +56,8 @@ post.apiDoc = {
             content: { 'application/json': { schema: { $ref: '#/components/schemas/HeavyAnalysisBenchmarkStatus' } } },
         },
         '400': { description: '指定が不正、または録画時間を取得できない' },
-        '401': { description: '未ログイン' },
-        '403': { description: '管理者ではない、または認証が無効' },
+        '401': { description: '認証有効時に未ログイン' },
+        '403': { description: '認証有効時に管理者権限が不足' },
         '404': { description: '完了録画が見つからない' },
         '409': { description: '外部コマンドが config.yml に設定されていない' },
     },

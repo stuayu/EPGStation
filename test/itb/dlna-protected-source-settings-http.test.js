@@ -74,15 +74,14 @@ async function harness(t, { auth = fixtureAuth, ready = true, initial, registry,
 }
 const distinct = { list: async purpose => (purpose === 'device-authentication' ? [authRef] : [outputRef]) };
 
-test('normal admin route is never an anonymous media URL; disabled app authentication is forbidden', async t => {
+test('normal admin route is never an anonymous media URL; disabled app authentication lets everyone administer', async t => {
     assert.equal(isAdminApiPath(path.slice(4)), true);
     assert.equal(isMediaApiPath('GET', path.slice(4)), false);
     const h = await harness(t, {
         auth: { isEnabled: () => false, verify: async () => assert.fail('verify must not run') },
     });
-    assert.equal((await h.call('GET')).code, 403);
-    assert.equal((await h.call('PUT', empty)).code, 403);
-    assert.deepEqual(h.writes, []);
+    assert.equal((await h.call('GET')).code, 200);
+    assert.equal((await h.call('PUT', empty)).code, 200);
 });
 
 test('no session, ordinary user and a disabled settings feature are rejected', async t => {

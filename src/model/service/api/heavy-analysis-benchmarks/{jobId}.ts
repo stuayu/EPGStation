@@ -31,7 +31,7 @@ export const get: Operation = async (req, res) => {
 };
 
 get.apiDoc = {
-    summary: 'Whisper / OCR の試験状況を取得 (管理者のみ)',
+    summary: 'Whisper / OCR の試験状況を取得 (認証有効時は管理者のみ)',
     tags: ['recorded'],
     description: '試験は Operator のメモリー上で管理し、サーバー再起動後は取得できない。',
     parameters: [{ name: 'jobId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
@@ -41,8 +41,8 @@ get.apiDoc = {
             content: { 'application/json': { schema: { $ref: '#/components/schemas/HeavyAnalysisBenchmarkStatus' } } },
         },
         '400': { description: 'ジョブ ID が不正' },
-        '401': { description: '未ログイン' },
-        '403': { description: '管理者ではない、または認証が無効' },
+        '401': { description: '認証有効時に未ログイン' },
+        '403': { description: '認証有効時に管理者権限が不足' },
         '404': { description: '試験ジョブが見つからない' },
     },
 };

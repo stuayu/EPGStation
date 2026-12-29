@@ -138,7 +138,6 @@ test('共有が無効になる条件では、管理者にも共有URLにも 404 
     const f = await setup(t);
     const issued = await f.issue();
     const disable = [
-        () => (f.config.auth.enabled = false),
         () => (f.config.auth.allowAnonymous = true),
         () => delete f.config.auth.allowAnonymous,
         () => (f.config.auth.downloadShare.enabled = false),
@@ -154,6 +153,21 @@ test('共有が無効になる条件では、管理者にも共有URLにも 404 
         Object.assign(f.config, structuredClone(original));
     }
     assert.equal((await f.download(issued.path)).body, '0123456789');
+});
+
+test('認証無効時は共有機能トグルが有効なら管理 API を使え、system actor を記録する', async t => {
+    const f = await setup(t);
+    f.config.auth.enabled = false;
+    const headers = { 'content-type': 'application/json', 'x-epgstation-share-action': '1' };
+
+    assert.equal((await f.call(admin, { headers })).status, 200);
+    const issuedResponse = await f.post(admin, { videoFileId: 1 }, headers);
+    assert.equal(issuedResponse.status, 201);
+    const issued = await issuedResponse.json();
+    assert.equal((await f.download(issued.path)).status, 200);
+    const shares = await f.list();
+    assert.equal(shares.shares[0].createdBy, 0);
+    assert.equal((await f.get(admin + '/audit')).status, 200);
 });
 
 test('共有の経路は形の違う URL を 404 にし、他の API には影響しない', async t => {

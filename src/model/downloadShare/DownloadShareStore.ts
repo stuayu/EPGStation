@@ -56,9 +56,11 @@ export default class DownloadShareStore {
 
     async issue(input: CreateDownloadShare, now: number): Promise<{ id: string; token: string }> {
         validateDownloadShareLimits(input.limits);
-        for (const id of [input.videoFileId, input.recordedId, input.createdBy]) {
+        for (const id of [input.videoFileId, input.recordedId]) {
             if (!Number.isSafeInteger(id) || id <= 0) throw new Error('InvalidDownloadShareTarget');
         }
+        if (!Number.isSafeInteger(input.createdBy) || input.createdBy < 0)
+            throw new Error('InvalidDownloadShareTarget');
         if (
             !/^[a-f0-9]{64}$/u.test(input.fileFingerprint) ||
             !Number.isSafeInteger(now) ||

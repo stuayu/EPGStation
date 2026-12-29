@@ -1,7 +1,7 @@
 <template>
     <div data-testid="dtcp-source-profile-settings">
         <v-alert type="info" density="compact" class="mb-3">保護送出は無効です。この画面ではプロファイルの参照だけを保存します。</v-alert>
-        <p v-if="!permitted" class="text-body-2">変更にはEPGStationの管理者ログインが必要です。</p>
+        <p v-if="!permitted" class="text-body-2">認証が有効な場合は、変更にシステム管理者の権限が必要です。</p>
         <template v-else>
             <p v-if="loading" role="status">設定を読み込み中です。</p>
             <p v-if="error" role="alert" class="text-error">{{ error }}</p>

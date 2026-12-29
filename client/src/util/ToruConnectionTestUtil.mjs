@@ -60,7 +60,7 @@ export function describeToruTestResult(response) {
  */
 export function describeToruTestError(status) {
     if (status === 400) return { type: 'error', text: '認証情報を入力してください。' };
-    if (status === 403) return { type: 'error', text: '接続テストは管理者だけが実行できます。認証が無効な環境では実行できません。' };
+    if (status === 403) return { type: 'error', text: '接続テストはシステム管理者だけが実行できます。' };
     if (status === 429) return { type: 'error', text: '続けて実行できません。少し待ってから再実行してください。' };
     return { type: 'error', text: '接続テストを実行できませんでした。' };
 }

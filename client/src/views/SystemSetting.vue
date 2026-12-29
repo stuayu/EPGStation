@@ -153,7 +153,7 @@
                                 <DtcpCredentialManager v-if="tab === 'dtcp'" :auth-enabled="isAuthEnabled"></DtcpCredentialManager>
                             </SettingsSection>
                             <SettingsSection title="DTCP-IP 保護送出">
-                                <DtcpSourceProfileSettings v-if="tab === 'dtcp'" :permitted="authResolved && isAuthEnabled && isAdmin"></DtcpSourceProfileSettings>
+                                <DtcpSourceProfileSettings v-if="tab === 'dtcp'" :permitted="authResolved && isAdmin"></DtcpSourceProfileSettings>
                             </SettingsSection>
                         </v-window-item>
 

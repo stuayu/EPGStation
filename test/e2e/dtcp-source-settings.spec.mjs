@@ -15,9 +15,9 @@ const fixture = (selection, options = available, hasUnavailableSelection = false
 });
 const blank = { deviceAuthentication: null, protectedOutput: null };
 
-const open = async (page, mockApi, enabled = true) => {
+const open = async (page, mockApi, enabled = true, downloadShareEnabled = false) => {
     mockApi.set('GET /api/auth', {
-        json: { enabled, initialized: true, user: enabled ? auth : null, allowAnonymous: false },
+        json: { enabled, initialized: true, user: enabled ? auth : null, allowAnonymous: false, downloadShareEnabled },
     });
     for (const [path, json] of [
         ['/api/auth/users', [auth]],
@@ -78,8 +78,24 @@ test('参照候補がないときは送出無効を表示して操作を無効�
     await expectNoPageOverflow(page);
 });
 
-test('アプリ内認証が無効なら専用APIに参照を問い合わせない', async ({ page, mockApi }) => {
+test('アプリ内認証が無効でも参照を選択して保存でき、秘密入力欄は出さない', async ({ page, mockApi }) => {
+    const selected = {
+        deviceAuthentication: available.deviceAuthentication[0],
+        protectedOutput: available.protectedOutput[0],
+    };
+    mockApi.set('GET ' + route, { json: fixture(blank) });
+    mockApi.set('PUT ' + route, { json: fixture(selected) });
     const section = await open(page, mockApi, false);
-    await expect(section.getByText('変更にはEPGStationの管理者ログインが必要です。')).toBeVisible();
-    await expect(section.getByRole('button', { name: '参照を保存' })).toHaveCount(0);
+    await expect(section.getByRole('combobox', { name: '機器認証用プロファイル' })).toBeEnabled();
+    await section.getByRole('combobox', { name: '機器認証用プロファイル' }).selectOption('shared/test-auth');
+    await section.getByRole('combobox', { name: '保護送出用プロファイル' }).selectOption('individual/test-output');
+    await section.getByRole('button', { name: '参照を保存' }).click();
+    await expect(section.getByText('参照を保存しました。保護送出は無効のままです。')).toBeVisible();
+    await expect(section.locator('input[type="password"]')).toHaveCount(0);
+});
+
+test('認証無効でも録画共有の機能が有効なら設定タブを表示する', async ({ page, mockApi }) => {
+    mockApi.set('GET ' + route, { json: fixture(blank) });
+    await open(page, mockApi, false, true);
+    await expect(page.getByRole('tab', { name: '録画共有' })).toBeVisible();
 });

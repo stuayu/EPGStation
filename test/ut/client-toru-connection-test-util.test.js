@@ -33,6 +33,7 @@ test('API のエラーは HTTP 状態だけで文言を決め、例外の文面�
     const u = await import('../../client/src/util/ToruConnectionTestUtil.mjs');
     assert.match(u.describeToruTestError(400).text, /認証情報を入力/);
     assert.match(u.describeToruTestError(403).text, /管理者だけ/);
+    assert.doesNotMatch(u.describeToruTestError(403).text, /認証が無効な環境では実行できません/);
     assert.match(u.describeToruTestError(429).text, /少し待って/);
     assert.equal(u.describeToruTestError(null).text, '接続テストを実行できませんでした。');
 });

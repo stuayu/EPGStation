@@ -2,6 +2,7 @@ openapi: 3.0.1
 info:
     version: '~'
     title: '~'
+    description: 認証無効時は、管理者専用 API の管理者判定で要求を拒否しない。機能トグルなど別の条件はそのまま適用する。インターネットへ公開する場合は前段の認証を必須にする。
     license:
         name: MIT
         url: https://github.com/l3tnun/EPGStation/blob/master/LICENSE
@@ -39,18 +40,19 @@ paths:
     /download/admin:
         get:
             summary: 管理者用共有リンク一覧
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。共有機能自体は auth.downloadShare.enabled で制御する。
             tags: [downloadShare]
             parameters:
                 - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 100 } }
                 - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
             responses:
                 '200': { description: 共有リンク一覧, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareList' } } } }
-                '401': { description: ログイン必須 }
-                '403': { description: 管理者権限必須 }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
                 '404': { description: 機能無効 }
         post:
             summary: 録画共有リンクを発行
-            description: 管理者限定。トークン入りのパスはこの応答でのみ返す。
+            description: 認証有効時は管理者限定、認証無効時は全リクエストを許可する。共有機能自体は auth.downloadShare.enabled で制御する。トークン入りのパスはこの応答でのみ返す。
             tags: [downloadShare]
             parameters:
                 - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
@@ -62,13 +64,14 @@ paths:
             responses:
                 '201': { description: 発行済み, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareIssued' } } } }
                 '400': { description: 不正な設定 }
-                '401': { description: ログイン必須 }
-                '403': { description: 管理者権限必須 }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
                 '404': { description: 対象なし・機能無効 }
                 '409': { description: 緊急停止中 }
     /download/admin/audit:
         get:
             summary: 管理者用共有リンク監査ログ
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
             tags: [downloadShare]
             parameters:
                 - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 100 } }
@@ -76,12 +79,13 @@ paths:
                 - { name: shareId, in: query, schema: { type: string, format: uuid } }
             responses:
                 '200': { description: 直近の監査履歴, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareAuditList' } } } }
-                '401': { description: ログイン必須 }
-                '403': { description: 管理者権限必須 }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
                 '404': { description: 機能無効 }
     /download/admin/stop:
         post:
             summary: 緊急停止し全リンクを失効
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
             tags: [downloadShare]
             parameters:
                 - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
@@ -92,12 +96,13 @@ paths:
                         schema: { type: object }
             responses:
                 '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
-                '401': { description: ログイン必須 }
-                '403': { description: 管理者権限必須 }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
                 '404': { description: 機能無効 }
     /download/admin/resume:
         post:
             summary: 旧リンクを復活させず共有を再開
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
             tags: [downloadShare]
             parameters:
                 - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
@@ -108,12 +113,13 @@ paths:
                         schema: { type: object }
             responses:
                 '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
-                '401': { description: ログイン必須 }
-                '403': { description: 管理者権限必須 }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
                 '404': { description: 機能無効 }
     /download/admin/revoke-all:
         post:
             summary: 全リンクを失効
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
             tags: [downloadShare]
             parameters:
                 - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
@@ -124,12 +130,13 @@ paths:
                         schema: { type: object }
             responses:
                 '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
-                '401': { description: ログイン必須 }
-                '403': { description: 管理者権限必須 }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
                 '404': { description: 機能無効 }
     /download/admin/revoke/{shareId}:
         post:
             summary: 個別リンクを失効
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
             tags: [downloadShare]
             parameters:
                 - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
@@ -141,12 +148,13 @@ paths:
                         schema: { type: object }
             responses:
                 '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
-                '401': { description: ログイン必須 }
-                '403': { description: 管理者権限必須 }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
                 '404': { description: 機能無効 }
     /download/admin/recorded/{recordedId}:
         post:
             summary: 録画単位の全リンクを失効
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
             tags: [downloadShare]
             parameters:
                 - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
@@ -158,8 +166,8 @@ paths:
                         schema: { type: object }
             responses:
                 '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
-                '401': { description: ログイン必須 }
-                '403': { description: 管理者権限必須 }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
                 '404': { description: 機能無効 }
     /backends:
         get:
@@ -1030,6 +1038,7 @@ paths:
     /dashboard/layouts/system:
         get:
             summary: システム標準レイアウトの下書き・履歴取得
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
             responses:
                 '200':
                     description: 管理者向けの公開値、下書き、公開履歴
@@ -1040,6 +1049,7 @@ paths:
     /dashboard/layouts/system/draft:
         put:
             summary: システム標準レイアウトの下書き保存
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
             requestBody:
                 required: true
                 content:
@@ -1056,6 +1066,7 @@ paths:
     /dashboard/layouts/system/publish:
         post:
             summary: システム標準レイアウト公開
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
             requestBody:
                 required: true
                 content:
@@ -1072,6 +1083,7 @@ paths:
     /dashboard/layouts/system/rollback:
         post:
             summary: システム標準レイアウトを履歴から復元
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
             requestBody:
                 required: true
                 content:
@@ -1328,7 +1340,7 @@ paths:
     /recorded/{recordedId}/heavy-analysis-benchmark:
         post:
             summary: Whisper / OCR の処理時間を試験
-            description: 認証済み管理者専用。試験は Operator の既存直列解析キューで行い、外部コマンドは config.yml の設定だけを使用する
+            description: 認証有効時は管理者専用、認証無効時は全リクエストを許可する。試験は Operator の既存直列解析キューで行い、外部コマンドは config.yml の設定だけを使用する
             tags: [recorded]
             parameters:
                 - { name: recordedId, in: path, required: true, schema: { type: integer, minimum: 1 } }
@@ -1344,15 +1356,15 @@ paths:
                         application/json:
                             schema: { $ref: '#/components/schemas/HeavyAnalysisBenchmarkStatus' }
                 '400': { description: 指定が不正、または録画時間を取得できない }
-                '401': { description: 未ログイン }
-                '403': { description: 管理者ではない、または認証が無効 }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
                 '404': { description: 完了録画が見つからない }
                 '409': { description: 外部コマンドが config.yml に設定されていない }
                 default: { description: 試験を開始できない }
     /heavy-analysis-benchmarks/{jobId}:
         get:
             summary: Whisper / OCR の試験状況を取得
-            description: 認証済み管理者専用。状況は Operator のメモリー上に保持され、再起動後は取得できない
+            description: 認証有効時は管理者専用、認証無効時は全リクエストを許可する。状況は Operator のメモリー上に保持され、再起動後は取得できない
             tags: [recorded]
             parameters:
                 - { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -1363,8 +1375,8 @@ paths:
                         application/json:
                             schema: { $ref: '#/components/schemas/HeavyAnalysisBenchmarkStatus' }
                 '400': { description: ジョブ ID が不正 }
-                '401': { description: 未ログイン }
-                '403': { description: 管理者ではない、または認証が無効 }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
                 '404': { description: 試験ジョブが見つからない }
                 default: { description: 状況を取得できない }
     /ai-assist/preview:
@@ -1571,16 +1583,16 @@ paths:
                 '503': { description: 機能無効または認証情報不足 }
     /schedules/toru-test:
         post:
-            summary: トル数の認証情報で接続を試す (管理者のみ)
-            description: 入力中の値で Torne へ 1 回だけ接続を試す。値は保存しない。伏せ字・未送信の項目は保存済みの値を使う。
+            summary: トル数の認証情報で接続を試す (認証有効時は管理者のみ)
+            description: 認証有効時は管理者専用、認証無効時は全リクエストを許可する。入力中の値で Torne へ 1 回だけ接続を試す。値は保存しない。伏せ字・未送信の項目は保存済みの値を使う。
             requestBody:
                 required: true
                 content: { application/json: { schema: { $ref: '#/components/schemas/ToruConnectionTestRequest' } } }
             responses:
                 '200': { description: 試行の結果 (成功・認証失敗・通信失敗と理由の種類), content: { application/json: { schema: { $ref: '#/components/schemas/ToruConnectionTestResponse' } } } }
                 '400': { description: 認証情報が空 }
-                '401': { description: 未ログイン }
-                '403': { description: 管理者ではない、または認証が無効 }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
                 '404': { description: 機能が無効 }
                 '429': { description: 試行の間隔制限中 }
                 '500': { description: 試行を実行できない }
