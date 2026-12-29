@@ -26,13 +26,17 @@ namespace CmDetectionFileUtil {
     export const getOwnedSidecarPaths = (videoPath: string): string[] => {
         const evidencePath = getEvidencePath(videoPath);
         if (hasSiblingVideoWithSameBaseName(videoPath) || fs.existsSync(evidencePath) === false) return [];
+        let chapterWritten = false;
         try {
             const evidence = JSON.parse(fs.readFileSync(evidencePath, 'utf8'));
-            if (evidence.videoFileName !== path.basename(videoPath) || evidence.chapterWritten !== true) return [];
+            if (evidence.videoFileName !== path.basename(videoPath)) return [];
+            chapterWritten = evidence.chapterWritten === true;
         } catch {
             return [];
         }
-        return [evidencePath, ChapterFileUtil.getChapterFilePath(videoPath)].filter(file => fs.existsSync(file));
+        // 判定 JSON は常に EPGStation が作る。チャプターは書いたときだけ自分のもの
+        const owned = chapterWritten ? [evidencePath, ChapterFileUtil.getChapterFilePath(videoPath)] : [evidencePath];
+        return owned.filter(file => fs.existsSync(file));
     };
 }
 
