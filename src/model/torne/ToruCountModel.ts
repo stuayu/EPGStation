@@ -6,6 +6,7 @@ import ToruCountMatcher from './ToruCountMatcher';
 import ToruCountParser from './ToruCountParser';
 import ToruCountStatistics from './ToruCountStatistics';
 import { RegionalToruRecord, ToruCacheSnapshot, ToruProgramCount, ToruProgramIdentity } from './ToruCountTypes';
+import { toruRegionsOfService } from './ToruRegion';
 
 const GROUP_BY_TYPE: Record<string, 1 | 2 | 5> = {
     GR: 1,
@@ -125,13 +126,9 @@ export default class ToruCountModel implements IToruCountModel {
             const group = GROUP_BY_TYPE[channel.type];
             if (!channel.isWatchable || group === undefined) continue;
             serviceMap.set(`${group}/${channel.serviceId}`, channel.networkId);
-            const regionId = channel.serviceId >>> 10;
-            if (
-                (channel.type === 'GR' || /^NW(?:[1-9]|[1-3]\d|40)$/.test(channel.type)) &&
-                regionId >= 10 &&
-                regionId <= 62
-            )
-                regions.add(regionId);
+            if (channel.type === 'GR' || /^NW(?:[1-9]|[1-3]\d|40)$/.test(channel.type)) {
+                for (const regionId of toruRegionsOfService(channel.serviceId)) regions.add(regionId);
+            }
         }
         if (serviceMap.size === 0) return false;
         if (regions.size === 0) regions.add(23);
@@ -171,13 +168,18 @@ export default class ToruCountModel implements IToruCountModel {
             const base = statistics[record.regionId]?.highlightBases[record.group] ?? null;
             const ratio = this.statistics.ratio(record.count, base);
             const current = result[programId];
-            if (current !== undefined && current.count >= record.count) continue;
+            if (current !== undefined && current.count >= record.count) {
+                // 広域局は複数の都府県で同じ番組に当たる。地域の絞り込みで拾えるように覚える
+                if (!current.regions.includes(record.regionId)) current.regions.push(record.regionId);
+                continue;
+            }
             result[programId] = {
                 count: record.count,
                 highlightBase: base,
                 ratio,
                 popularityLevel: this.statistics.level(ratio),
-                regions: [record.regionId],
+                // 先頭は採用したトル数の地域
+                regions: [record.regionId, ...(current?.regions.filter(id => id !== record.regionId) ?? [])],
                 updatedAt,
             };
         }

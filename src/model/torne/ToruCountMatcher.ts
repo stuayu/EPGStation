@@ -1,4 +1,5 @@
 import { RegionalToruRecord, ToruProgramIdentity } from './ToruCountTypes';
+import { toruRegionsOfService } from './ToruRegion';
 
 const GROUP_BY_TYPE: Record<string, number> = {
     GR: 1,
@@ -40,8 +41,7 @@ export default class ToruCountMatcher {
                 const endAt = toMillis(program.endAt);
                 if (!Number.isFinite(startAt) || !Number.isFinite(endAt) || endAt <= startAt) return false;
                 if (record.group === 1) {
-                    const region = program.serviceId >>> 10;
-                    if (region < 10 || region > 62 || region !== record.regionId) return false;
+                    if (!toruRegionsOfService(program.serviceId).includes(record.regionId)) return false;
                 }
                 return true;
             });
