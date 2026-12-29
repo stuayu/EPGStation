@@ -1135,6 +1135,8 @@ $window-width: 600px
                 white-space: nowrap
                 font-variant-numeric: tabular-nums
                 opacity: 0.7
+                .toru-icon
+                    margin-right: 2px
                 .toru-unit
                     font-size: 0.8em
                 /* ジャンルの背景色に埋もれないよう、多い番組は白地に濃い色で出す */

@@ -6,7 +6,7 @@ import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { isOfflineStartup } from '@/util/OfflineStartup';
 import { normalizeSeriesTitleForGuide } from '@/util/SeriesTitleNormalizer';
 import { resolveSingleStationAppend } from '@/util/GuideAppendPolicy.mjs';
-import { getToruLevelClass, formatToruCount, getToruLevelLabel, resolveGuideToruMode, shouldOmitToruForCell } from '@/util/ToruDisplayUtil.mjs';
+import { getToruLevelClass, getToruLevelIcon, formatToruCount, getToruLevelLabel, resolveGuideToruMode, shouldOmitToruForCell } from '@/util/ToruDisplayUtil.mjs';
 import { ToruGuideDisplayMode } from '@/util/ToruDisplayTypes';
 import { ToruCountItem } from '../../api/toru/ToruTypes';
 import { inject, injectable } from 'inversify';
@@ -589,6 +589,9 @@ class GuideState implements IGuideState {
         toruEl.setAttribute('title', levelLabel === '' ? `トル数 ${formatToruCount(item.count)}` : `トル数 ${formatToruCount(item.count)} (${levelLabel})`);
         toruEl.setAttribute('aria-label', toruEl.getAttribute('title') ?? '');
         if (old === null) {
+            const icon = document.createElement('i');
+            icon.setAttribute('aria-hidden', 'true');
+            toruEl.appendChild(icon);
             const count = document.createElement('span');
             count.setAttribute('class', 'toru-count');
             const unit = document.createElement('span');
@@ -597,6 +600,8 @@ class GuideState implements IGuideState {
             toruEl.appendChild(count);
             toruEl.appendChild(unit);
         }
+        const iconEl = toruEl.querySelector('i');
+        if (iconEl !== null) iconEl.setAttribute('class', `mdi ${getToruLevelIcon(item.popularityLevel)} toru-icon`);
         const countEl = toruEl.querySelector('.toru-count');
         if (countEl !== null) countEl.textContent = formatToruCount(item.count);
 
