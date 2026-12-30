@@ -1,0 +1,48 @@
+import { SourceCapabilities } from '../model/stream/capability/ISourceCapabilities';
+
+const RIGAYA = /(?:QSVEncC|NVEncC|VCEEncC)/iu;
+
+/**
+ * BS4K/8K の配信では、2K 放送向けのコマンドをそのまま使えない。開始時に調整する。
+ *
+ * - tsreadex は AAC LATM を音声と認識せず、無音の音声に差し替えるので外す
+ * - 4K/8K はプログレッシブなのでインターレース解除を外す
+ * - rigaya 系は色の指定が無いと BT.2020/HLG の情報を落とすので、入力から引き継ぐ。
+ *   HEVC は 10bit のまま出す
+ *
+ * 入力ファイルを tsreadex に直接読ませる段 (%INPUT% を含む) は、外すと入力が無くなるので残す。
+ * @param cmd: string プレースホルダ (%TSREADEX%) を置換する前のコマンド
+ * @param source: SourceCapabilities | undefined
+ * @return string
+ */
+export const adaptCommandForUhd = (cmd: string, source: SourceCapabilities | undefined): string => {
+    if (source?.sourceClass !== 'bs4k') return cmd;
+
+    let result = cmd
+        .replace(/%TSREADEX%(?:(?!%INPUT%)[^|])*\|\s*/gu, '')
+        .replace(/\s--interlace\s+(?:tff|bff)\b/gu, '')
+        .replace(/\s--vpp-deinterlace\s+\S+/gu, '')
+        .replace(/\s--vpp-yadif(?:\s+(?!-)\S+)?/gu, '');
+
+    result = result
+        .split('|')
+        .map(stage => {
+            if (!RIGAYA.test(stage) && !/%(?:QSVENCC|NVENCC|VCEENCC)%/u.test(stage)) return stage;
+            let adapted = stage;
+            if (/\s-c\s+hevc\b/u.test(adapted)) {
+                adapted = adapted
+                    .replace(/--profile\s+main(?![\w-])/u, '--profile main10')
+                    .replace(/--output-depth\s+8\b/u, '--output-depth 10');
+            }
+            if (!/--(?:colorprim|colormatrix|transfer)\b/u.test(adapted)) {
+                adapted = adapted.replace(
+                    /(\s--output-format\s)/u,
+                    ' --colormatrix auto --colorprim auto --transfer auto$1',
+                );
+            }
+            return adapted;
+        })
+        .join('|');
+
+    return result;
+};

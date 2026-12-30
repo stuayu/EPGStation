@@ -25,6 +25,7 @@ import AudioTrackUtil from '../util/AudioTrackUtil';
 import ISourceAnalyzer from '../../../stream/capability/ISourceAnalyzer';
 import { SourceCapabilities } from '../../../stream/capability/ISourceCapabilities';
 import { buildAudioOnlyCommand } from '../../../stream/builder/AudioOnlyCommandBuilder';
+import { adaptCommandForUhd } from '../../../../util/UhdStreamUtil';
 import { replaceDeinterlacePlaceholder, toDeinterlaceInput } from '../../../../util/DeinterlaceUtil';
 import { colorConversionFor, replaceToneMapPlaceholder, TONEMAP_PLACEHOLDER } from '../../../../util/HDRToneMapUtil';
 import IHardwareEncoderDetector from '../../../encoder/IHardwareEncoderDetector';
@@ -936,8 +937,10 @@ export default abstract class RecordedStreamBaseModel
 
         // tsreadex を通す cmd はデュアルモノラルが 2 本の音声 ES へ分離済みなので、
         // 副音声の選び方が変わる (置換前の cmd で判定する)
-        const isNormalizedByTsreadex = this.processOption.cmd.includes('%TSREADEX%');
-        let cmd = this.processOption.cmd
+        // BS4K/8K は 2K 向けのコマンドのままだと音が出ないので、先に調整する
+        const commandTemplate = adaptCommandForUhd(this.processOption.cmd, await this.analyzeSourceForCommand());
+        const isNormalizedByTsreadex = commandTemplate.includes('%TSREADEX%');
+        let cmd = commandTemplate
             .replace(/%FFMPEG%/g, this.config.ffmpeg)
             .replace(/%TSREADEX%/g, typeof this.config.tsreadex === 'undefined' ? 'tsreadex' : this.config.tsreadex)
             .replace(/%SS%/g, this.videoFileType === 'ts' ? '' : this.processOption.playPosition.toString(10));
@@ -1029,6 +1032,23 @@ export default abstract class RecordedStreamBaseModel
         };
 
         return option;
+    }
+
+    /** 解析できない場合はコマンドを調整せずに続ける */
+    private async analyzeSourceForCommand(): Promise<SourceCapabilities | undefined> {
+        if (
+            this.sourceAnalyzer === undefined ||
+            this.processOption === null ||
+            this.processOption.externalSource !== undefined
+        ) {
+            return undefined;
+        }
+        try {
+            return await this.sourceAnalyzer.analyzeRecordedFile(this.processOption.videoFileId);
+        } catch (err) {
+            this.log.stream.debug(err);
+            return undefined;
+        }
     }
 
     /**
