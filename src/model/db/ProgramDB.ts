@@ -1,11 +1,23 @@
 import { inject, injectable } from 'inversify';
-import { FindOptionsWhere, In, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, ObjectLiteral } from 'typeorm';
-import type { QueryDeepPartialEntity, QueryRunner } from 'typeorm';
+import {
+    FindOptionsWhere,
+    In,
+    IsNull,
+    LessThan,
+    LessThanOrEqual,
+    MoreThan,
+    MoreThanOrEqual,
+    ObjectLiteral,
+} from 'typeorm';
+import type { EntityManager, QueryDeepPartialEntity, QueryRunner } from 'typeorm';
 import * as apid from '../../../api';
 import * as mapid from '../../../node_modules/mirakurun/api';
+import GGuideChannel from '../../db/entities/GGuideChannel';
+import GGuideProgram from '../../db/entities/GGuideProgram';
+import type { GuideBatch } from '../gguide/GGuideMerge';
 import Program from '../../db/entities/Program';
 import DateUtil from '../../util/DateUtil';
-import { resolveEndAt } from '../../util/ProgramDuration';
+import { GUIDE_UNDEFINED_DURATION_HOLD_MS, isDurationUndefined, resolveEndAt } from '../../util/ProgramDuration';
 import StrUtil from '../../util/StrUtil';
 import IConfigFile from '../IConfigFile';
 import IConfiguration from '../IConfiguration';
@@ -87,6 +99,7 @@ export default class ProgramDB implements IProgramDB {
         programs: mapid.Program[],
         deleteChannelIds: mapid.ServiceId[] = [],
         keepOption?: ProgramKeepOption,
+        guide?: GuideBatch,
     ): Promise<void> {
         const updateTime = new Date().getTime();
         const values: QueryDeepPartialEntity<Program>[] = [];
@@ -130,6 +143,10 @@ export default class ProgramDB implements IProgramDB {
                     // Mirakurun は終了直後の番組もしばらく返し続けるため、保存期間内に終了した番組を
                     // 残したまま挿入すると主キーの重複 (ER_DUP_ENTRY) で全件更新が失敗する
                     await this.deleteKeptDuplicates(queryRunner, values, keepOption.now);
+                    // 残した過去の補完番組に、遅れて届いた EIT が重なる場合
+                    if (this.config.gGuide?.enabled) {
+                        await this.removeGuideConflicts(queryRunner.manager, values);
+                    }
                 }
             } else {
                 await queryRunner.manager.delete(Program, { channelId: In(deleteChannelIds) });
@@ -140,17 +157,91 @@ export default class ProgramDB implements IProgramDB {
                 await queryRunner.manager.insert(Program, value);
             }
 
+            if (guide) {
+                // 補完の失敗で EIT の更新まで巻き戻さないよう、SAVEPOINT 内で保存する
+                try {
+                    await queryRunner.manager.transaction(manager =>
+                        this.insertGuide(manager, channelTypes, guide, updateTime, deleteChannelIds.length === 0),
+                    );
+                } catch (err: any) {
+                    // MySQL のデッドロックは SAVEPOINT より外側も巻き戻すため、成功扱いにしない
+                    if (err?.code === 'ER_LOCK_DEADLOCK') throw err;
+                    this.log.system.warn(`G-GUIDE programs were not saved: ${err?.message}`);
+                }
+            }
+
             await queryRunner.commitTransaction();
         } catch (err: any) {
             this.log.system.error(err);
             hasError = true;
-            await queryRunner.rollbackTransaction();
+            // MySQL のデッドロック後は SAVEPOINT が消えていて rollback が失敗する (サーバ側は巻き戻し済み)
+            await queryRunner.rollbackTransaction().catch(rollbackErr => this.log.system.error(rollbackErr));
         } finally {
             await queryRunner.release();
         }
 
         if (hasError) {
             throw new Error('InsertError');
+        }
+    }
+
+    /** 定期取得時は補完番組だけを入れ替え、チューナーの再取得は行わない。 */
+    public async replaceGuide(channelTypes: IChannelTypeIndex, guide: GuideBatch): Promise<void> {
+        const connection = await this.op.getConnection();
+        await connection.transaction(async manager => {
+            const now = Date.now();
+            await manager.delete(Program, { source: 'gguide', endAt: MoreThan(now) });
+            await this.insertGuide(manager, channelTypes, guide, now, true);
+        });
+    }
+
+    private async insertGuide(
+        manager: EntityManager,
+        index: IChannelTypeIndex,
+        guide: GuideBatch,
+        now: number,
+        replaceChannels: boolean,
+    ): Promise<void> {
+        if (replaceChannels) {
+            await manager.createQueryBuilder().delete().from(GGuideChannel).execute();
+            for (let i = 0; i < guide.channels.length; i += 50) {
+                await manager.insert(GGuideChannel, guide.channels.slice(i, i + 50));
+            }
+        }
+        const programs = guide.programs.filter(({ program }) => program.startAt + program.duration > now);
+        if (programs.length === 0) return;
+
+        let earliest = Infinity;
+        let latest = -Infinity;
+        for (const { program } of programs) {
+            earliest = Math.min(earliest, program.startAt);
+            latest = Math.max(latest, program.startAt + program.duration);
+        }
+        // 終了扱いで残っている同じ枠は、延長された内容で入れ直す
+        await this.deleteGuide(
+            manager,
+            programs.map(({ program }) => program.id),
+        );
+        const overlapsEit = this.createOverlapChecker(
+            await manager.find(Program, {
+                select: { channelId: true, startAt: true, endAt: true, duration: true },
+                where: { source: IsNull(), startAt: LessThan(latest), endAt: MoreThan(earliest) },
+            }),
+        );
+
+        const values: QueryDeepPartialEntity<Program>[] = [];
+        const mappings: QueryDeepPartialEntity<GGuideProgram>[] = [];
+        for (const { program, mapping } of programs) {
+            if (overlapsEit(mapping.channelId, program.startAt, program.startAt + program.duration)) continue;
+            const value = this.createProgramValue(index, program, now);
+            if (!value) continue;
+            values.push({ ...value, source: 'gguide' });
+            mappings.push(mapping);
+        }
+        // SQLite のバインド変数の上限に収め、局数に比例する DB 往復を抑える。
+        for (let i = 0; i < values.length; i += 20) {
+            await manager.insert(Program, values.slice(i, i + 20));
+            await manager.insert(GGuideProgram, mappings.slice(i, i + 20));
         }
     }
 
@@ -415,6 +506,9 @@ export default class ProgramDB implements IProgramDB {
             }
 
             // 挿入処理
+            if (this.config.gGuide?.enabled) {
+                await this.removeGuideConflicts(queryRunner.manager, insertValues);
+            }
             for (const value of insertValues) {
                 await queryRunner.manager.insert(Program, value).catch(async err => {
                     await queryRunner.manager.update(Program, value.id, value).catch(serr => {
@@ -439,6 +533,70 @@ export default class ProgramDB implements IProgramDB {
         }
     }
 
+    /** 保存する EIT と放送時間が重なる補完番組を削除する。 */
+    private async removeGuideConflicts(
+        manager: EntityManager,
+        values: QueryDeepPartialEntity<Program>[],
+    ): Promise<void> {
+        if (values.length === 0) return;
+        const rows = values.map(v => ({
+            channelId: Number(v.channelId),
+            startAt: Number(v.startAt),
+            endAt: Number(v.endAt),
+            duration: Number(v.duration),
+        }));
+        let earliest = Infinity;
+        let latest = -Infinity;
+        for (const row of rows) {
+            earliest = Math.min(earliest, row.startAt);
+            latest = Math.max(latest, row.endAt);
+        }
+        const guides = await manager.find(Program, {
+            select: { id: true, channelId: true, startAt: true, endAt: true },
+            where: { source: 'gguide', startAt: LessThan(latest), endAt: MoreThan(earliest) },
+        });
+        if (guides.length === 0) return;
+        const overlapsEit = this.createOverlapChecker(rows);
+        await this.deleteGuide(
+            manager,
+            guides.filter(row => overlapsEit(Number(row.channelId), row.startAt, row.endAt)).map(row => row.id),
+        );
+    }
+
+    private async deleteGuide(manager: EntityManager, ids: apid.ProgramId[]): Promise<void> {
+        for (let i = 0; i < ids.length; i += ProgramDB.FIND_IDS_CHUNK_SIZE) {
+            await manager.delete(Program, {
+                source: 'gguide',
+                id: In(ids.slice(i, i + ProgramDB.FIND_IDS_CHUNK_SIZE)),
+            });
+        }
+    }
+
+    /**
+     * 同じ放送局で放送時間が重なる EIT があるかを判定する関数を作る。
+     * 放送時間未定の EIT は開始から GUIDE_UNDEFINED_DURATION_HOLD_MS だけを放送時間とみなす
+     */
+    private createOverlapChecker(
+        rows: Pick<Program, 'channelId' | 'startAt' | 'endAt' | 'duration'>[],
+    ): (channelId: number, startAt: number, endAt: number) => boolean {
+        const byChannel = new Map<number, typeof rows>();
+        for (const row of rows) {
+            const channelId = Number(row.channelId);
+            const list = byChannel.get(channelId);
+            if (list) list.push(row);
+            else byChannel.set(channelId, [row]);
+        }
+
+        return (channelId, startAt, endAt) =>
+            byChannel.get(channelId)?.some(row => {
+                const rowStartAt = Number(row.startAt);
+                const rowEndAt = isDurationUndefined(row.duration)
+                    ? Math.min(Number(row.endAt), rowStartAt + GUIDE_UNDEFINED_DURATION_HOLD_MS)
+                    : Number(row.endAt);
+                return rowStartAt < endAt && rowEndAt > startAt;
+            }) === true;
+    }
+
     /** 放送波 EIT[p/f] の時刻を番組へ保存し、Mirakurun 更新から保護する */
     public async applyEitProgram(channelId: apid.ChannelId, event: EitOnAirRecord): Promise<Program | null> {
         const connection = await this.op.getConnection();
@@ -452,7 +610,7 @@ export default class ProgramDB implements IProgramDB {
         const hasTimeChanged =
             current.startAt !== time.startAt || current.endAt !== time.endAt || current.duration !== duration;
         const updateTime = hasTimeChanged ? Math.max(new Date().getTime(), current.updateTime + 1) : current.updateTime;
-        await repository.update(id, {
+        const patch = {
             startAt: time.startAt,
             endAt: time.endAt,
             duration,
@@ -461,7 +619,17 @@ export default class ProgramDB implements IProgramDB {
             eitEndAt: time.endAt,
             eitDurationUndefined: time.isDurationUndefined,
             ...(hasTimeChanged ? { updateTime } : {}),
-        });
+        };
+        if (this.config.gGuide?.enabled && hasTimeChanged) {
+            await connection.transaction(async manager => {
+                await manager.update(Program, id, patch);
+                await this.removeGuideConflicts(manager, [
+                    { channelId, startAt: time.startAt, endAt: time.endAt, duration },
+                ]);
+            });
+        } else {
+            await repository.update(id, patch);
+        }
         Object.assign(current, {
             startAt: time.startAt,
             endAt: time.endAt,
@@ -1444,7 +1612,9 @@ export default class ProgramDB implements IProgramDB {
             });
         });
 
-        return result.length === 0 ? null : result[0];
+        if (result.length === 0) return null;
+        // 両方当たるのは放送時間未定の EIT と後から始まる補完番組だけ。番組表と同じく補完番組を返す
+        return result.find(program => program.source === 'gguide') ?? result[0];
     }
 
     /**

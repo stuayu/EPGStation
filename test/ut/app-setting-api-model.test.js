@@ -378,6 +378,55 @@ test('Torne の6項目を保存時に暗号化し、取得時は値の一部も�
     assert.deepEqual(m.transformSecrets(masked, stored, 'encrypt'), stored);
 });
 
+test('Gガイドの URL と key seed を暗号化し、伏せ字再送で既存値を保持する', () => {
+    const m = createInstance();
+    m.crypto = { encrypt: value => `encrypted:${value}` };
+    const source = { config: { gGuide: {
+        globeSTBAPIBaseURL: 'https://example.invalid/globe',
+        roviAPIBaseURL: 'https://example.invalid/rovi',
+        userKeySeed: '0123456789abcdef',
+        userId: 'fake-user-id',
+    } } };
+    const stored = m.transformSecrets(source, {}, 'encrypt');
+    assert.deepEqual(stored.config.gGuide, {
+        globeSTBAPIBaseURL: 'encrypted:https://example.invalid/globe',
+        roviAPIBaseURL: 'encrypted:https://example.invalid/rovi',
+        userKeySeed: 'encrypted:0123456789abcdef',
+        userId: 'encrypted:fake-user-id',
+    });
+    const masked = m.transformSecrets(stored, null, 'mask');
+    assert.deepEqual(masked.config.gGuide, {
+        globeSTBAPIBaseURL: PLACEHOLDER,
+        roviAPIBaseURL: PLACEHOLDER,
+        userKeySeed: PLACEHOLDER,
+        userId: PLACEHOLDER,
+    });
+    const returnedMask = { config: AppSettingApiModel.stripMaskedPlaceholders(masked.config) };
+    assert.deepEqual(returnedMask.config.gGuide, masked.config.gGuide);
+    assert.deepEqual(m.transformSecrets(returnedMask, stored, 'encrypt'), stored);
+});
+
+test('Gガイド設定は再起動必須として公開され秘密項目をすべてマスク指定する', async () => {
+    const model = createInstance();
+    model.ensureEnabled = () => {};
+    model.configuration = {
+        getOverlay: () => ({}),
+        getRawFileConfig: () => ({}),
+        getConfig: () => ({}),
+        getFileConfig: () => ({}),
+    };
+    const result = await model.getEditableConfig();
+    const gGuide = result.fields.find(field => field.key === 'gGuide');
+    assert.ok(gGuide);
+    assert.equal(gGuide.requiresRestart, true);
+    assert.deepEqual(gGuide.fields.filter(field => field.secret).map(field => field.path), [
+        'gGuide.globeSTBAPIBaseURL',
+        'gGuide.roviAPIBaseURL',
+        'gGuide.userKeySeed',
+        'gGuide.userId',
+    ]);
+});
+
 test('管理設定で Torne を保存し、伏せ字の再送・認証情報の削除を扱う', async () => {
     const m = createInstance();
     let stored = {};
@@ -406,6 +455,38 @@ test('管理設定で Torne を保存し、伏せ字の再送・認証情報の�
     const cleared = await m.update({ config: {} });
     assert.deepEqual(cleared.requiresRestartKeys, ['config.torne']);
     assert.equal(stored.config.torne, undefined);
+});
+
+test('管理設定で Gガイド秘密項目を保存し、伏せ字再送で値と再起動状態を保持する', async () => {
+    const m = createInstance();
+    let stored = {};
+    const history = [];
+    m.configuration = { getConfig: () => ({}), getFileConfig: () => ({}) };
+    m.db = {
+        getAll: async () => structuredClone(stored),
+        upsert: async patch => { stored = { ...stored, ...structuredClone(patch) }; },
+    };
+    m.history = { add: async (_key, value) => history.push(value) };
+    m.crypto = { encrypt: value => `encrypted:${value}` };
+    m.ipc = { appSetting: { notifyChanged() {} } };
+    m.configOverlayLoader = { load: async () => {} };
+
+    const input = {
+        globeSTBAPIBaseURL: 'https://example.invalid/globe',
+        roviAPIBaseURL: 'https://example.invalid/rovi',
+        userKeySeed: '0123456789abcdef0123456789abcdef01234567',
+        userId: 'fake-user-id',
+    };
+    await assert.rejects(m.update({ config: { gGuide: { userKeySeed: 'not-hex' } } }), /40 hexadecimal digits/);
+    const update = await m.update({ config: { gGuide: input } });
+    assert.deepEqual(update.requiresRestartKeys, ['config.gGuide']);
+    assert.deepEqual(stored.config.gGuide, Object.fromEntries(Object.entries(input).map(([key, value]) => [key, `encrypted:${value}`])));
+    assert.deepEqual(update.settings.config.gGuide, Object.fromEntries(Object.keys(input).map(key => [key, PLACEHOLDER])));
+
+    const unchanged = await m.update({ config: { gGuide: update.settings.config.gGuide } });
+    assert.equal(unchanged.requiresRestart, false);
+    assert.deepEqual(stored.config.gGuide, Object.fromEntries(Object.entries(input).map(([key, value]) => [key, `encrypted:${value}`])));
+    assert.deepEqual(history[1].gGuide, stored.config.gGuide);
 });
 
 test('設定画面の一覧に torne (トル数) が GUI 編集可能な項目として出て、認証情報欄は秘密情報扱い', async () => {

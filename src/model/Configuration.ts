@@ -405,6 +405,7 @@ namespace Configuration {
         },
         featureFlags: {},
         torne: { enabled: true },
+        gGuide: { enabled: false, intervalMinutes: 360, types: ['bsd'], cacheDir: 'data/gguide', userKeySeed: '' },
         cmDetection: { enabled: false, engine: 'silence', runOnImport: true },
         reservation: {
             scheduler: 'planner',

@@ -224,6 +224,9 @@ class EPGUpdater implements IEPGUpdater {
                     this.log.system.error(err);
                 }
 
+                if (this.config.gGuide?.enabled) {
+                    await this.updateManage.tickGuide(now).catch(() => this.log.system.warn('G-GUIDE merge failed'));
+                }
                 if (this.lastDeletedTime + deleteInterval <= now) {
                     // 古い番組情報を削除
                     await this.updateManage.deleteOldPrograms().catch(err => {

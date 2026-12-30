@@ -42,7 +42,8 @@ export default class ToruState implements IToruState {
 
         const now = Date.now();
         const candidates = option.force === true ? [...new Set(programIds)] : this.cache.missingIds(programIds, now);
-        const targets = candidates.filter(id => this.inFlight.has(id) === false);
+        // Gガイドの負の補完 ID が混ざるとトル数 API はバッチ全体を拒否する。
+        const targets = candidates.filter(id => id >= 0 && this.inFlight.has(id) === false);
         if (targets.length === 0) return;
 
         targets.forEach(id => this.inFlight.add(id));

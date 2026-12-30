@@ -382,7 +382,8 @@ class ReservationManageModel implements IReservationManageModel {
             throw err;
         }
 
-        if (program === null) {
+        if (program === null || program.source === 'gguide') {
+            // 外部番組の eid は録画用 eventId として検証されていない。
             // 指定された program id の番組情報が見つからなかった
             this.log.system.info(`program is not found: ${option.programId}`);
             throw new Error('ProgramIsNotFound');
@@ -508,7 +509,8 @@ class ReservationManageModel implements IReservationManageModel {
             throw err;
         }
 
-        if (program === null) {
+        if (program === null || program.source === 'gguide') {
+            // 外部番組の eid は録画用 eventId として検証されていない。
             // 指定された program id の番組が存在しない
             this.log.system.error(`program is not found. ${programId}`);
             throw new Error('ProgramIsNotFound');
@@ -1269,6 +1271,7 @@ class ReservationManageModel implements IReservationManageModel {
         if (programs === undefined) {
             programs = this.programDB
                 .findRule({ searchOption: rule.searchOption, reserveOption: rule.reserveOption })
+                .then(rows => rows.filter(program => program.source !== 'gguide'))
                 .catch(err => {
                     this.log.system.error(`find rule error: ${ruleId}`);
                     this.log.system.error(err);
@@ -2224,7 +2227,8 @@ class ReservationManageModel implements IReservationManageModel {
                 });
                 for (const reserve of reserves) {
                     const next = following
-                        .filter(program => program.startAt > reserve.startAt)
+                        // 外部番組の時刻は放送波で確認できないため、録画の終了予定に使わない
+                        .filter(program => program.source !== 'gguide' && program.startAt > reserve.startAt)
                         .sort((a, b) => a.startAt - b.startAt)[0];
                     nextProgramStarts.set(plannerId(reserve), next?.startAt);
                 }

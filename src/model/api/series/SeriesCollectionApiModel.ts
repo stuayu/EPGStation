@@ -258,7 +258,8 @@ export default class SeriesCollectionApiModel implements ISeriesCollectionApiMod
         };
         for (let i = 1; i <= 40; i++) (searchOption as Record<string, unknown>)[`NW${i}`] = true;
         try {
-            const programs = await this.programDB.findRule({ searchOption });
+            // Gガイドの補完番組は録画予約に使えないため候補から外す
+            const programs = (await this.programDB.findRule({ searchOption })).filter(p => p.source !== 'gguide');
             return programs.map(program => ({
                 id: Number(program.id),
                 channelId: Number(program.channelId),

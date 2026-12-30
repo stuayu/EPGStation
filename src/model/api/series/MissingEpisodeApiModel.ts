@@ -61,7 +61,8 @@ export default class MissingEpisodeApiModel implements IMissingEpisodeApiModel {
         const series = await this.seriesDB.getSeries(seriesId);
         if (!series) throw new Error('SeriesIsNotFound');
         const program = await this.programDB.findId(programId);
-        if (!program) throw new Error('ProgramIsNotFound');
+        // Gガイドの補完番組は録画予約に使えない
+        if (!program || program.source === 'gguide') throw new Error('ProgramIsNotFound');
 
         const now = Date.now();
         let episode = await this.seriesDB.findEpisode(seriesId, seasonNumber, episodeNumber);
@@ -116,7 +117,7 @@ export default class MissingEpisodeApiModel implements IMissingEpisodeApiModel {
         }
         const now = Date.now();
         return programs
-            .filter(p => Number(p.startAt) > now)
+            .filter(p => p.source !== 'gguide' && Number(p.startAt) > now)
             .filter(p => {
                 const parsed = parseSeriesInfo(p.name);
                 if (parsed.normalizedTitle !== series.normalizedTitle) return false;

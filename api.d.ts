@@ -1521,6 +1521,8 @@ export interface ScheduleProgramItem {
     // 放送時間未定 (ARIB の duration = 0xFFFFFF) の番組か。true の場合 endAt は暫定値
     isDurationUndefined?: boolean;
     isFree: boolean;
+    source?: string | null;
+    gGuide?: GGuideProgramDetail;
     name: string;
     description?: string;
     extended?: string;
@@ -1538,6 +1540,22 @@ export interface ScheduleProgramItem {
     audioSamplingRate?: ProgramAudioSamplingRate;
     audioComponentType?: number;
     audios?: ProgramAudioInfo[];
+}
+
+export interface GGuideProgramDetail {
+    ebisId?: string;
+    gcn: string;
+    eid: string;
+    longDesc?: string;
+    talents?: string[];
+}
+
+export interface GGuideStatus {
+    enabled: boolean;
+    lastSuccessAt?: UnixtimeMS;
+    channelCount: number;
+    programCount: number;
+    lastError?: string;
 }
 
 /**

@@ -1,0 +1,31 @@
+[
+  {
+    "Listing": {
+      "@gcn": 1201,
+      "program": [
+        {
+          "id": 987654,
+          "title": "サンプル番組",
+          "shortDesc": "番組の短い説明",
+          "startdate": "20261230",
+          "starttime": "093000",
+          "duration": "013000",
+          "genre": [20, 35]
+        },
+        {
+          "id": "987655",
+          "title": "日付をまたぐ番組",
+          "startdate": "20261230",
+          "starttime": "233000",
+          "duration": "020000"
+        }
+      ]
+    }
+  },
+  {
+    "Listing": {
+      "@gcn": 1202,
+      "program": []
+    }
+  }
+]

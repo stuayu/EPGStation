@@ -5,6 +5,7 @@
                 <v-card-text class="pa-4" tabindex="0" aria-label="番組の内容と録画設定">
                     <div class="m-title"><AribText :text="dialogState.displayData.programName" /></div>
                     <div class="m-channel mb-1">{{ dialogState.displayData.channelName }}</div>
+                    <v-chip v-if="isGGuideProgram" size="x-small" color="primary" variant="tonal" class="mb-1">Gガイド</v-chip>
                     <a v-if="thumbnail !== null" :href="thumbnail.page ?? undefined" target="_blank" rel="noopener noreferrer" class="m-thumb">
                         <img :src="thumbnail.image ?? ''" alt="番組公式サイトの画像" referrerpolicy="no-referrer" @error="thumbnail = null" />
                     </a>
@@ -12,12 +13,18 @@
                     <div v-if="typeof dialogState.displayData.description !== 'undefined'" class="description my-2">
                         {{ dialogState.displayData.description }}
                     </div>
-                    <div class="d-flex ga-2 my-2">
-                        <v-btn v-if="typeof dialogState.displayData.extended !== 'undefined'" variant="outlined" color="primary" size="small" class="flex-grow-1" :aria-expanded="isExpanded"
+                    <div class="d-flex flex-wrap ga-2 my-2">
+                        <v-btn v-if="hasProgramDetails" variant="outlined" color="primary" size="small" class="flex-grow-1" :aria-expanded="isExpanded"
                             :prepend-icon="isExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'" @click="isExpanded = !isExpanded">{{ isExpanded ? '詳細を閉じる' : '番組詳細' }}</v-btn>
                         <v-btn variant="text" size="small" append-icon="mdi-open-in-new" :href="bangumiUrl" target="_blank" rel="noopener noreferrer">番組表.Gガイド</v-btn>
                     </div>
                     <ProgramText v-if="isExpanded && typeof dialogState.displayData.extended !== 'undefined'" class="my-2" :text="dialogState.displayData.extended" />
+                    <div v-if="isExpanded && gGuideDetail?.longDesc" class="description my-2">{{ gGuideDetail.longDesc }}</div>
+                    <div v-if="isExpanded && gGuideDetail?.talents?.length" class="d-flex flex-wrap ga-1 my-2" aria-label="出演者">
+                        <span v-for="(talent, index) in gGuideDetail.talents" :key="index" class="m-chip m-spec">{{ talent }}</span>
+                    </div>
+                    <div v-if="isExpanded && isGGuideProgram && isGGuideDetailLoading" class="text-caption sub-text my-2" role="status">Gガイドの補足情報を読み込み中</div>
+                    <div v-else-if="isExpanded && isGGuideProgram && !gGuideDetail?.longDesc && !gGuideDetail?.talents?.length" class="text-caption sub-text my-2">補足情報はありません</div>
                     <!-- トル数 (取得できた番組だけ。未取得は「取得できていません」、0 トルは 0 と出す) -->
                     <div v-if="toruDetail !== null" class="toru-detail my-2" id="program-toru">
                         <div class="text-body-2 font-weight-bold">
@@ -31,18 +38,19 @@
                         </div>
                         <div class="text-caption sub-text">トル数は人気の目安です。実況の勢いや視聴者数とは別の値です。</div>
                     </div>
-                    <div v-else-if="toruUnavailable === true" class="text-caption sub-text my-2">トル数は取得できていません</div>
+                    <div v-else-if="!isGGuideProgram && toruUnavailable === true" class="text-caption sub-text my-2">トル数は取得できていません</div>
                     <div class="d-flex flex-wrap ga-1 my-2">
                         <span v-for="genre in dialogState.displayData.genres" :key="genre" class="m-chip m-genre">{{ genre }}</span>
                     </div>
                     <div class="d-flex flex-wrap ga-1 my-2">
                         <span v-for="spec in [dialogState.displayData.videoType, dialogState.displayData.audioType, dialogState.displayData.audioSamplingRate].filter(v => !!v)" :key="spec" class="m-chip m-spec">{{ spec }}</span>
-                        <span class="m-chip m-spec">{{ dialogState.displayData.isFree === true ? '無料放送' : '有料放送' }}</span>
+                        <span v-if="isGGuideProgram" class="m-chip m-spec">番組情報のみ・予約不可</span>
+                        <span v-else class="m-chip m-spec">{{ dialogState.displayData.isFree === true ? '無料放送' : '有料放送' }}</span>
                     </div>
                 </v-card-text>
                 <v-divider></v-divider>
                 <v-card-actions class="program-primary-actions">
-                    <v-menu :close-on-content-click="false" location="top start" eager>
+                    <v-menu v-if="!isGGuideProgram" :close-on-content-click="false" location="top start" eager>
                         <template v-slot:activator="{ props }">
                             <v-btn v-bind="props" variant="tonal" prepend-icon="mdi-tune" :append-icon="activeReminder !== null ? 'mdi-bell-ring' : undefined">録画設定</v-btn>
                         </template>
@@ -83,18 +91,18 @@
                     <v-btn color="blue-darken-1" variant="text" v-on:click="dialogState.isOpen = false">閉じる</v-btn>
                     <v-spacer></v-spacer>
                     <!-- 詳細予約 or 手動予約編集 or ルール編集 -->
-                    <v-btn v-if="dialogState.reserve === null" color="blue-darken-1" variant="text" v-on:click="manualReserve">詳細予約</v-btn>
-                    <v-btn v-else-if="typeof dialogState.reserve.ruleId !== 'undefined'" color="blue-darken-1" variant="text" v-on:click="editRule">ルール</v-btn>
-                    <v-btn v-else color="blue-darken-1" variant="text" v-on:click="editManualReserve">編集</v-btn>
-                    <v-btn v-if="isEnabledProgramSeriesMapping === true" color="blue-darken-1" variant="text" v-on:click="gotoSeries">シリーズ</v-btn>
+                    <v-btn v-if="!isGGuideProgram && dialogState.reserve === null" color="blue-darken-1" variant="text" v-on:click="manualReserve">詳細予約</v-btn>
+                    <v-btn v-else-if="!isGGuideProgram && typeof dialogState.reserve?.ruleId !== 'undefined'" color="blue-darken-1" variant="text" v-on:click="editRule">ルール</v-btn>
+                    <v-btn v-else-if="!isGGuideProgram && dialogState.reserve !== null" color="blue-darken-1" variant="text" v-on:click="editManualReserve">編集</v-btn>
+                    <v-btn v-if="!isGGuideProgram && isEnabledProgramSeriesMapping === true" color="blue-darken-1" variant="text" v-on:click="gotoSeries">シリーズ</v-btn>
                     <!-- 検索 -->
                     <v-btn color="blue-darken-1" variant="text" v-on:click="search">検索</v-btn>
                     <!-- 予約 or 削除 or 除外 or 除外解除 or 重複解除 -->
-                    <v-btn v-if="dialogState.reserve === null" v-on:click="addReserve" color="primary" variant="flat">予約</v-btn>
-                    <v-btn v-else-if="typeof dialogState.reserve.ruleId === 'undefined'" v-on:click="cancelReserve" color="blue-darken-1" variant="text">削除</v-btn>
-                    <v-btn v-else-if="dialogState.reserve.type === 'skip'" v-on:click="removeReserveSkip" color="blue-darken-1" variant="text">除外解除</v-btn>
-                    <v-btn v-else-if="dialogState.reserve.type === 'overlap'" v-on:click="removeReserveOverlap" color="blue-darken-1" variant="text">重複解除</v-btn>
-                    <v-btn v-else color="blue-darken-1" variant="text" v-on:click="cancelReserve">除外</v-btn>
+                    <v-btn v-if="!isGGuideProgram && dialogState.reserve === null" v-on:click="addReserve" color="primary" variant="flat">予約</v-btn>
+                    <v-btn v-else-if="!isGGuideProgram && dialogState.reserve !== null && typeof dialogState.reserve.ruleId === 'undefined'" v-on:click="cancelReserve" color="blue-darken-1" variant="text">削除</v-btn>
+                    <v-btn v-else-if="!isGGuideProgram && dialogState.reserve?.type === 'skip'" v-on:click="removeReserveSkip" color="blue-darken-1" variant="text">除外解除</v-btn>
+                    <v-btn v-else-if="!isGGuideProgram && dialogState.reserve?.type === 'overlap'" v-on:click="removeReserveOverlap" color="blue-darken-1" variant="text">重複解除</v-btn>
+                    <v-btn v-else-if="!isGGuideProgram && dialogState.reserve !== null" color="blue-darken-1" variant="text" v-on:click="cancelReserve">除外</v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>
@@ -127,6 +135,7 @@ import {
 import StrUtil from '@/util/StrUtil';
 import Util from '@/util/Util';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
+import * as apid from '../../../../api';
 
 interface ToruDetail {
     count: string;
@@ -142,6 +151,9 @@ interface ToruDetail {
 class ProgramDialog extends Vue {
     public isExpanded = false;
     public thumbnail: { image: string | null; page: string | null } | null = null;
+    public gGuideDetail: apid.GGuideProgramDetail | null = null;
+    public isGGuideDetailLoading: boolean = false;
+    private detailGeneration = 0;
 
     private async loadThumbnail(): Promise<void> {
         this.thumbnail = null;
@@ -161,8 +173,38 @@ class ProgramDialog extends Vue {
     }
 
     get bangumiUrl(): string {
+        const detail = this.gGuideDetail;
+        // 公開ページの ID は数値の eid と異なる。提供されないときは従来の検索を維持する。
+        if (this.isGGuideProgram && detail?.ebisId && /^[a-zA-Z0-9_-]+$/.test(detail.ebisId)) {
+            const params = new URLSearchParams({ gcn: detail.gcn, eid: detail.eid });
+            return `https://bangumi.org/tv_events/${detail.ebisId}?${params}`;
+        }
         const name = this.dialogState.displayData?.programName ?? '';
         return `https://bangumi.org/search/?q=${encodeURIComponent(StrUtil.createSearchKeyword(name))}`;
+    }
+
+    get isGGuideProgram(): boolean {
+        return this.dialogState.getProgram()?.source === 'gguide';
+    }
+
+    get hasProgramDetails(): boolean {
+        return typeof this.dialogState.displayData?.extended !== 'undefined' || this.isGGuideProgram;
+    }
+
+    private async loadGGuideDetail(programId: number): Promise<void> {
+        const generation = ++this.detailGeneration;
+        this.gGuideDetail = null;
+        this.isGGuideDetailLoading = true;
+        try {
+            const detail = (await this.scheduleApi.getSchedule(programId, false)).gGuide;
+            if (this.dialogState.isOpen && this.dialogState.getProgramId() === programId && generation === this.detailGeneration) {
+                this.gGuideDetail = detail ?? null;
+            }
+        } catch (error) {
+            console.warn('Gガイド番組詳細の取得に失敗しました', error);
+        } finally {
+            if (generation === this.detailGeneration) this.isGGuideDetailLoading = false;
+        }
     }
 
     public dialogState: IGuideProgramDialogState = container.get<IGuideProgramDialogState>('IGuideProgramDialogState');
@@ -490,6 +532,7 @@ class ProgramDialog extends Vue {
          * そのため一時的に isRemove を true にして要素を削除し、再度描画させている
          */
         if (newState === false && oldState === true) {
+            this.detailGeneration++;
             // close
             this.dialogSetting.save();
 
@@ -503,12 +546,18 @@ class ProgramDialog extends Vue {
             });
         } else if (newState === true && oldState === false) {
             const program = this.dialogState.getProgram();
+            this.gGuideDetail = null;
+            this.isGGuideDetailLoading = false;
             this.activeReminder = null;
             this.reminderMinutesBefore = 5;
             // 別の番組を開いたら詳細は閉じた状態に戻す
             this.isExpanded = false;
             void this.loadThumbnail();
             if (program !== null) {
+                if (program.source === 'gguide') {
+                    void this.loadGGuideDetail(program.id);
+                    return;
+                }
                 void this.loadToru(program.id);
                 void this.reminderApi
                     .getByProgramId(program.id)

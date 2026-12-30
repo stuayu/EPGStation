@@ -1020,6 +1020,15 @@ $window-width: 600px
 
             .name
                 font-weight: bold
+            .source-badge
+                display: inline-block
+                margin: 1px 3px
+                padding: 0 3px
+                border-radius: 3px
+                background-color: rgba(var(--v-theme-primary), .16)
+                color: rgb(var(--v-theme-primary))
+                font-size: .72em
+                line-height: 1.35
             .guide-reminder-icon
                 display: none
                 position: absolute

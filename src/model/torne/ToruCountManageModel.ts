@@ -99,9 +99,9 @@ export default class ToruCountManageModel implements IToruCountManageModel {
             const channelTypes = new Map(
                 channels.map(channel => [`${channel.networkId}:${channel.serviceId}`, channel.channelType]),
             );
-            const identities = programs.map(program =>
-                toIdentity(program, channelTypes.get(`${program.networkId}:${program.serviceId}`)),
-            );
+            const identities = programs
+                .filter(program => program.source !== 'gguide')
+                .map(program => toIdentity(program, channelTypes.get(`${program.networkId}:${program.serviceId}`)));
             const ok = manual
                 ? await this.model.refreshManually(channels.map(toChannel), identities)
                 : await this.model.refresh(channels.map(toChannel), identities);
@@ -123,9 +123,9 @@ export default class ToruCountManageModel implements IToruCountManageModel {
                 channels.map(channel => [`${channel.networkId}:${channel.serviceId}`, channel.channelType]),
             );
             this.model.rematch(
-                programs.map(program =>
-                    toIdentity(program, channelTypes.get(`${program.networkId}:${program.serviceId}`)),
-                ),
+                programs
+                    .filter(program => program.source !== 'gguide')
+                    .map(program => toIdentity(program, channelTypes.get(`${program.networkId}:${program.serviceId}`))),
             );
             await this.persist();
         } catch (_error) {

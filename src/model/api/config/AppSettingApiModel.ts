@@ -244,6 +244,14 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
         // config.yml への重ね書きは編集を許可したキーだけに絞る
         if (typeof value.config !== 'undefined') {
             const overlay = sanitizeConfigOverlay(value.config);
+            const keySeed = (overlay.gGuide as { userKeySeed?: string } | undefined)?.userKeySeed;
+            if (
+                keySeed &&
+                keySeed !== AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER &&
+                !/^[a-f0-9]{40}$/i.test(keySeed)
+            ) {
+                throw new Error('AppSettingInvalid:config.gGuide.userKeySeed:expected 40 hexadecimal digits');
+            }
             // 取り込みフォルダーは DB の親ディレクトリ名として使うため、名前の衝突・重複・相対パスを保存前に拒否する
             if (typeof overlay.importDirs !== 'undefined') {
                 overlay.importDirs = validateImportDirs(
@@ -300,14 +308,18 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
                 ? []
                 : diffConfigOverlayKeys(this.configuration.getFileConfig(), value.config);
 
+        // 秘密設定は伏せ字の再送後に暗号文のまま保持されるため、保存前後の暗号文比較で
+        // no-op 更新を再起動必須扱いしない。
         if (typeof value.config !== 'undefined') {
-            const before = (current.config as Record<string, unknown> | undefined)?.torne;
-            const after = (protectedValues.config as Record<string, unknown>).torne;
-            const index = changedConfigKeys.indexOf('torne');
-            if (JSON.stringify(before ?? {}) !== JSON.stringify(after ?? {})) {
-                if (index === -1) changedConfigKeys.push('torne');
-            } else if (index !== -1) {
-                changedConfigKeys.splice(index, 1);
+            for (const configKey of ['torne', 'gGuide']) {
+                const before = (current.config as Record<string, unknown> | undefined)?.[configKey];
+                const after = (protectedValues.config as Record<string, unknown>)[configKey];
+                const index = changedConfigKeys.indexOf(configKey);
+                if (JSON.stringify(before ?? {}) !== JSON.stringify(after ?? {})) {
+                    if (index === -1) changedConfigKeys.push(configKey);
+                } else if (index !== -1) {
+                    changedConfigKeys.splice(index, 1);
+                }
             }
         }
 
@@ -437,12 +449,14 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
             parentPath === 'notifications.targets'
                 ? AppSettingApiModel.TARGET_SECRET_KEYS
                 : AppSettingApiModel.SECRET_KEYS;
-        const isTorneSecret = path.startsWith('config.torne.') && CONFIG_SCHEMA_SECRET_PATHS.has(path.slice(7));
-        if (!isTorneSecret && !secretKeys.has(key)) return value;
+        const isProtectedConfigSecret =
+            (path.startsWith('config.torne.') || path.startsWith('config.gGuide.')) &&
+            CONFIG_SCHEMA_SECRET_PATHS.has(path.slice(7));
+        if (!isProtectedConfigSecret && !secretKeys.has(key)) return value;
 
         if (mode === 'mask') {
             if (value === '') return '';
-            if (isTorneSecret) return AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER;
+            if (isProtectedConfigSecret) return AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER;
             try {
                 return this.crypto.isEncrypted(value) ? this.crypto.mask(value) : `********${value.slice(-4)}`;
             } catch {
@@ -511,8 +525,9 @@ export default class AppSettingApiModel implements IAppSettingApiModel {
             const result: Record<string, unknown> = {};
             for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
                 const childPath = path === '' ? childKey : `${path}.${childKey}`;
-                const keepTorneSecret = path === 'torne' && CONFIG_SCHEMA_SECRET_PATHS.has(childPath);
-                if (child === AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER && !keepTorneSecret) continue;
+                const keepProtectedConfigSecret =
+                    (path === 'torne' || path === 'gGuide') && CONFIG_SCHEMA_SECRET_PATHS.has(childPath);
+                if (child === AppSettingApiModel.CONFIG_SECRET_PLACEHOLDER && !keepProtectedConfigSecret) continue;
                 result[childKey] = AppSettingApiModel.stripMaskedPlaceholders(child, childPath);
             }
             return result;

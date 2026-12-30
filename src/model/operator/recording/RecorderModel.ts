@@ -1044,7 +1044,11 @@ class RecorderModel implements IRecorderModel {
                 endAt: this.reserve.startAt + 2 * 60 * 1000,
                 isHalfWidth: false,
             });
-            isProgramBoundary = isProgramStartBoundary(programs, this.reserve.startAt);
+            // 外部番組 (Gガイド) の時刻は放送波で確認できないため、番組境界の判定に使わない
+            isProgramBoundary = isProgramStartBoundary(
+                programs.filter(program => program.source !== 'gguide'),
+                this.reserve.startAt,
+            );
         }
 
         return new Promise<Buffer[]>((resolve, reject) => {
@@ -1329,7 +1333,9 @@ class RecorderModel implements IRecorderModel {
                     endAt: hardSafetyEndAt,
                     isHalfWidth: false,
                 });
-                const next = programs.find(program => program.startAt > this.reserve.startAt);
+                const next = programs.find(
+                    program => program.source !== 'gguide' && program.startAt > this.reserve.startAt,
+                );
                 plannedEndAt = resolveProgramEndTimes(this.reserve.startAt, 1, next?.startAt).plannedEndAt;
             }
             const extendedEndAt = extendUndefinedDurationEndAt(Date.now(), plannedEndAt, hardSafetyEndAt);

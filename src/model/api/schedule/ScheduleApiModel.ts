@@ -15,6 +15,7 @@ import { resolveEitBroadcastTime, resolveEitOnAirProgram, resolveFreshEitProgram
 import ProgramAudioTrackUtil from '../../../util/ProgramAudioTrackUtil';
 import ProgramAudioUtil from '../../../util/ProgramAudioUtil';
 import { IToruCountModel } from '../../torne/IToruCountModel';
+import IGGuideModel from '../../gguide/IGGuideModel';
 
 @injectable()
 export default class ScheduleApiModel implements IScheduleApiModel {
@@ -25,6 +26,7 @@ export default class ScheduleApiModel implements IScheduleApiModel {
     private configuration: IConfiguration;
     private eitPresentStore?: IEitPresentStore;
     private toruCountModel?: IToruCountModel;
+    private gGuideModel?: IGGuideModel;
 
     constructor(
         @inject('IChannelDB') channelDB: IChannelDB,
@@ -34,6 +36,7 @@ export default class ScheduleApiModel implements IScheduleApiModel {
         @inject('IConfiguration') configuration: IConfiguration,
         @inject('IEitPresentStore') eitPresentStore?: IEitPresentStore,
         @inject('IToruCountModel') toruCountModel?: IToruCountModel,
+        @inject('IGGuideModel') gGuideModel?: IGGuideModel,
     ) {
         this.channelDB = channelDB;
         this.programDB = programDB;
@@ -42,6 +45,7 @@ export default class ScheduleApiModel implements IScheduleApiModel {
         this.configuration = configuration;
         this.eitPresentStore = eitPresentStore;
         this.toruCountModel = toruCountModel;
+        this.gGuideModel = gGuideModel;
     }
 
     /**
@@ -56,7 +60,13 @@ export default class ScheduleApiModel implements IScheduleApiModel {
     ): Promise<apid.ScheduleProgramItem | null> {
         const program = await this.programDB.findId(programId);
 
-        return program === null ? null : this.toScheduleProgramItem(program, isHalfWidth, true);
+        if (program === null) return null;
+
+        const result = this.toScheduleProgramItem(program, isHalfWidth, true);
+        if (program.source === 'gguide' && this.gGuideModel !== undefined) {
+            result.gGuide = await this.gGuideModel.detail(program);
+        }
+        return result;
     }
 
     /**
@@ -397,9 +407,12 @@ export default class ScheduleApiModel implements IScheduleApiModel {
         for (const program of programs) {
             result.push({
                 channel: channelItem,
-                programs: program.map(p => {
-                    return this.toScheduleProgramItem(p, option.isHalfWidth, !!option.needsRawExtended);
-                }),
+                // 番組表と同じく、放送時間未定の暫定終了時刻は次の番組の開始までにする
+                programs: clampUndefinedDuration(
+                    program.map(p => {
+                        return this.toScheduleProgramItem(p, option.isHalfWidth, !!option.needsRawExtended);
+                    }),
+                ),
             });
         }
 
@@ -470,7 +483,14 @@ export default class ScheduleApiModel implements IScheduleApiModel {
                             item.isDurationUndefined = time.isDurationUndefined;
                         }
                         // 現在番組を EIT のものへ差し替え、後続 (次番組) はそのまま残す
-                        s.programs = [item, ...s.programs.filter(program => program.id !== item.id)];
+                        // EIT が放送中と示す間は、開始時刻を過ぎた補完番組を次番組にしない
+                        s.programs = [
+                            item,
+                            ...s.programs.filter(
+                                program =>
+                                    program.id !== item.id && !(program.source === 'gguide' && program.startAt <= now),
+                            ),
+                        ];
                     }
                     const following = this.eitPresentStore?.getFollowing(channel.id) ?? null;
                     let followingProgram = resolveFreshEitProgram(programs, channel, following, now);
@@ -588,6 +608,7 @@ export default class ScheduleApiModel implements IScheduleApiModel {
             endAt: program.endAt,
             isFree: program.isFree,
             name: isHalfWidth ? program.halfWidthName : program.name,
+            source: program.source,
         };
 
         // 放送時間未定の番組は endAt が暫定値であることをクライアントへ伝える

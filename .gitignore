@@ -34,3 +34,5 @@ data/seriesImage/*
 .review-tmp/
 # 放送回コメント修復の変更履歴 (ロールバック用)
 data/series-comment-repair/
+# Gガイドの取得キャッシュ
+data/gguide/

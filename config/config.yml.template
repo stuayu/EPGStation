@@ -1275,3 +1275,15 @@ stream:
 #     userId: ''
 #     deviceId: ''
 #     version: ''
+
+# Gガイド番組情報連携 (既定で無効。許可済み利用者向け)
+# gGuide:
+#     enabled: false
+#     intervalMinutes: 360
+#     types: [bsd] # 対象: otd / bsd / cs1 / cs2 / b4k / cmc / jcn
+#     globeSTBAPIBaseURL: '' # secret:true。利用者の環境に応じて設定
+#     roviAPIBaseURL: '' # secret:true。利用者の環境に応じて設定
+#     cacheDir: data/gguide
+#     userKeySeed: '' # secret:true。許可済み利用者指定の40桁hex文字列。実鍵は記載しない
+#     userId: '' # 省略時は /katana/getid を使いプロセス内で再利用
+#     operator: '' # types に cmc を含める場合は必須

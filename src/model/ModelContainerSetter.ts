@@ -93,6 +93,8 @@ import SeriesCommentRepairApiModel from './api/series/SeriesCommentRepairApiMode
 import IScheduleApiModel from './api/schedule/IScheduleApiModel';
 import ScheduleApiModel from './api/schedule/ScheduleApiModel';
 import TorneClient from './torne/TorneClient';
+import GGuideModel from './gguide/GGuideModel';
+import IGGuideModel from './gguide/IGGuideModel';
 import ToruCountModel from './torne/ToruCountModel';
 import { ITorneClient } from './torne/ITorneClient';
 import { IToruCountModel } from './torne/IToruCountModel';
@@ -835,6 +837,7 @@ export const set = (container: Container): void => {
             return new TorneClient(options);
         })
         .inSingletonScope();
+    container.bind<IGGuideModel>('IGGuideModel').to(GGuideModel).inSingletonScope();
     container.bind<IToruCountModel>('IToruCountModel').to(ToruCountModel).inSingletonScope();
     container.bind<IToruCountManageModel>('IToruCountManageModel').to(ToruCountManageModel).inSingletonScope();
     container.bind<IToruApiModel>('IToruApiModel').to(ToruApiModel).inSingletonScope();

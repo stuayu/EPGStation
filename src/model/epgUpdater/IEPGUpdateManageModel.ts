@@ -72,6 +72,7 @@ export enum TunerServerType {
 
 export default interface IEPGUpdateManageModel extends EventEmitter {
     updateAll(): Promise<void>;
+    tickGuide(now: number): Promise<void>;
     updateChannels(): Promise<void>;
     checkTunerServerType(): Promise<TunerServerType>;
     start(): Promise<void>;

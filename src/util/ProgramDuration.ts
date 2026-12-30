@@ -16,6 +16,10 @@ const UNDEFINED_DURATION_THRESHOLD = 1;
 // 長すぎると番組表で他の番組を覆い隠し、短すぎるとすぐ放送終了扱いになるため中間を取る
 export const UNDEFINED_DURATION_FALLBACK_MS = 3 * 60 * 60 * 1000;
 
+// 放送時間未定の番組が補完番組 (Gガイド) に対して占有する長さ。暫定 3 時間は実際の放送時間ではないため
+// 補完番組を隠す根拠にしない。開始直後だけは、時刻が少しずれた同じ番組の二重表示を防ぐ
+export const GUIDE_UNDEFINED_DURATION_HOLD_MS = 5 * 60 * 1000;
+
 // 放送時間未定の録画を planned end 到達前に延長する幅と判定余裕。
 export const UNDEFINED_DURATION_EXTENSION_MS = 30 * 60 * 1000;
 export const UNDEFINED_DURATION_EXTENSION_LEAD_MS = 60 * 1000;

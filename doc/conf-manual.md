@@ -2552,3 +2552,30 @@ kodiHosts:
 サーバー設定の「設定ファイル → トル数 (Torne)」から、管理者が認証情報を入力できます (設定ファイルタブの検索欄で「トル数」と入力すると該当項目だけに絞れます)。GUIで入力した認証情報はサーバーのDBに暗号化して保存され、表示時には伏せ字になります。変更の反映にはEPGStationの再起動が必要です。
 
 `enabled` の既定値は `true` です。連携には `username`、`password`、`mobileIdAuth`、`userId`、`deviceId`、`version` の6項目が必要です。既存の `EPGSTATION_TORU_ENABLED` と `EPGSTATION_TORNE_*` 環境変数は対応項目ごとに優先します。[設定方法と環境変数一覧](toru-integration.md#有効化と認証情報)
+
+### Gガイド番組情報連携 (`gGuide`)
+
+許可済み利用者向けの Gガイド連携設定です。既定では無効で、設定変更には EPGStation の再起動が必要です。`intervalMinutes` の既定値は 360 分で、最小値は 15 分です。`types` の既定値は `[bsd]` です。`types` は `otd`、`bsd`、`cs1`、`cs2`、`b4k`、`cmc`、`jcn` から指定します。`cmc` を含める場合は `operator` が必須です。
+
+`globeSTBAPIBaseURL` と `roviAPIBaseURL` は利用環境の API ベース URL を指定します。省略時は `initRemotePlus` の接続先を使います。`userKeySeed` は許可済み利用者が指定する40桁の16進文字列で、未指定時は空です。`userId` は省略時に `/katana/getid` から取得してプロセス内で再利用します。`cacheDir` の既定値は `data/gguide` です。URL、key seed、user ID は設定画面および API 応答でマスクされ、伏せ字のまま保存すると既存値を保持します。実鍵をテンプレートや共有文書へ記載しないでください。
+
+```yaml
+gGuide:
+    enabled: false
+    intervalMinutes: 360
+    types: [bsd]
+    globeSTBAPIBaseURL: ''
+    roviAPIBaseURL: ''
+    cacheDir: data/gguide
+    userKeySeed: ''
+    userId: ''
+    operator: ''
+```
+
+応答の一部の局・番組の形式が違う場合は、その要素だけを読み飛ばし、件数を `G-GUIDE skipped invalid elements:` のログに記録します。番組一覧から欠けた局は前回の取得分を残します。応答全体の形式が違う場合と、番組を 1 件も読めず欠落だけがある場合は取得失敗とし、前回のキャッシュを残します。番組詳細の応答はメモリに 5 分間キャッシュします。期限後の再取得に失敗した場合は前回の応答を返します。
+
+取得対象は JST 当日の登録済みチャンネルです。同じ局で放送波の番組情報と放送時間が重なる番組は表示しません。放送時間が未定の放送波の番組は、開始から 5 分間だけを放送時間とみなします。理由は、番組表で使う暫定の終了時刻 (開始の 3 時間後) が実際の放送予定ではなく、そのまま比べると後続の補完番組がすべて隠れるためです。開始から 5 分より後に始まる補完番組は表示し、放送波の番組の終了表示はその開始時刻までにします。5 分間は、時刻が少しずれた同じ番組の二重表示を防ぎます。放送が延長して時間未定になった場合は、補完番組の時刻が実際の放送とずれることがあります。放送波の EIT[p/f] で未定の番組が放送中と確認できる間は、放映中の一覧でそちらを現在番組にします。補完番組の無料・有料区分は未確認のため無料番組だけの絞り込みでは表示しません。出典は番組表と詳細で「Gガイド」と表示します。番組指定予約・自動予約には使えません。
+
+`GET /api/schedules/gguide/status` は有効状態、DB の対応局数・補完番組数（保存中の過去分を含む）、直近取得成功時刻（Unix ミリ秒）と失敗時のエラー種別を返します。`Unconfigured` は鍵の未設定・形式不正・復号失敗、`RefreshFailed` は取得・解析・保存失敗、`StatusUnavailable` は状態ファイルの読み取り失敗です。`RefreshFailed` の原因は EPGUpdater のログに `G-GUIDE refresh failed:` で始まる行として、認証情報を含めずに記録します。接続先は HTTPS を指定してください。隔離試験に限りループバックの HTTP も使用できます。
+
+`GET /api/schedules/detail/{programId}` は補完番組の `gGuide` に `gcn` と `eid`、取得できた場合に `longDesc`、`talents`、`ebisId` を返します。外部サービスの番組 JSON、出演者と公開用 ID の提供状況は未確認です。公開用 ID が得られない場合は番組名の検索リンクを使います。

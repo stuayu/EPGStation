@@ -589,3 +589,18 @@ test('planner は id 未発行の未定尺予約ごとに次番組の開始時�
     assert.equal(result.find(reserve => reserve.programId === 601).endAt, 10000000);
     assert.equal(result.find(reserve => reserve.programId === 602).endAt, 10000000);
 });
+
+test('planner は Gガイドの補完番組を未定尺予約の次番組として扱わない', async () => {
+    const run = async source => {
+        const model = plannerRegressionModel();
+        model.configuration = { getConfig: () => ({ recording: { startMarginSec: 0, endMarginSec: 0 } }) };
+        model.programDB = { findSchedule: async () => [{ startAt: 2000000, endAt: 2500000, source }] };
+        const result = await model.createPlannerReserves([
+            makeReserve({ id: 1, programId: 601, startAt: 1000000, endAt: 10000000, isTimeUndefined: true }),
+            makeReserve({ id: 2, programId: 602, channelId: 2, channel: 'GR-2', startAt: 2500000, endAt: 2800000 }),
+        ]);
+        return result.filter(reserve => reserve.isConflict).length;
+    };
+    assert.equal(await run(null), 0);
+    assert.equal(await run('gguide'), 1);
+});

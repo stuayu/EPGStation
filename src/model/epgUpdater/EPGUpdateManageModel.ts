@@ -4,6 +4,8 @@ import { IncomingMessage } from 'http';
 import { inject, injectable } from 'inversify';
 import mirakurun from 'mirakurun';
 import * as mapid from '../../../node_modules/mirakurun/api';
+import IGGuideModel from '../gguide/IGGuideModel';
+import { mergeGuide } from '../gguide/GGuideMerge';
 import IChannelDB from '../db/IChannelDB';
 import IChannelTypeIndex from '../db/IChannelTypeHash';
 import IProgramDB, { ProgramKeepOption } from '../db/IProgramDB';
@@ -75,6 +77,7 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
         @inject('IChannelDB') channelDB: IChannelDB,
         @inject('IProgramDB') programDB: IProgramDB,
         @inject('IEitPresentStore') eitPresentStore?: IEitPresentStore,
+        @inject('IGGuideModel') private readonly guide?: IGGuideModel,
     ) {
         super();
 
@@ -109,6 +112,41 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
             }
         }
         this.mirakurunPath = config.mirakurunPath;
+    }
+
+    private guidePending = false;
+    private guideChanged = false;
+
+    public async tickGuide(now: number): Promise<void> {
+        if (!this.guide || this.guidePending || !Object.keys(this.channelIndex).length) return;
+        if (this.guideChanged) {
+            const batch = await this.guideBatch();
+            if (batch) {
+                await this.programDB.replaceGuide(this.channelIndex, batch);
+                this.emit(EPGUpdateEvent.PROGRAM_RANGE_UPDATED, {
+                    programIds: [],
+                    channelIds: [],
+                    startAt: null,
+                    endAt: null,
+                });
+            }
+            this.guideChanged = false;
+        }
+        this.guidePending = true;
+        void this.guide
+            .refresh(this.channelIndex, now)
+            .then(changed => {
+                this.guideChanged = changed;
+            })
+            .catch(() => this.log.system.warn('G-GUIDE cache update failed'))
+            .finally(() => {
+                this.guidePending = false;
+            });
+    }
+
+    private async guideBatch(channelIds: number[] = []) {
+        const snapshot = await this.guide?.snapshot();
+        return snapshot ? mergeGuide(this.channelIndex, snapshot, new Set(), Date.now(), channelIds) : undefined;
     }
 
     /**
@@ -156,7 +194,13 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
         this.log.system.debug(`Filtered and retrieved ${insertPrograms.length} program(s).`);
         this.log.system.info('start update programs');
         await Promise.race([
-            this.programDB.insert(this.channelIndex, insertPrograms, [], this.createProgramKeepOption()),
+            this.programDB.insert(
+                this.channelIndex,
+                insertPrograms,
+                [],
+                this.createProgramKeepOption(),
+                await this.guideBatch(),
+            ),
             timeoutPromise,
         ]).catch(err => {
             this.log.system.error('update programs error');
@@ -1189,11 +1233,13 @@ class EPGUpdateManageModel extends EventEmitter implements IEPGUpdateManageModel
 
         // DB 更新
         this.log.system.info('start update service programs');
-        await this.programDB.insert(this.channelIndex, insertPrograms, channelIds).catch(err => {
-            this.log.system.error('update service programs error');
-            this.log.system.error(err);
-            throw err;
-        });
+        await this.programDB
+            .insert(this.channelIndex, insertPrograms, channelIds, undefined, await this.guideBatch(channelIds))
+            .catch(err => {
+                this.log.system.error('update service programs error');
+                this.log.system.error(err);
+                throw err;
+            });
         this.log.system.info('done update service programs');
     }
 }

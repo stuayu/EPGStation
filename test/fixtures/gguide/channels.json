@@ -1,0 +1,29 @@
+{
+  "ChannelList": {
+    "channel": [
+      {
+        "gcn": 1201,
+        "networkId": 4,
+        "serviceId": 101,
+        "host": 1,
+        "name": "サンプル放送",
+        "threeDigits": "101",
+        "main": { "gcn": 1201, "image": "" },
+        "serviceType": 1,
+        "adult": false,
+        "shop": false,
+        "4k": false,
+        "c4k": false
+      },
+      {
+        "gcn": 1202,
+        "networkId": 4,
+        "serviceId": 102,
+        "host": 1,
+        "name": "サンプル放送 サブ",
+        "main": { "gcn": 1201 },
+        "serviceType": 1
+      }
+    ]
+  }
+}

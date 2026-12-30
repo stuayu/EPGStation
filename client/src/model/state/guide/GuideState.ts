@@ -450,6 +450,9 @@ class GuideState implements IGuideState {
         appendArib(nameElement, option.program.name);
         child.push(nameElement);
         child.push(this.createTextElement('div', { class: 'time' }, DateUtil.format(DateUtil.getJaDate(new Date(option.program.startAt)), 'hh:mm')));
+        if (option.program.source === 'gguide') {
+            child.push(this.createTextElement('span', { class: 'source-badge', 'aria-label': 'Gガイド提供' }, 'Gガイド'));
+        }
         child.push(this.createTextElement('i', { class: 'mdi mdi-bell-outline guide-reminder-icon', 'aria-hidden': 'true' }, ''));
         if (typeof option.program.description !== 'undefined') {
             child.push(this.createTextElement('div', { class: 'description' }, option.program.description));

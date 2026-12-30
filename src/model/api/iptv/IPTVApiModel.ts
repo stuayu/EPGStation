@@ -4,6 +4,7 @@ import { inject, injectable } from 'inversify';
 import * as apid from '../../../../api';
 import Program from '../../../db/entities/Program';
 import DateUtil from '../../../util/DateUtil';
+import { ClampTarget, clampUndefinedDuration, isDurationUndefined } from '../../../util/ProgramDuration';
 import IChannelDB from '../../db/IChannelDB';
 import IProgramDB from '../../db/IProgramDB';
 import IIPTVApiModel from './IIPTVApiModel';
@@ -161,7 +162,16 @@ class IPTVApiModel implements IIPTVApiModel {
             }</display-name>`;
             str += `<service_id>${channel.serviceId}</service_id>`;
             str += '</channel>\n';
-            for (const program of programsIndex[channel.id]) {
+            // 放送時間未定の暫定終了時刻が補完番組に重ならないよう、番組表と同じく切り詰める
+            let list: Program[] = programsIndex[channel.id];
+            if (list.some(program => program.source === 'gguide')) {
+                list = clampUndefinedDuration(
+                    list.map(
+                        p => ({ ...p, isDurationUndefined: isDurationUndefined(p.duration) }) as Program & ClampTarget,
+                    ),
+                );
+            }
+            for (const program of list) {
                 str += `<programme start="${this.getTimeStr(program.startAt)}" stop="${this.getTimeStr(
                     program.endAt,
                 )}" channel="${program.channelId}">`;

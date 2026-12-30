@@ -668,6 +668,19 @@ export default interface IConfigFile {
         version?: string;
     };
 
+    gGuide?: {
+        enabled?: boolean;
+        intervalMinutes?: number;
+        types?: string[];
+        globeSTBAPIBaseURL?: string;
+        roviAPIBaseURL?: string;
+        cacheDir?: string;
+        // 許可済み利用者が指定する hexadecimal key seed。実鍵は設定例・テンプレートに含めない
+        userKeySeed?: string;
+        userId?: string;
+        operator?: string;
+    };
+
     // シリーズ自動マッピングの既定値 (§6.3)。設定画面 (DB) の値が優先される
     seriesDefaults?: {
         matchThreshold?: number;

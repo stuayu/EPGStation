@@ -8,6 +8,10 @@ export default class Program extends BaseEntity {
     })
     public id!: number;
 
+    // NULL は従来のチューナー由来。外部番組の識別子は専用の対応表で管理する。
+    @Column({ type: 'varchar', length: 16, nullable: true })
+    public source!: string | null;
+
     @Column({
         type: 'bigint',
     })

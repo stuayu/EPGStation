@@ -927,6 +927,22 @@ paths:
             summary: トル数キャッシュ状態を取得
             responses:
                 '200': { description: キャッシュ状態, content: { application/json: { schema: { $ref: '#/components/schemas/ToruStatusResponse' } } } }
+    /schedules/detail/{programId}:
+        get:
+            summary: 番組詳細を取得（Gガイド由来の番組は補完情報を含む）
+            tags: [schedules]
+            parameters:
+                - { $ref: '#/components/parameters/PathProgramId' }
+                - { $ref: '#/components/parameters/IsHalfWidth' }
+            responses:
+                '200': { description: 番組詳細, content: { application/json: { schema: { $ref: '#/components/schemas/ScheduleProgramItem' } } } }
+                '404': { description: 番組が見つかりません }
+    /schedules/gguide/status:
+        get:
+            summary: Gガイド連携状態を取得
+            tags: [schedules]
+            responses:
+                '200': { description: Gガイド連携状態, content: { application/json: { schema: { $ref: '#/components/schemas/GGuideStatus' } } } }
     /schedules/toru-refresh:
         post:
             summary: トル数を手動更新
@@ -2354,6 +2370,12 @@ components:
                 isFree:
                     description: 無料放送か
                     type: boolean
+                source:
+                    description: 番組情報の取得元
+                    type: string
+                    nullable: true
+                gGuide:
+                    $ref: '#/components/schemas/GGuideProgramDetail'
                 name:
                     description: 番組名
                     type: string
@@ -2423,6 +2445,28 @@ components:
             type: array
             items:
                 $ref: '#/components/schemas/ScheduleProgramItem'
+
+        GGuideProgramDetail:
+            type: object
+            required: [gcn, eid]
+            properties:
+                gcn: { type: string }
+                eid: { type: string }
+                ebisId: { type: string, description: 公開番組ページの識別子（提供された場合） }
+                longDesc: { type: string }
+                talents:
+                    type: array
+                    items: { type: string }
+
+        GGuideStatus:
+            type: object
+            required: [enabled, channelCount, programCount]
+            properties:
+                enabled: { type: boolean }
+                lastSuccessAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                channelCount: { type: integer, minimum: 0 }
+                programCount: { type: integer, minimum: 0 }
+                lastError: { type: string }
 
         Schedule:
             description: 番組表データ

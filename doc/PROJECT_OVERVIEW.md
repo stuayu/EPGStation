@@ -206,6 +206,13 @@ npm run recover-channel-name   # 過去の録画の放送局名を復元 (既定
 
 保存時のチャプターは `OfflineVideoRecord.chapters` に任意項目として保持し、旧レコードでは空配列として扱う。オフライン視聴は保存ファイルの全体長を使う `VirtualTimeline` でチャプターマーカーとシークを描画する。SNS 投稿パネルは回線接続時だけ表示し、データ放送は BML ES が保存される MPEG-2 Original かつ `/api/dataBroadcasting/ws` へ接続できる場合だけ表示する。HLS fMP4 は BML ES を含まないためデータ放送を表示しない。Next Up と画質切替は別録画のサーバー情報または複数保存プロファイルが必要なため対象外。
 
+### Gガイドによる番組表の補完
+
+- 既定は無効。[設定](conf-manual.md#gガイド番組情報連携-gguide) を有効にした EPGUpdater だけが 10 秒 tick を使って定期取得を開始する。通信中は通常の EPG 更新を止めず、次の tick で補完分を置換する。取得日は JST 当日、既定の間隔は 360 分。日付が変わると取得し直し、前日から続く放送中番組を保持する。
+- `src/model/gguide/` が種別ごとの条件付き局一覧と、物理チャンネルに対応した GCN（最大20局ずつ）の番組一覧を取得する。全種別・全バッチの要求が成功したときだけキャッシュを置換する。局・番組単位の形式違いは `GGuideParser` が読み飛ばして件数を返し、欠けた局は前回分を残す。詳細は 5 分間メモリにキャッシュし、失敗時は前回の応答を返す。失敗時は前回成功分を使い、15分後に再試行する。認証ヘッダ・seed・ユーザー ID はキャッシュに保存しない。
+- `EPGUpdateManageModel` が全件更新と mirakc の局単位置換の保存前にキャッシュを再照合する。`ProgramDB` は EIT 確定時刻を反映してから、同一局で EIT と放送時間が重なる補完を除く。差分で EIT が後着した場合や EIT[p/f] で延長した場合も同じ。放送時間未定の EIT は開始から `GUIDE_UNDEFINED_DURATION_HOLD_MS` (5分) だけを占有とする (暫定3時間は放送予定ではないため)。表示側 (番組表・局別番組表・XMLTV) は `clampUndefinedDuration` で補完番組の開始までに切り詰め、DB の値は変えない。番組と対応表は SAVEPOINT 内で保存し、補完の保存に失敗しても EIT の更新は確定する。
+- `program.source` は通常 NULL、補完は `gguide`。`gguide_channel` は GCN とサービスの対応、`gguide_program` は番組 ID と GCN・eid・局・開始時刻の対応を保持する。補完番組は負の ID を使い、番組指定予約・自動予約・再放送の予約候補・録画の境界判定と終了予定・トル数の照合に使用しない。物理チャンネルは新規作成しない。
+
 ### EPG 追従 (EIT[p/f] とリアルタイム同期)
 
 - **未定番組の放送中判定**: `ScheduleApiModel.getBroadcastingSchedule()` は `clampUndefinedDuration()` 後の終了時刻で判定する。暫定3時間の終了時刻を過ぎても、次番組が始まった未定番組を現在番組として返し続けない

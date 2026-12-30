@@ -227,6 +227,25 @@ export const APP_SETTING_SCHEMA: Record<string, JsonSchema> = {
         // AppSettingApiModel が configOverlayRequiresRestart() で判定する
         requiresRestart: false,
         properties: {
+            gGuide: {
+                type: 'object',
+                nullable: true,
+                additionalProperties: false,
+                properties: {
+                    enabled: { type: 'boolean' },
+                    intervalMinutes: { type: 'number', minimum: 15 },
+                    types: {
+                        type: 'array',
+                        items: { type: 'string', enum: ['otd', 'bsd', 'cs1', 'cs2', 'b4k', 'cmc', 'jcn'] },
+                    },
+                    globeSTBAPIBaseURL: { type: 'string', maxLength: 2048 },
+                    roviAPIBaseURL: { type: 'string', maxLength: 2048 },
+                    cacheDir: { type: 'string', maxLength: 4096 },
+                    userId: { type: 'string', maxLength: 4096 },
+                    userKeySeed: { type: 'string', maxLength: 40 },
+                    operator: { type: 'string', maxLength: 256 },
+                },
+            },
             torne: {
                 type: 'object',
                 nullable: true,

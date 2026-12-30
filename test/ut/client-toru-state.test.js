@@ -170,3 +170,12 @@ test('全件の取り直しは 10 分以内に再実行しない', async () => {
     // 初回の取得 1 回 + 全件の取り直し 1 回だけ (2 回目の refreshAll は省略される)
     assert.equal(api.calls.length, 2);
 });
+
+test('Gガイドの負のIDはトル数APIに送らず通常番組の取得を継続する', async () => {
+    const ToruState = loadToruState();
+    const api = fakeApi(ids => ({ updatedAt: 0, stale: false, items: ids.map(id => countItem(id, 2)) }));
+    const state = new ToruState(api);
+    await state.fetchCounts([-10, 8]);
+    await state.fetchCounts([-10, 8], { force: true });
+    assert.deepEqual(api.calls, [[8], [8]]);
+});

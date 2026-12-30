@@ -4,6 +4,8 @@ import Program from '../../db/entities/Program';
 import IChannelTypeIndex from './IChannelTypeHash';
 import { EitOnAirRecord } from '../api/schedule/EitOnAirResolver';
 
+import type { GuideBatch } from '../gguide/GGuideMerge';
+
 export interface ProgramWithOverlap extends Program {
     overlap: boolean;
 }
@@ -63,7 +65,9 @@ export default interface IProgramDB {
         programs: mapid.Program[],
         deleteChannelIds?: mapid.ServiceId[],
         keepOption?: ProgramKeepOption,
+        guide?: GuideBatch,
     ): Promise<void>;
+    replaceGuide(channelTypes: IChannelTypeIndex, guide: GuideBatch): Promise<void>;
     update(channelTypes: IChannelTypeIndex, values: ProgramUpdateValues): Promise<void>;
     deleteOld(time: apid.UnixtimeMS): Promise<void>;
     findId(programId: apid.ProgramId): Promise<Program | null>;
