@@ -1,6 +1,7 @@
 import ChannelModel from '@/model/channels/ChannelModel';
 import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
 import { IGuideGenreSettingStorageModel, IGuideGenreSettingValue } from '@/model/storage/guide/IGuideGenreSettingStorageModel';
+import { appendArib } from '@/util/aribGaiji';
 import { sortByKeyStationAndPrefecture } from '@/util/AffiliationChannelSort';
 import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { isOfflineStartup } from '@/util/OfflineStartup';
@@ -439,7 +440,9 @@ class GuideState implements IGuideState {
     private createProgramDom(option: CreateProgramDomOption, genreSettings: IGuideGenreSettingValue): HTMLElement {
         // create child
         const child: HTMLElement[] = [];
-        child.push(this.createTextElement('div', { class: 'name' }, option.program.name));
+        const nameElement = this.createTextElement('div', { class: 'name' }, '');
+        appendArib(nameElement, option.program.name);
+        child.push(nameElement);
         child.push(this.createTextElement('div', { class: 'time' }, DateUtil.format(DateUtil.getJaDate(new Date(option.program.startAt)), 'hh:mm')));
         child.push(this.createTextElement('i', { class: 'mdi mdi-bell-outline guide-reminder-icon', 'aria-hidden': 'true' }, ''));
         if (typeof option.program.description !== 'undefined') {

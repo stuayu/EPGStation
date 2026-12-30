@@ -1,20 +1,23 @@
 <template>
     <div class="program-dialog">
-        <v-dialog v-if="isRemove === false" v-model="dialogState.isOpen" max-width="500" scrollable>
+        <v-dialog v-if="isRemove === false" v-model="dialogState.isOpen" :max-width="isExpanded ? 'min(860px, 94vw)' : 'min(500px, 94vw)'" :content-class="isExpanded ? 'epgs-program-overlay is-expanded' : 'epgs-program-overlay'" scrollable>
             <v-card v-if="dialogState.displayData !== null">
-                <v-card-text class="pa-4">
-                    <div class="text-subtitle-1 font-weight-black mb-1">{{ dialogState.displayData.programName }}</div>
-                    <div class="sub-text">{{ dialogState.displayData.channelName }}</div>
-                    <div class="sub-text">{{ dialogState.displayData.time }}</div>
-                    <div class="genres sub-text my-1">
-                        <div v-for="genre in dialogState.displayData.genres" v-bind:key="genre">{{ genre }}</div>
-                    </div>
+                <v-card-text class="pa-4" tabindex="0" aria-label="番組の内容と録画設定">
+                    <div class="m-title"><AribText :text="dialogState.displayData.programName" /></div>
+                    <div class="m-channel mb-1">{{ dialogState.displayData.channelName }}</div>
+                    <a v-if="thumbnail !== null" :href="thumbnail.page ?? undefined" target="_blank" rel="noopener noreferrer" class="m-thumb">
+                        <img :src="thumbnail.image ?? ''" alt="番組公式サイトの画像" referrerpolicy="no-referrer" @error="thumbnail = null" />
+                    </a>
+                    <div class="m-time">{{ dialogState.displayData.time }}</div>
                     <div v-if="typeof dialogState.displayData.description !== 'undefined'" class="description my-2">
                         {{ dialogState.displayData.description }}
                     </div>
-                    <div v-if="typeof dialogState.displayData.extended !== 'undefined'" class="extended my-2" id="program-extended">
-                        {{ dialogState.displayData.extended }}
+                    <div class="d-flex ga-2 my-2">
+                        <v-btn v-if="typeof dialogState.displayData.extended !== 'undefined'" variant="outlined" color="primary" size="small" class="flex-grow-1" :aria-expanded="isExpanded"
+                            :prepend-icon="isExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'" @click="isExpanded = !isExpanded">{{ isExpanded ? '詳細を閉じる' : '番組詳細' }}</v-btn>
+                        <v-btn variant="text" size="small" append-icon="mdi-open-in-new" :href="bangumiUrl" target="_blank" rel="noopener noreferrer">番組表.Gガイド</v-btn>
                     </div>
+                    <ProgramText v-if="isExpanded && typeof dialogState.displayData.extended !== 'undefined'" class="my-2" :text="dialogState.displayData.extended" />
                     <!-- トル数 (取得できた番組だけ。未取得は「取得できていません」、0 トルは 0 と出す) -->
                     <div v-if="toruDetail !== null" class="toru-detail my-2" id="program-toru">
                         <div class="text-body-2 font-weight-bold">
@@ -29,77 +32,79 @@
                         <div class="text-caption sub-text">トル数は人気の目安です。実況の勢いや視聴者数とは別の値です。</div>
                     </div>
                     <div v-else-if="toruUnavailable === true" class="text-caption sub-text my-2">トル数は取得できていません</div>
-                    <div class="typs sub-text my-1">
-                        <div v-if="typeof dialogState.displayData.videoType !== 'undefined'">
-                            {{ dialogState.displayData.videoType }}
-                        </div>
-                        <div v-if="typeof dialogState.displayData.audioType !== 'undefined'">
-                            {{ dialogState.displayData.audioType }}
-                        </div>
-                        <div v-if="typeof dialogState.displayData.audioSamplingRate !== 'undefined'">
-                            {{ dialogState.displayData.audioSamplingRate }}
-                        </div>
+                    <div class="d-flex flex-wrap ga-1 my-2">
+                        <span v-for="genre in dialogState.displayData.genres" :key="genre" class="m-chip m-genre">{{ genre }}</span>
                     </div>
-                    <div class="sub-text">{{ dialogState.displayData.isFree === true ? '無料放送' : '有料放送' }}</div>
+                    <div class="d-flex flex-wrap ga-1 my-2">
+                        <span v-for="spec in [dialogState.displayData.videoType, dialogState.displayData.audioType, dialogState.displayData.audioSamplingRate].filter(v => !!v)" :key="spec" class="m-chip m-spec">{{ spec }}</span>
+                        <span class="m-chip m-spec">{{ dialogState.displayData.isFree === true ? '無料放送' : '有料放送' }}</span>
+                    </div>
                 </v-card-text>
                 <v-divider></v-divider>
-                <div class="pa-2 encode-action">
-                    <div class="d-flex align-center flex-wrap ga-2 px-2">
-                        <v-btn
-                            :icon="true"
-                            :color="activeReminder !== null ? 'primary' : undefined"
-                            :title="activeReminder !== null ? '番組通知を解除' : '番組開始前に通知'"
-                            :aria-label="activeReminder !== null ? '番組通知を解除' : '番組開始前に通知'"
-                            :loading="isReminderLoading"
-                            variant="text"
-                            @click="toggleReminder"
-                        >
-                            <v-icon>{{ activeReminder !== null ? 'mdi-bell-ring' : 'mdi-bell-outline' }}</v-icon>
-                        </v-btn>
-                        <span class="text-body-2">番組開始前に通知</span>
-                        <v-select
-                            v-if="activeReminder !== null"
-                            v-model="reminderMinutesBefore"
-                            :items="reminderMinuteOptions"
-                            label="何分前"
-                            density="compact"
-                            hide-details
-                            class="reminder-minutes"
-                            @update:model-value="updateReminderMinutes"
-                        ></v-select>
-                    </div>
-                    <div v-if="dialogState.reserve === null" class="overflow-x-hidden">
-                        <div class="d-flex align-center justify-end">
-                            <v-checkbox class="mx-1 my-0 pr-2" label="元ファイル削除" v-model="dialogSetting.tmp.isDeleteOriginalAfterEncode"></v-checkbox>
-                            <v-select :items="dialogState.getEncodeList()" v-model="dialogSetting.tmp.encode" class="encode-selector"></v-select>
-                        </div>
-                    </div>
-                    <div>
-                        <div class="d-flex justify-end">
-                            <!-- 閉じる -->
-                            <v-btn color="blue-darken-1" variant="text" v-on:click="dialogState.isOpen = false">閉じる</v-btn>
-                            <!-- 詳細予約 or 手動予約編集 or ルール編集 -->
-                            <v-btn v-if="dialogState.reserve === null" color="blue-darken-1" variant="text" v-on:click="manualReserve">詳細</v-btn>
-                            <v-btn v-else-if="typeof dialogState.reserve.ruleId !== 'undefined'" color="blue-darken-1" variant="text" v-on:click="editRule">ルール</v-btn>
-                            <v-btn v-else color="blue-darken-1" variant="text" v-on:click="editManualReserve">編集</v-btn>
-                            <v-btn v-if="isEnabledProgramSeriesMapping === true" color="blue-darken-1" variant="text" v-on:click="gotoSeries">シリーズ</v-btn>
-                            <!-- 検索 -->
-                            <v-btn color="blue-darken-1" variant="text" v-on:click="search">検索</v-btn>
-                            <!-- 予約 or 削除 or 除外 or 除外解除 or 重複解除 -->
-                            <v-btn v-if="dialogState.reserve === null" v-on:click="addReserve" color="blue-darken-1" variant="text">予約</v-btn>
-                            <v-btn v-else-if="typeof dialogState.reserve.ruleId === 'undefined'" v-on:click="cancelReserve" color="blue-darken-1" variant="text">削除</v-btn>
-                            <v-btn v-else-if="dialogState.reserve.type === 'skip'" v-on:click="removeReserveSkip" color="blue-darken-1" variant="text">除外解除</v-btn>
-                            <v-btn v-else-if="dialogState.reserve.type === 'overlap'" v-on:click="removeReserveOverlap" color="blue-darken-1" variant="text">重複解除</v-btn>
-                            <v-btn v-else color="blue-darken-1" variant="text" v-on:click="cancelReserve">除外</v-btn>
-                        </div>
-                    </div>
-                </div>
+                <v-card-actions class="program-primary-actions">
+                    <v-menu :close-on-content-click="false" location="top start" eager>
+                        <template v-slot:activator="{ props }">
+                            <v-btn v-bind="props" variant="tonal" prepend-icon="mdi-tune" :append-icon="activeReminder !== null ? 'mdi-bell-ring' : undefined">録画設定</v-btn>
+                        </template>
+                        <v-card class="pa-3" max-width="460">
+                            <div class="d-flex align-center flex-wrap ga-2">
+                                <v-btn
+                                    :icon="true"
+                                    :color="activeReminder !== null ? 'primary' : undefined"
+                                    :title="activeReminder !== null ? '番組通知を解除' : '番組開始前に通知'"
+                                    :aria-label="activeReminder !== null ? '番組通知を解除' : '番組開始前に通知'"
+                                    :loading="isReminderLoading"
+                                    variant="text"
+                                    @click="toggleReminder"
+                                >
+                                    <v-icon>{{ activeReminder !== null ? 'mdi-bell-ring' : 'mdi-bell-outline' }}</v-icon>
+                                </v-btn>
+                                <span class="text-body-2">開始前に通知</span>
+                                <v-select
+                                    v-if="activeReminder !== null"
+                                    v-model="reminderMinutesBefore"
+                                    :items="reminderMinuteOptions"
+                                    label="何分前"
+                                    density="compact"
+                                    hide-details
+                                    class="reminder-minutes"
+                                    @update:model-value="updateReminderMinutes"
+                                ></v-select>
+                            </div>
+                            <div v-if="dialogState.reserve === null" class="overflow-x-hidden mt-2">
+                                <div class="d-flex align-center justify-end">
+                                    <v-checkbox class="mx-1 my-0 pr-2" label="元ファイル削除" density="compact" hide-details v-model="dialogSetting.tmp.isDeleteOriginalAfterEncode"></v-checkbox>
+                                    <v-select :items="dialogState.getEncodeList()" v-model="dialogSetting.tmp.encode" class="encode-selector" density="compact" variant="outlined" hide-details></v-select>
+                                </div>
+                            </div>
+                        </v-card>
+                    </v-menu>
+                    <!-- 閉じる -->
+                    <v-btn color="blue-darken-1" variant="text" v-on:click="dialogState.isOpen = false">閉じる</v-btn>
+                    <v-spacer></v-spacer>
+                    <!-- 詳細予約 or 手動予約編集 or ルール編集 -->
+                    <v-btn v-if="dialogState.reserve === null" color="blue-darken-1" variant="text" v-on:click="manualReserve">詳細予約</v-btn>
+                    <v-btn v-else-if="typeof dialogState.reserve.ruleId !== 'undefined'" color="blue-darken-1" variant="text" v-on:click="editRule">ルール</v-btn>
+                    <v-btn v-else color="blue-darken-1" variant="text" v-on:click="editManualReserve">編集</v-btn>
+                    <v-btn v-if="isEnabledProgramSeriesMapping === true" color="blue-darken-1" variant="text" v-on:click="gotoSeries">シリーズ</v-btn>
+                    <!-- 検索 -->
+                    <v-btn color="blue-darken-1" variant="text" v-on:click="search">検索</v-btn>
+                    <!-- 予約 or 削除 or 除外 or 除外解除 or 重複解除 -->
+                    <v-btn v-if="dialogState.reserve === null" v-on:click="addReserve" color="primary" variant="flat">予約</v-btn>
+                    <v-btn v-else-if="typeof dialogState.reserve.ruleId === 'undefined'" v-on:click="cancelReserve" color="blue-darken-1" variant="text">削除</v-btn>
+                    <v-btn v-else-if="dialogState.reserve.type === 'skip'" v-on:click="removeReserveSkip" color="blue-darken-1" variant="text">除外解除</v-btn>
+                    <v-btn v-else-if="dialogState.reserve.type === 'overlap'" v-on:click="removeReserveOverlap" color="blue-darken-1" variant="text">重複解除</v-btn>
+                    <v-btn v-else color="blue-darken-1" variant="text" v-on:click="cancelReserve">除外</v-btn>
+                </v-card-actions>
             </v-card>
         </v-dialog>
     </div>
 </template>
 
 <script lang="ts">
+import ProgramText from '@/components/guide/ProgramText.vue';
+import AribText from '@/components/AribText.vue';
+import IRepositoryModel from '@/model/api/IRepositoryModel';
 import container from '@/model/ModelContainer';
 import IScheduleApiModel from '@/model/api/schedule/IScheduleApiModel';
 import IReminderApiModel, { ProgramReminder } from '@/model/api/reminder/IReminderApiModel';
@@ -133,8 +138,33 @@ interface ToruDetail {
     stale: boolean;
 }
 
-@Component({})
+@Component({ components: { AribText, ProgramText } })
 class ProgramDialog extends Vue {
+    public isExpanded = false;
+    public thumbnail: { image: string | null; page: string | null } | null = null;
+
+    private async loadThumbnail(): Promise<void> {
+        this.thumbnail = null;
+        const program = this.dialogState.getProgram();
+        if (program === null) return;
+        try {
+            const result = await container
+                .get<IRepositoryModel>('IRepositoryModel')
+                .get('/program-thumbnail', { params: { name: program.name, startAt: program.startAt } });
+            // 取得中に別の番組へ切り替えた結果は捨てる
+            if (this.dialogState.getProgram()?.id === program.id && result.data.image !== null) {
+                this.thumbnail = result.data;
+            }
+        } catch (err) {
+            console.warn(err);
+        }
+    }
+
+    get bangumiUrl(): string {
+        const name = this.dialogState.displayData?.programName ?? '';
+        return `https://bangumi.org/search/?q=${encodeURIComponent(StrUtil.createSearchKeyword(name))}`;
+    }
+
     public dialogState: IGuideProgramDialogState = container.get<IGuideProgramDialogState>('IGuideProgramDialogState');
     private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
     public dialogSetting = container.get<IGuideProgramDialogSettingStorageModel>('IGuideProgramDialogSettingStorageModel');
@@ -475,6 +505,9 @@ class ProgramDialog extends Vue {
             const program = this.dialogState.getProgram();
             this.activeReminder = null;
             this.reminderMinutesBefore = 5;
+            // 別の番組を開いたら詳細は閉じた状態に戻す
+            this.isExpanded = false;
+            void this.loadThumbnail();
             if (program !== null) {
                 void this.loadToru(program.id);
                 void this.reminderApi
@@ -488,17 +521,6 @@ class ProgramDialog extends Vue {
                         console.error(err);
                     });
             }
-            // open
-            // extended の URL のリンクを貼る
-            this.$nextTick(() => {
-                const extended = document.getElementById('program-extended');
-                if (extended !== null) {
-                    let str = extended.innerHTML;
-                    str = str.replace(/(http:\/\/[\x21-\x7e]+)/gi, "<a href='$1' target='_blank'>$1</a>");
-                    str = str.replace(/(https:\/\/[\x21-\x7e]+)/gi, "<a href='$1' target='_blank'>$1</a>");
-                    extended.innerHTML = str;
-                }
-            });
         }
     }
 
@@ -530,21 +552,54 @@ export default toNative(ProgramDialog);
     .sub-text
         color: rgba(255, 255, 255, 0.7)
 
+.m-thumb
+    display: block
+    margin: 4px 0 8px
+    img
+        display: block
+        max-width: 100%
+        max-height: 260px
+        border-radius: 6px
+.m-channel
+    color: rgb(var(--v-theme-primary))
+    font-weight: 500
+.m-title
+    font-size: 1.1rem
+    font-weight: 700
+    line-height: 1.5
+    margin-bottom: 4px
+.m-time
+    font-size: .85rem
+    font-weight: 700
+    opacity: .7
+    margin-bottom: 8px
+.m-chip
+    display: inline-block
+    padding: 1px 8px
+    border-radius: 4px
+    font-size: .75rem
+    font-weight: 700
+    border: 1px solid transparent
+.m-genre
+    color: rgb(var(--v-theme-on-surface))
+    background: rgba(var(--v-theme-primary), .28)
+.m-spec
+    border-color: rgba(var(--v-theme-primary), .8)
+    color: rgb(var(--v-theme-primary))
+.toru-detail
+    padding: 8px 10px
+    border-radius: 6px
+    border: 1px solid rgba(var(--v-theme-on-surface), .16)
 .encode-selector
     max-width: 120px
 </style>
 
 <style lang="sass">
 .v-card__text
-    .description, .extended
+    .description
         white-space: pre-wrap
-</style>
 
-<style lang="sass">
-.encode-action
-    .v-input__control
-        .v-input__slot
-            margin: 0 !important
-        .v-messages
-            display: none
+.v-overlay__content.epgs-program-overlay.is-expanded
+    width: min(860px, calc(100% - 16px - env(safe-area-inset-left) - env(safe-area-inset-right)))
+    max-width: 860px
 </style>

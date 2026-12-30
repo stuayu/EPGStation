@@ -1,0 +1,5 @@
+.arib-badge { display: inline-block; min-width: 1.35em; padding: 0 .2em; margin: 0 .12em; border-radius: 3px; font-size: .85em; font-weight: 700; line-height: 1.35em; text-align: center; vertical-align: .08em; color: #fff; background: #6c7a89; }
+.arib-re { background: #1b7fc4; }
+.arib-new { background: #d9534f; }
+.arib-end { background: #7e57c2; }
+.arib-desc { background: #b8742f; }

@@ -936,6 +936,29 @@ paths:
                 '502': { description: Torne 更新失敗 }
                 '503': { description: 機能無効または認証情報不足 }
 
+    /program-thumbnail:
+        get:
+            summary: 番組のサムネイル取得
+            tags: [schedules]
+            description: しょぼいカレンダーから番組の公式サイトと代表画像 (og:image) を返す。画像は保存しない
+            parameters:
+                - name: name
+                  in: query
+                  required: true
+                  schema: { type: string, maxLength: 300 }
+                - name: startAt
+                  in: query
+                  required: true
+                  schema: { type: integer }
+            responses:
+                '200':
+                    description: ok
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/ProgramThumbnailResponse' }
+                '400': { description: name / startAt が無い }
+                default: { description: 予期しないエラー }
+
     /recording-results/{sessionId}:
         get:
             summary: 録画結果と接続試行を取得
@@ -1007,6 +1030,12 @@ components:
                 reserveIds: { type: array, items: { $ref: '#/components/schemas/ReserveId' } }
                 recordedIds: { type: array, items: { $ref: '#/components/schemas/RecordedId' } }
                 ruleId: { $ref: '#/components/schemas/RuleId' }
+        ProgramThumbnailResponse:
+            type: object
+            required: [image, page]
+            properties:
+                image: { type: string, nullable: true }
+                page: { type: string, nullable: true }
         ToruStatusResponse:
             type: object
             required: [enabled, setupState, updatedAt, stale, refreshing, regions, lastError]

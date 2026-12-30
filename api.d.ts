@@ -1622,6 +1622,13 @@ export interface ToruRefreshResponse {
     retryAfterMs: number | null;
 }
 
+export interface ProgramThumbnailResponse {
+    /** 公式サイトの og:image。取得できなければ null */
+    image: string | null;
+    /** 公式サイト、なければしょぼいカレンダーの作品ページ。取得できなければ null */
+    page: string | null;
+}
+
 /**
  * Encode
  */

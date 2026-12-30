@@ -1,3 +1,4 @@
+import './sass/arib.css';
 import 'reflect-metadata';
 import smoothscroll from 'smoothscroll-polyfill';
 import { createApp } from 'vue';
