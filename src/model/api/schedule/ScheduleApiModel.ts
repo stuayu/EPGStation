@@ -15,6 +15,7 @@ import { resolveEitBroadcastTime, resolveEitOnAirProgram, resolveFreshEitProgram
 import ProgramAudioTrackUtil from '../../../util/ProgramAudioTrackUtil';
 import ProgramAudioUtil from '../../../util/ProgramAudioUtil';
 import { IToruCountModel } from '../../torne/IToruCountModel';
+import BundledChannelLogo from '../channel/BundledChannelLogo';
 
 @injectable()
 export default class ScheduleApiModel implements IScheduleApiModel {
@@ -711,7 +712,7 @@ export default class ScheduleApiModel implements IScheduleApiModel {
             serviceId: channel.serviceId,
             networkId: channel.networkId,
             name: isHalfWidth ? channel.halfWidthName : channel.name,
-            hasLogoData: channel.hasLogoData,
+            hasLogoData: channel.hasLogoData || BundledChannelLogo.has(channel),
             channelType: <any>channel.channelType,
             type: channel.type,
         };

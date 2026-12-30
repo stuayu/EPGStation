@@ -59,6 +59,7 @@ import container from '@/model/ModelContainer';
 import IChannelModel, { Channel } from '@/model/channels/IChannelModel';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import Util from '@/util/Util';
+import { getChannelLogoSrc } from '@/util/ChannelLogoUtil';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../api';
 
@@ -144,7 +145,7 @@ class PinnedChannelsDialog extends Vue {
     }
 
     public getLogoSrc(channelId: apid.ChannelId): string {
-        return `./api/channels/${channelId.toString(10)}/logo`;
+        return getChannelLogoSrc(channelId);
     }
 
     public isPinned(channelId: apid.ChannelId): boolean {

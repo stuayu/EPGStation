@@ -1,5 +1,6 @@
 import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
 import DateUtil from '@/util/DateUtil';
+import { getChannelLogoSrc } from '@/util/ChannelLogoUtil';
 import { isOfflineStartup } from '@/util/OfflineStartup';
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../../../api';
@@ -243,7 +244,7 @@ class OnAirState implements IOnAirState {
         };
 
         if (schedule.channel.hasLogoData === true) {
-            result.display.logoSrc = `./api/channels/${schedule.channel.id.toString(10)}/logo`;
+            result.display.logoSrc = getChannelLogoSrc(schedule.channel.id);
         }
 
         return result;

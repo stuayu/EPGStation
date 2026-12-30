@@ -84,6 +84,7 @@ import IWatchRecordedInfoState, { DsiplayWatchInfo } from '@/model/state/recorde
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import ISocketIOModel from '@/model/socketio/ISocketIOModel';
 import DataBroadcastingManager from '@/util/DataBroadcastingManager';
+import { getChannelLogoSrc } from '@/util/ChannelLogoUtil';
 import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { JikkyoComment } from '@/util/JikkyoCommentClient';
 import { JikkyoKakologParam, resolveJikkyoKakologParam } from '@/util/JikkyoKakologParam';
@@ -124,7 +125,7 @@ class WatchRecorded extends Vue {
     get logoSrc(): string | null {
         const channelId = this.displayInfo?.channelId ?? null;
 
-        return channelId === null ? null : `./api/channels/${channelId.toString(10)}/logo`;
+        return channelId === null ? null : getChannelLogoSrc(channelId);
     }
 
     /**

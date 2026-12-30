@@ -243,6 +243,7 @@ import {
 } from '@/util/ToruDisplayUtil.mjs';
 import { linkifyText, LinkifySegment } from '@/util/LinkifyTextUtil';
 import StrUtil from '@/util/StrUtil';
+import { getChannelLogoSrc } from '@/util/ChannelLogoUtil';
 import DateUtil from '@/util/DateUtil';
 import Util from '@/util/Util';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
@@ -433,7 +434,7 @@ class ProgramDialog extends Vue {
      */
     public logoSrcOf(channel: { id: number; hasLogoData: boolean } | null | undefined): string | null {
         if (channel === null || channel === undefined || channel.hasLogoData !== true) return null;
-        return this.failedLogoChannelIds.includes(channel.id) ? null : `./api/channels/${channel.id}/logo`;
+        return this.failedLogoChannelIds.includes(channel.id) ? null : getChannelLogoSrc(channel.id);
     }
 
     public markLogoFailed(channelId: number | undefined): void {

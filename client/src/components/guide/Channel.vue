@@ -31,6 +31,7 @@ import IGuideState from '@/model/state/guide/IGuideState';
 import IOnAirSelectStreamState from '@/model/state/onair/IOnAirSelectStreamState';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import DateUtil from '@/util/DateUtil';
+import { getChannelLogoSrc } from '@/util/ChannelLogoUtil';
 import Util from '@/util/Util';
 import { formatTerrestrialChannelNumber } from '../../../../src/util/TerrestrialChannelNr';
 import { Component, Vue, toNative } from 'vue-facing-decorator';
@@ -72,7 +73,7 @@ class Channel extends Vue {
                     id: c.id,
                     index: c.id,
                     item: c,
-                    logoSrc: c.hasLogoData === true && this.failedLogoIds.has(c.id) === false ? `./api/channels/${c.id.toString(10)}/logo` : undefined,
+                    logoSrc: c.hasLogoData === true && this.failedLogoIds.has(c.id) === false ? getChannelLogoSrc(c.id) : undefined,
                     numberLabel: numberLabel === null ? undefined : numberLabel,
                 };
             });

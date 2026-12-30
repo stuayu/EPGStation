@@ -101,6 +101,9 @@
                             <SettingsRow title="半角表示" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isHalfWidthDisplayed"></v-switch>
                             </SettingsRow>
+                            <div class="my-2">
+                                <v-select v-model="storageModel.tmp.channelLogoPreference" :items="channelLogoPreferenceItems" label="局ロゴの優先" hide-details></v-select>
+                            </div>
                         </SettingsSection>
 
                         <SettingsSection title="端末に保存した番組データ" caution>
@@ -943,6 +946,10 @@ class Settings extends Vue {
     public readonly defaultRecorderItems = [
         { title: 'EPGStation', value: 'epgstation' },
         { title: 'EDCB', value: 'edcb' },
+    ];
+    public readonly channelLogoPreferenceItems = [
+        { title: '受信ロゴ (無ければ同梱)', value: 'received' },
+        { title: '同梱ロゴ', value: 'bundled' },
     ];
     public readonly liveBufferProfileItems = [
         { title: '低遅延', value: 'low-latency' },

@@ -53,6 +53,7 @@ import { ToruRankingItem } from '@/model/api/toru/ToruTypes';
 import IGuideProgramDialogState, { ProgramDialogOpenOption } from '@/model/state/guide/IGuideProgramDialogState';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import GenreUtil from '@/util/GenreUtil';
+import { getChannelLogoSrc } from '@/util/ChannelLogoUtil';
 import { toDialogReserve, formatToruCount, resolveToruDisplayValues } from '@/util/ToruDisplayUtil.mjs';
 import { IToruDisplaySettingStorageModel } from '@/model/storage/toru/IToruDisplaySettingStorageModel';
 import { TORU_DISPLAY_SETTING_CHANGE_EVENT, ToruCountDisplayMode } from '@/util/ToruDisplayTypes';
@@ -152,7 +153,7 @@ class ToruRankingRows extends Vue {
                 : (item.toru === null || item.toru === undefined ? '未取得' : `${formatToruCount(display.count)} トル`);
             const genre = item.program.genre1 === undefined || item.program.genre1 === null ? null : GenreUtil.getGenre(item.program.genre1);
             const isOnAir = isRankingProgramOnAir(item.program, now);
-            const logoSrc = channel?.hasLogoData === true && !this.failedLogoIds.includes(channel.id) ? `./api/channels/${channel.id}/logo` : null;
+            const logoSrc = channel?.hasLogoData === true && !this.failedLogoIds.includes(channel.id) ? getChannelLogoSrc(channel.id) : null;
             return {
                 item,
                 channelName,
