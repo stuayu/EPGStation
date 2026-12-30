@@ -72,11 +72,11 @@ test('scheduler と上流共有の既定値は planner / 有効', () => {
     assert.equal(Configuration.DEFAULT_VALUE.observability.otel.enabled, false);
 });
 
-test('Gガイド設定は無効・6時間間隔・BSD対象・空の key seed を既定にする', () => {
+test('Gガイド設定は無効・6時間間隔・主要5種別対象・空の key seed を既定にする', () => {
     assert.deepEqual(Configuration.DEFAULT_VALUE.gGuide, {
         enabled: false,
         intervalMinutes: 360,
-        types: ['bsd'],
+        types: ['otd', 'bsd', 'cs1', 'cs2', 'b4k'],
         cacheDir: 'data/gguide',
         userKeySeed: '',
     });

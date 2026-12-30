@@ -130,7 +130,7 @@ export default class GGuideClient {
         now = Date.now(),
         skips: GuideSkips = createGuideSkips(),
     ): Promise<GuideSnapshot> {
-        const types = [...new Set(this.config.types ?? ['bsd'])];
+        const types = [...new Set(this.config.types ?? ['otd', 'bsd', 'cs1', 'cs2', 'b4k'])];
         if (
             !types.length ||
             types.some(type => !['otd', 'bsd', 'cs1', 'cs2', 'b4k', 'cmc', 'jcn'].includes(type)) ||

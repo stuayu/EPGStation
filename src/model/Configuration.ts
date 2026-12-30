@@ -432,7 +432,7 @@ namespace Configuration {
             maxPerNight: 20,
         },
         torne: { enabled: true },
-        gGuide: { enabled: false, intervalMinutes: 360, types: ['bsd'], cacheDir: 'data/gguide', userKeySeed: '' },
+        gGuide: { enabled: false, intervalMinutes: 360, types: ['otd', 'bsd', 'cs1', 'cs2', 'b4k'], cacheDir: 'data/gguide', userKeySeed: '' },
         cmDetection: { enabled: false, engine: 'silence', runOnImport: true },
         reservation: {
             scheduler: 'planner',

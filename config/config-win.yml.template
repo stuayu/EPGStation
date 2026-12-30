@@ -1490,7 +1490,7 @@ stream:
 # gGuide:
 #     enabled: false
 #     intervalMinutes: 360
-#     types: [bsd] # 対象: otd / bsd / cs1 / cs2 / b4k / cmc / jcn
+#     types: [otd, bsd, cs1, cs2, b4k] # 対象: otd / bsd / cs1 / cs2 / b4k / cmc / jcn (cmc は operator、jcn は STB 固有のため既定外)
 #     globeSTBAPIBaseURL: '' # secret:true。利用者の環境に応じて設定
 #     roviAPIBaseURL: '' # secret:true。利用者の環境に応じて設定
 #     cacheDir: data/gguide

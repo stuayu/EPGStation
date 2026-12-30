@@ -3037,7 +3037,7 @@ retained は原本と復旧先のファイル識別情報・サイズ・SHA256�
 
 ### Gガイド番組情報連携 (`gGuide`)
 
-許可済み利用者向けの Gガイド連携設定です。既定では無効で、設定変更には EPGStation の再起動が必要です。`intervalMinutes` の既定値は 360 分で、最小値は 15 分です。`types` の既定値は `[bsd]` です。`types` は `otd`、`bsd`、`cs1`、`cs2`、`b4k`、`cmc`、`jcn` から指定します。`cmc` を含める場合は `operator` が必須です。
+許可済み利用者向けの Gガイド連携設定です。既定では無効で、設定変更には EPGStation の再起動が必要です。`intervalMinutes` の既定値は 360 分で、最小値は 15 分です。`types` の既定値は `[otd, bsd, cs1, cs2, b4k]` です。`types` は `otd`、`bsd`、`cs1`、`cs2`、`b4k`、`cmc`、`jcn` から指定します。`cmc` を含める場合は `operator` が必須です。`jcn` は STB 固有の媒体タイプのため既定には含めません。対象の種別で取得した局が 0 件の場合、その取得全体が失敗します。
 
 `globeSTBAPIBaseURL` と `roviAPIBaseURL` は利用環境の API ベース URL を指定します。省略時は `initRemotePlus` の接続先を使います。`userKeySeed` は許可済み利用者が指定する40桁の16進文字列で、未指定時は空です。`userId` は省略時に `/katana/getid` から取得してプロセス内で再利用します。`cacheDir` の既定値は `data/gguide` です。URL、key seed、user ID は設定画面および API 応答でマスクされ、伏せ字のまま保存すると既存値を保持します。実鍵をテンプレートや共有文書へ記載しないでください。
 
@@ -3045,7 +3045,7 @@ retained は原本と復旧先のファイル識別情報・サイズ・SHA256�
 gGuide:
     enabled: false
     intervalMinutes: 360
-    types: [bsd]
+    types: [otd, bsd, cs1, cs2, b4k]
     globeSTBAPIBaseURL: ''
     roviAPIBaseURL: ''
     cacheDir: data/gguide
