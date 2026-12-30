@@ -53,7 +53,7 @@ export interface ProgramPosition {
 export default interface IGuideState {
     clearDate(): void;
     setDisplayRange(baseSize: DisplayRange): void;
-    fetchGuide(option: FetchGuideOption): Promise<void>;
+    fetchGuide(option: FetchGuideOption): Promise<boolean>;
     appendGuide(option: FetchGuideOption): Promise<boolean>;
     createProgramDoms(isSingleStation: boolean): void;
     getProgramPosition(programId: apid.ProgramId): ProgramPosition | null;

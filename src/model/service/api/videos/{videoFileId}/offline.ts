@@ -11,17 +11,17 @@ export const get: Operation = async (req, res) => {
     const model = container.get<IOfflineVideoApiModel>('IOfflineVideoApiModel');
     let result: Awaited<ReturnType<IOfflineVideoApiModel['startOfflineStream']>> | null = null;
     let cleaned = false;
-    let requestClosed = false;
+    const abort = new AbortController();
     const cleanup = async (): Promise<void> => {
         if (cleaned === true || result === null) return;
         cleaned = true;
         await result.cleanup().catch(() => undefined);
     };
     const handleClose = (): void => {
-        requestClosed = true;
+        abort.abort();
         void cleanup();
     };
-    const isRequestClosed = (): boolean => requestClosed;
+    const isRequestClosed = (): boolean => abort.signal.aborted;
     req.on('aborted', handleClose);
     res.on('close', handleClose);
 
@@ -58,6 +58,7 @@ export const get: Operation = async (req, res) => {
             rawProfile,
             audioTrack,
             rawFormat,
+            abort.signal,
         );
         if (isRequestClosed()) {
             await cleanup();
@@ -83,6 +84,7 @@ export const get: Operation = async (req, res) => {
         await cleanup();
     } catch (err: unknown) {
         await cleanup();
+        if (isRequestClosed()) return;
         if (res.headersSent === false) {
             const message = api.getErrorMessage(err);
             if (message === 'VideoFileIsUndefined' || message === 'RecordedIsUndefined') {
@@ -104,6 +106,9 @@ export const get: Operation = async (req, res) => {
         } else {
             res.destroy(err instanceof Error ? err : undefined);
         }
+    } finally {
+        req.off('aborted', handleClose);
+        res.off('close', handleClose);
     }
 };
 

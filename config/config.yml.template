@@ -982,7 +982,7 @@ stream:
 #     # ダビング受信の待受ポート
 #     receivePort: 57000
 
-# DLNA MediaServer (録画を LAN の DLNA 機器へ公開する)。**既定で有効**です。止めるときは enabled: false を書いてください。
+# DLNA MediaServer (録画と非暗号化ライブを宅内のテレビへ配信する)。**既定で有効**です。止めるときは enabled: false を書いてください。
 # 認証はありません。LAN 内だけで使い、外部へ公開しないでください。Service の再起動で反映します。
 # dlnaMediaServer:
 #     # 公開するか。既定 true (専用 HTTP サーバと SSDP を起動します)
@@ -991,7 +991,7 @@ stream:
 #     port: 8200
 #     # 機器一覧に出す名前
 #     friendlyName: EPGStation
-#     # 待受する LAN 側 IPv4 (省略時は非ループバックのプライベート IPv4 すべて。0.0.0.0 で全アドレス)
+#     # 待受する LAN 側 IPv4 (省略時は安全な宅内 IPv4 が一つのときだけ起動。0.0.0.0 は不可)
 #     # interface: 192.168.0.10
 
 # 機能フラグ。**未指定の項目は有効**として扱われます。

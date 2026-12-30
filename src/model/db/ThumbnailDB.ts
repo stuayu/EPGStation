@@ -1,3 +1,5 @@
+import type { QueryRunner } from 'typeorm';
+import { withRestoreTransaction } from '../../DBRestoreUtil';
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../api';
 import Thumbnail from '../../db/entities/Thumbnail';
@@ -28,38 +30,18 @@ export default class ThumbnailDB implements IThumbnailDB {
      * @param items: Thumbnail[]
      * @return Promise<void>
      */
-    public async restore(items: Thumbnail[]): Promise<void> {
-        // get queryRunner
-        const connection = await this.op.getConnection();
-        const queryRunner = connection.createQueryRunner();
-
-        // start transaction
-        await queryRunner.startTransaction();
-
-        let hasError = false;
+    public async restore(items: Thumbnail[], sharedRunner?: QueryRunner): Promise<void> {
         try {
-            // 削除
-            await queryRunner.manager.createQueryBuilder().delete().from(Thumbnail).execute();
-
-            // 挿入処理
-            for (const item of items) {
-                await queryRunner.manager.insert(Thumbnail, item);
-            }
-            await queryRunner.commitTransaction();
-        } catch (err: any) {
+            await withRestoreTransaction(this.op, sharedRunner, async queryRunner => {
+                await queryRunner.manager.createQueryBuilder().delete().from(Thumbnail).execute();
+                for (const item of items) await queryRunner.manager.insert(Thumbnail, item);
+            });
+        } catch (error) {
             this.log.system.error(`ThumbnailDB.restore error: failed to restore ${items.length} items`);
-            this.log.system.error(err);
-            hasError = err;
-            await queryRunner.rollbackTransaction();
-        } finally {
-            await queryRunner.release();
-        }
-
-        if (hasError) {
-            throw new Error('restore error');
+            this.log.system.error(error);
+            throw new Error('restore error', { cause: error });
         }
     }
-
     /**
      * サムネイル情報 1 件挿入
      * @param thumbnail: Thumbnail

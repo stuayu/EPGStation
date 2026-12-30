@@ -1,8 +1,9 @@
+import type { QueryRunner } from 'typeorm';
 import * as apid from '../../../api';
 import RecordedTag from '../../db/entities/RecordedTag';
 
 export default interface IRecordedTagDB {
-    restore(items: RecordedTag[]): Promise<void>;
+    restore(items: RecordedTag[], queryRunner?: QueryRunner): Promise<void>;
     insertOnce(tag: RecordedTag): Promise<apid.RecordedTagId>;
     updateOnce(tagId: apid.RecordedTagId, name: string, color: string, parentId?: number | null): Promise<void>;
     getDescendantIds(tagId: apid.RecordedTagId): Promise<apid.RecordedTagId[]>;

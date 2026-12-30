@@ -8,6 +8,19 @@ export const DLNA_DIDL_HEADER =
 
 const DLNA_DIDL_FOOTER = '</DIDL-Lite>';
 
+/** ContentDirectory:1 §2.5.7: absent legacy Filter means full metadata; an explicit empty filter means required only. */
+export interface DlnaDidlFilter {
+    includes(field: string): boolean;
+}
+
+const ALL_DIDL_FIELDS: DlnaDidlFilter = { includes: () => true };
+
+export const parseDidlFilter = (value = '*'): DlnaDidlFilter => {
+    if (value.trim() === '*') return ALL_DIDL_FIELDS;
+    const requested = new Set(value.split(',').map(field => field.trim()).filter(Boolean));
+    return { includes: field => requested.has(field) };
+};
+
 /**
  * ミリ秒を DIDL の duration 形式 (H:MM:SS) へ変換する。負の値は 0 とみなす
  * @param durationMs: number
@@ -34,7 +47,7 @@ export const formatDlnaDate = (epochMs: number): string => {
 };
 
 /**
- * DIDL の container 要素を組み立てる
+ * 仮想カテゴリの DIDL container 要素を組み立てる。実ストレージのクラスは名乗らない。
  * @param options: コンテナの属性と表示名
  * @return string
  */
@@ -43,12 +56,14 @@ export const buildDidlContainer = (options: {
     parentId: string;
     title: string;
     childCount: number;
-}): string => {
+}, filter: DlnaDidlFilter = ALL_DIDL_FIELDS): string => {
     return (
         `<container id="${escapeXmlAttribute(options.id)}" parentID="${escapeXmlAttribute(options.parentId)}" ` +
-        `restricted="1" childCount="${options.childCount}">` +
+        'restricted="1"' +
+        (filter.includes('@childCount') || filter.includes('container@childCount') ? ` childCount="${options.childCount}"` : '') +
+        '>' +
         `<dc:title>${escapeXmlText(options.title)}</dc:title>` +
-        '<upnp:class>object.container.storageFolder</upnp:class>' +
+        '<upnp:class>object.container</upnp:class>' +
         '</container>'
     );
 };
@@ -57,6 +72,7 @@ export const buildDidlContainer = (options: {
 export interface DlnaDidlItemOptions {
     id: string;
     parentId: string;
+    refId?: string;
     title: string;
     startAt: number;
     channelName: string | null;
@@ -74,30 +90,34 @@ export interface DlnaDidlItemOptions {
  * @param options: DlnaDidlItemOptions
  * @return string
  */
-export const buildDidlItem = (options: DlnaDidlItemOptions): string => {
-    const resAttributes: string[] = [
-        `protocolInfo="http-get:*:${escapeXmlAttribute(options.mimeType)}:*"`,
-        `size="${options.size}"`,
-        `duration="${formatDlnaDuration(options.durationMs)}"`,
-    ];
-    if (options.width !== null && options.height !== null) {
+export const buildDidlItem = (options: DlnaDidlItemOptions, filter: DlnaDidlFilter = ALL_DIDL_FIELDS): string => {
+    const resAttributes: string[] = [`protocolInfo="http-get:*:${escapeXmlAttribute(options.mimeType)}:*"`];
+    if (filter.includes('res@size')) {
+        resAttributes.push(`size="${options.size}"`);
+    }
+    if (filter.includes('res@duration')) {
+        resAttributes.push(`duration="${formatDlnaDuration(options.durationMs)}"`);
+    }
+    if (filter.includes('res@resolution') && options.width !== null && options.height !== null) {
         resAttributes.push(`resolution="${options.width}x${options.height}"`);
     }
-
+    const includeRes = filter.includes('res') || filter.includes('res@protocolInfo') || resAttributes.length > 1;
+    const refId = options.refId === undefined || (!filter.includes('@refID') && !filter.includes('item@refID'))
+        ? ''
+        : ` refID="${escapeXmlAttribute(options.refId)}"`;
     let xml =
-        `<item id="${escapeXmlAttribute(options.id)}" parentID="${escapeXmlAttribute(options.parentId)}" restricted="1">` +
-        `<dc:title>${escapeXmlText(options.title)}</dc:title>` +
-        `<dc:date>${formatDlnaDate(options.startAt)}</dc:date>` +
-        '<upnp:class>object.item.videoItem</upnp:class>';
-    if (options.channelName !== null && options.channelName.length > 0) {
+        `<item id="${escapeXmlAttribute(options.id)}" parentID="${escapeXmlAttribute(options.parentId)}" restricted="1"${refId}>` +
+        `<dc:title>${escapeXmlText(options.title)}</dc:title>`;
+    if (filter.includes('dc:date')) xml += `<dc:date>${formatDlnaDate(options.startAt)}</dc:date>`;
+    xml += '<upnp:class>object.item.videoItem</upnp:class>';
+    if (filter.includes('upnp:channelName') && options.channelName !== null && options.channelName.length > 0) {
         xml += `<upnp:channelName>${escapeXmlText(options.channelName)}</upnp:channelName>`;
     }
-    if (options.albumArtUri !== null) {
+    if (filter.includes('upnp:albumArtURI') && options.albumArtUri !== null) {
         xml += `<upnp:albumArtURI>${escapeXmlText(options.albumArtUri)}</upnp:albumArtURI>`;
     }
-    xml += `<res ${resAttributes.join(' ')}>${escapeXmlText(options.resourceUrl)}</res>`;
-    xml += '</item>';
-    return xml;
+    if (includeRes) xml += `<res ${resAttributes.join(' ')}>${escapeXmlText(options.resourceUrl)}</res>`;
+    return xml + '</item>';
 };
 
 /**
@@ -106,3 +126,17 @@ export const buildDidlItem = (options: DlnaDidlItemOptions): string => {
  * @return string
  */
 export const wrapDidl = (inner: string): string => `${DLNA_DIDL_HEADER}${inner}${DLNA_DIDL_FOOTER}`;
+
+/** Older file-oriented DLNA renderers can list the generic video class. Live has no duration or size. */
+export const buildDidlBroadcast = (
+    options: { id: string; parentId: string; title: string; resourceUrl: string },
+    filter: DlnaDidlFilter = ALL_DIDL_FIELDS,
+): string =>
+    `<item id="${escapeXmlAttribute(options.id)}" parentID="${escapeXmlAttribute(options.parentId)}" restricted="1">` +
+    `<dc:title>${escapeXmlText(options.title)}</dc:title>` +
+    '<upnp:class>object.item.videoItem</upnp:class>' +
+    (filter.includes('upnp:channelName') ? `<upnp:channelName>${escapeXmlText(options.title)}</upnp:channelName>` : '') +
+    (filter.includes('res') || filter.includes('res@protocolInfo')
+        ? `<res protocolInfo="http-get:*:video/mpeg:*">${escapeXmlText(options.resourceUrl)}</res>`
+        : '') +
+    '</item>';

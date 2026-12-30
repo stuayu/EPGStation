@@ -15,6 +15,8 @@ export default class RecordedState implements IRecordedState {
 
     private recorded: RecordedDisplayData[] | null = null;
     private total: number = 0;
+    // 一覧を書き換える操作 (取得・クリア・直接反映) ごとに進める。遅れて届いた古い取得の応答を捨てるために使う
+    private requestGeneration = 0;
 
     constructor(
         @inject('IRecordedApiModel') recordedApiModel: IRecordedApiModel,
@@ -32,17 +34,24 @@ export default class RecordedState implements IRecordedState {
      * 取得した録画情報をクリア
      */
     public clearData(): void {
+        this.requestGeneration++;
         this.recorded = null;
         this.total = 0;
     }
 
     /**
      * 録画情報を取得
+     * 取得中に後から一覧の取得・クリア・直接反映があった場合、この応答は一覧へ反映しない
+     * (遅れて届いた古い応答で、画面の条件やページと違う一覧を表示しないため)
      * @param option: apid.GetRecordedOption
      * @return Promise<void>
      */
     public async fetchData(option: apid.GetRecordedOption): Promise<void> {
+        const generation = ++this.requestGeneration;
         const recrods = await this.recordedApiModel.gets(option);
+        if (generation !== this.requestGeneration) {
+            return;
+        }
         this.setData(recrods, option.isHalfWidth);
     }
 
@@ -53,6 +62,8 @@ export default class RecordedState implements IRecordedState {
      * @param isHalfWidth: boolean
      */
     public setData(records: apid.Records, isHalfWidth: boolean): void {
+        // 直接反映は取得中の古い要求より新しいので、その応答は捨てる
+        this.requestGeneration++;
         this.total = records.total;
 
         const oldSelectedIndex: { [recordedId: number]: boolean } = {};

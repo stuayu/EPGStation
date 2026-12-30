@@ -12,8 +12,8 @@ export const get: Operation = async (req, res) => {
         const id: apid.CaptureId = api.parseRequestParamInt(req.params.captureId, 'captureId');
         const userId = await getRequestUserId(req, container.get<IAuthModel>('IAuthModel'));
         const target = await container.get<ICaptureApiModel>('ICaptureApiModel').getFileTarget(userId, id);
-        // 画像は内容 (sha256) で名前が決まるため変わらない。ただし他人に見せないよう private にする
-        res.header('Cache-Control', 'private, max-age=86400');
+        // 同じ URL を別のログイン状態で開くときも、必ず所有権を再確認する。
+        res.header('Cache-Control', 'private, no-store');
         api.responseFile(req, res, target.filePath, target.mimeType);
     } catch (err: unknown) {
         const message = api.getErrorMessage(err);

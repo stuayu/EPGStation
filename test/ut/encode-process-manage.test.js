@@ -53,7 +53,7 @@ test('字幕 reader の probe 待ち中も配信 stdout の ftyp/moov を Fmp4Pa
     const script = [
         `const b=Buffer.from(${JSON.stringify(input.toString('base64'))},'base64');`,
         'let i=0;',
-        "const t=setInterval(()=>{if(i>=b.length){clearInterval(t);return;}process.stdout.write(b.subarray(i,i+3));i+=3;},1);",
+        'const t=setInterval(()=>{if(i>=b.length){clearInterval(t);return;}process.stdout.write(b.subarray(i,i+3));i+=3;},1);',
     ].join('');
     const scriptBase64 = Buffer.from(script).toString('base64');
     const model = new EncodeProcessManageModel(logger, { getConfig: () => ({ encodeProcessNum: 1 }) });
@@ -78,4 +78,161 @@ test('字幕 reader の probe 待ち中も配信 stdout の ftyp/moov を Fmp4Pa
 
     await once(nodeProcess, 'exit');
     packager.destroy();
+});
+
+test('遅延 kill 完了は、exit handler が削除した隣の子プロセスを配列から誤削除しない', async t => {
+    const model = new EncodeProcessManageModel(logger, { getConfig: () => ({ encodeProcessNum: 3 }) });
+    const childA = await model.create({
+        input: null,
+        output: null,
+        cmd: `${process.execPath} -e "setInterval(()=>{},1000)"`,
+        priority: 0,
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const childB = await model.create({
+        input: null,
+        output: null,
+        cmd: `${process.execPath} -e "setInterval(()=>{},1000)"`,
+        priority: 0,
+    });
+    t.after(async () => {
+        ProcessUtil.kill = realKill;
+        await Promise.all([childA, childB].map(child => realKill(child).catch(() => {})));
+    });
+
+    const entries = model.childs;
+    const entryA = entries.find(item => item.child === childA);
+    assert.ok(entryA);
+    let releaseKill;
+    const killStarted = Promise.withResolvers();
+    const killGate = new Promise(resolve => {
+        releaseKill = resolve;
+    });
+    const realKill = ProcessUtil.kill;
+    ProcessUtil.kill = async child => {
+        if (child === childA) {
+            killStarted.resolve();
+            await killGate;
+        }
+    };
+
+    const pendingKill = model.killChild(entryA.processId);
+    await killStarted.promise;
+    childA.emit('exit', 0, null);
+    await new Promise(resolve => setImmediate(resolve));
+    releaseKill();
+    await pendingKill;
+
+    assert.equal(
+        entries.some(item => item.child === childA),
+        false,
+    );
+    assert.equal(
+        entries.some(item => item.child === childB),
+        true,
+    );
+});
+
+test('shell pipeline の停止は shell 配下のプロセスも終了する', async t => {
+    if (process.platform === 'win32') {
+        t.skip('Unix process group cleanup is platform-specific');
+        return;
+    }
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const pidFile = path.join(os.tmpdir(), `epg-pipeline-child-${process.pid}-${Date.now()}`);
+    const childScript = [
+        'const fs=require("fs"),cp=require("child_process");',
+        'const child=cp.spawn(process.execPath,["-e",\'process.on("SIGINT",()=>{});setInterval(()=>{},1000)\'],{stdio:"ignore"});',
+        `fs.writeFileSync(${JSON.stringify(pidFile)},String(child.pid));`,
+        'process.on("SIGINT",()=>{});setInterval(()=>process.stdout.write("x"),10);',
+    ].join('');
+    const encoded = Buffer.from(childScript).toString('base64');
+    const model = new EncodeProcessManageModel(logger, { getConfig: () => ({ encodeProcessNum: 1 }) });
+    const pipeline = await model.create({
+        input: null,
+        output: null,
+        cmd: `${process.execPath} -e "eval(Buffer.from('${encoded}','base64').toString())" | cat > /dev/null`,
+        priority: 0,
+        drainStdout: false,
+    });
+    t.after(() => {
+        try {
+            const childPid = Number(fs.readFileSync(pidFile, 'utf8'));
+            process.kill(childPid, 'SIGKILL');
+        } catch {}
+        try {
+            fs.unlinkSync(pidFile);
+        } catch {}
+    });
+    for (let i = 0; i < 100 && !fs.existsSync(pidFile); i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(fs.existsSync(pidFile), true);
+    const descendantPid = Number(fs.readFileSync(pidFile, 'utf8'));
+
+    await ProcessUtil.kill(pipeline, 0);
+
+    let descendantAlive = true;
+    for (let i = 0; i < 50; i++) {
+        try {
+            process.kill(descendantPid, 0);
+        } catch {
+            descendantAlive = false;
+            break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(descendantAlive, false);
+});
+
+test('正常終了した shell pipeline も残ったバックグラウンド子プロセスを回収する', async t => {
+    if (process.platform === 'win32') {
+        t.skip('Unix process group cleanup is platform-specific');
+        return;
+    }
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const pidFile = path.join(os.tmpdir(), `epg-pipeline-exit-${process.pid}-${Date.now()}`);
+    const childScript = [
+        'const fs=require("fs"),cp=require("child_process");',
+        'const child=cp.spawn(process.execPath,["-e",\'process.on("SIGINT",()=>{});setInterval(()=>{},1000)\'],{stdio:"ignore"});',
+        `fs.writeFileSync(${JSON.stringify(pidFile)},String(child.pid));`,
+        'setTimeout(()=>process.exit(0),80);',
+    ].join('');
+    const encoded = Buffer.from(childScript).toString('base64');
+    const model = new EncodeProcessManageModel(logger, { getConfig: () => ({ encodeProcessNum: 1 }) });
+    const pipeline = await model.create({
+        input: null,
+        output: null,
+        cmd: `${process.execPath} -e "eval(Buffer.from('${encoded}','base64').toString())" | cat > /dev/null`,
+        priority: 0,
+        drainStdout: false,
+    });
+    t.after(() => {
+        try {
+            const childPid = Number(fs.readFileSync(pidFile, 'utf8'));
+            process.kill(childPid, 'SIGKILL');
+        } catch {}
+        try {
+            fs.unlinkSync(pidFile);
+        } catch {}
+        void pipeline;
+    });
+    for (let i = 0; i < 100 && !fs.existsSync(pidFile); i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(fs.existsSync(pidFile), true);
+    const descendantPid = Number(fs.readFileSync(pidFile, 'utf8'));
+    await once(pipeline, 'exit');
+
+    let descendantAlive = true;
+    for (let i = 0; i < 400; i++) {
+        try {
+            process.kill(descendantPid, 0);
+        } catch {
+            descendantAlive = false;
+            break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(descendantAlive, false);
 });

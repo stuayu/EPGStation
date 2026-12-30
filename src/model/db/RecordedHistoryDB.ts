@@ -1,3 +1,5 @@
+import type { QueryRunner } from 'typeorm';
+import { withRestoreTransaction } from '../../DBRestoreUtil';
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../api';
 import RecordedHistory from '../../db/entities/RecordedHistory';
@@ -28,38 +30,18 @@ export default class RecordedHistoryDB implements IRecordedHistoryDB {
      * @param items: RecordedHistory[]
      * @return Promise<void>
      */
-    public async restore(items: RecordedHistory[]): Promise<void> {
-        // get queryRunner
-        const connection = await this.op.getConnection();
-        const queryRunner = connection.createQueryRunner();
-
-        // start transaction
-        await queryRunner.startTransaction();
-
-        let hasError = false;
+    public async restore(items: RecordedHistory[], sharedRunner?: QueryRunner): Promise<void> {
         try {
-            // 削除
-            await queryRunner.manager.createQueryBuilder().delete().from(RecordedHistory).execute();
-
-            // 挿入処理
-            for (const item of items) {
-                await queryRunner.manager.insert(RecordedHistory, item);
-            }
-            await queryRunner.commitTransaction();
-        } catch (err: any) {
+            await withRestoreTransaction(this.op, sharedRunner, async queryRunner => {
+                await queryRunner.manager.createQueryBuilder().delete().from(RecordedHistory).execute();
+                for (const item of items) await queryRunner.manager.insert(RecordedHistory, item);
+            });
+        } catch (error) {
             this.log.system.error(`RecordedHistoryDB.restore error: failed to restore ${items.length} items`);
-            this.log.system.error(err);
-            hasError = err;
-            await queryRunner.rollbackTransaction();
-        } finally {
-            await queryRunner.release();
-        }
-
-        if (hasError) {
-            throw new Error('restore error');
+            this.log.system.error(error);
+            throw new Error('restore error', { cause: error });
         }
     }
-
     /**
      * 1件挿入
      * @param program: RecordedHistory

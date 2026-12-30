@@ -11,11 +11,13 @@ export type EpisodeManualWatchStatus = 'watched' | 'unwatched';
  * 同じ話数の状態は updatedAt の新しい側を採る (手動設定とファイル履歴の新旧比較は EpisodeWatchStatus.ts)
  */
 @Entity({ name: 'episode_watch_state' })
-@Index('IDX_episode_watch_state_episode_user', ['episodeId', 'userId'], { unique: true })
+@Index('IDX_episode_watch_state_episode_owner', ['episodeId', 'ownerKey'], { unique: true })
 export default class EpisodeWatchState extends BaseEntity {
     @PrimaryGeneratedColumn({ type: 'integer' }) id!: number;
     @Column({ type: 'integer' }) episodeId!: number;
     @Column({ type: 'integer', nullable: true }) userId!: number | null;
+    // NULL は SQL の UNIQUE で重複扱いされないため、匿名共有枠を空文字、ユーザーを ID 文字列で一意化する。
+    @Column({ type: 'varchar', length: 11, default: '' }) ownerKey: string = '';
     // MySQL は TEXT 列に DEFAULT を持てないため既定値は付けない (書き込みは必ず値を渡す)
     @Column({ type: 'text' }) status!: EpisodeManualWatchStatus;
     // 手動で設定した行は true。自動判定の結果を保存する用途は持たない

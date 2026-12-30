@@ -1,3 +1,4 @@
+import type { QueryRunner } from 'typeorm';
 import Recorded from '../../db/entities/Recorded';
 import WatchHistory from '../../db/entities/WatchHistory';
 import RecordedSeriesLink, { SeriesAirType } from '../../db/entities/RecordedSeriesLink';
@@ -418,12 +419,12 @@ export default interface ISeriesDB {
     findAllAliases(): Promise<SeriesAlias[]>;
     findAllPendingMatches(): Promise<SeriesPendingMatch[]>;
     findAllHistories(): Promise<SeriesChangeHistory[]>;
-    restoreSeries(items: Series[]): Promise<void>;
-    restoreEpisodes(items: SeriesEpisode[]): Promise<void>;
-    restoreLinks(items: RecordedSeriesLink[]): Promise<void>;
-    restoreAliases(items: SeriesAlias[]): Promise<void>;
-    restorePendingMatches(items: SeriesPendingMatch[]): Promise<void>;
-    restoreHistories(items: SeriesChangeHistory[]): Promise<void>;
+    restoreSeries(items: Series[], queryRunner?: QueryRunner): Promise<void>;
+    restoreEpisodes(items: SeriesEpisode[], queryRunner?: QueryRunner): Promise<void>;
+    restoreLinks(items: RecordedSeriesLink[], queryRunner?: QueryRunner): Promise<void>;
+    restoreAliases(items: SeriesAlias[], queryRunner?: QueryRunner): Promise<void>;
+    restorePendingMatches(items: SeriesPendingMatch[], queryRunner?: QueryRunner): Promise<void>;
+    restoreHistories(items: SeriesChangeHistory[], queryRunner?: QueryRunner): Promise<void>;
 
     // --- 補完予約提案の airType ヒント (§4.7) ---
     /**

@@ -48,3 +48,17 @@ test('triggers the Annict sync queue only on the unwatched/watching -> watched t
     await model.update(7, { position: 96, duration: 100 }); // 既に watched (再トリガーしない)
     assert.deepEqual(calls, [70]);
 });
+
+test('reused video ID does not inherit playback position or watched transition from another recording', async () => {
+    let stored = { videoFileId: 7, recordedId: 60, position: 95, duration: 100, status: 'watched', updatedAt: 100 };
+    const calls = [];
+    const model = new WatchHistoryApiModel(
+        config(true),
+        { findByVideoFileId: async () => stored, upsert: async value => (stored = value) },
+        { findId: async () => ({ id: 7, recordedId: 70 }) },
+        { enqueueFromWatchHistory: id => calls.push(id) },
+    );
+    assert.equal(await model.get(7), null);
+    assert.equal((await model.update(7, { position: 95, duration: 100 })).recordedId, 70);
+    assert.deepEqual(calls, [70]);
+});

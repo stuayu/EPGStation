@@ -10,6 +10,7 @@ const {
     pickLocationAddress,
     netmaskPrefixLength,
     isPrivateIpv4,
+    isDlnaPeer,
 } = require('../../dist/model/dlna/server/DlnaNetworkAddress');
 const { escapeXmlText, escapeXmlAttribute, stripInvalidXmlChars } = require('../../dist/model/dlna/server/DlnaXml');
 const { parseDlnaObjectId } = require('../../dist/model/dlna/server/DlnaObjectId');
@@ -54,23 +55,33 @@ test('netmask の prefix 長は連続した 1 だけを受け付ける', () => {
     assert.equal(netmaskPrefixLength('bogus'), null);
 });
 
-test('待受アドレスは未指定なら非ループバックのプライベート IPv4 すべて、指定ならその 1 つ', () => {
-    const interfaces = [
-        iface('127.0.0.1', '255.0.0.0', { internal: true }),
-        iface('192.168.1.10', '255.255.255.0'),
-        iface('203.0.113.5', '255.255.255.0'),
-        iface('10.0.0.2', '255.255.255.0'),
-        { address: 'fe80::1', netmask: 'ffff::', family: 'IPv6', internal: false },
-    ];
-    assert.deepEqual(
-        selectServedAddresses(interfaces, null).map(item => item.address),
-        ['192.168.1.10', '10.0.0.2'],
-    );
-    assert.deepEqual(selectServedAddresses(interfaces, '203.0.113.5'), [{ address: '203.0.113.5', netmask: '255.255.255.0' }]);
-    // OS に無い指定は netmask 不明のまま返す (待受で失敗してログに残る)
-    assert.deepEqual(selectServedAddresses(interfaces, '198.51.100.1'), [{ address: '198.51.100.1', netmask: null }]);
+test('宅内 LAN を一意に選択できる場合だけ自動起動し、無効な指定を拒否する', () => {
+    const lan = iface('192.168.1.10', '255.255.255.0', { name: 'en0' });
+    const other = iface('10.0.0.2', '255.255.255.0', { name: 'en1' });
+    const vpn = iface('172.16.1.2', '255.255.255.0', { name: 'utun2' });
+    const wan = iface('203.0.113.5', '255.255.255.0', { name: 'en2' });
+    const badMask = iface('192.168.0.1', '255.0.0.0', { name: 'en3' });
+    const loopback = iface('127.0.0.1', '255.0.0.0', { name: 'lo0', internal: true });
+    const interfaces = [lan, other, vpn, wan, badMask, loopback];
+    assert.deepEqual(selectServedAddresses(interfaces, null), []);
+    assert.deepEqual(selectServedAddresses(interfaces, lan.address), [{ address: lan.address, netmask: lan.netmask }]);
+    assert.deepEqual(selectServedAddresses([lan, vpn, wan, badMask, loopback], null), [{ address: lan.address, netmask: lan.netmask }]);
+    for (const address of ['203.0.113.5', '198.51.100.1', '172.16.1.2', '192.168.0.1', '0.0.0.0']) {
+        assert.deepEqual(selectServedAddresses(interfaces, address), [], address);
+    }
     assert.equal(isPrivateIpv4('172.32.0.1'), false);
     assert.equal(isPrivateIpv4('172.31.255.1'), true);
+    assert.equal(selectServedAddresses([iface('192.168.1.2', '255.255.255.255', { name: 'en0' })], null).length, 0);
+    assert.equal(selectServedAddresses([iface('192.168.1.2', '255.255.0.255', { name: 'en0' })], null).length, 0);
+});
+
+test('実 TCP peer と SSDP の送信元は同一の宅内サブネットの通常ホストに限定する', () => {
+    const own = { address: '192.168.5.10', netmask: '255.255.255.0' };
+    for (const peer of ['192.168.5.99', '::ffff:192.168.5.1']) assert.equal(isDlnaPeer(peer, own), true, peer);
+    for (const peer of [undefined, '127.0.0.1', '192.168.6.1', '192.168.5.0', '192.168.5.255', '8.8.8.8', '100.64.0.1']) {
+        assert.equal(isDlnaPeer(peer, own), false, peer);
+        assert.equal(pickLocationAddress(peer ?? '', [own]), null);
+    }
 });
 
 test('XML のエスケープは & < > " ' + "'" + ' と制御文字を扱う', () => {

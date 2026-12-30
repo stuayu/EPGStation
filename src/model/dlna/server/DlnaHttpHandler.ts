@@ -1,7 +1,7 @@
 import * as http from 'http';
 import DlnaMediaStreamer from './DlnaMediaStreamer';
 import DlnaSoapController, { DlnaControlService } from './DlnaSoapController';
-import { isIpv4Host } from './DlnaNetworkAddress';
+import { DlnaServedAddress, isDlnaPeer } from './DlnaNetworkAddress';
 import { resolveDlnaRoute } from './DlnaRoute';
 import { DLNA_SOAP_BODY_LIMIT } from './DlnaSoapRequest';
 import { CONNECTION_MANAGER_SCPD, CONTENT_DIRECTORY_SCPD, buildDeviceDescription } from './DlnaDescriptionXml';
@@ -9,8 +9,8 @@ import { CONNECTION_MANAGER_SCPD, CONTENT_DIRECTORY_SCPD, buildDeviceDescription
 export interface DlnaHttpHandlerOptions {
     // この待受の "IP:port"。Host ヘッダーがこれと一致しない要求は 403 にする
     host: string;
-    // true なら host との一致ではなく、IPv4 の直書きであることを求める (0.0.0.0 で待ち受けるとき)
-    allowAnyIpv4Host?: boolean;
+    // 実際に待ち受ける宅内 IPv4 とネットマスク
+    servedAddress: DlnaServedAddress;
     udn: string;
     friendlyName: string;
     soap: DlnaSoapController;
@@ -31,9 +31,9 @@ export const createDlnaHttpHandler = (options: DlnaHttpHandlerOptions): http.Req
             const host = req.headers.host;
             const isAllowed =
                 typeof host === 'string' &&
-                (options.allowAnyIpv4Host === true
-                    ? isIpv4Host(host)
-                    : host.toLowerCase() === options.host.toLowerCase());
+                host.toLowerCase() === options.host.toLowerCase() &&
+                isDlnaPeer(req.socket.remoteAddress, options.servedAddress) &&
+                !Object.keys(req.headers).some(key => /^(forwarded|x-forwarded-|cf-|x-real-ip|via)/i.test(key));
             if (isAllowed === false) {
                 return sendText(req, res, 403, 'Forbidden');
             }
@@ -61,6 +61,9 @@ export const createDlnaHttpHandler = (options: DlnaHttpHandlerOptions): http.Req
                     return await handleControl(req, res, route.service, options);
                 case 'event':
                     return sendText(req, res, 404, 'Not Found');
+                case 'live':
+                    if (!isRead) return sendText(req, res, 405, 'Method Not Allowed');
+                    return await options.streamer.live.serve(req, res, route.channelId);
                 case 'media':
                     if (isRead === false) return sendText(req, res, 404, 'Not Found');
                     return await options.streamer.serveMedia(req, res, route.videoFileId);
@@ -105,7 +108,7 @@ const handleControl = async (
         soapActionHeader: typeof req.headers.soapaction === 'string' ? req.headers.soapaction : undefined,
         contentType: req.headers['content-type'],
         body,
-        // 検証済みの Host を使う。0.0.0.0 やポート転送でも、その機器から届く URL になる
+        // 待受アドレスと一致した検証済みの Host を使う
         baseUrl: `http://${req.headers.host}`,
     });
     res.statusCode = reply.status;

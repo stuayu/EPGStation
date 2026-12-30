@@ -61,9 +61,15 @@ function makeFailingRestoreConnection() {
                 update: async () => {},
                 delete: async () => {},
             },
-            startTransaction: async () => {},
-            commitTransaction: async () => {},
-            rollbackTransaction: async () => {
+            isTransactionActive: false,
+            async startTransaction() {
+                this.isTransactionActive = true;
+            },
+            async commitTransaction() {
+                this.isTransactionActive = false;
+            },
+            async rollbackTransaction() {
+                this.isTransactionActive = false;
                 rollbackCalls.push(true);
             },
             release: async () => {},
@@ -315,9 +321,15 @@ function makeFailingSeriesRestoreConnection() {
                 }),
                 insert: async () => {},
             },
-            startTransaction: async () => {},
-            commitTransaction: async () => {},
-            rollbackTransaction: async () => {
+            isTransactionActive: false,
+            async startTransaction() {
+                this.isTransactionActive = true;
+            },
+            async commitTransaction() {
+                this.isTransactionActive = false;
+            },
+            async rollbackTransaction() {
+                this.isTransactionActive = false;
                 rollbackCalls.push(true);
             },
             release: async () => {},

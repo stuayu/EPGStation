@@ -35,13 +35,14 @@ function toSectionPayload(section) {
 /**
  * PMT PID を 1 つ持つ PAT
  */
-function makePat(pmtPid) {
+function makePat(pmtPid, version = 0) {
     // table_id(1) + section_length(2) + [tsid(2) version(1) section(1) last(1)] + program(4) + CRC(4)
     const section = Buffer.alloc(16, 0x00);
     section[0] = 0x00; // table_id: PAT
     const sectionLength = section.length - 3;
     section[1] = 0xb0 | ((sectionLength >> 8) & 0x0f);
     section[2] = sectionLength & 0xff;
+    section[5] = 0xc1 | ((version & 0x1f) << 1); // current_next_indicator = 1
     // program_number = 1 (0 は network PID なので読み飛ばされる)
     section[8] = 0x00;
     section[9] = 0x01;
@@ -54,13 +55,16 @@ function makePat(pmtPid) {
 /**
  * stream_type を 1 つ持つ PMT
  */
-function makePmt(streamType, elementaryPid) {
+function makePmt(streamType, elementaryPid, version = 0) {
     // header(12) + stream(5) + CRC(4)
     const section = Buffer.alloc(21, 0x00);
     section[0] = 0x02; // table_id: PMT
     const sectionLength = section.length - 3;
     section[1] = 0xb0 | ((sectionLength >> 8) & 0x0f);
     section[2] = sectionLength & 0xff;
+    section[3] = 0x00;
+    section[4] = 0x01;
+    section[5] = 0xc1 | ((version & 0x1f) << 1); // current_next_indicator = 1
     section[10] = 0xf0; // program_info_length = 0
     section[11] = 0x00;
     section[12] = streamType;
@@ -99,6 +103,9 @@ function makeLargePmt(streamType, elementaryPid, dummyStreamCount) {
     const sectionLength = section.length - 3;
     section[1] = 0xb0 | ((sectionLength >> 8) & 0x0f);
     section[2] = sectionLength & 0xff;
+    section[3] = 0x00;
+    section[4] = 0x01;
+    section[5] = 0xc1;
     section[10] = 0xf0;
     section[11] = 0x00;
 
@@ -160,13 +167,29 @@ function makePes(pts, tag, options = {}) {
     header[12] = (pts / 0x80) & 0xff;
     header[13] = (((pts & 0x7f) << 1) | 0x01) & 0xff;
 
-    const body =
-        options.padding === true ? Buffer.concat([Buffer.alloc(5, 0x00), tag]) : tag;
+    const body = options.padding === true ? Buffer.concat([Buffer.alloc(5, 0x00), tag]) : tag;
     const packetLength = 3 + 5 + body.length;
     header[4] = (packetLength >> 8) & 0xff;
     header[5] = packetLength & 0xff;
 
     return Buffer.concat([header, body]);
+}
+
+/**
+ * PES を 184 byte の TS payload に分割する
+ */
+function packetizePes(pid, pes) {
+    const packets = [];
+    for (let offset = 0; offset < pes.length; offset += PACKET_SIZE - 4) {
+        packets.push(makePacket(pid, offset === 0, pes.subarray(offset, offset + PACKET_SIZE - 4)));
+    }
+    return packets;
+}
+
+function writePacket(extractor, packet) {
+    return new Promise((resolve, reject) => {
+        extractor.write(packet, error => (error ? reject(error) : resolve()));
+    });
 }
 
 /**
@@ -387,5 +410,98 @@ test('PID を検出したときはログを残す', async () => {
     assert.equal(
         messages.some(message => message.includes(String(METADATA_PID))),
         true,
+    );
+});
+
+test('長さ不定の異常 PES はメモリ上限で破棄し、次の正常 PES から再開する', async () => {
+    const extractor = new AribId3Extractor(null);
+    const detected = [];
+    extractor.on('id3', metadata => detected.push(metadata));
+    extractor.on('data', () => {});
+
+    await writePacket(extractor, makePacket(0x0000, true, toSectionPayload(makePat(PMT_PID))));
+    await writePacket(
+        extractor,
+        makePacket(PMT_PID, true, toSectionPayload(makePmt(STREAM_TYPE_METADATA, METADATA_PID))),
+    );
+
+    const malformedPes = makePes(100, Buffer.alloc(128, 0x41));
+    malformedPes[4] = 0;
+    malformedPes[5] = 0;
+    for (const packet of packetizePes(METADATA_PID, malformedPes)) await writePacket(extractor, packet);
+    for (let index = 0; index < 600; index++) {
+        await writePacket(extractor, makePacket(METADATA_PID, false, Buffer.alloc(PACKET_SIZE - 4, 0x41)));
+    }
+
+    const pending = extractor.pesBuffers.get(METADATA_PID);
+    assert.ok(
+        pending === undefined || pending.length <= AribId3Extractor.MAX_PES_BUFFER_SIZE,
+        `pending PES buffer exceeded its cap: ${pending?.length} bytes`,
+    );
+
+    const validTag = makeId3Tag(Buffer.from('recovered'));
+    for (const packet of packetizePes(METADATA_PID, makePes(90000, validTag))) await writePacket(extractor, packet);
+    assert.deepEqual(
+        detected.map(metadata => metadata.pts),
+        [90000],
+    );
+    assert.deepEqual(detected[0].payload, validTag);
+
+    await new Promise(resolve => extractor.end(resolve));
+});
+
+test('同じ PMT PID の更新で削除された metadata PID は解析を止め、新しい PID を使う', async () => {
+    const oldPid = 0x0100;
+    const newPid = 0x0101;
+    const oldTag = makeId3Tag(Buffer.from('old'));
+    const staleTag = makeId3Tag(Buffer.from('stale'));
+    const newTag = makeId3Tag(Buffer.from('new'));
+    const packets = [
+        makePacket(0x0000, true, toSectionPayload(makePat(PMT_PID))),
+        makePacket(PMT_PID, true, toSectionPayload(makePmt(STREAM_TYPE_METADATA, oldPid, 0))),
+        makePacket(oldPid, true, makePes(1000, oldTag)),
+        makePacket(PMT_PID, true, toSectionPayload(makePmt(STREAM_TYPE_METADATA, newPid, 1))),
+        makePacket(oldPid, true, makePes(2000, staleTag)),
+        makePacket(newPid, true, makePes(3000, newTag)),
+    ];
+
+    const { detected } = await run(packets);
+
+    assert.deepEqual(
+        detected.map(metadata => metadata.pts),
+        [1000, 3000],
+    );
+    assert.deepEqual(
+        detected.map(metadata => metadata.payload),
+        [oldTag, newTag],
+    );
+});
+
+test('PAT の更新で古い PMT PID を忘れて、新しく指定された PMT を追跡する', async () => {
+    const oldPmtPid = PMT_PID;
+    const newPmtPid = 0x1001;
+    const oldMetadataPid = 0x0100;
+    const newMetadataPid = 0x0101;
+    const staleTag = makeId3Tag(Buffer.from('stale'));
+    const newTag = makeId3Tag(Buffer.from('new'));
+    const packets = [
+        makePacket(0x0000, true, toSectionPayload(makePat(oldPmtPid))),
+        makePacket(oldPmtPid, true, toSectionPayload(makePmt(STREAM_TYPE_METADATA, oldMetadataPid, 0))),
+        makePacket(0x0000, true, toSectionPayload(makePat(newPmtPid, 1))),
+        makePacket(oldPmtPid, true, toSectionPayload(makePmt(STREAM_TYPE_METADATA, oldMetadataPid, 0))),
+        makePacket(oldMetadataPid, true, makePes(2000, staleTag)),
+        makePacket(newPmtPid, true, toSectionPayload(makePmt(STREAM_TYPE_METADATA, newMetadataPid, 0))),
+        makePacket(newMetadataPid, true, makePes(3000, newTag)),
+    ];
+
+    const { detected } = await run(packets);
+
+    assert.deepEqual(
+        detected.map(metadata => metadata.pts),
+        [3000],
+    );
+    assert.deepEqual(
+        detected.map(metadata => metadata.payload),
+        [newTag],
     );
 });

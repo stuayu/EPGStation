@@ -239,7 +239,7 @@ export const responseFile = (
         responseHeaders['Content-Type'] = mime;
     }
 
-    const rangeResult = parseByteRangeHeader(req.headers['range'], stat.size);
+    const rangeResult = parseByteRangeHeader(req.method === 'GET' ? req.headers.range : undefined, stat.size);
 
     if (rangeResult.kind === 'none') {
         responseHeaders['Content-Length'] = stat.size;
@@ -300,11 +300,19 @@ export const attachFileStreamLifecycle = (
         if (readable.destroyed === false) readable.destroy();
     };
     readable.on('end', destroy);
-    res.on('close', () => {
+    const onResponseClose = (): void => {
         if (res.writableEnded === false) destroy();
+    };
+    readable.on('error', () => {
+        destroy();
+        if (!res.destroyed && !res.writableEnded) res.destroy();
     });
-    req?.on('aborted', destroy);
-    req?.on('close', destroy);
+    res.once('close', onResponseClose);
+    req?.once('aborted', destroy);
+    readable.once('close', () => {
+        res.off('close', onResponseClose);
+        req?.off('aborted', destroy);
+    });
 };
 
 export const isSecureProtocol = (req: express.Request): boolean => {

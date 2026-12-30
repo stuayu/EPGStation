@@ -14,10 +14,15 @@ class AribId3Extractor extends stream.Transform implements IAribId3Extractor {
     private buffer: Buffer = Buffer.alloc(0);
     private pmtPids: Set<number> = new Set();
     private metadataPids: Set<number> = new Set();
+    private programPmtPids: Map<number, number> = new Map();
+    private patTable: AribId3Extractor.PatTable | null = null;
+    private pmtTables: Map<number, AribId3Extractor.PmtTable> = new Map();
+    private metadataPidsByPmtPid: Map<number, Set<number>> = new Map();
     // 組み立て中の PSI セクション (PMT は複数 TS パケットに分割されることがある)
     private sectionBuffers: Map<number, AribId3Extractor.AssembleBuffer> = new Map();
     // 組み立て中の ID3 timed metadata PES
     private pesBuffers: Map<number, AribId3Extractor.AssembleBuffer> = new Map();
+    private totalPesBufferBytes = 0;
     // 抽出件数。運用時の字幕経路切り分け用
     private extractedCount = 0;
 
@@ -46,6 +51,7 @@ class AribId3Extractor extends stream.Transform implements IAribId3Extractor {
             this.log?.stream.warn(`[AribId3Extractor] TS 解析に失敗しました: ${err.message}`);
         }
         this.buffer = Buffer.alloc(0);
+        this.totalPesBufferBytes = 0;
         callback();
     }
 
@@ -110,7 +116,7 @@ class AribId3Extractor extends stream.Transform implements IAribId3Extractor {
         if (this.pmtPids.has(pid) === true) {
             const section = this.getSection(pid, payload, payloadUnitStartIndicator);
             if (section !== null) {
-                this.parsePmt(section);
+                this.parsePmt(pid, section);
             }
 
             return;
@@ -191,12 +197,34 @@ class AribId3Extractor extends stream.Transform implements IAribId3Extractor {
      * @param section: Buffer
      */
     private parsePat(section: Buffer): void {
-        if (section[0] !== 0x00) {
+        if (section[0] !== 0x00 || section.length < AribId3Extractor.PAT_HEADER_SIZE) {
             return;
         }
 
         const sectionLength = ((section[1] & 0x0f) << 8) | section[2];
-        const end = 3 + sectionLength - 4; // CRC32 を除く
+        if (sectionLength > AribId3Extractor.MAX_SECTION_LENGTH) return;
+        const end = 3 + sectionLength - AribId3Extractor.CRC_SIZE;
+        const versionCurrent = section[5];
+        const sectionNumber = section[6];
+        const lastSectionNumber = section[7];
+        if ((versionCurrent & 0x01) === 0 || end > section.length || sectionNumber > lastSectionNumber) {
+            return;
+        }
+
+        const transportStreamId = (section[3] << 8) | section[4];
+        const version = (versionCurrent >> 1) & 0x1f;
+        let table = this.patTable;
+        if (
+            table === null ||
+            table.transportStreamId !== transportStreamId ||
+            table.version !== version ||
+            table.lastSectionNumber !== lastSectionNumber
+        ) {
+            table = { transportStreamId, version, lastSectionNumber, sections: new Map() };
+            this.patTable = table;
+        }
+
+        const programs = new Map<number, number>();
         for (let i = AribId3Extractor.SECTION_HEADER_SIZE; i + 4 <= end; i += 4) {
             const programNumber = (section[i] << 8) | section[i + 1];
             if (programNumber === 0) {
@@ -205,39 +233,112 @@ class AribId3Extractor extends stream.Transform implements IAribId3Extractor {
             }
 
             const pmtPid = ((section[i + 2] & 0x1f) << 8) | section[i + 3];
-            this.pmtPids.add(pmtPid);
+            programs.set(programNumber, pmtPid);
         }
+        table.sections.set(sectionNumber, programs);
+        if (table.sections.size !== table.lastSectionNumber + 1) {
+            return;
+        }
+
+        const nextProgramPmtPids = new Map<number, number>();
+        for (const sectionPrograms of table.sections.values()) {
+            for (const [programNumber, pmtPid] of sectionPrograms) nextProgramPmtPids.set(programNumber, pmtPid);
+        }
+        const nextPmtPids = new Set(nextProgramPmtPids.values());
+        for (const pmtPid of this.pmtPids) {
+            if (nextPmtPids.has(pmtPid)) continue;
+            this.pmtTables.delete(pmtPid);
+            this.replaceMetadataPids(pmtPid, new Set());
+        }
+        this.programPmtPids = nextProgramPmtPids;
+        this.pmtPids = nextPmtPids;
     }
 
     /**
      * PMT を解析し ID3 timed metadata の PID を記録する
      * @param section: Buffer
      */
-    private parsePmt(section: Buffer): void {
-        if (section[0] !== 0x02) {
+    private parsePmt(pmtPid: number, section: Buffer): void {
+        if (section[0] !== 0x02 || section.length < AribId3Extractor.PMT_HEADER_SIZE) {
             return;
         }
 
         const sectionLength = ((section[1] & 0x0f) << 8) | section[2];
-        const end = 3 + sectionLength - 4; // CRC32 を除く
-        const programInfoLength = ((section[10] & 0x0f) << 8) | section[11];
+        if (sectionLength > AribId3Extractor.MAX_SECTION_LENGTH) return;
+        const end = 3 + sectionLength - AribId3Extractor.CRC_SIZE;
+        const programNumber = (section[3] << 8) | section[4];
+        const versionCurrent = section[5];
+        const sectionNumber = section[6];
+        const lastSectionNumber = section[7];
+        if ((versionCurrent & 0x01) === 0 || end > section.length || sectionNumber > lastSectionNumber) {
+            return;
+        }
 
+        const version = (versionCurrent >> 1) & 0x1f;
+        let table = this.pmtTables.get(pmtPid);
+        if (
+            table === undefined ||
+            table.programNumber !== programNumber ||
+            table.version !== version ||
+            table.lastSectionNumber !== lastSectionNumber
+        ) {
+            table = { programNumber, version, lastSectionNumber, sections: new Map() };
+            this.pmtTables.set(pmtPid, table);
+        }
+
+        const belongsToProgram = [...this.programPmtPids].some(([id, pid]) => id === programNumber && pid === pmtPid);
+        if (belongsToProgram === false) return;
+
+        const sectionMetadataPids = new Set<number>();
+        const programInfoLength = ((section[10] & 0x0f) << 8) | section[11];
         let i = 12 + programInfoLength;
         while (i + 5 <= end) {
             const streamType = section[i];
             const elementaryPid = ((section[i + 1] & 0x1f) << 8) | section[i + 2];
             const esInfoLength = ((section[i + 3] & 0x0f) << 8) | section[i + 4];
 
-            if (
-                streamType === AribId3Extractor.STREAM_TYPE_METADATA &&
-                this.metadataPids.has(elementaryPid) === false
-            ) {
-                this.metadataPids.add(elementaryPid);
-                this.log?.stream.info(`[AribId3Extractor] ID3 timed metadata PID を検出しました: ${elementaryPid}`);
-            }
+            if (streamType === AribId3Extractor.STREAM_TYPE_METADATA) sectionMetadataPids.add(elementaryPid);
 
             i += 5 + esInfoLength;
         }
+        table.sections.set(sectionNumber, sectionMetadataPids);
+        if (table.sections.size !== table.lastSectionNumber + 1) return;
+
+        const nextMetadataPids = new Set<number>();
+        for (const sectionPids of table.sections.values()) {
+            for (const pid of sectionPids) nextMetadataPids.add(pid);
+        }
+        this.replaceMetadataPids(pmtPid, nextMetadataPids);
+    }
+
+    /**
+     * PMT の更新後に metadata PID の集合を置き換え、削除された PID の未完了 PES も破棄する。
+     */
+    private replaceMetadataPids(pmtPid: number, nextPids: Set<number>): void {
+        const previousPids = this.metadataPidsByPmtPid.get(pmtPid) ?? new Set<number>();
+        if (nextPids.size === 0) this.metadataPidsByPmtPid.delete(pmtPid);
+        else this.metadataPidsByPmtPid.set(pmtPid, nextPids);
+
+        for (const pid of previousPids) {
+            if (nextPids.has(pid)) continue;
+            const stillUsed = [...this.metadataPidsByPmtPid.values()].some(pids => pids.has(pid));
+            if (!stillUsed) {
+                this.metadataPids.delete(pid);
+                this.discardPes(pid);
+            }
+        }
+        for (const pid of nextPids) {
+            this.metadataPids.add(pid);
+            this.log?.stream.info(`[AribId3Extractor] ID3 timed metadata PID を検出しました: ${pid}`);
+        }
+    }
+
+    /** 未完了 PES を破棄し、追跡中の総バイト数を調整する。 */
+    private discardPes(pid: number): void {
+        const entry = this.pesBuffers.get(pid);
+        if (entry === undefined) return;
+        this.pesBuffers.delete(pid);
+        this.totalPesBufferBytes -= entry.length;
     }
 
     /**
@@ -251,20 +352,27 @@ class AribId3Extractor extends stream.Transform implements IAribId3Extractor {
             // 前の PES が長さ不定のまま残っていた場合はここで確定させる
             this.flushPes(pid);
             this.pesBuffers.set(pid, {
-                chunks: [Buffer.from(payload)],
-                length: payload.length,
+                chunks: [],
+                length: 0,
                 expected: AribId3Extractor.LENGTH_UNKNOWN,
             });
-        } else {
-            const assembling = this.pesBuffers.get(pid);
-            if (typeof assembling === 'undefined') {
-                return;
-            }
-            assembling.chunks.push(Buffer.from(payload));
-            assembling.length += payload.length;
         }
 
-        const entry = this.pesBuffers.get(pid) as AribId3Extractor.AssembleBuffer;
+        const entry = this.pesBuffers.get(pid);
+        if (entry === undefined) return;
+        const nextLength = entry.length + payload.length;
+        if (
+            nextLength > AribId3Extractor.MAX_PES_BUFFER_SIZE ||
+            this.totalPesBufferBytes + payload.length > AribId3Extractor.MAX_TOTAL_PES_BUFFER_BYTES
+        ) {
+            this.discardPes(pid);
+            this.log?.stream.warn(`[AribId3Extractor] ID3 timed metadata PES を破棄しました: pid=${pid}`);
+            return;
+        }
+
+        entry.chunks.push(Buffer.from(payload));
+        entry.length = nextLength;
+        this.totalPesBufferBytes += payload.length;
 
         // PES_packet_length が判れば、そこまで揃った時点で確定できる。
         // 次の字幕が来るまで待つと表示が 1 つ遅れる (字幕の間隔は数秒〜数十秒あるため実質出ない)
@@ -276,6 +384,13 @@ class AribId3Extractor extends stream.Transform implements IAribId3Extractor {
                 packetLength === 0
                     ? AribId3Extractor.LENGTH_UNDEFINED
                     : AribId3Extractor.PES_HEADER_SIZE + packetLength;
+            if (entry.expected > AribId3Extractor.MAX_PES_BUFFER_SIZE) {
+                this.discardPes(pid);
+                this.log?.stream.warn(
+                    `[AribId3Extractor] ID3 timed metadata PES の宣言長が上限を超えました: pid=${pid}`,
+                );
+                return;
+            }
         }
 
         if (entry.expected > 0 && entry.length >= entry.expected) {
@@ -289,10 +404,10 @@ class AribId3Extractor extends stream.Transform implements IAribId3Extractor {
      */
     private flushPes(pid: number): void {
         const entry = this.pesBuffers.get(pid);
+        if (entry === undefined) return;
         this.pesBuffers.delete(pid);
-        if (typeof entry === 'undefined' || entry.length === 0) {
-            return;
-        }
+        this.totalPesBufferBytes -= entry.length;
+        if (entry.length === 0 || (entry.expected > 0 && entry.length < entry.expected)) return;
 
         const merged = AribId3Extractor.mergeChunks(entry);
         const metadata = parsePes(entry.expected > 0 ? merged.subarray(0, entry.expected) : merged);
@@ -404,6 +519,20 @@ namespace AribId3Extractor {
         expected: number;
     }
 
+    export interface PatTable {
+        transportStreamId: number;
+        version: number;
+        lastSectionNumber: number;
+        sections: Map<number, Map<number, number>>;
+    }
+
+    export interface PmtTable {
+        programNumber: number;
+        version: number;
+        lastSectionNumber: number;
+        sections: Map<number, Set<number>>;
+    }
+
     export const LENGTH_UNKNOWN = -1;
     export const LENGTH_UNDEFINED = -2;
     export const PACKET_SIZE = 188;
@@ -414,6 +543,12 @@ namespace AribId3Extractor {
     export const SECTION_HEADER_SIZE = 8;
     // section_length は table_id(1) + section_length を含む 2 byte の後ろから数える
     export const SECTION_LENGTH_OFFSET = 3;
+    export const PAT_HEADER_SIZE = 8;
+    export const PMT_HEADER_SIZE = 12;
+    export const CRC_SIZE = 4;
+    export const MAX_SECTION_LENGTH = 1021;
+    export const MAX_PES_BUFFER_SIZE = 1024 * 1024;
+    export const MAX_TOTAL_PES_BUFFER_BYTES = 2 * MAX_PES_BUFFER_SIZE;
     export const PES_HEADER_SIZE = 6;
     export const STREAM_ID_PRIVATE_STREAM_1 = 0xbd;
     export const MAX_BUFFER_SIZE = PACKET_SIZE * 1000;

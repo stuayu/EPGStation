@@ -14,17 +14,33 @@ class OfflineStreamSemaphore {
         this.available = limit;
     }
 
-    public async acquire(): Promise<() => void> {
+    public async acquire(signal?: AbortSignal): Promise<() => void> {
+        signal?.throwIfAborted();
         if (this.available === 0) {
-            await new Promise<void>(resolve => this.waiters.push(resolve));
+            await new Promise<void>((resolve, reject) => {
+                const handoff = (): void => {
+                    signal?.removeEventListener('abort', onAbort);
+                    resolve();
+                };
+                const onAbort = (): void => {
+                    const index = this.waiters.indexOf(handoff);
+                    if (index !== -1) this.waiters.splice(index, 1);
+                    reject(signal?.reason);
+                };
+                this.waiters.push(handoff);
+                signal?.addEventListener('abort', onAbort, { once: true });
+            });
+        } else {
+            this.available -= 1;
         }
-        this.available -= 1;
         let released = false;
         return () => {
             if (released === true) return;
             released = true;
-            this.available += 1;
-            this.waiters.shift()?.();
+            // 先頭の待機者へ枠を譲る。起床まで新規要求に空き枠として見せない。
+            const next = this.waiters.shift();
+            if (next === undefined) this.available += 1;
+            else next();
         };
     }
 
@@ -51,6 +67,7 @@ export default class OfflineVideoApiModel implements IOfflineVideoApiModel {
      * @param profile: 録画 HLS の配信プロファイル id
      * @param audioTrack: 保存する音声トラック
      * @param format: Original HEVC を fMP4 へ保存するときの形式
+     * @param signal: 接続が切断されたときに待機を打ち切るシグナル
      * @return Promise<OfflineVideoStreamResult>
      */
     public async startOfflineStream(
@@ -58,6 +75,7 @@ export default class OfflineVideoApiModel implements IOfflineVideoApiModel {
         profile: string,
         audioTrack: apid.AudioTrackSpecifier = 'all',
         format?: apid.OfflineVideoFormat,
+        signal?: AbortSignal,
     ): Promise<OfflineVideoStreamResult> {
         const video = await this.videoFileDB.findId(videoFileId);
         if (video === null) throw new Error('VideoFileIsUndefined');
@@ -73,10 +91,11 @@ export default class OfflineVideoApiModel implements IOfflineVideoApiModel {
             throw new Error('OfflineOriginalProfileUnsupported');
         if (format === 'fmp4' && profile !== 'original-hevc') throw new Error('OfflineFmp4ProfileUnsupported');
 
-        const release = await this.semaphore.acquire();
+        const release = await this.semaphore.acquire(signal);
         let streamId: apid.StreamId | null = null;
         let cleaned = false;
         try {
+            signal?.throwIfAborted();
             const result = await this.streamApi.startRecordedOfflineHLSStream({
                 videoFileId,
                 playPosition: 0,
@@ -84,6 +103,7 @@ export default class OfflineVideoApiModel implements IOfflineVideoApiModel {
                 audioTrack,
             });
             streamId = result.streamId;
+            signal?.throwIfAborted();
             const metadata: apid.OfflineVideoStreamMetadata = {
                 videoFileId,
                 fileSize: Number(video.size),

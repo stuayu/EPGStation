@@ -98,6 +98,10 @@ export default class DlnaMediaServerManageModel implements IDlnaMediaServerManag
                 interface: configuredInterface,
                 udn,
             });
+            if (listening === 0) {
+                this.server = null;
+                return;
+            }
             this.log.system.info(`DLNA MediaServer started on ${listening} address(es)`);
         } catch (err: unknown) {
             this.log.system.error('DLNA MediaServer の起動に失敗しました');
@@ -109,6 +113,10 @@ export default class DlnaMediaServerManageModel implements IDlnaMediaServerManag
      * 待受を閉じる。未開始なら何もしない
      * @return Promise<void>
      */
+    public getActivity(): { live: number; recorded: number } {
+        return this.server?.getActivity() ?? { live: 0, recorded: 0 };
+    }
+
     public async stop(): Promise<void> {
         const server = this.server;
         if (server === null) return;
@@ -135,9 +143,10 @@ const DEFAULT_SCHEDULER: DlnaScheduler = {
  */
 const listIpv4Interfaces = (): DlnaNetworkInterfaceInfo[] => {
     const result: DlnaNetworkInterfaceInfo[] = [];
-    for (const entries of Object.values(os.networkInterfaces())) {
+    for (const [name, entries] of Object.entries(os.networkInterfaces())) {
         for (const entry of entries ?? []) {
             result.push({
+                name,
                 address: entry.address,
                 netmask: entry.netmask,
                 family: entry.family,

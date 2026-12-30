@@ -235,3 +235,26 @@ test('the recording start time falls back to TDT when the EIT has no start time'
     // 番組名も取れない場合はファイル名を使う
     assert.equal(recorded.name, 'sample');
 });
+
+test('a collided destination sidecar remains untouched and the original evidence is retained', async t => {
+    const dir = mkTmpDir();
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const uploaded = path.join(dir, 'uploaded.ts');
+    const evidence = path.join(dir, 'uploaded.cm-detection.json');
+    const existing = path.join(dir, 'sample.cm-detection.json');
+    const sourceData = { videoFileName: 'uploaded.ts', chapterWritten: true };
+    const existingData = { videoFileName: 'protected.ts', chapterWritten: true };
+    fs.writeFileSync(uploaded, 'recording');
+    fs.writeFileSync(evidence, JSON.stringify(sourceData));
+    fs.writeFileSync(existing, JSON.stringify(existingData));
+    const { model } = buildModel({ dir });
+    await model.addUploadedVideoFile({
+        parentDirectoryName: 'recorded',
+        viewName: 'sample.ts',
+        fileType: 'ts',
+        fileName: 'sample.ts',
+        filePath: uploaded,
+    });
+    assert.deepEqual(JSON.parse(fs.readFileSync(existing, 'utf8')), existingData);
+    assert.deepEqual(JSON.parse(fs.readFileSync(evidence, 'utf8')), sourceData);
+});

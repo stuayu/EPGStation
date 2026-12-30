@@ -4,6 +4,7 @@ export interface DlnaNetworkInterfaceInfo {
     netmask: string;
     family: string | number;
     internal: boolean;
+    name?: string;
 }
 
 /** 待ち受けに使う IPv4 と、そのサブネット判定に使うネットマスク (不明なら null) */
@@ -11,23 +12,6 @@ export interface DlnaServedAddress {
     address: string;
     netmask: string | null;
 }
-
-/** 全アドレスで待ち受ける指定 */
-export const DLNA_ANY_ADDRESS = '0.0.0.0';
-
-/**
- * Host ヘッダーが IPv4 の直書き (ポートは任意) か。
- * DNS rebinding にはホスト名が要るため、0.0.0.0 で待ち受けるときは IPv4 の直書きだけを受け付ける
- * (Docker のポート転送では、待受アドレスとも待受ポートとも一致しない Host が届く)
- * @param host: string
- * @return boolean
- */
-export const isIpv4Host = (host: string): boolean => {
-    const match = /^([0-9.]+)(?::(\d{1,5}))?$/.exec(host);
-    if (match === null || ipv4ToInt(match[1]) === null) return false;
-
-    return match[2] === undefined || (Number(match[2]) >= 1 && Number(match[2]) <= 65535);
-};
 
 const IPV4_PATTERN = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
@@ -75,54 +59,61 @@ export const isPrivateIpv4 = (ip: string): boolean => {
     return first === 192 && second === 168;
 };
 
-/**
- * 待受に指定できる IPv4 か (0.0.0.0/8・マルチキャスト以上を除く)
- * @param ip: string
- * @return boolean
- */
-export const isServableIpv4 = (ip: string): boolean => {
-    const value = ipv4ToInt(ip);
-    if (value === null) return false;
-    const first = value >>> 24;
-
-    return first >= 1 && first <= 223;
-};
-
 const isIpv4Family = (family: string | number): boolean => family === 'IPv4' || family === 4;
 
-/**
- * 待ち受けるアドレスを決める。
- * - configured が null: 非ループバックのプライベート IPv4 すべて
- * - configured がある: その IPv4 だけ (OS に無ければ netmask 不明のまま返し、待受失敗としてログに残す)
- * @param interfaces: DlnaNetworkInterfaceInfo[] os.networkInterfaces() の平坦化
- * @param configured: string | null
- * @return DlnaServedAddress[]
- */
+// 自動選択では物理 LAN と判断できる OS の一般的な名前のみを利用する。
+const KNOWN_LAN =
+    /^(?:en[opxs]?\d[\w.-]*|eth\d+|em\d+|wl(?:an|p)\d[\w.-]*|ethernet(?: \d+)?|wi-fi(?: \d+)?|イーサネット(?: \d+)?|ローカル エリア接続(?: \d+)?)$/i;
+const VIRTUAL =
+    /(?:tailscale|wireguard|wintun|vpn|hyper-v|vethernet|virtual|utun|tap|tunnel|docker|veth|vmnet|bridge|awdl|llw|zerotier|vbox)/i;
+
+const isPrivateSubnetHost = (address: string, netmask: string): boolean => {
+    if (!isPrivateIpv4(address)) return false;
+    const own = ipv4ToInt(address);
+    const prefix = netmaskPrefixLength(netmask);
+    if (own === null || prefix === null || prefix > 30) return false;
+    const first = own >>> 24;
+    const required = first === 10 ? 8 : first === 172 ? 12 : 16;
+    if (prefix < required) return false;
+    const hostMask = 0xffffffff >>> prefix;
+    const host = own & hostMask;
+    return host !== 0 && host !== hostMask;
+};
+
+/** 選択された宅内 IPv4 一つだけ。自動選択は候補を一意に決められない場合は失敗する。 */
 export const selectServedAddresses = (
     interfaces: DlnaNetworkInterfaceInfo[],
     configured: string | null,
 ): DlnaServedAddress[] => {
-    const ipv4 = interfaces.filter(item => isIpv4Family(item.family));
-    const result: DlnaServedAddress[] = [];
-    const seen = new Set<string>();
-
-    if (configured !== null) {
-        // 0.0.0.0 は HTTP の待受にだけ使い、告知 (LOCATION) には実際の LAN 側アドレスを使う
-        if (configured === DLNA_ANY_ADDRESS) return selectServedAddresses(interfaces, null);
-        if (isServableIpv4(configured) === false) return result;
-        const found = ipv4.find(item => item.address === configured);
-        result.push({ address: configured, netmask: found?.netmask ?? null });
-        return result;
+    // 明示した loopback はローカル単体利用・試験のみ。自動選択しない。
+    if (configured === '127.0.0.1') {
+        const local = interfaces.find(
+            item => item.internal && isIpv4Family(item.family) && item.address === configured,
+        );
+        return local === undefined ? [] : [{ address: local.address, netmask: local.netmask }];
     }
+    const eligible = interfaces.filter(
+        item =>
+            isIpv4Family(item.family) &&
+            !item.internal &&
+            !VIRTUAL.test(item.name ?? '') &&
+            isPrivateSubnetHost(item.address, item.netmask) &&
+            (configured !== null ? item.address === configured : KNOWN_LAN.test(item.name ?? '')),
+    );
+    if (eligible.length !== 1) return [];
+    return [{ address: eligible[0].address, netmask: eligible[0].netmask }];
+};
 
-    for (const item of ipv4) {
-        if (item.internal || isPrivateIpv4(item.address) === false) continue;
-        if (seen.has(item.address)) continue;
-        seen.add(item.address);
-        result.push({ address: item.address, netmask: item.netmask });
-    }
-
-    return result;
+/** TCP の真の送信元が宅内の同一サブネットか。転送ヘッダーは判定に使わない。 */
+export const isDlnaPeer = (peer: string | undefined, own: DlnaServedAddress): boolean => {
+    if (peer === undefined || own.netmask === null) return false;
+    const address = peer.startsWith('::ffff:') ? peer.slice(7) : peer;
+    if (own.address === '127.0.0.1') return address === own.address;
+    return (
+        isPrivateSubnetHost(address, own.netmask) &&
+        isPrivateSubnetHost(own.address, own.netmask) &&
+        pickLocationAddress(address, [own]) === own.address
+    );
 };
 
 /**
@@ -134,14 +125,20 @@ export const selectServedAddresses = (
  */
 export const pickLocationAddress = (senderIp: string, served: DlnaServedAddress[]): string | null => {
     const sender = ipv4ToInt(senderIp);
-    if (sender === null) return null;
+    if (sender === null || !isPrivateIpv4(senderIp)) return null;
 
     let best: { address: string; prefix: number } | null = null;
     for (const item of served) {
         if (item.netmask === null) continue;
         const prefix = netmaskPrefixLength(item.netmask);
         const own = ipv4ToInt(item.address);
-        if (prefix === null || own === null) continue;
+        if (
+            prefix === null ||
+            own === null ||
+            !isPrivateSubnetHost(item.address, item.netmask) ||
+            !isPrivateSubnetHost(senderIp, item.netmask)
+        )
+            continue;
         const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
         if ((sender & mask) >>> 0 !== (own & mask) >>> 0) continue;
         if (best === null || prefix > best.prefix) best = { address: item.address, prefix };

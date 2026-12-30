@@ -534,6 +534,12 @@ class SeriesView extends Vue {
     offset = 0;
     limit = 30;
     loading = false;
+    // 一覧取得の要求番号。検索条件・ページ・画面遷移が重なったとき、遅れて届いた古い応答で新しい結果を上書きしないために使う
+    private listRequestSeq = 0;
+    // URL query の変化ごとの番号。nextTick を挟んだあとで、古い遷移が取得の開始・完了通知を行わないために使う
+    private routeSeq = 0;
+    // アンマウント後は一覧・マージの要求を開始も反映もしない
+    private isUnmounted = false;
 
     sort: apid.SeriesSortKey = 'updatedAt';
     order: 'asc' | 'desc' = 'desc';
@@ -708,6 +714,9 @@ class SeriesView extends Vue {
     // 統合先の選択肢。選択したシリーズ + 前方一致候補 + キーワード検索結果をまとめたもの
     mergeCandidates: MergeTargetOption[] = [];
     loadingMergeCandidates = false;
+    // マージダイアログを開いた回数と、キーワード検索の要求番号。開き直し・連続検索で古い応答を候補へ混ぜないために使う
+    private mergeDialogSeq = 0;
+    private mergeSearchSeq = 0;
     merging = false;
     refreshing = false;
 
@@ -754,11 +763,47 @@ class SeriesView extends Vue {
     @Watch('$route', { immediate: true, deep: true })
     public onUrlChange(): void {
         this.applyQuery();
+        // 遷移前の条件で進行中の一覧・マージ要求は、この遷移の結果で置き換わるので無効化する
+        this.invalidateListRequests();
+        this.invalidateMergeRequests();
+        const routeSeq = ++this.routeSeq;
         this.$nextTick(async () => {
+            // nextTick までの間に別の遷移・アンマウントがあれば、古い遷移の取得は開始しない
+            if (this.isCurrentRoute(routeSeq) === false) return;
             await this.load();
+            // 取得中に別の遷移があれば、スクロール位置復元の完了通知は最新の遷移に任せる
+            if (this.isCurrentRoute(routeSeq) === false) return;
             // スクロール位置復元のためデータ取得完了を通知する
             await this.scrollState.emitDoneGetData();
         });
+    }
+
+    public beforeUnmount(): void {
+        this.isUnmounted = true;
+        ++this.routeSeq;
+        this.invalidateListRequests();
+        this.invalidateMergeRequests();
+    }
+
+    private isCurrentRoute(routeSeq: number): boolean {
+        return this.isUnmounted === false && routeSeq === this.routeSeq;
+    }
+
+    /**
+     * 進行中の一覧取得の結果を捨てる。読み込み表示もここで消す (後続の要求が立て直す)
+     */
+    private invalidateListRequests(): void {
+        ++this.listRequestSeq;
+        this.loading = false;
+    }
+
+    /**
+     * 進行中のマージ候補の取得・キーワード検索の結果を捨てる
+     */
+    private invalidateMergeRequests(): void {
+        ++this.mergeDialogSeq;
+        ++this.mergeSearchSeq;
+        this.loadingMergeCandidates = false;
     }
 
     async loadSeasons(): Promise<void> {
@@ -771,6 +816,8 @@ class SeriesView extends Vue {
     }
 
     async load() {
+        if (this.isUnmounted === true) return;
+        const seq = ++this.listRequestSeq;
         this.loading = true;
         try {
             const [seasonYear, seasonName] = (this.season ?? '').split(':');
@@ -786,6 +833,8 @@ class SeriesView extends Vue {
                 origin: this.origin ?? undefined,
                 hasMissing: this.hasMissing,
             });
+            // 応答を待つ間に後の要求が出ていたら、この結果は古い条件のものなので捨てる (ページ位置の補正も最新の応答だけで行う)
+            if (seq !== this.listRequestSeq) return;
             const safeOffset = resolveSafePageOffset(this.offset, this.limit, x.total);
             if (safeOffset !== this.offset) {
                 await this.$router.replace({
@@ -798,9 +847,12 @@ class SeriesView extends Vue {
             this.total = x.total;
         } catch (err) {
             console.error(err);
+            // 古い要求の失敗は最新の一覧と無関係なので、利用者へ通知しない
+            if (seq !== this.listRequestSeq) return;
             this.snackbarState.open({ color: 'error', text: 'シリーズ一覧の取得に失敗しました' });
         } finally {
-            this.loading = false;
+            // 読み込み表示は最新の要求だけが消す (古い要求が先に終わっても最新の結果を待たせない)
+            if (seq === this.listRequestSeq) this.loading = false;
         }
     }
 
@@ -994,6 +1046,8 @@ class SeriesView extends Vue {
      */
     async openMergeDialog(): Promise<void> {
         if (this.selectedIds.length === 0) return;
+        // 開き直したら、前の回の候補取得は結果を捨てる (統合先の選択を古い候補で上書きしないため)
+        const session = ++this.mergeDialogSeq;
         this.mergeToKeyword = '';
         this.mergeToId = null;
         this.mergeCandidates = this.items
@@ -1008,22 +1062,27 @@ class SeriesView extends Vue {
             const results = await Promise.all(
                 lookupIds.map(id => this.api.getMergeCandidates(id).catch(() => null)),
             );
-            for (const result of results) {
-                if (result === null) continue;
-                for (const c of result.candidates) {
-                    this.addMergeCandidate({
-                        id: c.seriesId,
-                        title: c.title,
-                        origin: c.origin,
-                        recordedCount: c.recordedCount,
-                    });
+            if (session === this.mergeDialogSeq) {
+                for (const result of results) {
+                    if (result === null) continue;
+                    for (const c of result.candidates) {
+                        this.addMergeCandidate({
+                            id: c.seriesId,
+                            title: c.title,
+                            origin: c.origin,
+                            recordedCount: c.recordedCount,
+                        });
+                    }
                 }
             }
         } catch (err) {
             console.error(err);
         } finally {
-            this.loadingMergeCandidates = false;
-            this.mergeToId = this.pickDefaultMergeTarget();
+            if (session === this.mergeDialogSeq) {
+                this.loadingMergeCandidates = false;
+                // 読み込み中に利用者が統合先を選んでいたら、既定値でその選択を上書きしない
+                if (this.mergeToId === null) this.mergeToId = this.pickDefaultMergeTarget();
+            }
         }
     }
 
@@ -1049,9 +1108,14 @@ class SeriesView extends Vue {
      */
     async searchMergeTarget(): Promise<void> {
         if (this.mergeToKeyword.trim() === '') return;
+        const session = this.mergeDialogSeq;
+        const seq = ++this.mergeSearchSeq;
+        // 連続で検索したときや、ダイアログを開き直したあとの応答は候補へ混ぜない
+        const isCurrent = (): boolean => session === this.mergeDialogSeq && seq === this.mergeSearchSeq;
         this.loadingMergeCandidates = true;
         try {
             const x = await this.api.list({ keyword: this.mergeToKeyword, offset: 0, limit: 50 });
+            if (isCurrent() === false) return;
             for (const item of x.items) {
                 this.addMergeCandidate({
                     id: item.id,
@@ -1062,9 +1126,11 @@ class SeriesView extends Vue {
             }
         } catch (err) {
             console.error(err);
-            this.snackbarState.open({ color: 'error', text: 'シリーズの検索に失敗しました' });
+            if (isCurrent() === true) {
+                this.snackbarState.open({ color: 'error', text: 'シリーズの検索に失敗しました' });
+            }
         } finally {
-            this.loadingMergeCandidates = false;
+            if (isCurrent() === true) this.loadingMergeCandidates = false;
         }
     }
 

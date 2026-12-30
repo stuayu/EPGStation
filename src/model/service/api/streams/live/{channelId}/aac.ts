@@ -3,6 +3,7 @@ import { beginPlaybackSession, failPlaybackSession } from '../../../../../api/st
 import IStreamApiModel, { StreamResponse } from '../../../../../api/stream/IStreamApiModel';
 import container from '../../../../../ModelContainer';
 import * as api from '../../../../api';
+import DirectStreamKeep from '../../../../stream/util/DirectStreamKeep';
 
 /**
  * ライブ音声を ADTS 形式の AAC として配信する
@@ -12,23 +13,13 @@ import * as api from '../../../../api';
 export const get: Operation = async (req, res) => {
     const streamApiModel = container.get<IStreamApiModel>('IStreamApiModel');
     let result: StreamResponse | undefined;
-    let keepTimer: ReturnType<typeof setInterval> | undefined;
-    let closed = false;
-    let stopped = false;
-    const stop = async () => {
-        if (typeof keepTimer !== 'undefined') clearInterval(keepTimer);
-        if (typeof result === 'undefined' || stopped) return;
-        stopped = true;
-        await streamApiModel.stop(result.streamId, true, 'client-close');
-    };
-    const stopSafely = () => {
-        void stop().catch(() => undefined);
-    };
+    const lifecycle = new DirectStreamKeep(streamApiModel);
     res.once('close', () => {
-        closed = true;
-        stopSafely();
+        void lifecycle.closeSafely();
     });
-    res.once('finish', stopSafely);
+    res.once('finish', () => {
+        void lifecycle.closeSafely();
+    });
 
     const query = api.parseAudioOnlyQuery(req, res);
     if (query === null) return;
@@ -43,27 +34,17 @@ export const get: Operation = async (req, res) => {
             bitrate: query.bitrate,
         });
         result = started;
-        if (closed) {
-            await stop();
-            return;
-        }
-        keepTimer = setInterval(() => {
-            try {
-                streamApiModel.keep(started.streamId);
-            } catch {
-                if (keepTimer) clearInterval(keepTimer);
-            }
-        }, 10 * 1000);
+        if ((await lifecycle.start(started.streamId)) === false) return;
     } catch (err: unknown) {
         failPlaybackSession(playbackSession);
+        if (lifecycle.isClosed === true) return;
         api.responseStreamStartError(res, err);
         return;
     }
-    if (typeof result === 'undefined') return;
+    if (typeof result === 'undefined' || lifecycle.isClosed === true) return;
     res.setHeader('Content-Type', 'audio/aac');
     res.status(200);
     const end = () => {
-        stopSafely();
         res.end();
     };
     result.stream.once('end', end);

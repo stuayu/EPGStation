@@ -1,3 +1,5 @@
+import type { QueryRunner } from 'typeorm';
+import { withRestoreTransaction } from '../../DBRestoreUtil';
 import { inject, injectable } from 'inversify';
 import {
     FindOptionsWhere,
@@ -49,38 +51,18 @@ export default class ReserveDB implements IReserveDB {
      * @param items: Reserve[]
      * @return Promise<void>
      */
-    public async restore(items: Reserve[]): Promise<void> {
-        // get queryRunner
-        const connection = await this.op.getConnection();
-        const queryRunner = connection.createQueryRunner();
-
-        // start transaction
-        await queryRunner.startTransaction();
-
-        let hasError = false;
+    public async restore(items: Reserve[], sharedRunner?: QueryRunner): Promise<void> {
         try {
-            // 削除
-            await queryRunner.manager.createQueryBuilder().delete().from(Reserve).execute();
-
-            // 挿入処理
-            for (const item of items) {
-                await queryRunner.manager.insert(Reserve, item);
-            }
-            await queryRunner.commitTransaction();
-        } catch (err: any) {
+            await withRestoreTransaction(this.op, sharedRunner, async queryRunner => {
+                await queryRunner.manager.createQueryBuilder().delete().from(Reserve).execute();
+                for (const item of items) await queryRunner.manager.insert(Reserve, item);
+            });
+        } catch (error) {
             this.log.system.error(`ReserveDB.restore error: failed to restore ${items.length} items`);
-            this.log.system.error(err);
-            hasError = err;
-            await queryRunner.rollbackTransaction();
-        } finally {
-            await queryRunner.release();
-        }
-
-        if (hasError) {
-            throw new Error('restore error');
+            this.log.system.error(error);
+            throw new Error('restore error', { cause: error });
         }
     }
-
     /**
      * 1つだけ挿入
      * @param reserve: Reserve

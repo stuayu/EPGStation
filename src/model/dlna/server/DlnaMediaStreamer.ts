@@ -1,3 +1,4 @@
+import DlnaLiveStreamer from './DlnaLiveStreamer';
 import * as fs from 'fs';
 import * as http from 'http';
 import { Readable } from 'stream';
@@ -28,6 +29,7 @@ const DEFAULT_FILE_SYSTEM: DlnaFileSystem = {
  * Range は parseByteRangeHeader で検証して 200 / 206 / 416 を返し、切断時は読み出しを止める
  */
 export default class DlnaMediaStreamer {
+    public readonly live: DlnaLiveStreamer;
     private readonly library: IDlnaLibrary;
     private readonly limiter: DlnaStreamLimiter;
     private readonly fileSystem: DlnaFileSystem;
@@ -37,6 +39,7 @@ export default class DlnaMediaStreamer {
      */
     constructor(options: DlnaMediaStreamerOptions) {
         this.library = options.library;
+        this.live = new DlnaLiveStreamer(options.library, options.limiter);
         this.limiter = options.limiter;
         this.fileSystem = options.fileSystem ?? DEFAULT_FILE_SYSTEM;
     }
@@ -81,7 +84,7 @@ export default class DlnaMediaStreamer {
         res.setHeader('transferMode.dlna.org', 'Streaming');
         res.setHeader('contentFeatures.dlna.org', 'DLNA.ORG_OP=01;DLNA.ORG_CI=0');
 
-        const range = parseByteRangeHeader(req.headers.range, size);
+        const range = parseByteRangeHeader(req.method === 'GET' ? req.headers.range : undefined, size);
         const headOnly = req.method === 'HEAD';
 
         if (range.kind === 'unsatisfiable') {
@@ -106,10 +109,6 @@ export default class DlnaMediaStreamer {
         res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
         res.setHeader('Content-Length', end - start + 1);
         res.statusCode = 206;
-        if (headOnly) {
-            res.end();
-            return;
-        }
         return this.pipeFile(res, item.filePath, { start, end });
     }
 

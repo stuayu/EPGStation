@@ -336,9 +336,12 @@ export default class OfflineVideos {
     }
 
     public static async delete(video: OfflineVideoRecord): Promise<void> {
-        await OfflineVideoStorage.delete(video);
-        this.savedVideoIndex = null;
-        this.eventTarget.dispatchEvent(new Event('change'));
+        try {
+            await OfflineVideoStorage.delete(video);
+        } finally {
+            this.savedVideoIndex = null;
+            this.eventTarget.dispatchEvent(new Event('change'));
+        }
     }
 
     /** 保存済み動画へ再生時に解決した実況パラメータを書き戻す。 */

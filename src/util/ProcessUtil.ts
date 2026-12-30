@@ -4,7 +4,14 @@ import * as path from 'path';
 
 type WritableError = NodeJS.ErrnoException & { code?: string };
 
+const processGroups = new WeakSet<ChildProcess>();
+
 namespace ProcessUtil {
+    const SIGINT_EXIT_WAIT_MS = 5_000;
+    const SIGTERM_EXIT_WAIT_MS = 1_000;
+    const SIGKILL_EXIT_WAIT_MS = 1_000;
+    const MAX_PRE_SIGNAL_WAIT_MS = 60_000;
+
     /**
      * 子プロセス stdin の終了競合で発生する EPIPE を、プロセス全体の uncaughtException にしない。
      * @param stdin: 子プロセス stdin
@@ -18,6 +25,11 @@ namespace ProcessUtil {
         });
     };
 
+    /** POSIX shell pipeline の子は独立 process group に属する。 */
+    export const trackProcessGroup = (child: ChildProcess): void => {
+        if (process.platform !== 'win32') processGroups.add(child);
+    };
+
     /**
      * セットしたプロセスを前処理をしてから殺す
      * @param child: ChildProcess
@@ -26,43 +38,107 @@ namespace ProcessUtil {
     export const kill = (child: ChildProcess, wait = 500, exitWait = 0): Promise<void> => {
         return new Promise<void>((resolve: () => void, reject: (err: Error) => void) => {
             try {
+                const groupKillEnabled = processGroups.has(child) && process.platform !== 'win32';
+                const hasExited = (): boolean =>
+                    (child.exitCode !== null && typeof child.exitCode !== 'undefined') ||
+                    (child.signalCode !== null && typeof child.signalCode !== 'undefined');
+                const processGroupExists = (): boolean => {
+                    if (!groupKillEnabled || child.pid === undefined) return !hasExited();
+                    try {
+                        process.kill(-child.pid, 0);
+                        return true;
+                    } catch (error) {
+                        if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+                        if ((error as NodeJS.ErrnoException).code === 'EPERM') return true;
+                        throw error;
+                    }
+                };
+                const targetExists = (): boolean => (groupKillEnabled ? processGroupExists() : !hasExited());
+                if (targetExists() === false) {
+                    resolve();
+                    return;
+                }
+
                 let settled = false;
-                let exitTimer: ReturnType<typeof setTimeout> | null = null;
+                let timer: ReturnType<typeof setTimeout> | null = null;
+                let lastSignalError: Error | null = null;
                 const finish = (): void => {
                     if (settled === true) return;
                     settled = true;
-                    if (exitTimer !== null) clearTimeout(exitTimer);
+                    if (timer !== null) clearTimeout(timer);
                     child.removeListener('exit', onExit);
                     resolve();
                 };
-                const onExit = (): void => finish();
-                if (exitWait > 0) child.once('exit', onExit);
-                if (child.stdin !== null) {
-                    child.stdin.end();
-                }
-                if (child.stdout !== null) {
-                    child.stdout.unpipe();
-                    child.stdout.destroy();
-                    child.stdout.removeAllListeners('data');
-                }
-                if (child.stderr !== null) {
-                    child.stderr.unpipe();
-                    child.stderr.destroy();
-                    child.stderr.removeAllListeners('data');
+                const fail = (error: Error): void => {
+                    if (settled === true) return;
+                    settled = true;
+                    if (timer !== null) clearTimeout(timer);
+                    child.removeListener('exit', onExit);
+                    reject(error);
+                };
+                const onExit = (): void => {
+                    if (targetExists() === false) finish();
+                };
+                child.once('exit', onExit);
+                try {
+                    if (child.stdin !== null) {
+                        child.stdin.end();
+                    }
+                    if (child.stdout !== null) {
+                        child.stdout.unpipe();
+                        child.stdout.destroy();
+                        child.stdout.removeAllListeners('data');
+                    }
+                    if (child.stderr !== null) {
+                        child.stderr.unpipe();
+                        child.stderr.destroy();
+                        child.stderr.removeAllListeners('data');
+                    }
+                } catch (error) {
+                    fail(error instanceof Error ? error : new Error(String(error)));
+                    return;
                 }
 
-                setTimeout(() => {
+                const sendSignal = (signal: NodeJS.Signals, nextWait: number, next: () => void): void => {
                     if (settled === true) return;
-                    if (exitWait > 0) {
-                        exitTimer = setTimeout(() => {
-                            child.kill('SIGINT');
-                            finish();
-                        }, exitWait);
+                    try {
+                        if (groupKillEnabled && child.pid !== undefined) process.kill(-child.pid, signal);
+                        else child.kill(signal);
+                    } catch (error) {
+                        const errnoError = error as NodeJS.ErrnoException;
+                        if (errnoError.code === 'ESRCH') {
+                            if (targetExists() === false) finish();
+                            else {
+                                lastSignalError = errnoError;
+                                timer = setTimeout(next, nextWait);
+                            }
+                            return;
+                        }
+                        lastSignalError = errnoError;
+                    }
+                    if (targetExists() === false) {
+                        finish();
                         return;
                     }
-                    child.kill('SIGINT');
-                    finish();
-                }, wait);
+                    timer = setTimeout(next, nextWait);
+                };
+
+                const sendSigKill = (): void => {
+                    sendSignal('SIGKILL', SIGKILL_EXIT_WAIT_MS, () => {
+                        if (targetExists() === false) {
+                            finish();
+                            return;
+                        }
+                        fail(lastSignalError ?? new Error('ChildProcessTerminationTimeout'));
+                    });
+                };
+                const sendSigTerm = (): void => sendSignal('SIGTERM', SIGTERM_EXIT_WAIT_MS, sendSigKill);
+                const sendSigInt = (): void => sendSignal('SIGINT', SIGINT_EXIT_WAIT_MS, sendSigTerm);
+
+                const requestedWait = Math.max(0, wait) + Math.max(0, exitWait);
+                if (settled === false) {
+                    timer = setTimeout(sendSigInt, Math.min(requestedWait, MAX_PRE_SIGNAL_WAIT_MS));
+                }
             } catch (err: any) {
                 reject(err);
             }

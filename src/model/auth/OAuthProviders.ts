@@ -10,6 +10,9 @@ export type OAuthProviderId = 'google' | 'github';
 
 export const OAUTH_PROVIDER_IDS: readonly OAuthProviderId[] = ['google', 'github'];
 
+// state 署名 (HMAC-SHA256 の base64url) の正規形: ASCII の base64url 文字のみ
+const SIGNATURE_PATTERN = /^[A-Za-z0-9_-]+$/;
+
 export interface OAuthProviderDefinition {
     id: OAuthProviderId;
     // 画面に出す名前
@@ -116,8 +119,10 @@ export const verifyOAuthState = (
     const body = state.slice(0, separator);
     const signature = state.slice(separator + 1);
     const expected = createHmac('sha256', secret).update(body).digest('base64url');
-    if (signature.length !== expected.length) return null;
-    if (timingSafeEqual(Buffer.from(signature), Buffer.from(expected)) === false) return null;
+    // 署名は base64url (パディング無し) の ASCII。文字種と長さを検証してから定数時間比較する
+    // (非 ASCII の文字は UTF-8 で長さが変わり、timingSafeEqual が例外を投げるため)
+    if (SIGNATURE_PATTERN.test(signature) === false || signature.length !== expected.length) return null;
+    if (timingSafeEqual(Buffer.from(signature, 'ascii'), Buffer.from(expected, 'ascii')) === false) return null;
 
     try {
         const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as OAuthState;

@@ -1,5 +1,7 @@
 # ドキュメント一覧
 
+全体品質の継続調査は [品質調査](../docs/quality/AUDIT.md) と [バグ台帳](../docs/quality/BUGS.md) を参照する。
+
 AI 開発の規約は [AI 開発方針](development/AI_DEVELOPMENT_POLICY.md)、[完了判定](development/DEFINITION_OF_DONE.md)、[開発基盤の棚卸し](development/AUDIT.md) を参照。
 
 EPGStation (stuayu フォーク) のドキュメントの入口。**目的から探す**ようにできている。

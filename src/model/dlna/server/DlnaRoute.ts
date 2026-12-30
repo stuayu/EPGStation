@@ -14,6 +14,7 @@ export type DlnaRoute =
     | { kind: 'scpd'; service: 'cd' | 'cm' }
     | { kind: 'control'; service: 'cd' | 'cm' }
     | { kind: 'event' }
+    | { kind: 'live'; channelId: number }
     | { kind: 'media'; videoFileId: number }
     | { kind: 'thumb'; thumbnailId: number };
 
@@ -41,12 +42,16 @@ export const resolveDlnaRoute = (pathname: string): DlnaRoute | null => {
             return { kind: 'event' };
     }
 
+    // File-oriented television clients get a .ts URI. Keep the original URI valid for cached lists.
+    const live = /^\/live\/([1-9][0-9]{0,15})(?:\.ts)?$/.exec(pathname);
+    if (live && Number.isSafeInteger(Number(live[1]))) return { kind: 'live', channelId: Number(live[1]) };
+
     const media = /^\/media\/([^/]+)$/.exec(pathname);
-    if (media !== null && ID_PATTERN.test(media[1])) {
+    if (media !== null && ID_PATTERN.test(media[1]) && Number.isSafeInteger(Number(media[1]))) {
         return { kind: 'media', videoFileId: Number(media[1]) };
     }
     const thumb = /^\/thumb\/([^/]+)$/.exec(pathname);
-    if (thumb !== null && ID_PATTERN.test(thumb[1])) {
+    if (thumb !== null && ID_PATTERN.test(thumb[1]) && Number.isSafeInteger(Number(thumb[1]))) {
         return { kind: 'thumb', thumbnailId: Number(thumb[1]) };
     }
     return null;

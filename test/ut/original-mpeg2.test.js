@@ -64,9 +64,13 @@ test('Range file の正常 EOF でも ReadStream を回収する', () => {
     assert.equal(destroyed, 1);
 });
 
-test('Range はファイル長を超える指定を unsatisfiable と判定する', () => {
-    assert.deepEqual(parseByteRangeHeader('bytes=10-20', 20), { kind: 'unsatisfiable' });
+test('Range は終端をファイル末尾に丸め、開始が末尾を超える場合は拒否する', () => {
+    assert.deepEqual(parseByteRangeHeader('bytes=10-20', 20), { kind: 'valid', range: { start: 10, end: 19 } });
+    assert.deepEqual(parseByteRangeHeader('bytes=20-', 20), { kind: 'unsatisfiable' });
     assert.deepEqual(parseByteRangeHeader('bytes=0-19', 20), { kind: 'valid', range: { start: 0, end: 19 } });
+    assert.deepEqual(parseByteRangeHeader('BYTES=10-99999999999999999999', 20), { kind: 'valid', range: { start: 10, end: 19 } });
+    assert.deepEqual(parseByteRangeHeader('bytes=-99999999999999999999', 20), { kind: 'valid', range: { start: 0, end: 19 } });
+    assert.deepEqual(parseByteRangeHeader('items=0-9', 20), { kind: 'none' });
     assert.deepEqual(parseByteRangeHeader('bytes=-4', 20), { kind: 'valid', range: { start: 16, end: 19 } });
 });
 
@@ -162,4 +166,50 @@ test('リクエスト aborted でも Range ReadStream を destroy する', () =>
     request.emit('aborted');
     request.emit('close');
     assert.equal(destroyed, 1);
+});
+
+test('Range が付いた HEAD は読み出しを始めず全体の長さを返す', t => {
+    const stat = t.mock.method(fs, 'statSync', () => ({ isDirectory: () => false, size: 20 }));
+    const stream = new EventEmitter();
+    const open = t.mock.method(fs, 'createReadStream', () => stream);
+    const res = Object.assign(new EventEmitter(), {
+        status(code) { this.statusCode = code; },
+        set(headers) { this.headers = headers; },
+        end() { this.ended = true; },
+    });
+    responseFile({ method: 'HEAD', headers: { range: 'bytes=5-10' } }, res, '/unused', 'video/mp2t');
+    assert.equal(stat.mock.callCount(), 1);
+    assert.equal(open.mock.callCount(), 0);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.headers['Content-Length'], 20);
+    assert.equal(res.ended, true);
+});
+
+test('読み出しエラーを捕捉して応答を打ち切る', () => {
+    const readable = new EventEmitter();
+    readable.destroyed = false;
+    readable.destroy = () => { readable.destroyed = true; };
+    const response = new EventEmitter();
+    response.destroy = () => { response.destroyed = true; };
+    attachFileStreamLifecycle(readable, response);
+    const error = new Error('simulated read failure');
+    assert.doesNotThrow(() => readable.emit('error', error));
+    assert.equal(response.destroyed, true);
+    assert.equal(readable.destroyed, true);
+});
+
+test('要求側の正常な close では応答中のファイルを中断しない', () => {
+    const readable = new EventEmitter();
+    readable.destroyed = false;
+    readable.destroy = () => { readable.destroyed = true; };
+    const req = new EventEmitter();
+    const res = new EventEmitter();
+    res.writableEnded = false;
+    attachFileStreamLifecycle(readable, res, req);
+    req.emit('close');
+    assert.equal(readable.destroyed, false);
+    res.emit('close');
+    assert.equal(readable.destroyed, true);
+    readable.emit('close');
+    assert.equal(req.listenerCount('aborted'), 0);
 });

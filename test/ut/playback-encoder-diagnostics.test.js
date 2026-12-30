@@ -312,6 +312,8 @@ test('ライブのエンコーダが異常終了すると ENCODER_EXIT を出し
 
     child.stderr.write('Conversion failed! /var/tmp/x.ts\n');
     await new Promise(resolve => setImmediate(resolve));
+    // Node の ChildProcess は exit イベントを発火する前に exitCode / signalCode を確定する。
+    child.exitCode = 1;
     child.emit('exit', 1, null);
     await waitFor(() => events.some(event => event.errorCode === 'STREAM_STOPPED'));
 

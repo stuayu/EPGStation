@@ -844,8 +844,7 @@ export default interface IConfigFile {
         port?: number;
         // 機器一覧に出す名前 (既定 EPGStation)
         friendlyName?: string;
-        // 待受する LAN 側 IPv4 (任意)。省略 (null) で非ループバックのプライベート IPv4 すべて。
-        // 0.0.0.0 で全アドレス
+        // 宅内側のローカル IPv4。省略時は安全な候補が一つの場合のみ起動。0.0.0.0 は不可。
         interface?: string | null;
     };
 }

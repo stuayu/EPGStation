@@ -1,4 +1,5 @@
 import * as apid from '../../../api';
+import { runIndexedDbTransaction } from '../util/IndexedDbTransaction';
 import { createOfflineVideoKey, getOfflineVideoKey } from '../../../src/util/OfflineUxUtil';
 
 export interface OfflineVideoRecord {
@@ -96,32 +97,26 @@ export default class OfflineVideoStorage {
 
     public static async put(video: OfflineVideoRecord): Promise<void> {
         const db = await this.open();
-        await new Promise<void>((resolve, reject) => {
-            const key = getOfflineVideoKey(video);
-            if (key === '') {
-                reject(new Error('オフライン録画のキーが不正です。'));
-                return;
-            }
-            // 画面から渡されるレコードは Vue のリアクティブ Proxy (入れ子の program 等も) のことがあり、
-            // IndexedDB の structured clone は Proxy を複製できず DataCloneError になる。
-            // 保存レコードは JSON で表せる値だけなので、深いコピーで素のオブジェクトにしてから保存する
-            const plain = JSON.parse(JSON.stringify({ ...video, key })) as OfflineVideoRecord;
-            const request = db.transaction(VIDEO_STORE, 'readwrite').objectStore(VIDEO_STORE).put(plain);
-            request.onsuccess = () => resolve();
-            request.onerror = () => reject(request.error ?? new Error('オフライン録画を保存できません。'));
+        const key = getOfflineVideoKey(video);
+        if (key === '') throw new Error('オフライン録画のキーが不正です。');
+        // Vue のリアクティブ Proxy を IndexedDB に渡さない。
+        const plain = JSON.parse(JSON.stringify({ ...video, key })) as OfflineVideoRecord;
+        const tx = db.transaction(VIDEO_STORE, 'readwrite');
+        await runIndexedDbTransaction<void>(tx, done => {
+            tx.objectStore(VIDEO_STORE).put(plain);
+            done(undefined);
         });
     }
 
     public static async delete(video: OfflineVideoRecord): Promise<void> {
         const cache = await caches.open('epgstation-offline-videos');
         const keys = await cache.keys();
-        await Promise.all(keys.filter(key => key.url.includes(`/local/offline/${video.videoId}/${video.generationId}/`)).map(key => cache.delete(key)));
         const db = await this.open();
-        await new Promise<void>((resolve, reject) => {
-            const key = getOfflineVideoKey(video);
-            const request = db.transaction(VIDEO_STORE, 'readwrite').objectStore(VIDEO_STORE).delete(key);
-            request.onsuccess = () => resolve();
-            request.onerror = () => reject(request.error ?? new Error('オフライン録画を削除できません。'));
+        const tx = db.transaction(VIDEO_STORE, 'readwrite');
+        await runIndexedDbTransaction<void>(tx, done => {
+            tx.objectStore(VIDEO_STORE).delete(getOfflineVideoKey(video));
+            done(undefined);
         });
+        await Promise.all(keys.filter(key => key.url.includes(`/local/offline/${video.videoId}/${video.generationId}/`)).map(key => cache.delete(key)));
     }
 }

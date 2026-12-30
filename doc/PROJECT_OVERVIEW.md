@@ -33,6 +33,8 @@
 
 ## プロセス構成
 
+宅内テレビへの提供は Service 内蔵の [DLNA MediaServer](conf-manual.md#dlnamediaserver) が担当する（既定 ON）。局台帳と地域判定を使い、ライブと録画を宅内専用ポートへ公開する。以下の外部機器取り込みとは独立し、サイドカーは不要。
+
 DLNA 連携は既定で無効。有効時は Operator が Python sidecar を管理し、探索した機器と手動同期したコンテンツを DB にキャッシュする。Service はキャッシュを読み取り、探索と同期を IPC で Operator に依頼する。
 
 レコーダーとの転送ジョブ (DLNA の Move とダビング受信) は Operator の `TransferJobManageModel` が管理し、状態を `media_transfer_job` へ永続化する。同じ機器・同じ objectId の未完了ジョブは 1 件までで、FINALIZE 送信後は取り消さず、再起動後は機器へ再転送せず再開または確認待ち (`RECOVERY_REQUIRED`) にする。API は管理者限定。

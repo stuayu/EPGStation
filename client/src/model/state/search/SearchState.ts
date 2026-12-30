@@ -63,6 +63,14 @@ export default class SearchState implements ISearchState {
     private rangeTimeItems: SelectorItem[] = [];
 
     private ruleId: apid.RuleId | null = null;
+    // 反映済みのルール ID。読み込み完了前に updateRule で既定値を書き込まないために使う
+    private loadedRuleId: apid.RuleId | null = null;
+    // 画面の対象 (init) ごとに進め、対象が変わった後に届く古い応答を捨てる
+    private pageGeneration: number = 0;
+    // 検索・clear ごとに進め、古い検索結果を捨てる
+    private searchGeneration: number = 0;
+    // 予約情報取得ごとに進め、古い予約情報を捨てる
+    private reservesGeneration: number = 0;
 
     public toruSort: ToruSearchSort = 'none';
 
@@ -138,7 +146,9 @@ export default class SearchState implements ISearchState {
      * 初期化
      */
     public async init(ruleId: apid.RuleId | null = null): Promise<void> {
+        const generation = ++this.pageGeneration;
         this.ruleId = ruleId;
+        this.loadedRuleId = null;
         this.isTimeSpecification = false;
         this.initSearchOption();
         this.initTimeReserveOption();
@@ -156,9 +166,25 @@ export default class SearchState implements ISearchState {
 
         if (this.ruleId !== null) {
             // ruleId を元にルール情報を取得する
-            const rule = await this.ruleApiModel.get(this.ruleId);
+            let rule: apid.Rule;
+            try {
+                rule = await this.ruleApiModel.get(this.ruleId);
+            } catch (err) {
+                // 対象が変わった後の失敗は、新しい対象の画面を壊さないよう握り潰す
+                if (generation !== this.pageGeneration) {
+                    return;
+                }
+                throw err;
+            }
+
+            // 応答が届く前に対象が変わっていたら、古いルールを反映させない (新しい init が画面を担当する)
+            if (generation !== this.pageGeneration) {
+                return;
+            }
+
             // 取得したルールを反映させる
             this.setRuleOption(rule);
+            this.loadedRuleId = this.ruleId;
         }
 
         this.initOptionPanel();
@@ -986,6 +1012,8 @@ export default class SearchState implements ISearchState {
      * 入力項目をクリア
      */
     public clear(): void {
+        // 実行中の検索結果が後から入らないよう世代を進める
+        this.searchGeneration++;
         this.initSearchOption();
         this.initTimeReserveOption();
         this.searchResult = null;
@@ -1504,9 +1532,29 @@ export default class SearchState implements ISearchState {
             throw new Error('searchOption is null');
         }
 
+        const pageGeneration = this.pageGeneration;
+        const generation = ++this.searchGeneration;
+        const isCurrent = (): boolean => pageGeneration === this.pageGeneration && generation === this.searchGeneration;
+
         const scheduleSearchOption = this.createScheduleSearchOption(this.searchOption);
-        const newResult = await this.scheduleApiModel.getScheduleSearch(scheduleSearchOption);
-        const reserveIndex = await this.getReserveIndex(newResult);
+        let newResult: apid.ScheduleProgramItem[];
+        let reserveIndex: ReserveStateItemIndex;
+        try {
+            newResult = await this.scheduleApiModel.getScheduleSearch(scheduleSearchOption);
+            reserveIndex = await this.getReserveIndex(newResult);
+        } catch (err) {
+            // 新しい検索や対象の変更の後に失敗した場合は、その結果を表示しない
+            if (!isCurrent()) {
+                return;
+            }
+            throw err;
+        }
+
+        // 応答が古い (後から新しい検索が始まった・対象が変わった) 場合は結果を反映しない
+        if (!isCurrent()) {
+            return;
+        }
+
         this.fetchToruForResult(newResult);
 
         this.searchResult = newResult.map(p => {
@@ -2122,11 +2170,28 @@ export default class SearchState implements ISearchState {
             throw new Error('RuleIdIsNull');
         }
 
-        const result = await this.reservesApiModel.gets({
-            type: 'all',
-            isHalfWidth: this.settingModel.getSavedValue().isHalfWidthDisplayed,
-            ruleId: this.ruleId,
-        });
+        const pageGeneration = this.pageGeneration;
+        const generation = ++this.reservesGeneration;
+        const isCurrent = (): boolean => pageGeneration === this.pageGeneration && generation === this.reservesGeneration;
+
+        let result: apid.Reserves;
+        try {
+            result = await this.reservesApiModel.gets({
+                type: 'all',
+                isHalfWidth: this.settingModel.getSavedValue().isHalfWidthDisplayed,
+                ruleId: this.ruleId,
+            });
+        } catch (err) {
+            if (!isCurrent()) {
+                return;
+            }
+            throw err;
+        }
+
+        // 古い応答は、対象の変更後や後続の取得の後に届いても反映しない
+        if (!isCurrent()) {
+            return;
+        }
 
         this.reservesResult = result.reserves;
     }
@@ -2379,6 +2444,11 @@ export default class SearchState implements ISearchState {
     public async updateRule(): Promise<void> {
         if (this.ruleId === null) {
             throw new Error('RuleIdIsNull');
+        }
+
+        // 読み込みが終わっていないルールは、既定値で上書きしないよう更新を拒否する
+        if (this.loadedRuleId !== this.ruleId) {
+            throw new Error('RuleIsNotLoaded');
         }
 
         await this.ruleApiModel.update(this.ruleId, this.createAddRuleOption());

@@ -250,6 +250,7 @@ class RecordedDetail extends Vue {
     public isOpenDropLogDialog = false;
 
     public recordedDetailState: IRecordedDetailState = container.get<IRecordedDetailState>('IRecordedDetailState');
+    private routeRequestGeneration = 0;
     private dropLogState: IDropLogDialogState = container.get<IDropLogDialogState>('IDropLogDialogState');
     private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
     private settingValue: ISettingValue | null = null;
@@ -258,7 +259,13 @@ class RecordedDetail extends Vue {
     private socketIoModel: ISocketIOModel = container.get<ISocketIOModel>('ISocketIOModel');
     // socket.io の通知はメソッドで受ける (クラスフィールドのコールバックだと this が Vue インスタンスにならず、画面へ反映されない)
     public async onUpdateStatus(): Promise<void> {
-        await this.fetchData();
+        const generation = this.routeRequestGeneration;
+        const recordedId = this.currentRecordedRouteId();
+        try {
+            await this.fetchData(recordedId);
+        } catch (error) {
+            if (this.isCurrentRouteRequest(generation, recordedId)) console.error(error);
+        }
     }
     public streamSelectDialogState: IRecordedDetailSelectStreamState = container.get<IRecordedDetailSelectStreamState>('IRecordedDetailSelectStreamState');
 
@@ -304,6 +311,9 @@ class RecordedDetail extends Vue {
     }
 
     public beforeUnmount(): void {
+        this.routeRequestGeneration++;
+        this.recordedDetailState.clearData();
+        this.dropLogState.setName('');
         // socket.io イベント
         this.socketIoModel.offUpdateState(this.onUpdateStatus);
     }
@@ -314,11 +324,16 @@ class RecordedDetail extends Vue {
             return;
         }
 
+        const generation = this.routeRequestGeneration;
+        const recordedId = recorded.recordedItem.id;
         this.dropLogState.setName(recorded.display.name);
         try {
             await this.dropLogState.fetchData(recorded.recordedItem.dropLogFile.id);
+            if (!this.isCurrentRouteRequest(generation, recordedId)) return;
+            if (this.recordedDetailState.getRecorded()?.recordedItem.id !== recordedId) return;
             this.isOpenDropLogDialog = true;
         } catch (err) {
+            if (!this.isCurrentRouteRequest(generation, recordedId)) return;
             this.snackbarState.open({
                 color: 'error',
                 text: 'ログファイル取得に失敗しました',
@@ -397,13 +412,17 @@ class RecordedDetail extends Vue {
     }
 
     public async stopEncode(): Promise<void> {
+        const generation = this.routeRequestGeneration;
+        const recordedId = this.currentRecordedRouteId();
         try {
             await this.recordedDetailState.stopEncode();
+            if (!this.isCurrentRouteRequest(generation, recordedId)) return;
             this.snackbarState.open({
                 color: 'success',
                 text: 'エンコード停止',
             });
         } catch (err) {
+            if (!this.isCurrentRouteRequest(generation, recordedId)) return;
             this.snackbarState.open({
                 color: 'error',
                 text: 'エンコード停止に失敗',
@@ -413,17 +432,26 @@ class RecordedDetail extends Vue {
 
     @Watch('$route', { immediate: true, deep: true })
     public onUrlChange(): void {
+        const generation = ++this.routeRequestGeneration;
+        const recordedId = this.currentRecordedRouteId();
         this.recordedDetailState.clearData();
+        this.dropLogState.setName('');
+        this.isOpenDropLogDialog = false;
         this.$nextTick(async () => {
-            await this.fetchData().catch(err => {
+            if (!this.isCurrentRouteRequest(generation, recordedId)) return;
+            try {
+                await this.fetchData(recordedId);
+            } catch (err) {
+                if (!this.isCurrentRouteRequest(generation, recordedId)) return;
                 this.snackbarState.open({
                     color: 'error',
                     text: '録画データ取得に失敗',
                 });
                 console.error(err);
-            });
+            }
 
             // データ取得完了を通知
+            if (!this.isCurrentRouteRequest(generation, recordedId)) return;
             await this.scrollState.emitDoneGetData();
         });
     }
@@ -435,16 +463,25 @@ class RecordedDetail extends Vue {
      * ビデオファイルを追加したら一覧へ反映する
      */
     public async onUploadedVideoFile(): Promise<void> {
-        await this.fetchData().catch(err => {
-            console.error(err);
-        });
+        const generation = this.routeRequestGeneration;
+        const recordedId = this.currentRecordedRouteId();
+        try {
+            await this.fetchData(recordedId);
+        } catch (error) {
+            if (this.isCurrentRouteRequest(generation, recordedId)) console.error(error);
+        }
     }
 
-    private async fetchData(): Promise<void> {
-        await this.recordedDetailState.fetchData(
-            parseInt(Util.getRouteString(this.$route.params.id) ?? '', 10),
-            this.settingValue === null ? true : this.settingValue.isHalfWidthDisplayed,
-        );
+    private currentRecordedRouteId(): number {
+        return parseInt(Util.getRouteString(this.$route.params.id) ?? '', 10);
+    }
+
+    private isCurrentRouteRequest(generation: number, recordedId: number): boolean {
+        return generation === this.routeRequestGeneration && recordedId === this.currentRecordedRouteId();
+    }
+
+    private async fetchData(recordedId: number): Promise<void> {
+        await this.recordedDetailState.fetchData(recordedId, this.settingValue === null ? true : this.settingValue.isHalfWidthDisplayed);
     }
 }
 

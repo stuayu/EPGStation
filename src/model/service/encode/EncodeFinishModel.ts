@@ -60,6 +60,7 @@ export default class EncodeFinishModel implements IEncodeFinishModel {
      */
     private async finishEncode(info: FinishEncodeInfo): Promise<void> {
         let newVideoFileId: apid.VideoFileId | null = null;
+        let outputReady = false;
         try {
             if (info.fullOutputPath === null || info.filePath === null) {
                 // update file size
@@ -85,18 +86,36 @@ export default class EncodeFinishModel implements IEncodeFinishModel {
                 // 求める必要があるため、登録直後に TS/ffprobe 解析を実行する。
                 // mp4/mkv 等は TS 解析が自動でスキップされ、ffprobe メタデータだけ保存される。
                 await this.videoFileAnalyzeModel.analyzeAll(id);
+                outputReady = id !== info.videoFileId;
 
                 // 既存サムネイルを削除し、エンコード出力から同じ録画のサムネイルを生成する。
-                await this.ipc.thumbnail.replaceRecorded(info.recordedId, id);
+                try {
+                    await this.ipc.thumbnail.replaceRecorded(info.recordedId, id);
+                } catch (err: any) {
+                    // サムネイル更新の失敗は出力ファイルの登録・解析を取り消さない。
+                    this.log.encode.error('replace encode thumbnail failed');
+                    this.log.encode.error(err);
+                }
             }
         } catch (err: any) {
             this.log.encode.error('finish encode error');
             this.log.encode.error(err);
+            this.socket.notifyClient();
+            this.encodeEvent.emitErrorEncode();
+            return;
         }
 
-        if (info.removeOriginal === true) {
+        if (info.removeOriginal === true && outputReady === true) {
             // delete source video file
-            await this.ipc.recorded.deleteVideoFile(info.videoFileId, true);
+            try {
+                await this.ipc.recorded.deleteVideoFile(info.videoFileId, true);
+            } catch (err: any) {
+                this.log.encode.error('delete source video file failed');
+                this.log.encode.error(err);
+                this.socket.notifyClient();
+                this.encodeEvent.emitErrorEncode();
+                return;
+            }
         }
 
         this.socket.notifyClient();

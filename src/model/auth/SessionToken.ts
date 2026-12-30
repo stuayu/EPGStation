@@ -26,6 +26,12 @@ const encode = (value: Buffer): string => value.toString('base64url');
 
 const sign = (payload: string, secret: string): string => encode(createHmac('sha256', secret).update(payload).digest());
 
+// 署名は base64url (パディング無し) の ASCII 文字列。文字数ではなくバイト列として比較するため、
+// 比較の前に文字種と長さを検証する (非 ASCII の文字は UTF-8 で長さが変わり timingSafeEqual が例外になる)
+const SIGNATURE_PATTERN = /^[A-Za-z0-9_-]+$/;
+const isCanonicalSignature = (signature: string, expected: string): boolean =>
+    SIGNATURE_PATTERN.test(signature) && signature.length === expected.length;
+
 /**
  * セッショントークンを発行する
  * @param payload: SessionPayload
@@ -57,9 +63,9 @@ export const verifySessionToken = (
     const body = token.slice(0, separator);
     const signature = token.slice(separator + 1);
     const expected = sign(body, secret);
-    // 長さが違うと timingSafeEqual が例外を投げるため先に弾く
-    if (signature.length !== expected.length) return null;
-    if (timingSafeEqual(Buffer.from(signature), Buffer.from(expected)) === false) return null;
+    // 形式が正規の署名でない値は定数時間比較に渡さず拒否する (長さが違うと timingSafeEqual が例外を投げる)
+    if (isCanonicalSignature(signature, expected) === false) return null;
+    if (timingSafeEqual(Buffer.from(signature, 'ascii'), Buffer.from(expected, 'ascii')) === false) return null;
 
     try {
         const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));

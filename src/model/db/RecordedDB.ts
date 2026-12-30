@@ -1,3 +1,5 @@
+import type { QueryRunner } from 'typeorm';
+import { withRestoreTransaction } from '../../DBRestoreUtil';
 import { inject, injectable } from 'inversify';
 import { Brackets, DataSource, In, IsNull, Not, SelectQueryBuilder } from 'typeorm';
 import * as apid from '../../../api';
@@ -67,42 +69,22 @@ export default class RecordedDB implements IRecordedDB {
      * @param items: Recorded[]
      * @return Promise<void>
      */
-    public async restore(items: Recorded[]): Promise<void> {
-        // get queryRunner
-        const connection = await this.op.getConnection();
-        const queryRunner = connection.createQueryRunner();
-
-        // start transaction
-        await queryRunner.startTransaction();
-
-        let hasError = false;
+    public async restore(items: Recorded[], sharedRunner?: QueryRunner): Promise<void> {
         try {
-            // 削除
-            await queryRunner.manager.createQueryBuilder().delete().from(Thumbnail).execute();
-            await queryRunner.manager.createQueryBuilder().delete().from(VideoFile).execute();
-            await queryRunner.manager.createQueryBuilder().delete().from(RecordedSeriesLink).execute();
-            await queryRunner.manager.createQueryBuilder().delete().from(SeriesPendingMatch).execute();
-            await queryRunner.manager.createQueryBuilder().delete().from(Recorded).execute();
-
-            // 挿入処理
-            for (const item of items) {
-                await queryRunner.manager.insert(Recorded, item);
-            }
-            await queryRunner.commitTransaction();
-        } catch (err: any) {
+            await withRestoreTransaction(this.op, sharedRunner, async queryRunner => {
+                await queryRunner.manager.createQueryBuilder().delete().from(Thumbnail).execute();
+                await queryRunner.manager.createQueryBuilder().delete().from(VideoFile).execute();
+                await queryRunner.manager.createQueryBuilder().delete().from(RecordedSeriesLink).execute();
+                await queryRunner.manager.createQueryBuilder().delete().from(SeriesPendingMatch).execute();
+                await queryRunner.manager.createQueryBuilder().delete().from(Recorded).execute();
+                for (const item of items) await queryRunner.manager.insert(Recorded, item);
+            });
+        } catch (error) {
             this.log.system.error(`RecordedDB.restore error: failed to restore ${items.length} items`);
-            this.log.system.error(err);
-            hasError = err;
-            await queryRunner.rollbackTransaction();
-        } finally {
-            await queryRunner.release();
-        }
-
-        if (hasError) {
-            throw new Error('restore error');
+            this.log.system.error(error);
+            throw new Error('restore error', { cause: error });
         }
     }
-
     /**
      * 録画番組情報を 1 件挿入
      * @param recorded: Recorded
@@ -1130,13 +1112,21 @@ export default class RecordedDB implements IRecordedDB {
      * @return SelectQueryBuilder<Recorded>
      */
     private createDlnaEligibleRecordedQuery(connection: DataSource, alias: string): SelectQueryBuilder<Recorded> {
-        return connection
+        const q = connection
             .getRepository(Recorded)
             .createQueryBuilder(alias)
             .where(`${alias}.isRecording = :dlnaIsRecording`, { dlnaIsRecording: false })
             .andWhere(`(${alias}.recordingStatus IS NULL OR ${alias}.recordingStatus IN (:...dlnaStatuses))`, {
                 dlnaStatuses: RecordedDB.DLNA_PUBLISHABLE_STATUSES,
             });
+        return q.andWhereExists(
+            connection
+                .createQueryBuilder()
+                .select('1')
+                .from(VideoFile, 'localFile')
+                .where('localFile.recordedId = ' + alias + '.id')
+                .andWhere('localFile.isExternalFile = :dlnaExternal', { dlnaExternal: false }),
+        );
     }
 
     /**
@@ -1153,7 +1143,8 @@ export default class RecordedDB implements IRecordedDB {
             .getRepository(VideoFile)
             .createQueryBuilder('videoFile')
             .innerJoinAndSelect('videoFile.recorded', 'recorded')
-            .where('recorded.isRecording = :dlnaIsRecording', { dlnaIsRecording: false })
+            .where('videoFile.isExternalFile = :dlnaExternal', { dlnaExternal: false })
+            .andWhere('recorded.isRecording = :dlnaIsRecording', { dlnaIsRecording: false })
             .andWhere('(recorded.recordingStatus IS NULL OR recorded.recordingStatus IN (:...dlnaStatuses))', {
                 dlnaStatuses: RecordedDB.DLNA_PUBLISHABLE_STATUSES,
             });
@@ -1237,7 +1228,15 @@ export default class RecordedDB implements IRecordedDB {
             .createQueryBuilder('link')
             .innerJoin(Recorded, 'recorded', 'recorded.id = link.recordedId')
             .innerJoin(Series, 'series', 'series.id = link.seriesId')
-            .where('recorded.isRecording = :dlnaIsRecording', { dlnaIsRecording: false })
+            .whereExists(
+                connection
+                    .createQueryBuilder()
+                    .select('1')
+                    .from(VideoFile, 'localFile')
+                    .where('localFile.recordedId = recorded.id')
+                    .andWhere('localFile.isExternalFile = :dlnaExternal', { dlnaExternal: false }),
+            )
+            .andWhere('recorded.isRecording = :dlnaIsRecording', { dlnaIsRecording: false })
             .andWhere('(recorded.recordingStatus IS NULL OR recorded.recordingStatus IN (:...dlnaStatuses))', {
                 dlnaStatuses: RecordedDB.DLNA_PUBLISHABLE_STATUSES,
             });

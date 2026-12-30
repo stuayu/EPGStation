@@ -3,33 +3,21 @@ import { beginPlaybackSession, failPlaybackSession } from '../../../../../api/st
 import IStreamApiModel, { StreamResponse } from '../../../../../api/stream/IStreamApiModel';
 import container from '../../../../../ModelContainer';
 import * as api from '../../../../api';
+import DirectStreamKeep from '../../../../stream/util/DirectStreamKeep';
 import { normalizeStreamPlayPosition } from '../../../../../../util/StreamPlayPosition';
 
 export const get: Operation = async (req, res) => {
     const streamApiModel = container.get<IStreamApiModel>('IStreamApiModel');
 
-    let isClosed = false;
     let result: StreamResponse;
-    let keepTimer: ReturnType<typeof setInterval> | undefined;
-    let isStopped = false;
+    const lifecycle = new DirectStreamKeep(streamApiModel);
 
-    const stop = async (): Promise<void> => {
-        if (typeof keepTimer !== 'undefined') clearInterval(keepTimer);
-        if (typeof result === 'undefined' || isStopped === true) return;
-        isStopped = true;
-        await streamApiModel.stop(result.streamId, true, 'client-close');
-    };
-
-    // GET リクエスト本文の受信完了でも req.close が発火し得るため、出力レスポンス側で切断を監視する。
-    res.on('close', async () => {
-        if (res.writableEnded === true) return;
-        isClosed = true;
-        await stop();
+    // GET request close may mean the body was received successfully. Observe the response only.
+    res.once('close', () => {
+        void lifecycle.closeSafely();
     });
-    // stdout の EOF 後にレスポンスが完了したら、keep タイマーを止めてサーバー側も回収する。
-    // EOF 前の切断は上の close が停止する。正常終了時の process exit ではここまで待つ。
     res.once('finish', () => {
-        void stop().catch(() => undefined);
+        void lifecycle.closeSafely();
     });
 
     const streamOption = api.parseStreamModeOrProfile(req, res);
@@ -47,23 +35,15 @@ export const get: Operation = async (req, res) => {
             profile: streamOption.profile,
             audioTrack: streamOption.audioTrack,
         });
-        keepTimer = setInterval(() => {
-            try {
-                streamApiModel.keep(result.streamId);
-            } catch {
-                if (typeof keepTimer !== 'undefined') clearInterval(keepTimer);
-            }
-        }, 10 * 1000);
+        if ((await lifecycle.start(result.streamId)) === false) return;
     } catch (err: unknown) {
         failPlaybackSession(playbackSession);
+        if (lifecycle.isClosed === true) return;
         api.responseStreamStartError(res, err);
         return;
     }
 
-    if (isClosed !== false) {
-        await stop();
-        return;
-    }
+    if (lifecycle.isClosed === true) return;
 
     res.setHeader('Content-Type', 'video/mp2t');
     res.status(200);

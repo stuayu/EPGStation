@@ -1,3 +1,4 @@
+import type { QueryRunner } from 'typeorm';
 import * as apid from '../../../api';
 import DropLogFile from '../../db/entities/DropLogFile';
 
@@ -9,7 +10,7 @@ export interface UpdateCntOption {
 }
 
 export default interface IDropLogFileDB {
-    restore(items: DropLogFile[]): Promise<void>;
+    restore(items: DropLogFile[], queryRunner?: QueryRunner): Promise<void>;
     insertOnce(dropLogFile: DropLogFile): Promise<apid.DropLogFileId>;
     updateCnt(updateOption: UpdateCntOption): Promise<void>;
     deleteOnce(dropLogFileId: apid.DropLogFileId): Promise<void>;

@@ -109,8 +109,10 @@ export default class DlnaSoapController {
                     const result = await this.contentDirectory.browse({
                         objectId: requiredArg(soap, 'ObjectID'),
                         browseFlag: requiredArg(soap, 'BrowseFlag'),
-                        startingIndex: parseNonNegativeInt(requiredArg(soap, 'StartingIndex')),
-                        requestedCount: parseNonNegativeInt(requiredArg(soap, 'RequestedCount')),
+                        startingIndex: parseBrowseUInt32(requiredArg(soap, 'StartingIndex')),
+                        requestedCount: parseBrowseUInt32(requiredArg(soap, 'RequestedCount')),
+                        filter: soap.args.Filter,
+                        sortCriteria: soap.args.SortCriteria,
                         baseUrl,
                     });
                     return [
@@ -194,6 +196,14 @@ const parseNonNegativeInt = (text: string): number => {
         throw new DlnaSoapFaultError(DLNA_FAULT.invalidArgs, 'Invalid argument value');
     }
     return Number(trimmed);
+};
+
+const parseBrowseUInt32 = (text: string): number => {
+    const parsed = parseNonNegativeInt(text);
+    if (parsed > 0xffffffff) {
+        throw new DlnaSoapFaultError(DLNA_FAULT.invalidArgs, 'Browse argument exceeds ui4');
+    }
+    return parsed;
 };
 
 /** 形式の不備 (HTTP レベル) */
