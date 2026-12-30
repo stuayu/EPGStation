@@ -101,12 +101,8 @@
                             <SettingsRow title="半角表示" v-slot="{ label }">
                                 <v-switch :aria-label="label" hide-details v-model="storageModel.tmp.isHalfWidthDisplayed"></v-switch>
                             </SettingsRow>
-                            <div class="my-2 d-flex flex-row align-center">
-                                <div>
-                                    <v-list-item-title class="text-subtitle-1">局ロゴの優先</v-list-item-title>
-                                </div>
-                                <v-spacer></v-spacer>
-                                <v-select v-model="storageModel.tmp.channelLogoPreference" :items="channelLogoPreferenceItems" class="channel-logo-preference"></v-select>
+                            <div class="my-2">
+                                <v-select v-model="storageModel.tmp.channelLogoPreference" :items="channelLogoPreferenceItems" label="局ロゴの優先" hide-details></v-select>
                             </div>
                         </SettingsSection>
 
@@ -952,7 +948,7 @@ class Settings extends Vue {
         { title: 'EDCB', value: 'edcb' },
     ];
     public readonly channelLogoPreferenceItems = [
-        { title: '受信したロゴ (受信できない局は同梱ロゴ)', value: 'received' },
+        { title: '受信ロゴ (無ければ同梱)', value: 'received' },
         { title: '同梱ロゴ', value: 'bundled' },
     ];
     public readonly liveBufferProfileItems = [
