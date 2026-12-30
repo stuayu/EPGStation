@@ -23,6 +23,8 @@ import IFmp4Packager, { Fmp4PackagerTrackRole } from '../llhls/IFmp4Packager';
 import AudioTrackUtil from '../util/AudioTrackUtil';
 import ISourceAnalyzer from '../../../stream/capability/ISourceAnalyzer';
 import { buildAudioOnlyCommand } from '../../../stream/builder/AudioOnlyCommandBuilder';
+import { SourceCapabilities } from '../../../stream/capability/ISourceCapabilities';
+import { adaptCommandForUhd } from '../../../../util/UhdStreamUtil';
 import { replaceDeinterlacePlaceholder, toDeinterlaceInput } from '../../../../util/DeinterlaceUtil';
 import { colorConversionFor, replaceToneMapPlaceholder, TONEMAP_PLACEHOLDER } from '../../../../util/HDRToneMapUtil';
 import IHardwareEncoderDetector from '../../../encoder/IHardwareEncoderDetector';
@@ -196,7 +198,7 @@ export default abstract class LiveStreamBaseModel
 
         // tsreadex を通す cmd はデュアルモノラルが 2 本の音声 ES へ分離済みなので、
         // 副音声の選び方が変わる (置換前の cmd で判定する。%TSREADEX% は下で消える)
-        const commandTemplate =
+        const baseTemplate =
             this.processOption.audioOnly === undefined
                 ? (this.liveTimeshiftCommand ?? this.processOption.cmd)
                 : buildAudioOnlyCommand({
@@ -206,6 +208,8 @@ export default abstract class LiveStreamBaseModel
                       audioBoost: this.config.audioBoost,
                       audioStreamCount: this.processOption.audioStreamCount,
                   });
+        // BS4K/8K は 2K 向けのコマンドのままだと音が出ないので、先に調整する
+        const commandTemplate = adaptCommandForUhd(baseTemplate, await this.analyzeSourceForCommand());
         const isNormalizedByTsreadex = commandTemplate.includes('%TSREADEX%');
         this.isNormalizedByTsreadex = isNormalizedByTsreadex;
         let cmd = commandTemplate
@@ -242,6 +246,17 @@ export default abstract class LiveStreamBaseModel
             // 配信側が stdout を pipe するため、プロセス管理側の既定 drain は使わない。
             drainStdout: false,
         };
+    }
+
+    /** 解析できない場合はコマンドを調整せずに続ける */
+    private async analyzeSourceForCommand(): Promise<SourceCapabilities | undefined> {
+        if (this.sourceAnalyzer === undefined || this.processOption === null) return undefined;
+        try {
+            return await this.sourceAnalyzer.analyzeLiveChannel(this.processOption.channelId);
+        } catch (err) {
+            this.log.stream.debug(err);
+            return undefined;
+        }
     }
 
     /**
