@@ -8,6 +8,9 @@ export type DefaultRecorder = 'epgstation' | 'edcb';
 
 export type GuideViewMode = 'sequential' | 'minimum' | 'all';
 
+// 局ロゴの優先 (受信したロゴ / 同梱ロゴ)
+export type ChannelLogoPreference = 'received' | 'bundled';
+
 // 地上波系の放送局のまとめ方 (地域別 / 系列別)
 export type ChannelGroupingType = 'region' | 'affiliation';
 
@@ -74,6 +77,8 @@ export interface ISettingValue {
     isShowFollowingIndicatorInGuide: boolean; // 番組表に「追いかけ中」インジケータを表示するか (featureFlags.seriesLibrary かつ programSeriesMapping が有効な場合のみ意味を持つ)
     // 番組表の地上波の局ヘッダーに 3 桁番号 (例: 031) を出すか (既定 OFF)
     isShowChannelNumberInGuide: boolean;
+    // 局ロゴの優先 (既定 'received': 受信したロゴ、受信できない局は同梱ロゴ)
+    channelLogoPreference: ChannelLogoPreference;
     // 放映中画面をコンパクト表示 (1 列の一覧) にするか。端末ごと・既定 OFF (既定はカードのグリッド)
     isOnAirCompactView: boolean;
     // シリーズ詳細のエピソード名を作品辞書 (しょぼいカレンダー) 由来の「第N話 サブタイトル」で表示するか。

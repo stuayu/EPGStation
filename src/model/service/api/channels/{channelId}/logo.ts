@@ -1,13 +1,20 @@
 import { Operation } from 'express-openapi';
 import { createHash } from 'crypto';
-import IChannelApiModel, { IChannelApiModelError } from '../../../../api/channel/IChannelApiModel';
+import IChannelApiModel, {
+    ChannelLogoPreference,
+    IChannelApiModelError,
+} from '../../../../api/channel/IChannelApiModel';
 import container from '../../../../ModelContainer';
 import * as api from '../../../api';
 
 export const get: Operation = async (req, res) => {
     try {
         const channelApiModel = container.get<IChannelApiModel>('IChannelApiModel');
-        const result = await channelApiModel.getLogo(api.parseRequestParamInt(req.params.channelId, 'channelId'));
+        const prefer: ChannelLogoPreference = req.query?.prefer === 'bundled' ? 'bundled' : 'received';
+        const result = await channelApiModel.getLogo(
+            api.parseRequestParamInt(req.params.channelId, 'channelId'),
+            prefer,
+        );
         const etag = `"${createHash('sha256').update(result).digest('hex')}"`;
         res.setHeader('ETag', etag);
         res.setHeader('Cache-Control', 'private, max-age=3600, stale-while-revalidate=86400');
@@ -46,6 +53,13 @@ get.apiDoc = {
     parameters: [
         {
             $ref: '#/components/parameters/PathChannelId',
+        },
+        {
+            in: 'query',
+            name: 'prefer',
+            required: false,
+            description: '受信したロゴ (received, 既定) と同梱ロゴ (bundled) のどちらを優先するか',
+            schema: { type: 'string', enum: ['received', 'bundled'] },
         },
     ],
     responses: {

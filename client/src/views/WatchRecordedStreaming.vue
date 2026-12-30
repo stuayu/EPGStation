@@ -96,6 +96,7 @@ import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { JikkyoComment } from '@/util/JikkyoCommentClient';
 import { JikkyoKakologParam, resolveJikkyoKakologParam } from '@/util/JikkyoKakologParam';
 import Util from '@/util/Util';
+import { getChannelLogoSrc } from '@/util/ChannelLogoUtil';
 import { AribKeyCode } from 'web-bml';
 import { parseRecordedStreamingType } from '@/util/StreamingTypeUtil';
 import { resolvePlaybackContainer } from '@/util/PlaybackProfileSelectUtil';
@@ -159,7 +160,7 @@ class WatchRecordedStreaming extends Vue {
     get logoSrc(): string | null {
         const channelId = this.displayInfo?.channelId ?? null;
 
-        return channelId === null ? null : `./api/channels/${channelId.toString(10)}/logo`;
+        return channelId === null ? null : getChannelLogoSrc(channelId);
     }
 
     /**

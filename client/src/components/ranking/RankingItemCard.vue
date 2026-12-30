@@ -69,6 +69,7 @@ import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageMod
 import { IToruDisplaySettingStorageModel } from '@/model/storage/toru/IToruDisplaySettingStorageModel';
 import { TORU_DISPLAY_SETTING_CHANGE_EVENT, ToruCountDisplayMode } from '@/util/ToruDisplayTypes';
 import DateUtil from '@/util/DateUtil';
+import { getChannelLogoSrc } from '@/util/ChannelLogoUtil';
 import Util from '@/util/Util';
 import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
 
@@ -123,7 +124,7 @@ class RankingItemCard extends Vue {
 
     get logoSrc(): string | null {
         const channel = this.channelModel.findChannel(this.item.program.channelId, true);
-        return channel?.hasLogoData === true && this.logoFailed === false ? `./api/channels/${channel.id}/logo` : null;
+        return channel?.hasLogoData === true && this.logoFailed === false ? getChannelLogoSrc(channel.id) : null;
     }
 
     get countText(): string {

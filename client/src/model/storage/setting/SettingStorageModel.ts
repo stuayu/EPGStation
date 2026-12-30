@@ -76,6 +76,7 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
             isShowRecordedAsSeries: false,
             isShowFollowingIndicatorInGuide: true,
             isShowChannelNumberInGuide: false,
+            channelLogoPreference: 'received',
             isOnAirCompactView: false,
             useDictionaryEpisodeTitle: true,
             isEnableDataBroadcasting: false,
@@ -121,6 +122,7 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
         return {
             ...saved,
             ...(saved.isEnableKeyboardShortcut === undefined ? { isEnableKeyboardShortcut: true } : {}),
+            ...(saved.channelLogoPreference !== 'received' && saved.channelLogoPreference !== 'bundled' ? { channelLogoPreference: 'received' as const } : {}),
             // 外部録画の既定の再生方式も後から追加した項目。古い保存値に無いときは既定で補う
             ...(saved.externalDlnaPlaybackMpeg2 === undefined ? { externalDlnaPlaybackMpeg2: DEFAULT_EXTERNAL_PLAYBACK_MPEG2 } : {}),
             ...(saved.externalDlnaPlaybackOther === undefined ? { externalDlnaPlaybackOther: DEFAULT_EXTERNAL_PLAYBACK_OTHER } : {}),

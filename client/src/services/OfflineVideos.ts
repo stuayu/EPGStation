@@ -14,6 +14,7 @@ import {
 } from '../../../src/util/OfflineUxUtil';
 import Util from '@/util/Util';
 import { withMediaToken } from '@/util/MediaToken';
+import { getChannelLogoSrc } from '@/util/ChannelLogoUtil';
 import GenreUtil from '@/util/GenreUtil';
 import container from '@/model/ModelContainer';
 import IRecordedApiModel from '@/model/api/recorded/IRecordedApiModel';
@@ -188,7 +189,7 @@ export default class OfflineVideos {
             }
             if (typeof snapshot.channelId === 'number') {
                 try {
-                    const logoResponse = await fetch(withMediaToken(`${Util.getSubDirectory()}/api/channels/${snapshot.channelId.toString(10)}/logo`), {
+                    const logoResponse = await fetch(withMediaToken(`${Util.getSubDirectory()}/${getChannelLogoSrc(snapshot.channelId).replace(/^\.\//, '')}`), {
                         credentials: 'include',
                         cache: 'no-store',
                     });

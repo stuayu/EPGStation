@@ -105,6 +105,7 @@ import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { JikkyoComment } from '@/util/JikkyoCommentClient';
 import JikkyoUtil from '@/util/JikkyoUtil';
 import Util from '@/util/Util';
+import { getChannelLogoSrc } from '@/util/ChannelLogoUtil';
 import { AribKeyCode } from 'web-bml';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 import { markRaw } from 'vue';
@@ -266,7 +267,7 @@ class WatchOnAir extends Vue {
      * 視聴中の放送局のロゴ URL (ロゴを持たない放送局では img の読み込みに失敗するため、表示側で握りつぶす)
      */
     get logoSrc(): string | null {
-        return this.watchParam === null ? null : `./api/channels/${this.watchParam.channel.toString(10)}/logo`;
+        return this.watchParam === null ? null : getChannelLogoSrc(this.watchParam.channel);
     }
 
     // データ放送 (BML) 機能本体。Vue のリアクティブ監視に含めると内部の JS-Interpreter が壊れるため、

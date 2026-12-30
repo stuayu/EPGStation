@@ -1,6 +1,7 @@
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../../../api';
 import DateUtil from '../../../util/DateUtil';
+import { getChannelLogoSrc } from '../../../util/ChannelLogoUtil';
 import GenreUtil from '../../../util/GenreUtil';
 import ChannelNameUtil from '../../../util/ChannelNameUtil';
 import IChannelModel from '../../channels/IChannelModel';
@@ -150,7 +151,7 @@ export default class RecordedUtil implements IRecordedUtil {
         // 放送局ロゴ
         const channel = this.channelModel.findChannel(item.channelId, isHalfWidth);
         if (channel !== null && channel.hasLogoData === true) {
-            result.display.logoSrc = `./api/channels/${channel.id.toString(10)}/logo`;
+            result.display.logoSrc = getChannelLogoSrc(channel.id);
         }
 
         // 放送波 (録画サムネイルのバッジ用)。放送局が分からないときは出さない
