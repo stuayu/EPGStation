@@ -121,9 +121,13 @@ export default class BackendRouter implements IBackendRouter {
      * ストリーム取得の試験開始を報告する
      * @param backendId: string
      */
-    public beginStreamAttempt(backendId: string): boolean {
+    public beginStreamAttempt(backendId: string, owner?: symbol): boolean {
         if (this.registry.getEntries().length === 1 && backendId === DEFAULT_BACKEND_ID) return true;
-        return this.healthMonitor?.beginStreamAttempt(backendId) ?? true;
+        return this.healthMonitor?.beginStreamAttempt(backendId, owner) ?? true;
+    }
+
+    public cancelStreamAttempt(backendId: string, owner: symbol): void {
+        this.healthMonitor?.cancelStreamAttempt?.(backendId, owner);
     }
 
     /**

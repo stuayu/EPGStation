@@ -10,13 +10,14 @@ const vm = require('node:vm');
 const template = fs.readFileSync(path.join(__dirname, '../../config/enc.js.template'), 'utf8');
 const enhanceTemplate = fs.readFileSync(path.join(__dirname, '../../config/enc-enhance.js.template'), 'utf8');
 
-const runTemplate = async ({ encoder = '', fieldOrder = 'progressive', colorTransfer = 'unknown', streamTransfer = 'bt709', colorPrimaries = 'bt709', firstExitCode = 0, filters = ' .S zscale V->V\n .S tonemap V->V\n' } = {}) => {
+const runTemplate = async ({ encoder = '', serviceId = '', fieldOrder = 'progressive', colorTransfer = 'unknown', streamTransfer = 'bt709', colorPrimaries = 'bt709', firstExitCode = 0, filters = ' .S zscale V->V\n .S tonemap V->V\n' } = {}) => {
     const calls = [];
     const logs = [];
     const env = {
         INPUT: 'input.ts', OUTPUT: 'output.mp4', FFMPEG: 'ffmpeg', FFPROBE: 'ffprobe',
         VIDEORESOLUTION: '2160', AUDIOCOMPONENTTYPE: '0',
     };
+    if (serviceId) env.SERVICEID = serviceId;
     if (encoder) env.HWENCODER_H264 = encoder;
     const fakeProcess = {
         argv: ['node', 'enc.js', 'h264', '1080'],
@@ -54,6 +55,14 @@ const runTemplate = async ({ encoder = '', fieldOrder = 'progressive', colorTran
     await new Promise(resolve => setTimeout(resolve, 10));
     return { calls, exitCode: fakeProcess.exitCode, logs };
 };
+
+test('enc.js.template は全サービス録画の stock encode だけ本編 program を map する', async () => {
+    const ordinary = await runTemplate();
+    const allServices = await runTemplate({ serviceId: '1024' });
+    assert.equal(ordinary.calls[0].args.includes('-map'), false);
+    const maps = allServices.calls[0].args.slice(allServices.calls[0].args.indexOf('-map'));
+    assert.deepEqual(Array.from(maps.slice(0, 4)), ['-map', '0:p:1024:v:0', '-map', '0:p:1024:a:0']);
+});
 
 const runEnhanceTemplate = async ({ colorTransfer = 'bt709', streamTransfer = 'bt709', colorPrimaries = 'bt709', filters = ' .S zscale V->V\n .S tonemap V->V\n' } = {}) => {
     const calls = [];

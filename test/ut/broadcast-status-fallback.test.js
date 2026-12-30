@@ -12,10 +12,10 @@ const noopLogger = {
     }),
 };
 
-const createModel = channelDB => {
+const createModel = (channelDB, getConfig = () => ({})) => {
     return new ReservationManageModel(
         noopLogger,
-        { getConfig: () => ({}) },
+        { getConfig },
         {}, // IExecutionManagementModel
         {}, // IReserveOptionChecker
         {}, // IReserveDB
@@ -85,4 +85,34 @@ test('チャンネル情報の取得が待ち時間を超えても応答を返�
     resolveQuery(['GR', 'CS']);
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(enabledTypes(await model.getBroadcastStatus()).sort(), ['CS', 'GR']);
+});
+
+test('補完取得の応答待ち上限は設定値を使う', async t => {
+    let resolveQuery;
+    const model = createModel({
+        findChannelTypeList: () => new Promise(resolve => { resolveQuery = resolve; }),
+    }, () => ({ reservation: { broadcastStatusFallbackTimeoutMs: 250 } }));
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const pending = model.getBroadcastStatus();
+    t.mock.timers.tick(250);
+    assert.deepEqual(enabledTypes(await pending), []);
+    resolveQuery(['BS']);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(enabledTypes(await model.getBroadcastStatus()), ['BS']);
+});
+
+test('補完キャッシュ保持時間を変更すると次回の取得に反映する', async t => {
+    let calls = 0;
+    let ttl = 300;
+    const model = createModel({
+        findChannelTypeList: async () => { calls++; return ['GR']; },
+    }, () => ({ reservation: { broadcastStatusFallbackTtlSec: ttl } }));
+    t.mock.timers.enable({ apis: ['Date'] });
+    await model.getBroadcastStatus();
+    t.mock.timers.tick(11_000);
+    await model.getBroadcastStatus();
+    assert.equal(calls, 1);
+    ttl = 10;
+    await model.getBroadcastStatus();
+    assert.equal(calls, 2);
 });

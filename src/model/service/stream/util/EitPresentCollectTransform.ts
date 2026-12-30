@@ -23,7 +23,7 @@ import IEitPresentStore from './IEitPresentStore';
  * per-stream (配信ごと) に生成するインスタンスであり DI コンテナには登録しない。
  */
 export default class EitPresentCollectTransform extends stream.Transform {
-    private parser = new EitPresentParser();
+    private parser: EitPresentParser;
     private store: IEitPresentStore;
     private channelId: number;
     private serviceId: number;
@@ -42,6 +42,10 @@ export default class EitPresentCollectTransform extends stream.Transform {
         this.store = store;
         this.channelId = channelId;
         this.serviceId = serviceId;
+        this.parser = new EitPresentParser({
+            serviceId,
+            originalNetworkId: Math.floor(channelId / 100000),
+        });
         this.log = log ?? null;
     }
 

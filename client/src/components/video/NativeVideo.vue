@@ -39,6 +39,7 @@
             :display-position="displayPosition"
             :total-duration="totalDuration"
             :chapters="chapters"
+            :scene-search="sceneSearch"
             :status-text="statusText"
             :stats-text="statsText"
             :buffered-end="bufferedEnd"
@@ -87,7 +88,7 @@
 
 <script lang="ts">
 import './NativeVideo.css';
-import type { VideoChapter } from '../../../../api';
+import type { VideoChapter, VideoSceneSearch } from '../../../../api';
 import container from '@/model/ModelContainer';
 import IStreamApiModel from '@/model/api/streams/IStreamApiModel';
 import IVideoApiModel from '@/model/api/video/IVideoApiModel';
@@ -540,6 +541,7 @@ class NativeVideo extends Vue {
     public displayPosition = 0;
     public totalDuration = 0;
     public chapters: VideoChapter[] = [];
+    public sceneSearch: VideoSceneSearch | null = null;
     private hlsOffset = 0;
     // 録画の読み込み方式。file は元ファイル (時計は絶対位置)、hls は変換 HLS (時計は開始位置からの相対値)
     private recordedSourceKind: 'file' | 'hls' | null = null;
@@ -775,14 +777,17 @@ class NativeVideo extends Vue {
         this.stallWatchdog.reset(performance.now());
         this.displayPosition = step.target;
         this.pendingPosition = step.target;
+        const generation = this.generation;
+        const sequence = this.seekSequence;
         try {
             await seekNativePlayer(step.playerPositionSec);
+            if (this.isStale(generation) || sequence !== this.seekSequence) return;
             this.clockPosition = step.target;
             this.clockAt = performance.now();
             this.kakologClient?.sync(resolveRecordedJikkyoPlaybackTime(step.target));
             this.$emit('playbackPosition', { position: step.target, duration: this.totalDuration });
         } catch (err) {
-            this.failWith(err instanceof Error ? err.message : 'シークできません');
+            if (sequence === this.seekSequence && !this.isStale(generation)) this.failWith(err instanceof Error ? err.message : 'シークできません');
         }
     }
 
@@ -844,7 +849,7 @@ class NativeVideo extends Vue {
             this.kakologClient?.sync(resolveRecordedJikkyoPlaybackTime(target));
             this.$emit('playbackPosition', { position: target, duration: this.totalDuration });
         } catch (err) {
-            this.failWith(err instanceof Error ? err.message : 'シークできません');
+            if (sequence === this.seekSequence && !this.destroyed) this.failWith(err instanceof Error ? err.message : 'シークできません');
         } finally {
             if (sequence === this.seekSequence) this.seekingRecorded = false;
         }
@@ -1025,6 +1030,9 @@ class NativeVideo extends Vue {
                 void videoApi.getChapters(this.videoFileId).then(chapters => {
                     if (!this.isStale(generation)) this.chapters = chapters;
                 }).catch(err => console.error(err));
+                void videoApi.getSceneSearch(this.videoFileId).then(sceneSearch => {
+                    if (!this.isStale(generation)) this.sceneSearch = sceneSearch;
+                }).catch(err => console.error(err));
                 if (this.isStale(generation)) return;
                 // 画質を変えた後は元ファイルを読まず変換 HLS へ回す (decideNativeSource は noDecoderSeen で HLS を選ぶ)
                 const recordedDecision = decideNativeSource({ kind: 'recorded', os, videoFileId: this.videoFileId, mode: this.hlsMode ?? this.mode, videoCodec, decoders, noDecoderSeen: this.noDecoderSeen || this.preferRecordedHls });
@@ -1072,17 +1080,16 @@ class NativeVideo extends Vue {
 
         if (decision.kind !== 'hls') return;
         this.currentContainer = 'hls';
-        const streamId = await this.streamApi.startLiveHLS(decision.channelId, decision.mode);
+        // ネイティブ時計はライブ HLS の seekable 範囲を公開しないため、DVR 用ファイルを作らない。
+        const { streamId } = await this.streamApi.startLiveHLS(decision.channelId, decision.mode, undefined, undefined, true);
         if (this.isStale(generation) === true) {
             await this.streamApi.stop(streamId).catch(err => console.error(err));
 
             return;
         }
-        this.streamId = streamId;
-        this.hlsSession.startKeep(() => this.streamId);
-        await this.hlsSession.waitForVariantPlaylist(streamId, () => this.isStale(generation));
-        if (this.isStale(generation) === true) return;
-        await loadNativePlayer({ path: `/streamfiles/stream${streamId}.m3u8`, autoplay });
+        await this.withOwnedHls(streamId, generation, 'live', async () => {
+            await loadNativePlayer({ path: `/streamfiles/stream${streamId}.m3u8`, autoplay });
+        });
     }
 
     private async startRecordedHls(position: number, generation: number, autoplay: boolean): Promise<void> {
@@ -1095,12 +1102,30 @@ class NativeVideo extends Vue {
         const streamId = await this.streamApi.startRecordedHLS(this.videoFileId, start, this.hlsMode ?? this.mode);
         logApp('info', 'native', `recorded HLS started stream=${streamId} start=${start}`);
         if (this.isStale(generation)) { await this.streamApi.stop(streamId).catch(err => console.error(err)); return; }
+        await this.withOwnedHls(streamId, generation, 'recorded', async () => {
+            // The native rendering surface must be restored before loading the new recording.
+            await this.syncRect();
+            if (!this.isStale(generation) && this.streamId === streamId) {
+                await loadNativePlayer({ path: `/streamfiles/stream${streamId}.m3u8`, autoplay });
+            }
+        });
+    }
+
+    private async withOwnedHls(streamId: number, generation: number, kind: 'live' | 'recorded', load: () => Promise<void>): Promise<void> {
+        const stale = (): boolean => this.isStale(generation) || this.streamId !== streamId;
         this.streamId = streamId;
-        this.hlsSession.startKeep(() => this.streamId);
-        await this.hlsSession.waitForVariantPlaylist(streamId, () => this.isStale(generation), 'recorded');
-        // 読み直しでネイティブの描画先が作り直されるため、映像の矩形を送り直してから読み込む (送らないと映像が出ない)
-        if (!this.isStale(generation)) await this.syncRect();
-        if (!this.isStale(generation)) await loadNativePlayer({ path: `/streamfiles/stream${streamId}.m3u8`, autoplay });
+        try {
+            this.hlsSession.startKeep(() => stale() ? null : streamId);
+            await this.hlsSession.waitForVariantPlaylist(streamId, stale, kind);
+            if (!stale()) await load();
+        } catch (err) {
+            // A later generation owns its own timer and stream, even if the numeric ID was reused.
+            if (stale()) return;
+            this.streamId = null;
+            this.hlsSession.stopKeep();
+            await this.streamApi.stop(streamId).catch(stopError => console.error(stopError));
+            if (!this.isStale(generation)) throw err;
+        }
     }
 
     private async reloadRecordedHls(position: number): Promise<void> {
@@ -1534,6 +1559,7 @@ class NativeVideo extends Vue {
     private async recoverStall(resumePosition: number | null = null): Promise<void> {
         logApp('warn', 'native', `recoverStall pos=${this.lastClockPosition ?? '-'} resumePosition=${String(resumePosition)} live=${this.isLive} stream=${String(this.streamId)}`);
         this.recovering = true;
+        const generation = ++this.generation;
         try {
             // 一時停止していたなら復旧後も止めたままにする
             const autoplay = resolveNativeAutoplay({ initial: false, wantsPlayback: this.wantsPlayback, reason: 'live-stall' });
@@ -1546,7 +1572,7 @@ class NativeVideo extends Vue {
             this.syncControlsVisibility();
             if (!this.isLive) this.pendingPosition = resumePosition ?? this.displayPosition;
             await this.teardown(streamId, false);
-            if (this.destroyed === true) return;
+            if (this.isStale(generation)) return;
             await this.startPlayback(autoplay);
         } finally {
             this.recovering = false;

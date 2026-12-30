@@ -12,6 +12,8 @@
                         <v-text-field
                             v-model="searchState.keyword"
                             label="キーワード"
+                            :hint="captionSearch ? '3文字未満の検索は録画 ID の指定が必要です' : undefined"
+                            :persistent-hint="captionSearch"
                             clearable
                             v-on:keydown.enter="onSearch()"
                             ref="keyword"
@@ -31,6 +33,27 @@
                             </div>
                         </v-tooltip>
                     </div>
+                    <v-checkbox v-model="captionSearch" label="字幕・文字起こし・テロップを検索" density="compact" hide-details class="mb-2"></v-checkbox>
+                    <v-text-field
+                        v-if="captionSearch && isShortCaptionKeyword"
+                        v-model.number="captionRecordedId"
+                        type="number"
+                        min="1"
+                        label="検索対象の録画 ID"
+                        density="compact"
+                        hide-details
+                        class="mb-2"
+                    ></v-text-field>
+                    <v-alert v-if="captionSearch && captionHits.length === 0 && captionSearched" type="info" density="compact" class="mb-2">
+                        一致する字幕・文字起こし・テロップはありませんでした
+                    </v-alert>
+                    <v-progress-linear v-if="captionSearching" indeterminate class="mb-2"></v-progress-linear>
+                    <v-list v-if="captionHits.length > 0" density="compact" class="caption-hits mb-2">
+                        <v-list-item v-for="(hit, index) in captionHits" :key="`${hit.recordedId}-${hit.positionMs}-${index}`" @click="playCaption(hit)">
+                            <v-list-item-title>{{ hit.text }}</v-list-item-title>
+                            <v-list-item-subtitle>録画 #{{ hit.recordedId }} · {{ formatCaptionPosition(hit.positionMs) }} · {{ captionSourceLabel(hit.source) }}</v-list-item-subtitle>
+                        </v-list-item>
+                    </v-list>
                     <v-autocomplete
                         v-model="searchState.ruleId"
                         :disabled="isNoRule === true"
@@ -61,6 +84,19 @@
                     <div class="check-boxes">
                         <v-checkbox v-model="searchState.hasOriginalFile" label="元ファイルを含む" class="mt-2"></v-checkbox>
                         <v-checkbox v-model="isNoRule" label="手動録画のみ" class="mt-2"></v-checkbox>
+                        <v-checkbox v-model="searchState.unwatched" label="未視聴のみ" class="mt-2" title="視聴履歴に完了がない録画だけを表示します"></v-checkbox>
+                    </div>
+                    <div class="text-caption mt-2">曜日 (開始時刻の日本時間)</div>
+                    <div class="check-boxes">
+                        <v-checkbox
+                            v-for="w in weekdayItems"
+                            :key="w.bit"
+                            :label="w.label"
+                            :model-value="(searchState.weekdays & w.bit) !== 0"
+                            density="compact"
+                            hide-details
+                            @update:model-value="toggleWeekday(w.bit, $event)"
+                        ></v-checkbox>
                     </div>
 
                     <template v-if="isAdvancedSearchEnabled === true">
@@ -119,6 +155,8 @@
 </template>
 
 <script lang="ts">
+import { toStreamingType } from '@/util/StreamingTypeUtil';
+import IRecordedDetailSelectStreamState from '@/model/state/recorded/detail/IRecordedDetailSelectStreamState';
 import container from '@/model/ModelContainer';
 import ISavedSearchApiModel from '@/model/api/savedSearch/ISavedSearchApiModel';
 import IRecordedSearchState from '@/model/state/recorded/search/IRecordedSearchState';
@@ -138,12 +176,27 @@ class RecordedSearchMenu extends Vue {
     public search: string | undefined;
     public isNoRule: boolean = false;
     public isTagManageOpen: boolean = false;
+    public captionSearch: boolean = false;
+    public captionSearching: boolean = false;
+    public captionSearched: boolean = false;
+    public captionHits: apid.CaptionSearchResult[] = [];
+    public captionRecordedId: apid.RecordedId | undefined;
 
     public savedSearches: apid.SavedSearchItem[] = [];
     public newSavedSearchName: string = '';
     public savingSearch: boolean = false;
     public renamingId: apid.SavedSearchId | null = null;
     public renameValue: string = '';
+    // 曜日の選択肢 (ビットは録画検索 API の weekdays と同じ。日=1 ... 土=64)
+    public weekdayItems: { label: string; bit: number }[] = [
+        { label: '日', bit: 1 },
+        { label: '月', bit: 2 },
+        { label: '火', bit: 4 },
+        { label: '水', bit: 8 },
+        { label: '木', bit: 16 },
+        { label: '金', bit: 32 },
+        { label: '土', bit: 64 },
+    ];
 
     @Watch('search', { immediate: true })
     public async onChangeSearch(newKeyword: string | undefined): Promise<void> {
@@ -173,6 +226,15 @@ class RecordedSearchMenu extends Vue {
         this.isOpen = false;
     }
 
+    /**
+     * 曜日の選択を切り替える
+     * @param bit: number 曜日のビット
+     * @param checked: boolean | null 切り替え後の状態
+     */
+    public toggleWeekday(bit: number, checked: boolean | null): void {
+        this.searchState.weekdays = checked === true ? this.searchState.weekdays | bit : this.searchState.weekdays & ~bit;
+    }
+
     private buildSearchQuery(): Record<string, any> {
         const searchQuery: Record<string, any> = {};
         if (typeof this.searchState.keyword !== 'undefined' && this.searchState.keyword.length > 0) {
@@ -195,11 +257,21 @@ class RecordedSearchMenu extends Vue {
         if (this.searchState.hasOriginalFile === true) {
             searchQuery.hasOriginalFile = true;
         }
+        if (this.searchState.unwatched === true) {
+            searchQuery.unwatched = true;
+        }
+        if (this.searchState.weekdays > 0) {
+            searchQuery.weekdays = this.searchState.weekdays;
+        }
 
         return searchQuery;
     }
 
     public onSearch(): void {
+        if (this.captionSearch === true) {
+            void this.searchCaptions();
+            return;
+        }
         this.isOpen = false;
 
         this.$nextTick(async () => {
@@ -214,6 +286,83 @@ class RecordedSearchMenu extends Vue {
                 query: this.buildSearchQuery(),
             }, true);
         });
+    }
+
+    public async searchCaptions(): Promise<void> {
+        const keyword = this.searchState.keyword?.trim() ?? '';
+        if (keyword.length === 0) return;
+        if (this.isShortCaptionKeyword && (typeof this.captionRecordedId !== 'number' || this.captionRecordedId < 1)) {
+            this.snackbarState.open({ color: 'warning', text: '3文字未満の録画索引検索には録画 ID が必要です' });
+            return;
+        }
+        this.captionSearching = true;
+        this.captionSearched = false;
+        try {
+            this.captionHits = await container
+                .get<import('@/model/api/recorded/IRecordedApiModel').default>('IRecordedApiModel')
+                .searchCaptions(keyword, this.captionRecordedId);
+            this.captionSearched = true;
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: '録画索引検索に失敗しました' });
+        } finally {
+            this.captionSearching = false;
+        }
+    }
+
+    public get isShortCaptionKeyword(): boolean {
+        const length = Array.from(this.searchState.keyword?.trim() ?? '').length;
+        return length > 0 && length < 3;
+    }
+
+    public formatCaptionPosition(positionMs: number): string {
+        const seconds = Math.floor(positionMs / 1000);
+        return `${Math.floor(seconds / 60)}:${(seconds % 60).toString().padStart(2, '0')}`;
+    }
+
+    public captionSourceLabel(source: apid.CaptionSearchResult['source']): string {
+        return source === 'transcription' ? '文字起こし' : source === 'ocr' ? 'OCR テロップ' : '字幕';
+    }
+
+    public async playCaption(hit: apid.CaptionSearchResult): Promise<void> {
+        try {
+            const item = await container.get<import('@/model/api/recorded/IRecordedApiModel').default>('IRecordedApiModel').get(hit.recordedId, true);
+            const video = item.videoFiles?.find(file => file.type === 'ts') ?? item.videoFiles?.[0];
+            if (video === undefined) throw new Error('CaptionVideoFileMissing');
+            const position = String(hit.positionMs / 1000);
+            const config = container.get<IServerConfigModel>('IServerConfigModel').getConfig();
+            const canStream = video.type === 'ts' ? config?.isEnableTSRecordedStream === true : config?.isEnableEncodedRecordedStream === true;
+            const playDirectly = async (): Promise<void> => {
+                await this.$router.push({ path: '/recorded/watch', query: { videoId: String(video.id), recordedId: String(hit.recordedId), position } });
+            };
+            if (canStream === false) {
+                await playDirectly();
+                return;
+            }
+            // 視聴画面は recordedId・配信方式・mode が揃わないと開けないので、録画詳細の再生と同じ既定の選択を使う
+            const stream = container.get<IRecordedDetailSelectStreamState>('IRecordedDetailSelectStreamState');
+            try {
+                stream.open(video, hit.recordedId);
+            } catch (err) {
+                // 機能フラグだけ有効で配信 preset が無い設定では、直接再生へ戻す。
+                if (!(err instanceof Error) || err.message !== 'VideoTypeError') throw err;
+                stream.isOpen = false;
+                await playDirectly();
+                return;
+            }
+            stream.isOpen = false;
+            if (stream.selectedStreamType === undefined || stream.selectedStreamMode === undefined) {
+                await playDirectly();
+                return;
+            }
+            await this.$router.push({
+                path: `/recorded/streaming/${video.id}`,
+                query: { recordedId: String(hit.recordedId), streamingType: toStreamingType(stream.selectedStreamType), mode: String(stream.selectedStreamMode), position },
+            });
+        } catch (err) {
+            console.error(err);
+            this.snackbarState.open({ color: 'error', text: '字幕の位置から再生できませんでした' });
+        }
     }
 
     public onClickMenuBackground(e: Event): boolean {
@@ -358,6 +507,13 @@ class RecordedSearchMenu extends Vue {
             }
             if (typeof this.$route.query.hasOriginalFile !== 'undefined') {
                 this.searchState.hasOriginalFile = (this.$route.query.hasOriginalFile as any) === true || this.$route.query.hasOriginalFile === 'true';
+            }
+            if (typeof this.$route.query.unwatched !== 'undefined') {
+                this.searchState.unwatched = (this.$route.query.unwatched as any) === true || this.$route.query.unwatched === 'true';
+            }
+            if (typeof this.$route.query.weekdays !== 'undefined') {
+                const weekdays = parseInt(this.$route.query.weekdays as string, 10);
+                this.searchState.weekdays = isNaN(weekdays) ? 0 : weekdays & 127;
             }
 
             if (this.isAdvancedSearchEnabled === true) {

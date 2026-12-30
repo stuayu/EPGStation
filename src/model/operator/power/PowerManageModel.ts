@@ -1,4 +1,9 @@
-import { inject, injectable } from 'inversify';
+import IRecordedDB from '../../db/IRecordedDB';
+import { inject, injectable, optional } from 'inversify';
+import StoragePublishRetryModel from '../storage/StoragePublishRetryModel';
+import { recordingFileReferences } from '../storage/RecordingFileReferences';
+import ITransferJobDB from '../../db/ITransferJobDB';
+import { UNFINISHED_TRANSFER_STATES } from '../../transfer/TransferTypes';
 import IReserveDB from '../../db/IReserveDB';
 import IRecordingEvent from '../../event/IRecordingEvent';
 import IReserveEvent from '../../event/IReserveEvent';
@@ -25,6 +30,9 @@ export default class PowerManageModel implements IPowerManageModel {
     private canceledUntilBusy = false;
     private lastWakeSignature = '';
     private running = false;
+    private evaluating = false;
+    private suspending = false;
+    private generation = 0;
 
     constructor(
         @inject('ILoggerModel') logger: ILoggerModel,
@@ -39,6 +47,9 @@ export default class PowerManageModel implements IPowerManageModel {
         @inject('IImportJobManageModel') private readonly importJobs: IImportJobManageModel,
         @inject('IThumbnailManageModel') private readonly thumbnailManage: IThumbnailManageModel,
         @inject('IEPGUpdateExecutorManageModel') private readonly epgUpdater: IEPGUpdateExecutorManageModel,
+        @inject('StoragePublishRetryModel') @optional() private readonly storagePublishRetry?: StoragePublishRetryModel,
+        @inject('ITransferJobDB') @optional() private readonly transferDB?: ITransferJobDB,
+        @inject('IRecordedDB') @optional() private readonly recordedDB?: IRecordedDB,
     ) {
         this.log = logger.getLogger();
         recordingEvent.setFinishRecording(() => this.evaluate());
@@ -62,7 +73,17 @@ export default class PowerManageModel implements IPowerManageModel {
     }
 
     /** 予定している休止を取り消し、次の idle 遷移まで抑止する */
+    public stop(): void {
+        this.running = false;
+        this.generation++;
+        if (this.timer !== null) clearInterval(this.timer);
+        this.timer = null;
+        if (this.suspendTimer !== null) clearTimeout(this.suspendTimer);
+        this.suspendTimer = null;
+    }
+
     public cancel(): void {
+        this.generation++;
         this.canceledUntilBusy = true;
         if (this.suspendTimer !== null) clearTimeout(this.suspendTimer);
         this.suspendTimer = null;
@@ -70,12 +91,16 @@ export default class PowerManageModel implements IPowerManageModel {
 
     private getConfig() {
         const value = this.configuration.getConfig().power ?? {};
+        const valid = (v: unknown, fallback: number, min: number, max: number): number =>
+            typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : fallback;
         return {
-            enabled: value.enabled === true,
-            afterRecording: value.afterRecording ?? 'none',
-            idleMinutes: value.idleMinutes ?? 10,
-            minGapMinutes: value.minGapMinutes ?? 30,
-            wakeBeforeSec: value.wakeBeforeSec ?? 300,
+            enabled: value.enabled === true && ['linux', 'win32'].includes(process.platform),
+            afterRecording: (['standby', 'hibernate', 'shutdown'].includes(value.afterRecording ?? '')
+                ? value.afterRecording
+                : 'none') as 'none' | 'standby' | 'hibernate' | 'shutdown',
+            idleMinutes: valid(value.idleMinutes, 10, 1, 1440),
+            minGapMinutes: valid(value.minGapMinutes, 30, 1, 10080),
+            wakeBeforeSec: valid(value.wakeBeforeSec, 300, 0, 3600),
             commands: value.commands,
         };
     }
@@ -96,8 +121,10 @@ export default class PowerManageModel implements IPowerManageModel {
     private async refreshWakeTimer(nextAt?: number | null): Promise<boolean> {
         const config = this.getConfig();
         if (config.enabled !== true || config.afterRecording === 'none') {
-            if (this.lastWakeSignature !== '') await this.clearWakeTimer();
-            this.lastWakeSignature = '';
+            if (this.lastWakeSignature !== '') {
+                if (!(await this.clearWakeTimer())) return false;
+                this.lastWakeSignature = '';
+            }
             return true;
         }
         if (typeof nextAt === 'undefined') {
@@ -109,19 +136,20 @@ export default class PowerManageModel implements IPowerManageModel {
             }
         }
         const wakeAt = nextAt === null ? null : nextAt - config.wakeBeforeSec * 1000;
-        const signature = wakeAt === null ? '' : String(wakeAt);
+        const signature =
+            wakeAt === null
+                ? ''
+                : JSON.stringify([wakeAt, config.commands?.windows?.wake, config.commands?.linux?.wake]);
+        if (wakeAt !== null && wakeAt <= Date.now()) return false;
         if (signature === this.lastWakeSignature) return true;
         const hadWakeTimer = this.lastWakeSignature !== '';
-        this.lastWakeSignature = signature;
         if (wakeAt === null) {
-            if (hadWakeTimer) await this.clearWakeTimer();
+            if (hadWakeTimer && !(await this.clearWakeTimer())) return false;
+            this.lastWakeSignature = '';
             return true;
         }
         const now = Date.now();
-        if (wakeAt <= now) {
-            if (hadWakeTimer) await this.clearWakeTimer();
-            return nextAt === null;
-        }
+        if (wakeAt <= now) return false;
         try {
             if (process.platform === 'win32') {
                 const at = new Date(wakeAt).toISOString();
@@ -157,10 +185,11 @@ export default class PowerManageModel implements IPowerManageModel {
             this.lastWakeSignature = '';
             return false;
         }
+        this.lastWakeSignature = signature;
         return true;
     }
 
-    private async clearWakeTimer(): Promise<void> {
+    private async clearWakeTimer(): Promise<boolean> {
         try {
             if (process.platform === 'win32') {
                 await this.commandExecutor.run('powershell.exe', [
@@ -174,15 +203,42 @@ export default class PowerManageModel implements IPowerManageModel {
             }
         } catch (err) {
             this.log.system.warn(`failed to clear wake timer: ${String(err)}`);
+            return false;
+        }
+        return true;
+    }
+
+    private async hasUnfinishedTransfers(): Promise<boolean> {
+        try {
+            return (
+                this.transferDB !== undefined &&
+                (await this.transferDB.findByStates([...UNFINISHED_TRANSFER_STATES])).length > 0
+            );
+        } catch (err) {
+            this.log.system.warn(err);
+            return true;
         }
     }
 
+    private activityFresh(updatedAt: number, now: number): boolean {
+        return Number.isFinite(updatedAt) && updatedAt > 0 && updatedAt <= now && now - updatedAt <= 30000;
+    }
+
     private async evaluate(): Promise<void> {
-        if (this.running === false) return;
+        if (!this.running || this.evaluating || this.suspending) return;
+        this.evaluating = true;
+        try {
+            await this.evaluateOnce();
+        } catch (err) {
+            this.log.system.warn(err);
+        } finally {
+            this.evaluating = false;
+        }
+    }
+
+    private async evaluateOnce(): Promise<void> {
+        const generation = this.generation;
         const config = this.getConfig();
-        const service = this.ipc.getPowerActivity();
-        const counts = this.recordingManage.getPowerCounts();
-        const now = Date.now();
         let nextReservationAt: number | null;
         try {
             nextReservationAt = await this.getNextReservationAt();
@@ -191,8 +247,25 @@ export default class PowerManageModel implements IPowerManageModel {
             return;
         }
         const wakeReady = await this.refreshWakeTimer(nextReservationAt);
+        const transfers =
+            (await this.hasUnfinishedTransfers()) || (config.enabled && !!(await this.recordedDB?.autoEncodeBusy?.()));
+        if (
+            !this.running ||
+            generation !== this.generation ||
+            JSON.stringify(config) !== JSON.stringify(this.getConfig())
+        )
+            return;
+        const service = this.ipc.getPowerActivity();
+        const counts = this.recordingManage.getPowerCounts();
+        const now = Date.now();
         const busy =
-            now - service.updatedAt > 30_000 ||
+            transfers ||
+            recordingFileReferences.isBusy() ||
+            this.importJobs.hasRunningJobs() ||
+            this.thumbnailManage.isBusy() ||
+            this.epgUpdater.isBusy() ||
+            this.storagePublishRetry?.isBusy() === true ||
+            !this.activityFresh(service.updatedAt, now) ||
             counts.recordingCount +
                 counts.recordingPreparationCount +
                 service.encodeRunningCount +
@@ -217,7 +290,10 @@ export default class PowerManageModel implements IPowerManageModel {
                 liveStreamCount: service.liveStreamCount,
                 recordedStreamCount: service.recordedStreamCount,
                 heavyTaskRunning:
-                    this.importJobs.hasRunningJobs() || this.thumbnailManage.isBusy() || this.epgUpdater.isBusy(),
+                    this.importJobs.hasRunningJobs() ||
+                    this.thumbnailManage.isBusy() ||
+                    this.epgUpdater.isBusy() ||
+                    this.storagePublishRetry?.isBusy() === true,
                 nextReservationAt,
             },
             now,
@@ -234,14 +310,27 @@ export default class PowerManageModel implements IPowerManageModel {
             .catch(err => this.log.system.warn(`power notification failed: ${String(err)}`));
         this.suspendTimer = setTimeout(() => {
             this.suspendTimer = null;
-            void this.suspend(config.afterRecording);
+            if (generation === this.generation) void this.suspend(config.afterRecording);
         }, 60_000);
         this.suspendTimer.unref?.();
     }
 
     private async suspend(action: 'none' | 'standby' | 'hibernate' | 'shutdown'): Promise<void> {
+        if (!this.running || this.suspending || this.evaluating) return;
+        this.suspending = true;
+        try {
+            await this.suspendOnce(action);
+        } catch (err) {
+            this.log.system.warn(err);
+        } finally {
+            this.suspending = false;
+        }
+    }
+
+    private async suspendOnce(action: 'none' | 'standby' | 'hibernate' | 'shutdown'): Promise<void> {
+        const generation = this.generation;
         const config = this.getConfig();
-        if (this.canceledUntilBusy || action === 'none') return;
+        if (!config.enabled || this.canceledUntilBusy || action === 'none' || config.afterRecording !== action) return;
         let nextReservationAt: number | null;
         try {
             nextReservationAt = await this.getNextReservationAt();
@@ -261,6 +350,7 @@ export default class PowerManageModel implements IPowerManageModel {
             this.log.system.warn(err);
             return;
         }
+        if ((await this.hasUnfinishedTransfers()) || (await this.recordedDB?.autoEncodeBusy?.())) return;
         const service = this.ipc.getPowerActivity();
         const counts = this.recordingManage.getPowerCounts();
         const now = Date.now();
@@ -274,12 +364,24 @@ export default class PowerManageModel implements IPowerManageModel {
                 liveStreamCount: service.liveStreamCount,
                 recordedStreamCount: service.recordedStreamCount,
                 heavyTaskRunning:
-                    this.importJobs.hasRunningJobs() || this.thumbnailManage.isBusy() || this.epgUpdater.isBusy(),
+                    this.importJobs.hasRunningJobs() ||
+                    this.thumbnailManage.isBusy() ||
+                    this.epgUpdater.isBusy() ||
+                    this.storagePublishRetry?.isBusy() === true,
                 nextReservationAt,
             },
             now,
         );
-        if (this.canceledUntilBusy || !decision.shouldSuspend || now - service.updatedAt > 30_000) return;
+        if (
+            !this.running ||
+            generation !== this.generation ||
+            this.canceledUntilBusy ||
+            !decision.shouldSuspend ||
+            recordingFileReferences.isBusy() ||
+            !this.activityFresh(service.updatedAt, now) ||
+            JSON.stringify(config) !== JSON.stringify(this.getConfig())
+        )
+            return;
         try {
             const commands = config.commands;
             const custom = process.platform === 'win32' ? commands?.windows?.[action] : commands?.linux?.[action];

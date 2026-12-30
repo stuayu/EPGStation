@@ -14,9 +14,14 @@ export type StreamStopReason = 'client-close' | 'keep-timeout' | 'encoder-exit' 
 
 export default interface IStreamManageModel {
     start(stream: IStreamBaseModel<any>, session?: PlaybackStreamContext): Promise<apid.StreamId>;
-    stop(streamId: apid.StreamId, isForce?: boolean, reason?: StreamStopReason): Promise<void>;
-    stopAll(): Promise<void>;
-    keep(streamId: apid.StreamId): void;
+    stop(
+        streamId: apid.StreamId,
+        isForce?: boolean,
+        reason?: StreamStopReason,
+        expected?: IStreamBaseModel<any>,
+    ): Promise<void>;
+    stopAll(includeScoped?: boolean): Promise<void>;
+    keep(streamId: apid.StreamId, expected?: IStreamBaseModel<any>): void;
     getStreamInfo(streamId: apid.StreamId): LiveStreamInfo | RecordedStreamInfo;
-    getStreamInfos(): StreamInfoWithStreamId[];
+    getStreamInfos(includeScoped?: boolean): StreamInfoWithStreamId[];
 }

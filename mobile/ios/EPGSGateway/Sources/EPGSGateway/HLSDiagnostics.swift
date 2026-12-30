@@ -40,7 +40,8 @@ final class HLSDiagnostics {
     guard let entry else { return }
     let ms = Int(Date().timeIntervalSince(entry.start) * 1000)
     logger.notice("header \(status) \(entry.label, privacy: .public) +\(ms)ms")
-    AppLog.shared.add(status >= 400 ? .warn : .debug, "hls", "header \(status) \(entry.label) +\(ms)ms")
+    AppLog.shared.add(
+      status >= 400 ? .warn : .debug, "hls", "header \(status) \(entry.label) +\(ms)ms")
   }
 
   /// 要求が終わった (完了・失敗・クライアント切断のいずれか)
@@ -55,7 +56,8 @@ final class HLSDiagnostics {
       "end \(outcome, privacy: .public) \(entry.label, privacy: .public) total=\(ms)ms active=\(count)"
     )
     AppLog.shared.add(
-      outcome == "ok" ? .debug : .warn, "hls", "end \(outcome) \(entry.label) total=\(ms)ms active=\(count)")
+      outcome == "ok" ? .debug : .warn, "hls",
+      "end \(outcome) \(entry.label) total=\(ms)ms active=\(count)")
   }
 
   /// 終わっていない要求が 3 秒を超えたら、2 秒ごとに一覧を出す (滞っている要求の特定用)

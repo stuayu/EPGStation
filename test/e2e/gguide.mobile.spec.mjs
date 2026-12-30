@@ -31,6 +31,7 @@ test('番組表からGガイド補完番組を開き、詳細と出典を表示�
         'GET /api/schedules/toru-counts': { counts: [] },
         'GET /api/schedules/toru-status': { enabled: false },
         'GET /api/program-thumbnail': { image: null },
+        'GET /api/edcb/status': { enabled: false, allowControl: false },
         [`GET /api/schedules/detail/${program.id}`]: {
             ...program,
             gGuide: {

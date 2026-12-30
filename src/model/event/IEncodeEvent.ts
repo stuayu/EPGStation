@@ -8,6 +8,11 @@ export interface FinishEncodeInfo {
     fullOutputPath: string | null; // 出力したファイルのフルパス
     mode: string; // エンコードモード名
     removeOriginal: boolean; // ts を削除するか
+    /** Service内だけで使う参照リース。出力登録後に解放する。 */
+    /** Local-only; not forwarded over IPC. Uncertain finish keeps the job claimed. */
+    acknowledgeOutcome?: (ok: boolean) => void;
+    canDeleteOriginal?: () => boolean;
+    releaseReference?: () => Promise<void>;
 }
 
 export default interface IEncodeEvent {

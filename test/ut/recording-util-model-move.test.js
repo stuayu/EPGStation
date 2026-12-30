@@ -16,14 +16,22 @@ function createModel(sourcePath, destinationPath, updateFilePath) {
             system: { info() {}, debug() {}, error() {}, warn() {} },
         }),
     };
-    const configuration = { getConfig: () => ({ recordedTmp: path.dirname(sourcePath) }) };
+    const configuration = { getConfig: () => ({ recordedTmp: path.dirname(sourcePath), recorded: [] }) };
+    let row = { id: 1, recordedId: 1, parentDirectoryName: 'tmp', filePath: path.basename(sourcePath) };
     const model = new RecordingUtilModel(
         logger,
         configuration,
         {},
         {},
         {},
-        { updateFilePath },
+        {
+            findId: async () => ({ ...row }),
+            findAll: async () => [{ ...row }],
+            updateFilePath: async update => {
+                await updateFilePath(update);
+                row = { ...row, parentDirectoryName: update.parentDirectoryName, filePath: update.filePath };
+            },
+        },
         { getFullFilePathFromId: async () => sourcePath },
     );
     model.getRecPath = async () => ({

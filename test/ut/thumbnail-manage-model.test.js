@@ -64,3 +64,24 @@ test('meta保存失敗時にcreateをrejectし新規DB行と画像をロール�
 test('ロールバックしても復元した旧世代の画像ファイルは残す', () => {
     runScenario('rollbackKeepsRestoredThumbnailFile');
 });
+
+test('サムネイル生成は実処理終了まで録画参照を保持し、排他中は生成を延期する',async()=>{
+    require('reflect-metadata');
+    const Model=require('../../dist/model/operator/thumbnail/ThumbnailManageModel').default;
+    const {recordingFileReferences:r}=require('../../dist/model/operator/storage/RecordingFileReferences');
+    const model=Object.create(Model.prototype);
+    model.recordedDB={findId:async()=>({id:10,videoFiles:[{id:7,type:'ts',isExternalFile:false}]})};
+    let finish,started=0;
+    model.createInner=async()=>{
+        started++;
+        assert.equal(r.tryExclusive(10),null);
+        await new Promise(resolve=>finish=resolve);
+    };
+    const lock=r.tryExclusive(10);assert.ok(lock);
+    try{await assert.rejects(model.create(10),/RecordingFileReferenceBusy/);assert.equal(started,0);}
+    finally{lock();}
+    const pending=model.create(10);
+    while(!finish)await new Promise(r=>setImmediate(r));
+    const other=r.tryExclusive(11);assert.ok(other);other();
+    finish();await pending;assert.equal(r.isBusy(),false);
+});

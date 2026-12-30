@@ -3,6 +3,8 @@
         <WidgetStatus v-if="status !== 'ready'" :state="status" :message="message"></WidgetStatus>
         <template v-else>
             <div v-for="item in items" :key="item.name" class="py-2">
+                <div v-if="item.status === 'unavailable'" class="text-caption text-warning">{{ item.name }} — {{ item.unavailableReason === 'mount' ? 'マウント未確認' : '容量取得不能' }}</div>
+                <template v-else>
                 <div class="d-flex justify-space-between text-caption">
                     <span>{{ item.name }}</span>
                     <span>{{ usedPercent(item) }}%</span>
@@ -11,6 +13,7 @@
                     <v-progress-linear :model-value="usedPercent(item)" height="6" :color="usedColor(item)" rounded></v-progress-linear>
                 </template>
                 <div class="text-caption text-right text-medium-emphasis">{{ formatSize(item.used) }} / {{ formatSize(item.total) }}</div>
+                </template>
             </div>
         </template>
     </div>

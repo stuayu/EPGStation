@@ -45,6 +45,35 @@ export default class ToruCountStatistics {
         return result;
     }
 
+    /** 全国で照合できた番組グループの分布から、放送グループごとの基準値を算出する。 */
+    public calculateNational(values: readonly { group: ToruBroadcastGroup; count: number }[]): ToruStatistics {
+        const grouped = new Map<ToruBroadcastGroup, { count: number; mean: number; m2: number; max: number }>();
+        for (const value of values) {
+            const current = grouped.get(value.group) ?? { count: 0, mean: 0, m2: 0, max: 0 };
+            current.count += 1;
+            const delta = value.count - current.mean;
+            current.mean += delta / current.count;
+            current.m2 += delta * (value.count - current.mean);
+            current.max = Math.max(current.max, value.count);
+            grouped.set(value.group, current);
+        }
+
+        const highlightBases: Partial<Record<ToruBroadcastGroup, number>> = {};
+        const countsByGroup: Partial<Record<ToruBroadcastGroup, number>> = {};
+        for (const [group, distribution] of grouped) {
+            countsByGroup[group] = distribution.count;
+            if (distribution.max < 2) continue;
+            const threshold = Math.floor(
+                distribution.mean + 2 * Math.sqrt(Math.max(0, distribution.m2 / distribution.count)),
+            );
+            highlightBases[group] = Math.min(threshold, distribution.max - 1) + 1;
+        }
+        const bsBase = highlightBases[2];
+        if (bsBase === undefined) delete highlightBases[5];
+        else highlightBases[5] = bsBase;
+        return { highlightBases, countsByGroup };
+    }
+
     /** @param count トル数 @param base 人気度基準値 @return 倍率 */
     public ratio(count: number, base: number | null | undefined): number | null {
         return base == null || base <= 0 ? null : count / base;

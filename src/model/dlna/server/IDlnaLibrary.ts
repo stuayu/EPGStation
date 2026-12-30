@@ -5,6 +5,8 @@ export interface DlnaLiveChannel {
     name: string;
     type: string;
     region: string;
+    /** リモコン番号 (分からなければ null / 省略) */
+    remoteControlKeyId?: number | null;
 }
 
 /**
@@ -17,6 +19,11 @@ export interface DlnaLibraryItem {
     durationMs: number;
     channelId?: number;
     channelName: string | null;
+    /** 番組情報 (テレビの詳細表示用)。分からなければ省略 / null */
+    description?: string | null;
+    extended?: string | null;
+    /** ARIB の大分類 (0〜15) */
+    genre1?: number | null;
     size: number;
     width: number | null;
     height: number | null;

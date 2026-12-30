@@ -24,3 +24,10 @@ test('OS と動作に応じた電源コマンドを組み立てる', () => {
     assert.equal(buildPowerCommand('win32', 'none'), null);
     assert.deepEqual(buildRtcWakeCommand(12_345_000), { command: 'rtcwake', args: ['-m', 'no', '-t', '12345'] });
 });
+
+test('非対応OS、不正な活動情報、復帰時刻が近過ぎる時は停止しない',()=>{
+    assert.equal(buildPowerCommand('darwin','shutdown'),null);
+    assert.equal(decidePowerAction(config,{...activity,recordingCount:NaN},0).shouldSuspend,false);
+    assert.equal(decidePowerAction(config,{...activity,idleSinceAt:1000},0).shouldSuspend,false);
+    assert.equal(decidePowerAction({...config,minGapMinutes:1,wakeBeforeSec:300},{...activity,nextReservationAt:100000},0).shouldSuspend,false);
+});

@@ -1,4 +1,10 @@
 import type { QueryRunner } from 'typeorm';
+import type { OutboxFinish } from '../service/encode/AutoEncodeHandoff';
+import RecordingContinuationIndex from '../../db/entities/RecordingContinuationIndex';
+import { RecordingContinuationPlan, ContinuationIdentity } from '../operator/recording/RecordingContinuationPlan';
+import StorageRecoveryReceipt from '../../db/entities/StorageRecoveryReceipt';
+import StorageRecoveryRepublishReceipt from '../../db/entities/StorageRecoveryRepublishReceipt';
+import { RecoveryEvidence } from '../operator/storage/StorageRecoveryEvidence';
 import * as apid from '../../../api';
 import Recorded from '../../db/entities/Recorded';
 
@@ -117,6 +123,10 @@ export interface DlnaVideoFileRow {
     durationMs: number;
     channelId: number;
     channelName: string | null;
+    // 番組情報 (テレビの詳細表示用)
+    description: string | null;
+    extended: string | null;
+    genre1: number | null;
     // 録画に紐付くポスター系サムネイルの id (無ければ null)
     thumbnailId: number | null;
 }
@@ -146,6 +156,41 @@ export interface DlnaThumbnailRow {
 }
 
 export default interface IRecordedDB {
+    findPendingStoragePublications(afterId: number, limit: number): Promise<Recorded[]>;
+    countPendingStoragePublications(): Promise<number>;
+    commitStoragePublication(
+        recordedId: number,
+        videoFileId: number,
+        oldPath: string,
+        destinationName: string,
+        destinationPath: string,
+        size: number,
+        evidence: RecoveryEvidence,
+    ): Promise<void>;
+    commitStorageRepublish(receipt: StorageRecoveryReceipt, evidence: RecoveryEvidence): Promise<void>;
+    findStorageRecoveryRepublishReceipts(): Promise<StorageRecoveryRepublishReceipt[]>;
+    findStorageRecoveryRepublishReceipt(receiptId: number): Promise<StorageRecoveryRepublishReceipt | null>;
+    countStorageRecoveryReceipts(): Promise<number>;
+    planRecordingContinuation(plan: RecordingContinuationPlan): Promise<void>;
+    openRecordingContinuation(plan: RecordingContinuationPlan, identity: ContinuationIdentity): Promise<void>;
+    closeRecordingContinuation(
+        plan: RecordingContinuationPlan,
+        identity: ContinuationIdentity,
+        size: number,
+    ): Promise<void>;
+    findRecordingContinuation(recordedId: number, sessionId?: number): Promise<RecordingContinuationIndex | null>;
+    findContinuationReserveIds(): Promise<number[]>;
+    findRecordingContinuations(recordedId: number, sessionId: number): Promise<RecordingContinuationIndex[]>;
+    findStorageRecoveryReceipts(): Promise<StorageRecoveryReceipt[]>;
+    findStorageRecoveryReceipt(id: number): Promise<StorageRecoveryReceipt | null>;
+    findStorageRecoveryReviewReceipt(): Promise<StorageRecoveryReceipt | null>;
+    beginStorageRecoveryReclaim(receipt: StorageRecoveryReceipt, startedAt: number): Promise<void>;
+    reviewStorageRecoveryReclaim(
+        receipt: StorageRecoveryReceipt,
+        mode: 'retained' | 'missing',
+        reviewedAt: number,
+    ): Promise<void>;
+    finishStorageRecoveryReclaim(receipt: StorageRecoveryReceipt, startedAt: number, finishedAt: number): Promise<void>;
     /**
      * DLNA 公開対象の VideoFile を startAt 降順で一定件数ずつ取得する。
      * 対象: 録画完了 (completed / partial / 旧データの null) の録画に紐付く VideoFile。録画中・失敗は含めない
@@ -207,8 +252,19 @@ export default interface IRecordedDB {
     updateChannel(recordedId: apid.RecordedId, values: RecordedChannelUpdateValues): Promise<void>;
     updateRecordingResult(recordedId: apid.RecordedId, values: RecordedResultUpdateValues): Promise<void>;
     updateProgramInfo(recordedId: apid.RecordedId, values: RecordedProgramUpdateValues): Promise<void>;
+    updateRecordedServiceId(recordedId: apid.RecordedId, serviceId: number): Promise<void>;
+    finishWithAutoEncode(input: OutboxFinish): Promise<void>;
+    holdAutoEncodeForReview(input: OutboxFinish): Promise<void>;
+    autoEncodeHoldsFile(recordedId: number, videoFileId: number): Promise<boolean>;
+    discardAutoEncodeForFile(recordedId: number, videoFileId: number): Promise<void>;
+    autoEncodeStatus(): Promise<apid.AutoEncodeStatus>;
+    autoEncodeBusy(): Promise<boolean>;
+    autoEncodeHold(recordedId?: number): Promise<boolean>;
+    releaseAutoEncodeSource(recordedId: number, sourceId: number): Promise<void>;
+    discardAutoEncode(recordedId: number): Promise<void>;
     removeRecording(recordedId: apid.RecordedId): Promise<void>;
     removeDropLogFileId(dropLogFileId: apid.DropLogFileId): Promise<void>;
+    updateDropLogFileId(recordedId: apid.RecordedId, dropLogFileId: apid.DropLogFileId): Promise<void>;
     removeRuleId(ruleId: apid.RuleId): Promise<void>;
     changeProtect(recordedId: apid.RecordedId, isProtect: boolean): Promise<void>;
     deleteOnce(recordedId: apid.RecordedId): Promise<void>;
@@ -224,7 +280,7 @@ export default interface IRecordedDB {
     findDuplicateCandidates(channelId: apid.ChannelId, startAt: number, toleranceMs: number): Promise<Recorded[]>;
     findChannelList(): Promise<apid.RecordedChannelListItem[]>;
     findGenreList(): Promise<apid.RecordedGenreListItem[]>;
-    findOld(): Promise<Recorded | null>;
+    findOld(excludeIds?: number[]): Promise<Recorded | null>;
     findReserveId(reserveId: apid.ReserveId): Promise<Recorded[]>;
 
     /**

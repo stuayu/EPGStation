@@ -6,7 +6,8 @@ import IBroadcastAffiliation from '../../channel/IBroadcastAffiliation';
 import IBroadcastRegion from '../../channel/IBroadcastRegion';
 import IChannelDB from '../../db/IChannelDB';
 import IMirakurunClientModel from '../../IMirakurunClientModel';
-import IChannelApiModel, { IChannelApiModelError } from './IChannelApiModel';
+import BundledChannelLogo from './BundledChannelLogo';
+import IChannelApiModel, { ChannelLogoPreference, IChannelApiModelError } from './IChannelApiModel';
 
 @injectable()
 class ChannelApiModel implements IChannelApiModel {
@@ -54,7 +55,7 @@ class ChannelApiModel implements IChannelApiModel {
                 networkId: c.networkId,
                 name: c.name,
                 halfWidthName: c.halfWidthName,
-                hasLogoData: c.hasLogoData,
+                hasLogoData: c.hasLogoData || BundledChannelLogo.has(c),
                 channelType: <any>c.channelType,
                 channel: c.channel,
                 type: c.type,
@@ -91,15 +92,39 @@ class ChannelApiModel implements IChannelApiModel {
     /**
      * logo 取得
      * @param channelId: apid.ChannelId
+     * @param prefer: 受信したロゴと同梱ロゴのどちらを優先するか。優先側が無ければもう一方を返す
      * @return Promise<Buffer>
      */
-    public async getLogo(channelId: apid.ChannelId): Promise<Buffer> {
+    public async getLogo(channelId: apid.ChannelId, prefer: ChannelLogoPreference = 'received'): Promise<Buffer> {
         const channel = await this.channelDB.findId(channelId);
 
-        if (channel === null || channel.hasLogoData === false) {
+        if (channel === null) {
             throw new Error(IChannelApiModelError.NOT_FOUND);
         }
 
+        if (prefer === 'bundled' || channel.hasLogoData === false) {
+            const bundled = await BundledChannelLogo.read(channel);
+            if (bundled !== null) {
+                return bundled;
+            }
+            if (channel.hasLogoData === false) {
+                throw new Error(IChannelApiModelError.NOT_FOUND);
+            }
+        }
+
+        try {
+            return await this.getReceivedLogo(channelId);
+        } catch (err: unknown) {
+            const bundled = await BundledChannelLogo.read(channel);
+            if (bundled !== null) {
+                return bundled;
+            }
+
+            throw err;
+        }
+    }
+
+    private async getReceivedLogo(channelId: apid.ChannelId): Promise<Buffer> {
         const cached = this.logoCache.get(channelId);
         if (cached !== undefined) {
             this.logoCache.delete(channelId);

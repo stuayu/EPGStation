@@ -4,7 +4,7 @@
         <div class="app-content mx-auto">
             <div class="dashboard-actions d-flex justify-end align-center ga-2 px-3 pt-2">
                 <v-chip v-if="layoutSource !== ''" size="small" variant="tonal">{{ layoutSource }}</v-chip>
-                <v-btn v-if="isEditing === false" size="small" variant="outlined" prepend-icon="mdi-pencil" :disabled="layoutLoading" @click="openEditor">編集</v-btn>
+                <v-btn v-if="isEditing === false" size="small" variant="outlined" prepend-icon="mdi-pencil" :disabled="layoutLoading" @click="openEditor()">編集</v-btn>
                 <v-btn v-if="isEditing === false" size="small" variant="text" prepend-icon="mdi-restore" :disabled="layoutLoading || isInherited" @click="resetOpen = true">標準に戻す</v-btn>
                 <v-btn v-if="hasConflict" size="small" variant="tonal" color="warning" @click="conflictOpen = true">同期の競合</v-btn>
             </div>
@@ -18,6 +18,7 @@
                         :reset-token="resetToken"
                         :saving="saving"
                         :initial-device="device"
+                        :initial-selected-widget-id="settingsWidgetId"
                         :inheritance="inheritance"
                         @save="onSave"
                         @cancel="closeEditor"
@@ -40,7 +41,7 @@
                             ></WidgetSettingsForm>
                         </template>
                     </DashboardBuilder>
-                    <DashboardWidgetRenderer v-else :widgets="placements" :device="device" :dashboard-data="dashboardData"></DashboardWidgetRenderer>
+                    <DashboardWidgetRenderer v-else :widgets="placements" :device="device" :dashboard-data="dashboardData" :settings-available="!layoutLoading && layoutResponse !== null" @configure="openEditor"></DashboardWidgetRenderer>
                 </div>
             </transition>
         </div>
@@ -124,6 +125,7 @@ class Dashboard extends Vue {
     public device: DashboardGridDevice = 'desktop';
     public placements: DashboardWidgetPlacement[] = [];
     public isEditing: boolean = false;
+    public settingsWidgetId: string | null = null;
     public layoutLoading: boolean = true;
     public saving: boolean = false;
     public resetOpen: boolean = false;
@@ -277,11 +279,12 @@ class Dashboard extends Vue {
         } catch { this.placements = createBuiltinDashboardPlacements(this.device); }
     }
 
-    public openEditor(): void {
+    public openEditor(widgetId: string | null = null): void {
         const response = this.layoutResponse;
         if (!response) return;
         this.editingLayouts = Object.fromEntries(['desktop', 'tablet', 'mobile'].map(device => [device, cloneLayout(response.effective[device as DashboardGridDevice].layout)])) as Record<DashboardGridDevice, DashboardLayout>;
         this.resetToken++;
+        this.settingsWidgetId = widgetId;
         this.isEditing = true;
     }
 
@@ -340,7 +343,7 @@ class Dashboard extends Vue {
         if (choice !== 'continueEditing') this.updatePlacements();
     }
 
-    public closeEditor(): void { this.isEditing = false; this.updatePlacements(); }
+    public closeEditor(): void { this.isEditing = false; this.settingsWidgetId = null; this.updatePlacements(); }
 
     public isKnownKind(type: unknown): boolean { return isDashboardWidgetKind(type); }
 

@@ -15,6 +15,15 @@ export const dlnaMimeTypeForPath = (filePath: string): string => {
  * @param format: string
  * @return string
  */
+/**
+ * 録画の URI に付ける拡張子。MIME type (dlnaMimeTypeForPath) と対応させる
+ * @param filePath: string
+ * @return string
+ */
+export const dlnaUriExtensionForPath = (filePath: string): string => {
+    return dlnaMimeTypeForPath(filePath) === 'video/mp4' ? '.mp4' : '.ts';
+};
+
 export const dlnaImageMimeType = (format: string): string => {
     return format.toLowerCase() === 'webp' ? 'image/webp' : 'image/jpeg';
 };

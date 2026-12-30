@@ -3,6 +3,7 @@ import { RecordingResumeInfo } from './IRecorderModel';
 import IConfigFile from '../../IConfigFile';
 import { countRecordingGaps } from './RecordingGapUtil';
 import { RecordingSessionState } from './RecordingSessionState';
+import { continuationOrdinal, MAX_CONTINUATION_ORDINAL } from './RecordingContinuationPlan';
 
 export interface RecordingResumePreparation {
     filePath: string;
@@ -16,6 +17,21 @@ export interface RecordingResumePreparation {
 export default class RecordingResumeCoordinator {
     /** 復帰用の保存先と集計値を解決する */
     public static prepare(info: RecordingResumeInfo, config: IConfigFile): RecordingResumePreparation | null {
+        if (info.recorded.endReason === 'storage-segmented') {
+            const previous = info.previousContinuation;
+            if (
+                !previous ||
+                config.recording?.storageContinuationEnabled !== true ||
+                config.recording?.storageContinuationRestartEnabled !== true ||
+                previous.primaryDevice === undefined ||
+                continuationOrdinal(previous) >= MAX_CONTINUATION_ORDINAL ||
+                previous.recordedId !== info.recorded.id ||
+                previous.videoFileId !== info.videoFile.id ||
+                previous.sessionId !== info.session.id ||
+                previous.reserveId !== info.session.reserveId
+            )
+                return null;
+        } else if (info.previousContinuation !== undefined) return null;
         const parent =
             info.videoFile.parentDirectoryName === 'tmp'
                 ? config.recordedTmp
@@ -27,7 +43,7 @@ export default class RecordingResumeCoordinator {
 
         return {
             filePath: path.join(parent, info.videoFile.filePath),
-            fileOffset: info.videoFile.size,
+            fileOffset: info.previousContinuation === undefined ? info.videoFile.size : 0,
             attemptCount: info.attempts.length,
             gapCount: countRecordingGaps(info.attempts) + (hasOpenGap === true ? 1 : 0),
             closeReasons: [

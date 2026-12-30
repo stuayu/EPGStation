@@ -18,6 +18,17 @@ import IExecutionManagementModel from '../../IExecutionManagementModel';
 import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
 import IRecordingUtilModel, { RecFilePathInfo } from './IRecordingUtilModel';
+import { transferRecordingFile } from './RecordingFileTransfer';
+import { acquireRecordingCapacity, assertCapacityLeaseFile, capacityFloorBytes } from './RecordingCapacityLease';
+import { resolveRecordingTimingConfig } from './RecordingTimingConfig';
+import {
+    assertStorageMount,
+    isStorageFallbackError,
+    resolveStorageDirectory,
+    storageError,
+} from '../storage/StorageMountGuard';
+import { recordingFileReferences } from '../storage/RecordingFileReferences';
+import { assertUnsharedManagedPath, assertUnsharedPhysicalPath } from '../storage/ManagedVideoPathGuard';
 import {
     DirCandidate,
     estimateRecordingBytes,
@@ -59,24 +70,50 @@ class RecordingUtilModel implements IRecordingUtilModel {
      *
      * @param reserve: Reserve
      * @param isEnableTmp: 一時保存ディレクトリを使用するか
+     * @param reserveFile: true なら空ファイルを排他的に作成してファイル名を確保する
+     * @param excludedPaths: 候補から除く保存先
      * @return Promise<RecFilePathInfo> 保存先ファイルパス
      */
-    public async getRecPath(reserve: Reserve, isEnableTmp: boolean, reserveFile = false): Promise<RecFilePathInfo> {
-        // ロック取得
+    public async getRecPath(
+        reserve: Reserve,
+        isEnableTmp: boolean,
+        reserveFile = false,
+        excludedPaths: ReadonlySet<string> = new Set(),
+    ): Promise<RecFilePathInfo> {
+        // 名前重複は排他的open/linkでも防止する。NAS容量probeを全録画共通ロックの内側に置かない。
+        const candidates = await this.orderedStorageCandidates(reserve, isEnableTmp, excludedPaths);
         const exeId = await this.executeManagementModel.getExecution(
             RecordingUtilModel.GET_REC_PATH_PRIORITY,
             RecordingUtilModel.GET_REC_PATH_LOCK_TIMEOUT,
         );
 
-        return await this._getRecPath(reserve, isEnableTmp, reserveFile).finally(() => {
-            // 必ずロックを開放するようにする
-            this.executeManagementModel.unLockExecution(exeId);
-        });
+        const result = await this.prepareFromCandidates(reserve, candidates, reserveFile)
+            .finally(() => {
+                // 必ずロックを開放するようにする
+                this.executeManagementModel.unLockExecution(exeId);
+            })
+            .catch(async err => {
+                const tmp = candidates[0];
+                if (
+                    tmp?.name === 'tmp' &&
+                    this.config.recording?.storageTmpFallbackEnabled === true &&
+                    isStorageFallbackError(err)
+                ) {
+                    return this.getRecPath(
+                        reserve,
+                        isEnableTmp,
+                        reserveFile,
+                        new Set([...excludedPaths, path.resolve(tmp.path)]),
+                    );
+                }
+                throw err;
+            });
+        return result;
     }
 
     /**
      * 予想録画サイズに対して空き容量が足りない場合、次の優先順位の録画先へ振り替える。
-     * 表示用の見積もりはマージンと未定番組の実効終了時刻を含むが、録画時の選択は reserve.endAt - reserve.startAt で見積もる。
+     * 開始・終了マージンと未定番組の計画終了時刻を含めて見積もる。
      *
      * 録画を始めてから ENOSPC になると 0 バイトのファイルと失敗した録画情報しか残らず、
      * リトライしても同じディレクトリへ書きに行くため復旧しない。開始前に振り替える。
@@ -85,56 +122,95 @@ class RecordingUtilModel implements IRecordingUtilModel {
      * @param parentDir: RecordedDirInfo 本来の保存先
      * @return Promise<RecordedDirInfo> 実際に使う保存先
      */
-    private async applyStorageFallback(reserve: Reserve, parentDir: RecordedDirInfo): Promise<RecordedDirInfo> {
-        const fallbackConfig = resolveStorageFallbackConfig(this.config.recording);
-        if (fallbackConfig.enabled === false || this.config.recorded.length <= 1) {
-            return parentDir;
-        }
-
-        // 本来の保存先を先頭に、config.recorded の順で後続候補を並べる
-        const ordered: RecordedDirInfo[] = [parentDir];
-        for (const d of this.config.recorded) {
-            if (d.path !== parentDir.path) {
-                ordered.push(d);
-            }
-        }
-
-        const requiredBytes = estimateRecordingBytes(
-            reserve.endAt - reserve.startAt,
-            reserve.channelType,
-            fallbackConfig,
+    private estimateRequiredBytes(reserve: Reserve): number {
+        const timing = resolveRecordingTimingConfig(
+            this.config.recording,
+            this.config.timeSpecifiedStartMargin,
+            this.config.timeSpecifiedEndMargin,
+            reserve,
         );
+        return estimateRecordingBytes(
+            Math.max(reserve.endAt, reserve.plannedEndAt ?? reserve.endAt) -
+                reserve.startAt +
+                timing.startMarginMs +
+                timing.endMarginMs,
+            reserve.channelType,
+            resolveStorageFallbackConfig(this.config.recording),
+        );
+    }
 
-        const candidates: DirCandidate[] = [];
-        for (const dir of ordered) {
-            candidates.push({ dir: dir, freeBytes: await this.getFreeBytes(dir.path) });
+    private async orderedStorageCandidates(
+        reserve: Reserve,
+        isEnableTmp: boolean,
+        excludedPaths: ReadonlySet<string>,
+    ): Promise<RecordedDirInfo[]> {
+        const config = resolveStorageFallbackConfig(this.config.recording);
+        const requiredBytes = this.estimateRequiredBytes(reserve);
+        const tmp = isEnableTmp ? resolveStorageDirectory(this.config, 'tmp') : undefined;
+        const excluded = (dir: RecordedDirInfo): boolean => excludedPaths.has(path.resolve(dir.path));
+        const result: RecordedDirInfo[] = [];
+        if (tmp !== undefined) {
+            if (!excluded(tmp)) {
+                try {
+                    await assertStorageMount(tmp, config.probeTimeoutMs);
+                    if (this.config.recording?.storageTmpRequireCapacity === true) {
+                        const available = await this.getFreeBytes(tmp.path, config.probeTimeoutMs);
+                        if (available === null || available < requiredBytes)
+                            throw storageError(
+                                'STORAGE_CAPACITY_UNAVAILABLE',
+                                'Insufficient or unknown temporary recording capacity',
+                            );
+                    }
+                    return [tmp];
+                } catch (err) {
+                    if (this.config.recording?.storageTmpFallbackEnabled !== true) throw err;
+                    this.log.system.warn(`temporary recording unavailable: ${tmp.name}: ${String(err)}`);
+                }
+            }
+            if (this.config.recording?.storageTmpFallbackEnabled !== true) return result;
         }
-
-        const selected = selectRecordedDir(candidates, requiredBytes);
-        if (selected === null) {
-            return parentDir;
+        const preferred =
+            this.config.recorded.find(dir => dir.name === reserve.parentDirectoryName) ?? this.config.recorded[0];
+        if (preferred === undefined) return result;
+        const ordered = [
+            preferred,
+            ...(config.enabled ? this.config.recorded.filter(dir => dir.path !== preferred.path) : []),
+        ];
+        const unique = ordered.filter(
+            (dir, index) =>
+                dir.name !== 'tmp' &&
+                !excluded(dir) &&
+                path.resolve(dir.path) !== (tmp ? path.resolve(tmp.path) : '') &&
+                ordered.findIndex(other => path.resolve(other.path) === path.resolve(dir.path)) === index,
+        );
+        // 並列probeで、候補数に比例して録画開始が遅くなることを抑える。
+        const measured = await Promise.all(
+            unique.map(async dir => {
+                try {
+                    await assertStorageMount(dir, config.probeTimeoutMs);
+                    return {
+                        dir,
+                        freeBytes: config.enabled ? await this.getFreeBytes(dir.path, config.probeTimeoutMs) : null,
+                    };
+                } catch (err) {
+                    this.log.system.warn(`recording storage unavailable: ${dir.name}: ${String(err)}`);
+                    return null;
+                }
+            }),
+        );
+        const candidates: DirCandidate[] = measured.filter(
+            (candidate): candidate is DirCandidate => candidate !== null,
+        );
+        while (candidates.length > 0) {
+            const selected = selectRecordedDir(candidates, requiredBytes, config.marginBytes);
+            if (selected === null) break;
+            result.push(selected.dir);
+            candidates.splice(
+                candidates.findIndex(candidate => candidate.dir === selected.dir),
+                1,
+            );
         }
-
-        const requiredMB = Math.round(requiredBytes / 1024 / 1024);
-        const freeMB = selected.freeBytes === null ? 'unknown' : Math.round(selected.freeBytes / 1024 / 1024);
-        if (selected.reason === 'fallback') {
-            this.log.system.warn(
-                `recording dir fallback: reserveId: ${reserve.id}, ${parentDir.name} -> ${selected.dir.name},` +
-                    ` required: ${requiredMB}MB, free: ${freeMB}MB`,
-            );
-        } else if (selected.reason === 'insufficient') {
-            this.log.system.error(
-                `recording dir has no room: reserveId: ${reserve.id}, using ${selected.dir.name},` +
-                    ` required: ${requiredMB}MB, free: ${freeMB}MB`,
-            );
-        } else {
-            this.log.system.debug(
-                `recording dir: reserveId: ${reserve.id}, ${selected.dir.name},` +
-                    ` required: ${requiredMB}MB, free: ${freeMB}MB`,
-            );
-        }
-
-        return selected.dir;
+        return result;
     }
 
     /**
@@ -142,8 +218,8 @@ class RecordingUtilModel implements IRecordingUtilModel {
      * @param dirPath: string
      * @return Promise<number | null>
      */
-    private async getFreeBytes(dirPath: string): Promise<number | null> {
-        const available = await DiskSpaceUtil.getAvailable(dirPath);
+    private async getFreeBytes(dirPath: string, timeoutMs?: number): Promise<number | null> {
+        const available = await DiskSpaceUtil.getAvailable(dirPath, timeoutMs);
         if (available === null) {
             // 未マウント・未作成のディレクトリは候補から外れるだけにする
             this.log.system.warn(`get disk info error: ${dirPath}`);
@@ -158,43 +234,30 @@ class RecordingUtilModel implements IRecordingUtilModel {
      * @param isEnableTmp: 一時保存ディレクトリを使用するか
      * @return Promise<RecFilePathInfo> 保存先ファイルパス
      */
-    private async _getRecPath(reserve: Reserve, isEnableTmp: boolean, reserveFile: boolean): Promise<RecFilePathInfo> {
-        // 親ディレクトリ
-        let parentDir: RecordedDirInfo | null = null;
-        let subDir = ''; // サブディレクトリ
-
-        if (isEnableTmp === true && typeof this.config.recordedTmp !== 'undefined') {
-            // 一時ディレクトリに保存する
-            parentDir = {
-                name: 'tmp',
-                path: this.config.recordedTmp,
-            };
-        } else {
-            if (reserve.parentDirectoryName === null) {
-                // 設定がない場合は recorded の戦闘に定義されている保存先を使用する
-                parentDir = this.config.recorded[0];
-            } else {
-                for (const d of this.config.recorded) {
-                    // parentDirectoryName に一致する親ディレクトリ設定を探す
-                    if (d.name === reserve.parentDirectoryName) {
-                        parentDir = d;
-                        break;
-                    }
-                }
+    private async prepareFromCandidates(
+        reserve: Reserve,
+        candidates: RecordedDirInfo[],
+        reserveFile: boolean,
+    ): Promise<RecFilePathInfo> {
+        let lastError: unknown = storageError('STORAGE_MOUNT_UNAVAILABLE', 'No usable recording destination');
+        for (const parentDir of candidates) {
+            try {
+                return await this.prepareRecPath(reserve, parentDir, reserveFile);
+            } catch (err) {
+                lastError = err;
+                if (!isStorageFallbackError(err)) throw err;
+                this.log.system.warn(`recording path preparation failed: ${parentDir.name}: ${String(err)}`);
             }
-
-            if (parentDir === null) {
-                // 親ディレクトリが見つからなかった
-                parentDir = this.config.recorded[0];
-            }
-
-            // 空き容量が足りない場合は次の優先順位の録画先へ振り替える
-            parentDir = await this.applyStorageFallback(reserve, parentDir);
-
-            // サブディレクトリ
-            subDir = reserve.directory === null ? '' : reserve.directory;
         }
+        throw lastError;
+    }
 
+    private async prepareRecPath(
+        reserve: Reserve,
+        parentDir: RecordedDirInfo,
+        reserveFile: boolean,
+    ): Promise<RecFilePathInfo> {
+        let subDir = parentDir.name === 'tmp' ? '' : (reserve.directory ?? '');
         // ファイル名
         let fileName = reserve.recordedFormat === null ? this.config.recordedFormat : reserve.recordedFormat;
         fileName = await this.formatFilePathString(fileName, reserve);
@@ -208,7 +271,13 @@ class RecordingUtilModel implements IRecordingUtilModel {
         }
 
         // ディレクトリ
-        const dir = path.join(parentDir.path, subDir);
+        const root = path.resolve(parentDir.path);
+        const dir = path.resolve(root, subDir);
+        const relative = path.relative(root, dir);
+        if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+            throw new Error('RecordingDirectoryOutsideRoot');
+        }
+        await assertStorageMount(parentDir, resolveStorageFallbackConfig(this.config.recording).probeTimeoutMs);
 
         // ディレクトリが存在するか確認
         try {
@@ -276,9 +345,10 @@ class RecordingUtilModel implements IRecordingUtilModel {
 
         try {
             await FileUtil.stat(fileFullPath);
+
             return this.getFileName(parentDir, subDir, fileName, extension, conflict + 1, false);
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
+        } catch (err: any) {
+            if (err.code !== 'ENOENT') throw err;
             return newFileName;
         }
     }
@@ -290,6 +360,28 @@ class RecordingUtilModel implements IRecordingUtilModel {
      * @return Promise<string> 移動先のファイルパスを返す
      */
     public async movingFromTmp(reserve: Reserve, videoFileId: apid.VideoFileId): Promise<string> {
+        const originalRow = await this.videoFileDB.findId(videoFileId);
+        if (originalRow?.parentDirectoryName !== 'tmp') throw new Error('RecordingFileNotInTmp');
+        // 視聴中でも移動は失敗させない。移動中に削除されないことだけを保証する。
+        const release = recordingFileReferences.share(originalRow.recordedId);
+        try {
+            const latest = await this.videoFileDB.findId(videoFileId);
+            if (
+                latest?.recordedId !== originalRow.recordedId ||
+                latest.parentDirectoryName !== 'tmp' ||
+                latest.filePath !== originalRow.filePath
+            )
+                throw new Error('RecordingFilePathChanged');
+            return await this.movingFromTmpInner(reserve, videoFileId);
+        } finally {
+            release();
+        }
+    }
+
+    private async movingFromTmpInner(reserve: Reserve, videoFileId: apid.VideoFileId): Promise<string> {
+        const tmp = resolveStorageDirectory(this.config, 'tmp');
+        if (tmp === undefined) throw new Error('RecordedTmpIsUndefined');
+        await assertStorageMount(tmp, resolveStorageFallbackConfig(this.config.recording).probeTimeoutMs);
         const oldVideoFilePath = await this.videoUtil.getFullFilePathFromId(videoFileId);
 
         if (oldVideoFilePath === null) {
@@ -302,40 +394,63 @@ class RecordingUtilModel implements IRecordingUtilModel {
 
         // 本来の保存先を取得
         const newRecPath = await this.getRecPath(reserve, false);
+        const paths = await this.videoFileDB.findAll();
+        await assertUnsharedPhysicalPath(
+            paths,
+            this.videoUtil,
+            oldVideoFilePath,
+            videoFileId,
+            this.config.recording?.storageProbeTimeoutMs,
+        );
+        assertUnsharedManagedPath(paths, this.videoUtil, newRecPath.fullPath, videoFileId);
 
         this.log.system.info(`move file: ${oldVideoFilePath} -> ${newRecPath.fullPath}`);
+        await assertStorageMount(
+            newRecPath.parendDir,
+            resolveStorageFallbackConfig(this.config.recording).probeTimeoutMs,
+        );
+        const storage = resolveStorageFallbackConfig(this.config.recording);
+        const lease =
+            this.config.recording?.storageCapacityLeaseEnabled === true
+                ? await acquireRecordingCapacity(
+                      newRecPath.parendDir.path,
+                      (await fs.promises.stat(oldVideoFilePath)).size,
+                      capacityFloorBytes(storage.marginBytes, newRecPath.parendDir.limitThreshold),
+                      storage.probeTimeoutMs ?? 3000,
+                  )
+                : null;
         try {
-            await FileUtil.linkNoReplace(oldVideoFilePath, newRecPath.fullPath);
-        } catch (linkError) {
-            this.log.system.debug(`hardlink unavailable, copying file: ${oldVideoFilePath} -> ${newRecPath.fullPath}`);
-            this.log.system.debug(linkError);
-            await FileUtil.copyFileNoReplace(oldVideoFilePath, newRecPath.fullPath);
-        }
-
-        // DB を先に更新する。更新前に元ファイルを消すと、途中終了で DB から辿れなくなる。
-        try {
-            await this.videoFileDB.updateFilePath({
-                videoFileId: videoFileId,
-                parentDirectoryName: newRecPath.parendDir.name,
-                filePath: path.join(newRecPath.subDir, newRecPath.fileName),
-            });
-        } catch (err: any) {
-            this.log.system.error(`update VideoFileDB path error: ${videoFileId}`);
-            this.log.system.error(err);
-            this.log.system.error(
-                `preserving source and destination after DB update failure: ${oldVideoFilePath} -> ${newRecPath.fullPath}`,
+            await transferRecordingFile(
+                oldVideoFilePath,
+                newRecPath.fullPath,
+                async () => {
+                    await assertStorageMount(tmp, resolveStorageFallbackConfig(this.config.recording).probeTimeoutMs);
+                    await assertStorageMount(
+                        newRecPath.parendDir,
+                        resolveStorageFallbackConfig(this.config.recording).probeTimeoutMs,
+                    );
+                    const latestPaths = await this.videoFileDB.findAll();
+                    assertUnsharedManagedPath(latestPaths, this.videoUtil, oldVideoFilePath, videoFileId);
+                    assertUnsharedManagedPath(latestPaths, this.videoUtil, newRecPath.fullPath, videoFileId);
+                    await this.videoFileDB.updateFilePath({
+                        videoFileId,
+                        parentDirectoryName: newRecPath.parendDir.name,
+                        filePath: path.join(newRecPath.subDir, newRecPath.fileName),
+                    });
+                    // 更新対象が消失・変更された場合は元ファイルを残す。
+                    const saved = await this.videoFileDB.findId(videoFileId);
+                    if (
+                        saved?.parentDirectoryName !== newRecPath.parendDir.name ||
+                        saved.filePath !== path.join(newRecPath.subDir, newRecPath.fileName)
+                    ) {
+                        throw new Error('RecordingFilePathCommitUnconfirmed');
+                    }
+                },
+                lease === null ? undefined : handle => assertCapacityLeaseFile(lease, handle),
             );
-            throw err;
+        } finally {
+            lease?.release();
         }
-
-        // DB が新しいパスを参照した後にだけ、一時領域の元ファイルを削除する。
-        try {
-            await FileUtil.unlink(oldVideoFilePath);
-        } catch (err: any) {
-            this.log.system.error(`delete old file error: ${oldVideoFilePath}`);
-            throw err;
-        }
-
         return newRecPath.fullPath;
     }
 

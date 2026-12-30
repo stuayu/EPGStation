@@ -7,8 +7,8 @@ import { requireDashboardAdmin, respondDashboardLayoutError } from '../../Dashbo
 
 export const put: Operation = async (req, res) => {
     try {
-        const adminId = await requireDashboardAdmin(req, res);
-        if (adminId === null) return;
+        const access = await requireDashboardAdmin(req, res);
+        if (access === null) return;
         const body = req.body as { layouts?: Record<DashboardDevice, DashboardLayout>; baseRevision?: number };
         if (
             !Number.isSafeInteger(body?.baseRevision) ||
@@ -21,7 +21,7 @@ export const put: Operation = async (req, res) => {
         }
         const result = await container
             .get<IDashboardLayoutSettingsModel>('IDashboardLayoutSettingsModel')
-            .saveDraft(body.layouts, body.baseRevision as number, adminId);
+            .saveDraft(body.layouts, body.baseRevision as number, access.adminId);
         api.responseJSON(res, 200, result);
     } catch (error) {
         respondDashboardLayoutError(res, error);
@@ -31,7 +31,8 @@ export const put: Operation = async (req, res) => {
 put.apiDoc = {
     summary: 'システム標準レイアウトの下書き保存',
     tags: ['dashboard'],
-    description: '管理者が標準レイアウトを保存する。公開前は一般ユーザーの適用値に反映されない。',
+    description:
+        '認証有効時は管理者が標準レイアウトを保存する。認証無効時は全利用者に許可する。公開前は適用値に反映されない。',
     requestBody: {
         required: true,
         content: {

@@ -70,6 +70,7 @@ test('failed は thumbnail と failed 通知を行い、finish / encode を行�
         {},
         {},
         {
+            addSceneTile() {},
             add: () => {
                 thumbnailCount++;
             },
@@ -96,7 +97,7 @@ test('failed は thumbnail と failed 通知を行い、finish / encode を行�
         { onChange() {} },
         { findId: async () => ({ name: '放送局' }) },
         { start() {} },
-        { add() {} },
+        { add() {}, addSceneTile() {} },
     );
     setter.set();
     const reserve = {
@@ -198,7 +199,7 @@ test('録画完了後のルール再評価は待たず、失敗したルール�
             },
         },
         noop, noop, noop,
-        { add: () => { thumbnailCount++; } },
+        { add: () => { thumbnailCount++; }, addSceneTile() {} },
         noop,
         { notifyClient() {}, setEncode: () => { encodeCount++; } },
         { getConfig: () => ({ recorded: [{ name: 'recorded' }] }) },
@@ -220,7 +221,7 @@ test('録画完了後のルール再評価は待たず、失敗したルール�
 
     assert.deepEqual(updates, [2, 3]);
     assert.equal(thumbnailCount, 1);
-    assert.equal(encodeCount, 1);
+    assert.equal(encodeCount, 0); // finish event is notification only; durable producer owns admission
     assert.deepEqual(logs, ['recording duplicate reevaluation error. ruleId: 2', failure]);
     finishRule3.resolve();
 });

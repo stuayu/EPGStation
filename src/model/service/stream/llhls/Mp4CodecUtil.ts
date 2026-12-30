@@ -34,6 +34,42 @@ namespace Mp4CodecUtil {
             .filter((codec): codec is string => codec !== null);
     };
 
+    /** Strict single-rendition AV-only boundary check; unknown tracks are not silently dropped.
+     * For continuity require track identity, timescale and exact sample-description bytes. */
+    export const parseContinuationTracks = (
+        init: Buffer,
+    ): { codec: string; trackId: number; timescale: number; stsd: Buffer }[] | null => {
+        const moov = findChildBox(init, 'moov');
+        if (moov === null) return null;
+        const tracks = findChildBoxes(moov, 'trak');
+        if (tracks.length < 1 || tracks.length > 2) return null;
+        const parsed: { codec: string; trackId: number; timescale: number; stsd: Buffer }[] = [];
+        for (const track of tracks) {
+            const stsd = findBox(track, ['mdia', 'minf', 'stbl', 'stsd']);
+            const tkhd = findBox(track, ['tkhd']);
+            const mdhd = findBox(track, ['mdia', 'mdhd']);
+            // findBox returns the payload: version/flags, entry count, then the sample entry.
+            if (stsd === null || stsd.length < 16 || stsd.readUInt32BE(4) !== 1 || tkhd === null || mdhd === null)
+                return null;
+            const idOffset = tkhd[0] === 0 ? 12 : tkhd[0] === 1 ? 20 : -1;
+            const scaleOffset = mdhd[0] === 0 ? 12 : mdhd[0] === 1 ? 20 : -1;
+            if (idOffset < 0 || scaleOffset < 0 || tkhd.length < idOffset + 4 || mdhd.length < scaleOffset + 4)
+                return null;
+            const trackId = tkhd.readUInt32BE(idOffset);
+            const timescale = mdhd.readUInt32BE(scaleOffset);
+            const codec = parseSampleEntry(stsd);
+            if (trackId === 0 || timescale === 0 || codec === null || parsed.some(t => t.trackId === trackId))
+                return null;
+            parsed.push({ codec, trackId, timescale, stsd });
+        }
+        if (
+            parsed.filter(t => /^avc[13]\.|^hvc1\.|^hev1\./.test(t.codec)).length !== 1 ||
+            parsed.filter(t => t.codec === 'mp4a.40.2').length !== parsed.length - 1
+        )
+            return null;
+        return parsed;
+    };
+
     const parseSampleEntry = (stsd: Buffer): string | null => {
         if (stsd.length < 8) return null;
 

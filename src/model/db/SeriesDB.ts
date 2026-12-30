@@ -10,6 +10,8 @@ import SeriesAlias from '../../db/entities/SeriesAlias';
 import SeriesBroadcast from '../../db/entities/SeriesBroadcast';
 import SeriesChangeHistory from '../../db/entities/SeriesChangeHistory';
 import SeriesEpisode from '../../db/entities/SeriesEpisode';
+import SyobocalTitleEpisode from '../../db/entities/SyobocalTitleEpisode';
+import { syobocalTitleProofIdentity } from '../series/SyobocalEpisodeTitleProof';
 import SeriesPendingMatch from '../../db/entities/SeriesPendingMatch';
 import SeriesReservationHint from '../../db/entities/SeriesReservationHint';
 import Thumbnail from '../../db/entities/Thumbnail';
@@ -26,6 +28,8 @@ import ISeriesDB, {
     SeriesListQuery,
     SeriesListRow,
     SeriesSummaryRow,
+    FirstBroadcastRow,
+    SeriesBroadcastRow,
     SeriesSeasonRow,
     NewEpisode,
     NewHistory,
@@ -38,6 +42,7 @@ import ISeriesDB, {
     SeriesChannelRow,
     SeriesRecordedRow,
 } from './ISeriesDB';
+import { databaseColumns } from './databaseColumns';
 // listRecorded の生の行。放送回コメントは手動確定の判定を経て SeriesRecordedRow の broadcastComment へ畳む
 type SeriesRecordedRawRow = Omit<SeriesRecordedRow, 'broadcastId' | 'broadcastComment'> & {
     broadcastId: number | string | null;
@@ -150,19 +155,44 @@ export default class SeriesDB implements ISeriesDB {
     }
     public async fillEpisodeMetadata(
         episodeId: number,
-        value: { title?: string | null; comment?: string | null },
+        value: { title?: string | null; titleSyobocalKey?: string; comment?: string | null },
         updatedAt: number,
     ): Promise<void> {
         const c = await this.op.getConnection();
         // 手動で付け直した値を自動補完で上書きしないため、未設定の項目だけを対象にする
         if (typeof value.title === 'string') {
-            await c
+            const fill = c
                 .createQueryBuilder()
                 .update(SeriesEpisode)
-                .set({ title: value.title, updatedAt })
+                .set({ title: value.title, titleSyobocalKey: value.titleSyobocalKey ?? null, updatedAt })
                 .where('id = :id', { id: episodeId })
-                .andWhere('title IS NULL')
-                .execute();
+                .andWhere('title IS NULL');
+            if (value.titleSyobocalKey !== undefined) {
+                const proof = syobocalTitleProofIdentity(value.titleSyobocalKey);
+                if (proof === null) throw new Error('Invalid Syobocal episode title provenance');
+                const quote = (name: string) => c.driver.escape(name);
+                const episodeSeries = `${quote('series_episode')}.${quote(databaseColumns(c, SeriesEpisode, ['seriesId'])[0])}`;
+                const current = c
+                    .createQueryBuilder()
+                    .select('1')
+                    .from(SyobocalTitleEpisode, 'source')
+                    .innerJoin(Series, 's', 's.syobocalTid = source.tid')
+                    .where(`s.id = ${episodeSeries}`)
+                    .andWhere('source.tid = :tid')
+                    .andWhere('source.episodeNumber = :episode')
+                    .andWhere('source.subTitle = :expected');
+                const manual = c
+                    .createQueryBuilder()
+                    .select('1')
+                    .from(RecordedSeriesLink, 'l')
+                    .where('l.episodeId = :id')
+                    .andWhere('(l.manualLock = :locked OR l.matchMethod = :manual)');
+                // Do not claim a stale dictionary value or a manual link.
+                fill.andWhere('seasonNumber = :season AND episodeNumber = :episode', proof)
+                    .andWhere(`EXISTS (${current.getQuery()})`, { ...proof, expected: value.title })
+                    .andWhere(`NOT EXISTS (${manual.getQuery()})`, { locked: true, manual: 'manual' });
+            }
+            await fill.execute();
         }
         if (typeof value.comment === 'string') {
             await c
@@ -440,6 +470,76 @@ export default class SeriesDB implements ISeriesDB {
             .orderBy('s.seasonYear', 'DESC')
             .addOrderBy('s.seasonName', 'ASC')
             .getRawMany<SeriesSeasonRow>();
+    }
+
+    public async listSeriesInSeason(seasonYear: number, seasonName: string): Promise<Series[]> {
+        const c = await this.op.getConnection();
+        return await c
+            .getRepository(Series)
+            .createQueryBuilder('s')
+            .where('s.seasonYear = :seasonYear', { seasonYear })
+            .andWhere('s.seasonName = :seasonName', { seasonName })
+            .orderBy('s.id', 'ASC')
+            .getMany();
+    }
+
+    /**
+     * 放送開始が [from, to) の初回放送 (airType = 'first') を、シリーズの表示名つきで返す (C5 の新番組検出)
+     * @param from: number 範囲の開始 (ms, 含む)
+     * @param to: number 範囲の終了 (ms, 含まない)
+     * @return Promise<FirstBroadcastRow[]>
+     */
+    public async listFirstBroadcastsInRange(from: number, to: number): Promise<FirstBroadcastRow[]> {
+        const c = await this.op.getConnection();
+        const rows = await c
+            .getRepository(SeriesBroadcast)
+            .createQueryBuilder('b')
+            .innerJoin(Series, 's', 's.id = b.seriesId')
+            .where('b.airType = :airType', { airType: 'first' })
+            .andWhere('b.startAt >= :from', { from })
+            .andWhere('b.startAt < :to', { to })
+            .select('b.seriesId', 'seriesId')
+            .addSelect('s.title', 'seriesTitle')
+            .addSelect('b.channelId', 'channelId')
+            .addSelect('b.startAt', 'startAt')
+            .getRawMany<{
+                seriesId: number | string;
+                seriesTitle: string;
+                channelId: number | string;
+                startAt: number | string;
+            }>();
+        return rows.map(x => ({
+            seriesId: Number(x.seriesId),
+            seriesTitle: x.seriesTitle,
+            channelId: Number(x.channelId),
+            startAt: Number(x.startAt),
+            airType: 'first',
+        }));
+    }
+
+    public async listBroadcastsForSeriesIds(seriesIds: number[]): Promise<SeriesBroadcastRow[]> {
+        if (seriesIds.length === 0) return [];
+        const c = await this.op.getConnection();
+        const rows = await c
+            .getRepository(SeriesBroadcast)
+            .createQueryBuilder('b')
+            .where('b.seriesId IN (:...seriesIds)', { seriesIds })
+            .select('b.seriesId', 'seriesId')
+            .addSelect('b.channelId', 'channelId')
+            .addSelect('b.startAt', 'startAt')
+            .addSelect('b.airType', 'airType')
+            .getRawMany<{
+                seriesId: number | string;
+                channelId: number | string;
+                startAt: number | string;
+                airType: string;
+            }>();
+        return rows.map(x => ({
+            seriesId: Number(x.seriesId),
+            channelId: Number(x.channelId),
+            startAt: Number(x.startAt),
+            airType: x.airType,
+        }));
     }
 
     public async findFirstAiredAtMap(): Promise<Map<number, number>> {

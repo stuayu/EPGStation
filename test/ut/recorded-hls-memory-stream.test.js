@@ -12,6 +12,9 @@ const { PassThrough } = require('node:stream');
 const RecordedHLSStreamModel = require('../../dist/model/service/stream/RecordedHLSStreamModel').default;
 const RecordedStreamModel = require('../../dist/model/service/stream/RecordedStreamModel').default;
 const HLSMemoryStoreModel = require('../../dist/model/service/stream/util/HLSMemoryStoreModel').default;
+const container = require('../../dist/model/ModelContainer').default;
+test.before(() => container.bind('IIPCClient').toConstantValue({ acquireRecordingFileReference: async () => async () => {} }));
+test.after(() => container.unbind('IIPCClient'));
 
 // 録画済み HLS 配信の in-memory / ディスク方式の切り替えを検証するテスト。
 // isMemoryHLS() は cmd に %streamFileDir% を含むかどうかで判定される (ライブ HLS と同じ規則)。
@@ -41,6 +44,7 @@ function makeFakeChildProcess() {
     proc.exitCode = null;
     proc.kill = () => {
         proc.exitCode = 0;
+        proc.emit('close', 0, null);
     };
 
     return proc;

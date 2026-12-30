@@ -16,6 +16,7 @@ import ProgramAudioTrackUtil from '../../../util/ProgramAudioTrackUtil';
 import ProgramAudioUtil from '../../../util/ProgramAudioUtil';
 import { IToruCountModel } from '../../torne/IToruCountModel';
 import IGGuideModel from '../../gguide/IGGuideModel';
+import BundledChannelLogo from '../channel/BundledChannelLogo';
 
 @injectable()
 export default class ScheduleApiModel implements IScheduleApiModel {
@@ -534,13 +535,18 @@ export default class ScheduleApiModel implements IScheduleApiModel {
         option: apid.RuleSearchOption,
         isHalfWidth: boolean,
         limit?: number,
-        toru?: Pick<apid.ScheduleSearchOption, 'toruSort' | 'toruRegionId' | 'toruGroupId'>,
+        toru?: Pick<
+            apid.ScheduleSearchOption,
+            'toruSort' | 'toruDisplayMode' | 'toruRegionId' | 'toruGroupId' | 'onAirOnly'
+        >,
     ): Promise<apid.ScheduleProgramItem[]> {
         const programs = await this.programDB.findRule({
             searchOption: option,
             // popularity/count sorting must happen before page truncation.
             limit,
             skipLimit: toru?.toruSort !== undefined,
+            // 放送中の判定は検索を実行した時刻で行う (保存された検索条件には時刻を持たせない)
+            onAirAt: toru?.onAirOnly === true ? Date.now() : undefined,
         });
 
         if (toru?.toruSort !== undefined) {
@@ -571,12 +577,25 @@ export default class ScheduleApiModel implements IScheduleApiModel {
                 return [{ program, count }];
             });
             withCount.sort((a, b) => {
+                const local = toru.toruDisplayMode === 'local';
                 if (toru.toruSort === 'popularity') {
-                    const ratioA = a.count.ratio ?? -1;
-                    const ratioB = b.count.ratio ?? -1;
+                    const ratioA =
+                        (local
+                            ? a.count.localRatio !== undefined
+                                ? a.count.localRatio
+                                : a.count.ratio
+                            : a.count.ratio) ?? -1;
+                    const ratioB =
+                        (local
+                            ? b.count.localRatio !== undefined
+                                ? b.count.localRatio
+                                : b.count.ratio
+                            : b.count.ratio) ?? -1;
                     if (ratioA !== ratioB) return ratioB - ratioA;
                 }
-                if (a.count.count !== b.count.count) return b.count.count - a.count.count;
+                const countA = local ? (a.count.localCount ?? a.count.count) : a.count.count;
+                const countB = local ? (b.count.localCount ?? b.count.count) : b.count.count;
+                if (countA !== countB) return countB - countA;
                 if (a.program.startAt !== b.program.startAt) return a.program.startAt - b.program.startAt;
                 return a.program.id - b.program.id;
             });
@@ -714,7 +733,7 @@ export default class ScheduleApiModel implements IScheduleApiModel {
             serviceId: channel.serviceId,
             networkId: channel.networkId,
             name: isHalfWidth ? channel.halfWidthName : channel.name,
-            hasLogoData: channel.hasLogoData,
+            hasLogoData: channel.hasLogoData || BundledChannelLogo.has(channel),
             channelType: <any>channel.channelType,
             type: channel.type,
         };

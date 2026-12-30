@@ -39,6 +39,9 @@ import type { ExternalStreamSource } from '../../../dlna/playback/IExternalStrea
 import IRecordedStreamBaseModel, { RecordedStreamOption, VideoFileInfo } from './IRecordedStreamBaseModel';
 import { RecordedStreamInfo } from './IStreamBaseModel';
 import StreamBaseModel from './StreamBaseModel';
+import { acquireRecordingReference, RecordingReferenceScope } from '../../RecordingReferenceScope';
+import TsServiceFilter from '../../../../util/TsServiceFilter';
+import { getRecordedServiceId } from '../../../../util/RecordedServiceUtil';
 
 class DelayedEndTransform extends internal.Transform {
     private readonly waitForEnd: Promise<void>;
@@ -123,6 +126,8 @@ export default abstract class RecordedStreamBaseModel
     private recordedSource: SourceCapabilities | null = null;
 
     private fileStream: Readable | null = null;
+    private tsServiceFilter: TsServiceFilter | null = null;
+    private referenceScope: RecordingReferenceScope | null = null;
     private id3MetadataTransoform: AribSubtitleTimedMetadataTransform | null = null;
     // TS 入力の m2tsll は入力側へ ID3 を map せず、出力 TS へ再挿入する
     private id3OutputTransform: AribSubtitleTimedMetadataTransform | null = null;
@@ -132,6 +137,8 @@ export default abstract class RecordedStreamBaseModel
     private videoFileType: apid.VideoFileType = 'encoded';
     private isRecording: boolean = false;
     private recordedId: number | null = null;
+    private recordAllServices = false;
+    private recordedServiceId: number | null = null;
     private fmp4Packager: IFmp4Packager | null = null;
     // in-memory HLS で ARIB 字幕 (ID3 timed metadata) を取り出すための Transform
     private aribId3Extractor: IAribId3Extractor | null = null;
@@ -208,6 +215,21 @@ export default abstract class RecordedStreamBaseModel
      * @return Promise<void>
      */
     public async start(streamId: apid.StreamId): Promise<void> {
+        if (this.processOption !== null && this.processOption.externalSource === undefined) {
+            if (this.referenceScope !== null) throw new Error('RecordingReferenceAlreadyAcquired');
+            this.referenceScope = new RecordingReferenceScope(
+                await acquireRecordingReference(this.processOption.videoFileId),
+            );
+        }
+        try {
+            await this.startInner(streamId);
+        } catch (err) {
+            await this.stop().catch(stopErr => this.log.stream.error(stopErr));
+            throw err;
+        }
+    }
+
+    private async startInner(streamId: apid.StreamId): Promise<void> {
         // HLS stream ディレクトリ使用準備 (in-memory モードではディスクを一切使わない)
         if (this.getStreamType() === 'RecordedHLS' && this.isMemoryHLS() === false) {
             await this.prepStreamDir(streamId);
@@ -263,6 +285,14 @@ export default abstract class RecordedStreamBaseModel
                 );
             } else {
                 this.setFileStream();
+                if (this.fileStream !== null) {
+                    this.referenceScope?.trackReadable(this.fileStream);
+                    this.fileStream.on('error', err => {
+                        this.log.stream.error(err);
+                        this.setStopReason('upstream-end');
+                        this.emitExitStream();
+                    });
+                }
             }
         } catch (err: any) {
             this.log.stream.error('create file stream error');
@@ -275,6 +305,7 @@ export default abstract class RecordedStreamBaseModel
         const poption = await this.createProcessOption(streamId);
         try {
             this.streamProcess = await this.processManager.create(poption);
+            this.referenceScope?.trackChild(this.streamProcess);
         } catch (err: any) {
             this.recordEncoderCreateFailure(err);
             this.log.stream.error('create encode process failed');
@@ -333,6 +364,16 @@ export default abstract class RecordedStreamBaseModel
 
         // パイプ処理
         if (this.streamProcess.stdin !== null && this.fileStream !== null) {
+            let inputStream: Readable = this.fileStream;
+            if (this.recordAllServices === true) {
+                this.tsServiceFilter = new TsServiceFilter(this.recordedServiceId as number, true);
+                this.tsServiceFilter.on('error', err => {
+                    this.log.stream.error(`recorded TS service filter failed: ${String(err)}`);
+                    this.setStopReason('upstream-end');
+                    this.emitExitStream();
+                });
+                inputStream = this.fileStream.pipe(this.tsServiceFilter);
+            }
             // ts が入力かつ HLS 配信の場合は ARIB 字幕を ID3 timed metadata へ変換する
             // ローカルの字幕 ES → ID3 変換器を通す (エンコード済みファイルには ARIB 字幕が含まれない)
             if (
@@ -342,10 +383,10 @@ export default abstract class RecordedStreamBaseModel
                 this.log.stream.info('use ARIB subtitle to ID3 timed metadata transform');
                 if (this.useOutputSideId3() === true) {
                     // ID3 (PID 0x1FFE) は入力側へ map せず、エンコード後の MPEG-TS へ挿入し直す。
-                    this.fileStream.pipe(this.streamProcess.stdin);
+                    inputStream.pipe(this.streamProcess.stdin);
                 } else {
                     this.id3MetadataTransoform = new AribSubtitleTimedMetadataTransform();
-                    this.fileStream.pipe(this.id3MetadataTransoform);
+                    inputStream.pipe(this.id3MetadataTransoform);
                 }
 
                 if (this.isMemoryHLS() === true) {
@@ -362,7 +403,7 @@ export default abstract class RecordedStreamBaseModel
                     this.id3MetadataTransoform?.pipe(this.streamProcess.stdin);
                 }
             } else {
-                this.fileStream.pipe(this.streamProcess.stdin);
+                inputStream.pipe(this.streamProcess.stdin);
             }
         }
 
@@ -373,7 +414,6 @@ export default abstract class RecordedStreamBaseModel
 
         // プロセスが即時終了していた場合
         if (ProcessUtil.isExited(this.streamProcess) === true) {
-            this.streamProcess.removeAllListeners();
             this.emitExitStream();
         }
     }
@@ -510,6 +550,7 @@ export default abstract class RecordedStreamBaseModel
             { stdio: ['ignore', 'pipe', 'pipe'] },
         );
         this.encodedSubtitleProcess = subtitleProcess;
+        this.referenceScope?.trackChild(subtitleProcess);
         this.encodedSubtitleProcessDone = new Promise(resolve => {
             let settled = false;
             const done = (): void => resolve();
@@ -814,6 +855,11 @@ export default abstract class RecordedStreamBaseModel
         }
         this.isRecording = recorded.isRecording;
         this.recordedId = recorded.id;
+        this.recordAllServices = recorded.recordAllServices === true && video.type === 'ts';
+        this.recordedServiceId = this.recordAllServices === true ? getRecordedServiceId(recorded) : null;
+        if (this.recordAllServices === true && this.recordedServiceId === null) {
+            throw new Error('RecordedMainServiceIdIsNotFound');
+        }
 
         // videoFilePath セット
         this.videoFilePath = await this.videoUtil.getFullFilePathFromId(video.id);
@@ -904,9 +950,12 @@ export default abstract class RecordedStreamBaseModel
         // 外部機器の録画は標準入力で渡すためファイルを probe できない。音声 ES 数は不明のまま従来の判定にする
         try {
             if (this.processOption.externalSource === undefined) {
-                const audioTracks = await this.videoUtil.getAudioTracks(this.videoFilePath, {
-                    isRecording: this.isRecording,
-                });
+                const audioProbeOption = { isRecording: this.isRecording } as {
+                    isRecording: boolean;
+                    serviceId?: number;
+                };
+                if (this.recordAllServices === true) audioProbeOption.serviceId = this.recordedServiceId as number;
+                const audioTracks = await this.videoUtil.getAudioTracks(this.videoFilePath, audioProbeOption);
                 audioStreamCount = AudioTrackUtil.getAudioStreamCount(audioTracks);
             }
         } catch (err: unknown) {
@@ -930,7 +979,10 @@ export default abstract class RecordedStreamBaseModel
         // 音声トラック指定・フィルタ (%DUALMONOMODE% / %AUDIOMAP% / %AUDIOFILTER%) を展開する
         cmd = AudioTrackUtil.replacePlaceholders(
             cmd,
-            this.processOption.audioTrack,
+            AudioTrackUtil.resolveForDiskHls(
+                this.processOption.audioTrack,
+                this.getStreamType() === 'RecordedHLS' && this.isMemoryHLS() === false,
+            ),
             this.config.audioBoost,
             this.videoFileType,
             isNormalizedByTsreadex,
@@ -961,7 +1013,10 @@ export default abstract class RecordedStreamBaseModel
         }
 
         const option: CreateProcessOption = {
-            input: this.isRecording === true || this.processOption.externalSource !== undefined ? null : this.videoFilePath,
+            input:
+                this.isRecording === true || this.processOption.externalSource !== undefined
+                    ? null
+                    : this.videoFilePath,
             output:
                 this.getStreamType() === 'RecordedHLS' && this.isMemoryHLS() === false
                     ? `${this.config.streamFilePath}\/stream${streamId.toString(10)}.m3u8`
@@ -1051,6 +1106,12 @@ export default abstract class RecordedStreamBaseModel
             this.fileStream = null;
         }
 
+        if (this.tsServiceFilter !== null) {
+            this.tsServiceFilter.unpipe();
+            this.tsServiceFilter.destroy();
+            this.tsServiceFilter = null;
+        }
+
         if (this.delayedFmp4Input !== null) {
             this.delayedFmp4Input.destroy();
             this.delayedFmp4Input = null;
@@ -1108,6 +1169,17 @@ export default abstract class RecordedStreamBaseModel
      * @return Promise<void>
      */
     public async stop(): Promise<void> {
+        // Managerは開始/停止を直列化する。停止失敗時も実リソースのcloseまでは解放しない。
+        try {
+            await this.stopInner();
+        } finally {
+            const scope = this.referenceScope;
+            this.referenceScope = null;
+            if (scope !== null) void scope.finish().catch(err => this.log.stream.error(err));
+        }
+    }
+
+    private async stopInner(): Promise<void> {
         if (this.offlineKeepTimerId !== null) {
             clearInterval(this.offlineKeepTimerId);
             this.offlineKeepTimerId = null;

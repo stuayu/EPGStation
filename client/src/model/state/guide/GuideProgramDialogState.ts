@@ -3,31 +3,52 @@ import { inject, injectable } from 'inversify';
 import * as apid from '../../../../../api';
 import { AudioComponentType, AudioSamplingRate, VideoComponentType } from '../../../lib/event';
 import DateUtil from '../../../util/DateUtil';
+import { toDialogReserve } from '../../../util/ToruDisplayUtil.mjs';
 import GenreUtil from '../../../util/GenreUtil';
+import IChannelModel, { Channel } from '../../channels/IChannelModel';
 import IReservesApiModel from '../../api/reserves/IReservesApiModel';
+import IScheduleApiModel from '../../api/schedule/IScheduleApiModel';
 import IServerConfigModel from '../../serverConfig/IServerConfigModel';
-import IGuideProgramDialogState, { DisplayProgramData, ProgramDialogOpenOption, ProgramDialogReseveItem } from './IGuideProgramDialogState';
+import { ISettingStorageModel } from '../../storage/setting/ISettingStorageModel';
+import IGuideProgramDialogState, {
+    DisplayProgramData,
+    ProgramDialogAlternative,
+    ProgramDialogOpenOption,
+    ProgramDialogReseveItem,
+} from './IGuideProgramDialogState';
 
 @injectable()
 export default class GuideProgramDialogState implements IGuideProgramDialogState {
     public isOpen: boolean = false;
     public displayData: DisplayProgramData | null = null;
     public reserve: ProgramDialogReseveItem | null = null;
+    public alternatives: ProgramDialogAlternative[] = [];
 
     private reservesApiModel: IReservesApiModel;
+    private scheduleApiModel: IScheduleApiModel;
     private serverConfig: IServerConfigModel;
     private setting: IGuideProgramDialogSettingStorageModel;
+    private channelModel: IChannelModel;
+    private settingModel: ISettingStorageModel;
     private programId: apid.ProgramId | null = null;
     private program: apid.ScheduleProgramItem | null = null;
+    /** 開くたびに増やす。候補の取得結果が、閉じた後・別の開き方の後に届いたものかを見分けるため */
+    private openSeq: number = 0;
 
     constructor(
         @inject('IReservesApiModel') reservesApiModel: IReservesApiModel,
+        @inject('IScheduleApiModel') scheduleApiModel: IScheduleApiModel,
         @inject('IServerConfigModel') serverConfig: IServerConfigModel,
         @inject('IGuideProgramDialogSettingStorageModel') setting: IGuideProgramDialogSettingStorageModel,
+        @inject('IChannelModel') channelModel: IChannelModel,
+        @inject('ISettingStorageModel') settingModel: ISettingStorageModel,
     ) {
         this.reservesApiModel = reservesApiModel;
+        this.scheduleApiModel = scheduleApiModel;
         this.serverConfig = serverConfig;
         this.setting = setting;
+        this.channelModel = channelModel;
+        this.settingModel = settingModel;
     }
 
     /**
@@ -36,6 +57,72 @@ export default class GuideProgramDialogState implements IGuideProgramDialogState
      */
     public open(option: ProgramDialogOpenOption): void {
         this.isOpen = true;
+        this.openSeq++;
+        this.alternatives = [...(option.alternatives ?? [])];
+        this.applyProgram(option);
+        // 候補が渡されないとき (番組表・検索・ホームなど) だけ、同時放送の候補を 1 回取りにいく。結果は待たずに表示する
+        if (option.alternatives === undefined && option.program.source !== 'gguide')
+            void this.loadAlternatives(option.program.id, this.openSeq);
+    }
+
+    /**
+     * 同時放送の候補を取得し、2 局以上そろっていれば切り替えを出す。
+     * 失敗・オフラインのときは既存の表示のまま (通知もしない)。
+     * 届く前に閉じた、または別の番組を開いた・切り替えたときは結果を捨てる。
+     * @param programId: apid.ProgramId 開いた番組
+     * @param seq: number 開いたときの番号
+     */
+    private async loadAlternatives(programId: apid.ProgramId, seq: number): Promise<void> {
+        let response: apid.ProgramAlternativesResponse;
+        try {
+            response = await this.scheduleApiModel.getProgramAlternatives(programId, this.isHalfWidth());
+        } catch (_error) {
+            return;
+        }
+        if (this.isOpen === false || seq !== this.openSeq || this.programId !== programId) return;
+        if (response.items.length < 2) return;
+        this.alternatives = response.items.map(item => {
+            // toDialogReserve は JS の変換で、type は ReserveType の値だけを返す (ランキングの候補と同じ変換)
+            const reserve = toDialogReserve(item.reservation) as ProgramDialogReseveItem | undefined;
+            return {
+                channel: this.findChannel(item.channelId),
+                program: item.program,
+                ...(reserve !== undefined ? { reserve } : {}),
+                relation: item.relation,
+                certainty: item.certainty,
+                evidence: item.evidence,
+            };
+        });
+        // 呼び出し元が予約状態を渡さなかったときは、候補の中の開いている番組の予約状態で補う (渡されていれば変えない)
+        if (this.reserve === null) {
+            const own = this.alternatives.find(item => item.program.id === programId);
+            if (typeof own?.reserve !== 'undefined') this.reserve = own.reserve;
+        }
+    }
+
+    /**
+     * 開いたまま、候補の番組へ切り替える。候補に無い番組は無視する
+     * @param alternative: ProgramDialogAlternative
+     */
+    public selectAlternative(alternative: ProgramDialogAlternative): void {
+        if (this.isOpen === false) return;
+        const target = this.alternatives.find(item => item.program.id === alternative.program.id);
+        if (typeof target === 'undefined') return;
+        this.applyProgram(target);
+    }
+
+    /**
+     * 候補一覧を差し替える。表示中の番組の候補が入れ替わったときに使う (表示中の番組は変えない)
+     * @param alternatives: ProgramDialogAlternative[]
+     */
+    public updateAlternatives(alternatives: ProgramDialogAlternative[]): void {
+        this.alternatives = [...alternatives];
+    }
+
+    /**
+     * 表示する番組・予約状態・番組 ID を入れ替える (open と局の切り替えで共通)
+     */
+    private applyProgram(option: ProgramDialogOpenOption | ProgramDialogAlternative): void {
         this.program = option.program;
         this.setProgramData(option);
         this.reserve = typeof option.reserve === 'undefined' ? null : option.reserve;
@@ -47,21 +134,25 @@ export default class GuideProgramDialogState implements IGuideProgramDialogState
      */
     public close(): void {
         this.isOpen = false;
+        this.openSeq++;
         this.displayData = null;
         this.reserve = null;
         this.programId = null;
+        this.alternatives = [];
     }
 
     /**
      * ダイアログに表示するデータをセットする
      */
-    private setProgramData(dialogData: ProgramDialogOpenOption): void {
+    private setProgramData(dialogData: ProgramDialogOpenOption | ProgramDialogAlternative): void {
         const startAt = dialogData.program.startAt;
         const endAt = dialogData.program.endAt;
         const duration = Math.floor((endAt - startAt) / 1000 / 60);
 
+        // 局が渡されない場合 (ランキング等) は局情報から引く。引けなければ従来どおり ID を出す
+        const channel = dialogData.channel ?? this.findChannel(dialogData.program.channelId);
         const result: DisplayProgramData = {
-            channelName: dialogData.channel === null ? dialogData.program.channelId.toString(10) : dialogData.channel.name,
+            channelName: channel === null ? dialogData.program.channelId.toString(10) : channel.name,
             programName: dialogData.program.name,
             // 放送時間未定 (ARIB の duration = 0xFFFFFF) の番組は endAt が暫定値なので終了時刻を出さない
             time:
@@ -132,6 +223,23 @@ export default class GuideProgramDialogState implements IGuideProgramDialogState
         }
 
         this.displayData = result;
+    }
+
+    /**
+     * 局情報を引く
+     * @param channelId: apid.ChannelId
+     * @return Channel | null
+     */
+    private findChannel(channelId: apid.ChannelId): Channel | null {
+        return this.channelModel.findChannel(channelId, this.isHalfWidth());
+    }
+
+    /**
+     * 半角表示の設定を返す
+     * @return boolean
+     */
+    private isHalfWidth(): boolean {
+        return this.settingModel.getSavedValue().isHalfWidthDisplayed;
     }
 
     /**

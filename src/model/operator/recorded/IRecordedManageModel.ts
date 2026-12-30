@@ -71,8 +71,14 @@ export interface UploadedVideoFileOption {
 
 export default interface IRecordedManageModel {
     delete(recordedId: apid.RecordedId): Promise<void>;
+    deleteForStorage(recordedId: apid.RecordedId, canDelete: () => Promise<boolean>): Promise<void>;
     updateVideoFileSize(videoFileId: apid.VideoFileId): Promise<void>;
     addVideoFile(option: AddVideoFileOption): Promise<apid.VideoFileId>;
+    /** 全サービス録画からサービス別 TS を切り出し、新しい録画として登録する。 */
+    splitRecordedService(recordedId: apid.RecordedId, serviceId: number): Promise<apid.RecordedId>;
+    selectRecordedService(recordedId: apid.RecordedId, serviceId: number): Promise<void>;
+    startContinuationMerge(recordedId: number, sessionId: number): Promise<apid.ContinuationMergeStatus>;
+    getContinuationMergeStatus(recordedId: number, sessionId: number): Promise<apid.ContinuationMergeStatus | null>;
     addUploadedVideoFile(option: UploadedVideoFileOption): Promise<apid.RecordedId>;
     importExternalRecordedFiles(
         option: ImportedExternalRecordedFileOption[],
@@ -80,6 +86,7 @@ export default interface IRecordedManageModel {
     ): Promise<ImportedExternalRecordedFileResult[]>;
     createNewRecorded(option: apid.CreateNewRecordedOption): Promise<apid.RecordedId>;
     deleteVideoFile(videoFileId: apid.VideoFileId, isIgnoreProtection?: boolean): Promise<void>;
+    deleteEncodedOriginal(sourceVideoFileId: apid.VideoFileId, outputVideoFileId: apid.VideoFileId): Promise<void>;
     changeProtect(recordedId: apid.RecordedId, isProtect: boolean): Promise<void>;
     historyCleanup(): Promise<void>;
     getCleanupInfo(): Promise<apid.RecordedCleanupInfo>;

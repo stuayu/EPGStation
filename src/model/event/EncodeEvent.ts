@@ -35,7 +35,10 @@ class EncodeEvent implements IEncodeEvent {
      * @param info: FinishEncodeInfo
      */
     public emitFinishEncode(info: FinishEncodeInfo): void {
-        this.emitter.emit(EncodeEvent.FINISH_ENCODE_EVENT, info);
+        if (!this.emitter.emit(EncodeEvent.FINISH_ENCODE_EVENT, info)) {
+            info.acknowledgeOutcome?.(false);
+            void info.releaseReference?.().catch(err => this.log.system.error(err));
+        }
     }
 
     /**
@@ -96,7 +99,10 @@ class EncodeEvent implements IEncodeEvent {
             try {
                 await callback(info);
             } catch (err: any) {
+                info.acknowledgeOutcome?.(false);
                 this.log.system.error(err);
+            } finally {
+                await info.releaseReference?.().catch(err => this.log.system.error(err));
             }
         });
     }

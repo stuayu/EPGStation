@@ -105,6 +105,22 @@ test('macOS runner が割り当てられず動かなかった job だけを、�
     assert.equal(result.needs.build.result, 'success');
     assert.equal(result.notes.length, 2);
 });
+test('gate の実行でも、abandoned のときに job 一覧を読んで判定する', () => {
+    const source = require('node:fs').readFileSync(require('node:path').join(__dirname, 'gate.js'), 'utf8');
+    assert.match(source, /Object\.values\(needs\)\.some\(isUnfinished\)/);
+});
+test('xcode ラベルの runner の未割り当ても許し、Linux の未割り当ては許さない', () => {
+    const run = label => applyCapacityTolerance({ 'ui-test': { result: 'abandoned' } }, [{ ...neverStarted('ui-test / ui'), labels: [label] }]).needs['ui-test'].result;
+    assert.equal(run('xcode-27'), 'success');
+    assert.equal(run('ubuntu-latest'), 'abandoned');
+});
+test('needs の結果が abandoned でも、未割り当ての job は許し、失敗が混じれば許さない', () => {
+    const needs = { ios: { result: 'abandoned' }, build: { result: 'abandoned' } };
+    const failed = { name: 'build / build (windows-latest, X64)', conclusion: 'failure', runner_name: 'GitHub Actions 1', steps: [{}], labels: ['windows-latest'] };
+    const result = applyCapacityTolerance(needs, [neverStarted('ios / ios'), neverStarted('build / build (macOS-latest, ARM64)'), failed]);
+    assert.equal(result.needs.ios.result, 'success');
+    assert.equal(result.needs.build.result, 'abandoned');
+});
 test('実行が始まった job の失敗・停止、別の脚の失敗、macOS 以外のキャンセルは許さない', () => {
     const cancelled = { ios: { result: 'cancelled' } };
     const ran = { ...neverStarted('ios / ios'), steps: [{ name: 'Checkout' }] };
@@ -116,4 +132,14 @@ test('実行が始まった job の失敗・停止、別の脚の失敗、macOS 
     assert.equal(applyCapacityTolerance({ ios: { result: 'failure' } }, [neverStarted('ios / ios')]).needs.ios.result, 'failure');
     assert.equal(applyCapacityTolerance(cancelled, null).needs.ios.result, 'cancelled');
     assert.equal(applyCapacityTolerance(cancelled, []).needs.ios.result, 'cancelled');
+});
+
+test('runner 未割り当ての macOS job だけが残る run は再利用の候補にし、失敗した job があれば候補にしない', () => {
+    const { resolveRun } = require('./artifact-resolve');
+    const run = { id: 1, head_sha: 'a', event: 'push', head_branch: 'main', status: 'completed', conclusion: 'failure', head_repository: { full_name: 'o/r' }, path: '.github/workflows/ci.yml' };
+    const gate = { name: 'CI Gate', conclusion: 'success', steps: [{ name: 'Check required jobs including governance and UI', conclusion: 'success' }] };
+    const resolve = jobs => resolveRun({ run, jobs: { jobs }, artifacts: { artifacts: [{ name: 'x', expired: false }] }, sha: 'a', repository: 'o/r', names: ['x'] });
+    assert.equal(resolve([gate, neverStarted('ios / ios')]).reusable, true);
+    assert.equal(resolve([gate, neverStarted('ios / ios'), { name: 'ui-test / ui', conclusion: 'failure', steps: [{}], labels: ['xcode-27'] }]).reusable, false);
+    assert.equal(resolve([gate]).reusable, false);
 });

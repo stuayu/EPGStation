@@ -1,6 +1,6 @@
 import * as apid from '../../../../../api';
 import { ToruCountItem } from '../../api/toru/ToruTypes';
-import { ToruGuideDisplayMode } from '../../../util/ToruDisplayTypes';
+import { ToruCountDisplayMode, ToruGuideDisplayMode } from '../../../util/ToruDisplayTypes';
 
 export interface FetchGuideOption {
     type?: apid.ChannelType;
@@ -58,6 +58,8 @@ export default interface IGuideState {
     createProgramDoms(isSingleStation: boolean): void;
     getProgramPosition(programId: apid.ProgramId): ProgramPosition | null;
     setReminderProgramIds(programIds: number[]): void;
+    /** EDCB で予約済み (有効) の番組の印を更新する */
+    setEdcbProgramIds(programIds: number[]): void;
     updateVisible(content: HTMLElement): void;
     updateGenre(): void;
     updateReserves(): void;
@@ -65,6 +67,7 @@ export default interface IGuideState {
     getProgramIds(): apid.ProgramId[];
     /** トル数表示モード変更 (部分更新) */
     setToruDisplayMode(mode: ToruGuideDisplayMode): void;
+    setToruCountDisplayMode(mode: ToruCountDisplayMode): void;
     /** トル数の取得結果を反映 (番組表の再生成はしない) */
     applyToruCounts(programIds: apid.ProgramId[], getCount: (programId: apid.ProgramId) => ToruCountItem | undefined): void;
     getChannels(): apid.ScheduleChannleItem[];
@@ -73,6 +76,6 @@ export default interface IGuideState {
     getTimes(): number[];
     getTimesLength(): number;
     getProgramDoms(): ProgramDomItem[];
-    getTitle(type?: string): string;
+    getTitle(type?: string, includeDate?: boolean): string;
     getSingleStationTitle(): string;
 }

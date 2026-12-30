@@ -12,6 +12,8 @@ import IRecordedSearchState, { SelectorItem, TagTreeItem } from './IRecordedSear
 class RecordedSearchState implements IRecordedSearchState {
     public keyword: string | undefined;
     public hasOriginalFile: boolean = false;
+    public unwatched: boolean = false;
+    public weekdays: number = 0;
     public ruleId: apid.RuleId | null | undefined = null;
     public channelId: apid.ChannelId | undefined;
     public genre: apid.ProgramGenreLv1 | undefined;
@@ -142,6 +144,8 @@ class RecordedSearchState implements IRecordedSearchState {
         this.setItems();
         this.keyword = undefined;
         this.hasOriginalFile = false;
+        this.unwatched = false;
+        this.weekdays = 0;
         this.ruleId = null;
         this.channelId = undefined;
         this.genre = undefined;

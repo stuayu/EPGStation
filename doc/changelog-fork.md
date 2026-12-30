@@ -14,6 +14,319 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 ## 番組表の ARIB 外字をバッジ化し、番組詳細にサムネイルと番組表.Gガイドのリンクを加えた
 
 番組表セルの番組名と番組詳細のタイトルで、外字 (囲み文字) を色分けしたバッジとして表示するようにした。DB 保存形式が設定で `[字]` 形式と Unicode のどちらになるか変わるため、両方を `client/src/util/aribGaiji.ts` で同じバッジへ寄せる (対応表は `src/util/StrUtil.ts` の `enclosedCharactersConvertTable` と揃えた)。番組詳細は拡張説明を `番組詳細` ボタンで開閉し、開くと見出し・出演者・スタッフに分け直す (`client/src/util/programText.ts`)。開くときに `/program-thumbnail` でしょぼいカレンダーの放送日 Range から作品を特定し、公式サイトの og:image とリンクを出す (24 時間キャッシュ、内部ネットワーク宛ての取得は避ける)。Gガイドへのリンクは番組名の検索語だけに絞る。録画設定 (開始前通知・エンコード) はフッターの `録画設定` メニューへ寄せた。注意点: サムネイルの特定は開始時刻 ±15 分と作品名の包含判定のみで、公式サイトの Comment に `[[公式 ...]]` が無い作品は作品ページへリンクする。
+## 2026-12-30: 局ロゴを同梱
+
+- **背景**: 放送波からロゴを受信できていない局 (県外の局など) は局名だけの表示になっていた。
+- **何をしたか**: KonomiTV の局ロゴ 380 枚を 16:9 にして同梱した。受信したロゴがあればそれを表示し、無ければ同梱ロゴを返す。画面設定「局ロゴの優先」で同梱を優先できる (ブラウザごと)。M3U など URL に指定が無い取得は受信優先。
+- **実装場所**: `img/logos/`、`src/model/api/channel/BundledChannelLogo.ts`、`GET /api/channels/{channelId}/logo?prefer=received|bundled`、`client/src/util/ChannelLogoUtil.ts`。
+- **注意点**: 受信ロゴへの切り替えはブラウザのキャッシュ (1 時間) が切れてから反映される。
+
+## 2026-12-29: 同時放送は大規模な局を代表にする
+
+- **何をしたか**: ランキングとホームの放送予定で、同時放送をまとめたときに表示する局を、受信できる中で一番大規模な局にした (関東広域 → 東京 → 近畿 → 大阪 → 中京 → 愛知 → 北海道 → 福岡 → 宮城 → 広島 → その他の地域 → BS → CS)。番組詳細の同時放送の一覧も同じ順で並べる (開いた局と同じ系列を先に出すのは従来どおり)。
+- **実装場所**: `src/util/StationScaleUtil.ts`。地域はサービス ID の上位ビットから判定する。
+
+## 2026-12-29: 画面評価で見つけた不具合の修正
+
+- **人気番組ランキングの絞り込みと同時放送のまとめが効いていなかった**: `GET /api/schedules/toru-ranking` の `apiDoc` にパラメータ定義が無く、クエリが文字列のまま渡っていた。`groupBroadcasts` `isFree` `includeOnAir` `genre` `groupId` `regionId` が無視されていた。定義を追加して型変換する (実装: `src/model/service/api/schedules/toru-ranking.ts`)。**注意点**: クエリで型を使う API は `apiDoc.parameters` を必ず書く。モデルの単体テストは値を直接渡すため、この種の不具合を検出できない。
+- **同時放送の局一覧**: 集約が効くと数十局が 1 枚のカードに並ぶので、「同時放送 N 局」を押すと開く形にした (`RankingItemCard.vue`)。
+- **同じ番組が複数の順位に並ぶ**: 同時放送の判定が詳細・ジャンルの一致まで求めていたため、局ごとの告知文で分かれていた。全国のトル数合算と同じ基準にした (`RankingBroadcastKey.ts`。番組詳細の同時放送候補にも効く)。\n- **スマホの録画一覧**: メニューボタンが題名に重なるので、題名の右側を空けた (`RecordedSmallCard.vue`)。
+- **放映中**: 読み込めないロゴは壊れた画像を出さずに隠す (`OnAirCard.vue`)。
+
+## 2026-12-29: トル数を全国集計に変更
+
+- **何をしたか**: 地上波は全地域の応答を取得し、番組名・説明・放送時刻が一致する同時ネット番組の局ごとのトル数を合算する。地域応答間で重複する局は二重計上しない。ランキング・検索・番組表・番組詳細は全国計を使い、番組詳細には全国計・集計局数・この局の数を表示する。録画開始時のスナップショットも全国計にする。
+- **注意点**: EPG に無い局は番組を特定できないため集計対象外。時差放送は合算しない。全国集計への切り替え前に録画へ保存した `toruCount` は当時の局の値であり、全国計ではない。古い schemaVersion 1 キャッシュは使わず再取得する。
+- **仕様**: [toru-integration.md](toru-integration.md)
+
+## 2026-12-29: 録画の削除で CM 検出の判定ファイルが残る不具合を修正
+
+- **何をしたか**: CM が 0 件でチャプターを書かなかった録画を削除すると `.cm-detection.json` が残っていた。判定 JSON は常に EPGStation が作るので削除対象にする。チャプターは書いたときだけ削除する (利用者のものは残す)。
+- **実装場所**: `CmDetectionFileUtil.getOwnedSidecarPaths`。
+## 2026-12-29: 広域局にトル数が表示されない不具合を修正
+
+- **何をしたか**: 関東・近畿・中京・北海道・岡山香川・島根鳥取の広域局はサービス ID の地域番号が 1〜6 で、都府県番号 (10〜62) を前提にした照合から外れていた。データは届いているのに、系列の中で県域局だけにトル数が出ていた。含まれる都府県へ読み替えて照合し、取得する地域にも加える。
+- **実装場所**: `ToruRegion.ts`、`ToruCountMatcher`、`ToruCountModel`。
+## 2026-12-29: 番組表のトル数の見せ方を KonomiTV に合わせる
+
+- **何をしたか**: 番組表のトル数を、1 行を使う表示から、時刻の行の右端に置く小さな「アイコン 1,234 トル」に変えた。多い番組 (基準値の 3 / 6 / 12 倍) だけ色と太字にする。番組詳細などの表記も「N トル」に揃えた。
+- **実装場所**: `GuideState.renderToruElement`、`Guide.vue`、`ToruBadge.vue`。参考は KonomiTV の `ToruCount.vue`。
+
+## 2026-12-29: 配信ファイルのキャッシュ禁止と、解析試験コマンドの不具合修正
+
+- **何をしたか**: `/streamfiles` を `Cache-Control: no-store` にした。配信はファイル名を使い回すので、CDN (Cloudflare は弱い指定を 4 時間に書き換える) やブラウザに残った古い初期化セグメントを読み、ライブ巻き戻しが再生できなかった (実機で確認)。
+- **解析試験コマンド**: ロガー未初期化で起動直後に終了する不具合と、終了後もプロセスが残る不具合を直し、失敗の理由を表示する。
+- **実装場所**: `ServiceServer`、`HeavyAnalysisBenchmarkTool`。
+
+## 2026-12-29: 全サービス録画の SI 保持・局名復号・Whisper/OCR 試験 CLI・巻き戻しの音声
+
+- **何をしたか**: サブサービス切り出しでは NIT / SDT・BAT / EIT / TDT・TOT の PID を残し、`TsInfoAnalyzer` が派生 TS から局・番組情報を読めるようにした。配信とドロップ検査は従来どおり SI を除外する。サービス一覧は SDT の ARIB 文字列を復号し、名称が無い・安全に読めない場合は `サービス <serviceId>` と表示する。録画一覧 API と DLNA 外部録画が同じ復号経路を使う。
+- **Whisper / OCR 試験**: `npm run benchmark-heavy-analysis -- <recordedId> <d1|d2>` を追加した。認証のない拠点でもサーバー上で試験でき、SQLite は読み取り専用、MySQL / PostgreSQL はクエリごとの読み取り専用 transaction で開く。試験中は読み取り transaction を保持せず、録画中の件数と録画開始ガードも Operator と同じ条件で確認する。合否、計測時間、CPU / GPU 使用率は Operator と同じ署名で `data/d12-analysis-benchmark.json` に原子的に保存し、稼働中 Operator が次の判定で読み込む。
+- **ライブ巻き戻し**: ディスク HLS は映像と音声を 1 つの fMP4 にまとめるので、`audioTrack=all` でも主音声 1 本だけを map する。2 本入ると Chrome が初期化セグメントを拒んで再接続を繰り返した (実機で確認)。
+- **実装場所**: `TsServiceFilter` / `RecordedManageModel`、`ExternalServiceProbe` / `ExternalServiceUtil`、`HeavyAnalysisBenchmarkTool` / `HeavyAnalysisGate`、`AudioTrackUtil.resolveForDiskHls`、`doc/conf-manual.md`。
+- **注意点**: 実機 TS ではなく合成 TS で SI 解析を確認した。外部 Whisper / OCR、実 MySQL / PostgreSQL、GPU の実動作も未確認。sandbox では listener を開始できないため、listen を使う既存 UT / ITA は `EPERM` で失敗した。
+
+## 2026-12-29: 字幕検索再生と録画ストリーミングのシーンサーチを修正
+
+- **何をしたか**: 字幕検索から視聴するときに録画 ID・配信方式・mode・位置を引き継ぐ。シーンタイルの縮小画像とシーン一覧を共通化し、直接再生、録画の MP4 / WebM / M2TS-LL / Original / HLS と NativeVideo で使う。
+- **時間軸と後片付け**: 録画ストリーミングは API が返す録画全体の尺と各プレイヤーの `setCurrentTime()` を使い、配信開始位置からの video 要素時間へ置き換えない。タイル未生成時は操作を出さず、DPlayer 破棄時に DOM・リスナーを解除する。シーン一覧ボタンは「詳細統計」と重なる場合に下へ移す。
+- **実装場所**: `RecordedSearchMenu.vue`、`BaseVideo.ts`、`SceneSearchControls.ts`、直接再生・録画ストリーミングの各 video component。
+- **注意点**: Playwright のスタブ E2E は sandbox が `127.0.0.1:41739` の listen を `EPERM` で拒否したため未実行で、字幕回帰の修正前失敗・修正後成功も未確認。実録画・実機での再生も未検証。
+
+## 2026-12-29: 字幕索引・シーンタイルの取り込み起動と夜間バックフィル
+
+- **何をしたか**: 取り込み TS も録画完了 TS と同じ字幕索引・シーンタイル・設定済み Whisper/OCR の対象にした。過去録画の不足分は `analysisBackfill` で夜間に新しい録画から 1 件ずつ処理できる。
+- **上限と再開**: バックフィルは既定無効、既定時間帯 02:00〜05:00、既定上限 20 件/夜。録画中と時間帯外では次を開始せず、処理済み・失敗と試行数を `data/analysis-backfill.json` に保存する。字幕なしも処理済みに含める。
+- **実装場所**: `EventSetter`、字幕・シーン・Heavy Analysis の適格性、`AnalysisBackfillManageModel`、`analysisBackfill` 設定と両 YAML テンプレート、`doc/conf-manual.md`
+- **注意点**: 設定は既定無効。実録画での外部コマンドと長時間の運用動作はローカル単体検証の対象外。
+
+## 2026-12-29: ライブ HLS の巻き戻し保持 (D4)
+
+- **何をしたか**: `liveTimeshiftMinutes` (既定 0、最大 30 分) で、Web のライブ HLS セグメントを `streamFilePath` に保持する。5 GiB 未満または空き容量を確認できない場合は従来の in-memory LL-HLS へ戻る。
+- **後片付けと制約**: streamId prefix で該当配信のファイルだけを終了時に削除する。ネイティブプレイヤーはシーク可能窓の時計がないため開始 API で opt-out。timeshift disk mode は LL-HLS / ARIB 字幕 ID3 / 複数音声 rendition を保証しない。
+- **実装場所**: `LiveTimeshiftPolicy.ts`, `LiveStreamBaseModel.ts`, `/streams/live/{channelId}/hls`, 両 YAML テンプレート、`doc/conf-manual.md`
+- **注意点**: 設定 0 の ffmpeg command と in-memory playlist はそのまま。実放送波・実端末での再生確認は未実施。
+## 2026-12-29: Whisper 文字起こしと OCR テロップ検索を追加した (計画 D1 / D2)
+
+- **何をしたか**: D1 は字幕トラックのない録画だけをローカル Whisper に渡し、D2 は C2 シーンタイルの上下帯だけをローカル OCR に渡す。由来を `subtitle` / `transcription` / `ocr` で保存し、既存の録画内検索に統合した。
+- **安全・実行条件**: D1 / D2 は既定無効。外部コマンドと引数は config.yml 専用で、`spawn` の引数配列と `shell: false` で実行する。管理者専用の試験 API で番組長の半分以内と確認した設定だけを有効にできる。サムネイル・字幕索引・タイルと共有する直列キューで、時間帯、録画中件数、予約開始前のガードを適用する。
+- **実装場所**: `src/model/recorded/analysis/`、`src/model/recorded/caption/CaptionIndexDB.ts`、Operator / Service IPC、`src/model/service/api/recorded/`、`client/src/components/recorded/RecordedSearchMenu.vue`
+- **注意点**: 試験状況は Operator のメモリー内、合否だけは設定ハッシュと時間を `data/d12-analysis-benchmark.json` に保存する。試験 API は CPU / GPU 使用率を測らず所要時間だけを返す。字幕索引は本体 DB とは別の SQLite ファイルなので DB migration は不要。外部エンジンの導入と実録画での処理速度は利用者側で確認する。
+
+## 2026-12-29: AI 自然文検索・番組要約・録画字幕への質問 (C7)
+
+- **何をしたか**: 自然文を番組検索条件に変換し、番組・録画を要約し、録画字幕について質問できる `/ai-assist` 画面と API を追加した。各機能は既定で無効。送信前の確認内容と宛先を表示し、確認後の本文・宛先・モデルが変われば送信を止める。字幕は既存の `data/caption-index.sqlite` から時刻付きで間引き、上限文字数を超えない範囲だけ使う。
+- **安全・上限**: API キーは設定画面から保存すると `ISecretCrypto` で暗号化し、環境変数は各項目で優先する。API キー・送信本文・応答本文はブラウザー応答やログへ出さない。自然文検索と編集後の条件は許可した検索フィールド・登録済み局 ID だけを検証して通常検索へ渡し、録画予約やルールを AI 応答だけで作らない。東京日付で全機能共通の日次上限を `app_setting` へ CAS 保存する。
+- **実装場所**: `src/model/aiAssist/`、`src/model/service/api/ai-assist/`、`src/model/series/LlmTitleExtractor.ts` (共通 Chat Completions transport)、`client/src/views/AiAssist.vue`、`client/src/components/aiAssist/AiAssistDisclosure.vue`、`src/model/config/ConfigSchema.ts`、両 YAML テンプレート、`doc/conf-manual.md`
+- **注意点**: 番組情報・字幕の要約結果は Vue のテキスト表示だけで扱い、検索条件もサーバーで再検証する。外部 API の実呼び出し・E2E・実ブラウザでの操作はこの変更では実施していない。
+## 2026-12-29: 番組詳細から遅れネット局を選べるようにした (B1 step 3)
+
+- **背景**: 番組表・検索・ランキングから開いた番組詳細で、系列局や受信可能な NW 局の遅れネットも録画先に選べるようにする。
+- **何をしたか**: 既存の alternatives API が同時放送に加えて、対象番組の前後 8 日にある保存済み番組表を局単位で検索する。保存済みシリーズ・話数の一致を「確実」、番組名・説明・放送時間の一致を「候補」として根拠と日時を返す。録画予約の初期値は対象番組のままにする。
+- **実装場所**: `ProgramAlternativesApiModel`、`ProgramDialog`、`GuideProgramDialogState`、`api.yml` / `api.d.ts`。
+- **注意点**: 実ブラウザ、360px 実測、実環境での候補精度と予約操作は未検証。
+## 2026-12-29: L 字放送の情報帯を切り落として映像を拡大する (計画 D5)
+
+- **背景**: L 字放送は画面の左・下などに情報帯が出るため、映像の見える部分が小さくなる。
+- **何をしたか**: 再生画面の DPlayer 設定メニューに「L 字クロップ」(オン・オフ)、切り取り量 (5〜25%)、情報帯の位置 (左と下 / 左と上 / 右と下 / 右と上) を追加した。既定はオフ。選択は端末ごとに localStorage へ保存する (同期しない)。有効のときは映像の要素だけに `transform` を当てて拡大し、字幕・コメントの層は拡大しない。
+- **データ放送との関係**: データ放送が映像枠を BML ブラウザへ移している間は切り取りを外し、戻ったときに当て直す。BML 側の縮小とは重ねない。
+- **実装場所**: `src/util/LShapeCropUtil.ts` (計算)、`client/src/components/video/BaseVideo.ts` (メニューと適用)、`DataBroadcastingManager.ts` (映像枠の移動イベント)、設定モデル。
+- **注意点**: ネイティブ再生は映像をネイティブ側の面に描くため、Web 側の transform が効かない。切り取りはネイティブ再生では出さない。実機・実ブラウザでの見え方、字幕の位置が切り取り後の映像と合うかは未検証。
+## 2026-12-29: 視聴数ランキングを追加した (計画 D6)
+
+- **背景**: 複数ユーザーで使う拠点で、よく見られている録画を一覧したい。視聴履歴は録画ファイル単位の 1 行で、回数を持っていなかった。
+- **何をしたか**: 視聴履歴に `viewCount` (視聴完了回数) を足した。位置の保存で状態が完了 (`watched`) へ遷移したときだけ 1 増やし、完了済みの行の定期保存では増やさない。加算は保存と同じトランザクションで行い、条件 `status <> 'watched'` を DB 側で判定する。`GET /api/watch-history/ranking` は録画ごとの回数を集計し、回数の多い順・最後に見た新しい順・録画 ID の大きい順で並べる。同じ回数は同順位にする (1, 2, 2, 4)。録画中の録画と回数 0 の録画は含めない。返すのは順位・回数・録画情報だけで、利用者や視聴箇所は含めない。ダッシュボードに「視聴数ランキング」ウィジェットを追加した。既定の配置には入れない。視聴履歴機能が無効なら 404 を返し、ウィジェットは「機能が無効」と表示する。
+- **migration**: SQLite / MySQL / PostgreSQL に `1798700100000-WatchHistoryViewCount` を追加した。既存の完了行は 1 として数える。それ以前の回数は分からないため、既存の録画は実際より少なく出る。
+- **実装場所**: `src/model/db/WatchHistoryDB.ts` (`upsert` の加算、`findViewCountsByRecorded`)、`src/model/api/video/ViewRanking.ts` (順位付け)、`src/model/api/video/WatchHistoryApiModel.ts`、`src/model/service/api/watch-history/ranking.ts`、`client/src/components/dashboard/widgets/ViewRankingWidget.vue`、`src/shared/dashboard/DashboardWidgetRegistry.ts`。
+- **注意点**: 回数は「完了」の回数で、途中で止めた再生は数えない。ウィジェットは表示時に取得するだけで、録画の追加・完了の変化では自動で更新しない。実機・3 種の DB 上での migration と、ブラウザでの表示は未検証 (SQLite のみ自動試験)。
+
+## 2026-12-29: 録画のシーンサーチを追加した (計画 C2)
+
+- **背景**: 再生位置を画像で探し、録画のシーン一覧から移動できるようにする。
+- **何をしたか**: 録画完了後、ffmpeg の単一デコードで 10 秒刻みの 320×180 WebP スプライトと JSON を生成する。通常サムネイル、字幕索引、シーンタイルは Operator の直列キューで処理し、シーンタイルを最後に置く。Windows では ffmpeg を idle 優先度で起動する。
+- **再生と削除**: `GET /api/videos/{videoFileId}/scenes` と `/scenes/tile` を追加し、録画と同じ認証経路で metadata と画像を配信する。DPlayer と NativeSeekBar に縮小画像プレビュー、両プレイヤーにシーン時刻一覧を追加した。録画削除は sidecar をサムネイルと同じステージ退避・ロールバック経路に乗せる。
+- **実装場所**: `src/model/operator/scene/SceneTileGenerator.ts`、`ThumbnailManageModel`、`CaptionIndexJob`、video API と再生 UI。
+- **注意点**: 実録画の生成時間・CPU 負荷、ブラウザ実表示と Android / iOS の実機再生は未検証。
+
+## 2026-12-29: 予約単位の全サービス録画 (C1-core)
+
+- **背景**: 臨時サブチャンネルやマルチ編成へ移る番組の TS を取りこぼさないようにする。
+- **何をしたか**: 手動予約と録画ルールに `recordAllServices` を追加した (既定 false)。有効な予約は物理チャンネル単位のストリームを要求し、`recording.shareUpstreamStream` が有効なら同じ backend / multiplex / priority / decode 条件の全サービス予約で上流を共有する。優先度の異なる予約は別上流とし、高い priority を低い要求へ吸収しない。バックエンド非対応または HTTP 404 の場合は本編サービスへ縮退して理由を警告ログと録画試行情報に残す。予約単位の開始・終了判定は本編サービスを使う。
+- **録画後の処理**: `recorded` に全サービス録画フラグと予約時 serviceId を保存する。録画 HLS は `TsServiceFilter`、stock エンコードテンプレートは `SERVICEID` による FFmpeg program map / rigaya 入力用 TS remux、サムネイル・無音 CM 検出・TS 解析・データ放送・ドロップ検査は本編 serviceId を使う。Amatsukaze CM 検出にも serviceId を渡す。
+- **DB/API/画面**: SQLite / MySQL / PostgreSQL migration、`api.yml` / `api.d.ts`、手動予約とルール編集画面を更新した。番組詳細からの手動予約も詳細設定で指定できる。録画済みメタデータの migration は既存行を通常録画 (`recordAllServices=false`) として保つ。
+- **注意点**: Mirakurun / mirakc の実機で物理チャンネル stream が動くかは未確認。利用者独自のエンコードコマンドは `SERVICEID` を使わないと本編選択を保証できない。Amatsukaze エンコード連携にはサービス選択の指定口を確認できていない。
+
+## 2026-12-29: 全サービス録画のサービス選択と切り出し (C1 7〜9)
+
+- **何をしたか**: 録画詳細で TS 内のサービス名・映像/音声の有無・取得できた EIT 番組名と開始時刻を一覧し、再生・エンコードで使う既定サービスを変更できるようにした。選択したサービスだけを別 TS と新しい録画行へ切り出す。
+- **安全性**: 切り出し元は録画 ID に紐づく VideoFile から解決し、利用者入力のパスを受け取らない。元 TS は読むだけにし、出力は排他的に新規作成する。失敗時は一時ファイル・派生ファイル・未完成の録画行を掃除する。Channel 行がまだ無い臨時サービスは TS の networkId / serviceId から channelId を構成する。
+- **ルール**: `recordAllServices` は検索ルールのジャンル条件と併用できる (ルール画面の既存入力を確認)。
+- **未検証**: API の実ブラウザ操作、実録画 TS でのサービス名/EIT 検出、実機再生・エンコード、失敗時の DB 応答不明を含む ITB / e2e。
+## 2026-12-29: 新番組の検出と、ルールの下書き (計画 C5)
+
+- **背景**: 新しく始まる番組を見落とさないようにしたい。ルールは利用者が確認してから登録する。
+- **何をしたか**:
+  - `GET /api/series/new-programs` を追加し、今から 7 日先まで (直前 1 時間の猶予つき) の新番組の候補を、作品ごとに 1 件にまとめて返す。候補は番組表の番組名の「[新]」と、保存済みの初回放送 (しょぼいカレンダーの `first`) から作る。外部への問い合わせはしない。
+  - ダッシュボードのウィジェット「新番組」を追加した。各行の「ルールの下書き」は、既存の検索画面 (ルール作成) を `newRule=1`・検索語・局つきで開くだけで、ルールは作らない。
+  - シリーズ詳細に「このシリーズを自動で録画」を足した。同じく検索画面をシリーズ名の検索語で開くだけ。
+- **判定の決め方**:
+  - 番組名は `normalizeSeriesTitle` で照合キーにし、同じ作品は最も早い放送を代表にする。検索語は `displaySeriesTitle` で作る。
+  - 放送開始が「直前 1 時間〜7 日先」の範囲に入るものだけを候補にする。再放送・記号の無い番組は含めない。
+  - 局名が引けないときは「局不明」と出し、ほかの局へ寄せない。
+- **実装場所**: `src/model/series/NewProgramDetector.ts` (判定の純粋関数)、`src/model/api/series/NewProgramApiModel.ts`、`src/model/service/api/series/new-programs.ts`、`ProgramDB.findNewMarkedPrograms`、`SeriesDB.listFirstBroadcastsInRange`、`client/src/components/dashboard/widgets/NewProgramsWidget.vue`
+- **注意点**: 通知はまだ送らない (ダッシュボードのウィジェットだけ)。ウィジェットは既定の配置に入れていないため、必要なら編集画面から追加する。番組表の取得が先行する期間しか候補は出ない。
+
+## 2026-12-29: 今期番組のカレンダー (`/series/season`) を追加した
+
+- **背景**: 今期のアニメやドラマを曜日ごとに並べ、録画済み・欠番の話数をひと目で分かるようにする (計画 C4)。
+- **何をしたか**: `GET /api/series/season` を追加し、クール (省略時は今期) のシリーズを曜日・時刻・局ごとに返す。画面は `/series/season` で、シリーズ一覧の上部から開く。外部への問い合わせはせず、保存済みのシリーズ・放送回・録画・局の一覧だけを使う。欠番は録画一覧と総話数から `analyzeSeriesContinuity` で求める。
+- **判定の決め方**:
+  - クールは 1・4・7・10 月で区切る (JST の月)。
+  - 放送日は JST 05:00 で切り替える。05:00 より前の放送は前日の曜日の 24〜28 時台として並べる (日曜 0:30 → 土曜 24:30)。
+  - 代表の放送は初回放送 (`first` / `unknown`) のうち、(局・曜日・時刻) の件数が最も多いもの。初回が無ければ再放送・遅れ放送を含めて選ぶ。
+  - 放送局の名前が引けないもの・放送予定が保存されていないものは「局不明」にまとめ、局名の近さで別の局へ寄せない。
+- **実装場所**: `src/model/series/SeasonCalendar.ts` (判定の純粋関数)、`src/model/api/series/SeasonCalendarApiModel.ts`、`src/model/service/api/series/season.ts`、`client/src/views/SeriesSeason.vue`、`client/src/components/series/SeasonCalendarCard.vue`
+- **注意点**: 放送予定は保存済みの放送回から求めるため、録画の解析が済んでいないシリーズは「局不明」に入る。局の保存は放送予定の取り込みに依存する。
+## 2026-12-29: ライブ視聴画面から番組を録画予約できるようにした
+
+- **背景**: 視聴中の番組を録画したいとき、番組表へ戻って探す必要があった (計画書 C6)。
+- **何をしたか**: 視聴画面の番組情報パネルに「この番組を録画」を足し、既存の番組詳細ダイアログ (`ProgramDialog`) を開く。予約・取り消しはダイアログの操作で行う。録画が始まっていれば「録画を追いかけ再生」で録画の詳細 (`/recorded/detail/:id`) へ移れる。
+- **実装場所**: `client/src/components/watch/WatchRecordProgramAction.vue`、`client/src/util/WatchProgramRecordUtil.ts`、`client/src/views/WatchOnAir.vue`、`client/src/components/guide/ProgramDialog.vue` (`allowNavigation` プロパティ)
+- **注意点**: 視聴画面のダイアログでは「詳細・編集・ルール・シリーズ・検索」を出さない (別の画面へ移ると再生が止まるため)。再生のコンポーネントは変えていない。番組は視聴中の開始時刻で番組表から引く。
+
+## 2026-12-29: 番組表・検索から開いた番組詳細でも同時放送の局を選べるようにした
+
+- **何をしたか**: `GET /api/schedules/{programId}/alternatives` を追加し、番組詳細を開いたときに同時放送の局の切り替えを出す。判定はランキングと同じ (番組名・説明・詳細・ジャンル・開始・終了が一致。説明が空の番組は対象外)。
+- **実装場所**: `src/model/api/schedule/ProgramAlternativesApiModel.ts`、`client/src/model/state/guide/GuideProgramDialogState.ts`
+
+## 2026-12-29: 録画字幕の索引と検索を追加した
+
+- **何をしたか**: 録画完了イベントから字幕抽出を 1 件ずつ実行し、`data/caption-index.sqlite` の FTS5 trigram へ保存する。字幕検索 API と録画検索メニューからの検索・該当位置再生を追加した。検索語は FTS5 のフレーズとして引用し、3 文字未満は録画 ID で絞ってから `LIKE` を使う。
+- **実装場所**: `src/model/recorded/caption/`、`src/model/service/api/recorded/captions.ts`、`client/src/components/recorded/RecordedSearchMenu.vue`
+- **注意点**: 録画完了時の字幕抽出は ffmpeg の ASS 出力を読む。検索から開く再生は TS ファイルを選ぶ。起動時は削除済み録画の索引行だけを掃除する。3 文字未満の検索は録画 ID 指定が必要で、過去の録画への一括索引作成は未実装。
+
+## 2026-12-29: 同時放送の局の選択と、放映中・検索・トル数設定の改善
+
+- **背景**: 利用者の要望 (系列局から録画する局を選びたい、トル数の設定方法が分かりにくい) と、画面の使い勝手の改善。
+- **何をしたか**:
+  - ランキングの局ごとの行から番組詳細を開き、同時放送の局を切り替えて予約できるようにした。番組詳細に局ロゴを出す。
+  - トル数の各項目に説明を足し、管理者向けの接続テスト (`POST /api/schedules/toru-test`) を追加した。認証が無効な環境では使えない。認証情報の取得手順は載せない。
+  - 番組検索に「放送中のみ」、録画一覧に「未視聴のみ」と曜日の絞り込みを追加した。録画のメニューを日本語にした。
+  - 放映中画面をカードのグリッドにした (コンパクト表示に切り替えられる)。録画の放送波バッジ、視聴再開の残り時間、番組表の局ヘッダーの 3 桁番号 (既定はオフ) を追加した。
+- **実装場所**: `client/src/components/`、`src/model/torne/`、`src/model/db/RecordedDB.ts`、`src/model/db/ProgramDB.ts`
+- **注意点**: 曜日と未視聴の絞り込みは SQLite と PostgreSQL で確認した。MySQL の実データベースでは確認していない。
+
+## 2026-12-27: PostgreSQL に対応した
+
+- **背景**: 設定項目はあったが接続する処理が無く、`dbtype: postgres` は起動できなかった。
+- **何をしたか**:
+  - 接続を追加した。表と列の名前は小文字で作る。
+  - 初期スキーマを 1 本の migration にした。それまでの PostgreSQL 用 migration は空のデータベースで失敗し、一度も使えなかったので削除した。
+  - SQLite / MySQL 前提だった SQL (分単位の時間指定、手動予約の抽出、再生位置などの上書き保存、集計の列名) を直した。
+  - バックアップの復元で id が変わらないように、自動採番列を identity にして、復元後に採番位置を進める。
+  - 録画ダウンロード共有も使える。発行停止と監査はトリガー、同時接続数と帯域は行ロックで守る。
+- **使えないもの**: SQLite / MySQL からのデータ移行ツールは無い。
+- **実装場所**: `src/db/PostgresSchema.ts`、`src/db/migrations/postgres/`、`src/model/db/`
+
+## 2026-12-27: 録画ライブラリが大きいと動画の登録が失敗する不具合を直した
+
+- **背景**: アップロードや一時フォルダーからの移動の前に、同じ実体を指す登録済みファイルが無いかを確かめる。この確認が登録済みの全ファイルを 1 件ずつ `stat` / `realpath` していて、約 2 万件の環境では制限時間の 3 秒を超え、`RecordingFileIdentityCheckTimeout` で毎回失敗した。
+- **何をしたか**: フォルダーごとに 1 回だけ一覧を読み、個別に調べるのはリンクと一覧に無い名前だけにした。
+- **実装場所**: `src/model/operator/storage/ManagedVideoPathGuard.ts`
+
+## 2026-12-27: しょぼいカレンダーへの要求で EPGStation のバージョンと配布元を名乗るようにした
+
+- **何をしたか**: 本家とミラーへの要求の User-Agent を `EPGStation/<バージョン> (+https://github.com/stuayu/EPGStation)` にした。
+- **実装場所**: `src/model/metadata/syobocal/SyobocalSource.ts`。ほかの取得先の User-Agent は変えていない。
+
+## 2026-12-27: 番組表と録画一覧の検索に索引を追加した
+
+- **背景**: `program` は主キー以外の索引がなく、`recorded` も開始時刻などに索引がなかったため、番組表や録画一覧の取得が全件走査になっていた。
+- **何をしたか**: `program` の `startAt`、`endAt`、`channelId + endAt` と、`recorded` の `startAt`、`channelId + startAt`、`ruleId`、`programId`、`reserveId`、`isRecording` に索引を追加した。
+- **実装場所**: `src/db/migrations/{mysql,sqlite,postgres}/1797600140000-AddQueryIndexes.ts` と `Program` / `Recorded` エンティティ。
+- **検索条件の調整**: 番組のキーワード検索 (`ProgramDB.findRule`) は、索引を使うと全件走査より遅くなったので、`startAt + 0` / `endAt + 0` として時刻の索引を使わせないようにした。
+- **録画一覧**: 件数の集計、並べ替え、ページの切り出しを `recorded` だけで DB に行わせ、関連表はページに載る録画の分だけ読むようにした (`RecordedDB.findAll`)。以前は全件を結合した結果から ID を `DISTINCT` で取り直していて、索引が効かなかった。
+- **注意点**: 起動時の migration で索引を作るので、番組や録画が多い環境では初回の起動が遅くなる。
+
+## 2026-12-26: バージョンを 2.20.0-stuayu にした
+
+- 録画の堅牢化と録画ダウンロード共有の統合、視聴中の固まりの修正を含むリリース。アプリは 1.1 (ビルド 2)。
+- 自動削除が 1 回の確認で、空きが回復するまで削除し続ける不具合をリリース前に直した。別の保存先の録画は消しても空きが増えないため、多数の録画を失うおそれがあった。以前のリリースと同じく、1 回の確認で 1 件だけ削除する。
+- Windows で再生やエンコード中に強制終了すると、その録画への参照が残り、自動削除、cleanup、自動スリープが止まる。解除方法は設定マニュアルを参照。
+- アプリから Tailscale の接続先へ繋がらない不具合を直した。スキームを省くと常に `https` を補っていたのを、LAN と Tailscale の直接接続は `http` にした。認証情報を使う場合も `100.64.0.0/10` と `*.ts.net` への `http` を許可する (Tailscale を切った状態では、この範囲への認証情報が暗号化されずに別のネットワークへ出る可能性がある)。iOS は `*.ts.net` への `http` を OS が止めていたので、ATS の制限を外した。
+- シリーズ画面のしょぼいカレンダーへのリンク先を、ミラーサイト (`https://bangumi.stuayu.com/titles/{TID}`) に変更した。
+- **更新前の注意**: エンコードキューを空にする。データベースは起動時に移行されるので、先にバックアップする。詳しくは次の項目を参照。
+
+## 2026-12-26: 録画の堅牢化と録画ダウンロード共有を統合した
+
+- **背景**: 別系統で開発した録画の堅牢化と録画ダウンロード共有を main に取り込んだ。取り込んだままでは、設定を書き換えていない環境の挙動が変わる箇所があった。
+- **何をしたか**: 追加した制限は、指定した環境でだけ働くようにした。以下の 2026-12-13〜18 の項目に書いた既定値と食い違う場合は、この項目が正しい。
+    - 未指定は従来どおり: `recording.storageAutoDeleteEnabled` (空き容量が閾値以下の間、確認のたびに保存先ごとに古い順で 1 件削除する。`false` で停止。使用中・エンコード待ち・転送中・保全中の録画だけは飛ばす)、`storageFlushOnClose` (終了時の fsync を必須にせず、10 秒で失敗扱いにしない。分割保全は常に fsync する)、`externalCommandTimeoutSec` (期限なし)、`connectTimeoutMs` (期限なし)、`tunerBusyGraceMs` (上限なし)、`reconnectJitterPercent` (0)、`dropDetailLogLimit` (無制限)、`epgPolling.preserveUncovered` (false)、`requestTimeoutMs`・`cycleBudgetMs`・`fullRefreshRetrySec` (制限なし)、`silentStreamPollingSec` (0)。
+    - エンコード後の元ファイル削除は従来どおり有効。出力の登録とサイズ確認が確定した後だけ削除し、確定できないときは残す。
+    - 自動エンコードの依頼が送達待ちや要確認で残っても、保護するのはその録画だけで、他の録画の削除、自動削除、ファイル整理は止めない。`concurrentEncodeNum: 0` では従来どおり依頼を捨てる。
+    - 参照台帳や `better-sqlite3` が使えない場合は、警告を出して参照管理を無効にし、従来どおり起動、再生、エンコード、削除する。起動を止めるのは、別の Operator がロックを保持している場合だけ。
+    - MySQL / MariaDB の migration は途中失敗後に再実行できる。TRIGGER 権限や binlog 設定でトリガーを作れない環境でも起動する (ダウンロード共有の発行だけはトリガーが必要)。
+    - 録画完了の確定が繰り返し失敗する場合は12回で打ち切り、自動エンコードを要確認にして録画を閉じる。
+    - 動画ファイルを削除しても、その動画を元にしない自動エンコード依頼は残る。
+    - 従来と異なる点が残る。再生やエンコードで使用中の録画は、利用者の削除も拒否する。同じ録画ファイルへの削除操作が重なると後の操作を拒否する。異常終了で残った参照の保留中はスリープを抑止する。解除方法は設定マニュアルを参照。
+    - 録画ダウンロード共有は既定で無効。有効にすると放送 TS も共有できる。権利を持つ録画の共有に限る。
+    - 認証の判定で API と配信ファイルのパスの大文字小文字を区別しない。以前は大文字を混ぜた URL が認証を通らずに届いた。分割録画の結合開始は管理者だけが実行できる。
+- **実装場所**: `src/model/operator/recording/`、`src/model/operator/storage/`、`src/model/service/encode/`、`src/model/downloadShare/`、`src/model/auth/AuthGuard.ts`
+- **注意点**:
+    - 更新前にエンコードキューを空にする。従来の `data/encodeQueue.json` に項目が残っていると、エンコードは保留になる (`tools/review-encode-queue.cjs` で確認して解除する)。
+    - 再起動や停止の時点で実行中だったエンコードは再実行しない。ログに残るので、必要なら手動で追加する。
+    - 再生やエンコードの最中に異常終了すると、その録画への参照が残り、その録画の自動削除と、cleanup・スリープが止まる。利用者の削除と録画の再開は止まらない。解除は EPGStation を停止してから `dist/RecordingReferenceMaintenance.js` で行う (Windows は `--force-review` と `--force-resolve`。[設定マニュアル](conf-manual.md) の「保留を解除する」)。
+    - 再生・エンコード中の録画は、画面からの削除を受け付けない。
+    - DLNA の直接配信は録画への参照を持たない。配信中の録画は削除できてしまう。
+    - 実 MySQL / MariaDB、Windows、NAS、実チューナー、実 EDCB では確認していない。
+
+## 視聴中の固まり・映像停止を直した
+
+- **背景**: データの来ないチューナー接続を掴んだまま映像が出ない、画面ロックから戻ると止まったまま、iOS Safari で映像が出ない、という経路があった。
+- **何をしたか**: ライブの上流は、10 秒データが来なければサーバ側から閉じて配信を作り直させる。画面が隠れたときの一時停止は利用者の操作にせず、戻ったら配信を作り直す。iOS の ManagedMediaSource で初期化セグメントが失われないよう mpegts.js を置換する。録画 HLS は配信がサーバで消えたら同じ位置から作り直す。終了済みの番組が返ったときの放送中一覧の取り直しは 1 秒から 10 秒にした。`stop stream` のログに停止理由を出す。
+- **実装場所**: `LiveStreamSourceManageModel.ts`、`VideoContainer.vue`、`client/mpegtsAdtsPatch.js`、`RecordedHLSStreamingVideo.vue`、`OnAirState.ts`
+- **注意点**: サーバの時計がずれていると番組情報の表示と予約の時刻もずれるので、時刻同期を有効にしておく。
+
+## しょぼいカレンダーのミラーへの問い合わせを JSON だけにした
+
+- **背景**: 作品名検索だけがミラーの `db.php` を使い、キャッシュが効きにくかった。
+- **何をしたか**: 作品名検索は、ミラーの作品一覧 (6 時間保持) を作品名と略称で絞り込む。辞書の差分同期は、変わった作品が 100 件以下なら 1 件ずつ取る。放送局の対応表には、内蔵の表に無く直近 4 週間の放送が 10 件以上ある局をミラーから足す。
+- **実装場所**: `src/model/metadata/syobocal/SyobocalSource.ts`、`SyobocalChannelMap.ts`
+- **注意点**: 対応表が内蔵の表と食い違うときは内蔵の表を使う。放送予定の無い局を足すと、系列のキー局での代用が効かなくなる。本家に切り替わったときは従来どおり `db.php` を使う。
+
+## Node.js 26 LTS に移行し、サポートが終了した版を自動で除外する
+
+- **背景**: Node.js 26 が LTS になった。
+- **何をしたか**: CI・Docker・devcontainer を Node.js 26 にした。`engines.node` は稼働中の環境を考えて `>=24 <27` にした。`scripts/ci/node-support.js` が nodejs/Release の `schedule.json` を見て、サポートが終了した major を下限から外す。`.github/workflows/node-support.yml` が週 1 回実行し、変更があれば PR を作る。
+- **注意点**: PR の作成には、リポジトリ設定で GitHub Actions による PR 作成を許可しておく必要がある。上限と CI の major は自動では上げない。
+## しょぼいカレンダーの 2026-10 の仕様変更に対応した
+
+- **背景**: 本家の `TitleLookup` が、TID の指定を 100 件までに、`TID=*` で取れる項目を `TID` / `Title` / `LastUpdate` だけにし、`Title` による検索を終了した。作品辞書の同期と作品名検索がエラーになっていた。
+- **何をしたか**: 辞書の同期は、一覧を取ってから 100 件ずつ詳細を引くようにした。作品名検索は、一覧 (6 時間保持) から部分一致で探し、当たった作品だけ詳細を引く。放送局と開始時刻から作品を特定する問い合わせは、放送日 1 日分に絞った (期間なしは古い順に 5,000 件で打ち切られる)。
+- **実装場所**: `src/model/metadata/syobocal/SyobocalSource.ts`、`SyobocalProvider.ts`
+
+## しょぼいカレンダーの取得先の既定をミラーにした
+
+- **背景**: 本家への問い合わせを減らし、キャッシュの効く応答を使うため。
+- **何をしたか**: 既定の取得先を `https://bangumi.stuayu.com/db.php` に変えた。同じ場所の JSON (`/api/v1/`) を優先し、作品検索など JSON に無い問い合わせはミラーの `db.php` を使う。サーバーエラー・接続失敗・想定外の応答、ミラーの全件取り込みが未完了の場合は本家 `cal.syoboi.jp` へ問い合わせる。作品辞書の同期は 500 件ごとの区分を読み、差分は更新のあった区分だけを取る。
+- **実装場所**: `src/model/metadata/syobocal/SyobocalSource.ts`
+- **注意点**: 取得先を画面や `config.yml` で指定済みの環境はその指定が優先する。本家を指定すればミラーは使わない。ミラーはアニメの作品名やチャンネル ID などの問い合わせ内容を受け取る。ミラーの更新が本家より遅れる間は、直前の変更が反映されないことがある。
+
+## リリースと CI が通らない原因をまとめて直した
+
+- **背景**: `2.19.0-stuayu` のリリースと `main` の CI が失敗していた。原因は複数あった。
+- **itb が 1 時間止まる**: `recorder-service-stream.test.js` の予約開始が固定の未来日時 (2027-01-15) だった。`setTimeout` の上限 (約 24.8 日) を超える間はタイマーが即時発火して通り、2026-12-21 以降は実際に待ち続けた。現在時刻基準に直した。テストスクリプトに `--test-timeout` と `--test-force-exit` を付け、CI の job の上限を 20 分にした。
+- **ui-test**: 設定画面の説明文の簡素化とメニュー追加 (`[skip ci]` のコミット) で基準画像が古くなっていた。CI の macOS ランナーが描いた画像へ更新した。
+  画面内かを確かめる補助関数 (`expectInViewport`) は、描き直しで要素が DOM から外れると失敗したため、取り直して繰り返すようにした。
+- **android**: Kotlin の整形違反を直した。その後ろで未実行だった lint が、API 28 の `longVersionCode` を minSdk 24 で呼ぶ箇所 (Android 7〜8 で落ちる) を検出したので `PackageInfoCompat` にした。
+- **ios**: Swift の整形違反を直した。
+- **Release**: `sidecar` のテストを公開の必須条件に加えた。`ios` の失敗 (macOS ランナーを確保できない場合を含む) では公開を止めず、IPA 無しで公開して警告を残す。後の再実行で IPA ができた場合は、公開済みの他の資産がすべて一致するときに限り IPA だけを追加する。再利用 workflow が要求する権限を呼び出し側が許可しているかをテストで検査する。
+
+## sidecar の pydtcpip を非公式ミラーから取得するようにした
+
+- **背景**: `pydtcpip==1.0.3` を配布元から取得できず、sidecar の CI と新規インストールが失敗していた。
+- **何をしたか**: `dlna-sidecar/pyproject.toml` と `constraints.txt` を、`tototaku-k/pydtcpip_mirror` のコミット `3358a3bed6e78a4d497b2df9fbd0190123648e7d` への git 参照にした。パッケージの `.py` 56 ファイルは、稼働中の機器の 1.0.3 と一致した (改行コードを除いて比較)。
+- **注意点**: 第三者の非公式ミラーなので、SHA を固定し、更新するときは差分を読む。インストールには git が必要。ミラーが消えると取得できなくなる。
+
+## ドキュメントを実装に合わせて更新した (README・設定マニュアル・概要)
+
+- `Readme.md`: DLNA MediaServer / DTCP-IP 送出、EDCB 連携、モバイルアプリを機能一覧へ追加。廃止した `test` ブランチのバッジを削除。
+- `doc/conf-manual.md`: 載っていなかった `thumbnailFormat` / `thumbnailProfile` / `thumbnailCandidateCount` / `thumbnailStorageRoot` / `thumbnailPosterWidth` と `importFileNamePatterns` を追加。
+- `doc/PROJECT_OVERVIEW.md`: DTCP-IP 送出の構成と、AKE の TTL 3 固定 (変更禁止) を追記。`doc/README.md` に DLNA / EDCB の入口を追加。`dlna-sidecar/README.md` に DTCP-IP 送出の節を追加。
+- 設定マニュアルに `notifications` / `metadataDefaults` (`metadata*` と `seriesDefaults` を含む) / `seriesStartup` の節を追加。`postgres` は `dbtype` が `mysql` / `sqlite` だけを案内しているため触れていない。
+
+## REGZA に TS の録画を出す (Panasonic のレコーダーの形式に合わせる)
+
+- **背景**: ensei の録画が REGZA の一覧に出なかった。res が `http-get:*:video/mpeg:*` で `DLNA.ORG_PN` が無く、REGZA はこの項目を隠す。Panasonic のレコーダー (DMR-BRW) の録画一覧を DLNA で取って比べると、録画も `video/vnd.dlna.mpeg-tts` (192 バイトのタイムスタンプ付き TS) を DTCP-IP で包んだ res で、`DLNA.ORG_PN` と `DLNA.ORG_OP` を持つ。
+- **何をしたか**: TS (MP4 以外) の録画を、配信時に 188 → 192 バイトへ変換する `/media/{id}.m2ts` を足した (`DlnaTtsFile.ts`、`DlnaMediaStreamer.serveMedia`)。見せる大きさは `floor(元の大きさ / 188) * 192`。到着時刻は録画の平均ビットレート (大きさ ÷ 長さ) で一定として、パケット番号から決める。同じ番号なら Range 要求でも同じ値になるため、シークしても食い違わない。res は `DLNA.ORG_PN=MPEG_TS_JP_T` (暗号化では `DTCP_MPEG_TS_JP_T`) を付け、保護付きを先頭に並べ、暗号化なしは `showUnencrypted` のときだけ出す (ライブと同じ)。`GetProtocolInfo` の Source にも足した。
+- **DTCP-IP**: sidecar に `registerDtcpContent` の `mediaUrl` を足した。sidecar は EPGStation 自身の `/media/{id}.m2ts` (この機器の LAN アドレスかループバックだけ) を Range 付きで読みに行き、PCP にして返す。変換は Node 側の 1 か所だけ。EPGStation の再起動後も、テレビが覚えている数字の ID はそのまま解決する。
+- **番組情報**: 録画の item に、Panasonic のレコーダーの録画一覧と同じ属性を足した。`dc:date` は放送開始の時刻まで (`YYYY-MM-DDTHH:MM:SS`)、`upnp:genre` は ARIB の大分類の文言 (「アニメ／特撮」など)、`arib:objectType` (ARIB_TB / ARIB_BS / ARIB_CS) と `regza:network_id` / `regza:service_id` は channelId (ネットワーク ID × 100000 + サービス ID) から、`upnp:writeStatus` は NOT_WRITABLE。Panasonic には無いが標準の `dc:description` に、番組の概要と詳細を載せる (`DlnaDidl.ts`、DB の取得は `RecordedDB.toDlnaVideoFileRows`)。映像の中の SI (SIT) は、録画では書き換えない (サイズと Range の対応を変えないため)。REGZA レコーダーの配信との突き合わせは未了。
+- **MP4 の録画**は従来どおり (通常の res、`.mp4`、実サイズ)。REGZA には引き続き出ない見込み。
+- **未確認**: `DLNA.ORG_FLAGS` の値は実機で確かめていない。REGZA での一覧表示・再生・シークは実機確認が要る。到着時刻は一定ビットレートの近似で、放送時の実際の到着時刻ではない。
+
+### バージョンを 2.19.0-stuayu へ上げた (DTCP-IP 送出・REGZA 向け配信)
+
+内蔵 DLNA MediaServer の DTCP-IP 送出 (sidecar)、REGZA 向けのライブ (SIT 形式) と録画 (192 バイトの TS、番組情報) の配信、REGZA レコーダーの DTCP-IP 認証 (AKE の TTL 3) をまとめて main へ入れたため、マイナーを上げた。`package.json` / `package-lock.json` と `client/package.json` / `client/package-lock.json` の 4 ファイルだけを更新する。ネイティブアプリの版 (`mobile/app-version.xcconfig`) は本体の版と連動しないので変えない。
 
 ## 宅内テレビのライブ・地域別録画
 
@@ -33,6 +346,38 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - DTCP-IP の外部録画を Web 画面で再生できない不具合 (動画 MIME 型の取り出し漏れ) → 2026-12-02
 - DTCP-IP 再生の開始失敗の理由を Service のログへ残す → 2026-12-02
 - ホームの「放送予定の番組」を放送波別のタブで切り替えられるようにした → 2026-12-03
+- 番組表を「番組」を指定して開いたとき、その番組へスクロールして目印を付けるようにした → 2026-12-03
+- DTCP-IP の外部録画を Web 画面で再生できない不具合 (動画 MIME 型の取り出し漏れ) → 2026-12-02
+- DTCP-IP 再生の開始失敗の理由を Service のログへ残す → 2026-12-02
+- 録画共有リンク・アクセス上限・緊急停止 → 2026-12-15
+
+
+- EDCB相当の録画堅牢化・設定統合（T01–T10 最終工程） → 2026-12-13
+
+- EDCB 録画堅牢化: EIT 追従範囲と放送波補完の設定化、イベントリレーの個別マージン継承 → 2026-12-13
+
+- EDCB の自動予約の条件で選ばれる番組を、EDCB 自身の番組検索で確認できるようにした (保存前の編集も確認可) → 2026-12-12
+- ルール一覧に EDCB の自動予約を表示し、EPGStation の画面だけで編集・有効/無効・削除・ルールへのコピーができるようにした → 2026-12-12
+- EDCB 連携の画面拡張 (チューナー時間割・録画ログの整形・録画結果の保護と削除・予約の詳細設定・引き継ぎ・EPG 取得・番組表の差・ルールのコピー) → 2026-12-12
+- EDCB 連携の拡張 (段階 1・3 のサーバー側): 失敗の要約と通知、チューナー時間割 API、番組表の予約印、自動予約・録画結果の操作、EPG 取得の要求、予約の引き継ぎ、予約の詳細設定 → 2026-12-12
+- EDCB の録画結果 (失敗の理由・ドロップ・ログ) と自動予約を EDCB 連携ページに表示する → 2026-12-12
+- ダッシュボードに「EDCB の状況」ウィジェットを追加した → 2026-12-12
+- EDCB の動作状況 (録画中・EPG 取得中)・チューナーの状態・通知メッセージ (チューナーのオープン失敗など) を予約画面に表示する (GET /api/edcb/control/activity) → 2026-12-12
+- EDCB の予約一覧を、EDCB の更新通知で破棄するキャッシュにした (連続リクエストで問い合わせ直さない) → 2026-12-12
+- EDCB のドロップ情報を定期的に自動同期できるようにした (edcb.dropSyncIntervalMin、既定無効) → 2026-12-12
+- 番組ダイアログで予約する録画先 (EPGStation / EDCB) を選べるようにし、既定の録画先を設定画面で変えられるようにした → 2026-12-12
+- EDCB の予約を予約画面と番組ダイアログから操作できるようにした (クライアント。edcb.allowControl) → 2026-12-12
+- EDCB の予約制御 API を追加した (CtrlCmd 経由の予約の追加・変更・削除。既定無効) → 2026-12-12
+- EDCB の予約を予約画面 (表示のみ) と EDCB 連携画面の取り込みゲートへ反映した (クライアント) → 2026-12-10
+- EDCB 連携に showReserves / allowImport を追加し、GET /api/edcb/status を追加した (予約の取り込みは既定無効) → 2026-12-10
+- EDCB 連携の画面を追加した (予約の取り込み・ドロップ情報の同期。管理者限定で一覧はページ分割) → 2026-12-09
+- EDCB 連携のサーバー API を追加した (予約の取り込み・ドロップログの同期。読み取り専用で EDCB へは GET だけ) → 2026-12-09
+- DTCP-IP の外部録画を Web 画面で再生できない不具合 (動画 MIME 型の取り出し漏れ) → 2026-12-02
+- DTCP-IP 再生の開始失敗の理由を Service のログへ残す → 2026-12-02
+- ホームの「放送予定の番組」を放送波別のタブで切り替えられるようにし、同じ番組を 1 行にまとめた → 2026-12-03
+- REGZA でライブを見られるようにし、DTCP-IP の暗号化配信 (ライブ) を足した → 2026-12-20
+- 番組表を「番組」を指定して開いたとき、その番組へスクロールして目印を付けるようにした → 2026-12-03
+- ホームの「放送予定の番組」を放送波別のタブで切り替えられるようにし、同じ番組を 1 行にまとめた → 2026-12-03
 - 番組表を「番組」を指定して開いたとき、その番組へスクロールして目印を付けるようにした → 2026-12-03
 - 録画一覧 (小カード) でサムネイルが上端へ寄る表示を直した → 2026-12-03
 - モバイルアプリのモンキー打鍵で見つけた不具合 (ソケットの再接続連打・画面破棄後の TypeError ほか) を直した → 2026-12-03
@@ -197,6 +542,255 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - オフライン original-hevc の offset 再生成シーク・位置復元 → 2026-09-17
 - iOS / iPadOS のオフライン original-hevc fMP4 保存 → 2026-09-17
 - Safari / tsreplace HEVC / AAC ADTS 偽同期対策 → 2026-09-16
+
+## 2026-12-18
+
+### 録画共有の動的負荷保護
+
+- 省略で無効のbusyTotalMbpsを追加。録画・視聴時および負荷不明時に、個別リンク上限と通常合計帯域上限を保ったまま共有転送を保守的に制限する。接続毎で上限を掛け合わせない。管理画面で実効上限・負荷状態を更新する。単一Service内のベストエフォート制御。
+- UT/ITA/ITB合計4216件、Chromium実ブラウザfixture1件合格。0失敗、2skip。本番の録画負荷と実WANは未検証。
+
+### 録画参照の旧boot確認・保留解決
+
+- Linux/Macの同一ホストで異なるbootが証明できる新規参照のみに、停止中の排他取得、全リソース停止確認、レビューdigestを要求するCLIを追加。旧行/同じboot/別host/未知は保護を維持。journal DBと耐久markerの片側消失・不一致は失敗側。
+- UT/ITA/ITB計4794件合格・0失敗・2skip。実再起動・実機・耐久は未検証。
+
+### Operator同時起動の保護
+
+- 同じ信頼済みローカルdataディレクトリを使用する2つのOperatorが同時に起動しないよう、専用SQLiteのOSロックを取得してから外部接続・録画処理を開始する。別のOperatorがロックを保持している場合は起動中止（ロックの仕組み自体が使えない場合は警告して起動）。強制終了後は再取得可能だが、永続参照保留は維持される。異なるdata・実NAS・非協調writerは保証外。
+- UT/ITA/ITB計4788合格・0失敗・2skip。実環境/実機/耐久は未検証。
+
+## 2026-12-13
+
+### 録画中の保存先障害からの分割保全（実験的）
+
+- 既定無効の1回限りの別filesystemへの継続録画。容量/マウント/旧fd終了を確認し、元TSを保持したまま永続マニフェストと独立した継続TSを作成。分割保全をDBへ記録し、誤追記・自動後処理・削除を抑止。
+- 録画結果と詳細に警告を表示。通常再生は元TSのみ。連結再生・断片DB索引・再起動後の継続・実NAS試験は未完了。
+- UT/ITA/ITB/対象E2E計4721件合格・1skip・0失敗。
+
+### 復旧原本の個別回収と永続状態管理
+
+- 既定無効の個別回収に証跡ID・SHA256・24時間以上の経過・両保存先マーカー・実ファイル/DB再検証・全体参照排他を要求。開始意図を永続化し、元TSのみ削除後にdir syncと完了CAS。状態不明は自動再試行なし。
+- ストレージ画面に確認用証跡と回収状態を表示。外部OS操作との完全排他、実NAS・実DB試験は未完了のため本番有効化非推奨。
+- UT/ITA/ITB/対象E2E計4717件合格・1skip・0失敗。
+
+### NASコピー復旧の永続証跡と原本保持
+
+- 復旧時の原本・コピーのSHA256、所在、ファイル同一性を独立テーブルに記録し、動画パス変更と一括確定。録画削除後も証跡を残す。通常cleanupから証跡・一時保存領域・未確定コピーを保護。原本の自動削除はしない。
+- ストレージ画面に復旧証跡数（原本の現存数ではない）を表示。UT/ITA/ITB/対象E2E計4709件合格、1skip、0失敗。
+
+### 動画解析・サムネイル・品質検査の録画参照と共有パス保護
+
+- メタデータ/TS解析・サムネイル・CM検出・品質検査に録画参照を追加。候補更新や参照競合は延期し、子プロセスのcloseまで参照を保持。
+- 削除と通常tmp移動前に別DB行の同一正規化絶対パスを確認。重複・DB失敗なら原本を保持。物理aliasや同時登録までの完全な排他ではない。
+- UT/ITA/ITB/全E2E合計4846件合格・1skip・0失敗。
+
+### 録画単位の参照排他・保存先復旧と原本削除確認
+
+- IPC参照を録画ID別に変更。同じ録画の別動画は一括保護し、別録画の読み取り中の手動削除を許可。外部登録/所属不明と全体cleanupは全体保護。lookup中の取消/終了で参照を復活させない。通常tmp移動・保留コピー復旧にも録画排他を適用。
+- エンコード原本削除は専用IPCでOperatorが代替出力のDB行・実ファイル・期間・映像音声・サイズ・保存先を排他内で再確認する。確認不能なら元TSを保持。
+- UT/ITA/ITB合計4695件合格・1skip・0失敗。実ファイルalias・転送/解析・復旧原本の削除管理・実機試験は未完了。
+
+### EDCB相当の録画堅牢化・設定統合（T01–T10 最終工程）
+
+- EIT追従・イベントリレー循環対策、チューナー割当、上流再接続・サービス同一性、EPG突合、保存先障害対策、原本保持、容量予約、電源抑止を強化。追加の危険操作・監視は既定無効（空き容量の自動削除は従来どおり動く）。設定範囲・適用条件は設定マニュアルを参照。
+- 外部EDCBの予約設定に字幕・データ放送とrevisionによる更新前後の確認を追加。原子的CASは未提供。録画診断画面に受信系・切替・欠落推定・保存障害を表示。
+- 最終自動試験4798件合格、1skip、0失敗（全ブラウザ143件含む）。直接ストレージ障害中の継続録画・全参照の排他・実機/実DB・独立レビューは未完了。
+
+
+### EDCB 録画堅牢化: EIT 追従範囲と放送波補完の設定化、イベントリレーの個別マージン継承
+
+- **背景**: EDCB の設定・録画制御を調査し、EPGStation の既存機構に残る固定値と仕様の不一致を整理した。
+- **設定**: `reservation.onAirReserveWindowMinutes` (既定15、10〜120分)、`broadcastStatusFallbackTtlSec` (既定300、10〜3600秒)、`broadcastStatusFallbackTimeoutMs` (既定3000、100〜3000ms)。次回処理から反映、不正値は既定へ戻す。従来の予約の挙動を既定で維持する。
+- **修正**: リレー先予約に元予約の個別開始・終了マージンを継承する。明示0と共通設定を使うnullを区別する。録画マージンの説明と追加バックエンドの録画利用に関する古い説明も訂正した。
+- **実装場所**: `ReservationRuntimeConfig.ts`、`ReservationManageModel.ts`、設定型・スキーマ・両テンプレート・設定マニュアル。
+- **追加**: イベントリレーの自己参照・重複・終了済み・識別子不一致・予約変更を検出し、個別 DB エラーで他の候補を止めない。終了時刻未定の計画延長幅・判定余裕・リレー確認先行時間を設定化した。強制終了上限は維持。
+- **追加の堅牢化**: 未定終了の計画延長を予約スナップショットの一致を条件とする DB 更新に変更。保存失敗・並行変更時に古い計画でメモリを上書きしない。開始ゲートの長時間タイマーは既存 LongTimer を使い、Node の 32bit 上限を超えた即時発火を防ぐ。
+- **注意**: EDCB 本体の設定を書き換える機能ではない。実際の放送波・チューナー・録画機を使う検証は別途必要。
+
+## 2026-12-12
+
+### EDCB の予約制御 API を追加した (CtrlCmd 経由の予約の追加・変更・削除。既定無効)
+
+- **背景**: EDCB が本番の録画機として動いているため、EPGStation からの予約の追加・変更・削除は安全側に倒す必要があった。通信層 (`src/model/api/edcb/ctrlcmd/` の CtrlCmdClient: enumReserve / addReserve / chgReserve / delReserve / enumService / enumPgInfoEx / parseCtrlUrl) は実機検証済みなので変更せず、その上にビジネスロジックを載せた
+- **設定**: `edcb.ctrlUrl` (例: `tcp://127.0.0.1:4510`。EDCB 側 EpgTimerSrv で TCP/IP サーバを有効にする必要がある) と `edcb.allowControl` (既定 false) を追加。`IConfigFile`・設定スキーマ (`ConfigSchema.ts`)・両テンプレート・設定マニュアル (`conf-manual.md` の `### edcb`) を揃えた。値は実行のたびに読み直すため再起動は要らない
+- **モデル**: `src/model/api/edcb/EdcbControlModel.ts` + `IEdcbControlModel.ts` を追加し DI 登録した。クライアント生成は `EdcbCtrlCmdClientProvider` (`IEdcbCtrlCmdClientProvider`) に隔離し、設定の読み直しとテストでの差し替えを可能にした。**追加・変更・削除は 1 本の直列キューで実行する** (同時実行による二重予約を防ぐ。既存の `EdcbApiModel` の書き込みキューと同じ形)
+- **許可ゲート**: `edcb.allowControl` が true でない限り 4 つの制御 API は EDCB へ一切接続せず 403 (`EdcbControlNotAllowed`)。許可されていても `ctrlUrl` が空なら 503 (`EdcbIsNotConfigured`)。`GET /api/edcb/status` に `allowControl` (allowControl === true かつ ctrlUrl 非空) を追加した
+- **追加** (`POST /api/edcb/control/reserves`): programId の番組を DB (`IProgramDB`) から引き (無ければ 404、終了済みは 400)、局 (`IChannelDB`) の networkId / serviceId を得る。`enumService()` で tsid と serviceName を引き (無ければ 404)、`enumPgInfoEx` で番組開始の前後 5 分の FILETIME 窓 (`BigInt(unixMs + 9h) * 10000n + 116444736000000000n`) を検索し、**eid === 番組の eventId かつ開始時刻差 5 分以内**のイベントを必須にする (無ければ 404。別の番組へのフェイルオーバーはしない)。同じ onid/tsid/sid/eid の予約が `enumReserve()` にあれば 409。予約は EDCB のイベントの値 (無ければ番組の値) で組み立て、recSetting の既定は recMode=1 / priority=2 / tuijyuu=true / serviceMode=0 / pittari=false / batFilePath='' / recFolderList=[] / suspendMode=0 / reboot=false / useMarginFlag=false (マージン指定時 true) / startMargin=0 / endMargin=0 / continueRec=false / partialRecFlag=0 / tunerId=0 / partialRecFolder=[]。生値フィールド (raw*) は参照実装の書き込みと同じ 0/空。追加後に同じ局・イベントの予約を探して reserveId を返す (無ければ null)
+- **変更** (`PUT /api/edcb/control/reserves/{reserveId}`): `enumReserve()` で予約を引き (無ければ 404)、**取得したオブジェクトをそのまま使い指定された項目だけを書き換えて** `chgReserve`。他のフィールドは一切変えない。enabled の表現: 有効な recMode は 0..4、無効は 0→9 / 1→5 / 2→6 / 3→7 / 4→8 (逆変換で元のモードに戻す)。指定された enabled が現状と同じなら recMode は変えない。`useDefaultMargin: true` は useMarginFlag=false
+- **削除** (`DELETE /api/edcb/control/reserves/{reserveId}`): `enumReserve()` で存在確認 (無ければ 404) してから `delReserve([id])`
+- **一覧** (`GET /api/edcb/control/reserves`): `enumReserve()` を制御用形式 (reserveId / title / startAt / endAt / stationName / channelId / programId / enabled / priority / tuijyuu / pittari / startMarginSec / endMarginSec / comment / overlapMode) で返す。channelId は EPGStation の局 (networkId/serviceId 一致)、programId は eid が 65535 でなく同じ局・同じ eventId で開始時刻差 5 分以内の番組があるときだけ
+- **入力検証**: priority は 1〜5、マージンは -3600〜3600 の整数、開始・終了マージンは両方指定か両方なし。api.yml のスキーマ (minimum / maximum) とモデル (`EdcbControlModel` 内の検証) の両方で拒否する
+- **エラー**: `EdcbApiErrors.ts` に `EdcbControlNotAllowed` (403) / `EdcbControlBadRequest:` (400) / `EdcbControlNotFound:` (404) / `EdcbControlConflict:` (409) を追加し、`resolveEdcbErrorStatus` の振り分けに組み込んだ。通信層の `CtrlCmdError` は `EdcbRequestFailed: ...` に包んで 502 へ振り分ける。未許可 403・不正 ctrlUrl 503・通信失敗 502
+- **ログ**: 追加・変更・削除の成功と失敗をシステムログに reserveId / programId 付きで残す
+- **型・配線**: `api.yml` にパスとスキーマ (`EdcbControlReserveItem` ほか) を、`api.d.ts` に型を追加。`/edcb` は既に管理者限定の prefix のため制御 API も管理者限定
+- **テスト**: `test/ut/edcb-control-model.test.js` に偽の CtrlCmdClient で — 未許可時にクライアントが一切呼ばれないこと、追加の各拒否条件 (番組なし・終了済み・局なし・イベント不一致・重複) で addReserve が呼ばれないこと、正常追加の送信内容 (探索窓の FILETIME・recSetting 既定・生値フィールド・返り値) 、変更が指定項目以外を変えないこと (元オブジェクトとの差分検査)、enabled の往復 (全モード)、削除の 404、入力検証、直列キュー、ログ、一覧のマッピング、プロバイダの検証を追加。既存の `edcb-api-model.test.js` の getStatus 期待値に allowControl を追加
+- 注意: 実 EDCB 機器での確認は未実施 (通信層は実機検証済みだが、この層の組み合わせは未確認)。クライアントは未変更 (制御 API はサーバー側のみの機能)。制御は本番の予約に直接影響するため、既定では無効
+
+### 福島の実機での書き込み試験の結果 (2026-12-12)
+
+- **方法**: 数日先の予約・予約件数 0 の自動予約・古い録画結果を 1 件ずつ使い、EPGStation の API で変更 → EDCB から CtrlCmd で読み直してバイト列を比較 → 元に戻して再比較した (予約 292 件・自動予約 53 件・録画結果の全体を試験前後で比較)。
+- **成功**: 自動予約の優先度の変更と復元 (変わったのは対象 1 件だけ、復元後は全件一致)。録画結果の保護と解除 (復元後に一致)。予約の詳細設定 (連続録画・録画後の動作) の変更と復元 (対象 1 件だけが変わり、復元後に一致。存在しないチューナーの指定は 400 で拒否)。自動予約の検索条件の編集 (除外キーワード・あいまい検索) と復元。条件で選ばれる番組の確認 (読み取り専用) が、実際の予約件数と一致。
+- **分かったこと (EDCB の挙動)**: 自動予約を**有効にする・検索条件を変える**と、EDCB が自動予約を再評価し、条件に合う番組をすぐ予約する (試験では「EPG 自動予約(PS純金)」の予約が 1 件作られた。優先度だけの変更や無効化では作られない)。作られた予約は削除して試験前の状態に戻した。EDCB が数える自動予約の「予約件数」(addCount) は、予約を削除しても戻らない (表示上の件数のみで、条件や優先度には影響しない)。画面の説明と通知文にこの挙動を追記した。
+- **試験で行わなかったこと**: 保護中の録画結果の削除 (拒否はテストで確認済み)、予約の引き継ぎ・ルールのコピー・EPG 取得の要求・自動予約の削除は、実機に影響が残るため実施していない。
+
+### EDCB の自動予約の条件で選ばれる番組を確認できるようにした (2026-12-12)
+
+- **目的**: EPGStation のルール編集画面が条件に合う番組を出すのと同様に、EDCB の自動予約でも「この条件で何が予約されるか」を、保存する前に確かめられるようにする。
+- **取得元**: EDCB 自身の番組検索 (CtrlCmd `CMD_EPG_SRV_SEARCH_PG` = 1025)。EPGStation の検索への変換ではなく EDCB の結果そのものなので、EDCB が実際に選ぶ番組と一致する。福島の実機で、自動予約の条件を検索した結果の件数が、その自動予約の予約件数 (50 件・9 件) と一致することを確認済み (応答は 73 ミリ秒以内)。
+- **API**: `POST /api/edcb/control/autoadd-preview` `{ id, ...編集 }`。id の自動予約の条件に、保存前の編集 (キーワード・除外・フラグ・局・ジャンル) を重ねて検索し、これから放送される (放送中を含む) 番組を開始が早い順に最大 50 件と総数で返す。何も書き込まない。無効な自動予約も調べられる。録画済みの確認 (重複の除外) は反映されない。
+- **画面**: ルール一覧の EDCB の自動予約の各行に「対象番組」、編集ダイアログに「この条件で予約される番組」(「確認する」を押したときだけ検索。条件を変えたら結果を薄くして「もう一度確認してください」)。
+- **テスト**: `test/ut/edcb-control-model.test.js`、`test/ut/edcb-ctrlcmd.test.js`、`test/ut/client-edcb-view-util.test.js`、`test/e2e/edcb-rules.spec.mjs`。
+
+### ルール一覧で EDCB の自動予約を編集・反映できるようにした (2026-12-12)
+
+- **目的**: EDCB を直接操作しなくても、EPGStation の画面だけで EDCB の自動予約を見て・直して・反映できるようにする。
+- **画面**: ルール一覧 (`/rule`) の下に「EDCB に登録されている自動予約」(`EdcbRuleAutoAdds.vue`)。キーワードで絞り込み、各行に 有効化/無効化・編集・ルールにコピー・削除。EDCB の操作が許可されているとき (`edcb.allowControl`) だけ出し、取得に失敗したら出さない。EDCB 連携ページの自動予約の欄からここへ案内する。
+- **編集 (`EdcbAutoAddEditDialog.vue`)**: キーワード・除外キーワード・正規表現・番組名のみ・大文字小文字・あいまい検索・優先度・有効/無効・放送局 (EPGStation の局から選ぶ)・ジャンル (大分類と任意の中分類)。変更した項目だけを `PUT /api/edcb/control/autoadds/{id}` に送り、変更がなければ保存できない。EPGStation に無い局が条件に含まれているときは、局を変更しない限り局の条件は送らない (それらを外してしまわないため)。時間帯・番組の長さなど編集できない条件は読み取り専用で表示し、EDCB の値のまま保つ。
+- **サーバー**: `PUT /api/edcb/control/autoadds/{id}` が `keyword` `notKeyword` `regExp` `titleOnly` `caseSensitive` `aimai` `channelIds` `genres` を受ける。読んだ検索条件から組み立て直し (組み立て関数は福島の実機の自動予約 53 件すべてで元のバイト列と一致することを確認済み)、指定された項目だけを差し替えて書き戻す。日時・長さ・映像/音声・重複確認などは読んだ値のまま。局は EPGStation の局 ID → EDCB のサービス (onid/tsid/sid)、ジャンルは ARIB の大分類/中分類 (中分類なしは 0xFF) へ変換する。条件がすべて空になる編集は 400。一覧 (`GET /api/edcb/control/autoadds`) の各項目に `channelIds` `unmappedServiceCount` `genres` `notContent` `times` `timesComplex` `notDate` `durationMinSec` `durationMaxSec` を追加した。
+- **ルール ⇄ 自動予約のコピー**: `GET/POST /api/edcb/control/rule-copy` (`EdcbRuleSyncModel`、変換は `src/util/EdcbRuleConvert.ts`)。ルール → EDCB と EDCB → ルールの両方向で、変換できる条件 (キーワード・除外・正規表現・番組名のみ・大文字小文字・あいまい・局・ジャンル・時間帯 (曜日ごとの窓に展開。日をまたぐ窓も)・番組の長さ・優先度・マージン) だけをコピーし、変換できない条件 (時刻指定・無料のみ・局の除外・除外を「すべて含む」で除く指定・検索期間・24 時間以上の時間帯など) があるときはコピーせず理由を返す。下見 (GET) で内容と理由を確認でき、コピー元を無効にする指定 (既定) で二重録画を避ける。コピー元を無効にできなければコピー先を削除して元に戻し (`RolledBack`)、それにも失敗したら `DuplicateRisk`。同じ検索条件がすでに EDCB にあれば 409。
+- **ルール一覧のメニュー**: 各ルールのメニューに「EDCB へコピー」(EDCB の操作が許可されているときだけ)。
+- **テスト**: `test/e2e/edcb-rules.spec.mjs`、`test/e2e/edcb-takeover.spec.mjs`、`test/ut/edcb-rule-convert.test.js`、`test/ut/edcb-rule-sync-model.test.js`、`test/ut/edcb-control-model.test.js`、`test/ut/client-edcb-view-util.test.js`。
+
+### EDCB 連携ページの拡張 (画面) (2026-12-12)
+
+- **チューナー時間割 (`EdcbTunerTimeline.vue`)**: チューナーごとの予約を 12/24/48 時間の横軸のバーで出し、地域 (BonDriver 名) ごとの使用中の台数と重なり (一部のみ録画・チューナー不足) を要約する。30 秒おきに更新。
+- **録画ログの整形 (`EdcbRecLogView.vue`、`util/EdcbRecLogParser.ts`)**: 録画結果の詳細で、ドロップ・スクランブル・信号レベルの要約、時間経過 (サンプルごとの増加量)、ドロップのある PID、使用 BonDriver、そのほかのメッセージに分けて出す。原文は折りたたみで残す。
+- **録画結果の保護と削除**: 詳細ダイアログで保護の切替と「一覧から削除」(確認つき。EDCB の一覧から外すだけで録画ファイルは削除されないことを明記。保護中は削除できない)。
+- **番組表の差 (`EdcbEpgDiffPanel.vue`)**: `GET /api/edcb/control/epg-diff` (局を 10 局ずつ順に EDCB へ問い合わせ、一度に比べるのは最大 40 局・最大 12 時間先まで)。ボタンを押したときだけ調べる。
+- **予約の詳細設定・引き継ぎ・EPG 取得**: 予約画面の設定ダイアログに 録画モード・連続録画・部分受信・チューナー固定・録画後の動作・再起動を追加 (変更した項目だけを送る。録画後バッチと録画フォルダは変更できない旨を明記)。各行に「EPGStation へ引き継ぐ」(確認 → 結果の文)。番組ダイアログの EPGStation の手動予約には「EDCB へ引き継ぐ」。「EDCB の状況」に「EPG を取得」(確認つき。EPG 取得中は押せない)。
+- **テスト**: `test/e2e/edcb-manage.spec.mjs`。
+
+### EDCB 連携の拡張: 失敗の通知・チューナー時間割・自動予約と録画結果の操作・引き継ぎ・詳細設定 (2026-12-12)
+
+- **失敗の要約と通知 (A1)**: `GET /api/edcb/control/activity` に `recent` (直近 24 時間の失敗・注意の件数と新しい失敗・注意 5 件) を追加し、予約画面の「EDCB の状況」とダッシュボードのウィジェットに出す。さらに、EDCB の録画結果に失敗・注意が**増えたとき**、既存の通知の仕組み (`notification.targets`。Discord / Webhook、リトライ・SSRF ガード付き) へ `edcb.recordingFailed` / `edcb.recordingWarning` を送る。起動時は基準を決めるだけで過去の結果は通知せず、開始が 24 時間より前のもの・一度に 10 件を超える分は通知しない。`edcb.notifyRecResults: false` で止められ、通知先の `events` で種類を選べる。通知先が無ければ何もしない。
+- **チューナー時間割 (A3・A7 の API)**: `GET /api/edcb/control/tuners?hours=1..72` — チューナーごとに割り当て予約 (開始が早い順、範囲内のみ)、使用中か、重なり (overlapMode) を返す。割り当ては更新通知で入れ替えるキャッシュ。
+- **番組表の印 (A4)**: EDCB で予約済み (有効) の番組のセルに小さな「EDCB」の印を出す (`edcb.allowControl` のときだけ。60 秒おきに更新、予約が変わる操作のたびにも更新)。
+- **自動予約の操作 (B1)**: `PUT /api/edcb/control/autoadds/{id}` (有効/無効・優先度) と `DELETE`。EDCB の自動予約の検索条件は、キーワードの文字列と**生のバイト列**をそのまま保持して書き戻す (福島の実機の自動予約 53 件 = 51,670 バイトで、読んだものを書き戻すと元と完全に一致することを確認済み)。無効は EDCB の「検索を無効にする」(キーワード先頭の `^!{999}` の印) の付け外しだけで行う。
+- **録画結果の操作 (B5)**: `PUT /api/edcb/control/results/{id}` (保護の変更)、`DELETE` (EDCB の一覧から外すだけで、**録画ファイルは削除しない**。保護中は 409)。実機の録画結果の書き戻しも元と一致することを確認済み。
+- **EPG 取得 (B6)**: `POST /api/edcb/control/epgcap`。
+- **予約の引き継ぎ (B3)**: `POST /api/edcb/control/takeover` `{ direction: 'toEpgstation' | 'toEdcb', reserveId }`。引き継ぎ先を先に作り、成功してから元の予約を片づける (EDCB → EPGStation は取り込み後に EDCB 側を無効に、EPGStation → EDCB は EDCB に追加後に EPGStation 側を取り消し)。片づけに失敗したら引き継ぎ先を削除して元に戻し (`RolledBack`)、それにも失敗したら `DuplicateRisk` (同じ番組が両方に残る) を返す。EDCB → EPGStation の取り込みは `edcb.allowImport` の許可なしで動く (EDCB 側を無効にするので二重録画にならない前提) が、通常の取り込み API は従来どおり許可が必要。
+- **予約の詳細設定 (B4)**: `PUT /api/edcb/control/reserves/{id}` に `recMode` (0〜4。有効・無効の状態は保つ)・`continueRec`・`partialRec`・`tunerId` (0 = 自動。EDCB が把握しているチューナーのみ)・`suspendMode`・`reboot` を追加。一覧にも同じ項目を返す。**録画後バッチ (batFilePath) と録画フォルダは変更できない** (任意のプログラム実行・任意のフォルダへの書き込みを防ぐため。読んだ値はそのまま書き戻す)。
+- **許可**: 書き込み系はすべて `edcb.allowControl` が false のとき EDCB へ接続せず 403。追加・変更・削除と同じ直列キューで実行し、書き込みのあとは録画結果・自動予約のキャッシュを破棄する。
+- **テスト**: `test/ut/edcb-control-model.test.js`、`test/ut/edcb-ctrlcmd.test.js`、`test/ut/edcb-takeover-model.test.js`、`test/ut/edcb-rec-notify.test.js`、`test/ut/edcb-api-model.test.js`、`test/e2e/edcb.spec.mjs`、`test/e2e/epg-dashboard.spec.mjs`。
+
+### EDCB の録画結果と自動予約を表示する (2026-12-12)
+
+- **API (すべて読み取り専用。`edcb.allowControl` が false のときは EDCB へ接続せず 403)**
+  - `GET /api/edcb/control/results?filter=all|problem|error&limit&offset`: EDCB の録画済み情報 (CtrlCmd `ENUM_RECINFO_BASIC2` = 2020) を新しい順に返す。状態を 正常 / 注意 / 失敗 に分類し (`describeEdcbRecStatus`)、全件の失敗・注意の件数も返す。録画ファイルはファイル名だけ返す (フォルダは返さない)。
+  - `GET /api/edcb/control/results/{id}`: 1 件の詳細 (`GET_RECINFO2` = 2024)。録画中のドロップ・スクランブル・信号レベルのログ (`errInfo`) と番組情報を含む。無ければ 404。
+  - `GET /api/edcb/control/autoadds`: EDCB の自動予約 (`ENUM_AUTO_ADD2` = 2131) と曜日・時刻指定の自動予約 (`ENUM_MANU_ADD2` = 2141)。キーワード・除外キーワード・条件の数・予約した件数・優先度・無効の印。
+- **状態の分類**: 福島の実機 (録画結果 44,676 件) で確認した 11 種類の状態 — 1 録画終了 / 3 録画中にキャンセル / 4 次の予約のためキャンセル / 5 録画時間に未起動 / 6 開始時間変更 / 7 チューナー不足 / 9 番組情報を確認できず / 11 空き容量不足で別フォルダへ保存 / 12 録画開始処理に失敗 / 13 一部のみ録画 / 15 ファイル保存で致命的エラー。7・12・15 を失敗 (error)、3・4・5・9・11・13 を注意 (warn) にする。「空き容量不足」を含む 11 は別フォルダへ保存できているので失敗にしない。未知の状態はコメントの語で判定する。
+- **キャッシュ**: 一覧 (4 万件超でも約 1.4 秒) は EDCB の更新通知 (録画済み情報の更新 = 3、自動予約の更新 = 4/5) で破棄し、通知の監視が正常なあいだは 10 分、そうでなければ 30 秒保持する。同時の取得は 1 回の問い合わせを共有する。
+- **画面**: EDCB 連携ページの上部に「EDCB の録画結果」(失敗・注意・全件の件数、絞り込み、20 件ずつのページ、行を開くとログと番組情報) と「EDCB の自動予約」(キーワード・検索方法・条件・予約件数、除外キーワードは折りたたみ、曜日指定の自動予約) を追加。`edcb.allowControl` が true のときだけ出し、取得に失敗したら欄を出さない。
+- **テスト**: `test/ut/edcb-ctrlcmd.test.js` (CMD 2020/2024/2131/2141 の要求と解析)、`test/ut/edcb-control-model.test.js` (分類・件数・絞り込み・ページング・キャッシュ・通知での破棄・404/400)、`test/ut/edcb-notify.test.js` (状態の分類)、`test/ut/client-edcb-view-util.test.js`、`test/e2e/edcb.spec.mjs`。
+
+### ダッシュボードに「EDCB の状況」ウィジェットを追加した (2026-12-12)
+
+- **内容**: 予約画面の「EDCB の状況」と同じ情報 (待機中 / 録画中 / EPG 取得中、起動中のチューナーの番組・ドロップ・スクランブル・信号、最近の通知。失敗は赤) を、ダッシュボードのウィジェット (種別 `edcbActivity`、設定は通知の件数 1〜20・既定 5) として出す。予約情報の更新など目立たない通知は出さない。10 秒おきに更新、開いたあとの失敗はスナックバーでも知らせる。
+- **標準レイアウト**: 組み込み初期レイアウト (クライアントの `builtinDashboardLayout.ts` と、サーバーが共通の既定として返す `src/shared/dashboard/BuiltinDashboardLayout.ts` の両方) の最下段 (desktop / tablet / mobile) に入れた。保存済みのレイアウト (利用者・共通の既定) には自動で追加されないので、ビルダーの「システム」から追加する。
+- **許可**: `edcb.allowControl` が true でない (または `edcb.ctrlUrl` 未設定) ときは「EDCB の操作が許可されていません」を出し、EDCB の状況は取りに行かない。
+- **変更箇所**: `src/shared/dashboard` (種別・レジストリ)、`api.yml` (種別の enum)、`client/.../widgets` (本体・設定の正規化・登録)。
+- **テスト**: `test/ut/dashboard-widget-settings.test.js`、`test/e2e/epg-dashboard.spec.mjs`。
+
+### EDCB の動作状況・チューナーの状態・通知メッセージを表示する (2026-12-12)
+
+- **取得元**: すべて EDCB 本体 (EpgTimerSrv) の CtrlCmd から読む (読み取り専用)。録画を回している子プロセス (EpgDataCap_Bon) へ直接つながず、EDCB が把握している状態を使う。
+  - 動作状態 (待機中 / 録画中 / EPG 取得中) と通知メッセージ: 通知取得 (CMD 2200。更新通知の監視と同じ接続) で受けた通知を、サービス起動時から常時メモリに最新 100 件保持する (再起動で消える)。録画の準備・開始・終了・追従・EPG 取得の通知に付く EDCB のログ用メッセージをそのまま出し、「失敗・エラー・できません・見つかりません・開けません」などを含むものは error (赤、システムログにも残す)、追従などは warn にする。予約情報の更新など頻繁なものは minor として既定で隠す (失敗を含むなら隠さない)。
+  - 起動中のチューナー: `CMD_EPG_SRV_ENUM_TUNER_PROCESS` (1066) でドロップ・スクランブル・信号レベル・録画中/EPG 取得中フラグを、`CMD_EPG_SRV_ENUM_TUNER_RESERVE` (1016) でチューナー名と割り当ての予約を取り、今録画している予約 (番組名・局) を付ける。3 秒の短時間キャッシュ。
+- **API**: `GET /api/edcb/control/activity` (`edcb.allowControl` が false のときは EDCB へ接続せず 403)。応答は `{ watching, serverStatus, events (新しい順), tuners }`。
+- **画面**: 予約画面の一覧の上に「EDCB の状況」欄 (`EdcbActivityCard.vue`)。状態のチップ、起動中のチューナー (名前・番組・ドロップ/スクランブル/信号)、最近の通知 (失敗は赤)、「予約情報の更新も表示」スイッチ。10 秒おきに更新 (非表示のタブでは更新しない)。取得に失敗したら前回の内容を残して「更新できません」を出し、画面を開いたあとに起きた失敗はスナックバーでも知らせる。通知を受け取れていないとき (`watching: false`) は注意を出す。
+- **未確認**: 実際に録画中のチューナーの情報 (ドロップ数・信号レベルの単位) と、「チューナーのオープンに失敗」の通知がどの種類に載って届くかは、実機に録画がない時間帯に実装したため未確認。
+- **テスト**: `test/ut/edcb-notify.test.js` (通知の分類)、`test/ut/edcb-ctrlcmd.test.js` (CMD 1066/1016 の解析)、`test/ut/edcb-control-model.test.js` (通知の記録・状態・チューナーへの予約の付与)、`test/ut/client-edcb-view-util.test.js`、`test/e2e/edcb.spec.mjs`。
+
+### EDCB の予約一覧を更新通知で破棄するキャッシュにした (2026-12-12)
+
+- **背景**: 番組ダイアログを開くたび・予約画面を開くたびに EDCB の全予約を問い合わせ直していた。予約一覧の取得を高速化 (番組の主キー一括検索) したうえで、問い合わせ自体を減らす。
+- **キャッシュ**: `EdcbControlModel` が予約一覧を保持する。同時に来た取得は 1 回の問い合わせを共有し、追加・変更・削除の前後で必ず破棄する。
+- **更新通知**: EDCB の CtrlCmd `CMD_EPG_SRV_GET_STATUS_NOTIFY2` (2200。KonomiTV の sendGetNotifySrvInfo と同じ。ロングポーリング) で「予約情報が更新された」通知 (種類 2) を待ち、来たらキャッシュを破棄する。EPGStation を通さない EDCB 側の変更もすぐ反映される。監視が正常なあいだの有効期限は 5 分、通知が取れないあいだは 10 秒に戻る。接続先が変わった・制御が無効になった・30 分使われなかったときは監視をやめ、次の取得で再開する。失敗しても一覧の取得は止めず、10 秒おきに再試行する。
+- **注意**: EDCB に差分だけを返す機能はない。「変更があったか」を知らせる通知なので、変更があれば一覧は全件取り直す。
+- **テスト**: `test/ut/edcb-control-model.test.js` (キャッシュ・通知で破棄・予約以外の通知では破棄しない・失敗時の TTL)、`test/ut/edcb-ctrlcmd.test.js` (CMD 2200 の要求・解析・タイムアウトは null)。
+
+### EDCB のドロップ情報を定期的に自動同期できるようにした (2026-12-12)
+
+- **設定**: `edcb.dropSyncIntervalMin` (分。既定 0 = 無効、1 以上で有効、5〜1440 分に丸める)。設定は実行のたびに読み直し、再起動なしで有効・無効や間隔を変えられる。
+- **動作**: Operator プロセスのタイマー (`src/model/operator/edcb/EdcbDropAutoSyncModel.ts`) が、起動の 1 分後と以降は設定した間隔で、手動の同期と同じ `syncDrops` を呼ぶ。ファイル名が一致しドロップ情報が無い録画にだけ書き、既存は上書きしない。EDCB へは GET しか送らない。失敗しても止めず次の周期で再試行する。何か同期した・失敗したときだけログに出す。
+- **テスト**: `test/ut/edcb-drop-auto-sync.test.js` (間隔の丸め、無効時は呼ばない、周期の入れ直し、失敗しても継続)。
+
+### 番組ダイアログで予約する録画先を選べるようにした (2026-12-12)
+
+- **操作**: EDCB の予約操作が許可されている (`edcb.allowControl` が有効かつ `edcb.ctrlUrl` 設定済み) とき、番組ダイアログに「録画先」(EPGStation / EDCB) の切替が出る。予約ボタンは選んだ録画先に応じて「EPGStation で予約」/「EDCB で予約」になる。EDCB を選んで予約すると `POST /api/edcb/control/reserves` を呼ぶ。失敗 (重複 409 など) は理由つきのスナックバーで、ダイアログは開いたままにする。
+- **既定値**: 設定画面の「予約」に「既定の録画先」を追加した (`defaultRecorder`、既定 `epgstation`。クライアント設定の同期対象)。ダイアログを開くたびにこの値から始まる。EDCB の操作が許可されていないときは設定が EDCB でも EPGStation の「予約」だけを出す。
+- **整理**: 以前の「EDCB で予約」ボタンは録画先の選択に統合した。EDCB で予約済みの番組では、従来どおり予約済みの表示・無効化・削除を出し、EDCB 側の予約ボタンは無効にする。
+- **テスト**: `test/e2e/edcb.spec.mjs` に録画先の切替・既定が EDCB・許可なしの各ケースを追加した。
+
+### EDCB の予約を予約画面と番組ダイアログから操作できるようにした (クライアント。edcb.allowControl)
+
+- **背景**: 前項で完成した EDCB 予約制御 API (`GET`/`POST`/`PUT`/`DELETE /api/edcb/control/reserves`) をクライアントから使う。既存の表示専用 (`showReserves`) はそのままに残し、操作は `edcb.allowControl` が true のときだけ出す
+- **API モデル**: `client/src/model/api/edcb/` の `IEdcbApiModel` / `EdcbApiModel` に `getControlReserves` / `addControlReserve` / `chgControlReserve` / `delControlReserve` を追加 (パスは api.yml のルートと一致)。型は `api.d.ts` の `apid.EdcbControl*`
+- **予約画面**: `client/src/components/edcb/EdcbReservesOverview.vue` が `GET /api/edcb/status` の `allowControl` を読み、true のときだけ `GET /api/edcb/control/reserves` の一覧を「EDCB の予約」(説明「EDCB が録画します」) として出す。終了済み (`endAt <= now`) を除き開始日時の昇順、無効は薄表示 +「無効」チップ、`overlapMode` 1/2 は「一部録画」「チューナー不足」のチップ。各行に 有効/無効切替・設定・削除。設定ダイアログは 優先度 (1〜5)・追従・ぴったり・マージン (「EDCB の既定を使う」チェックまたは開始/終了の秒 -3600〜3600) で、**変更した項目だけを PUT** (マージンは開始・終了の両方指定か両方なし)。削除は番組名と日時を出して確認。操作後は一覧を取り直す。先頭 20 件 +「すべて表示」は表示専用と同じ。`allowControl` が false なら従来の表示専用 (`showReserves`) のまま。取得失敗では何も出さずページを壊さない。`showReserves` が false でも `allowControl` が true なら出す
+- **番組ダイアログ**: `client/src/components/edcb/EdcbProgramControl.vue` を追加し、`ProgramDialog.vue` が `allowControl` のときだけ描画する。開いたとき (と番組が変わったとき) に一覧を取り、`programId` が一致する予約があれば「EDCB で予約済み」(無効なら「EDCB で予約済み (無効)」) + 有効化/無効化 + 「EDCB の予約を削除」、なければ「EDCB で予約」。終了済みの番組には予約ボタンを出さない。`allowControl` のときは既存の「予約」ボタンを「EPGStation で予約」に変えてどちらで録画するか分かるようにする (false なら従来どおり「予約」)。操作の失敗は既存のスナックバーに理由を出す (409/404/502/403/400 は `describeEdcbControlError` の日本語)。実行中はボタンを無効にして二重送信しない。削除は確認ダイアログ。操作後は一覧を取り直し、番組が変わったときの古い応答で表示を上書きしないよう世代番号を持つ。状態・一覧の取得失敗では EDCB の部分だけ何も出さず、ダイアログの既存機能を壊さない
+- **純粋関数**: `client/src/util/EdcbViewUtil.ts` に `shouldShowEdcbControl` / `isEdcbControlReserveEnded` / `describeEdcbControlChips` / `buildEdcbControlOverviewRows` / `findEdcbControlReserve` / `buildEdcbControlChgOption` (変更差分の組み立て) / `describeEdcbControlError` を追加。表示判定・整形・差分・エラーの振り分けを 1 か所に揃えた
+- **テスト**: `test/ut/client-edcb-view-util.test.js` に判定・チップ・行の絞り込み/並び替え・番組 ID 引き・差分・エラーのテストを、`test/e2e/edcb.spec.mjs` に 予約画面の制御 (無効化の PUT 本文 `{enabled:false}`・削除の確認とキャンセルなら未送信・設定の差分送信・`allowControl:false` で操作なし・320/390px の横はみ出し) と 番組ダイアログ (「EPGStation で予約」+「EDCB で予約」の POST 本文 `{programId}`・予約済みの表示・`allowControl:false` で従来どおり・409 のスナックバー) を追加。既存スタブ (`edcb.spec` / `mobile` / `screen-audit`) の status に `allowControl` を明示
+- 注意: 実 EDCB 機器での確認は未実施 (サーバー側と同じく未確認)。制御は本番の予約に直接影響するため `edcb.allowControl` の既定は false
+
+## 2026-12-10
+
+### EDCB の予約を予約画面 (表示のみ) と EDCB 連携画面の取り込みゲートへ反映した (クライアント)
+
+- **予約画面**: `client/src/views/Reserves.vue` の一覧表示の下に `client/src/components/edcb/EdcbReservesOverview.vue` を追加 (編集モード中は出さない)。マウント時に `GET /api/edcb/status` を 1 回呼び、`configured && showReserves` のときだけ `GET /api/edcb/reserves` の結果 (終了 = ended を除き開始日時の昇順、先頭 20 件 + 「すべて表示」) を「EDCB の予約 (表示のみ)」として出す。各行は EDCB バッジ・日時・局名 (`IChannelModel` から引く)・番組名で、duplicate は「EPGStation でも予約済み」、disabled は「EDCB 側で無効」のチップ。取得失敗 (403 = 管理者でない、503、502、ネットワーク) では何も描画せずページを壊さず、エラーも画面に出さない。オフライン起動 (`isOfflineStartup()`) では呼ばない。ポーリングしない。表示判定と行の絞り込み・並び替え・チップ種別は `client/src/util/EdcbViewUtil.ts` の純粋関数 (`shouldShowEdcbReserves` / `buildEdcbOverviewRows` / `EDCB_OVERVIEW_LIMIT`)
+- **EDCB 連携画面**: `client/src/views/Edcb.vue` がマウント時に `GET /api/edcb/status` を読み (`IEdcbApiModel` / `EdcbApiModel` に `getStatus` を追加)、`allowImport === true` が確認できたときだけ予約の選択チェックボックス・「すべて選択」「取り込む」ボタン・確認ダイアログを出し (取得失敗でも取り込みを出さない安全側)、「取り込んでも二重録画になる」注意を 1 行出す。無効なときは警告 v-alert「予約の取り込みは無効です。…引き継ぐ場合のみ config.yml の edcb.allowImport: true で有効にしてください」を出し、予約一覧のプレビュー (状態ラベル付き) は残す。既存の 503 / 502 の未設定案内はそのまま
+- **テスト**: `test/ut/client-edcb-view-util.test.js` に表示判定・行の絞り込み/並び替え/チップ・先頭 20 件のテストを、`test/e2e/edcb.spec.mjs` に `GET /api/edcb/status` のスタブ (既定 allowImport:true, showReserves:true) と allowImport:false の警告・予約画面の概要 (ended 除く・昇順・チップ・局名)・20 件制限・showReserves:false と 403 で出ないこと・320 / 390px の横はみ出しのテストを追加。`mobile.spec.mjs` と `screen-audit.spec.mjs` のスタブにも status を追加
+
+### EDCB 連携に showReserves / allowImport を追加し、GET /api/edcb/status を追加した (予約の取り込みは既定無効)
+
+- **背景**: 既存ツールが EDCB の録画完了時に録画ファイルを EPGStation へ登録しているため、EDCB の予約を取り込むと同じ番組が二重録画になる。予約の取り込みを既定で無効にし、「引き継ぎ用」として明示的に有効化しない限り使えないようにする。EDCB の予約を表示だけする機能 (showReserves) はクライアントが `GET /api/edcb/reserves` を使って実現する
+- **設定**: `edcb.showReserves` / `edcb.allowImport` を追加 (どちらも既定 false)。`IConfigFile`・設定スキーマ (`ConfigSchema.ts`)・両テンプレート・設定マニュアル (`conf-manual.md` の `### edcb`) を揃えた。値は実行のたびに読み直すため再起動は要らない
+- **API**: `GET /api/edcb/status` を追加 (`src/model/service/api/edcb/status.ts`)。`{ configured, showReserves, allowImport }` (`api.d.ts` / `api.yml` の `EdcbStatus`) を返す。`configured` は `edcb.url` が設定されていること (空文字・空白のみは EdcbClient と同じく未設定扱い)。未設定でも 200 で `configured: false` を返す。`/edcb` は既に `ADMIN_API_PREFIXES` に含まれるため、既存の EDCB API と同じく管理者限定
+- **取り込みゲート**: `POST /api/edcb/reserves/import` は `edcb.allowImport` が true でないとき、何も書かずに `EdcbImportNotAllowed` (`EdcbApiErrors.ts` の `EDCB_IMPORT_NOT_ALLOWED`) を投げる。`resolveEdcbErrorStatus` は 403 に解決し、ハンドラ (`reserves/import.ts`) が 403 を返す。api.yml と apiDoc に 403 を追記
+- **テスト**: `test/ut/edcb-api-model.test.js` に getStatus (未設定・設定済み・各フラグ・空文字 URL・ホットリロードで読み直し)、allowImport 未設定 / false の拒否 (予約の追加も EDCB 取得も発生しない)、allowImport true での従来どおりの取り込みを追加。既存の取り込みテストは config スタブに `allowImport: true` を足して通す
+- 注意: クライアントは未変更 (表示制御はクライアント側で `GET /api/edcb/reserves` を使う現有の経路のまま)。ゲートはサーバー側で効くため、クライアントが何を送っても `allowImport` が無ければ取り込みは 403 になる
+
+## 2026-12-09
+
+### EDCB 連携の画面を追加した (予約の取り込み・ドロップ情報の同期)
+
+- **画面**: `client/src/views/Edcb.vue` を追加し、ルーティングは `/#/edcb` (`client/src/router.ts`)、ナビゲーションは「転送管理」の直後に「EDCB 連携」(`mdi-video-box`) を追加 (`client/src/model/state/navigation/NavigationState.ts`)。2 つの区画にした — (1) 予約の取り込み、(2) ドロップ情報の同期
+- **管理者限定**: 転送管理 (`client/src/views/Transfers.vue`) と同じ扱いで、最初に `IAuthApiModel.getStatus()` を読み、認証が有効で管理者でなければ警告を出して API を呼ばない。サーバー設定を開けるかは既存の `canOpenServerSettings()` (`client/src/util/ServerSettingsAccessUtil.ts`) で判定する
+- **予約の取り込み**: 「EDCB から読み込む」で `GET /api/edcb/reserves` の計画を一覧する (開始日時・番組名・局名・状態)。状態は `importable` / `duplicate` / `unknownChannel` / `ended` / `disabled` を「取り込み可 / 重複 / 局が不明 / 終了 / 無効」のチップで出し、**選べるのは importable の行だけ** (それ以外の行はチェックボックスと行クリックの両方が無効)。「すべて選択」「選択を解除」があり、**初期状態は何も選択しない**。「選択した N 件を取り込む」は確認ダイアログを出し、中に「EDCB 側の予約は残るので、両方で録画されます。チューナー数と空き容量を確認してください。」とそのまま表示する。実行後は成功 / 失敗の件数と失敗理由 (ID と理由文) を結果パネルへ出し、一覧を読み直して選択を初期状態へ戻す
+- **ドロップ情報の同期**: 「確認」で `GET /api/edcb/drops` の対応づけ予定を (番組名・drops・scrambles、補足として録画 ID とベースネーム) と件数で一覧する。「N 件を同期」は確認ダイアログ付きで `POST /api/edcb/drops/sync` を呼び、保存件数と未保存の理由を表示する。`synced: false` はスキップと失敗の区別が API 上で返らないため、文言を「未保存」にして理由文をそのまま並べた
+- **ページ分割**: 件数が数百〜数千になるため表示は 50 件 / ページ (`EDCB_PAGE_SIZE`)。`v-pagination` を使い、狭い画面では表示ボタン数を 3 に減らす (`client/src/views/SeriesPending.vue` と同じ形)。送られてきた配列は並べ替えも切り出しもせず、予約は開始日時の昇順で安定化してから切り出す
+- **二重実行**: 読み込み・取り込み・同期すべてを `busy` にまとめ、実行中は両区画の操作ボタンと確認ダイアログの送信ボタンを無効にする。取得は世代番号を持っており、古い応答が新しい一覧を上書きしない (`client/src/model/state/edcb/EdcbState.ts`)
+- **未設定の案内**: 503 (`EdcbIsNotConfigured`) と URL 不正 (`EdcbUrlIsInvalid`) は `client/src/util/EdcbViewUtil.ts` の `describeEdcbApiError` で振り分け、`client/src/components/edcb/EdcbUnconfiguredGuide.vue` が config.yml の `edcb.url` の書き方 (例・http/https 制限・再起動不要) と「サーバー設定を開く」導線 (`/settings/system?tab=config&keyword=edcb`) を出す。502 (`EdcbRequestFailed` / ページング途中打ち切り) は再試行を促す文言へ分ける
+- **狭い画面**: 表は `client/src/components/reserves/ReservesTableItems.vue` と同じ作りで、`smAndDown` では日付・時間・局名列を隠し、番組名の下に 1 行へまとめて出す。列は `min-width: 0` と `word-break` で折り返し、320 / 390 / 768 / 1280px で横はみ出しがないことを検証した
+- **型・DI**: `client/src/model/api/edcb/` (`IEdcbApiModel` / `EdcbApiModel`) と `client/src/model/state/edcb/` (`IEdcbState` / `EdcbState`) を追加し、`client/src/model/ModelContainerSetter.ts` に登録。表示用の行モデルは `client/src/model/api/edcb/EdcbViewTypes.ts`。局名はクライアント側の `IChannelModel` から半角表示設定に従って引く
+- **テスト**: `test/ut/client-edcb-view-util.test.js` (状態の文言・エラーの振り分け・結果の集計・ページ分割・日時整形)。`test/e2e/edcb.spec.mjs` (読み込み・選択制限・確認文言・結果と読み直し・同期・503 と 502・二重実行・4 幅ではみ出し)。`test/e2e/mobile.spec.mjs` に WebKit (iPhone SE / iPhone 14 Pro / iPad) での操作確認を 1 件追加。`test/e2e/screen-audit.spec.mjs` の画面一覧とスタブに `/edcb` を加えた
+- 注意: 実 EDCB 機器での確認は未実施 (サーバー API と同じく応答 XML とドロップ数値の意味は EDCB 側の仕様に依存)。局名は EPGStation の局情報から引くため、EDCB 側の局が EPGStation に無ければ「局不明」となる (その行は取り込み不可)。ドロップ同期のスキップと失敗は API が区別しないため、画面上も区別できない
+
+### EDCB 連携のサーバー API を追加した (予約の取り込み・ドロップログの同期)
+
+- **設定**: `edcb.url` (例: `http://192.168.0.10:5510`) を追加。任意項目で、未設定なら EDCB API は 503 相当の明確なエラーを返す。http / https 以外の URL は拒否する。設定スキーマ (`ConfigSchema.ts`)・`IConfigFile`・両テンプレート・設定マニュアル (`conf-manual.md` の `### edcb`) を揃えた
+- **EDCB 取得**: `IEdcbClient` / `EdcbClient` (`src/model/api/edcb/`) が **GET だけ**を送る (POST は実装しない)。`GET {url}/api/EnumReserveInfo` と `GET {url}/api/EnumRecInfo?index=N&count=500` (total まで繰り返す。ページが空のまま total に届かなければ途中打ち切りをエラーにする)。タイムアウト 30 秒、応答サイズ上限 64MiB、リダイレクトは追わない (`maxRedirects: 0`)。XML は既存の `parseEdcbReserves` / `parseEdcbRecInfos` (`src/util/EdcbXml.ts`) でパースする
+- **API**: `GET /api/edcb/reserves` (取り込み計画。DB は変更しない)、`POST /api/edcb/reserves/import` (実行時に取得し直して計画を再計算し、指定 ID のうち importable のものだけを手動予約追加 `ReserveApiModel` → IPC で登録。eventId があり同じ局の番組が DB にあれば programId 指定、なければ時刻指定予約。EDCB のマージンが null でなければ秒を引き継ぐ。1 件の失敗で残りを止めず ID ごとに成否と理由を返す。同一 ID の重複指定は 1 回だけ処理する)、`GET /api/edcb/drops` (対応づけ予定。DB は変更しない)、`POST /api/edcb/drops/sync` (予定の保存)
+- **ドロップの対応づけ**: 時刻ではなくファイル名。EDCB の filePath のベースネーム (`\` と `/` の両方を区切り) と登録済み video file のベースネームが一致する録画だけ。同じベースネームが EDCB 側か EPGStation 側で複数ある場合は対象外。`EdcbMatcher.ts` の `matchRecInfos` / `RecordedKey` をファイル名ベースの `matchRecInfosByFileName` / `RecordedFileKey` (+ `getFileNameBasename`) に置き換えた (テストも置き換えた)
+- **保存方法**: 既存のドロップログ出力先 (`config.dropLog`) に `edcb-{recordedId}.log` (EDCB の情報を記した短いテキスト) を作り、`DropLogFile` (errorCnt=0, dropCnt=drops, scramblingCnt=scrambles, filePath はベースネームのみ。RecorderModel の保存形式に合わせる) を挿入して `recorded.dropLogFileId` に紐づける (`IRecordedDB.updateDropLogFileId` を追加)。dropLogFileId が既にある録画は上書きしない。途中で失敗したら作ったファイルと行を戻す
+- **型・仕様**: `api.d.ts` に `EdcbReserves` / `EdcbReserveImportOption` / `EdcbReserveImportResult` / `EdcbDrops` / `EdcbDropSyncResult` ほか、`api.yml` にパスとスキーマを追加。DI は `ModelContainerSetter.ts` に `IEdcbClient` / `IEdcbApiModel` を登録
+- **テスト**: `test/ut/edcb-api-model.test.js` (HTTP と DB はスタブ。未設定・重複実行・部分失敗・dropLogFileId ありはスキップ・同名複数はスキップ・保存とロールバック)。`test/ut/edcb-matcher.test.js` のマッチャ部を `matchRecInfosByFileName` へ置き換えた
+- 注意: 実 EDCB 機器での確認は未実施 (応答 XML・ページング・ドロップ数値の意味は EDCB 側の仕様に依存)。ベースネーム的一致は大文字小文字を区別する
+## 2026-12-20
+
+### REGZA でライブを見られるようにし、DTCP-IP の暗号化配信 (ライブ) を足した
+
+- **背景**: DLNA のライブを REGZA で開くと一覧が空で、再生もできなかった。REGZA の実機の応答と、Panasonic / REGZA のレコーダーの応答を取って比べた。
+- **一覧が空だった原因**: REGZA は、`res` の第 4 フィールドに `DLNA.ORG_PN` が無い項目を一覧から外す (MIME の種類は関係しない)。`video/mpeg:*` の形だったため、ライブも録画も出ていなかった。
+- **再生できなかった原因**: ① ライブは 188 バイトの TS だったが、REGZA が受け付けるのはタイムスタンプ付き 192 バイトの形式 (`video/vnd.dlna.mpeg-tts`)。② 同じ URL を短い間隔で 2 回取りに来る (1 本しか許さない枠で 2 回目が 503 になっていた)。③ 映像の取得に成功してからヘッダーを返していたため、選局に 1〜2 秒かかる間に REGZA が諦めていた。
+- **やったこと**: ライブの `res` を PN 付きの TTS (`/live/<局 ID>.m2ts`) にし、同時配信を 2 本、ヘッダーを先に返す。SOAP の `SortCriteria` は 709 で拒否せず無視する。DIDL に `arib` と `regza` の名前空間を宣言し、ライブの項目を放送番組の形 (`videoBroadcast`、チャンネル番号、`arib:objectType`) にした。ライブの TS の表 (番組情報・局名・ロゴ・時刻) を覚えて先頭へ差し込む (`liveSi`、`DlnaTsSi.ts`)。
+- **DTCP-IP (ライブ)**: Python sidecar に Source を実装し (`dlna-sidecar/epgstation_dlna_sidecar/dtcp_source/`)、REGZA との認証 (AKE)・暗号化配信を実機で確認した。実機で分かった要点: 送出側のコマンドの `role` は 0、AKE の前後に REGZA が送る `0x20` は未実装、`0x80` は認証の記録の有無で受理/拒否、配信中の `0x13` (受信した PCP の nonce を含む 26 バイト) は受理する。認証済みの鍵は `data/dtcpSourceState.json` に保存して再起動後も引き継ぐ (REGZA は鍵を覚えていて認証をやり直さないため)。
+- **番組情報・ロゴ (REGZA)**: Panasonic のレコーダーでは出る番組情報 (番組名・概要・詳細・ジャンル・映像形式) が EPGStation では出なかった。REGZA の画面は EIT の記述子から作られているため、配信する TS の SI を Panasonic の「1 サービスだけの TS」に近づけた。ライブの TS から PAT・PMT・SDT・NIT・EIT (現在と次、番組表)・BIT・CDT を覚え (`DlnaSiTracker`、`data/dlnaSiCache.json` へ保存)、新しい接続の先頭と、ロゴが流れてこない間に差し込む (`liveSi`)。さらに SDT・EIT から他のサービス・他の TS の分を除き、現在の番組を実行中 (4)、次を未実行 (1) にして CRC を付け直す (`liveSiNormalize`)。時刻は保管せず、そのときの TDT を作る。DIDL は Panasonic と同じ放送番組の形 (`videoBroadcast`、`channelNr`、`arib:objectType`、`regza:network_id`/`service_id`) にし、機器記述の JLabs 宣言は `compatDeclarations` で足せる。
+- **REGZA の番組情報は SIT から作られる**: pydtcpip の `stream` で Panasonic のライブ (NHK 総合1・仙台) の TS を取って構造を比べた。Panasonic の TS は 192 バイトの TTS で、PID は PAT・SIT (`0x1f`)・PMT・PCR・H.264・AAC×2・字幕の 8 本だけ。**SDT・EIT・NIT・TOT・CDT は無く**、PAT のプログラム 0 が SIT を指す。SIT (table_id `0x7f`) の送出情報ループに部分 TS 記述子 (`0x63`)・ネットワーク識別 (`0xc2`、`JPNTB` + ネットワーク ID)・TS 情報 (`0xcd`)、サービスのループに部分 TS 時刻 (`0xc3`)・サービス記述子 (`0x48`) と現在の番組の記述子 (短形式・拡張形式・コンポーネント・音声・内容など) が入っている。そこで既定 (`liveSiFormat: sit`) で、放送波の EIT・SDT・NIT から同じ SIT を作って 0.5 秒おきに PID `0x1f` へ入れ、PAT を付け替え、NIT・SDT・EIT・時刻・BIT・CDT を外す (`DlnaTsSi.ts`)。従来の形は `liveSiFormat: broadcast`。
+- **暗号化なしの res**: DTCP-IP が使えるときは出さない (既定。`showUnencrypted: true` で出す)。使えないときは、再生できるよう常に出す。
+- **未対応・未確認**: 録画の暗号化配信 (188→192 バイトの変換とシークの換算が必要)、`0x13` の内容の検証、ロゴ (CDT) を放送波から一度も受けていないときの表示。
+- **注意**: `dtcpSource` の認証情報は環境変数で渡し、設定ファイル・ログへ出さない。許諾の範囲は利用者が確認する。
 
 ## 2026-12-07
 
@@ -366,6 +960,23 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 - **外部録画一覧 (スマホ幅) のタイトルが 1 文字ずつ折り返される**: Vuetify のチェックボックスが grid-area を持つため、grid の列が 4 本に増えていた。flex に変えた (`DlnaItemList.vue`、e2e 1 件)。
 - **録画詳細の再生ボタン**: iOS のネイティブプレイヤーは変換 HLS の 1 種類だけなので、「play」「streaming」の 2 つを「再生」1 つにした (エンコード済み優先)。DPlayer・Web・Android は従来どおり (`nativePlayerSettingsUtils.ts` の `resolveRecordedPlayButtonLayout`、UT 2 件)。
 - 注意: iOS アプリ側 (Swift) の修正は、アプリの再ビルドと再インストールが必要。シリーズ・視聴履歴・次の話・キャプチャの再生が外部アプリ設定を無視する点は未対応 (方針待ち)。
+
+## 2026-12-02
+
+### 録画開始・録画一覧・配信停止の競合を修正
+### 人気ランキング API の同時要求で Service が詰まるのを防ぐ (同条件の計算共有・短時間の再利用・同時 2 件まで)
+
+- 背景: 本番 (福島) への読み取り打鍵で、ランキング画面を複数クライアントが同時に開いた直後に Service が約 20 秒応答せず、Operator が再起動した。ランキングの 1 回の計算は期間内の全番組 (最大 8 日分) を読み込み、予約・録画を 500 件ずつ照会するため、重なるとメモリと CPU を使う。**ログに例外は無く、原因は未確定** (再現は未確認。ハング前に処理されていたランキング要求は 7 件)。
+- 対応: 同じ条件の要求は 1 回の計算を共有し、完了後 5 秒だけ結果を再利用する。異なる条件の計算は同時 2 件までに絞る。失敗した計算は共有・再利用しない (`ToruApiModel.ts` の `ranking` / `runRankingLimited` / `computeRanking`)。
+- 注意: 予約状態は最大 5 秒古くなりうる。ランキングの計算内容 (順位・絞り込み) は変えていない。
+
+### CI Gate が、GitHub の macOS runner 容量不足によるキャンセルで毎回失敗するのを直した
+
+- 録画開始時に新規ファイル名を排他的に確保する。同時に同じ名前を求める予約には連番付きの別ファイルを割り当てる。
+- 録画一覧は最新の検索条件・ページの応答のみ適用し、初回読み込み中に届くソケット更新を保留する。画面破棄後に旧要求から通知しない。
+- Unix のシェルパイプラインを専用のプロセスグループで停止する。停止待ちでエンコーダー管理リストの順序が変わっても、対象以外の登録を削除しない。
+
+### 画面遷移に伴う遅延応答を整理
 
 ## 2026-12-02
 
@@ -4400,3 +5011,54 @@ Web の DPlayer キャプチャとネイティブのキャプチャが別々に 
 ## 2026-11-30 iOS CI のランナー待ちを減らす
 
 - iOS のビルドと Simulator スモークテストを同じ macOS ランナーで順番に実行する。別ランナーの起動と成果物の到着待ちをなくし、ビルドしたアプリを直接検査してから公開用成果物を作る。
+
+
+- 録画堅牢化 第21工程: 分割保全の時刻指定復帰・連番索引・非破壊派生MKV（既定無効）、登録/移動/外部コマンド参照保護、原本回収証跡の所在照合、受信品質監視（既定無効）、明け渡しEPG照合、EPG取得優先順、EDCB予約追加パラメータ。実環境未検証。
+
+- 録画堅牢化 第22工程: EDCB新規予約詳細GUI、EPG局内部分取得保全と差分transaction rollback、実書込み側背圧と品質再接続の競合修正、外部command queue参照、PostgreSQL互換migration。
+
+- 録画堅牢化 第23工程: 番組指定分割保全の厳密なEIT照合付き再起動復帰（既定無効）、通常録画終了時fsync/close確認（fsync設定可能）、Chromium音声出力障害の診断。
+
+- 録画堅牢化 第24工程: 中断回収の原本/復旧先照合と非破壊終端証跡、確認日時・GUI設定/表示、DB migration。既定無効、再回収なし。
+
+- 録画堅牢化 第25工程: 終了確認済み分割断片の読み取り専用Range/HEAD/保存、MPEG-2個別再生・シーク・切替、ARIB字幕処理接続（実字幕未検証）、録画参照・並行照合・タイムアウト管理。既定無効。
+
+- 録画堅牢化 第26工程: 部分主TSの識別・サイズ照合付き読取、順番再生、未確定・取得異常で停止、MPEG-2変換専用error通知、別fs検証。既定無効。
+- 録画堅牢化 第27工程: 計測済み断片時間の合算・跨断片シーク、再取得時の長さと実時刻到達確認。
+- 録画堅牢化 第28工程: Service終了時の未確認参照のOperator内保留、所属再確認中の重複取得防止、ストレージ診断表示。永続化・子孫終了は未完。
+- 録画堅牢化 第29工程: Service参照の付与前SQLite永続記録、Operator強制終了後の保留復元、記録異常時の全体保留/新規参照拒否、起動録画復帰保護。安全な解除は未実装。
+- 録画堅牢化 第32工程: 保存先復旧のFD固定コピー、排他的作成、短い書込・EOF・hash・永続化検証。上書き/原本削除なし。再復旧DB公開は未完。
+- 録画堅牢化 第33工程: 連続HLSの世代付きinit/discontinuityの未接続基盤。合成2断片の実復号にフレーム欠損を検出したため公開しない。連続再生は未完。
+- 録画堅牢化 第34–35工程: 既存保留原本の証跡ID/hashに限定した別dirコピーの未接続基盤。連続HLSのtrack ID/timebase/stsd同一性検証、実Service HTTP/HLS.js Chromium・WebKitの合成2断片再生gate追加。FFmpeg互換性・実録画パイプライン・再公開DB transactionは残課題。
+- 録画堅牢化 第36工程: 別保存先再公開のDB履歴/状態/動画pathを実SQLite transaction/CASで一括確定する未接続基盤。履歴の保全、回収/孤立cleanupのfail closed、診断GUIで旧先と区別。実行設定は有効化していない。
+- 録画堅牢化 第37工程: 既定OFFの明示1証跡別保存先再公開、回収との相互排他、全体参照/idle/設定世代/容量lease・原本hashをコピー中も確認し一括DB確定。中断候補保全・再利用禁止。実SQLite合成fixtureでのみ動作確認、本番未有効化。
+- 録画堅牢化 第38工程: 有界の連続HLS preflight実ランタイムadapterと厳格fMP4終端チェック、合成TSから実FFmpeg/packager/HTTP/HLS.jsのChromium/WebKit再生、障害/停止未確認時の明示fallback。通常録画ルートは未変更、実録画/字幕/長時間は未達。
+- 録画堅牢化 第39工程: R04有界preflightの期限・取消・後着producer停止・cleanup未確認の保全。合成TS実runtimeと異常系再検証。実録画ルート/字幕/長尺は未接続。
+- 録画堅牢化 第40工程: 断片HTTP同一FD検証共通化と内部ownerによる全体＋断片参照の実close管理。合成TS/実FFmpeg子processで断片間ref保持・失敗停止・未知stop確認を検証。実録画連続routeは未公開。
+- 録画堅牢化 第41工程: 断片参照ownerの外側取得/DB deadline、後着の実stop/close確認に限定した参照解放。取得・終了不明は安全保留、実録画ルートは未公開。
+
+## 2026-12-15: 録画共有リンク・アクセス上限・緊急停止
+
+- 管理者による時限トークン発行、共有専用 GET/HEAD と Range、IPグループ・回数・転送量の制限、個別/録画単位/全失効、緊急停止、DB永続化と管理UIを追加。既定無効で既存認証を維持する。実環境のCloudflare設定は変更しない。詳細は [録画ダウンロード共有](download-share-design.md)。
+
+- 監査ログ（30日、最大約10万件）、管理者による閲覧、失効Webhook/Discord通知（opt-in）、IP情報の定期削除、ファイル変更時の失効を追加。合成ファイルを使用した大容量試験を任意実行できるようにした。
+
+- 発行・失効確定の監査をDBトリガーで状態更新と原子化。停止中発行のDBガード、監査障害時の緊急停止、稼働中の再開操作の冪等化、独立SQLite接続・署名付きWebhook配送試験を追加。
+
+- 直DL専用構成を明記。リンク単位・Service全体の帯域上限、全リンク合計の接続上限、Range単位の進捗・速度・ETA表示を追加。帯域待ち中の緊急停止、並列転送の上限共有をHTTP試験で確認。
+
+## 2026-12-29: Whisper / OCR 試験の CPU・GPU 計測
+
+- Whisper / OCR の管理者向け試験で、実行中のホスト全体 CPU 使用率と NVIDIA GPU 使用率を 2 秒間隔で測定し、平均・最大値を状態 API と保存結果に追加。GPU 非対応・取得失敗は値を省略して `gpuUtilizationAvailable: false` で表す。合否基準は番組長の半分以内という所要時間のみ。
+
+## 2026-12-29: 認証無効時の管理操作を許可
+
+- **変更**: `auth.enabled` が false のとき、Whisper / OCR 試験、DTCP source 選択、Torne 接続テスト、システムダッシュボード設定、録画共有の管理 API を全利用者が使えるようにした。認証有効時の未ログイン 401 と一般利用者 403 は維持する。
+- **画面**: 認証無効時も DTCP source の操作と録画共有タブを表示できる。DTCP 資格情報の秘密値表示は引き続き認証有効時のみ。
+- **前段認証**: 認証無効時は管理者向け操作も全利用者に許可する。外部公開する場合は前段の認証を必須にする。systemSettings などの機能トグルは維持する。
+
+## 2026-12-29: トル数の全国 / 地域表示切り替え
+
+- 番組表メニュー「トル数の表示」にブラウザーごとの集計範囲設定を追加。既定は全国計、地域表示は従来の局別トル数と地域別人気度を使う。
+- 地域別の基準値・倍率・人気度をトル数 API に追加し、人気番組ランキングと検索の並び順も選択範囲に合わせる。既存 API クライアント向けに追加項目は省略可能とする。
+- 番組詳細は全国表示で全国計と局別値、地域表示で地域値と全国計を併記する。録画済みのトル数スナップショットは全国計のまま。

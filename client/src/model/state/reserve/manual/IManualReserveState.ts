@@ -40,6 +40,7 @@ export interface TimeSpecifiedOption {
  */
 export interface ManualReserveOption {
     allowEndLack: boolean; // 末尾切れを許可するか
+    recordAllServices: boolean;
     startMarginSec: number | null;
     endMarginSec: number | null;
     priority: number;

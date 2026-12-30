@@ -314,6 +314,10 @@ test('実 DB で修復を流す: 欠落だけを埋め、所属・手動確定�
         await insertRecorded(ds, 3, 20, '作品 #9', 3000);
         await seriesDB.saveLink({ recordedId: 3, seriesId: series.id, channelId: 20, episodeId: null, broadcastId: null, airType: 'first', matchMethod: 'manual', confidence: 1, manualLock: true, createdAt: 1, updatedAt: 1 });
 
+        // 由来キー付きでサブタイトルを埋める条件: 現在の作品辞書に同じ値があること
+        await ds.query(`INSERT INTO syobocal_title_episode (tid, episodeNumber, subTitle, lookupKey) VALUES (100, 3, '第三話', '第三話')`);
+        await ds.query(`INSERT INTO syobocal_title_episode (tid, episodeNumber, subTitle, lookupKey) VALUES (100, 2, '第二話', '第二話')`);
+
         const lookups = new Map([
             [1000, { match: { tid: 100, count: 3, subTitle: '第三話', comment: null, startAt: 1000, endAt: 2000, exactStart: true, isRerun: false, isFirstEpisode: false, isFinalEpisode: false, viaKeyStation: false, chId: 1, pid: 5, revision: 1, externalUpdatedAt: null }, detail: '' }],
             [2000, { match: { tid: 100, count: 2, subTitle: null, comment: null, startAt: 2000, endAt: 3000, exactStart: true, isRerun: false, isFirstEpisode: false, isFinalEpisode: false, viaKeyStation: false, chId: 1, pid: 6, revision: 1, externalUpdatedAt: null }, detail: '' }],

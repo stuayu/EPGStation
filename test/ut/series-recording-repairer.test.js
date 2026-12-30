@@ -188,9 +188,9 @@ test('サブタイトルは作品辞書の値だけを、欠けている項目�
         link: { recordedId: 1, seriesId: 7, channelId: 10, episodeId: 50, broadcastId: null, airType: 'first', matchMethod: 'title', manualLock: false, confidence: 0.9, updatedAt: 500 },
     });
     await world.repairer.repair(1);
-    assert.deepEqual(world.calls.fillEpisodeMetadata, [{ id: 50, value: { title: '第三話' } }]);
-    // 放送回コメントなど話数共通の値は書かない
-    assert.equal(Object.keys(world.calls.fillEpisodeMetadata[0].value).join(','), 'title');
+    assert.deepEqual(world.calls.fillEpisodeMetadata, [{ id: 50, value: { title: '第三話', titleSyobocalKey: 'v1:100:1:3' } }]);
+    // 放送回コメントなど話数共通の値は書かない (書くのはサブタイトルとその由来キーだけ)
+    assert.equal(Object.keys(world.calls.fillEpisodeMetadata[0].value).join(','), 'title,titleSyobocalKey');
 });
 
 test('サブタイトルが既にある話数には触らない', async () => {

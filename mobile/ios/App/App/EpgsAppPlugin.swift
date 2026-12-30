@@ -23,7 +23,8 @@ final class EpgsAppPlugin: CAPInstancePlugin, CAPBridgedPlugin {
   /// - Parameters:
   ///   - onOpenConnectionSettings: 接続先の一覧を開くときに呼ぶ (main キューで実行される)
   ///   - onSwitchProfile: 接続先を切り替えるときに呼ぶ (main キューで実行される)。成功したら true
-  init(onOpenConnectionSettings: @escaping () -> Void, onSwitchProfile: @escaping (String) -> Bool) {
+  init(onOpenConnectionSettings: @escaping () -> Void, onSwitchProfile: @escaping (String) -> Bool)
+  {
     self.onOpenConnectionSettings = onOpenConnectionSettings
     self.onSwitchProfile = onSwitchProfile
     super.init()

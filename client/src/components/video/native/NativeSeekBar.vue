@@ -8,6 +8,7 @@
             </div>
             <span v-for="mark in chapterMarks" :key="mark.key" class="native-video-chapter" :style="{ left: `${mark.left}%` }" :title="mark.title || 'チャプター'"></span>
             <span class="native-video-thumb" aria-hidden="true" :style="{ left: `${progressPercent}%` }"></span>
+            <span v-if="sceneSearch !== null && dragValue !== null" class="native-video-scene-preview" aria-hidden="true" :style="scenePreviewStyle"></span>
             <input
                 class="native-video-input"
                 type="range"
@@ -24,8 +25,10 @@
 </template>
 
 <script lang="ts">
-import type { VideoChapter } from '../../../../../api';
+import type { VideoChapter, VideoSceneSearch } from '../../../../../api';
 import type { NativeSeekRange } from '@/util/NativeSeekBarUtil';
+import Util from '@/util/Util';
+import { getSceneFrameIndex } from '@/util/SceneSearchControls';
 import {
     computeBufferedRatio,
     computeChapterPositions,
@@ -67,6 +70,9 @@ class NativeSeekBar extends Vue {
     @Prop({ default: () => [] })
     public chapters!: VideoChapter[];
 
+    @Prop({ default: null })
+    public sceneSearch!: VideoSceneSearch | null;
+
     /** バッファ済みの終端位置 (秒) */
     @Prop({ default: 0 })
     public bufferedEnd!: number;
@@ -96,6 +102,21 @@ class NativeSeekBar extends Vue {
 
     public get progressPercent(): number {
         return computeProgressRatio(this.shownPosition, this.totalDuration) * 100;
+    }
+
+    public get scenePreviewStyle(): Record<string, string> {
+        const search = this.sceneSearch;
+        if (search === null || this.dragValue === null) return {};
+        const index = getSceneFrameIndex(this.dragValue, search);
+        const column = index % search.columns;
+        const row = Math.floor(index / search.columns);
+        const tileUrl = `${window.location.origin}${Util.getSubDirectory()}${search.tileUrl}`;
+        return {
+            left: `max(4px, min(calc(${computeProgressRatio(this.dragValue, this.totalDuration) * 100}% - 80px), calc(100% - 164px)))`,
+            backgroundImage: `url("${tileUrl}")`,
+            backgroundSize: `${search.columns * 160}px ${search.rows * 90}px`,
+            backgroundPosition: `-${column * 160}px -${row * 90}px`,
+        };
     }
 
     public get bufferedPercent(): number {

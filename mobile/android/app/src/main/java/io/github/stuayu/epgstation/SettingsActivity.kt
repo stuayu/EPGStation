@@ -39,9 +39,11 @@ class SettingsActivity : Activity() {
         ui = SettingsUi(this)
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         listBody = body
-        val bottom = ui.bottomBar(ui.primaryButton("接続先を追加") { ProfileEditActivity.start(this, null) })
+        val bottom =
+            ui.bottomBar(ui.primaryButton("接続先を追加") { ProfileEditActivity.start(this, null) })
         // アプリ内から開いたときだけ、戻るボタンを出す (ランチャーから開いたときの戻る先は無い)
-        val onBack: (() -> Unit)? = if (intent.getBooleanExtra(EXTRA_OPENED_FROM_APP, false)) ({ finish() }) else null
+        val onBack: (() -> Unit)? =
+            if (intent.getBooleanExtra(EXTRA_OPENED_FROM_APP, false)) ({ finish() }) else null
         setContentView(ui.screen("接続先", body, bottom, onBack))
     }
 
@@ -55,9 +57,7 @@ class SettingsActivity : Activity() {
         val body = listBody ?: return
         body.removeAllViews()
         if (list.profiles.isEmpty()) {
-            body.addView(
-                ui.card("接続先がありません", "下の「接続先を追加」から、EPGStation のサーバーを登録してください")
-            )
+            body.addView(ui.card("接続先がありません", "下の「接続先を追加」から、EPGStation のサーバーを登録してください"))
             return
         }
         list.profiles.forEach { body.addView(profileCard(it, it.id == list.selectedId)) }
@@ -77,13 +77,23 @@ class SettingsActivity : Activity() {
         )
         if (selected) titleRow.addView(ui.badge("使用中", ui.success))
         card.addView(titleRow)
-        card.addView(ui.text(profile.externalUrl + subDirectoryText(profile), 13f, ui.textSecondary).apply { setPadding(0, ui.dp(6), 0, 0) })
+        card.addView(
+            ui.text(profile.externalUrl + subDirectoryText(profile), 13f, ui.textSecondary).apply {
+                setPadding(0, ui.dp(6), 0, 0)
+            }
+        )
         if (profile.lanUrl.isNotEmpty()) {
-            card.addView(ui.text("LAN: ${profile.lanUrl}", 13f, ui.textSecondary).apply { setPadding(0, ui.dp(2), 0, 0) })
+            card.addView(
+                ui.text("LAN: ${profile.lanUrl}", 13f, ui.textSecondary).apply {
+                    setPadding(0, ui.dp(2), 0, 0)
+                }
+            )
         }
         val authLabel = authSummary(profile)
         if (authLabel != null) {
-            card.addView(ui.text(authLabel, 12f, ui.textSecondary).apply { setPadding(0, ui.dp(2), 0, 0) })
+            card.addView(
+                ui.text(authLabel, 12f, ui.textSecondary).apply { setPadding(0, ui.dp(2), 0, 0) }
+            )
         }
         val actions =
             LinearLayout(this).apply {
@@ -155,7 +165,6 @@ class SettingsActivity : Activity() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         )
     }
-
 
     companion object {
         /** アプリ内から開いたことを示す extra。ランチャー起動時の自動遷移を止める。 */

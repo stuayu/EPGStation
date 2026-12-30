@@ -5,6 +5,8 @@ import ConfigApiModel from './api/config/ConfigApiModel';
 import ISystemSettingApiModel from './api/config/ISystemSettingApiModel';
 import SystemSettingApiModel from './api/config/SystemSettingApiModel';
 import IConfigApiModel from './api/config/IConfigApiModel';
+import IAiAssistApiModel from './api/aiAssist/IAiAssistApiModel';
+import AiAssistApiModel from './api/aiAssist/AiAssistApiModel';
 import DropLogApiModel from './api/dropLog/DropLogApiModel';
 import IDropLogApiModel from './api/dropLog/IDropLogApiModel';
 import EncodeApiModel from './api/encode/EncodeApiModel';
@@ -17,6 +19,8 @@ import IRecordedApiModel from './api/recorded/IRecordedApiModel';
 import RecordedApiModel from './api/recorded/RecordedApiModel';
 import ISeriesApiModel from './api/series/ISeriesApiModel';
 import IAuthApiModel from './api/auth/IAuthApiModel';
+import IDownloadShareApiModel from './api/downloadShare/IDownloadShareApiModel';
+import DownloadShareApiModel from './api/downloadShare/DownloadShareApiModel';
 import AuthApiModel from './api/auth/AuthApiModel';
 import ISnsApiModel from './api/sns/ISnsApiModel';
 import ICaptureApiModel from './api/captures/ICaptureApiModel';
@@ -37,10 +41,14 @@ import IDlnaApiModel from './api/dlna/IDlnaApiModel';
 import DlnaApiModel from './api/dlna/DlnaApiModel';
 import ITransferApiModel from './api/transfer/ITransferApiModel';
 import TransferApiModel from './api/transfer/TransferApiModel';
+import IEdcbApiModel from './api/edcb/IEdcbApiModel';
+import EdcbApiModel from './api/edcb/EdcbApiModel';
 import IDlnaBrowseState from './state/dlna/IDlnaBrowseState';
 import DlnaBrowseState from './state/dlna/DlnaBrowseState';
 import ITransferJobState from './state/transfer/ITransferJobState';
 import TransferJobState from './state/transfer/TransferJobState';
+import IEdcbState from './state/edcb/IEdcbState';
+import EdcbState from './state/edcb/EdcbState';
 import IRecordingPresetApiModel from './api/recordingPreset/IRecordingPresetApiModel';
 import RecordingPresetApiModel from './api/recordingPreset/RecordingPresetApiModel';
 import IRecordingApiModel from './api/recording/IRecordingApiModel';
@@ -204,6 +212,7 @@ export default (container: Container): void => {
     container.bind<IRecordingResultsApiModel>('IRecordingResultsApiModel').to(RecordingResultsApiModel).inSingletonScope();
 
     container.bind<IConfigApiModel>('IConfigApiModel').to(ConfigApiModel).inSingletonScope();
+    container.bind<IAiAssistApiModel>('IAiAssistApiModel').to(AiAssistApiModel).inSingletonScope();
     container.bind<ISystemSettingApiModel>('ISystemSettingApiModel').to(SystemSettingApiModel).inSingletonScope();
 
     container.bind<IChannelsApiModel>('IChannelsApiModel').to(ChannelsApiModel).inSingletonScope();
@@ -221,6 +230,7 @@ export default (container: Container): void => {
     container.bind<ISeriesApiModel>('ISeriesApiModel').to(SeriesApiModel).inSingletonScope();
     container.bind<IUpdateApiModel>('IUpdateApiModel').to(UpdateApiModel).inSingletonScope();
     container.bind<IAuthApiModel>('IAuthApiModel').to(AuthApiModel).inSingletonScope();
+    container.bind<IDownloadShareApiModel>('IDownloadShareApiModel').to(DownloadShareApiModel).inSingletonScope();
     container.bind<ISnsApiModel>('ISnsApiModel').to(SnsApiModel).inSingletonScope();
 
     container.bind<ICaptureApiModel>('ICaptureApiModel').to(CaptureApiModel).inSingletonScope();
@@ -232,6 +242,8 @@ export default (container: Container): void => {
     container.bind<ITransferApiModel>('ITransferApiModel').to(TransferApiModel).inSingletonScope();
     container.bind<IDlnaBrowseState>('IDlnaBrowseState').to(DlnaBrowseState).inSingletonScope();
     container.bind<ITransferJobState>('ITransferJobState').to(TransferJobState).inSingletonScope();
+    container.bind<IEdcbApiModel>('IEdcbApiModel').to(EdcbApiModel).inSingletonScope();
+    container.bind<IEdcbState>('IEdcbState').to(EdcbState).inSingletonScope();
     container.bind<IRecordingPresetApiModel>('IRecordingPresetApiModel').to(RecordingPresetApiModel).inSingletonScope();
 
     container.bind<IRecordingApiModel>('IRecordingApiModel').to(RecordingApiModel).inSingletonScope();
@@ -326,7 +338,8 @@ export default (container: Container): void => {
 
     container.bind<IRecordedStreamingVideoState>('IRecordedStreamingVideoState').to(RecordedStreamingVideoState).inSingletonScope();
 
-    container.bind<IRecordedHLSStreamingVideoState>('IRecordedHLSStreamingVideoState').to(RecordedHLSStreamingVideoState).inSingletonScope();
+    // A view closing cannot stop or overwrite the next view's recording stream.
+    container.bind<IRecordedHLSStreamingVideoState>('IRecordedHLSStreamingVideoState').to(RecordedHLSStreamingVideoState);
 
     container.bind<ISendVideoFileToKodiState>('ISendVideoFileToKodiState').to(SendVideoFileToKodiState).inSingletonScope();
 

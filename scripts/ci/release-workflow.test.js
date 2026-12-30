@@ -49,6 +49,29 @@ test('Release の action はリポジトリ内の gh CLI に統一する (softpr
 
 test('再ビルド時は AI 規約と UI の成功をリリース検証で要求する', () => {
     const { verify } = jobs();
-    assert.match(verify, /needs: \[validate, build, test, governance, ui-test\]/);
+    assert.match(verify, /needs: \[validate, build, test, governance, ui-test, sidecar\]/);
     assert.match(verify, /needs\.governance\.result == 'success' && needs\.ui-test\.result == 'success'/);
+});
+
+test('再ビルド時は sidecar の成功を要求し、iOS の失敗では公開を止めない', () => {
+    const all = jobs();
+    assert.match(all.sidecar, /_sidecar\.yml/);
+    assert.match(all.verify, /needs\.sidecar\.result == 'success'/);
+    assert.match(all.publish, /needs\.android\.result == 'success'/);
+    assert.doesNotMatch(all.publish, /needs\.ios\.result == 'success'/);
+});
+
+test('再利用 workflow が要求する read 権限は、呼び出し側の job が許可している', () => {
+    // 許可が足りないと、Release はどの job も始めずに startup_failure になる (actionlint では検出できない)
+    const workflows = path.resolve(__dirname, '..', '..', '.github/workflows');
+    const top = /^permissions:\n((?:  .+\n)+)/m;
+    const scopes = block => (block?.match(/[a-z-]+: (?:read|write)/g) ?? []).map(entry => entry.split(':')[0]);
+    for (const [name, body] of Object.entries(jobs())) {
+        const called = /uses: \.\/\.github\/workflows\/([\w.-]+\.yml)/.exec(body);
+        if (!called) continue;
+        const required = scopes(top.exec(fs.readFileSync(path.join(workflows, called[1]), 'utf8'))?.[1]);
+        const own = /^    permissions:\n((?:      .+\n?)+)/m.exec(body)?.[1];
+        const granted = scopes(own ?? top.exec(text)?.[1]);
+        for (const scope of required) assert.ok(granted.includes(scope), `${name}: ${called[1]} needs ${scope}`);
+    }
 });

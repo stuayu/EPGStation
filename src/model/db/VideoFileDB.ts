@@ -1,3 +1,4 @@
+import { assertNoAutoEncodeHold } from './AutoEncodeRestoreGuard';
 import type { QueryRunner } from 'typeorm';
 import { withRestoreTransaction } from '../../DBRestoreUtil';
 import { inject, injectable } from 'inversify';
@@ -34,6 +35,7 @@ export default class VideoFileDB implements IVideoFileDB {
         try {
             await withRestoreTransaction(this.op, sharedRunner, async queryRunner => {
                 await queryRunner.manager.createQueryBuilder().delete().from(VideoFile).execute();
+                await assertNoAutoEncodeHold(queryRunner);
                 for (const item of items) await queryRunner.manager.insert(VideoFile, item);
             });
         } catch (error) {

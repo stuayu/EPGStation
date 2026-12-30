@@ -1,4 +1,6 @@
 import { Operation } from 'express-openapi';
+import IAuthModel from '../../../auth/IAuthModel';
+import { getRequestUserId } from '../../../auth/RequestUser';
 import IRecordingSessionApiModel from '../../../api/recorded/IRecordingSessionApiModel';
 import container from '../../../ModelContainer';
 import * as api from '../../api';
@@ -12,6 +14,10 @@ export const get: Operation = async (req, res) => {
         if (result === null) {
             api.responseError(res, { code: 404, message: 'RecordingSessionIsNotFound' });
             return;
+        }
+        if (result.continuationPreviewEnabled) {
+            const user = await getRequestUserId(req, container.get<IAuthModel>('IAuthModel'));
+            if (user === null) delete result.continuationPreviewEnabled;
         }
         api.responseJSON(res, 200, result);
     } catch (err: unknown) {

@@ -11,6 +11,8 @@ export type ToruRankingBroadcast = apid.ToruRankingBroadcast;
 export type ToruRankingResponse = apid.ToruRankingResponse;
 export type ToruStatusResponse = apid.ToruStatusResponse;
 export type ToruRefreshResponse = apid.ToruRefreshResponse;
+export type ToruConnectionTestRequest = apid.ToruConnectionTestRequest;
+export type ToruConnectionTestResponse = apid.ToruConnectionTestResponse;
 
 /** 放送波グループ (1: 地上デジタル / 2: BS / 5: 110度CS) */
 export type ToruGroupId = 1 | 2 | 5;
@@ -38,4 +40,5 @@ export interface ToruRankingQuery {
     regionId?: number;
     genre?: number;
     isFree?: boolean;
+    toruDisplayMode?: 'national' | 'local';
 }

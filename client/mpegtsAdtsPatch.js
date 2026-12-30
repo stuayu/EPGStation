@@ -45,13 +45,48 @@ function patchMpegtsSecondaryAudioPreference(source) {
     return source.replace(SECONDARY_AUDIO_INIT_SOURCE, SECONDARY_AUDIO_INIT_PATCH);
 }
 
+// ManagedMediaSource (iOS Safari) の初期化セグメント保留。
+// 元の実装は sourceopen でしか保留を処理しないため、streaming=false の間に届くと SourceBuffer が
+// 作られないまま映像が出ない。さらに sourceopen 時点で streaming=false だと、同じ配列へ積み直し続けて
+// 画面が固まる。startstreaming でも処理し、取り出してから処理して、積み直し時の二重登録を避ける。
+const MMS_INIT_PATCHES = [
+    [
+        'return this._pendingSourceBufferInit.push(e),void this._pendingSegments[e.type].push(e);',
+        'return this._pendingSourceBufferInit.push(e),void(t||this._pendingSegments[e.type].push(e));',
+    ],
+    [
+        'for(var e=this._pendingSourceBufferInit;e.length;){var t=e.shift();this.appendInitSegment(t,!0)}',
+        'for(var e=this._pendingSourceBufferInit.splice(0);e.length;){var t=e.shift();this.appendInitSegment(t,!0)}',
+    ],
+    [
+        'r.a.v(this.TAG,"ManagedMediaSource onStartStreaming"),this._emitter.emit(',
+        'r.a.v(this.TAG,"ManagedMediaSource onStartStreaming"),this._mediaSource&&"open"===this._mediaSource.readyState&&this._pendingSourceBufferInit.length>0&&(this._pendingSourceBufferInit.splice(0).forEach(function(e){this.appendInitSegment(e,!0)},this),this._hasPendingSegments()&&this._doAppendSegments()),this._emitter.emit(',
+    ],
+];
+
+/**
+ * mpegts.js の ManagedMediaSource で保留した初期化セグメントが失われないようにする。
+ * @param {string} source mpegts.js dist のソース
+ * @return {string} 置換後のソース
+ * @throws {Error} 置換元がちょうど1箇所でない場合
+ */
+function patchMpegtsManagedMediaSourceInit(source) {
+    return MMS_INIT_PATCHES.reduce((current, [target, patch]) => {
+        const matchCount = current.split(target).length - 1;
+        if (matchCount !== 1) {
+            throw new Error(`mpegts.js ManagedMediaSource patch target count must be 1, got ${matchCount}`);
+        }
+        return current.replace(target, () => patch);
+    }, source);
+}
+
 /**
  * EPGStation が mpegts.js dist に当てる置換をすべて適用する。
  * @param {string} source mpegts.js dist のソース
  * @return {string} 置換後のソース
  */
 function patchMpegtsDist(source) {
-    return patchMpegtsSecondaryAudioPreference(patchMpegtsAdtsParser(source));
+    return patchMpegtsManagedMediaSourceInit(patchMpegtsSecondaryAudioPreference(patchMpegtsAdtsParser(source)));
 }
 
 module.exports = {
@@ -62,4 +97,5 @@ module.exports = {
     patchMpegtsAdtsParser,
     patchMpegtsSecondaryAudioPreference,
     patchMpegtsDist,
+    patchMpegtsManagedMediaSourceInit,
 };

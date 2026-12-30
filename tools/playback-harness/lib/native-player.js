@@ -187,10 +187,10 @@ const mockResponse = (url, method, state) => {
     if (pathname.endsWith('/api/auth')) return json(AUTH);
     if (pathname.endsWith('/api/channels')) return json([CHANNEL]);
     if (pathname.endsWith('/api/version')) return json({ version: '2.14.0-stuayu' });
-    if (pathname.endsWith('/api/status')) return json({});
+    if (pathname.endsWith('/api/status')) return json({ mirakurun: { isAlive: true, checkedAt: Date.now() } });
     if (pathname.endsWith('/api/update')) return json({ hasUpdate: false });
-    if (pathname.endsWith('/api/sns/accounts')) return json([]);
-    if (/\/api\/recorded\/1\/next-up$/.test(pathname)) return json({ items: [] });
+    if (pathname.endsWith('/api/sns/accounts')) return json({ items: [] });
+    if (/\/api\/recorded\/1\/next-up$/.test(pathname)) return json({ latest: [], currentSeriesId: null, hasMoreLatest: false });
     if (/\/api\/recorded\/1$/.test(pathname)) return json(RECORDED);
     if (/\/api\/series\//.test(pathname)) return json({ episodes: [], total: 0 });
     if (pathname.endsWith('/api/videos/1/playback-options')) return json(PLAYBACK_OPTIONS);
@@ -249,7 +249,12 @@ const openWatchPage = async (ctx, options, { native, device, hash }) => {
     const page = await context.newPage();
     const state = { streamfiles: [], hlsRequests: [], apiCalls: [] };
     const pageErrors = [];
-    page.on('pageerror', error => pageErrors.push(error.message.slice(0, 200)));
+    const uncaught = [];
+    page.on('pageerror', error => {
+        if (error.message === 'ResizeObserver loop completed with undelivered notifications.') return;
+        uncaught.push(error.message.slice(0, 200));
+        pageErrors.push(error.message.slice(0, 200));
+    });
     page.on('console', message => {
         if (message.type() === 'error' || isDebug(options)) pageErrors.push(`[console.${message.type()}] ${message.text().slice(0, 200)}`);
     });
@@ -267,7 +272,7 @@ const openWatchPage = async (ctx, options, { native, device, hash }) => {
     return {
         page,
         state,
-        pageErrors,
+        pageErrors, uncaught,
         apiCalls: state.apiCalls,
         close: async () => {
             await context.close().catch(() => {});
@@ -360,7 +365,7 @@ const checkBlackout = async (ctx, options) => {
                 finalRectDiffPx: lastSample === null || !Number.isFinite(lastSample.diff) ? 'no-rect-sent' : Number(lastSample.diff.toFixed(2)),
             },
             setRectCalls: data.rectLog.length,
-            pageErrors: session.pageErrors.length,
+            uncaught: session.uncaught.slice(0, 5), pageErrors: session.pageErrors.length,
             pageErrorHead: session.pageErrors.slice(0, 5),
         };
     } finally {
@@ -417,7 +422,7 @@ const measureLayout = async (ctx, options, native) => {
             fs.mkdirSync(options.shotDir, { recursive: true });
             await page.screenshot({ path: path.join(options.shotDir, `layout-${native ? 'native' : 'dplayer'}-${ctx.device.replace(/\s+/g, '')}-${ctx.browserName}.png`) });
         }
-        return { boxes, buttons: buttonsInfo, pageErrors: session.pageErrors.length };
+        return { boxes, buttons: buttonsInfo, uncaught: session.uncaught.slice(0, 5), pageErrors: session.pageErrors.length };
     } finally {
         await session.close();
     }
@@ -451,6 +456,7 @@ const checkLayout = async (ctx, options) => {
     const offscreenWeb = webLayout.buttons.filter(b => b.visible && !b.inViewport).length;
     const unclickableWeb = webLayout.buttons.filter(b => b.visible && !b.clickable).length;
     return {
+        uncaught: [...nativeLayout.uncaught, ...webLayout.uncaught],
         viewport: nativeLayout.boxes.viewport,
         native: nativeLayout.boxes,
         dplayer: webLayout.boxes,
@@ -564,7 +570,7 @@ const checkKeys = async (ctx, options) => {
             const r = el.getBoundingClientRect();
             return { aria: el.getAttribute('aria-label') || el.getAttribute('title') || '', inViewport: r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight };
         }));
-        return { cases, buttonsOffscreen: buttonsAll.filter(b => !b.inViewport).map(b => b.aria), pageErrors: session.pageErrors.length };
+        return { cases, buttonsOffscreen: buttonsAll.filter(b => !b.inViewport).map(b => b.aria), uncaught: session.uncaught.slice(0, 5), pageErrors: session.pageErrors.length };
     } finally {
         await session.close();
     }
@@ -620,7 +626,7 @@ const checkAutohide = async (ctx, options, native = true) => {
                 statusToolsVisibility: document.querySelector('.playback-status-tools') ? getComputedStyle(document.querySelector('.playback-status-tools')).visibility : null,
                 videoPaused: document.querySelector('video')?.paused ?? null,
             }));
-            return { device: ctx.device, browser: ctx.browserName, dplayerAfter4s: dp, pageErrors: session.pageErrors.length };
+            return { device: ctx.device, browser: ctx.browserName, dplayerAfter4s: dp, uncaught: session.uncaught.slice(0, 5), pageErrors: session.pageErrors.length };
         }
         await page.evaluate(() => {
             window.__setClock({ playing: true, positionSec: 100, durationSec: 1800 });
@@ -675,7 +681,7 @@ const checkAutohide = async (ctx, options, native = true) => {
                 nativeBarHiddenAfterTapThen4s: tappedThenHidden.nativeBar?.hidden ?? null,
                 statusToolsHiddenAfterTapThen4s: tappedThenHidden.statusTools?.hidden ?? null,
             },
-            pageErrors: session.pageErrors.length,
+            uncaught: session.uncaught.slice(0, 5), pageErrors: session.pageErrors.length,
             pageErrorHead: session.pageErrors.slice(0, 6),
 
         };
@@ -735,7 +741,10 @@ const nativePlayer = async options => {
     } finally {
         server.close();
     }
-    return result('native-player', passed, metrics);
+    // Console telemetry in this stub intentionally includes offline socket retries. Uncaught JS is never a pass.
+    const hasUncaught = node => !!node && typeof node === 'object' &&
+        ((Array.isArray(node.uncaught) && node.uncaught.length > 0) || Object.values(node).some(hasUncaught));
+    return result('native-player', passed && !hasUncaught(metrics), metrics);
 };
 
 module.exports = { nativePlayer, KEY_CASES, compareBoxes };

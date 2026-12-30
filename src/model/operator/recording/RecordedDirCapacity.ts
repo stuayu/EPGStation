@@ -26,6 +26,7 @@ export interface StorageFallbackConfig {
     defaultBitrate: number;
     // 設定で channelType によらず上書きするビットレート (bps)。未指定は null
     overrideBitrate: number | null;
+    probeTimeoutMs?: number;
 }
 
 /**
@@ -49,6 +50,7 @@ export const DEFAULT_STORAGE_FALLBACK_CONFIG: Readonly<StorageFallbackConfig> = 
     bitrate: DEFAULT_RECORDING_BITRATE,
     defaultBitrate: 19_000_000,
     overrideBitrate: null,
+    probeTimeoutMs: 3000,
 });
 
 const clampNumber = (value: unknown, fallback: number, min: number, max: number): number => {
@@ -78,12 +80,20 @@ export const resolveStorageFallbackConfig = (value: unknown): StorageFallbackCon
             ? Math.round(clampNumber(mbps, 0, 0.1, 500) * 1_000_000)
             : null;
 
+    const bitrate = { ...d.bitrate };
+    for (const type of ['GR', 'BS', 'CS', 'SKY', 'BS4K', 'CS4K']) {
+        const value = source[`storageBitrate${type}Mbps`];
+        if (typeof value === 'number' && Number.isFinite(value) && value >= 0.1 && value <= 500) {
+            bitrate[type] = Math.round(value * 1_000_000);
+        }
+    }
     return {
         enabled: source.storageFallbackEnabled !== false,
         marginBytes: Math.round(
             clampNumber(source.storageFallbackMarginMB, d.marginBytes / 1024 / 1024, 0, 1024 * 1024) * 1024 * 1024,
         ),
-        bitrate: { ...d.bitrate },
+        bitrate,
+        probeTimeoutMs: Math.round(clampNumber(source.storageProbeTimeoutMs, 3000, 100, 30000)),
         defaultBitrate: d.defaultBitrate,
         overrideBitrate: overrideBitrate,
     };
@@ -101,9 +111,12 @@ export const estimateRecordingDataBytes = (
     channelType: string,
     config: StorageFallbackConfig,
 ): number => {
-    const bitrate = config.overrideBitrate ?? config.bitrate[channelType] ?? config.defaultBitrate;
+    const bitrate =
+        config.overrideBitrate ??
+        config.bitrate[/^NW\d+$/.test(channelType) ? 'GR' : channelType] ??
+        config.defaultBitrate;
     // 放送時間未定 (ProgramDuration が暫定値を入れる) や異常値でも負にはしない
-    const durationSec = Math.max(0, durationMs) / 1000;
+    const durationSec = Number.isFinite(durationMs) ? Math.max(0, durationMs) / 1000 : 0;
 
     return Math.round((durationSec * bitrate) / 8);
 };
@@ -125,6 +138,7 @@ export interface DirCandidate {
     dir: RecordedDirInfo;
     // 空き容量 (byte)。取得できなかった場合は null
     freeBytes: number | null;
+    filesystemKey?: string;
 }
 
 export type DirSelectionReason =
@@ -154,14 +168,23 @@ export interface DirSelection {
  * @param requiredBytes: number 必要バイト数
  * @return DirSelection | null 候補が空の場合は null
  */
-export const selectRecordedDir = (candidates: DirCandidate[], requiredBytes: number): DirSelection | null => {
+export const selectRecordedDir = (
+    candidates: DirCandidate[],
+    requiredBytes: number,
+    marginBytes = 0,
+): DirSelection | null => {
+    const known = (value: number | null): value is number => value !== null && Number.isFinite(value) && value >= 0;
     if (candidates.length === 0) {
         return null;
     }
 
     for (let i = 0; i < candidates.length; i++) {
         const c = candidates[i];
-        if (c.freeBytes !== null && c.freeBytes >= requiredBytes) {
+        const threshold = c.dir.limitThreshold;
+        const floor =
+            typeof threshold === 'number' && Number.isFinite(threshold) ? Math.max(0, threshold) * 1024 * 1024 : 0;
+        const required = requiredBytes + Math.max(0, floor - marginBytes);
+        if (known(c.freeBytes) && c.freeBytes >= required) {
             return {
                 dir: c.dir,
                 reason: i === 0 ? 'primary' : 'fallback',
@@ -171,7 +194,7 @@ export const selectRecordedDir = (candidates: DirCandidate[], requiredBytes: num
     }
 
     // 空き容量を 1 つも取得できなかった場合は判断材料が無いので第一候補のまま進める
-    const measured = candidates.filter(c => c.freeBytes !== null);
+    const measured = candidates.filter(c => known(c.freeBytes));
     if (measured.length === 0) {
         return { dir: candidates[0].dir, reason: 'unknown', freeBytes: null };
     }
@@ -190,6 +213,7 @@ export interface CapacitySimulationReserve {
     channelType: string;
     isSkip?: boolean;
     isConflict?: boolean;
+    isOverlap?: boolean;
     plannedTunerIndex?: number | null;
     startMarginMs?: number;
     endMarginMs?: number;
@@ -216,12 +240,22 @@ export const simulateRecordedDirCapacity = (
     config: StorageFallbackConfig,
 ): CapacitySimulationResult => {
     const remaining = dirs.map(candidate => ({ ...candidate }));
+    const key = (candidate: DirCandidate): string => candidate.filesystemKey ?? candidate.dir.path;
+    // 同一filesystemの別名ディレクトリは同じ空きを消費する。取得不能な候補は未知のままにする。
+    const groupFree = new Map<string, number>();
+    for (const candidate of remaining) {
+        if (candidate.freeBytes === null || !Number.isFinite(candidate.freeBytes) || candidate.freeBytes < 0) continue;
+        groupFree.set(key(candidate), Math.min(groupFree.get(key(candidate)) ?? Infinity, candidate.freeBytes));
+    }
+    for (const candidate of remaining) {
+        if (candidate.freeBytes !== null) candidate.freeBytes = groupFree.get(key(candidate)) ?? null;
+    }
     const reservedEstimatedSize: Record<string, number> = Object.fromEntries(dirs.map(c => [c.dir.name, 0]));
     let firstInsufficientReserve: CapacitySimulationResult['firstInsufficientReserve'] = null;
     const firstInsufficientReserveByDir: CapacitySimulationResult['firstInsufficientReserveByDir'] = {};
 
     for (const reserve of [...reserves].sort((a, b) => a.startAt - b.startAt)) {
-        if (reserve.isSkip === true || reserve.isConflict === true) continue;
+        if (reserve.isSkip === true || reserve.isConflict === true || reserve.isOverlap === true) continue;
         const durationMs = Math.max(
             0,
             reserve.endAt -
@@ -241,6 +275,7 @@ export const simulateRecordedDirCapacity = (
         const selection = selectRecordedDir(
             config.enabled === false ? candidates.slice(0, 1) : candidates,
             selectionSize,
+            config.marginBytes,
         );
         if (selection === null) continue;
         const name = selection.dir.name;
@@ -256,8 +291,13 @@ export const simulateRecordedDirCapacity = (
             };
         }
         const target = remaining.find(candidate => candidate.dir.path === selection.dir.path);
-        if (target?.freeBytes !== null && typeof target?.freeBytes === 'number')
-            target.freeBytes = Math.max(0, target.freeBytes - selectionSize);
+        if (target !== undefined) {
+            for (const candidate of remaining) {
+                if (key(candidate) === key(target) && candidate.freeBytes !== null) {
+                    candidate.freeBytes = Math.max(0, candidate.freeBytes - displaySize);
+                }
+            }
+        }
     }
 
     return { reservedEstimatedSize, firstInsufficientReserve, firstInsufficientReserveByDir };

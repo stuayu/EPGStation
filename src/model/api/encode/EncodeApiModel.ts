@@ -33,9 +33,18 @@ export default class EncodeApiModel implements IEncodeApiModel {
      * @return Promise<apid.EncodeInfo>
      */
     public async getAll(isHalfWidth: boolean): Promise<apid.EncodeInfo> {
+        const automatic: apid.AutoEncodeStatus | undefined = await this.recordedDB
+            .autoEncodeStatus?.()
+            .catch(() => ({ pending: 0, accepted: 0, review: 0, unknown: true }));
+        const extra =
+            automatic && (automatic.pending || automatic.accepted || automatic.review || automatic.unknown)
+                ? { autoHandoff: automatic }
+                : {};
+        if (this.encodeManage.isQueueHeld?.()) return { ...extra, runningItems: [], waitItems: [], restoreHeld: true };
         const info = this.encodeManage.getEncodeInfo();
         if (info.runningQueue.length === 0 && info.waitQueue.length === 0) {
             return {
+                ...extra,
                 runningItems: [],
                 waitItems: [],
             };
@@ -61,6 +70,7 @@ export default class EncodeApiModel implements IEncodeApiModel {
 
         // 結果格納
         const result: apid.EncodeInfo = {
+            ...extra,
             runningItems: [],
             waitItems: [],
         };

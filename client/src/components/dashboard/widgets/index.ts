@@ -1,5 +1,6 @@
 import type { Component } from 'vue';
 import ContinueWatchingWidget from './ContinueWatchingWidget.vue';
+import EdcbActivityWidget from './EdcbActivityWidget.vue';
 import FeaturedProgramsWidget from './FeaturedProgramsWidget.vue';
 import ToruRankingWidget from './ToruRankingWidget.vue';
 import FollowedSeriesWidget from './FollowedSeriesWidget.vue';
@@ -11,10 +12,12 @@ import RecordingWidget from './RecordingWidget.vue';
 import ReserveConflictsWidget from './ReserveConflictsWidget.vue';
 import ReservesWidget from './ReservesWidget.vue';
 import SavedSearchesWidget from './SavedSearchesWidget.vue';
+import NewProgramsWidget from './NewProgramsWidget.vue';
 import SectionWidget from './SectionWidget.vue';
 import StorageWidget from './StorageWidget.vue';
 import SystemStatusWidget from './SystemStatusWidget.vue';
 import UpcomingProgramsWidget from './UpcomingProgramsWidget.vue';
+import ViewRankingWidget from './ViewRankingWidget.vue';
 import { DashboardWidgetKind } from './widgetSettings';
 
 /**
@@ -35,9 +38,12 @@ export const DASHBOARD_WIDGET_COMPONENTS: { [K in DashboardWidgetKind]: Componen
     section: SectionWidget,
     quickAccess: QuickAccessWidget,
     systemStatus: SystemStatusWidget,
+    edcbActivity: EdcbActivityWidget,
     onAirPrograms: OnAirProgramsWidget,
     upcomingPrograms: UpcomingProgramsWidget,
     savedSearches: SavedSearchesWidget,
+    newPrograms: NewProgramsWidget,
+    viewRanking: ViewRankingWidget,
 };
 
 /**
@@ -57,7 +63,10 @@ export const DASHBOARD_WIDGET_TITLES: { [K in DashboardWidgetKind]: string } = {
     section: '',
     quickAccess: 'クイックアクセス',
     systemStatus: 'システムステータス',
+    edcbActivity: 'EDCB の状況',
     onAirPrograms: '放映中の番組',
     upcomingPrograms: '放送予定の番組',
     savedSearches: '保存した検索',
+    newPrograms: '新番組',
+    viewRanking: '視聴数ランキング',
 };

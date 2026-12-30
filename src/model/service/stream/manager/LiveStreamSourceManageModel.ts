@@ -46,6 +46,8 @@ interface SharedSource {
     samples: { time: number; bytes: number }[];
     bufferLimit: number;
     onData: (chunk: Buffer) => void;
+    /** 配信中の受信停止を監視するタイマー */
+    watchdog: ReturnType<typeof setInterval> | null;
 }
 
 /** バックエンドごとの候補失敗 (open 内で次の候補へ進んだ記録) */
@@ -97,6 +99,9 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
     private static readonly MAX_PENDING_BYTES = 32 * MIB;
     private static readonly FIRST_DATA_TIMEOUT_MS = 10 * 1000;
     private static readonly SOURCE_STALLED_MS = 5 * 1000;
+    /** 配信中の上流をこの時間データが来なければサーバ側から閉じる (一時的な受信の途切れでは閉じない長さ) */
+    private static readonly SOURCE_ABANDON_MS = 10 * 1000;
+    private static readonly WATCHDOG_INTERVAL_MS = 1000;
     private static readonly SWITCH_MIN_INTERVAL_MS = 30 * 1000;
     private static readonly allBranches = new Map<
         Branch,
@@ -323,6 +328,7 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
         source.ready = true;
         this.sources.set(channelId, source);
         this.retainUpstream(source);
+        this.startWatchdog(source);
 
         return source;
     }
@@ -351,6 +357,7 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
             samples: [],
             bufferLimit: 32 * MIB,
             onData: (chunk: Buffer) => this.onSourceData(source, chunk),
+            watchdog: null,
         };
 
         stream.once('close', () => this.handleUpstreamClosed(source, 'upstream closed'));
@@ -367,6 +374,35 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
         stream.on('data', source.onData);
 
         return source;
+    }
+
+    /**
+     * 配信中の上流を監視し、データが来なくなったら閉じて枝を終了させる。
+     * 次の視聴開始を待つと、再生中の端末は無音の接続を掴んだままになる
+     * @param source: SharedSource
+     */
+    private startWatchdog(source: SharedSource): void {
+        let checkedAt = Date.now();
+        source.watchdog = setInterval(() => {
+            const now = Date.now();
+            // タイマー自体が遅れた回は、イベントループの停滞で受信が処理待ちの可能性があるので判定しない
+            const delayed = now - checkedAt >= LiveStreamSourceManageModel.WATCHDOG_INTERVAL_MS * 2;
+            checkedAt = now;
+            if (delayed || now - source.lastDataAt < LiveStreamSourceManageModel.SOURCE_ABANDON_MS) return;
+
+            this.log.stream.warn(
+                `live source has no data: ${source.channelId} (backend: ${source.backendId}, ` +
+                    `${source.firstDataAt === null ? 'never received' : 'stopped'})`,
+            );
+            this.handleUpstreamClosed(source, 'upstream stalled');
+            source.stream.destroy();
+        }, LiveStreamSourceManageModel.WATCHDOG_INTERVAL_MS);
+        source.watchdog.unref?.();
+    }
+
+    private stopWatchdog(source: SharedSource): void {
+        if (source.watchdog !== null) clearInterval(source.watchdog);
+        source.watchdog = null;
     }
 
     /**
@@ -475,6 +511,7 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
             return;
         }
         source.closed = true;
+        this.stopWatchdog(source);
         source.stream.removeListener('data', source.onData);
         if (this.sources.get(source.channelId) === source) {
             this.sources.delete(source.channelId);
@@ -528,6 +565,7 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
         }
 
         source.closed = true;
+        this.stopWatchdog(source);
         source.stream.removeListener('data', source.onData);
         if (this.sources.get(source.channelId) === source) {
             this.sources.delete(source.channelId);

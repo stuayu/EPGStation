@@ -104,6 +104,8 @@
                         <!-- 数値 -->
                         <v-text-field
                             v-else-if="field.type === 'number'"
+                            :min="field.minimum"
+                            :max="field.maximum"
                             :model-value="valueOf(field)"
                             type="number"
                             :label="field.label"
@@ -145,6 +147,14 @@
                             <v-btn v-if="isOverridden(field)" size="x-small" variant="text" @click="resetField(field)">config.yml の値に戻す</v-btn>
                         </div>
                     </div>
+                    <!-- トル数: 保存前の入力値で接続を試す (値は保存しない) -->
+                    <div v-if="section.key === 'torne'" class="mt-2 mb-3">
+                        <div class="d-flex align-center ga-2 flex-wrap">
+                            <v-btn variant="outlined" color="primary" :loading="toruTesting" :disabled="toruTesting" @click="runToruConnectionTest">接続テスト</v-btn>
+                            <span class="text-caption text-grey">入力中の値で 1 回だけ試します。値は保存されず、伏せ字の項目は保存済みの値を使います。</span>
+                        </div>
+                        <v-alert v-if="toruTestResult !== null" :type="toruTestResult.type" density="compact" class="mt-2">{{ toruTestResult.text }}</v-alert>
+                    </div>
                 </template>
             </v-expansion-panel>
 
@@ -156,9 +166,11 @@
                         <v-chip size="x-small" color="warning" variant="flat">要再起動</v-chip>
                         <v-btn v-if="isKeyOverridden('recorded')" size="x-small" variant="text" @click="resetKey('recorded')">config.yml の値に戻す</v-btn>
                     </div>
-                    <div v-for="(dir, index) in recordedDirs" :key="index" class="d-flex ga-2 mb-2 align-start">
+                    <div v-for="(dir, index) in recordedDirs" :key="index" class="d-flex ga-2 mb-2 align-start flex-wrap">
                         <v-text-field v-model="dir.name" label="名前" density="compact" hide-details style="max-width: 180px"></v-text-field>
                         <v-text-field v-model="dir.path" label="パス" density="compact" hide-details></v-text-field>
+                        <v-text-field v-model="dir.mountMarker" label="マウント確認ファイル名 (任意)"
+                            density="compact" hide-details clearable></v-text-field>
                         <v-text-field
                             v-model.number="dir.limitThreshold"
                             type="number"
@@ -242,8 +254,10 @@
 import container from '@/model/ModelContainer';
 import ISystemSettingApiModel from '@/model/api/config/ISystemSettingApiModel';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
+import IToruApiModel from '@/model/api/toru/IToruApiModel';
 import StreamProfileEditor from '@/components/settings/StreamProfileEditor.vue';
 import { fieldsMatchingKeyword } from '@/util/ConfigSearchUtil.mjs';
+import { buildToruTestCredentials, describeToruTestError, describeToruTestResult } from '@/util/ToruConnectionTestUtil.mjs';
 import { Component, Prop, Vue, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../api';
 
@@ -394,6 +408,29 @@ class ConfigFormPanel extends Vue {
         } catch (err) {
             console.error(err);
             this.snackbarState.open({ color: 'error', text: '設定の取得に失敗しました' });
+        }
+    }
+
+    // トル数の接続テスト
+    toruTesting = false;
+    toruTestResult: { type: 'success' | 'error'; text: string } | null = null;
+    private toruApi = container.get<IToruApiModel>('IToruApiModel');
+
+    /**
+     * 保存前の入力値で Torne へ 1 回だけ接続を試す。結果は文言の種類だけを表示する
+     */
+    async runToruConnectionTest(): Promise<void> {
+        const torneFields = this.fields.find(f => f.key === 'torne')?.fields ?? [];
+        this.toruTesting = true;
+        try {
+            const body = buildToruTestCredentials(torneFields, field => this.valueOf(field as apid.ConfigSchemaFieldInfo));
+            this.toruTestResult = describeToruTestResult(await this.toruApi.testConnection(body));
+        } catch (err) {
+            // 例外の文面は表示しない (入力値・応答本文を含みうる)
+            const status = (err as { response?: { status?: number } } | null)?.response?.status ?? null;
+            this.toruTestResult = describeToruTestError(status);
+        } finally {
+            this.toruTesting = false;
         }
     }
 

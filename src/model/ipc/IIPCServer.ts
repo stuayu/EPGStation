@@ -1,5 +1,5 @@
-import { ChildProcess } from 'child_process';
 import * as apid from '../../../api';
+import { ChildProcess } from 'child_process';
 import { EitOnAirRecord } from '../api/schedule/EitOnAirResolver';
 import { TransferProgressEvent } from '../transfer/TransferTypes';
 
@@ -27,9 +27,10 @@ export default interface IIPCServer {
         notificationTargetCount: number,
     ): void;
     notifyEitPresent(channelId: number, event: EitOnAirRecord): void;
-    setEncode(addOption: apid.AddEncodeProgramOption): void;
     /** Service から受け取ったエンコード・配信状況を返す */
+    setDirectEncode(addOption: apid.AddEncodeProgramOption): void;
     getPowerActivity(): {
+        encodeRecordedIds?: number[];
         encodeRunningCount: number;
         encodeWaitingCount: number;
         liveStreamCount: number;

@@ -5,6 +5,8 @@
 
 # ===== 基本設定 =====
 # EPGStation の Web 画面を開くポート。通常は 8888 のまま使う。別アプリと重なる場合だけ変更。
+# localhost のみでWeb/Socket.IOを受け付ける。認証や他サービスの公開設定とは別。再起動時に適用。
+# listenLoopbackOnly: true
 port: 8888
 # mirakurunPath は unix socket, named pipe (Windows), http, https の URL が指定可能
 # https 例: mirakurunPath: https://mirakurun.example.com
@@ -70,7 +72,8 @@ dbtype: sqlite
 #     - '/hoge/regexp.dylib'
 #   regexp: true
 
-# PostgreSQL は現行ビルドでは使えない。
+# PostgreSQL を使う場合は、下の dbtype と postgres の例を有効にする (17 以降で確認)。
+# 空のデータベースを用意すれば起動時に表を作る。SQLite / MySQL のデータは移行されない。
 # dbtype: postgres
 # postgres:
 #     host: localhost
@@ -112,14 +115,35 @@ dbtype: sqlite
 # その取りこぼしを定期的に回収するための保険です。
 #epgFullRefreshIntervalTime: 360
 #epgPolling:
+#  # true は部分応答で取得範囲外の番組を残す (既定 false)
+#  preserveUncovered: false
 #  enabled: true
 #  intervalSec: 60
 #  maxChannels: 8
+#  # 以下の requestTimeoutMs / fullRefreshRetrySec / cycleBudgetMs / silentStreamPollingSec は
+#  # 未指定なら無効 (期限・抑制を設けない)。必要な場合だけ指定する。値は指定例
+#  requestTimeoutMs: 10000
+#  fullRequestTimeoutMs: 600000
+#  silentDisconnectThreshold: 2
+#  fullRefreshRetrySec: 60
+#  cycleBudgetMs: 30000
+#  silentStreamPollingSec: 300
+#  periodicRefreshStartHour: 0
+#  periodicRefreshEndHour: 0
+#  periodicRefreshWeekdays: [0, 1, 2, 3, 4, 5, 6]
+#  periodicQuietBeforeRecordingSec: 0
 
 # ===== EPG 更新 =====
 # 予約の競合判定・チューナー割当方式 (legacy / planner)。既定 planner
 # reservation:
 #   scheduler: planner
+#   samePriorityOrder: earlier # earlier / later
+#   tunerHandoffMaxTailLossSec: 15
+#   tunerHandoffEpgTimeoutMs: 3000
+#   allowedHeadLossSec: 15
+#   onAirReserveWindowMinutes: 15
+#   broadcastStatusFallbackTtlSec: 300
+#   broadcastStatusFallbackTimeoutMs: 3000
 
 # 省電力 (録画等がなく、次の予約まで十分な時間がある場合に PC を休止)。既定無効
 # power:
@@ -190,6 +214,7 @@ dbtype: sqlite
 recorded:
     - name: recorded
       path: '%ROOT%/recorded'
+      # mountMarker: .epgstation-volume # マウント先に事前作成した確認用ファイル名
 
 # 録画中の一時保存先。録画完了後に recorded へ移動する (省略時は recorded と同じ場所)
 # recordedTmp: '%ROOT%/recorded'
@@ -218,6 +243,17 @@ recorded:
 # importWatchMissingGraceSec: 3600 # delete のとき、無くなってから登録を削除するまでの猶予 (秒)。共有フォルダーの一時的な切断への安全装置
 # importWatchOnDirRemoved: keep # importDirs から外したとき。keep: 「設定から外れた」の印を付けて残す / delete: 猶予の後に登録だけを削除する
 
+# ===== EDCB 連携 =====
+# EDCB サーバのベース URL (読み取り専用。EDCB へは GET だけを送ります)。
+# 未設定 (コメントアウトのまま) だと EDCB API (/api/edcb/*) は 503 を返します。http / https のみ
+# edcb:
+#     url: 'http://192.168.0.10:5510'
+#     showReserves: false # EDCB の予約を画面に表示するか (既定 false)
+#     allowImport: false # EDCB の予約を EPGStation に取り込むかを許可するか (既定 false)。取り込むと同じ番組が二重録画になる。EDCB の予約を EPGStation に引き継ぐ用途のみ有効にする
+#     ctrlUrl: 'tcp://127.0.0.1:4510' # EDCB の TCP 接続先 (予約の制御 (追加・変更・削除) でのみ使う)。EDCB 側 (EpgTimerSrv) で TCP/IP サーバを有効にする必要がある
+#     allowControl: true # EDCB の予約の操作 (追加・変更・削除) を許可するか (既定 true。ctrlUrl 設定時のみ有効)。false のとき制御 API は EDCB へ一切接続せず 403 を返す。制御は本番の予約に直接影響する
+#     dropSyncIntervalMin: 0 # EDCB のドロップ情報を自動で同期する間隔 (分)。0 は無効 (既定)、1 以上で有効 (5〜1440 分に丸める)。既にあるドロップ情報は上書きしない
+
 # thumbnail: '%ROOT%/thumbnail'
 # thumbnailSize: 480x270
 # thumbnailPosition: 5
@@ -227,6 +263,31 @@ recorded:
 # thumbnailSearchDuration: 1200 # 録画先頭から候補を探す秒数。0 で全編
 # thumbnailStorageRoot: '%ROOT%/thumbnail'
 # thumbnailPosterWidth: 1280
+
+# 録画後の重い解析。Whisper/OCR はローカルの外部プログラムを引数配列で起動する。
+# enabled は既定 false。先に短い録画 1 本で試験し、番組長の半分以内で終わった拠点だけ有効にする。
+# コマンドと引数は config.yml 専用で、画面や API から変更できない。
+# heavyAnalysis:
+#     windowStart: '01:00' # 実行時間帯 (サーバーのローカル時刻、開始を含む)
+#     windowEnd: '06:00' # 終了を含まない。開始と同じ時刻なら終日
+#     recordingStartGuardMinutes: 15 # 予約開始が近いときは待つ
+#     maxActiveRecordings: 0 # 録画中を許す最大件数。0 は録画中に実行しない
+#     d1:
+#         enabled: false
+#         command: '' # whisper.cpp whisper-cli または faster-whisper CLI の実行ファイル
+#         args: [] # 例: ['-m', '/models/ggml.bin', '-f', '%INPUT%', '-osrt', '-of', '%OUTPUT%']
+#     d2:
+#         enabled: false
+#         command: '' # 例: tesseract
+#         args: ['%INPUT%', 'stdout']
+#         programGenres: [0, 2] # ニュース・報道 (0)、情報・ワイドショー (2)
+
+# 字幕索引・シーンタイルがない過去録画を夜間に新しい順で少しずつ処理する
+# analysisBackfill:
+#     enabled: false # 既定無効
+#     windowStart: '02:00' # サーバーのローカル時刻。開始を含む
+#     windowEnd: '05:00' # 終了を含まない。時間帯を過ぎたら次の録画を始めない
+#     maxPerNight: 20 # 1 夜の最大試行数。失敗した録画も含む
 
 # ===== サムネイル =====
 # サムネイル生成時に実行されるコマンド
@@ -928,6 +989,11 @@ stream:
 # HLS 配信時に使用される一時領域 (省略時 EPGStation 直下の data/streamfiles ディレクトリ)
 # streamFilePath: '%ROOT%/data/streamfiles'
 
+# ライブ HLS の巻き戻し保持時間 (分)。0 は無効 (既定の in-memory LL-HLS)、最大 30 分。
+# streamFilePath の空きが 5 GiB 未満、または容量を確認できない場合は通常の低遅延配信へ戻る。
+# ライブ視聴終了時にこの視聴用の HLS ファイルを削除する。
+# liveTimeshiftMinutes: 0
+
 # 配信先 kodi 設定
 # kodiHosts:
 #     - name: 'livingroom'
@@ -993,6 +1059,29 @@ stream:
 #     friendlyName: EPGStation
 #     # 待受する LAN 側 IPv4 (省略時は安全な宅内 IPv4 が一つのときだけ起動。0.0.0.0 は不可)
 #     # interface: 192.168.0.10
+#     # ライブの TS に、覚えた番組情報・局名・ロゴ・時刻の表を差し込む。既定 true (テレビの番組情報・ロゴ表示を早める)。
+#     # false で放送波の TS をそのまま渡します
+#     # liveSi: true
+#     # liveSi 有効時、配信する SDT・EIT を「1 サービスだけの TS」の形に整える (他のサービスを除き、現在の番組を実行中にする)。既定 true
+#     # liveSiNormalize: true
+#     # liveSi 有効時の SI の形。sit (既定) は Panasonic のレコーダーと同じ部分 TS (番組情報を SIT に入れ、NIT・SDT・EIT・時刻を除く)。
+#     # broadcast は放送波の SI を整えて渡す (上の liveSiNormalize が効く)
+#     # liveSiFormat: sit
+#     # DTCP-IP が使えるときにも、暗号化なしの res を一覧へ出す。既定 false (保護付きだけを出す)。
+#     # DTCP-IP が使えないとき (無効・認証情報なし・起動失敗) は、再生できるよう暗号化なしを常に出します
+#     # showUnencrypted: false
+#     # 機器記述へ DMS-1.50 / JLabs SERVER-1.0 の宣言を足す (REGZA の互換確認用)。既定 false。規格の適合試験は行っていません
+#     # compatDeclarations: false
+#     # DLNA の要求 (経路・Host・UA・SOAP 本文・応答) を system.log に出す診断モード。既定 false
+#     # trace: false
+#     # DTCP-IP 保護配信。許諾済みの認証情報を、EPGStation を動かすプロセスの環境変数
+#     # DTCP_SOURCE_CERTIFICATE / DTCP_SOURCE_PRIVATE_KEY (16 進) に設定したときだけ動きます (設定ファイルへは書きません)。
+#     # 既定 false。false か認証情報が無いときは、暗号化なしの配信 (タイムスタンプ付き TS) だけを出します
+#     # dtcpSource:
+#     #     enabled: false
+#     #     interface: 192.168.0.10  # テレビへ広告する宅内 IPv4 (必須)
+#     #     akePort: 8300            # 認証の待受ポート (省略時は空きポート。ファイアウォールの許可には固定を推奨)
+#     #     httpPort: 8301           # 暗号化ストリームの待受ポート (同上)
 
 # 機能フラグ。**未指定の項目は有効**として扱われます。
 # 止めたい機能だけ false を書いてください (featureFlags 自体を省略すると全機能が有効)。
@@ -1034,6 +1123,15 @@ stream:
 #     resultRetentionDays: 90
 #     # 録画中に上流が切断した後、同じ録画へ再接続する (既定 true)
 #     reconnectEnabled: true
+#     reconnectInitialDelayMs: 500
+#     reconnectMaxDelayMs: 5000
+#     reconnectJitterPercent: 0
+#     reconnectFirstDataTimeoutMs: 10000
+#     reconnectStableMs: 30000
+#     reconnectGapLimit: 100
+#     streamSilenceTimeoutMs: 0
+#     streamQualityErrorPercent: 0
+#     writeBackpressureTimeoutMs: 0
 #     # 同一チャンネルで続く録画が上流接続を共有する (既定 true)
 #     shareUpstreamStream: true
 #     # programId 予約の取得方式 (既定 service。障害時の切り戻し用に program を指定可)
@@ -1045,6 +1143,10 @@ stream:
 #     # ストリーム開始後、最初のデータを待つ時間 (ms)。既定 5000
 #     firstDataTimeoutMs: 5000
 #     # チューナー異常時の再試行 (短間隔 → 長間隔)
+#     # 接続待ちの期限と、開始後の短周期再試行の猶予は未指定なら設けない (値は指定例)
+#     connectTimeoutMs: 10000
+#     tunerBusyGraceMs: 120000
+#     tunerBusyRetryIntervalMs: 2000
 #     errorFastRetryCount: 3
 #     errorFastRetryIntervalMs: 5000
 #     errorRetryCount: 27
@@ -1059,17 +1161,65 @@ stream:
 #     hardStartGateTimeoutMs: 300000
 #     # 放送中の番組の開始時刻が予約開始時刻よりこれ以上前なら「前の番組」とみなす (ms)。既定 120000
 #     startGateStartMarginMs: 120000
+#     # 終了時刻未定の計画延長幅 (分)。既定 30、5〜60
+#     undefinedDurationExtensionMinutes: 30
+#     # 計画終了の何秒前に延長を判定するか。既定 60、5〜240
+#     undefinedDurationExtensionLeadSec: 60
+#     # イベントリレー確認の先行時間 (秒)。既定 20、5〜300
+#     eventRelayCheckLeadSec: 20
+#     # イベントリレー時刻照合の許容差 (分)。既定 180、5〜360
+#     eventRelayTimeToleranceMinutes: 180
 #     # 予想録画サイズに対して空きが足りない場合、次の recorded へ振り替える (既定 true)
 #     storageFallbackEnabled: true
+#     # action: remove の保存先の自動削除を止める場合だけ false (既定は削除する)
+#     storageAutoDeleteEnabled: false
+#     storageCapacityLeaseEnabled: false
+#     # 録画終了時の fsync を必須にする (既定 false)
+#     storageFlushOnClose: true
+#     storageTmpMountMarker: .epgstation-volume
+#     storageTmpRequireCapacity: false
+#     storageTmpFallbackEnabled: false
+#     # 外部コマンドの期限。未指定は期限なし
+#     externalCommandTimeoutSec: 3600
+#     storageContinuationEnabled: false
+#     storageContinuationRestartEnabled: false
+#     storageContinuationProgramRestartEnabled: false
+#     storageContinuationReadEnabled: false
+#     storageContinuationPreviewEnabled: false # POSIX・認証有効限定、字幕なし・主音声のみ
+#     storageContinuationPreviewRouting: single-service # 単一またはstickyの確認が必要
+#     storageContinuationMergeEnabled: false
+#     storageContinuationMergeTimeoutSec: 3600
+#     storageContinuationDirectory: NAS2
+#     storagePublishRetryEnabled: false
+#     storagePublishRetryDirectory: NAS
+#     storagePublishRetryIntervalSec: 300
+#     # 別保存先再公開（POSIX、既定無効・証跡ID/SHA256/別保存先・回収許可falseが必須）
+#     storageRepublishEnabled: false
+#     storageRepublishReceiptId: 0
+#     storageRepublishSha256: ""
+#     storageRepublishDestinationDirectory: NAS2
+#     storageReclaimEnabled: false
+#     storageReclaimReceiptId: 0
+#     storageReclaimSha256: ""
+#     storageReclaimReviewMode: none
+#     # Drop 詳細ログの最大行数。未指定は無制限
+#     dropDetailLogLimit: 10000
 #     # 予想録画サイズに上乗せする余裕 (MB)。既定 3072
 #     storageFallbackMarginMB: 3072
 #     # 予想サイズ計算に使うビットレート (Mbps)。省略時は放送種別ごとの既定値 (GR 19 / BS 26 / CS・SKY 20 / 4K 40)
-#     storageFallbackBitrateMbps: 19
+#     storageFallbackBitrateMbps: 0
+#     storageProbeTimeoutMs: 3000
+#     storageBitrateGRMbps: 0
+#     storageBitrateBSMbps: 0
+#     storageBitrateCSMbps: 0
+#     storageBitrateSKYMbps: 0
+#     storageBitrateBS4KMbps: 0
+#     storageBitrateCS4KMbps: 0
 #     # 予約開始時刻の何秒前からチャンネルを開いて張り付くか。既定 120 (EDCB に倣い 2 分前)。マイナス不可
 #     prepRecSec: 120
 #     # 予約開始時刻の何秒前から実際に録画を開始するか。既定 5 (EDCB の既定値)。マイナス不可
 #     startMarginSec: 5
-#     # 予約終了時刻の何秒後まで実際に録画を続けるか。既定 5 (EDCB の既定値)。マイナス不可
+#     # 予約終了時刻の何秒後まで実際に録画を続けるか。既定 5 (EPGStation の既定値、EDCB は 2 秒)。マイナス不可
 #     endMarginSec: 5
 
 # Web UI / API のログイン認証。**既定で無効**です。
@@ -1087,6 +1237,17 @@ stream:
 #     # 設定変更・ユーザー管理・バージョン更新はシステム管理者としてのログインが必要です。
 #     # インターネットに公開している場合は false にしてください
 #     allowAnonymous: false
+#     # 録画共有リンク (既定無効)。専用プロキシ以外の転送ヘッダーは無視する。
+#     downloadShare:
+#         enabled: false
+#         trustedProxyIps: []
+#         notifyOnAutoRevoke: false
+#         maxTotalMbps: 0
+#         # busyTotalMbps: 50  # 録画・視聴時と負荷不明時の上限 (Mbps)、省略で無効
+#         # 複数Serviceの視聴・録画負荷を共有する場合のみ。全ノード同じepoch/メンバー/上限、memberだけ個別値。
+#         # loadCluster: { epoch: "<共同で生成したUUID>", member: "node-a", members: ["node-a","node-b"] }
+#         # 未報告・3秒超・別起動の同名メンバーは安全側の上限。世代交代は旧プロセスの終了確認後のみ。
+#         maxTotalConcurrent: 16
 #     # 2 人目以降のサインアップ (SSO での新規ユーザー作成) を許可するか。既定 true。
 #     # 最初にサインアップした人が自動でシステム管理者になり、以降は一般権限になります。
 #     # インターネットに公開している場合、false にして管理者が招待する運用を推奨します
@@ -1155,7 +1316,9 @@ stream:
 #     # 設定画面 (サーバー設定 > 連携) からも変更でき、そちらが優先される。
 #     # プロキシは元サービスと同じパス・クエリ・レスポンス形式をそのまま返すこと
 #     endpoints:
-#         syobocal: 'https://cal.syoboi.jp/db.php'
+#         # 既定は番組暦ミラー。JSON を優先し、失敗や取り込み途中は本家へ問い合わせる。
+#         # 本家だけを使う場合は 'https://cal.syoboi.jp/db.php'
+#         syobocal: 'https://bangumi.stuayu.com/db.php'
 #         annict: 'https://api.annict.com/graphql'
 #         wikidata: 'https://query.wikidata.org/sparql'
 #         fxtwitter: 'https://api.fxtwitter.com/'
@@ -1204,6 +1367,51 @@ stream:
 # 抽出精度・応答速度 (2〜6 秒) ともに良好。openai/gpt-oss-20b:free も可。
 # nvidia/nemotron-3-ultra-550b-a55b:free は書式指示に従わないことがあり非推奨。
 # なお OpenRouter のフリーモデルはほぼ reasoning 系なので maxTokens は既定 (2000) のままにすること
+
+# AI による自然文検索・番組要約・録画字幕への質問 (既定は全機能無効)。
+# 有効にした機能の入力だけを、各項目で指定した OpenAI 互換 Chat Completions API へ送る。
+# 音声・映像・画像・視聴履歴・ほかの録画・アカウント情報・EPGStation の資格情報は送信しない。
+# 録画に関する送信内容は選択した録画の番組情報と字幕索引だけ。音声の外部文字起こしは行わない。
+# 送信内容は画面の確認欄に表示され、AI の応答はテキストとして表示する。
+# aiAssist:
+#     # 1 日あたりの全機能の呼び出し上限。既定 20
+#     maxCallsPerDay: 20
+#     # 1 回に送る文字数の上限。番組情報・入力文を含む。既定 12000
+#     maxInputChars: 12000
+#     # 1 回に送る字幕の上限文字数。既定 10000
+#     maxCaptionChars: 10000
+#     # 認証が有効な環境で管理者以外のログイン利用者にも使わせる。既定 false
+#     allowNonAdmin: false
+#     naturalSearch:
+#         # 既定 false。利用者の自然文と局名・ジャンル名だけを条件変換 API へ送る
+#         enabled: false
+#         url: 'http://localhost:11434/v1'
+#         model: 'qwen2.5:7b-instruct'
+#         # apiKey: ''
+#         timeoutMs: 30000
+#     programSummary:
+#         # 既定 false。選択した番組の名前・説明・局名・放送日時を送る。録画の場合は字幕索引があれば抜粋も送る
+#         enabled: false
+#         url: 'http://localhost:11434/v1'
+#         model: 'qwen2.5:7b-instruct'
+#         # apiKey: ''
+#         timeoutMs: 30000
+#     recordedQuestion:
+#         # 既定 false。質問文と選択した録画 1 件の字幕索引を送る
+#         enabled: false
+#         url: 'http://localhost:11434/v1'
+#         model: 'qwen2.5:7b-instruct'
+#         # apiKey: ''
+#         timeoutMs: 30000
+#
+# 各機能の URL・モデル・API キー・タイムアウト・有効状態は環境変数でも指定でき、環境変数が優先される。
+# 例: EPGSTATION_AIASSIST_NATURAL_SEARCH_ENABLED=true
+#     EPGSTATION_AIASSIST_NATURAL_SEARCH_URL=https://example.invalid/v1
+#     EPGSTATION_AIASSIST_NATURAL_SEARCH_MODEL=model-name
+#     EPGSTATION_AIASSIST_NATURAL_SEARCH_API_KEY=secret
+#     EPGSTATION_AIASSIST_NATURAL_SEARCH_TIMEOUT_MS=30000
+# グローバル設定は EPGSTATION_AIASSIST_MAX_CALLS_PER_DAY / MAX_INPUT_CHARS / MAX_CAPTION_CHARS /
+# ALLOW_NON_ADMIN で指定する。API キーはブラウザーへ返さず、設定画面で保存した場合は暗号化する。
 
 # 既存録画の自動メタデータ修復 (話数・サブタイトル・放送回が欠けた録画を放送予定と作品辞書で補完。LLM は使わない)
 # seriesRepair:

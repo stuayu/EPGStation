@@ -202,7 +202,14 @@ test('経路の解決は表どおり (未定義は null、ID は数字だけ)', 
     assert.deepEqual(resolveDlnaRoute('/description.xml'), { kind: 'description' });
     assert.deepEqual(resolveDlnaRoute('/control/cm'), { kind: 'control', service: 'cm' });
     assert.deepEqual(resolveDlnaRoute('/event/cd'), { kind: 'event' });
-    assert.deepEqual(resolveDlnaRoute('/media/12'), { kind: 'media', videoFileId: 12 });
+    assert.deepEqual(resolveDlnaRoute('/media/12'), { kind: 'media', videoFileId: 12, tts: false });
+    assert.deepEqual(resolveDlnaRoute('/media/12.m2ts'), { kind: 'media', videoFileId: 12, tts: true });
+    for (const extension of ['.ts', '.mp4', '.m4v']) {
+        assert.deepEqual(resolveDlnaRoute(`/media/12${extension}`), { kind: 'media', videoFileId: 12, tts: false });
+    }
+    for (const bad of ['/media/12.', '/media/12.exe', '/media/12.ts.ts', '/media/.ts', '/media/012.ts']) {
+        assert.equal(resolveDlnaRoute(bad), null, bad);
+    }
     assert.deepEqual(resolveDlnaRoute('/thumb/3'), { kind: 'thumb', thumbnailId: 3 });
     for (const bad of ['/media/abc', '/media/0', '/media/1/2', '/thumb/', '/x.xml', '/cm.xml/', '/api/status']) {
         assert.equal(resolveDlnaRoute(bad), null, bad);
@@ -265,4 +272,28 @@ test('録画の MIME type は MP4 だけ video/mp4、それ以外は video/mpeg'
     assert.equal(dlnaMimeTypeForPath('/rec/a.mp4'), 'video/mp4');
     assert.equal(dlnaMimeTypeForPath('/rec/a.M4V'), 'video/mp4');
     assert.equal(dlnaMimeTypeForPath('/rec/a.ts'), 'video/mpeg');
+});
+
+test('ライブは .ts (188 バイト) と .m2ts (タイムスタンプ付き 192 バイト) を区別し、拡張子なしの旧 URI は .ts と同じ', () => {
+    const { resolveDlnaRoute } = require('../../dist/model/dlna/server/DlnaRoute');
+    assert.deepEqual(resolveDlnaRoute('/live/12.ts'), { kind: 'live', channelId: 12, tts: false });
+    assert.deepEqual(resolveDlnaRoute('/live/12'), { kind: 'live', channelId: 12, tts: false });
+    assert.deepEqual(resolveDlnaRoute('/live/12.m2ts'), { kind: 'live', channelId: 12, tts: true });
+    assert.equal(resolveDlnaRoute('/live/12.mp4'), null);
+    assert.equal(resolveDlnaRoute('/live/012.m2ts'), null);
+});
+
+test('機器記述の互換宣言 (compatDeclarations) は既定で出さず、有効にすると配信 (サーバー) の宣言だけを足す', () => {
+    const { buildDeviceDescription } = require('../../dist/model/dlna/server/DlnaDescriptionXml');
+    const base = { udn: 'uuid:test', friendlyName: 'EPGStation' };
+    const off = buildDeviceDescription(base);
+    assert.doesNotMatch(off, /X_DLNADOC|X_JLABS/);
+    const on = buildDeviceDescription({ ...base, compatDeclarations: true });
+    assert.match(on, /xmlns:jlabs="urn:schemas-jlabs-or-jp:device-1-0"/);
+    assert.match(on, /<dlna:X_DLNADOC>DMS-1\.50<\/dlna:X_DLNADOC>/);
+    assert.match(on, /<jlabs:X_JLABSDOC>SERVER-1\.0<\/jlabs:X_JLABSDOC><jlabs:X_JLABSCAP>serve-1\.0<\/jlabs:X_JLABSCAP>/);
+    // 録画・取り込み・Move は提供しないので宣言しない
+    assert.doesNotMatch(on, /REC-1|upload|dtcp-move|MOVE/i);
+    // UDN の後、serviceList の前に置く (UPnP の機器記述の順序を保つ)
+    assert.ok(on.indexOf('<UDN>') < on.indexOf('X_DLNADOC') && on.indexOf('X_JLABSCAP') < on.indexOf('<serviceList>'));
 });

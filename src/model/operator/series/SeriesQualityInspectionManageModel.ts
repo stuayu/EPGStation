@@ -2,6 +2,8 @@ import { inject, injectable } from 'inversify';
 import { isFeatureEnabled } from '../../FeatureFlags';
 import VideoQualityInspectionRecord from '../../../db/entities/VideoQualityInspection';
 import IAppSettingDB from '../../db/IAppSettingDB';
+import IVideoFileDB from '../../db/IVideoFileDB';
+import { withLocalVideoReference } from '../storage/LocalRecordingReference';
 import IVideoQualityInspectionDB, {
     QualityInspectionCandidateRow,
     QualityInspectionPatch,
@@ -84,6 +86,7 @@ export default class SeriesQualityInspectionManageModel implements ISeriesQualit
         @inject('IRecordingManageModel') recording: IRecordingManageModel,
         @inject('IIPCServerProvider') ipcProvider: IIPCServerProvider,
         @inject('IAppSettingDB') settingsDB: IAppSettingDB,
+        @inject('IVideoFileDB') private readonly videoFileDB: IVideoFileDB,
     ) {
         this.log = logger.getLogger();
         this.config = config;
@@ -267,6 +270,32 @@ export default class SeriesQualityInspectionManageModel implements ISeriesQualit
         settings: SeriesQualityInspectionSettings,
     ): Promise<boolean> {
         this.current.lastVideoFileId = row.videoFileId;
+        try {
+            return await withLocalVideoReference(this.videoFileDB, row.videoFileId, async () => {
+                const latest = await this.videoFileDB.findId(row.videoFileId);
+                if (
+                    latest === null ||
+                    latest.recordedId !== row.recordedId ||
+                    latest.parentDirectoryName !== row.parentDirectoryName ||
+                    latest.filePath !== row.filePath ||
+                    latest.type !== row.type
+                ) {
+                    this.current.skipped++;
+                    return false;
+                }
+                return this.processOneInner({ ...row, size: Number(latest.size) }, settings);
+            });
+        } catch (err) {
+            if (!(err instanceof Error) || err.message !== 'RecordingFileReferenceBusy') throw err;
+            this.current.skipped++;
+            return false;
+        }
+    }
+
+    private async processOneInner(
+        row: QualityInspectionCandidateRow,
+        settings: SeriesQualityInspectionSettings,
+    ): Promise<boolean> {
         const now = Date.now();
 
         try {

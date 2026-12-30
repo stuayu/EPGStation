@@ -274,3 +274,23 @@ test('エラー再試行の上限は fast + 通常の合計になる', () => {
     const over = decideRecordingRetry({ reason: 'error', errorRetryCount: limit, waitedMs: 0, config });
     assert.equal(over.retry, false, '上限に達したら諦める');
 });
+
+test('予約期限以後の再試行を全理由で打ち切る', () => {
+    for (const reason of ['error', 'waitingForEvent']) {
+        const base = { reason, errorRetryCount: 0, waitedMs: 0, config, backendUnavailable: true,
+            reserveStartAt: 1000, marginOverlap: true, deadlineAt: 3000 };
+        assert.deepEqual(decideRecordingRetry({ ...base, now: 3000 }), { retry: false, delayMs: 0 });
+        assert.deepEqual(decideRecordingRetry({ ...base, now: 2999 }), { retry: true, delayMs: 1 });
+    }
+});
+test('古いマージン競合は開始後猶予を超えると通常の回数制限へ戻る', () => {
+    const base = { reason: 'error', errorRetryCount: 99, waitedMs: 0, backendUnavailable: true,
+        config: resolveRecordingRetryConfig({ tunerBusyGraceMs: 120000 }), reserveStartAt: 1000, marginOverlap: true };
+    // 猶予を指定していない環境は、従来どおり上限なく短周期で確認する
+    assert.deepEqual(decideRecordingRetry({ ...base, config, now: 121000 }), { retry: true, delayMs: 2000 });
+    assert.deepEqual(decideRecordingRetry({ ...base, now: 120999 }), { retry: true, delayMs: 2000 });
+    assert.deepEqual(decideRecordingRetry({ ...base, now: 121000 }), { retry: false, delayMs: 0 });
+    const custom = resolveRecordingRetryConfig({ tunerBusyGraceMs: 0, tunerBusyRetryIntervalMs: 500 });
+    assert.deepEqual(decideRecordingRetry({ ...base, config: custom, now: 1000 }), { retry: false, delayMs: 0 });
+    assert.deepEqual(decideRecordingRetry({ ...base, config: custom, now: 999 }), { retry: true, delayMs: 500 });
+});

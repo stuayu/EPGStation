@@ -7,6 +7,7 @@ import IProgramDB from '../db/IProgramDB';
 import IChannelDB from '../db/IChannelDB';
 import IConfigFile from '../IConfigFile';
 import IConfiguration from '../IConfiguration';
+import { DirectEncodeMark } from '../service/encode/AutoEncodeHandoff';
 import ILogger from '../ILogger';
 import ILoggerModel from '../ILoggerModel';
 import INotificationDispatcher from '../notification/INotificationDispatcher';
@@ -33,6 +34,11 @@ import { decideRecordingFinishPolicy, RecordingResultStatus } from '../../util/R
 import IProgramReminderManageModel from '../operator/reminder/IProgramReminderManageModel';
 import ICmDetectionManageModel from '../operator/cmDetection/ICmDetectionManageModel';
 import ISeriesRepairManageModel from '../operator/series/ISeriesRepairManageModel';
+import IVideoUtil from '../api/video/IVideoUtil';
+import CaptionIndexJob, { isCaptionIndexableRecording } from '../recorded/caption/CaptionIndexJob';
+import { initializeCaptionIndexDB, listCaptionRecordedIds } from '../recorded/caption/CaptionIndexDB';
+import HeavyAnalysisManageModel from '../recorded/analysis/HeavyAnalysisManageModel';
+import { isCompletedRecording } from '../recorded/RecordingEligibility';
 
 @injectable()
 export default class EventSetter implements IEventSetter {
@@ -63,6 +69,8 @@ export default class EventSetter implements IEventSetter {
     private channelDB: IChannelDB;
     private programReminderManage: IProgramReminderManageModel;
     private seriesRepairManage: ISeriesRepairManageModel;
+    private captionIndexJob: CaptionIndexJob;
+    private heavyAnalysisManage?: HeavyAnalysisManageModel;
 
     private recordingUpdateQueue: Promise<void> = Promise.resolve();
 
@@ -97,6 +105,8 @@ export default class EventSetter implements IEventSetter {
         @inject('IProgramReminderManageModel') programReminderManage: IProgramReminderManageModel,
         @inject('ICmDetectionManageModel') cmDetectionManage: ICmDetectionManageModel,
         @inject('ISeriesRepairManageModel') seriesRepairManage: ISeriesRepairManageModel,
+        @inject('IVideoUtil') videoUtil: IVideoUtil,
+        @inject('HeavyAnalysisManageModel') heavyAnalysisManage?: HeavyAnalysisManageModel,
     ) {
         this.log = logger.getLogger();
         this.epgUpdateEvent = epgUpdateEvent;
@@ -124,6 +134,10 @@ export default class EventSetter implements IEventSetter {
         this.channelDB = channelDB;
         this.programReminderManage = programReminderManage;
         this.seriesRepairManage = seriesRepairManage;
+        this.captionIndexJob = new CaptionIndexJob(this.config, videoFileDB, videoUtil, this.log, job =>
+            this.thumbnailManage.enqueueAnalysisJob(job),
+        );
+        this.heavyAnalysisManage = heavyAnalysisManage;
         this.cmDetectionManage = cmDetectionManage;
     }
 
@@ -131,6 +145,12 @@ export default class EventSetter implements IEventSetter {
      * event をセットする
      */
     public set(): void {
+        try {
+            initializeCaptionIndexDB();
+        } catch (err: unknown) {
+            this.log.system.error(`caption index initialization failed: ${String(err)}`);
+        }
+        void this.cleanOrphanedCaptionIndexes();
         this.programReminderManage.start();
         this.eitPresentStore.onChange((channelId, event) => {
             void this.applyEitProgram(channelId, event);
@@ -319,7 +339,8 @@ export default class EventSetter implements IEventSetter {
                         this.log.system.fatal(err);
                     });
                 }
-                this.externalCommandManage.addRecordingFailedCmd(recorded);
+                if (recorded.endReason !== 'storage-segmented')
+                    this.externalCommandManage.addRecordingFailedCmd(recorded);
             }
             void this.notification.dispatch('recording.failed', {
                 reserveId: reserve.id,
@@ -342,6 +363,9 @@ export default class EventSetter implements IEventSetter {
         this.recordingEvent.setFinishRecording(async (reserve, recorded, isNeedDeleteReservation) => {
             const policy = decideRecordingFinishPolicy(
                 (recorded.recordingStatus as RecordingResultStatus | null) ?? null,
+                recorded.endReason === 'storage-publish-failed' ||
+                    recorded.endReason === 'storage-segmented' ||
+                    recorded.videoFiles?.some(file => file.parentDirectoryName === 'tmp') === true,
             );
             if (policy.encode === false && recorded.recordingStatus === 'failed') return;
             if (isNeedDeleteReservation === true) {
@@ -376,51 +400,61 @@ export default class EventSetter implements IEventSetter {
             ) {
                 // サムネイル作成
                 this.thumbnailManage.add(recorded.id);
+                if (isCaptionIndexableRecording(recorded)) this.captionIndexJob.enqueue(recorded.id);
+                this.thumbnailManage.addSceneTile(recorded.id);
+                this.heavyAnalysisManage?.enqueue('d1', recorded.id);
+                this.heavyAnalysisManage?.enqueue('d2', recorded.id);
                 for (const videoFile of recorded.videoFiles) this.cmDetectionManage.add(videoFile.id);
 
-                // エンコード追加 1
-                if (reserve.encodeMode1 !== null) {
-                    this.ipc.setEncode({
-                        recordedId: recorded.id,
-                        sourceVideoFileId: recorded.videoFiles[0].id,
-                        parentDir:
-                            reserve.encodeParentDirectoryName1 === null
-                                ? this.config.recorded[0].name
-                                : reserve.encodeParentDirectoryName1,
-                        directory: reserve.encodeDirectory1 === null ? undefined : reserve.encodeDirectory1,
-                        mode: reserve.encodeMode1,
-                        removeOriginal: policy.removeOriginal === 'never' ? false : reserve.isDeleteOriginalAfterEncode,
-                    });
-                }
+                // outbox で確定した依頼はここで再投入しない。参照台帳が使えないときだけ従来どおり依頼する。
+                if ((recorded as DirectEncodeMark).directAutoEncode === true) {
+                    // エンコード追加 1
+                    if (reserve.encodeMode1 !== null) {
+                        this.ipc.setDirectEncode({
+                            recordedId: recorded.id,
+                            sourceVideoFileId: recorded.videoFiles[0].id,
+                            parentDir:
+                                reserve.encodeParentDirectoryName1 === null
+                                    ? this.config.recorded[0].name
+                                    : reserve.encodeParentDirectoryName1,
+                            directory: reserve.encodeDirectory1 === null ? undefined : reserve.encodeDirectory1,
+                            mode: reserve.encodeMode1,
+                            removeOriginal:
+                                policy.removeOriginal === 'never' ? false : reserve.isDeleteOriginalAfterEncode,
+                        });
+                    }
 
-                // エンコード追加 2
-                if (reserve.encodeMode2 !== null) {
-                    this.ipc.setEncode({
-                        recordedId: recorded.id,
-                        sourceVideoFileId: recorded.videoFiles[0].id,
-                        parentDir:
-                            reserve.encodeParentDirectoryName2 === null
-                                ? this.config.recorded[0].name
-                                : reserve.encodeParentDirectoryName2,
-                        directory: reserve.encodeDirectory2 === null ? undefined : reserve.encodeDirectory2,
-                        mode: reserve.encodeMode2,
-                        removeOriginal: policy.removeOriginal === 'never' ? false : reserve.isDeleteOriginalAfterEncode,
-                    });
-                }
+                    // エンコード追加 2
+                    if (reserve.encodeMode2 !== null) {
+                        this.ipc.setDirectEncode({
+                            recordedId: recorded.id,
+                            sourceVideoFileId: recorded.videoFiles[0].id,
+                            parentDir:
+                                reserve.encodeParentDirectoryName2 === null
+                                    ? this.config.recorded[0].name
+                                    : reserve.encodeParentDirectoryName2,
+                            directory: reserve.encodeDirectory2 === null ? undefined : reserve.encodeDirectory2,
+                            mode: reserve.encodeMode2,
+                            removeOriginal:
+                                policy.removeOriginal === 'never' ? false : reserve.isDeleteOriginalAfterEncode,
+                        });
+                    }
 
-                // エンコード追加 3
-                if (reserve.encodeMode3 !== null) {
-                    this.ipc.setEncode({
-                        recordedId: recorded.id,
-                        sourceVideoFileId: recorded.videoFiles[0].id,
-                        parentDir:
-                            reserve.encodeParentDirectoryName3 === null
-                                ? this.config.recorded[0].name
-                                : reserve.encodeParentDirectoryName3,
-                        directory: reserve.encodeDirectory3 === null ? undefined : reserve.encodeDirectory3,
-                        mode: reserve.encodeMode3,
-                        removeOriginal: policy.removeOriginal === 'never' ? false : reserve.isDeleteOriginalAfterEncode,
-                    });
+                    // エンコード追加 3
+                    if (reserve.encodeMode3 !== null) {
+                        this.ipc.setDirectEncode({
+                            recordedId: recorded.id,
+                            sourceVideoFileId: recorded.videoFiles[0].id,
+                            parentDir:
+                                reserve.encodeParentDirectoryName3 === null
+                                    ? this.config.recorded[0].name
+                                    : reserve.encodeParentDirectoryName3,
+                            directory: reserve.encodeDirectory3 === null ? undefined : reserve.encodeDirectory3,
+                            mode: reserve.encodeMode3,
+                            removeOriginal:
+                                policy.removeOriginal === 'never' ? false : reserve.isDeleteOriginalAfterEncode,
+                        });
+                    }
                 }
             }
 
@@ -483,6 +517,7 @@ export default class EventSetter implements IEventSetter {
 
         // 録画削除
         this.recordedEvent.setDeleteRecorded(recorded => {
+            this.captionIndexJob.remove(recorded.id);
             this.ipc.notifyClient();
 
             // cancel reserve
@@ -502,7 +537,14 @@ export default class EventSetter implements IEventSetter {
         this.recordedEvent.setAddVideoFile(async newVideoFileId => {
             this.ipc.notifyClient();
             const videoFile = await this.videoFileDB.findId(newVideoFileId);
-            if (videoFile !== null) this.thumbnailManage.add(videoFile.recordedId);
+            if (videoFile !== null) {
+                this.thumbnailManage.add(videoFile.recordedId);
+                // External registrations are followed by ADD_UPLOADED after TS metadata is saved.
+                // Let that event enqueue once; local service splits and other local TS additions use this one.
+                if (videoFile.type === 'ts' && videoFile.isExternalFile !== true) {
+                    await this.enqueueImportedTsAnalysis(videoFile.recordedId);
+                }
+            }
         });
 
         // 録画済み番組新規追加
@@ -511,7 +553,7 @@ export default class EventSetter implements IEventSetter {
         });
 
         // upload video file
-        this.recordedEvent.setAddUploadedVideoFile((videoFileId, needsCreateThumbnail, recordedId) => {
+        this.recordedEvent.setAddUploadedVideoFile(async (videoFileId, needsCreateThumbnail, recordedId) => {
             this.ipc.notifyClient();
             // CM 検出 (cmDetection が有効で、runOnImport が false でないとき。録画完了時と同じ検出を取り込みでも行う)
             this.cmDetectionManage.addImported(videoFileId);
@@ -519,6 +561,9 @@ export default class EventSetter implements IEventSetter {
             if (needsCreateThumbnail === true) {
                 this.thumbnailManage.add(recordedId);
             }
+
+            const videoFile = await this.videoFileDB.findId(videoFileId);
+            if (videoFile?.type === 'ts') await this.enqueueImportedTsAnalysis(videoFile.recordedId ?? recordedId);
 
             // シリーズ自動マッピング
             // TS 解析 (放送局・番組名・開始時刻の確定) が済んだ後に発行されるイベントなので、
@@ -565,6 +610,34 @@ export default class EventSetter implements IEventSetter {
         this.encodeEvent.setFinishEncode(info => {
             this.externalCommandManage.addEncodingFinishCmd(info);
         });
+    }
+
+    /** Queue analysis for TS sources added after a recording row exists (imports and service splits). */
+    private async enqueueImportedTsAnalysis(recordedId: apid.RecordedId): Promise<void> {
+        const recorded = await this.recordedDB.findId(recordedId);
+        if (isCompletedRecording(recorded) === false) {
+            return;
+        }
+        this.captionIndexJob.enqueue(recordedId);
+        this.thumbnailManage.addSceneTile(recordedId);
+        this.heavyAnalysisManage?.enqueue('d1', recordedId);
+        this.heavyAnalysisManage?.enqueue('d2', recordedId);
+    }
+
+    /** Remove index rows whose recording was deleted while the operator was stopped. */
+    private async cleanOrphanedCaptionIndexes(): Promise<void> {
+        try {
+            const ids = listCaptionRecordedIds();
+            for (let offset = 0; offset < ids.length; offset += 500) {
+                const chunk = ids.slice(offset, offset + 500);
+                const existing = new Set((await this.recordedDB.findIds(chunk)).map(recorded => recorded.id));
+                for (const id of chunk) {
+                    if (existing.has(id) === false) this.captionIndexJob.remove(id);
+                }
+            }
+        } catch (err: unknown) {
+            this.log.system.error(`caption index cleanup failed: ${String(err)}`);
+        }
     }
 
     private async reevaluateRulesAfterRecording(

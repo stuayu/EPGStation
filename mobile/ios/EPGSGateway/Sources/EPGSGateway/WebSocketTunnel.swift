@@ -46,7 +46,10 @@ extension ConnectionHandler {
         self.relay(from: remote, to: self.connection)
         self.relay(from: self.connection, to: remote)
       case .failed(let error):
-        AppLog.shared.add(.warn, "gateway", "websocket upstream failed \(url.path) \((error as NSError).domain)/\((error as NSError).code)")
+        AppLog.shared.add(
+          .warn, "gateway",
+          "websocket upstream failed \(url.path) \((error as NSError).domain)/\((error as NSError).code)"
+        )
         self.close()
       case .cancelled: self.close()
       default: break

@@ -1,0 +1,32 @@
+'use strict';
+require('reflect-metadata');
+const assert=require('node:assert/strict');
+const test=require('node:test');
+const path=require('node:path');
+const {DataSource}=require('typeorm');
+const RecordedDB=require('../../dist/model/db/RecordedDB').default;
+test('SQLite: 容量不足時は main と同じく ID 順で選び、消せない録画だけを除く',async t=>{
+    const ds=new DataSource({type:'better-sqlite3',database:':memory:',synchronize:true,entities:[path.join(__dirname,'../../dist/db/entities/**/*.js')]});
+    await ds.initialize();t.after(()=>ds.destroy());
+    const repo=ds.getRepository('Recorded'), videos=ds.getRepository('VideoFile');
+    const add=async (id,opts={},dirs=['A'],external=false)=>{
+        const row=await repo.save({id,reserveId:id,ruleId:null,programId:null,channelId:1,isProtected:false,isRecording:false,startAt:id*1000,endAt:id*1000+1000,duration:1000,name:'test',halfWidthName:'test',recordingStatus:'completed',...opts});
+        for(const dir of dirs) await videos.save({recordedId:row.id,parentDirectoryName:dir,filePath:id+'.ts',type:'ts',name:'TS',size:188,isExternalFile:external});
+        return row;
+    };
+    await add(1,{isProtected:true});
+    await add(2,{isRecording:true});
+    await add(3,{endReason:'storage-publish-failed'});
+    await add(4,{recordingStatus:'partial',startAt:9000},['A','B']);
+    const oldest=await repo.findOneBy({id:4});
+    await add(5,{startAt:1},['B']);
+    const db=new RecordedDB({getConnection:async()=>ds},{run:fn=>fn()},{},{},{getLogger:()=>({system:{error(){}}})});
+    assert.equal((await db.findOld()).id,4,'ID order, regardless of directory, status or start time');
+    assert.equal((await db.findOld([4])).id,5);
+    assert.equal(await db.findOld([4,5]),null);
+    const out=ds.getRepository('AutoEncodeOutbox'),{randomUUID}=require('node:crypto');
+    await out.insert({recordedId:oldest.id,state:'review',owner:null,ledger:null,delivery:randomUUID(),digest:'0'.repeat(64),payload:'{}'});
+    assert.equal((await db.findOld()).id,5,'exclude held original without starving ordinary storage cleanup');
+    assert.equal(await db.autoEncodeHold(oldest.id),true);assert.equal(await db.autoEncodeBusy(),false,'never-dispatched review is not active work');
+    await out.update({recordedId:oldest.id},{ledger:randomUUID()});assert.equal(await db.autoEncodeBusy(),false,'review rows never run');
+});

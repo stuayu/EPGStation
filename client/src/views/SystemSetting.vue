@@ -2,8 +2,12 @@
     <v-main>
         <TitleBar title="サーバー設定"></TitleBar>
         <v-container fluid class="system-settings">
+            <AiAssistDisclosure v-if="tab === 'config'"></AiAssistDisclosure>
             <v-alert v-if="requiresRestartKeys.length > 0" type="warning" closable class="mb-4" @click:close="requiresRestartKeys = []">
                 再起動が必要です ({{ requiresRestartKeys.join('、') }})。変更を反映するには Operator プロセスの再起動が必要です。
+                <div v-if="isUpdateEnabled === true" class="mt-2">
+                    <v-btn size="small" variant="outlined" @click="tab = 'update'">更新タブで再起動する</v-btn>
+                </div>
             </v-alert>
             <v-card variant="flat" color="transparent">
                 <v-tabs v-model="tab" show-arrows>
@@ -16,6 +20,7 @@
                     <v-tab value="dashboard">ホーム画面</v-tab>
                     <v-tab value="config">設定ファイル</v-tab>
                     <v-tab v-if="isUpdateEnabled === true" value="update">更新</v-tab>
+                    <v-tab v-if="downloadShareEnabled" value="download-share">録画共有</v-tab>
                     <v-tab v-if="isAuthEnabled === true" value="account">アカウント</v-tab>
                 </v-tabs>
                 <v-card-text class="px-0">
@@ -146,6 +151,9 @@
                         <v-window-item value="dtcp">
                             <SettingsSection title="認証と保護">
                                 <DtcpCredentialManager v-if="tab === 'dtcp'" :auth-enabled="isAuthEnabled"></DtcpCredentialManager>
+                            </SettingsSection>
+                            <SettingsSection title="DTCP-IP 保護送出">
+                                <DtcpSourceProfileSettings v-if="tab === 'dtcp'" :permitted="authResolved && isAdmin"></DtcpSourceProfileSettings>
                             </SettingsSection>
                         </v-window-item>
 
@@ -291,7 +299,7 @@
                                 <v-text-field
                                     v-model="settings.metadata.endpoints.syobocal"
                                     label="しょぼいカレンダー DB API"
-                                    placeholder="https://cal.syoboi.jp/db.php"
+                                    placeholder="https://bangumi.stuayu.com/db.php"
                                     persistent-placeholder
                                     density="compact"
                                 ></v-text-field>
@@ -950,6 +958,9 @@
                             </SettingsSection>
                         </v-window-item>
 
+                        <v-window-item v-if="downloadShareEnabled" value="download-share">
+                            <DownloadSharePanel v-if="tab === 'download-share'"></DownloadSharePanel>
+                        </v-window-item>
                         <!-- アカウントタブ: ログインユーザーの管理 (config.yml の auth.enabled が有効なときのみ) -->
                         <v-window-item v-if="isAuthEnabled === true" value="account">
                             <SettingsSection title="ログインユーザー">
@@ -1038,7 +1049,7 @@
                             </SettingsSection>
                         </v-window-item>
                     </v-window>
-                    <div v-if="tab !== 'update' && tab !== 'account' && tab !== 'config' && tab !== 'preset' && tab !== 'dtcp'" class="mt-6">
+                    <div v-if="tab !== 'update' && tab !== 'account' && tab !== 'config' && tab !== 'preset' && tab !== 'dtcp' && tab !== 'download-share'" class="mt-6">
                         <v-btn color="primary" :loading="saving" @click="save">保存</v-btn>
                     </div>
                 </v-card-text>
@@ -1075,13 +1086,16 @@
 </template>
 <script lang="ts">
 import SettingsSection from '@/components/settings/SettingsSection.vue';
+import AiAssistDisclosure from '@/components/aiAssist/AiAssistDisclosure.vue';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
 import UpdatePanel from '@/components/update/UpdatePanel.vue';
 import ConfigFormPanel from '@/components/settings/ConfigFormPanel.vue';
 import RecordingPresetManager from '@/components/settings/RecordingPresetManager.vue';
 import DtcpCredentialManager from '@/components/settings/DtcpCredentialManager.vue';
+import DtcpSourceProfileSettings from '@/components/settings/DtcpSourceProfileSettings.vue';
 import DashboardSystemDefaults from '@/components/dashboard/system/DashboardSystemDefaults.vue';
 import IAuthApiModel, { AuthUserItem } from '@/model/api/auth/IAuthApiModel';
+import DownloadSharePanel from '@/components/settings/DownloadSharePanel.vue';
 import container from '@/model/ModelContainer';
 import IChannelsApiModel from '@/model/api/channels/IChannelsApiModel';
 import ISystemSettingApiModel from '@/model/api/config/ISystemSettingApiModel';
@@ -1135,7 +1149,7 @@ interface ChannelMapEntryForm {
     syobocal: boolean;
 }
 
-@Component({ components: { SettingsSection, TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager, SeriesMaintenanceJobPanel, DashboardSystemDefaults } })
+@Component({ components: { SettingsSection, TitleBar, UpdatePanel, ConfigFormPanel, RecordingPresetManager, DtcpCredentialManager, DtcpSourceProfileSettings, SeriesMaintenanceJobPanel, DashboardSystemDefaults, DownloadSharePanel, AiAssistDisclosure } })
 class SystemSetting extends Vue {
     // 一括解析ジョブの進捗ポーリング間隔
     private static readonly ANALYZE_JOB_POLLING_INTERVAL = 2000;
@@ -1219,6 +1233,7 @@ class SystemSetting extends Vue {
         'recording.partial',
         'recording.failed',
         'recording.startFailed',
+        'downloadShare.autoRevoked',
         'reserve.added',
         'reserve.updated',
         'reserve.deleted',
@@ -1235,6 +1250,7 @@ class SystemSetting extends Vue {
     authUsers: AuthUserItem[] = [];
     currentUserName = '';
     isAuthEnabled = false;
+    downloadShareEnabled = false;
     // 認証が無効な場合は全員が管理者相当 (従来どおりの動作)
     isAdmin = true;
     newUserName = '';
@@ -1256,6 +1272,7 @@ class SystemSetting extends Vue {
         try {
             const status = await this.authApi.getStatus();
             this.isAuthEnabled = status.enabled;
+            this.downloadShareEnabled = status.downloadShareEnabled === true;
             this.currentUserName = status.user?.name ?? '';
             this.isAdmin = status.enabled === false || status.user?.role === 'admin';
             if (status.enabled === false) return;

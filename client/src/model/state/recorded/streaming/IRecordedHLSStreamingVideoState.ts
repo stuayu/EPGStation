@@ -10,6 +10,8 @@ export default interface IRecordedHLSStreamingVideoState extends IRecordedStream
         profile?: string,
     ): Promise<void>;
     stop(): Promise<void>;
+    /** サーバ側で配信が消えたときの通知先を設定する */
+    setOnStreamLost(listener: () => void): void;
     getStreamId(): apid.StreamId | null;
     isEnabled(): Promise<boolean>;
 }

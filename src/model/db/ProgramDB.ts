@@ -1,10 +1,12 @@
 import { inject, injectable } from 'inversify';
 import {
+    And,
     FindOptionsWhere,
     In,
     IsNull,
     LessThan,
     LessThanOrEqual,
+    Like,
     MoreThan,
     MoreThanOrEqual,
     ObjectLiteral,
@@ -111,6 +113,8 @@ export default class ProgramDB implements IProgramDB {
                 values.push(value);
             }
         }
+        // EITの暫定延長ではなく実際の取得範囲を使う。
+        const coverage = keepOption?.preserveUncovered === true ? this.snapshotCoverage(values) : null;
         await this.applyFreshEitOverrides(values);
 
         // get queryRunner
@@ -126,6 +130,12 @@ export default class ProgramDB implements IProgramDB {
             if (deleteChannelIds.length === 0) {
                 if (typeof keepOption === 'undefined') {
                     await queryRunner.manager.createQueryBuilder().delete().from(Program).execute();
+                } else if (coverage !== null && keepOption.replaceChannelIds !== undefined) {
+                    await this.deleteCoveredSnapshotRows(queryRunner, values, coverage, keepOption);
+                    // 範囲外として残した補完番組に EIT が重なる場合
+                    if (this.config.gGuide?.enabled) {
+                        await this.removeGuideConflicts(queryRunner.manager, values);
+                    }
                 } else {
                     // 過去の番組表データを残す設定の場合、保存期間内に終了した番組は削除しない
                     // (Mirakurun は終了した番組を返さないため、全件削除すると保存期間の指定が意味を持たなくなる)
@@ -134,6 +144,22 @@ export default class ProgramDB implements IProgramDB {
                         .delete()
                         .from(Program)
                         .where('endAt >= :now', { now: keepOption.now });
+                    if (keepOption.replaceChannelIds !== undefined) {
+                        const conditions: string[] = [];
+                        const parameters: Record<string, number[]> = {};
+                        if (keepOption.replaceChannelIds.length > 0) {
+                            conditions.push('channelId IN (:...replaceChannelIds)');
+                            parameters.replaceChannelIds = keepOption.replaceChannelIds;
+                        }
+                        if ((keepOption.excludedServiceIds?.length ?? 0) > 0) {
+                            conditions.push('serviceId IN (:...excludedServiceIds)');
+                            parameters.excludedServiceIds = keepOption.excludedServiceIds!;
+                        }
+                        builder.andWhere(
+                            conditions.length === 0 ? '1 = 0' : `(${conditions.join(' OR ')})`,
+                            parameters,
+                        );
+                    }
                     if (keepOption.retentionThreshold !== null) {
                         builder.orWhere('endAt < :threshold', { threshold: keepOption.retentionThreshold });
                     }
@@ -160,9 +186,15 @@ export default class ProgramDB implements IProgramDB {
             if (guide) {
                 // 補完の失敗で EIT の更新まで巻き戻さないよう、SAVEPOINT 内で保存する
                 try {
-                    await queryRunner.manager.transaction(manager =>
-                        this.insertGuide(manager, channelTypes, guide, updateTime, deleteChannelIds.length === 0),
-                    );
+                    await queryRunner.manager.transaction(async manager => {
+                        // 部分削除の経路では古い補完番組が残るため、今回の対象局の分を入れ替える
+                        await manager.delete(Program, {
+                            source: 'gguide',
+                            endAt: MoreThan(updateTime),
+                            ...(guide.channelIds.length > 0 ? { channelId: In(guide.channelIds) } : {}),
+                        });
+                        await this.insertGuide(manager, channelTypes, guide, updateTime, deleteChannelIds.length === 0);
+                    });
                 } catch (err: any) {
                     // MySQL のデッドロックは SAVEPOINT より外側も巻き戻すため、成功扱いにしない
                     if (err?.code === 'ER_LOCK_DEADLOCK') throw err;
@@ -242,6 +274,92 @@ export default class ProgramDB implements IProgramDB {
         for (let i = 0; i < values.length; i += 20) {
             await manager.insert(Program, values.slice(i, i + 20));
             await manager.insert(GGuideProgram, mappings.slice(i, i + 20));
+        }
+    }
+
+    private snapshotCoverage(values: QueryDeepPartialEntity<Program>[]): Map<number, Array<[number, number]>> {
+        const ranges = new Map<number, Array<[number, number]>>();
+        for (const value of values) {
+            const { channelId, startAt, endAt, duration } = value;
+            if (
+                typeof channelId !== 'number' ||
+                typeof startAt !== 'number' ||
+                typeof endAt !== 'number' ||
+                typeof duration !== 'number' ||
+                duration <= 1 ||
+                !Number.isSafeInteger(startAt) ||
+                !Number.isSafeInteger(endAt) ||
+                endAt <= startAt
+            )
+                continue;
+            const list = ranges.get(channelId) ?? [];
+            list.push([startAt, endAt]);
+            ranges.set(channelId, list);
+        }
+        for (const [channelId, list] of ranges) {
+            list.sort((a, b) => a[0] - b[0]);
+            const merged: Array<[number, number]> = [];
+            for (const range of list) {
+                const last = merged.at(-1);
+                if (last !== undefined && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+                else merged.push([...range]);
+            }
+            ranges.set(channelId, merged);
+        }
+        return ranges;
+    }
+
+    private async deleteCoveredSnapshotRows(
+        runner: QueryRunner,
+        values: QueryDeepPartialEntity<Program>[],
+        coverage: Map<number, Array<[number, number]>>,
+        options: ProgramKeepOption,
+    ): Promise<void> {
+        const manager = runner.manager;
+        const chunkSize = ProgramDB.FIND_IDS_CHUNK_SIZE;
+        if (values.some(value => typeof value.id !== 'number' || !Number.isSafeInteger(value.id) || value.id <= 0))
+            throw new Error('InvalidSnapshotProgramId');
+        const ids = new Set<number>(values.map(value => Number(value.id)));
+        // 取得済みIDの置換と期限切れ・明示除外だけは従来通り。未知の局・時間帯を消さない。
+        const oldIds = [...ids];
+        for (let i = 0; i < oldIds.length; i += chunkSize)
+            await manager.delete(Program, { id: In(oldIds.slice(i, i + chunkSize)) });
+        if (options.retentionThreshold !== null)
+            await manager.delete(Program, { endAt: LessThan(options.retentionThreshold) });
+        for (const [column, excluded] of [
+            ['channelId', options.excludedChannelIds ?? []],
+            ['serviceId', options.excludedServiceIds ?? []],
+        ] as const) {
+            for (let i = 0; i < excluded.length; i += chunkSize)
+                await manager
+                    .createQueryBuilder()
+                    .delete()
+                    .from(Program)
+                    .where(`${column} IN (:...ids)`, { ids: excluded.slice(i, i + chunkSize) })
+                    .andWhere('endAt >= :now', { now: options.now })
+                    .execute();
+        }
+        const channels = [...new Set(options.replaceChannelIds)].filter(id => coverage.has(id));
+        for (let i = 0; i < channels.length; i += chunkSize) {
+            const rows = await manager.find(Program, {
+                where: { channelId: In(channels.slice(i, i + chunkSize)), endAt: MoreThanOrEqual(options.now) },
+                select: { id: true, channelId: true, startAt: true, endAt: true, eitReceivedAt: true },
+            });
+            const covered: number[] = [];
+            for (const row of rows) {
+                // 直近の放送波による訂正は、別イベントの推測で消さない。
+                if (row.eitReceivedAt !== null && options.now - Number(row.eitReceivedAt) <= EIT_FRESHNESS_MS) continue;
+                const startAt = Number(row.startAt),
+                    endAt = Number(row.endAt);
+                if (
+                    coverage
+                        .get(Number(row.channelId))
+                        ?.some(([start, end]) => startAt >= start && endAt <= end && endAt > startAt)
+                )
+                    covered.push(Number(row.id));
+            }
+            for (let j = 0; j < covered.length; j += chunkSize)
+                await manager.delete(Program, { id: In(covered.slice(j, j + chunkSize)) });
         }
     }
 
@@ -497,12 +615,16 @@ export default class ProgramDB implements IProgramDB {
 
         let hasError = false;
         try {
-            // 削除処理
-            for (const id of values.delete) {
-                await queryRunner.manager.delete(Program, id).catch(err => {
-                    this.log.system.error(`program delete error: ${id}`);
-                    this.log.system.error(err);
+            // 失敗を握り潰して部分commitしない。PostgreSQLでも制約違反後のtransactionを継続しない。
+            for (const id of values.delete) await queryRunner.manager.delete(Program, id);
+            const ids = [...new Set(insertValues.map(value => Number(value.id)))];
+            const existing = new Set<number>();
+            for (let i = 0; i < ids.length; i += ProgramDB.FIND_IDS_CHUNK_SIZE) {
+                const rows = await queryRunner.manager.find(Program, {
+                    where: { id: In(ids.slice(i, i + ProgramDB.FIND_IDS_CHUNK_SIZE)) },
+                    select: { id: true },
                 });
+                for (const row of rows) existing.add(Number(row.id));
             }
 
             // 挿入処理
@@ -510,13 +632,12 @@ export default class ProgramDB implements IProgramDB {
                 await this.removeGuideConflicts(queryRunner.manager, insertValues);
             }
             for (const value of insertValues) {
-                await queryRunner.manager.insert(Program, value).catch(async err => {
-                    await queryRunner.manager.update(Program, value.id, value).catch(serr => {
-                        this.log.system.error('program update error');
-                        this.log.system.error(err);
-                        this.log.system.error(serr);
-                    });
-                });
+                const id = Number(value.id);
+                if (existing.has(id)) await queryRunner.manager.update(Program, id, value);
+                else {
+                    await queryRunner.manager.insert(Program, value);
+                    existing.add(id);
+                }
             }
 
             await queryRunner.commitTransaction();
@@ -797,6 +918,7 @@ export default class ProgramDB implements IProgramDB {
         this.setDurationMinQuery(option.searchOption, query);
         this.setDurationMaxQuery(option.searchOption, query);
         this.setSearchPeriodsQuery(option.searchOption, query);
+        if (typeof option.onAirAt !== 'undefined') this.setOnAirQuery(option.onAirAt, query);
 
         // joint query str
         let str = '';
@@ -837,8 +959,10 @@ export default class ProgramDB implements IProgramDB {
         const queryBuilder = select
             .from(Program, 'program')
             .where(str, query.param)
-            .andWhere(`${new Date().getTime()} <= program.endAt`)
-            .orderBy('program.startAt', 'ASC');
+            // `+ 0` は startAt / endAt の索引を使わせないためのもの。条件が本文の部分一致だと、索引を順に辿る方が
+            // 全件走査より遅い。放送局の指定は channelId の索引が効く
+            .andWhere(`${new Date().getTime()} <= program.endAt + 0`)
+            .orderBy('program.startAt + 0', 'ASC');
 
         // あいまい照合・分指定は SQL の半角列/時単位列で正確に表せないため、
         // 他の条件で候補を絞った後にメモリ上で評価する。
@@ -991,14 +1115,22 @@ export default class ProgramDB implements IProgramDB {
 
     private setMinuteTimesQuery(option: apid.RuleSearchOption, query: FindQuery, databaseType: string): void {
         // Minute-based ranges are translated to JST day/minute predicates, keeping full descriptions out of JS.
-        const minute =
-            databaseType === 'mysql'
-                ? 'MOD((program.startAt DIV 60000) + 540, 1440)'
-                : "CAST(strftime('%H', datetime(program.startAt / 1000, 'unixepoch', '+9 hours')) AS INTEGER) * 60 + CAST(strftime('%M', datetime(program.startAt / 1000, 'unixepoch', '+9 hours')) AS INTEGER)";
-        const day =
-            databaseType === 'mysql'
-                ? 'MOD(((program.startAt + 32400000) DIV 86400000) + 4, 7)'
-                : "CAST(strftime('%w', datetime(program.startAt / 1000, 'unixepoch', '+9 hours')) AS INTEGER)";
+        // PostgreSQL の整数同士の割り算は切り捨てになる
+        const expressions: { [type: string]: { minute: string; day: string } } = {
+            mysql: {
+                minute: 'MOD((program.startAt DIV 60000) + 540, 1440)',
+                day: 'MOD(((program.startAt + 32400000) DIV 86400000) + 4, 7)',
+            },
+            postgres: {
+                minute: 'MOD((program.startAt / 60000) + 540, 1440)',
+                day: 'MOD(((program.startAt + 32400000) / 86400000) + 4, 7)',
+            },
+            sqlite: {
+                minute: "CAST(strftime('%H', datetime(program.startAt / 1000, 'unixepoch', '+9 hours')) AS INTEGER) * 60 + CAST(strftime('%M', datetime(program.startAt / 1000, 'unixepoch', '+9 hours')) AS INTEGER)",
+                day: "CAST(strftime('%w', datetime(program.startAt / 1000, 'unixepoch', '+9 hours')) AS INTEGER)",
+            },
+        };
+        const { minute, day } = expressions[databaseType] ?? expressions.sqlite;
         const clauses: string[] = [];
         let index = 0;
         for (const time of option.times ?? []) {
@@ -1550,6 +1682,17 @@ export default class ProgramDB implements IProgramDB {
     }
 
     /**
+     * 放送中の番組だけに絞る条件をセットする (開始時刻が指定時刻以前で、終了時刻が指定時刻より後)
+     * searchPeriods は開始時刻が期間内の番組を拾うため、放送中の判定には使えない
+     * @param onAirAt: apid.UnixtimeMS 判定時刻
+     * @param query: FindQuery
+     */
+    private setOnAirQuery(onAirAt: apid.UnixtimeMS, query: FindQuery): void {
+        query.strs.push('program.startAt <= :onAirAt and program.endAt > :onAirAt');
+        query.param.onAirAt = onAirAt;
+    }
+
+    /**
      * in query セット
      * @param query: FindQuery
      * @param column: 対象カラム名
@@ -1615,6 +1758,82 @@ export default class ProgramDB implements IProgramDB {
         if (result.length === 0) return null;
         // 両方当たるのは放送時間未定の EIT と後から始まる補完番組だけ。番組表と同じく補完番組を返す
         return result.find(program => program.source === 'gguide') ?? result[0];
+    }
+
+    /**
+     * 開始・終了時刻が一致する番組を取得する (同時放送の候補を絞るため)。
+     * 開始時刻の索引 (IDX_program_startAt) で絞り、全件は走査しない。
+     * @param startAt 開始時刻
+     * @param endAt 終了時刻
+     * @return Promise<Program[]>
+     */
+    public async findSameTime(startAt: apid.UnixtimeMS, endAt: apid.UnixtimeMS): Promise<Program[]> {
+        const connection = await this.op.getConnection();
+        const repository = connection.getRepository(Program);
+        return await this.promieRetry.run(() => {
+            return repository.find({
+                where: {
+                    startAt: startAt,
+                    endAt: endAt,
+                    // 補完番組は表示専用のため候補にしない
+                    source: IsNull(),
+                },
+            });
+        });
+    }
+
+    /**
+     * 放送開始が [from, to) の範囲で、番組名に新番組記号 (「[新]」) を含む番組を返す (C5 の新番組検出)。
+     * 開始時刻の索引を使い、番組名の絞り込みは範囲の中だけで行う
+     * @param from: apid.UnixtimeMS 範囲の開始 (含む)
+     * @param to: apid.UnixtimeMS 範囲の終了 (含まない)
+     * @return Promise<Program[]>
+     */
+    public async findNewMarkedPrograms(from: apid.UnixtimeMS, to: apid.UnixtimeMS): Promise<Program[]> {
+        const connection = await this.op.getConnection();
+        const repository = connection.getRepository(Program);
+
+        return await this.promieRetry.run(() => {
+            return repository.find({
+                where: {
+                    startAt: And(MoreThanOrEqual(from), LessThan(to)),
+                    name: Like('%[新]%'),
+                    source: IsNull(),
+                },
+                order: { startAt: 'ASC' },
+            });
+        });
+    }
+
+    /**
+     * 指定した局と開始時刻の範囲から、番組名に keyword を含む番組だけを返す (遅れネットの候補を DB 側で絞る)
+     * @param channelIds: apid.ChannelId[] 対象の局
+     * @param from: apid.UnixtimeMS 開始時刻の下限 (含む)
+     * @param to: apid.UnixtimeMS 開始時刻の上限 (含む)
+     * @param keyword: string 番組名の一部 (小文字)
+     * @return Promise<Program[]>
+     */
+    public async findByTitleKeyword(
+        channelIds: apid.ChannelId[],
+        from: apid.UnixtimeMS,
+        to: apid.UnixtimeMS,
+        keyword: string,
+    ): Promise<Program[]> {
+        if (channelIds.length === 0 || keyword.length === 0) return [];
+        const connection = await this.op.getConnection();
+        const repository = connection.getRepository(Program);
+        const pattern = `%${keyword.replace(/[!%_]/g, '!$&')}%`;
+
+        return await this.promieRetry.run(() => {
+            return repository
+                .createQueryBuilder('p')
+                .where('p.channelId IN (:...channelIds)', { channelIds })
+                .andWhere('p.source IS NULL')
+                .andWhere('p.startAt >= :from AND p.startAt <= :to', { from, to })
+                .andWhere("LOWER(p.halfWidthName) LIKE :pattern ESCAPE '!'", { pattern })
+                .orderBy('p.startAt', 'ASC')
+                .getMany();
+        });
     }
 
     /**

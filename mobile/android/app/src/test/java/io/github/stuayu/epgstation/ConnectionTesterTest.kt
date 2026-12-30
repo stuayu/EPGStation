@@ -6,8 +6,14 @@ import org.junit.Test
 class ConnectionTesterTest {
     @Test
     fun versionUrlJoinsBaseAndSubDirectory() {
-        assertEquals("https://epg.example.com/api/version", ConnectionTester.versionUrl("https://epg.example.com", ""))
-        assertEquals("https://epg.example.com/api/version", ConnectionTester.versionUrl(" https://epg.example.com/ ", "  "))
+        assertEquals(
+            "https://epg.example.com/api/version",
+            ConnectionTester.versionUrl("https://epg.example.com", ""),
+        )
+        assertEquals(
+            "https://epg.example.com/api/version",
+            ConnectionTester.versionUrl(" https://epg.example.com/ ", "  "),
+        )
         assertEquals(
             "https://epg.example.com/epgstation/api/version",
             ConnectionTester.versionUrl("https://epg.example.com/", "/epgstation/"),

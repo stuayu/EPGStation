@@ -14,6 +14,7 @@ export interface NotificationFailureHistoryItem {
     updatedAt: number;
 }
 export default interface INotificationDispatcher {
+    prepareShareTargets(): Promise<import('./DownloadShareNotice').ShareNoticePlan>;
     dispatch(type: NotificationEventType, payload: Record<string, unknown>): Promise<number>;
     test(targetName?: string): Promise<{ delivered: string[]; failed: string[] }>;
     /**

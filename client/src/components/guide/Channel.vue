@@ -18,6 +18,7 @@
                 class="channel-logo"
                 v-on:error="onLogoError(channel)"
             />
+            <span v-if="typeof channel.numberLabel !== 'undefined'" class="channel-number">{{ channel.numberLabel }}</span>
             <span class="channel-name">{{ channel.name }}</span>
         </component>
         <div class="item scrollbar">dummy</div>
@@ -28,8 +29,11 @@
 import container from '@/model/ModelContainer';
 import IGuideState from '@/model/state/guide/IGuideState';
 import IOnAirSelectStreamState from '@/model/state/onair/IOnAirSelectStreamState';
+import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import DateUtil from '@/util/DateUtil';
+import { getChannelLogoSrc } from '@/util/ChannelLogoUtil';
 import Util from '@/util/Util';
+import { formatTerrestrialChannelNumber } from '../../../../src/util/TerrestrialChannelNr';
 import { Component, Vue, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../api';
 
@@ -40,6 +44,8 @@ interface DisplayChannelItem {
     item: apid.ScheduleChannleItem;
     // 放送局が現在ロゴを保持している場合のみ設定 (単局表示時の日付見出しでは表示しない)
     logoSrc?: string;
+    // 地上波の 3 桁番号 (設定でオンのときだけ設定)
+    numberLabel?: string;
 }
 
 @Component({})
@@ -47,6 +53,7 @@ class Channel extends Vue {
     public guideState: IGuideState = container.get<IGuideState>('IGuideState');
 
     private streamSelectDialog: IOnAirSelectStreamState = container.get<IOnAirSelectStreamState>('IOnAirSelectStreamState');
+    private settingModel: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
 
     // ロゴ画像の取得に失敗した放送局 id (取得済み結果は channelItems の再計算で失われるため component 側で保持する)
     private failedLogoIds = new Set<apid.ChannelId>();
@@ -57,13 +64,17 @@ class Channel extends Vue {
 
     get channelItems(): DisplayChannelItem[] {
         if (typeof this.$route.query.channelId === 'undefined') {
+            // 3 桁番号は地上波 (GR) だけ。設定がオフのときは出さない
+            const showNumber = this.settingModel.getSavedValue().isShowChannelNumberInGuide === true;
             return this.guideState.getChannels().map(c => {
+                const numberLabel = showNumber === true && c.channelType === 'GR' ? formatTerrestrialChannelNumber(c) : null;
                 return {
                     name: c.name,
                     id: c.id,
                     index: c.id,
                     item: c,
-                    logoSrc: c.hasLogoData === true && this.failedLogoIds.has(c.id) === false ? `./api/channels/${c.id.toString(10)}/logo` : undefined,
+                    logoSrc: c.hasLogoData === true && this.failedLogoIds.has(c.id) === false ? getChannelLogoSrc(c.id) : undefined,
+                    numberLabel: numberLabel === null ? undefined : numberLabel,
                 };
             });
         } else {
@@ -146,6 +157,14 @@ $board-line-dark: 1px solid #888888
             max-height: calc(var(--channel-height) - 6px)
             object-fit: contain
             border-radius: 2px
+
+        // 3 桁番号は局名の前に小さく置く (縮めない)
+        .channel-number
+            flex: 0 0 auto
+            font-size: 0.7em
+            line-height: 1.2
+            opacity: 0.85
+            font-variant-numeric: tabular-nums
 
         // 局名は残り幅を使い、溢れる場合は末尾を省略する
         .channel-name

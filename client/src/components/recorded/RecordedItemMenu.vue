@@ -12,7 +12,7 @@
                         <v-icon>mdi-calendar</v-icon>
                     </template>
                     <div class="v-list-item-content">
-                        <v-list-item-title>rule</v-list-item-title>
+                        <v-list-item-title>ルールを開く</v-list-item-title>
                     </div>
                 </v-list-item>
                 <v-list-item v-on:click="search" slim>
@@ -20,7 +20,23 @@
                         <v-icon>mdi-magnify</v-icon>
                     </template>
                     <div class="v-list-item-content">
-                        <v-list-item-title>search</v-list-item-title>
+                        <v-list-item-title>関連する録画を検索</v-list-item-title>
+                    </div>
+                </v-list-item>
+                <v-list-item v-if="aiAssistEnabled('programSummary')" v-on:click="openAiAssist('programSummary')" slim>
+                    <template #prepend><v-icon>mdi-text-box-search-outline</v-icon></template>
+                    <v-list-item-title>AI で番組を要約</v-list-item-title>
+                </v-list-item>
+                <v-list-item v-if="aiAssistEnabled('recordedQuestion')" v-on:click="openAiAssist('recordedQuestion')" slim>
+                    <template #prepend><v-icon>mdi-comment-question-outline</v-icon></template>
+                    <v-list-item-title>字幕について AI に質問</v-list-item-title>
+                </v-list-item>
+                <v-list-item v-on:click="createRule" slim>
+                    <template #prepend>
+                        <v-icon>mdi-playlist-plus</v-icon>
+                    </template>
+                    <div class="v-list-item-content">
+                        <v-list-item-title>この番組でルールを作る</v-list-item-title>
                     </div>
                 </v-list-item>
                 <v-list-item v-if="recordedItem.isProtected === true" v-on:click="unprotect" slim>
@@ -28,7 +44,7 @@
                         <v-icon>mdi-lock-open</v-icon>
                     </template>
                     <div class="v-list-item-content">
-                        <v-list-item-title>unprotect</v-list-item-title>
+                        <v-list-item-title>保護を解除</v-list-item-title>
                     </div>
                 </v-list-item>
                 <v-list-item v-else v-on:click="protect" slim>
@@ -36,7 +52,7 @@
                         <v-icon>mdi-lock</v-icon>
                     </template>
                     <div class="v-list-item-content">
-                        <v-list-item-title>protect</v-list-item-title>
+                        <v-list-item-title>保護する</v-list-item-title>
                     </div>
                 </v-list-item>
                 <v-list-item v-if="recordedItem.isRecording === false && serverConfig.isEnableEncode() === true" v-on:click="openEncodeDialog" slim>
@@ -44,7 +60,7 @@
                         <v-icon>mdi-plus-circle-outline</v-icon>
                     </template>
                     <div class="v-list-item-content">
-                        <v-list-item-title>encode</v-list-item-title>
+                        <v-list-item-title>エンコード</v-list-item-title>
                     </div>
                 </v-list-item>
                 <v-list-item v-if="recordedItem.isEncoding === true" v-on:click="stopEncode" slim>
@@ -52,7 +68,7 @@
                         <v-icon>mdi-stop</v-icon>
                     </template>
                     <div class="v-list-item-content">
-                        <v-list-item-title>stop</v-list-item-title>
+                        <v-list-item-title>エンコードを停止</v-list-item-title>
                     </div>
                 </v-list-item>
                 <v-list-item v-on:click="openDeleteDialog" slim>
@@ -60,7 +76,7 @@
                         <v-icon>mdi-delete</v-icon>
                     </template>
                     <div class="v-list-item-content">
-                        <v-list-item-title>delete</v-list-item-title>
+                        <v-list-item-title>削除</v-list-item-title>
                     </div>
                 </v-list-item>
             </v-list>
@@ -101,6 +117,7 @@ class RecordedItemMenu extends Vue {
 
     public serverConfig: IServerConfigModel = container.get<IServerConfigModel>('IServerConfigModel');
     public recordedApiModel = container.get<IRecordedApiModel>('IRecordedApiModel');
+    private serverConfigModel = container.get<IServerConfigModel>('IServerConfigModel');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
 
     public async gotoRule(): Promise<void> {
@@ -137,6 +154,31 @@ class RecordedItemMenu extends Vue {
             query: {
                 keyword: StrUtil.createSearchKeyword(this.recordedItem.name),
             },
+        });
+    }
+
+    /**
+     * この番組の名前で検索画面を開き、ルールの下書きにする (ルールは保存しない。保存は検索画面で利用者が行う)
+     */
+    public async createRule(): Promise<void> {
+        await Util.sleep(300);
+        Util.move(this.$router, {
+            path: '/search',
+            query: {
+                keyword: StrUtil.createSearchKeyword(this.recordedItem.name),
+            },
+        });
+    }
+
+    public aiAssistEnabled(feature: 'programSummary' | 'recordedQuestion'): boolean {
+        return this.serverConfigModel.getConfig()?.aiAssist?.[feature] === true;
+    }
+
+    public async openAiAssist(feature: 'programSummary' | 'recordedQuestion'): Promise<void> {
+        await Util.sleep(300);
+        Util.move(this.$router, {
+            path: '/ai-assist',
+            query: { feature, recordedId: this.recordedItem.id.toString(10), target: 'recorded' },
         });
     }
 

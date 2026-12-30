@@ -5,6 +5,8 @@ import type { GuideSnapshot } from './GGuideClient';
 import type { GuideChannel } from './GGuideParser';
 
 export interface GuideBatch {
+    /** この一覧で置き換える局。空は全局 */
+    channelIds: number[];
     channels: GuideChannel[];
     programs: {
         program: mapid.Program;
@@ -62,5 +64,5 @@ export function mergeGuide(
             mapping: { programId: id, channelId: channel.id, startAt: row.startAt, gcn: row.gcn, eid: row.eid },
         });
     }
-    return { channels: snapshot.channels, programs };
+    return { channelIds, channels: snapshot.channels, programs };
 }

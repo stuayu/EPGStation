@@ -58,7 +58,7 @@ class RecorderHarness {
             return timer;
         };
         try {
-            this.recordingStreamCreator.setTuner([{ name: 'test', types: ['GR'] }]);
+            this.recordingStreamCreator.setTuner([{ index: 0, name: 'test', types: ['GR'] }]);
         } finally {
             global.setInterval = originalSetInterval;
         }
@@ -70,7 +70,26 @@ class RecorderHarness {
         this.client.port = Number(url.port);
         this.tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'epgstation-recorder-harness-'));
         let fileNo = 0;
+        this.continuationIndexes = [];
         this.recordedDB = {
+            findContinuationReserveIds: async () => [...new Set(this.continuationIndexes.map(row=>row.plan.reserveId))],
+            findRecordingContinuation: async id => this.continuationIndexes.filter(row => row.plan.recordedId === id).at(-1) ?? null,
+            planRecordingContinuation: async plan => {
+                const row = this.recorded.find(r => r.id === plan.recordedId);
+                if (!row?.isRecording || (plan.segmentNo ?? 2) !== this.continuationIndexes.length + 2) throw Error('invalid plan');
+                Object.assign(row, { endReason: 'storage-segmented', recordingStatus: 'partial' });
+                this.continuationIndexes.push({ plan, planJson:JSON.stringify(plan), recordedId:plan.recordedId, sessionId:plan.sessionId, segmentNo:plan.segmentNo ?? 2, state:'planned' });
+            },
+            openRecordingContinuation: async (plan, identity) => {
+                const row = this.continuationIndexes.find(r=>r.plan===plan);
+                if (row?.plan !== plan || row.state !== 'planned') throw Error('invalid open');
+                Object.assign(row, { identity, identityJson:JSON.stringify(identity), state:'opened' });
+            },
+            closeRecordingContinuation: async (plan, identity, size) => {
+                const row = this.continuationIndexes.find(r=>r.plan===plan);
+                if (row?.plan !== plan || row.state !== 'opened') throw Error('invalid close');
+                Object.assign(row, { identity, size, observedSize:size, state:'closed' });
+            },
             insertOnce: async row => {
                 row.id = this.recorded.length + 1;
                 this.recorded.push(row);

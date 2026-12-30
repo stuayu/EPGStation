@@ -1,6 +1,6 @@
 {
     "name": "epgstation-client",
-    "version": "2.18.0-stuayu",
+    "version": "2.20.0-stuayu",
     "private": true,
     "scripts": {
         "build": "vue-tsc --noEmit && vite build",
@@ -13,7 +13,7 @@
         "@capacitor/core": "8.6.2",
         "@mdi/font": "7.4.47",
         "axios": "1.21.1",
-        "dplayer": "file:vendor/dplayer-1.33.4-epgstation.tgz",
+        "dplayer": "github:libratechw/DPlayer#8e49bb76cdd14a69fa5e822d2d1e5800c4aaa512",
         "eventemitter2": "6.4.9",
         "gridstack": "14.1.1",
         "hls.js": "1.6.16",

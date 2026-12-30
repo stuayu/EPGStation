@@ -55,12 +55,13 @@ test('HLS は開始応答の本文とヘッダに同一 ID を返す', async () 
     const route = require('../../dist/model/service/api/streams/live/{channelId}/hls').get;
     const old = container.get;
     let option;
-    container.get = key => key === 'IAuthModel' ? { isEnabled: () => false } : key === 'IPlaybackSessionManageModel' ? { begin: () => ({ playbackSessionId: uuid, generation: 1 }) } : { startLiveHLSStream: async value => { option = value; return 7; } };
+    container.get = key => key === 'IAuthModel' ? { isEnabled: () => false } : key === 'IPlaybackSessionManageModel' ? { begin: () => ({ playbackSessionId: uuid, generation: 1 }) } : { startLiveHLSStream: async value => { option = value; return { streamId: 7, liveTimeshiftEnabled: true }; } };
     try {
         const res = response();
-        await route({ headers: {}, params: { channelId: '4' }, query: { mode: 0 } }, res);
+        await route({ headers: {}, params: { channelId: '4' }, query: { mode: 0, disableLiveTimeshift: 'true' } }, res);
         assert.equal(res.headers['X-Playback-Session-Id'], uuid);
-        assert.deepEqual(res.body, { streamId: 7, playbackSessionId: uuid });
+        assert.deepEqual(res.body, { streamId: 7, liveTimeshiftEnabled: true, playbackSessionId: uuid });
+        assert.equal(option.disableLiveTimeshift, true);
         assert.deepEqual(option.playbackSession, { playbackSessionId: uuid, generation: 1 });
     } finally { container.get = old; }
 });

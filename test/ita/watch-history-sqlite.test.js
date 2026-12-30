@@ -16,14 +16,20 @@ class MemoryRepository {
         return saved;
     }
     async delete({ videoFileId }) { this.rows.delete(videoFileId); }
+    // 完了回数の加算。条件 (status <> watched) の実評価は watch-history-view-count-sqlite.test.js で実 DB に対して確かめる
+    async increment({ videoFileId }, property, value) {
+        const row = this.rows.get(videoFileId);
+        if (row && row.status !== 'watched') row[property] = (row[property] ?? 0) + value;
+    }
 }
 
 // WatchHistoryDB.upsert() は find→save の read-modify-write ではなく、レースを避けるために
 // createQueryBuilder().insert()...orUpdate() による DB 側の原子的な upsert を使う実装になっている。
 // そのため、テスト用の擬似コネクションでも createQueryBuilder チェーンを最小限再現する
 function makeConnection(repository) {
-    return {
+    const connection = {
         getRepository: () => repository,
+        transaction: async fn => fn(connection),
         createQueryBuilder: () => {
             let values = null;
             const builder = {
@@ -45,6 +51,7 @@ function makeConnection(repository) {
             return builder;
         },
     };
+    return connection;
 }
 
 test('watch-history repository upsert is idempotent', async () => {

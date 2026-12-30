@@ -10,15 +10,28 @@ export type PlaybackQueryPreference = {
     saveData?: boolean;
 };
 
+/** ライブ HLS 開始時のサーバー選択。通常窓へフォールバックした場合は false。 */
+export interface LiveHLSStartResult {
+    streamId: apid.StreamId;
+    liveTimeshiftEnabled?: boolean;
+}
+
 export default interface IStreamApiModel {
     getStreamInfo(isHalfWidth: boolean): Promise<apid.StreamInfo>;
-    startLiveHLS(channelId: apid.ChannelId, mode: number, audioTrack?: apid.AudioTrackSpecifier): Promise<apid.StreamId>;
+    startLiveHLS(
+        channelId: apid.ChannelId,
+        mode: number,
+        audioTrack?: apid.AudioTrackSpecifier,
+        profile?: string,
+        disableLiveTimeshift?: boolean,
+    ): Promise<LiveHLSStartResult>;
     startRecordedHLS(
         videoFileId: apid.VideoFileId,
         ss: number,
         mode: number,
         audioTrack?: apid.AudioTrackSpecifier,
         profile?: string,
+        timeoutMs?: number,
     ): Promise<apid.StreamId>;
     /**
      * 外部機器 (DLNA) の録画を、サーバーで圧縮して HLS で配信する (復号したデータは保存しない)。
@@ -30,7 +43,7 @@ export default interface IStreamApiModel {
      * @param serviceId 全サービスの録画から再生するサービス (TS の program_number)。省略は全体
      */
     startExternalDlnaHLS(deviceId: number, itemId: number, resource: number, ss: number, profile: string, serviceId?: number | null): Promise<apid.StreamId>;
-    stop(streamId: apid.StreamId): Promise<void>;
+    stop(streamId: apid.StreamId, timeoutMs?: number): Promise<void>;
     stopAll(): Promise<void>;
     keep(streamId: apid.StreamId): Promise<void>;
     getLivePlaybackOptions(channelId: apid.ChannelId, client: ClientCapabilities, requestedPresetId?: string, container?: apid.PlaybackContainer, preference?: PlaybackQueryPreference): Promise<apid.PlaybackOptions>;

@@ -535,6 +535,8 @@ vceencc: '/usr/local/bin/VCEEncC'
 EPGStation へのアクセスにログインを必要にする。**既定で無効**。
 有効にする場合は `enabled: true` を書く。有効にすると初回アクセス時に管理ユーザーの作成画面が表示される。
 
+`auth.enabled` を `false` (または省略) にすると、全利用者がシステム管理者向けの操作も実行できます。前段に認証システムを置く構成では、前段で必ず利用者を認証してください。**認証を無効のまま外部へ公開すると、誰でも設定変更を含む管理操作を実行できます。** 認証機能そのものに依存するユーザー管理 API は、認証無効時には使えません。
+
 **最初にサインアップした人が自動でシステム管理者**になり、以降にサインアップした人は一般権限になる。
 システム管理者は設定変更・ユーザー管理・バージョン更新ができ、他のユーザーへ随時管理者権限を付与できる。
 
@@ -551,6 +553,7 @@ EPGStation へのアクセスにログインを必要にする。**既定で無�
 | mediaTokenTtlMs | number  | no   | 外部プレイヤー用アクセストークンの有効期間 (ms)。省略時 365 日     |
 | allowAnonymous  | boolean | no   | 未ログインでも一般ユーザーと同じ操作を許可するか。**省略時 true**  |
 | allowSignUp     | boolean | no   | 2 人目以降のサインアップを許可するか。省略時 true                  |
+| downloadShare   | object  | no   | 録画共有。既定無効。詳細は [録画ダウンロード共有](download-share-design.md) |
 | providers       | object  | no   | 外部 ID プロバイダ (SSO) の設定。`google` / `github`               |
 
 - `providers.google` / `providers.github` の子プロパティ
@@ -593,6 +596,8 @@ auth:
 
 #### 未ログインでの利用 (allowAnonymous)
 
+この設定は `auth.enabled: true` の場合に適用します。認証自体が無効の場合は全利用者に管理者向けの操作も許可されるため、外部公開時は前段の認証を必須にしてください。
+
 **既定で許可**されている。**ログインしていない利用者も一般ユーザーと同じ操作**
 (視聴・予約・録画の閲覧と削除など) ができる。一方で
 
@@ -601,7 +606,6 @@ auth:
 - バージョン更新の実行 (`/api/update/**`)
 - ログの閲覧 (`/api/logs`)
 
-は**システム管理者としてログインしていないと行えない**ままになる。
 は**システム管理者としてログインしていないと行えない**。
 家庭内 LAN での利用を想定した既定値で、**認証を入れる前と同じ感覚で使えるまま、設定だけが保護される**。
 
@@ -662,28 +666,85 @@ IPTV クライアントなどに URL を手で登録する場合は、`GET /api/
 | errorFastRetryIntervalMs | number  | no   | 同・間隔 (ms)。省略時 5000                                                                 |
 | errorRetryCount          | number  | no   | その後、長い間隔で再試行する回数。省略時 27                                                |
 | errorRetryIntervalMs     | number  | no   | 同・間隔 (ms)。省略時 60000                                                                |
+| connectTimeoutMs | number | no | 録画上流1候補の接続待ち上限。未指定は期限なし。指定は1000〜60000ms |
+| tunerBusyGraceMs | number | no | 503マージン競合による開始後の短周期再試行猶予。未指定は上限なし。指定は0〜600000ms |
+| tunerBusyRetryIntervalMs | number | no | 同再試行間隔。既定2000ms、500〜60000。終了期限を超えない |
 | startGateEnabled         | boolean | no   | 予約した番組が EIT[p/f] following/present で始まるまで録画を始めない。省略時 true          |
 | startGateTimeoutMs       | number  | no   | EIT[p/f] を読めないまま録画を開始するまでの時間 (ms)。省略時 60000                         |
 | startGateStartMarginMs   | number  | no   | 放送中の番組の開始時刻が予約開始時刻よりこれ以上前なら前の番組とみなす (ms)。省略時 120000 |
+| reconnectInitialDelayMs | number | no | 録画中再接続の初期待ち (ms)。既定500、100〜10000 |
+| reconnectMaxDelayMs | number | no | 録画中再接続の最大待ち (ms)。既定5000、100〜60000 |
+| reconnectJitterPercent | number | no | 再接続待ちのジッター (％)。既定0、0〜50 |
+| reconnectFirstDataTimeoutMs | number | no | 再接続後の初回TS待ち上限 (ms)。既定10000、1000〜120000 |
+| reconnectStableMs | number | no | 再接続後の安定判定時間 (ms)。既定30000、1000〜600000 |
+| reconnectGapLimit | number | no | 録画中の再接続障害回数上限。既定100、1〜1000 |
+| streamSilenceTimeoutMs | number | no | 録画中に上流から無データが続く時に再接続を試行 (0〜600000、既定0で無効)。意図的なpause中は除外 |
+| writeBackpressureTimeoutMs | number | no | 書込み背圧が続く時に録画を失敗扱いにする (0〜600000、既定0で無効)。原本保持、別ファイルへの継続ではない |
 | reconnectEnabled         | boolean | no   | 録画中の上流切断後に同じ録画へ再接続する。省略時 true。false で従来どおり失敗・再試行 |
 | shareUpstreamStream      | boolean | no   | 同一チャンネルで続く録画間の Mirakurun 上流接続を共有する。省略時 true。Mirakurun priority と decode 設定が一致する service stream のみ対象 |
 | programStreamMode        | string  | no   | programId 予約の取得方式。`service` (既定、EPGStation が EIT 境界を管理) または `program` (切り戻し) |
 | hardStartGateTimeoutMs   | number  | no   | programId 予約で別 event_id が固着した場合の開始期限 (ms)。省略時 300000                   |
+| undefinedDurationExtensionMinutes | number | no | 終了時刻未定の計画延長幅 (分)。既定 30、5〜60 |
+| undefinedDurationExtensionLeadSec | number | no | 計画終了の何秒前から延長を判定するか。既定 60、5〜240 |
+| eventRelayCheckLeadSec | number | no | イベントリレー確認の先行時間 (秒)。既定 20、5〜300 |
+| eventRelayTimeToleranceMinutes | number | no | リレー元と予約の開始時刻差、リレー先の予約時間範囲の許容差 (分)。既定 180、5〜360 |
+| storageTmpMountMarker | string | no | 一時保存先に手動作成した確認用ファイル名。存在しなければ使用しない |
+| storageTmpRequireCapacity | boolean | no | 既定false。一時保存先に予測容量が確保できることを必須にする |
+| storageTmpFallbackEnabled | boolean | no | 既定false。一時保存先の録画開始前の障害時だけ通常保存先への振り替えを許可 |
+| storageContinuationEnabled | boolean | no | 既定false。録画中の保存先障害時に別filesystemの独立TSへ1回だけ継続する実験機能 |
+| storageContinuationRestartEnabled | boolean | no | 既定false。時刻指定の分割保全済み予約を再起動時に独立した新規断片へ再開する実験機能 |
+| storageContinuationProgramRestartEnabled | boolean | no | 既定false。上記復帰も有効にした場合のみ番組指定を許可。現在番組の放送波EITとPAT/PMTを確認 |
+| storageContinuationReadEnabled | boolean | no | 既定false。終了照合済み断片の個別TS配信（Range/HEAD/保存、MPEG-2端末再生）を許可。実験機能 |
+| storageContinuationMergeEnabled | boolean | no | 既定false。終了照合済み全断片から映像・音声の派生MKVを明示作成 |
+| storageContinuationMergeTimeoutSec | number | no | 既定3600秒。60〜21600。FFmpeg子プロセスの期限 |
+| externalCommandTimeoutSec | number | no | 未指定は期限なし。指定は10〜86400秒。超えた外部コマンドを終了要求し、実closeまで参照保持 |
+| streamQualityErrorPercent | number | no | 既定0で無効。8192有効payload packetの2連続窓のTEIまたはscrambling率。30秒間隔、管理終了・再接続有効時のみ。正当なスクランブルも検出するため実機検証まで無効推奨 |
+| storageContinuationDirectory | string | no | 継続先のrecorded名。元TSとは異なるfilesystem、mountMarkerと容量確保が必須 |
+| storagePublishRetryEnabled | boolean | no | 既定false。保留原本のコピー復旧を明示許可 |
+| storagePublishRetryDirectory | string | no | 復旧先のrecorded名。mountMarker必須 |
+| storagePublishRetryIntervalSec | number | no | 既定300秒、30〜3600秒、1周期1件 |
+| storageRepublishEnabled | boolean | no | 既定false、POSIXのみ。未回収の原本から明示指定別保存先へ再公開。実環境での有効化は未推奨 |
+| storageRepublishReceiptId | number | no | 既定0（無効）。元の復旧証跡ID1件 |
+| storageRepublishSha256 | string | no | 旧証跡と同じ64桁小文字SHA256 |
+| storageRepublishDestinationDirectory | string | no | 旧保存先と異なるrecorded名、マーカー・容量lease必須。既存候補再利用なし |
+| storageReclaimEnabled | boolean | no | 既定false。検証済み証跡の個別原本回収を許可する（元TSを削除するため実環境での有効化非推奨） |
+| storageReclaimReceiptId | number | no | 既定0（無効）。確認済みの証跡IDを1件だけ指定 |
+| storageReclaimSha256 | string | no | 指定証跡のSHA256（64桁小文字hex）。IDと同時に一致必須 |
+| storageReclaimReviewMode | string | no | 既定none。retained / missing で中断回収の確認を記録する。storageReclaimEnabled を明示false、証跡IDとSHA256一致必須。ファイル削除なし |
+| dropDetailLogLimit | number | no | Drop詳細ログの最大行数 (0〜100000、未指定は無制限)。PID別集計値は制限しない |
+| storageFlushOnClose | boolean | no | 既定false。trueは通常録画の終了時fsyncとclose確認を必須にし、保存先の応答が10秒を超える場合は失敗として原本保全。分割保全は常にtrueの扱い |
+| storageCapacityLeaseEnabled | boolean | no | 既定false。同一Operator内で録画開始前に予測容量を予約。容量不足・識別不能時は開始不可または別候補へ |
+| storageAutoDeleteEnabled | boolean | no | 既定true。保存先が action: remove のときに、空き容量が閾値以下の間、確認のたびに古い録画 (ID順) を保存先ごとに 1 件削除する。falseで停止 |
 | storageFallbackEnabled   | boolean | no   | 予想録画サイズに対して空きが足りない場合、`recorded` の次の保存先へ振り替える。省略時 true |
 | storageFallbackMarginMB  | number  | no   | 予想録画サイズに上乗せする余裕 (MB)。省略時 3072                                           |
-| storageFallbackBitrateMbps | number | no   | 予想サイズ計算に使うビットレート (Mbps)。省略時は放送種別ごとの既定値                       |
+| storageFallbackBitrateMbps | number | no   | 全放送種別の上書き。0または省略時は放送種別ごとの設定を使用 |
+| storageProbeTimeoutMs | number | no | 空き容量取得の待ち上限 (既定3000ms、100〜30000) |
+| storageBitrateGRMbps / storageBitrateBSMbps / storageBitrateCSMbps / storageBitrateSKYMbps / storageBitrateBS4KMbps / storageBitrateCS4KMbps | number | no | 放送種別ごとの想定Mbps。0または省略時は既定表。NW系はGR設定を使用 |
 | prepRecSec               | number  | no   | 予約開始時刻の何秒前からチャンネルを開いて張り付くか。省略時 120 (EDCB に倣い 2 分前)。**マイナス不可** |
 | startMarginSec           | number  | no   | 予約開始時刻の何秒前から実際に録画を開始するか。省略時 5 (EDCB の既定値)。**マイナス不可** |
-| endMarginSec             | number  | no   | 予約終了時刻の何秒後まで実際に録画を続けるか。省略時 5 (EDCB の既定値)。**マイナス不可**   |
+| endMarginSec             | number  | no   | 予約終了時刻の何秒後まで実際に録画を続けるか。省略時 5 (EPGStation の既定値、EDCB は 2 秒)。**マイナス不可**   |
+
+コピー復旧時は動画path切替と永続証跡を同一DBトランザクションで確定する。ストレージ画面の証跡数は累積の復旧記録であり、現存原本数・削除可能容量ではない。通常の動画クリーンアップは証跡の元/先、tmp配下、未確定復旧コピーを保持する。以前の復旧分の証跡を推測で作らず、一括自動削除は行わない。個別回収は既定無効であり、上記3設定を明示した1件のみ、照合後24時間以上、両保存先マーカー確認、非保護・参照なし・idle・DBと両ファイルの再検証を条件に実行する。Windowsでは実行しない。`retained` は保持中、`reclaiming` は開始記録後に完了未確認（原本が存在する場合と既に削除された場合があり得る）、`reclaimed` は完了記録済み。`reclaiming` は再起動後も自動再試行しない。ストレージ画面でID/hash/状態を確認できるが回収可能判定ではない。外部ファイル操作・登録・転送との原子的排他と実NAS試験は未完了のため本番で有効化しないことを推奨する。証跡を含むDBバックアップを保持し、証跡テーブルが非空なら対応migrationのdownを拒否する。
 
 ```yaml
 recording:
     reconnectEnabled: true
+    reconnectInitialDelayMs: 500
+    reconnectMaxDelayMs: 5000
+    reconnectJitterPercent: 0
+    reconnectFirstDataTimeoutMs: 10000
+    reconnectStableMs: 30000
+    reconnectGapLimit: 100
+    streamSilenceTimeoutMs: 0
+    writeBackpressureTimeoutMs: 0
     shareUpstreamStream: true
     programStreamMode: service
     startWaitLimitMs: 10800000
     startWaitIntervalMs: 60000
     firstDataTimeoutMs: 5000
+    connectTimeoutMs: 10000
+    tunerBusyGraceMs: 120000
+    tunerBusyRetryIntervalMs: 2000
     errorFastRetryCount: 3
     errorFastRetryIntervalMs: 5000
     errorRetryCount: 27
@@ -692,9 +753,22 @@ recording:
     startGateTimeoutMs: 60000
     startGateStartMarginMs: 120000
     hardStartGateTimeoutMs: 300000
+    undefinedDurationExtensionMinutes: 30
+    undefinedDurationExtensionLeadSec: 60
+    eventRelayCheckLeadSec: 20
+    eventRelayTimeToleranceMinutes: 180
     storageFallbackEnabled: true
+    # storageAutoDeleteEnabled: false  # action: remove の自動削除を止める場合だけ指定
+    dropDetailLogLimit: 10000
     storageFallbackMarginMB: 3072
-    storageFallbackBitrateMbps: 19
+    storageFallbackBitrateMbps: 0
+    storageProbeTimeoutMs: 3000
+    storageBitrateGRMbps: 0
+    storageBitrateBSMbps: 0
+    storageBitrateCSMbps: 0
+    storageBitrateSKYMbps: 0
+    storageBitrateBS4KMbps: 0
+    storageBitrateCS4KMbps: 0
     prepRecSec: 120
     startMarginSec: 5
     endMarginSec: 5
@@ -702,6 +776,8 @@ recording:
 
 - 値が範囲外・不正な場合は既定値へ丸めるため、設定ミスで録画が動かなくなることはない
 - 野球中継などの長い延長に備える場合は `startWaitLimitMs` を延ばす
+- イベントリレーの時刻照合は確認時と予約追加時に最新設定を読む。元の開始時刻、先の開始・終了時刻が元の予約の時間範囲から大きく外れる番組を除外する。許容差を小さくすると誤予約を抑えられるが、大幅な番組変更を取り逃す可能性がある。
+- 終了時刻未定の計画延長幅と判定余裕は次回の延長判定時、イベントリレーの確認先行時間は次回のタイマー設定・再設定時に最新設定を読む。既に設定済みのタイマーを強制的には変更しない。これらの設定は EPG 表示の暫定時間や録画の強制終了上限を変更しない。範囲外・不正値は既定値に戻り、有効な小数は整数へ丸める
 - `reconnectEnabled: true` (既定) では録画中の上流切断後に同じ録画ファイルへ再接続する。false なら従来の失敗・録り直しへ戻る
 - `shareUpstreamStream: true` (既定) は、同一チャンネルで連続する予約間で Mirakurun への上流接続を共有する。`recording:` がある場合も項目を省略すれば有効。Mirakurun priority と decode 設定が一致する service stream が対象で、program mode は共有しない。従来動作へ戻す場合は `false` を指定する
 - `programStreamMode: service` (既定) では programId 予約もサービスストリームを使い、TS 到着 (transport) と EIT[p/f] 境界待ちを分離する。target present の event_id 一致、target following の start_time 到達を通常開始条件とし、EIT が無い場合は soft timeout (既定 60 秒)、別 event_id 固着は hard timeout (既定 5 分) で安全側に開始する。待機中の TS は最大 8 MiB のリングバッファへ保持する
@@ -716,7 +792,7 @@ recording:
 空きが足りなければ `recorded` の次の保存先へ振り替える**。
 
 - 予想サイズ = 番組長 × 放送種別ごとの想定ビットレート ÷ 8 + `storageFallbackMarginMB`
-- 既定ビットレート (Mbps): GR 19 / BS 26 / CS・SKY 20 / BS4K・CS4K 40。**表に無い放送種別 (県外地上波 NW1〜NW40 など) は 19**
+- 既定ビットレート (Mbps): GR 19 / BS 26 / CS・SKY 20 / BS4K・CS4K 40。**県外地上波 NW 系は GR 設定を使用し、その他の表に無い種別は 19**
 - 余裕 (既定 3072MB) は、同時に走る他の録画・エンコードの書き込み分を見込んだもの
 - 候補は「本来の保存先 → `recorded` の定義順」。**満杯になり次第、順次さらに次の候補へ送る**
 - どの保存先も足りない場合は、少しでも長く録れるよう**最も空きが大きい保存先**を使い error ログを出す
@@ -729,6 +805,14 @@ recording dir has no room: reserveId: 13, using TS2, required: 5350MB, free: 900
 ```
 
 `storageFallbackEnabled: false` で無効にできる。`recorded` が 1 つしかない場合は何もしない。
+
+容量予約 (storageCapacityLeaseEnabled) は明示有効化時のみ使用する。POSIX dev単位で同時録画の予測データ量を合算し、余裕容量は最大値を1回だけ確保する。ファイルcloseまで全見積量を保持する保守的な方式で、既に書いた量を差し引かないため空きがあっても開始を見送ることがある。放送延長時は予約量を増やし、既存録画は止めない。再起動後は残り時間を見積もる。通常の一時録画先からの移動・保留原本の復旧コピーも同じ台帳で実ファイルサイズを予約する (同一デバイスのhardlinkや既存コピーの再利用でも保守的に全量予約する)。実際の領域割当、他プロセス・その他のコピー・encode等の容量予約、マウント/クォータの完全識別ではない。devを取得できない環境では有効化しないこと。 設定変更前に開始済みの録画は台帳へ後から登録されないため、録画がない状態で有効化すること。
+
+容量予測は開始・終了マージンと未定番組の計画終了時刻を含む。放送種別ごとの想定値を変更でき、全体上書き設定を優先する。空き容量の余裕と保存先の残容量閾値の大きい方を選択時に確保する。容量表示では同一デバイス上の複数ディレクトリを考慮するが、クォータや同時録画の容量予約までは保証しない。
+
+**自動削除の条件:** `action: remove` の保存先は、空き容量が `limitThreshold` 以下の間、確認 (`storageLimitCheckIntervalTime` ごと) のたびに古い録画 (ID順) を 1 件削除する (`recording.storageAutoDeleteEnabled: false` で停止)。保護していない録画が対象で、保存先や録画結果では絞らない。次の録画だけを飛ばして次に進む: 録画中、視聴などでファイルを使用中、エンコード待ち・エンコード中、転送中、分割保全・保存先への公開保留。`limitCmd` は閾値を下回るたびに実行する。HTTP直接配信・録画HLS/変換配信・オフライン変換・録画データ放送・エンコードはOperator内で録画ID単位に参照を管理する。同じ録画の参照中は手動削除を409で拒否し、通常tmp移動や保留コピー復旧を延期する。別録画の参照は妨げない。外部登録/所属不明の参照は全体cleanupだけを止める。削除退避にはハードリンク対応FSが必要。メタデータ/TS解析・サムネイル生成・CM検出・品質検査も録画参照を取得する。削除・通常tmp移動は別DB行の同じ正規化絶対パスを検知すると中止する。ただし字句パスの照合であり、同時登録や物理alias・転送・外部コマンド等の全参照管理、実環境検証は未完了。DLNA の直接配信は録画への参照を持たないため、配信中の録画も削除の対象になる。
+
+録画中の書き込み障害では原本を維持し失敗として記録する。録画途中に別保存先へ自動で継続する機能ではない。
 
 ##### 録画のタイミング (張り付き・開始マージン・終了マージン)
 
@@ -820,6 +904,65 @@ seriesLlm:
 
 ---
 
+### aiAssist
+
+#### AI による検索・番組要約・録画字幕への質問
+
+OpenAI 互換 Chat Completions API を使い、自然文を既存の番組検索条件へ変換し、番組を要約し、録画字幕について質問できる。各機能は個別に有効化する必要があり、既定では全て無効。外部サービスを指定した場合、送信内容はそのサービスへ送られる。
+
+| 機能 | 有効にしたときに送るもの | 送らないもの |
+| --- | --- | --- |
+| `naturalSearch` | 利用者の入力文、検索条件を作るための放送局名・ジャンル名 | 番組表、録画一覧、視聴履歴 |
+| `programSummary` | 選択した番組の番組名・説明・詳細・放送局名・放送日時、利用者が入力した要約への希望。録画を選んだ場合は、その録画の字幕索引から取り出した字幕テキスト | 映像・音声・画像、ほかの録画 |
+| `recordedQuestion` | 質問文と、選択した録画 1 件の字幕索引から取り出した時刻付き字幕テキスト | 映像・音声・画像、ほかの録画 |
+
+どの機能も利用者のアカウント情報、EPGStation の設定や資格情報は送らない。`apiKey` を設定した場合は、選択した AI 接続先へ認証用 Authorization ヘッダーとして送る (キーの値はブラウザー応答・ログへ出さない)。録画に関する送信元は選択した録画だけで、音声を外部の文字起こし API へ送る機能はない。入力文と字幕には番組情報などの外部テキストが含まれ得るため、接続先とモデルの扱いを確認してから有効化すること。送信前には画面で実際のメッセージを確認できる。AI の応答はテキストとして表示し、予約やルールは自動作成しない。
+
+`url` は OpenAI 互換 API のベース URL、`model` はモデル名、`apiKey` は任意の認証キー、`timeoutMs` は応答待ちの上限。ローカルの Ollama などでは通常 API キーを省略できる。設定画面から登録した API キーは `ISecretCrypto` で暗号化して `app_setting` に保存し、ブラウザーの応答には返さない。環境変数で指定した項目は config.yml や画面表示より優先され、API キーも表示されない。
+
+| プロパティ | 種類 | 既定値 | 説明 |
+| --- | --- | --- | --- |
+| `naturalSearch.enabled` | boolean | `false` | 自然文検索を有効にする |
+| `programSummary.enabled` | boolean | `false` | 番組要約を有効にする |
+| `recordedQuestion.enabled` | boolean | `false` | 録画字幕への質問を有効にする |
+| 各機能の `url` | string | - | OpenAI 互換 API のベース URL |
+| 各機能の `model` | string | - | モデル名 |
+| 各機能の `apiKey` | string | - | API キー。ローカル API では通常不要 |
+| 各機能の `timeoutMs` | number | `30000` | 1 回の要求のタイムアウト |
+| `maxCallsPerDay` | number | `20` | 全機能を合算した 1 日あたりの呼び出し上限 |
+| `maxInputChars` | number | `12000` | 1 回に送る入力の文字数上限 |
+| `maxCaptionChars` | number | `10000` | 1 回に送る字幕テキストの文字数上限 |
+| `allowNonAdmin` | boolean | `false` | 認証有効時、管理者以外のログイン利用者にも許可する |
+
+例として自然文検索だけをローカル API で有効にする場合:
+
+```yaml
+aiAssist:
+    naturalSearch:
+        enabled: true
+        url: 'http://localhost:11434/v1'
+        model: 'qwen2.5:7b-instruct'
+        timeoutMs: 30000
+```
+
+認証有効時は既定で管理者のみ利用できる。利用者にも許可する場合は `allowNonAdmin: true` にする。1 日あたりの上限は Tokyo の日付で数え、上限へ達するとその日の要求を拒否する。
+
+次の環境変数は個別の設定項目を上書きする。機能名は `NATURAL_SEARCH`、`PROGRAM_SUMMARY`、`RECORDED_QUESTION`。
+
+| 環境変数 | 上書きする項目 |
+| --- | --- |
+| `EPGSTATION_AIASSIST_<FEATURE>_ENABLED` | 各機能の有効・無効 |
+| `EPGSTATION_AIASSIST_<FEATURE>_URL` | 各機能の接続先 URL |
+| `EPGSTATION_AIASSIST_<FEATURE>_MODEL` | 各機能のモデル名 |
+| `EPGSTATION_AIASSIST_<FEATURE>_API_KEY` | 各機能の API キー |
+| `EPGSTATION_AIASSIST_<FEATURE>_TIMEOUT_MS` | 各機能のタイムアウト |
+| `EPGSTATION_AIASSIST_MAX_CALLS_PER_DAY` | 全機能の 1 日あたり上限 |
+| `EPGSTATION_AIASSIST_MAX_INPUT_CHARS` | 1 回の入力文字数上限 |
+| `EPGSTATION_AIASSIST_MAX_CAPTION_CHARS` | 字幕テキストの文字数上限 |
+| `EPGSTATION_AIASSIST_ALLOW_NON_ADMIN` | 管理者以外への許可 |
+
+---
+
 ### seriesRepair
 
 #### 既存録画のシリーズ情報の自動補完
@@ -895,6 +1038,60 @@ seriesQualityInspection:
 ```
 
 ---
+
+### notifications
+
+#### Webhook / Discord への通知 (`featureFlags.notifications: true` のときだけ有効)
+
+| 子プロパティ名             | 種類    | 必須 | 説明                                                                                         |
+| -------------------------- | ------- | ---- | -------------------------------------------------------------------------------------------- |
+| targets                    | array   | yes  | 通知先の一覧。各項目は `name` / `type` (`webhook` か `discord`) / `url` / `secret` / `events` |
+| maxAttempts                | number  | no   | 送信の最大試行回数 (既定 5)                                                                  |
+| baseDelayMs                | number  | no   | 再試行の待ち時間の基準 (ms、既定 1000)                                                       |
+| timeoutMs                  | number  | no   | 1 回の送信のタイムアウト (ms、既定 10000)                                                    |
+| allowPrivateNetworkTargets | boolean | no   | `true` で、ローカル / プライベートアドレス宛の通知を許可する (SSRF ガードを外す。既定 `false`) |
+
+`events` に指定できるイベントは `recording.started` / `recording.completed` / `recording.partial` / `recording.failed` / `recording.startFailed` / `recording.dropped` (ドロップ検出) / `recording.missed` (録り逃し) / `program.starting` (番組開始前のリマインダー)。`secret` は Webhook の署名に使う。**`url` と `secret` は秘密情報なので、リポジトリへ入れない。**
+
+```yaml
+notifications:
+    targets:
+        - name: discord
+          type: discord
+          url: https://discord.com/api/webhooks/...
+          events: [recording.completed, recording.failed]
+```
+
+### metadataDefaults / metadataSharedDataUrl / metadataChannelMappingPath / seriesDefaults
+
+#### シリーズの作品辞書 (メタデータ) の既定値
+
+設定画面 (DB) に値がないときだけ使う既定値。トークンなどの秘密情報はここへ書かず、設定画面から入れる。
+
+- `metadataDefaults.annict` / `wikidata` / `syobocal`: `enabled` と自動同期の間隔 (`workSyncIntervalMs` 既定 7 日 / `syncIntervalMs` 既定 7 日 / `titleSyncIntervalMs` 既定 24 時間。0 以下で自動同期を止める)。Wikidata の取り込みは既定で有効。
+- `metadataDefaults.cacheTtlMs`: 外部サービスの応答のキャッシュ期限 (ms)。
+- `metadataDefaults.endpoints`: `syobocal` / `annict` / `wikidata` / `fxtwitter` / `sharedData` の URL。Cloudflare などを手前に置くときに差し替える (元サービスと同じインターフェースを保つこと)。
+- `metadataDefaults.endpoints.syobocal`: 既定はしょぼいカレンダーのミラー「番組暦」(`https://bangumi.stuayu.com/db.php`)。同じ場所の `/api/v1/` の JSON を使う (JSON に必要な項目が無い古いミラーでは `db.php` を使う)。サーバーエラー・接続失敗・想定外の応答のとき、またはミラーの全件取り込みが終わっていないときは本家へ問い合わせる。本家だけを使う場合は `https://cal.syoboi.jp/db.php` を指定する。
+- `metadataSharedDataUrl`: 共有静的データ (チャンネルマッピング表・エイリアス辞書) を取得する URL。起動時と `metadataSharedDataUpdateIntervalMs` (既定 24 時間、0 で起動時のみ) ごとに取得し、失敗時は前回のキャッシュ、同梱データの順に使う。
+- `metadataChannelMappingPath`: しょぼいカレンダーの ChID と Mirakurun の networkId / serviceId の対応表 (JSON)。同梱データを上書き・追加する。
+- `seriesDefaults.matchThreshold`: シリーズ自動マッピングの一致のしきい値 (例 0.6)。
+
+### seriesStartup
+
+#### 起動時のシリーズ照合 (`featureFlags.seriesLibrary` が有効なとき既定で動作)
+
+| 子プロパティ名  | 種類    | デフォルト値 | 説明                                                                         |
+| --------------- | ------- | ------------ | ---------------------------------------------------------------------------- |
+| enable          | boolean | true         | `false` で起動時の自動実行を止める                                           |
+| rescanUnlinked  | boolean | true         | `true`: 未リンクの録画を毎回先頭から再照合 / `false`: 前回の続きから新規分だけ |
+| delayMs         | number  | 420000       | 起動からパイプライン開始までの待ち時間 (ms、7 分)                            |
+| dictionaryWaitMs | number | 1800000      | 作品辞書の同期の完了を待つ上限 (ms、30 分)                                   |
+
+```yaml
+seriesStartup:
+    enable: true
+    rescanUnlinked: true
+```
 
 ### updateChecker
 
@@ -1202,7 +1399,30 @@ Mirakurun の event stream は**差分しか運ばない**。既存番組の `up
 
 event stream が接続できない、またはイベントなし切断が続く場合のサービス単位 EPG polling。
 `enabled` は既定 `true`、`intervalSec` は既定 `60` 秒、`maxChannels` は既定 `8` 局。
-対象はライブ配信中、録画中、数分以内に録画開始予定の順で選ぶ。event stream が復活すると停止する。
+対象はライブ配信中、録画中、数分以内に録画開始予定の順で選ぶ。event stream の有効なイベント受信で停止する (接続成功だけでは停止しない)。
+
+| 設定 | 既定値 | 範囲 |
+| --- | --- | --- |
+| preserveUncovered | false | 部分応答で確定番組の連続時間範囲外を保持 |
+| intervalSec | 60 | 10〜3600秒 |
+| maxChannels | 8 | 1〜100局 |
+| requestTimeoutMs | 未指定 (期限なし) | 1000〜120000ms |
+| fullRequestTimeoutMs | 600000 | 1000〜600000ms |
+| silentDisconnectThreshold | 2 | 1〜10回 |
+| fullRefreshRetrySec | 未指定 (抑制なし) | 10〜3600秒 |
+| cycleBudgetMs | 未指定 (上限なし) | 1000〜120000ms (サービス番組取得の総待ち上限) |
+| silentStreamPollingSec | 0 | 0〜3600秒 (0で無効) |
+| periodicRefreshStartHour | 0 | 0〜23時 (JST) |
+| periodicRefreshEndHour | 0 | 0〜23時 (JST) |
+| periodicRefreshWeekdays | 全曜日 | 0(日)〜6(土) の配列 |
+| periodicQuietBeforeRecordingSec | 0 | 0〜3600秒 |
+
+開始・終了が同値なら終日。日跨ぎの窓は開始日の曜日を採用し、空の曜日配列は定期全件更新を無効にする。
+録画中・指定秒以内に録画開始する予約がある場合、設定有効時は定期全件取得の開始を延期する。
+これはEPGStationの定期API取得だけを制御する。起動時・障害復旧・差分更新、バックエンド自身の放送波EPG取得は対象外。
+
+取得APIの待機のみ期限付き。DB書込みはトランザクション完了まで排他を維持する。
+空の全件取得は失敗として扱い、取得できた局の現行番組だけを置換する。未取得局の番組は保存期間による通常削除まで保持する (明示的に除外設定された局の現行番組は除く)。preserveUncovered が有効な場合は同じ局でも確定番組の連続取得時間帯に完全に含まれる旧番組だけを置換する。未定時間の番組は取得範囲に数えない。範囲外の旧番組が残る可能性があるため、完全性を保証するものではない。未指定または false は従来の局全体置換。
 
 ### epgRetentionTime
 
@@ -1248,11 +1468,27 @@ epgDeleteIntervalTime: 60
 | 子項目 | 種類 | デフォルト値 | 必須 | 説明 |
 | ------ | ---- | ------------ | ---- | ---- |
 | scheduler | string | `planner` | no | `planner` は区間単位の予約スケジューラ、`legacy` は従来方式 |
+| samePriorityOrder | string | earlier | no | 同優先度・同種内で先登録または小さいルールIDを優先。laterで逆順 |
+| tunerHandoffMaxTailLossSec | number | 15 | no | 末尾欠け許可の上限 (秒)。0〜60。0で途中の明け渡し無効 |
+| tunerHandoffEpgTimeoutMs | number | 3000 | no | 明け渡し前のEPG照合総待ち時間 (ms)。100〜5000 |
+| allowedHeadLossSec | number | 15 | no | plannerの先頭欠け許可上限 (秒)。0〜60 |
+| onAirReserveWindowMinutes | number | 15 | no | EIT 更新時に直近予約を追従する範囲 (分)。10〜120 |
+| broadcastStatusFallbackTtlSec | number | 300 | no | 放送波情報の補完キャッシュ保持時間 (秒)。10〜3600 |
+| broadcastStatusFallbackTimeoutMs | number | 3000 | no | 補完取得の応答待ち上限 (ms)。100〜3000 |
 
 ```yaml
 reservation:
     scheduler: planner
+    samePriorityOrder: earlier
+    tunerHandoffMaxTailLossSec: 15
+    tunerHandoffEpgTimeoutMs: 3000
+    allowedHeadLossSec: 15
+    onAirReserveWindowMinutes: 15
+    broadcastStatusFallbackTtlSec: 300
+    broadcastStatusFallbackTimeoutMs: 3000
 ```
+
+追加の数値設定は Web 設定から変更でき、次回の処理から適用される。Web API は範囲外・非数値を拒否する。YAML 直接編集では範囲外・非数値を既定値に戻し、小数は整数に丸める。補完取得の待ち上限を超えても DB の取得自体は中断せず、古い補完値またはチューナー由来の値を返す。追従範囲を広げると DB の対象予約が増える。
 
 新スケジューラへ切り替えると、予約の競合判定と録画側のチューナー計画に同じ計画結果を使う。
 `planner` が既定の予約スケジューラ。`reservation:` がある場合も `scheduler` を省略すれば planner を使う。従来方式へ戻す場合は `reservation.scheduler: legacy` を指定する。`plannedEndAt` は planner のときだけ有効。`legacy` では予約の `endAt` を使う。
@@ -1308,6 +1544,7 @@ importWatchOnDirRemoved: keep
 
 - `importDirs`: 監視するフォルダーの一覧。`name` は英数字と `_ . -` の 64 文字まで (録画の登録に親ディレクトリ名として保存される。`tmp` と録画ディレクトリ名は使えない。名前を変えると、そのフォルダー由来の録画は「設定から外れた」扱いになる)、`path` は絶対パス。配下のサブフォルダーも対象。
 - `importDefaultMode`: `register` は元ファイルを動かさず登録だけを行う (既定)。`move` は録画ディレクトリへ移動する。**追加・削除への追従の対象は `register` で取り込んだファイルだけ** (`move` は録画ディレクトリへ移した時点で EPGStation の管理下になる)。
+- `importFileNamePatterns`: EDCB のファイル名から放送日時・番組名・局名を推定するときの、独自の正規表現の一覧 (既定 `[]`)。名前付きキャプチャグループ `year` / `month` / `day` / `hour` / `min` / `sec` / `name` / `channel` を使う。
 - `importWatch`: `true` にすると、フォルダーを自動で監視する (既定 `false`)。画面の「今すぐ再走査」は、これが `false` でも使える。
 - `importWatchIntervalSec`: 定期走査の間隔 (秒、30〜86400、既定 300)。
 - `importWatchRealtime`: ファイルの変更通知 (`fs.watch`) でも監視し、追加・削除をすぐ検知する (既定 `true`)。**NAS などの共有フォルダーでは変更通知が届かないことがある**が、定期走査が働くので追従できる。通知が使えないフォルダーは、「取り込み」タブに「定期走査のみ」と表示する。
@@ -1322,6 +1559,40 @@ importWatchOnDirRemoved: keep
 - 削除は、印を付けてから猶予が過ぎたときだけ行う (config の一時的な読み違いでも、登録を失わない)。
 - プロテクトされた録画は削除せず、印のまま残す。
 - 書き込み中のファイル (最後の更新から 30 秒未満) は取り込まず、落ち着いてから取り込む。
+
+### edcb
+
+#### EDCB 連携のベース URL (読み取り専用)
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| object | -            | no   |
+
+- `url`: EDCB サーバのベース URL (例: `http://192.168.0.10:5510`)。`http` / `https` のみ許可し、それ以外は拒否する。
+- `showReserves`: EDCB の予約を画面に表示するか (既定 `false`)。表示はクライアントが `GET /api/edcb/reserves` の計画を使う。
+- `allowImport`: EDCB の予約を EPGStation に取り込むかを許可するか (既定 `false`)。`true` でない限り `POST /api/edcb/reserves/import` は何も書かずに 403 (`EdcbImportNotAllowed`) で拒否する。既存ツールが EDCB の録画完了時に録画ファイルを EPGStation へ登録しているため、予約を取り込むと同じ番組が二重録画になる。**EDCB の予約を EPGStation に引き継ぐ用途のみ**で有効にする。
+- `ctrlUrl`: EDCB の TCP 接続先 (例: `tcp://127.0.0.1:4510`)。予約の制御 (追加・変更・削除) でのみ使う。`tcp://` 以外・解析不能は拒否する。EDCB 側 (EpgTimerSrv) で TCP/IP サーバを有効にする必要がある。
+- `allowControl`: EDCB の予約の操作 (追加・変更・削除) を許可するか (既定 `true`)。`ctrlUrl` 設定時だけ `/api/edcb/control/*` が実行できる。`false` のときは制御 API は EDCB へ一切接続せず 403 (`EdcbControlNotAllowed`) で拒否する。**制御は本番の予約に直接影響する**ため、`ctrlUrl` を設定するのは EDCB を操作させたいときだけにし、外部公開する場合は認証や接続元制限を行うこと。
+- `dropSyncIntervalMin`: EDCB のドロップ情報を定期的に EPGStation の録画へ同期する間隔 (分、既定 `0` = 無効)。1 以上で有効 (5〜1440 分に丸める)。同期の中身は `POST /api/edcb/drops/sync` と同じで、録画ファイル名が一致し、まだドロップ情報が無い録画にだけ書く (既にあるものは上書きしない)。EDCB へは読み取り (GET) しか送らない。起動の 1 分後に最初の同期を行い、以降は設定した間隔で行う。設定は実行のたびに読み直す。何か同期した・失敗したときだけシステムログに出る。
+- `notifyRecResults`: EDCB の録画結果に失敗・注意が増えたとき、`notification.targets` へ通知するか (既定 `true`)。通知先が無ければ何もしない。通知の種類は `edcb.recordingFailed` (チューナー不足・録画開始に失敗・保存でエラーなど) と `edcb.recordingWarning` (一部のみ録画・別フォルダへ保存など) で、通知先の `events` に書けば選べる。起動時は過去の結果を通知せず、以降に増えたものだけを通知する (開始が 24 時間より前のもの、一度に 11 件目以降は通知しない)。
+- EDCB API (`/api/edcb/status`・`/api/edcb/reserves`・`/api/edcb/reserves/import`・`/api/edcb/drops`・`/api/edcb/drops/sync`) は、この URL に対して EDCB の `/api/EnumReserveInfo` と `/api/EnumRecInfo` へ **GET だけ** (読み取り専用) を送る。POST は送らない。予約の制御 API (`/api/edcb/control/reserves`・`/api/edcb/control/reserves/{reserveId}`) は `ctrlUrl` に対して CtrlCmd (TCP) の予約一覧・追加・変更・削除・サービス一覧・番組表取得を送る。
+- `edcb` 未設定なら EDCB API は 503 を返す。URL が http/https 以外でも 503 で拒否する。ただし `GET /api/edcb/status` は未設定でも 200 で `configured: false` を返す (表示・取り込み・制御の許可の実効値も一緒に返す)。
+- リクエストのタイムアウトは 30 秒、応答サイズの上限は 64MiB、リダイレクトは追わない。
+- 予約の取り込み (`/api/edcb/reserves/import`) は実行時に EDCB から取得し直して計画を再計算し、取り込み可能なものだけを手動予約として登録する。eventId があり同じ局の番組が DB にあれば programId 指定、なければ時刻指定予約。EDCB のマージンが null でなければ秒をそのまま引き継ぐ。1 件の失敗で残りを止めず、ID ごとに成否と理由を返す。
+- 予約の制御 (`/api/edcb/control/reserves`) は EDCB の予約を直接追加・変更・削除する。追加は EPGStation の DB の番組を基準に EDCB のサービス一覧・番組表 (開始の前後 5 分) と突き合わせ、同じイベント ID かつ開始時刻差 5 分以内のイベントが必須 (一致しなければ 404)。同じ局・同じイベントの予約が既にあれば 409。終了済み番組は 400。変更は取得した予約オブジェクトをそのまま使い指定項目だけを置き換える (有効な recMode は 0〜4、無効は 0→9 / 1→5 / 2→6 / 3→7 / 4→8)。削除は存在確認 (無ければ 404) してから削除する。追加・変更・削除は 1 本の直列キューで実行するため、同時実行による二重予約が起きない。優先度は 1〜5、マージンは -3600〜3600 秒 (開始と終了は両方指定か両方なし)。成功と失敗はシステムログに reserveId / programId 付きで残る。
+- ドロップの同期 (`/api/edcb/drops/sync`) は **ファイル名** (EDCB の filePath のベースネームと登録済み動画ファイルのベースネーム。`\` と `/` の両方を区切りとする) で対応づける。時刻は使わない。同じベースネームが EDCB 側・EPGStation 側のどちらかで複数ある場合は対象外。dropLogFileId が既にある録画は上書きせずスキップする。
+- 保存されるドロップログは `dropLog` ディレクトリの `edcb-{recordedId}.log` (EDCB の情報を記した短いテキスト) で、DropLogFile (errorCnt=0, dropCnt=drops, scramblingCnt=scrambles) として録画に紐づく。途中で失敗したら作ったファイルと行を戻す。
+- 値は実行のたびに読み直すため、再起動は要らない。
+
+```yaml
+edcb:
+    url: 'http://192.168.0.10:5510'
+    showReserves: false
+    allowImport: false
+    ctrlUrl: 'tcp://127.0.0.1:4510'
+    allowControl: true
+    dropSyncIntervalMin: 60
+```
 
 ### dlnaMediaServer
 
@@ -1338,7 +1609,15 @@ dlnaMediaServer:
 - 設定変更は Service の次回起動で反映。無効化は `enabled: false`。外部レコーダーの `dlna.enabled` とは別設定です。
 - SSDP (UDP 1900) と専用 HTTP (TCP 8200) は宅内向けで、通常の Web ポートではありません。未指定時は識別できる宅内 IPv4 が一つの場合だけ起動。候補無し・複数の場合はログを確認し `interface` を指定します。**更新前に 0.0.0.0 を指定していた場合は宅内 IPv4 への変更が必要です。** localhost の明示指定は同一ホスト内のテスト専用です。Docker などでは探索パケットが実 LAN に届く構成が必要です。
 - 独自ログインは追加していません。同じ対象サブネットの機器から見えるので、招待客や隔離したい機器と共用しない LAN を選んでください。Cloudflare Access や Tailscale の既存設定は変更せず、ポート転送・公開トンネルは作らないでください。SSDP はルーターを越すことを前提にしていません。
-- 一覧表示と HEAD はチューナーを使いません。ライブ選局時に既存の Mirakurun / mirakc バックエンドから 188 バイト MPEG-TS を受け、変換せず返します。現在のライブ配信は 1 局までで、録画より低い優先度。シーク非対応、切断時は解放します。宅内テレビへの配信も省電力判定の視聴数に含めます。非対応の入力や保護された入力は配信せず、テレビ側の対応コーデックが必要です。
+- ライブは、テレビが読める形 (REGZA で確認) で配信します。項目は放送番組として表示し (`videoBroadcast` クラス、チャンネル番号、`arib:objectType`)、`res` には必ず `DLNA.ORG_PN` を付けます (付いていない項目は REGZA が一覧から外します)。映像は 188 バイトの TS に 4 バイトのタイムスタンプを付けた 192 バイトの形式 (`/live/<局 ID>.m2ts`、`video/vnd.dlna.mpeg-tts`) で返します。従来の `/live/<局 ID>.ts` (188 バイト) も使えます。
+- `liveSi` (既定 true): ライブの TS から番組情報 (EIT)・局名 (SDT)・ロゴ (CDT)・時刻などの表を覚え、新しい接続の先頭と、ロゴが流れてこない間に差し込みます。テレビの番組情報・ロゴの表示を早めます。映像の本体は変えません。`false` で放送波のままにします。
+- `liveSiFormat` (既定 `sit`): `liveSi` が有効なときの SI の形です。`sit` は Panasonic のレコーダーが REGZA へ送る「部分 TS」と同じ形で、PAT のプログラム 0 を SIT (PID `0x1f`、table_id `0x7f`) に付け替え、現在の番組の記述子 (番組名・概要・詳細・ジャンル・音声・映像の情報) と局名をそこへ入れ、NIT・SDT・EIT・時刻・BIT・CDT は配信から外します (Panasonic の TS にそれらは無いため)。`broadcast` は放送波の SI を整えて渡します。REGZA の「番組説明」の表示は、SIT から作られます。
+- `liveSiNormalize` (既定 true、`liveSiFormat: broadcast` のとき): `liveSi` が有効なとき、配信する SDT・EIT を「1 サービスだけの TS」の形に整えます (他のサービス・他の TS の分を除き、現在の番組を実行中、次の番組を未実行にします。CRC は付け直します)。Panasonic のレコーダーなど、作り直した TS に近い形にして、REGZA が番組情報を読めるようにするためです。
+- `showUnencrypted` (既定 false): DTCP-IP が使えるときにも、暗号化なしの `res` を一覧へ出すか。既定では保護付きだけを出します (REGZA は放送番組の項目を保護付きの `res` で再生します)。TS の録画も同じで、保護付きの `res` だけを出します (MP4 の録画は従来どおり通常の `res` を出します)。DTCP-IP が使えないとき (無効、認証情報なし、起動失敗) は、`res` が無くならないよう暗号化なしを常に出します。
+- `compatDeclarations` (既定 false): 機器記述 (description.xml) へ `X_DLNADOC` (DMS-1.50)、`X_JLABSDOC` (SERVER-1.0)、`X_JLABSCAP` (serve-1.0) を足します。Panasonic のレコーダーの宣言のうち配信に当たるものだけで、REGZA で番組情報などが出るかを確かめるためのものです。規格の適合試験は行っていないので、必要なときだけ有効にしてください。
+- `trace` (既定 false): DLNA の要求 (Host、UA、SOAP 本文、応答状態) を `system.log` に出す診断用です。
+- `dtcpSource`: DTCP-IP の保護配信。許諾済みの認証情報を、EPGStation を動かすプロセスの環境変数 `DTCP_SOURCE_CERTIFICATE` (証明書 88 バイトの 16 進) と `DTCP_SOURCE_PRIVATE_KEY` (秘密鍵 20 バイトの 16 進) に設定し、`enabled: true` と `interface` (テレビへ広告する宅内 IPv4) を書くと、ライブの項目に暗号化 `res` を足します。認証情報は設定ファイルへ書かないでください。未設定・不正・起動失敗のときは暗号化 `res` を出さず、暗号化なしの配信だけを続けます。`akePort` / `httpPort` を固定し、ファイアウォールで宅内だけに許可してください。認証済みの鍵は `data/dtcpSourceState.json` に保存し、再起動しても引き継ぎます (鍵を含むため、`data` の他のファイルと同じ扱いで管理してください)。**録画の暗号化配信は未対応**で、現在はライブだけです。
+- 一覧表示と HEAD はチューナーを使いません。ライブ選局時に既存の Mirakurun / mirakc バックエンドから 188 バイト MPEG-TS を受け、映像は変換せず (`.m2ts` はタイムスタンプを付けるだけで) 返します。現在のライブ配信は同時 2 本までで、録画より低い優先度。シーク非対応、切断時は解放します。宅内テレビへの配信も省電力判定の視聴数に含めます。非対応の入力や保護された入力は配信せず、テレビ側の対応コーデックが必要です。
 - 録画は録画中・失敗・管理外の参照ファイルを除き、登録済み録画フォルダー内の通常ファイルのみ。録画では HEAD / HTTP Range を利用できます。保護付き外部録画を取り込んだり、中継する機能ではありません。機器識別子 (UDN) は `data/dlnaMediaServer.json` に保持します。
 
 ### epgRealtime
@@ -1366,6 +1645,8 @@ power:
     minGapMinutes: 30
     wakeBeforeSec: 300
 ```
+
+転送・取り込み・サムネイル・EPG更新・保存先復旧中や活動状態が不明なときは休止しません。休止直前にも設定・予約・稼働状況を再確認します。Linux/Windowsのみ対応し、他OSではコマンドを実行しません。idleMinutesは1〜1440、minGapMinutesは1〜10080、wakeBeforeSecは0〜3600。
 
 OS のウェイクタイマー設定と権限は `windows-setup.md` / `linux-setup.md` を参照してください。
 
@@ -1631,13 +1912,14 @@ recorded:
 | limitThreshold | number             | no   | 空き容量限界閾値 (単位 MB)。これを超えると action, limit で指定した動作を行う |
 | action         | 'remove' \| 'none' | no   | 下記の limitThreshold 説明を参照                                              |
 | limitCmd       | string             | no   | limitThreshold を超えた時に実行するコマンド                                   |
+| mountMarker    | string             | no   | 保存先に事前作成するマウント確認ファイルの名前 (例: .epgstation-volume)。自動作成しない |
 
 - フルパスで指定する
 
 ##### limitThreshold 説明
 
 - remove
-    - limitThreshold 内に空き容量が収まるまで古い順に録画番組を自動削除する
+    - 空き容量が閾値以下の間、確認のたびに古い録画を 1 件削除する (recording.storageAutoDeleteEnabled: false で停止)
 - none
     - 何もしない
 
@@ -1651,7 +1933,13 @@ recorded:
 
 #### 録画ファイルの一時保存先
 
-録画が完了したら recorded で指定したディレクトリへ移動する
+録画が完了したら recorded で指定したディレクトリへ移動する。NAS利用時は一時保存先をローカルSSDに配置すれば、録画中にNASへ書き込まずに済む。移動失敗時は原本を保持する。
+
+各保存先に mountMarker を設定する場合は、実際のボリュームが接続されている状態で確認ファイルを手動作成する。空ファイルでもよい。マーカーが無ければ選択・録画開始・再開時の切り詰め・自動削除を抑止する。マーカーは完全なマウント識別や継続監視ではない。ストレージ画面ではマウント未確認と容量取得不能を区別する。
+
+保留原本の復旧は既定で無効。明示的な復旧先とマーカーを指定すると、録画・配信・encode・転送等が停止しているときに1周期1件ずつコピーを試みる。ファイル名は recovered-録画ID-動画ID.ts (元の拡張子を維持)。同名ファイルはSHA-256が一致する場合だけ再利用し、DBの参照先と復旧状態を同一トランザクションで更新する。元の一時録画ファイルは削除しない。元の予約のフォルダ/命名規則と異なる場合があり、後処理は自動再実行しない。コピー途上の障害で内容不一致の同名ファイルが残る場合は管理者の確認が必要。原本削除と参照リースは未実装。
+
+一時保存先の容量不足時も通常保存先に録画してよい場合に限り storageTmpFallbackEnabled を有効にする。この切替は録画開始前のみで、録画中の書込エラーから無欠損で再開する機能ではない。
 
 | 種類   | デフォルト値 | 必須 |
 | ------ | ------------ | ---- |
@@ -1797,6 +2085,149 @@ thumbnailPosition: 30
 ```yaml
 thumbnailSearchDuration: 1200
 ```
+
+### thumbnailFormat
+
+#### サムネイルの画像形式
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| string | `jpeg`       | no   |
+
+`jpeg` または `webp`。設定画面から変更でき、再起動不要。
+
+```yaml
+thumbnailFormat: jpeg
+```
+
+### thumbnailProfile
+
+#### サムネイルの品質プロファイル
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| string | `balanced`   | no   |
+
+`fast` / `balanced` / `quality`。`fast` は候補画像の解析をせず、候補を 5 枚にして速く作る。`quality` は候補を 50 枚にして選ぶ。`balanced` は `thumbnailCandidateCount` の枚数 (既定 20) で選ぶ。API で再生成するときにプロファイルを指定した場合は、そちらを優先する。設定画面から変更でき、再起動不要。
+
+```yaml
+thumbnailProfile: balanced
+```
+
+### thumbnailCandidateCount
+
+#### サムネイルの候補数 (`balanced` のとき)
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| number | 20           | no   |
+
+`thumbnailProfile` が `balanced` のときに、`thumbnailSearchDuration` の範囲から選ぶ候補画像の枚数。`fast` は 5、`quality` は 50 に固定される。設定画面から変更でき、再起動不要。
+
+```yaml
+thumbnailCandidateCount: 20
+```
+
+### thumbnailStorageRoot
+
+#### サムネイルの保存先
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| string | (空)         | no   |
+
+サムネイル画像の保存先ディレクトリ。空のときは `thumbnail` と同じ場所を使う。**変更には再起動が必要。** 既存のサムネイルは移動されないので、変えるときは手動で移す。
+
+```yaml
+thumbnailStorageRoot: '%ROOT%/thumbnail'
+```
+
+### thumbnailPosterWidth
+
+#### サムネイル (poster) を保存するときの横幅
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| number | 1280         | no   |
+
+録画一覧などに使う poster 画像の保存幅 (px)。設定画面から変更でき、再起動不要。
+
+```yaml
+thumbnailPosterWidth: 1280
+```
+
+### heavyAnalysis
+
+#### Whisper 文字起こし・OCR テロップ索引
+
+```yaml
+heavyAnalysis:
+    windowStart: '01:00'
+    windowEnd: '06:00'
+    recordingStartGuardMinutes: 15
+    maxActiveRecordings: 0
+    d1:
+        enabled: false
+        command: ''
+        args: []
+    d2:
+        enabled: false
+        command: ''
+        args: ['%INPUT%', 'stdout']
+        programGenres: [0, 2]
+```
+
+既定は D1 / D2 とも無効です。どの拠点でも録画と解析はその拠点の中だけで行い、録画ファイルを別拠点へ送る処理はありません。Whisper は `ffmpeg` で音声をローカルの mono 16 kHz WAV にし、管理者が指定した Whisper プログラムへ渡します。音声や画像を外部 API へ送信しません。OCR は C2 のシーンタイルを再利用して各フレームの上下 20% だけを切り出し、D2 の設定コマンドへ渡します。D2 は `programGenres` に含まれる番組だけを処理します (0 はニュース・報道、2 は情報・ワイドショー)。
+
+`command` と `args` は配列引数で実行され、シェルを介しません。値は画面・API の応答では伏せられ、画面や API から変更できません。`config.yml` に管理者が設定してください。
+
+- D1 は `%INPUT%` に一時 WAV、`%OUTPUT%` に拡張子なしの SRT 出力先を渡します。完了後に `%OUTPUT%.srt` を読みます。whisper.cpp では `-f %INPUT% -osrt -of %OUTPUT%` を指定できます。faster-whisper CLI では `%INPUT%` と `--output_dir` を指定してください (一時 WAV の名前は `audio.wav` です)。
+- D2 は `%INPUT%` に一時 PNG を渡します。`%OUTPUT%` は任意のファイル出力先で、空の場合は標準出力を読みます。Tesseract では `['%INPUT%', 'stdout']` を使えます。
+- `windowStart` を含み `windowEnd` を含まないサーバーのローカル時刻です。開始・終了が同じなら終日、開始が終了より遅ければ日をまたぎます。録画中の件数が `maxActiveRecordings` を超えたときや、開始が `recordingStartGuardMinutes` 以内にあるときは待ちます。D1 / D2 は既存のサムネイル・字幕索引・シーンタイルと同じ直列キューで 1 件ずつ実行します。
+- `enabled: true` にする前に、短い録画 1 本で試験します。D1 は字幕トラックがない録画、D2 は C2 タイルがあるニュース・情報番組を使います。試験結果は `data/d12-analysis-benchmark.json` に保存され、Operator は次の解析判定から再起動なしで読み込みます。
+
+ログイン認証が無効な拠点では、サーバー上で次のコマンドを実行します。CLI は設定済みのコマンドだけを使い、録画 DB を読み取り専用で開いて通常の索引処理を試します。録画中の件数が上限を超えている場合と、録画開始ガード時間内に予約がある場合は試験を開始しません。DB の各読み取りは短い処理として閉じ、Whisper / OCR 実行中に読み取り transaction を保持しません。生成した字幕・OCR 索引は保存しません。
+
+```sh
+node dist/HeavyAnalysisBenchmarkTool.js <recordedId> <d1|d2>
+# または
+npm run benchmark-heavy-analysis -- <recordedId> <d1|d2>
+```
+
+例えば録画 ID 123 の D1 を試す場合は `npm run benchmark-heavy-analysis -- 123 d1` です。完了時に所要時間、番組長、CPU/GPU 使用率、合否を表示します。終了コード 0 は合格、1 は不合格または実行失敗です。GPU 非対応時は `unavailable` と表示します。CLI と稼働中 Operator は同じ結果ファイルを原子的に更新し、コマンドの設定・引数を変えた場合は再試験が必要です。
+
+```http
+POST /api/recorded/{recordedId}/heavy-analysis-benchmark
+Content-Type: application/json
+
+{"kind":"d1"}
+```
+
+応答の `jobId` を使って進捗と結果を取得します。
+
+```http
+GET /api/heavy-analysis-benchmarks/{jobId}
+```
+
+`status` が `completed` かつ `passed` が `true` で、`elapsedMs` が `programDurationMs` の半分以下のときだけ、その種類を有効にできます。CPU / GPU 使用率は合否判定に使いません。D1 と D2 は別々に試験します。試験実行中は 2 秒間隔で標本を取り、状態 API に平均と最大 (%) を返します。CPU は `os.cpus()` の時間差分から計算するホスト全体の使用率です。GPU は `nvidia-smi` が使える NVIDIA GPU のみ対応し、複数 GPU がある場合は各標本で最も高い値を使います。`gpuUtilizationAvailable` が `false` の場合は GPU 値を返しません。NVIDIA 以外の GPU は未対応です。結果は拠点ローカルの `data/d12-analysis-benchmark.json` に設定のハッシュ、時間、取得できた使用率を保存します。以前の使用率項目がない保存結果も読み込めます。コマンド、引数、ffmpeg 設定を変えると再試験が必要です。API は認証が有効な環境の管理者だけが使えます。API 経由の一時ジョブ状況は Operator の再起動後に消えます。
+
+検索結果には「字幕」「文字起こし」「OCR テロップ」の由来を表示します。録画字幕を使う AI 補助は従来どおり字幕由来の行だけを読みます。
+
+### analysisBackfill
+
+#### 過去録画の字幕索引・シーンタイル
+
+```yaml
+analysisBackfill:
+    enabled: false
+    windowStart: '02:00'
+    windowEnd: '05:00'
+    maxPerNight: 20
+```
+
+既定では無効です。有効にすると、字幕索引またはシーンタイルがない録画を `windowStart` から `windowEnd` までのサーバーのローカル時刻に、新しい録画から順に 1 件ずつ処理します。終了時刻を過ぎると次の録画を始めません。録画中は新しい処理を始めず、既存の字幕・シーンタイル用キューを通します。`maxPerNight` は失敗した録画も含めた 1 夜の最大試行数です。
+
+処理済み・失敗の状態とその夜の試行数を `data/analysis-backfill.json` に保存します。字幕トラックがなく字幕索引が空になった録画も処理済みとして記録し、再起動後や次の夜に繰り返し処理しません。以前の設定がない既存録画も対象です。失敗した録画は失敗として保存して後続録画へ進みます。無効にした場合は次の処理を始めません。
 
 ### uploadTempDir
 
@@ -2312,6 +2743,20 @@ urlscheme:
 'streamFilePath': '/tmp/hlsfile'
 ```
 
+### liveTimeshiftMinutes
+
+#### ライブ HLS の巻き戻し保持時間
+
+| 種類   | デフォルト値 | 必須 |
+| ------ | ------------ | ---- |
+| number | 0            | no   |
+
+```yaml
+liveTimeshiftMinutes: 10
+```
+
+`0` は無効で、今までどおり in-memory LL-HLS を使います。1〜30 分を指定すると、Web/DPlayer のライブ HLS 保持窓を `streamFilePath` にディスク保存し、設定した範囲まで戻せます。30 分を超える値は 30 分に制限します。`streamFilePath` の空き容量が 5 GiB 未満、または OS から空き容量を取得できない場合は、通常の in-memory LL-HLS に戻ります。ネイティブプレイヤーはシーク可能窓の時計を公開できないため開始要求で opt-out し、M2TS-LL やその他のライブ配信方式も対象外です。timeshift 中は LL-HLS、ARIB 字幕 ID3、再接続なしの複数音声切替を提供しません。視聴終了時に該当 stream ID の HLS ファイルを削除します。
+
 ### stream
 
 #### ストリーミング設定
@@ -2553,6 +2998,43 @@ kodiHosts:
 
 `enabled` の既定値は `true` です。連携には `username`、`password`、`mobileIdAuth`、`userId`、`deviceId`、`version` の6項目が必要です。既存の `EPGSTATION_TORU_ENABLED` と `EPGSTATION_TORNE_*` 環境変数は対応項目ごとに優先します。[設定方法と環境変数一覧](toru-integration.md#有効化と認証情報)
 
+保存前に「接続テスト」で入力中の値を試せます (値は保存されず、管理者だけが実行できます)。
+
+
+#### 録画中の保存先障害からの分割保全（実験的）
+
+storageContinuationEnabled は既定無効であり、実NASや長時間での検証前なので本番有効化は推奨しない。既に録画開始済みの管理終了型録画で再接続有効、元のfilesystem識別・旧ファイルの実close・別filesystemの容量/マウント/DB確定を確認できた場合のみ、指定したrecorded保存先の `.epgstation-continuation-<recordedId>-<UUID>/` に manifest.json と segment-0002.ts を保存する。書き込みエラー時の未確定データは再送しない。元TSと継続TSを上書き・削除・自動結合せず、終了時の照合成功ならfinished.jsonを残す。途中で失敗してもファイルを消去しない。Windowsでは継続しない。通常再生は元TSのみで、連結再生・自動エンコードは未対応。storage-segmentedの録画は削除/自動後処理を抑止し、手動確認を要する。設定変更や再起動後の断片自動復帰、物理デバイス故障の全経路、無欠損録画を保証しない。
+
+
+#### 分割保全の再起動復帰と派生ファイル作成
+
+再起動復帰には別途 storageContinuationRestartEnabled を有効にする必要がある。時刻指定予約を基本とする。予約の局、開始・終了、ID、収録先の同一性を照合し、PAT/PMT/ONID照合後のTSだけを新規断片へ書く。第2〜第8断片、既存断片の追記・切詰め・未確定状態の推測更新は禁止。番組指定予約はさらに storageContinuationProgramRestartEnabled を有効化した場合のみ、同一番組ID・局・予約開始終了時刻、service stream、確定時間のEIT現在番組（running_status=4、開始秒一致、現在時刻が放送区間内）を確認し、確認後のPAT/PMTから新しいTSへ書き込む。時刻変更・番組ID再利用・未定時間・EIT欠落・従来program stream・Windowsでは復帰しない。実受信で未検証のため既定無効。
+
+派生ファイル作成は storageContinuationMergeEnabled の明示許可が必要。全索引の終了・元TSの識別・マウント・容量・AV構成の一致を確認し、FFmpegで別MKVを作成、全編デコードと時間・出力同一性を検証後に登録する。欠落時間、字幕、データ放送は復元しない。旧TSは保持する。未確定断片や旧形式索引は拒否し、失敗時は生成途中のファイルを保全する。処理状態はOperator内で保持するため再起動後は未取得となる。Windows、実NAS、長時間耐久、ネイティブ端末は未検証。これらの実験機能は既定の無効のままで使うことを推奨する。
+
+原本回収証跡の画面には原本・復旧先の所在とファイル識別情報の照合結果を表示する。メタデータの一致は内容hash一致や回収完了の証明ではない。確認不能・中断を自動でreclaimedに変えない。
+中断した証跡を明示確認する場合、設定を次のように指定する（例のID/hashは実際の証跡に置換する）。
+
+```yaml
+recording:
+    storageReclaimEnabled: false
+    storageReclaimReceiptId: 123
+    storageReclaimSha256: "<証跡の64桁SHA256>"
+    storageReclaimReviewMode: retained
+```
+
+retained は原本と復旧先のファイル識別情報・サイズ・SHA256を検証して review-retained にする。missing はマーカー・既存の親ディレクトリ・filesystemを再確認して原本が所在しないことを観測し、復旧先の内容を再検証して review-missing にする。どちらも確認時刻を記録するだけで、削除完了・将来の存在を証明しない。原本の削除、再回収許可、回収状態のretainedへの巻戻しは行わない。両方の設定を同時に有効にした場合は回収も確認も実行しない。設定の選択解除は none。確認は録画・視聴等のidle時だけ、単一Operatorの全体参照排他内で行う。確認後はnoneに戻す。親ディレクトリ消失、マーカー未確認、設定変更、DB不一致、復旧先改変は確認未完了とする。長時間I/O待ちはOSによって中断できない。複数Operatorや外部からのファイル変更と原子的には排他できず、実NAS・Windowsは未検証（Windowsでは実行不可）。
+
+別保存先再公開は、原本を残していた未回収・未確認の既存復旧証跡のみ対象。実環境での有効化は推奨しない。storageRepublishEnabled は既定false。明示の元証跡ID・SHA256・旧先と異なる保存先名、storageReclaimEnabled: false、回収確認noneが同時に必要。選択不正や回収競合時はその周期すべての復旧/回収処理を拒否する。録画・Service・転送等のidleと全体参照排他を確認し、マーカー・容量lease・原本の同一FD・完全hashを検証して排他的にコピー、旧証跡を終端republishedにし、現在動画pathと独立した新旧証跡履歴を同一DB transactionで確定する。旧復旧先は参照せず原本・旧コピーを書き換えない。旧証跡は再回収しない。コピー途中の設定変更・停止・障害・DB確定失敗では候補を保全し既存候補を自動再利用・削除しない。対処には管理者による候補/履歴確認が必要。実Mac合成素材・SQLiteで検証済みだが実NAS、MySQL、OS I/O停止、非協調writer、長時間が未検証。Windowsでは実行しない。
+
+分割保全の個別読取は storageContinuationReadEnabled: true を明示指定した場合のみ利用できる。録画結果で終了記録済みの断片を選択し、対応ブラウザでMPEG-2を端末変換して再生するか、元TSを保存する。各断片内でのシークと、前後の終了記録済み断片への切替に対応する。未終了の断片は配信しない。手動切替では飛ばせるが、順番再生では未確定・取得不能な断片で停止する。欠落を補間しないため、録画全体の連続した放送時刻としては扱わない。ARIB字幕レンダラーを有効化するが、実字幕とiOS/Androidの実端末再生は未検証。データ放送、HLSによる全断片の連続再生、H.264/HEVCの断片個別プレイヤーは未実装。元のTS保存時に字幕・データ放送を含む内容を書き換えない。
+
+配信では録画・セッション・索引の同一性を再確認し、主TSに紐づく録画参照をOperatorで保持する。マウント・終了証跡・サイズ・inodeを確認した同一のfdからGET/Range/HEAD応答を生成し、終了まで参照を保持する。照合のメタデータ一致は内容完全性の保証ではない。同一索引の並行照合を共有し、異なる索引の照合は同時4件、Serviceあたりの要求は同時16件。準備30秒・配信無出力60秒で打ち切り要求を出すが、OS I/Oが停止した場合は実終了まで参照・枠を保持する。Windowsでは利用不可。実NAS、実端末、実放送の検証前のため既定無効。
+
+順番再生は、主TSの識別情報が第2断片計画にあれば主TSから、なければ再生候補の第2断片から開始する。主TSは分割前の部分録画であり正常終了を保証しない。保存先マーカー、DB相対パス・サイズ、計画のdevice/inode、同一fdを再照合し、識別不足や不一致は拒否する。正常なmedia ended・有限動画長・実再生を条件に次の連番へ進む。欠番・未終了・取得不能・再生エラー・確認情報の変化で停止。開始時の候補を自動拡張しない。各断片でプレイヤーを再生成し、連続放送時刻・シームレス再生・字幕連続性を保証しない。自動再生制限により再生操作が必要な場合がある。既存storageContinuationReadEnabledの既定falseは維持する。
+
+分割録画の計測済み時間軸は変換器のseekable durationまたはcompletedの有限media durationを合算する。先頭の主TSまたは第2断片起点を固定し、未計測・未確認・欠番の手前まで表示する。移動先を指定した場合は断片を再取得して動画長を照合し、停止状態で実際の時刻到達を確認する。30秒で確認不能なら中止する。放送時刻、欠落区間、全編の復号品質、字幕連続性を保証しない。計測は画面内のみで永続保存しない。
+
 ### Gガイド番組情報連携 (`gGuide`)
 
 許可済み利用者向けの Gガイド連携設定です。既定では無効で、設定変更には EPGStation の再起動が必要です。`intervalMinutes` の既定値は 360 分で、最小値は 15 分です。`types` の既定値は `[bsd]` です。`types` は `otd`、`bsd`、`cs1`、`cs2`、`b4k`、`cmc`、`jcn` から指定します。`cmc` を含める場合は `operator` が必須です。
@@ -2579,3 +3061,56 @@ gGuide:
 `GET /api/schedules/gguide/status` は有効状態、DB の対応局数・補完番組数（保存中の過去分を含む）、直近取得成功時刻（Unix ミリ秒）と失敗時のエラー種別を返します。`Unconfigured` は鍵の未設定・形式不正・復号失敗、`RefreshFailed` は取得・解析・保存失敗、`StatusUnavailable` は状態ファイルの読み取り失敗です。`RefreshFailed` の原因は EPGUpdater のログに `G-GUIDE refresh failed:` で始まる行として、認証情報を含めずに記録します。接続先は HTTPS を指定してください。隔離試験に限りループバックの HTTP も使用できます。
 
 `GET /api/schedules/detail/{programId}` は補完番組の `gGuide` に `gcn` と `eid`、取得できた場合に `longDesc`、`talents`、`ebisId` を返します。外部サービスの番組 JSON、出演者と公開用 ID の提供状況は未確認です。公開用 ID が得られない場合は番組名の検索リンクを使います。
+
+### Service終了時の録画参照保留
+
+Serviceの録画参照はOperatorのローカルSQLite記録 `data/recording-reference-journal.db` に、付与成功応答前に記録する。参照は次の場合に解放し、記録から消す。
+
+- 読み込みの終了
+- Serviceの正常終了 (終了コード 0)
+- Operator自身の停止・再起動・更新でServiceを止める場合
+
+Serviceの異常終了やOperatorの強制終了 (電源断、Windows のサービス停止で強制終了された場合を含む) で残った行は保留になる。保留は該当する録画だけに働き、自動削除、ファイルの整理 (cleanup)、電源休止を止める。利用者が指定した録画の削除、起動時の録画の再開と終了処理は止めない。録画IDが分からない参照 (外部登録ファイルなど) は、どの録画の削除も止めない。
+
+#### 保留を解除する
+
+EPGStation を停止し、ffmpeg・エンコーダなどの子プロセスが残っていないことを確認してから、インストール先で実行する。
+
+```
+node dist/RecordingReferenceMaintenance.js --force-review
+node dist/RecordingReferenceMaintenance.js --force-resolve <digest> --confirm-operator-and-all-resources-stopped
+```
+
+`--force-review` は対象件数、録画ID、`digest` を表示する。`digest` は確認した内容と同じ場合だけ解除するための値。Operatorが動いている間は実行に失敗する。Linux と macOS では、OSを再起動した後に `--review` / `--resolve <digest> --confirm-same-host-reboot-and-all-resources-stopped` を使うと、再起動前の行だけを解除できる。Windows では `--force-review` / `--force-resolve` を使う。
+
+記録の消失を防ぐため、dataディレクトリは信頼できる永続ローカルストレージに置き、記録を手動で削除・改変・古いバックアップで上書きしない。
+
+#### 記録を利用できない場合
+
+`better-sqlite3` を読み込めない、記録を開けない、書き込めない場合は、警告ログを出して参照管理を無効にし、参照管理の無い従来の動作にする。起動、再生、エンコード、削除、一時保存先からの移動は止めない。自動エンコードは録画完了の通知から直接依頼する。保存先の原本を削除する任意機能 (公開保留の再試行と回収、分割録画の結合) は実行しない。`better-sqlite3` を読み込めない場合、エンコードキューは `data/encodeQueue.fallback.json` に保存する。
+
+別の Operator がロック (`data/operator-lock.db`) を保持している場合は、15秒待ってから起動を中止する (二重の録画と削除を防ぐため)。ロックの仕組み自体が使えない場合は警告して起動する。
+
+### MySQL / MariaDB のトリガー
+
+更新時の migration はトリガーを作る (自動エンコード依頼の保護と、ダウンロード共有の停止確認・監査)。次の場合は作れない。
+
+-   DB 利用者に対象データベースの `TRIGGER` 権限が無い
+-   binlog が有効で、DB 利用者に `SUPER` が無く、`log_bin_trust_function_creators` が `0` (MySQL 8 の既定)
+
+作れなくても migration と起動は続行し、警告を出す。録画の削除と復元はアプリ側で自動エンコード依頼を確認する。ダウンロード共有は、発行時にトリガーを作り直し、作れない間は発行しない。共有を使う場合は次を実行してから発行する。
+
+```sql
+GRANT TRIGGER ON <database>.* TO '<user>'@'<host>';
+SET GLOBAL log_bin_trust_function_creators = 1; -- binlog が有効な場合
+```
+
+migration が途中で失敗した場合は、原因を直して再起動すれば続きから適用する。
+
+## データベースに PostgreSQL を使う
+
+`dbtype: postgres` と `postgres:` (host / port / user / password / database) を `config.yml` に書く。17 以降で確認している。
+
+- 空のデータベースを用意すれば、起動時に表を作る。
+- SQLite / MySQL からのデータは移行されない。
+- パスワードの誤りやデータベースが無い場合は、起動時のログに出る。

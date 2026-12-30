@@ -21,6 +21,7 @@ export default class ManualReserveState implements IManualReserveState {
     };
     public reserveOption: ManualReserveOption = {
         allowEndLack: true,
+        recordAllServices: false,
         startMarginSec: null,
         endMarginSec: null,
         priority: 3,
@@ -84,6 +85,7 @@ export default class ManualReserveState implements IManualReserveState {
 
         this.reserveOption = {
             allowEndLack: true,
+            recordAllServices: false,
             startMarginSec: null,
             endMarginSec: null,
             priority: 3,
@@ -145,6 +147,7 @@ export default class ManualReserveState implements IManualReserveState {
         }
 
         this.reserveOption.allowEndLack = reserveItem.allowEndLack;
+        this.reserveOption.recordAllServices = reserveItem.recordAllServices === true;
         this.reserveOption.startMarginSec = reserveItem.startMarginSec ?? null;
         this.reserveOption.endMarginSec = reserveItem.endMarginSec ?? null;
         this.reserveOption.priority = reserveItem.priority;
@@ -419,6 +422,7 @@ export default class ManualReserveState implements IManualReserveState {
     private createManualReserveOption(): apid.ManualReserveOption {
         const result: apid.ManualReserveOption = {
             allowEndLack: this.reserveOption.conflictPolicy === 'ALLOW_END_LACK',
+            recordAllServices: this.reserveOption.recordAllServices,
             startMarginSec: this.reserveOption.startMarginSec,
             endMarginSec: this.reserveOption.endMarginSec,
             priority: this.reserveOption.priority,
@@ -474,6 +478,7 @@ export default class ManualReserveState implements IManualReserveState {
     private createEditManualReserveOption(): apid.EditManualReserveOption {
         const result: apid.EditManualReserveOption = {
             allowEndLack: this.reserveOption.conflictPolicy === 'ALLOW_END_LACK',
+            recordAllServices: this.reserveOption.recordAllServices,
             startMarginSec: this.reserveOption.startMarginSec,
             endMarginSec: this.reserveOption.endMarginSec,
             priority: this.reserveOption.priority,

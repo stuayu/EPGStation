@@ -173,3 +173,43 @@ test('planner は予約ごとのマージン区間で重なりを判定する', 
     });
     assert.equal(plans.filter(plan => plan.conflict !== null).length, 1);
 });
+
+test('放送種別が異なる同じチャンネル番号は同じ物理TSとして扱わない', () => {
+    const reservations = [
+        reserve(1, '13', 'GR', 0, 100, { priority: 1 }),
+        reserve(2, '13', 'NW21', 0, 100, { priority: 2 }),
+        reserve(3, '13', 'BS', 0, 100, { priority: 3 }),
+    ];
+    const plans = planSchedule({ reservations, tuners: [{ index: 0, types: ['GR', 'BS'] }], timing });
+    assert.equal(plans[0].conflict, null);
+    assert.equal(plans[1].lostMs, 100);
+    assert.equal(plans[2].lostMs, 100);
+    const separate = planSchedule({ reservations, tuners: [
+        { index: 0, types: ['GR'] }, { index: 1, types: ['NW21'] }, { index: 2, types: ['BS'] },
+    ], timing });
+    assert.deepEqual(separate.map(p => p.tunerIndex), [0, 1, 2]);
+    assert.deepEqual(separate.map(p => p.conflict), [null, null, null]);
+});
+
+test('放送種別とチャンネルが一致する予約は1チューナーで共存可能', () => {
+    const plans = planSchedule({
+        reservations: [reserve(1, '13', 'GR', 0, 100), reserve(2, '13', 'GR', 0, 100)],
+        tuners: [{ index: 7, types: ['GR'] }], timing,
+    });
+    assert.deepEqual(plans.map(p => p.tunerIndex), [7, 7]);
+    assert.deepEqual(plans.map(p => p.conflict), [null, null]);
+});
+
+test('末尾・先頭欠けの設定上限を計画へ反映する', () => {
+    const input = {
+        reservations: [reserve(1, 'GR-1', 'GR', 0, 100),
+            reserve(2, 'GR-2', 'GR', 90, 100, { allowEndLack: true })],
+        tuners: [{ index: 0, types: ['GR'] }], timing,
+    };
+    assert.equal(planSchedule({ ...input, allowedTailLossMs: 10 })[1].conflict, null);
+    assert.notEqual(planSchedule({ ...input, allowedTailLossMs: 0 })[1].conflict, null);
+    const head = { ...input, reservations: [reserve(1, 'GR-1', 'GR', 0, 100, { priority: 1 }),
+        reserve(2, 'GR-2', 'GR', 50, 150, { priority: 2, conflictPolicy: 'ALLOW_HEAD_LACK' })] };
+    assert.equal(planSchedule({ ...head, allowedHeadLossMs: 50 })[1].conflict, null);
+    assert.notEqual(planSchedule({ ...head, allowedHeadLossMs: 49 })[1].conflict, null);
+});

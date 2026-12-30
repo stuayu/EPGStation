@@ -9,6 +9,7 @@ import IChannelDB from '../../db/IChannelDB';
 import IProgramDB from '../../db/IProgramDB';
 import IIPTVApiModel from './IIPTVApiModel';
 import ChannelUtil from '../../../util/ChannelUtil';
+import BundledChannelLogo from '../channel/BundledChannelLogo';
 
 @injectable()
 class IPTVApiModel implements IIPTVApiModel {
@@ -57,7 +58,7 @@ class IPTVApiModel implements IIPTVApiModel {
 
             let logo = '';
             const base = subDirectory === undefined ? host : `${host}${subDirectory}`;
-            if (channel.hasLogoData) {
+            if (channel.hasLogoData || BundledChannelLogo.has(channel)) {
                 logo = `tvg-logo="${isSecure ? 'https' : 'http'}://${base}/api/channels/${channel.id}/logo"`;
             }
             str += `#KODIPROP:mimetype=video/mp2t\n`;

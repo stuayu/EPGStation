@@ -102,6 +102,8 @@ const ADMIN_API_PREFIXES: readonly string[] = [
     '/update',
     // ログ閲覧 (設定値や環境情報が出るため管理者限定にする)
     '/logs',
+    // トル数の接続テスト (Torne へ認証を試すため、管理者だけに許す)
+    '/schedules/toru-test',
     // 放送回コメントの修復 (シリーズ全体の書き換えとロールバック)
     '/series/comment-repair',
     // 既存録画の自動メタデータ修復 (話数・放送回の一括補完。録画の書き換えを伴う)
@@ -110,11 +112,19 @@ const ADMIN_API_PREFIXES: readonly string[] = [
     '/series/quality-inspection',
     '/power/cancel',
     '/backends',
+    // EDCB 連携 (別の録画システムの予約と録画パスを返し、予約と録画を書き換える)
+    '/edcb',
     // キャプチャ DB の再構築 (保存先の全走査と一括登録。他人の画像を含む DB 全体に影響する)
     '/captures/rebuild',
     // レコーダーとの転送ジョブ (Move / ダビング受信) の操作
     '/transfers',
 ];
+
+/**
+ * 参照はログイン利用者に許し、実行 (読み取り以外のメソッド) だけを管理者に限る API。
+ * Express は ID 部分を復号して受け取る (%31 は 1) ので、数字ではなく 1 区切り全体で照合する
+ */
+const ADMIN_WRITE_API_ROUTES: readonly RegExp[] = [/^\/recording-results\/[^/]+\/continuation-merge$/u];
 
 /**
  * ログインが必要な API のパス接頭辞 (管理者でなくてよいが、匿名アクセスは許可しない)。
@@ -136,24 +146,27 @@ export const isLoginRequiredApiPath = (pathname: string): boolean => {
 /**
  * システム管理者権限が必要な API か
  * @param pathname: string API のベース (/api) を除いたパス
+ * @param method: string HTTP メソッド
  * @return boolean
  */
-export const isAdminApiPath = (pathname: string): boolean => {
+export const isAdminApiPath = (pathname: string, method: string = 'GET'): boolean => {
     if (typeof pathname !== 'string' || pathname === '') return false;
     const normalized = pathname.split('?')[0].replace(/\/+$/u, '');
+    if (!isSafeAnonymousMethod(method) && ADMIN_WRITE_API_ROUTES.some(route => route.test(normalized))) return true;
     return ADMIN_API_PREFIXES.some(prefix => normalized === prefix || normalized.startsWith(`${prefix}/`));
 };
 
 /**
- * リクエスト URL から API のパス部分を取り出す。API 以外のリクエストなら null
+ * リクエスト URL から API のパス部分を取り出す。API 以外のリクエストなら null。
+ * Express のルーティングは大文字小文字を区別しないので、同じ基準で判定して小文字で返す
  * @param url: string リクエストの URL (subDirectory を含む)
  * @param apiBase: string API のベースパス (例: '/api' / '/epg/api')
  * @return string | null
  */
 export const toApiPath = (url: string, apiBase: string): string | null => {
     if (typeof url !== 'string') return null;
-    const pathname = url.split('?')[0];
-    const base = apiBase.replace(/\/+$/u, '');
+    const pathname = url.split('?')[0].toLowerCase();
+    const base = apiBase.replace(/\/+$/u, '').toLowerCase();
     if (pathname === base) return '/';
     if (pathname.startsWith(`${base}/`) === false) return null;
     return pathname.slice(base.length);

@@ -2,20 +2,28 @@ import { Operation } from 'express-openapi';
 import IVideoApiModel from '../../../../api/video/IVideoApiModel';
 import container from '../../../../ModelContainer';
 import * as api from '../../../api';
+import { serveReferencedVideoFile } from '../../../RecordedFileReference';
+import { acquireRecordingReference } from '../../../RecordingReferenceScope';
 
 /** MPEG-2 / HEVC MPEG-TS の録画を Range 対応のまま端末の MSE へ渡す。 */
 export const get: Operation = async (req, res) => {
     try {
-        const info = await container
-            .get<IVideoApiModel>('IVideoApiModel')
-            .getOriginalFilePath(api.parseRequestParamInt(req.params.videoFileId, 'videoFileId'));
-        if (info === null) {
-            api.responseError(res, { code: 404, message: 'Original MPEG-TS video file is not found' });
-            return;
-        }
-        api.responseFile(req, res, info.path, 'video/mp2t', false);
+        const id = api.parseRequestParamInt(req.params.videoFileId, 'videoFileId');
+        await serveReferencedVideoFile(
+            req,
+            res,
+            async () => {
+                const info = await container.get<IVideoApiModel>('IVideoApiModel').getOriginalFilePath(id);
+                return info === null ? null : { path: info.path, mime: 'video/mp2t' };
+            },
+            'Original MPEG-TS video file is not found',
+            false,
+            () => acquireRecordingReference(id),
+        );
     } catch (err: unknown) {
-        api.responseServerError(res, api.getErrorMessage(err));
+        if (api.getErrorMessage(err) === 'RecordingFileReferenceBusy')
+            api.responseError(res, { code: 409, message: 'RecordingFileReferenceBusy' });
+        else api.responseServerError(res, api.getErrorMessage(err));
     }
 };
 

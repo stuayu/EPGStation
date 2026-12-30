@@ -47,6 +47,8 @@ export default interface IRecordedApiModel {
     fileCleanup(target?: apid.RecordedCleanupTarget): Promise<void>;
     addUploadedVideoFile(option: UploadedVideoFileOption): Promise<apid.RecordedId>;
     createNewRecorded(option: apid.CreateNewRecordedOption): Promise<apid.RecordedId>;
+    splitRecordedService(recordedId: apid.RecordedId, serviceId: number): Promise<apid.RecordedId>;
+    selectRecordedService(recordedId: apid.RecordedId, serviceId: number): Promise<void>;
     getNextUp(recordedId: apid.RecordedId, isHalfWidth: boolean, option?: NextUpOption): Promise<NextUpResult | null>;
     scanImportDirectory(option: apid.ImportScanOption): Promise<apid.ImportScanResult>;
     startImportJob(option: apid.ImportRegisterOption): Promise<apid.ImportJobStartResult>;

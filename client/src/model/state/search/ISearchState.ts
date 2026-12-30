@@ -113,6 +113,8 @@ export interface SearchOption {
     startPeriod: Date | null;
     endPeriod: Date | null;
     isFree: boolean;
+    // 放送中の番組だけに絞る。時刻は保存せず、検索を実行した時刻で判定する。ルールの条件には含めない
+    onAirOnly: boolean;
 }
 
 /**
@@ -170,6 +172,7 @@ export interface SearchResultItem {
 export interface ReserveOption {
     enable: boolean; // ルールが有効か
     allowEndLack: boolean; // 末尾切れを許可するか
+    recordAllServices: boolean;
     startMarginSec: number | null;
     endMarginSec: number | null;
     priority: number;

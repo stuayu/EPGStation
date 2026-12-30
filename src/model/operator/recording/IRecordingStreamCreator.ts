@@ -44,6 +44,7 @@ namespace IRecordingStreamCreator {
         | 'obsolete'
         | 'teardown'
         | 'write-error'
+        | 'quality-degraded'
         | 'reconnect-no-data'
         | 'process-shutdown'
         | null;

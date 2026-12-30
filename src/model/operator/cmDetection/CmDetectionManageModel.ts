@@ -23,6 +23,8 @@ import {
 } from '../../../util/CmDetectUtil';
 import { computeVideoStartOffset, shiftCommercials } from '../../../util/AmatsukazeCmUtil';
 import ICmDetectionManageModel from './ICmDetectionManageModel';
+import { withLocalVideoReference } from '../storage/LocalRecordingReference';
+import { getRecordedAudioMapArgs, getRecordedServiceId } from '../../../util/RecordedServiceUtil';
 
 @injectable()
 export default class CmDetectionManageModel implements ICmDetectionManageModel {
@@ -74,6 +76,10 @@ export default class CmDetectionManageModel implements ICmDetectionManageModel {
     }
 
     private async detect(videoFileId: apid.VideoFileId): Promise<void> {
+        await withLocalVideoReference(this.videoDB, videoFileId, () => this.detectInner(videoFileId));
+    }
+
+    private async detectInner(videoFileId: apid.VideoFileId): Promise<void> {
         const settings = resolveCmDetectionConfig(this.config.getConfig());
         if (settings.enabled !== true) return;
         const video = await this.videoDB.findId(videoFileId);
@@ -82,6 +88,8 @@ export default class CmDetectionManageModel implements ICmDetectionManageModel {
         if (filePath === null) return;
         const chapterPath = ChapterFileUtil.getChapterFilePath(filePath);
         const evidencePath = CmDetectionFileUtil.getEvidencePath(filePath);
+        const recorded = this.recordedDB === undefined ? null : await this.recordedDB.findId(video.recordedId);
+        const serviceMapArgs = video.type === 'ts' && recorded !== null ? getRecordedAudioMapArgs(recorded) : [];
 
         // 検出の方式が変わったとき (silence → amatsukaze など) は、EPGStation が作った前回の結果を作り直す。
         // 利用者や Amatsukaze が置いたチャプターファイル (証拠 JSON が無いもの) には触れない
@@ -143,8 +151,7 @@ export default class CmDetectionManageModel implements ICmDetectionManageModel {
                 '-nostats',
                 '-i',
                 filePath,
-                '-map',
-                '0:a:0',
+                ...(serviceMapArgs.length > 0 ? serviceMapArgs : ['-map', '0:a:0']),
                 '-vn',
                 '-af',
                 `silencedetect=noise=${CM_DETECT_PARAMETERS.silenceNoiseDb}dB:d=${CM_DETECT_PARAMETERS.minSilenceSeconds}`,
@@ -271,6 +278,10 @@ export default class CmDetectionManageModel implements ICmDetectionManageModel {
         if (video === null) return null;
         const recorded = await this.recordedDB.findId(video.recordedId);
         if (recorded === null || typeof recorded.channelId !== 'number') return null;
+        if (recorded.recordAllServices === true) {
+            const storedServiceId = getRecordedServiceId(recorded);
+            if (storedServiceId !== null) return storedServiceId;
+        }
         const channel = await this.channelDB.findId(recorded.channelId);
 
         return channel === null ? null : channel.serviceId;
@@ -284,17 +295,21 @@ export default class CmDetectionManageModel implements ICmDetectionManageModel {
             child.stdout?.on('data', data => {
                 stdout += data.toString();
             });
-            const timer = setTimeout(() => child.kill(), CmDetectionManageModel.TIMEOUT_MS);
+            let failure: Error | undefined;
+            const timer = setTimeout(() => {
+                failure = new Error('CmDetectionTimeout');
+                child.kill('SIGKILL');
+            }, CmDetectionManageModel.TIMEOUT_MS);
             child.stderr?.on('data', data => {
                 stderr += data.toString();
             });
             child.on('error', err => {
-                clearTimeout(timer);
-                reject(err);
+                failure ??= err;
             });
             child.on('close', code => {
                 clearTimeout(timer);
-                if (code === 0) resolve({ output: stdout.length > 0 ? stdout : stderr, code });
+                if (failure !== undefined) reject(failure);
+                else if (code === 0) resolve({ output: stdout.length > 0 ? stdout : stderr, code });
                 else reject(new Error(`process exited ${code}: ${stderr.slice(-1000)}`));
             });
         });

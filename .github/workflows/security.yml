@@ -125,10 +125,10 @@ jobs:
           persist-credentials: false
 
       # lockfile だけを検査するため npm ci (node_modules の展開と git 依存の取得) は行わない
-      - name: Use Node.js 24
+      - name: Use Node.js 26
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24.x
+          node-version: 26.x
 
       - name: npm audit (critical)
         working-directory: ${{ matrix.dir }}

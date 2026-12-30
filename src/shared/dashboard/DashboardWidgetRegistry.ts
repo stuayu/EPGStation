@@ -43,13 +43,26 @@ const names: Record<DashboardWidgetType, [string, string, string, string]> = {
     reserveConflicts: ['予約競合', '競合している録画予約を表示します', 'mdi-alert', '予約'],
     onAirPrograms: ['放送中の番組', '現在放送中の番組を表示します', 'mdi-television-play', '番組'],
     upcomingPrograms: ['放送予定の番組', '放送予定の番組を表示します', 'mdi-calendar', '番組'],
+    newPrograms: ['新番組', '放送予定の新番組を表示し、ルールの下書きを作れます', 'mdi-new-box', '番組'],
     storage: ['ストレージ', '録画ストレージの使用状況を表示します', 'mdi-harddisk', 'システム'],
     missingEpisodes: ['録り逃しアラート', '録画できていないシリーズ番組を表示します', 'mdi-alert-circle', 'シリーズ'],
     followedSeries: ['フォロー中シリーズ', 'フォロー中のシリーズを表示します', 'mdi-bookmark', 'シリーズ'],
     savedSearches: ['保存済み番組検索', '保存した番組検索を表示します', 'mdi-magnify', '番組'],
     quickAccess: ['クイックアクセス', 'よく使う機能へのリンクを表示します', 'mdi-apps', '便利'],
     systemStatus: ['システムステータス', 'サーバーの状態を表示します', 'mdi-server', 'システム'],
+    edcbActivity: [
+        'EDCB の状況',
+        'EDCB の録画状況・チューナー・通知 (チューナーのオープン失敗など) を表示します',
+        'mdi-record-rec',
+        'システム',
+    ],
     section: ['見出し・区切り線', 'ダッシュボードを区切ります', 'mdi-format-header-1', 'レイアウト'],
+    viewRanking: [
+        '視聴数ランキング',
+        '録画ごとの視聴完了回数で並べます (複数ユーザーの拠点向け)',
+        'mdi-podium',
+        '録画',
+    ],
 };
 
 const sizeFor = (type: DashboardWidgetType): WidgetDeviceSizes => {
@@ -75,6 +88,7 @@ const defaultSettings = (type: DashboardWidgetType): WidgetSettings => {
             showReserveButton: true,
         };
     if (type === 'section') return { title: '', spacing: 'normal' };
+    if (type === 'edcbActivity') return { limit: 5 };
     if (
         [
             'continueWatching',
@@ -83,6 +97,8 @@ const defaultSettings = (type: DashboardWidgetType): WidgetSettings => {
             'reserves',
             'reserveConflicts',
             'missingEpisodes',
+            'newPrograms',
+            'viewRanking',
         ].includes(type)
     )
         return { limit: 5 };
@@ -109,7 +125,7 @@ export const dashboardWidgetRegistry: Readonly<Record<DashboardWidgetType, Dashb
                 minSize: min,
                 maxSize: max,
                 devices: DASHBOARD_DEVICES,
-                featureFlags: type === 'toruRanking' ? ['toruCount'] : [],
+                featureFlags: type === 'toruRanking' ? ['toruCount'] : type === 'viewRanking' ? ['watchHistory'] : [],
                 permissions: type === 'systemStatus' ? ['admin'] : [],
                 multiple: type !== 'systemStatus',
                 settingsSchemaVersion: 1,

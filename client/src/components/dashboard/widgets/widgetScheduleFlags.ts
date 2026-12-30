@@ -73,7 +73,7 @@ export const BROADCAST_WAVE_TAB_ORDER: readonly Exclude<ChannelTypeFilter, 'all'
  * 放送局の放送波を、タブの区分へ寄せる。NW1〜NW40 (県外地上波) は 'GR' (地上波) にまとめる。未知の放送波は null
  * @param channel: 番組表の放送局
  */
-export function getBroadcastWaveGroup(channel: apid.ScheduleChannleItem): Exclude<ChannelTypeFilter, 'all'> | null {
+export function getBroadcastWaveGroup(channel: Pick<apid.ScheduleChannleItem, 'channelType'>): Exclude<ChannelTypeFilter, 'all'> | null {
     const type = String(channel.channelType);
     if (/^NW\d+$/.test(type)) {
         return 'GR';

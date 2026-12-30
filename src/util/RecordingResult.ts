@@ -16,7 +16,9 @@ export function resolveRecordingStatus(input: {
     if (input.canceled === true || input.closeReasons.includes('canceled')) return 'canceled';
     if (input.closeReasons.some(reason => reason === 'write-error' || reason === 'error')) return 'failed';
     if (
-        input.closeReasons.some(reason => reason === 'transport-lost' || reason === 'process-restart') ||
+        input.closeReasons.some(
+            reason => reason === 'transport-lost' || reason === 'process-restart' || reason === 'quality-degraded',
+        ) ||
         (input.transportGapCount ?? 0) > 0
     )
         return 'partial';
@@ -24,7 +26,13 @@ export function resolveRecordingStatus(input: {
 }
 
 /** 録画結果に応じた後処理を返す */
-export function decideRecordingFinishPolicy(status: RecordingResultStatus | null): RecordingFinishPolicy {
+export function decideRecordingFinishPolicy(
+    status: RecordingResultStatus | null,
+    storagePending = false,
+): RecordingFinishPolicy {
+    if (storagePending) {
+        return { encode: false, removeOriginal: 'never', runFinishCommand: false, notification: 'recording.partial' };
+    }
     if (status === 'failed') {
         return { encode: false, removeOriginal: 'not-applicable', runFinishCommand: false, notification: null };
     }

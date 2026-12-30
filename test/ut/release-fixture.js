@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
+const { NODE_MAJOR } = require('../../scripts/ci/release-expected');
 const { BUILD_TARGETS, DOCKER_TARGETS, expectedManifest } = require('../../scripts/ci/release-expected');
 
 const repoRoot = path.resolve(__dirname, '..', '..');
@@ -79,7 +80,7 @@ function makeRelease({ root, label, sha, repoDir = repoRoot, patch = d => d, arc
     const archives = Object.fromEntries([epg, mir].map(name => [name, sha256(fs.readFileSync(path.join(dir, name)))]));
     const deterministic = patch({
         ...expected,
-        node: 'v24.22.1',
+        node: `v${NODE_MAJOR}.15.1`,
         npm: '11.6.0',
         toolVersions: { git: 'git version 2.50.0' },
         archives,

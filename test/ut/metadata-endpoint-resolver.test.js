@@ -17,7 +17,7 @@ function make({ dbEndpoints, configDefaults, metadataSharedDataUrl } = {}) {
 
 test('resolve() falls back to the bundled defaults when nothing is configured', async () => {
     const resolver = make();
-    assert.equal(await resolver.resolve('syobocal'), 'https://cal.syoboi.jp/db.php');
+    assert.equal(await resolver.resolve('syobocal'), 'https://bangumi.stuayu.com/db.php');
     assert.equal(await resolver.resolve('annict'), 'https://api.annict.com/graphql');
     assert.equal(await resolver.resolve('fxtwitter'), 'https://api.fxtwitter.com/');
     // 共有静的データは既定では未設定 (取得しない)
@@ -50,7 +50,7 @@ test('resolve() treats an empty string as unset and falls through', async () => 
 test('resolve() rejects non-http(s) or malformed urls and falls back to the default', async () => {
     for (const bad of ['file:///etc/passwd', 'ftp://example.test/x', 'not a url', 'javascript:alert(1)']) {
         const resolver = make({ dbEndpoints: { syobocal: bad } });
-        assert.equal(await resolver.resolve('syobocal'), 'https://cal.syoboi.jp/db.php', bad);
+        assert.equal(await resolver.resolve('syobocal'), 'https://bangumi.stuayu.com/db.php', bad);
     }
 });
 
@@ -81,6 +81,6 @@ test('resolve() survives a settings lookup failure', async () => {
 
 test('getDefaults() exposes the bundled defaults for the settings screen', () => {
     const defaults = make().getDefaults();
-    assert.equal(defaults.syobocal, 'https://cal.syoboi.jp/db.php');
+    assert.equal(defaults.syobocal, 'https://bangumi.stuayu.com/db.php');
     assert.equal(defaults.fxtwitter, 'https://api.fxtwitter.com/');
 });

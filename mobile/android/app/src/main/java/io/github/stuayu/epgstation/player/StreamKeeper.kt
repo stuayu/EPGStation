@@ -42,21 +42,11 @@ object HlsStreamPath {
  * @param streamId 配信 ID
  */
 class StreamKeeper(private val port: Int, private val secret: String, private val streamId: Int) {
-    private val executor = Executors.newSingleThreadScheduledExecutor()
-    private var task: ScheduledFuture<*>? = null
+    private val schedule = StreamKeepSchedule(INTERVAL_SEC, TimeUnit.SECONDS) { send() }
 
-    /** 送信を始める (すぐに 1 回送り、以後は一定間隔)。 */
-    fun start() {
-        stop()
-        task = executor.scheduleWithFixedDelay({ send() }, 0, INTERVAL_SEC, TimeUnit.SECONDS)
-    }
+    fun start() = schedule.start()
 
-    /** 送信を止めて、スレッドも解放する。何度呼んでもよい。 */
-    fun stop() {
-        task?.cancel(false)
-        task = null
-        if (!executor.isShutdown) executor.shutdown()
-    }
+    fun stop() = schedule.stop()
 
     private fun send() {
         try {
@@ -84,5 +74,28 @@ class StreamKeeper(private val port: Int, private val secret: String, private va
         /** keep の送信間隔 (秒)。サーバーの停止タイマー (15 秒) より十分短くする。 */
         const val INTERVAL_SEC = 5L
         private const val TIMEOUT_MS = 3000
+    }
+}
+
+/** One timer per stream; repeated starts are idempotent and stop is terminal. */
+internal class StreamKeepSchedule(
+    private val delay: Long,
+    private val unit: TimeUnit,
+    private val send: () -> Unit,
+) {
+    private val executor = Executors.newSingleThreadScheduledExecutor()
+    private var task: ScheduledFuture<*>? = null
+
+    @Synchronized
+    fun start() {
+        if (executor.isShutdown || task != null) return
+        task = executor.scheduleWithFixedDelay(send, 0, delay, unit)
+    }
+
+    @Synchronized
+    fun stop() {
+        task?.cancel(false)
+        task = null
+        executor.shutdown()
     }
 }

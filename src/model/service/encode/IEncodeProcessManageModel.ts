@@ -12,4 +12,6 @@ export interface CreateProcessOption {
 
 export default interface IEncodeProcessManageModel {
     create(option: CreateProcessOption): Promise<ChildProcess>;
+    /** Non-preemptive reservation for a direct-argv owner that proves its own child close. */
+    reserveExternalSlot?(): (() => void) | null;
 }

@@ -6,8 +6,8 @@ import { requireDashboardAdmin, respondDashboardLayoutError } from '../../Dashbo
 
 export const post: Operation = async (req, res) => {
     try {
-        const adminId = await requireDashboardAdmin(req, res);
-        if (adminId === null) return;
+        const access = await requireDashboardAdmin(req, res);
+        if (access === null) return;
         const body = req.body as { baseRevision?: number };
         if (!Number.isSafeInteger(body?.baseRevision) || (body.baseRevision as number) < 0) {
             api.responseError(res, { code: 400, message: 'DashboardDefaultsInvalidRevision' });
@@ -15,7 +15,7 @@ export const post: Operation = async (req, res) => {
         }
         const result = await container
             .get<IDashboardLayoutSettingsModel>('IDashboardLayoutSettingsModel')
-            .publish(body.baseRevision as number, adminId);
+            .publish(body.baseRevision as number, access.adminId);
         api.responseJSON(res, 200, result);
     } catch (error) {
         respondDashboardLayoutError(res, error);
@@ -25,7 +25,8 @@ export const post: Operation = async (req, res) => {
 post.apiDoc = {
     summary: 'システム標準レイアウト公開',
     tags: ['dashboard'],
-    description: '下書き全体を原子的に公開し、公開済みの旧版を履歴へ追加する。',
+    description:
+        '認証有効時は管理者専用。認証無効時は全利用者に許可する。下書き全体を原子的に公開し、公開済みの旧版を履歴へ追加する。',
     requestBody: {
         required: true,
         content: {

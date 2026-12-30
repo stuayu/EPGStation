@@ -1,5 +1,6 @@
 import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
 import DateUtil from '@/util/DateUtil';
+import { getChannelLogoSrc } from '@/util/ChannelLogoUtil';
 import { isOfflineStartup } from '@/util/OfflineStartup';
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../../../api';
@@ -243,7 +244,7 @@ class OnAirState implements IOnAirState {
         };
 
         if (schedule.channel.hasLogoData === true) {
-            result.display.logoSrc = `./api/channels/${schedule.channel.id.toString(10)}/logo`;
+            result.display.logoSrc = getChannelLogoSrc(schedule.channel.id);
         }
 
         return result;
@@ -484,8 +485,11 @@ class OnAirState implements IOnAirState {
                 min = endTime;
             }
         }
-        // 終了時刻が過ぎた番組が混ざっていると 0 になり、取得を延々と繰り返してしまう。
-        // 下限を設けて API を叩き続けないようにする (放送時刻の変更は socket.io の通知で拾う)
+        // 終了時刻が過ぎた番組が混ざるのは、端末の時計がサーバより進んでいる場合。
+        // すぐ取り直してもサーバは同じ内容を返すので、間隔を空ける
+        if (min <= 0) {
+            return OnAirState.ENDED_PROGRAM_RETRY_TIME;
+        }
         if (min < OnAirState.MIN_UPDATE_TIME) {
             min = OnAirState.MIN_UPDATE_TIME;
         }
@@ -498,6 +502,8 @@ namespace OnAirState {
     // 放送中一覧を取り直す最小間隔 (ms)。
     // 終了時刻が過ぎた番組が混ざっていると 0 秒間隔で取得を繰り返してしまうため
     export const MIN_UPDATE_TIME = 1000;
+    // 終了済みの番組が返ってきたときに取り直すまでの間隔 (ms)
+    export const ENDED_PROGRAM_RETRY_TIME = 10 * 1000;
 }
 
 export default OnAirState;

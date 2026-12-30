@@ -18,8 +18,11 @@ export interface LiveStreamOption {
     container?: StreamContainer;
     /** MPEG-2 TS を端末側 mpeg2toh264 へ渡すため、字幕を ID3 化せず原 TS のまま流す。 */
     directMpeg2?: boolean;
+    /** ネイティブプレイヤー等、ライブシーク窓を公開できない利用者はディスク timeshift を使わない。 */
+    disableLiveTimeshift?: boolean;
 }
 
 export default interface ILiveStreamBaseModel extends IStreamBaseModel<LiveStreamOption> {
     setOption(option: LiveStreamOption, mode: number): void;
+    isLiveTimeshiftEnabled(): boolean;
 }

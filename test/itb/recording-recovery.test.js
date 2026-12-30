@@ -87,6 +87,7 @@ test('startup resumes the same recording after truncating an interrupted TS pack
     manager.provider = async () => second.recorder;
     manager.recordingSessionDB = first.recorder.recordingSessionDB;
     manager.recordedDB = {
+        findRecordingContinuation: async () => null,
         findId: id => first.recorder.recordedDB.findId(id),
         findAll: async () => [[recordedRow], 1],
         removeRecording: id => first.recorder.recordedDB.removeRecording(id),
@@ -221,6 +222,7 @@ test('expired manual recovery finalizes partial and leaves the reservation untou
         findAttemptsBySessionId: async () => [],
     };
     manager.recordedDB = {
+        findRecordingContinuation: async () => null,
         findId: async () => recorded,
         findAll: async () => [[recorded], 1],
         removeRecording: async () => {
@@ -367,3 +369,36 @@ function createReserve(id, endAt) {
         halfWidthName: null,
     };
 }
+
+
+test('continuation index protects primary TS at startup even if endReason is stale; DB failure also preserves it',async t=>{
+    const os=require('node:os'),path=require('node:path');
+    const dir=await fs.mkdtemp(path.join(os.tmpdir(),'epg-cont-startup-'));
+    t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+    const primary=path.join(dir,'original.ts'),original=Buffer.alloc(189,0x47);
+    await fs.writeFile(primary,original);
+    for(const dbFailure of [false,true]){
+        const manager=Object.create(RecordingManageModel.prototype);
+        const now=Date.now(),reserve={id:99,ruleId:null,startAt:now-1000,endAt:now+10000};
+        const recorded={id:11,reserveId:99,isRecording:true,endReason:null,videoFiles:[{id:22,parentDirectoryName:'tmp',filePath:'original.ts'}]};
+        const session={id:44,recordedId:11,reserveId:99,state:'RECORDING'};
+        manager.log={system:{info(){},warn(){},error(){},fatal(){}}};
+        manager.config={recorded:[],recordedTmp:dir,recording:{},timeSpecifiedStartMargin:0,timeSpecifiedEndMargin:0};
+        manager.recordingSessionDB={deleteOrphanSessionsBefore:async()=>0,findByState:async state=>state==='RECORDING'?[session]:[],
+            updateSession:async(_id,values)=>Object.assign(session,values),findAttemptsBySessionId:async()=>[]};
+        manager.recordedDB={findId:async()=>recorded,findAll:async()=>[[recorded],1],
+            findRecordingContinuation:async()=>{if(dbFailure)throw Error('DB offline');return {state:'planned'};},
+            removeRecording:async()=>{recorded.isRecording=false;},
+            updateRecordingResult:async(_id,values)=>Object.assign(recorded,values)};
+        manager.reserveDB={findId:async()=>reserve};
+        manager.provider=async()=>assert.fail('no primary resume');
+        manager.recordingUtil={movingFromTmp:async()=>assert.fail('no move'),updateVideoFileSize:async()=>assert.fail('no postprocess')};
+        manager.recordingEvent={emitFinishRecording:()=>assert.fail('no finish postprocess')};
+        manager.recordingIndex={};
+        await manager.cleanup();
+        assert.deepEqual(await fs.readFile(primary),original);
+        assert.equal(recorded.isRecording,dbFailure);
+        assert.equal(recorded.endReason,dbFailure?null:'storage-segmented');
+        assert.equal(session.state,dbFailure?'RECORDING':'FINISHED');
+    }
+});

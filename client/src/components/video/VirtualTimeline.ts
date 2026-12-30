@@ -8,6 +8,8 @@ import VirtualTimelineListenerController from '../../../../src/util/VirtualTimel
 export interface VirtualTimelineSource {
     getDuration(): number; // 動画全体の長さ (秒)
     getCurrentTime(): number; // 動画全体から見た再生位置 (秒)
+    isPlaybackPaused?(): boolean; // 配信切替で一時停止中の場合は実際の再生指示を返す
+    canSeekInCurrentSource?(relativeTime: number): boolean;
     // 動画全体から見た位置へシークする。
     // resume: シーク完了後に再生を続けるべきか (シーク前の再生状態)。
     // ストリームを作り直す実装 (RecordedStreamingVideo 等) はここを見て
@@ -272,7 +274,8 @@ export default class VirtualTimeline {
 
         dp.seek = (time: number, hideNotice?: boolean): void => {
             const realDuration = this.dp.video.duration;
-            const isInStream = isFinite(realDuration) === true && time >= 0 && time <= realDuration;
+            const isInStream = this.source.canSeekInCurrentSource?.(time)
+                ?? (Number.isFinite(realDuration) && time >= 0 && time <= realDuration);
 
             if (isInStream === true || this.originalSeek === null) {
                 this.source.onSeekStarted?.();
@@ -286,7 +289,7 @@ export default class VirtualTimeline {
             // ストリームの範囲外はストリームを作り直してシークする。
             // resume は「呼ばれた時点で実際に再生中だったか」で決める
             // (ホットキー・スキップボタンは事前に pause() していないため)
-            this.source.setCurrentTime(this.getBaseTime() + time, this.dp.video.paused === false);
+            this.source.setCurrentTime(this.getBaseTime() + time, !this.isPlaybackPaused());
             this.update();
         };
     }
@@ -319,6 +322,10 @@ export default class VirtualTimeline {
         return this.dp.template.playedBarWrap?.parentElement ?? null;
     }
 
+    private isPlaybackPaused(): boolean {
+        return this.source.isPlaybackPaused?.() ?? this.dp.video.paused;
+    }
+
     private onDragStart(event: Event): void {
         if (this.isBarEvent(event) === false) {
             return;
@@ -328,7 +335,7 @@ export default class VirtualTimeline {
         event.stopPropagation();
         event.preventDefault();
 
-        this.isPausedBeforeDrag = this.dp.video.paused;
+        this.isPausedBeforeDrag = this.isPlaybackPaused();
         this.dragPercentage = this.getPercentage(event);
         this.dp.container.classList.add('dplayer-seeking');
         if (this.dp.video.paused === false) {

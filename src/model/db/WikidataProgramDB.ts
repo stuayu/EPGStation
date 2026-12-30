@@ -4,6 +4,7 @@ import WikidataProgram from '../../db/entities/WikidataProgram';
 import WikidataProgramAlias from '../../db/entities/WikidataProgramAlias';
 import IDBOperator from './IDBOperator';
 import IWikidataProgramDB, { WikidataProgramAliasWithLink, WikidataProgramUpsert } from './IWikidataProgramDB';
+import { databaseColumns } from './databaseColumns';
 
 @injectable()
 export default class WikidataProgramDB implements IWikidataProgramDB {
@@ -108,7 +109,10 @@ export default class WikidataProgramDB implements IWikidataProgramDB {
                 .into(entity)
                 .values(chunk as any);
             if (updateColumns !== null && conflictColumns !== null) {
-                builder.orUpdate(updateColumns, conflictColumns);
+                builder.orUpdate(
+                    databaseColumns(connection, entity, updateColumns),
+                    databaseColumns(connection, entity, conflictColumns),
+                );
             }
             await builder.execute();
         }

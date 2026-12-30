@@ -11,7 +11,12 @@ export interface RecFilePathInfo {
 }
 
 export default interface IRecordingUtilModel {
-    getRecPath(reserve: Reserve, isEnableTmp: boolean, reserveFile?: boolean): Promise<RecFilePathInfo>;
+    getRecPath(
+        reserve: Reserve,
+        isEnableTmp: boolean,
+        reserveFile?: boolean,
+        excludedPaths?: ReadonlySet<string>,
+    ): Promise<RecFilePathInfo>;
     movingFromTmp(reserve: Reserve, videoFileId: apid.VideoFileId): Promise<string>;
     updateVideoFileSize(videoFileId: apid.VideoFileId): Promise<void>;
     formatFilePathString(format: string, src: Recorded | Reserve): Promise<string>;

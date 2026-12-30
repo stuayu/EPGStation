@@ -34,7 +34,7 @@ export default class Tuner {
     public add(reserve: Reserve): boolean {
         if (
             TunerCompatibilityUtil.isTunerCompatibleWithChannelType(this.types, reserve.channelType) &&
-            (this.reserves.length === 0 || this.reserves[0].channel === reserve.channel)
+            (this.reserves.length === 0 || TunerCompatibilityUtil.isSamePhysicalChannel(this.reserves[0], reserve))
         ) {
             this.reserves.push(reserve);
 

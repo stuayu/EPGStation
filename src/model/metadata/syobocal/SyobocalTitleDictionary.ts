@@ -14,7 +14,7 @@ import ISyobocalTitleDictionary, {
     SyobocalTitleSyncOption,
     SyobocalTitleSyncResult,
 } from './ISyobocalTitleDictionary';
-import { assertSyobocalResponse, xmlItems } from './SyobocalXml';
+import SyobocalSource from './SyobocalSource';
 
 /**
  * しょぼいカレンダーの TitleLookup を一括で叩き、アニメ作品タイトルの辞書をローカル DB に構築する。
@@ -48,15 +48,18 @@ export default class SyobocalTitleDictionary implements ISyobocalTitleDictionary
     private lastSyncedAt: number | null = null;
     private lastError: string | null = null;
 
+    private source: SyobocalSource;
+
     constructor(
         @inject('ILoggerModel') logger: ILoggerModel,
-        @inject('IProviderHttpClient') private http: IProviderHttpClient,
+        @inject('IProviderHttpClient') http: IProviderHttpClient,
         @inject('ISyobocalTitleDB') private db: ISyobocalTitleDB,
         @inject('IAppSettingDB') private settings: IAppSettingDB,
         @inject('IConfiguration') private config: IConfiguration,
-        @inject('IMetadataEndpointResolver') private endpoints: IMetadataEndpointResolver,
+        @inject('IMetadataEndpointResolver') endpoints: IMetadataEndpointResolver,
     ) {
         this.log = logger.getLogger();
+        this.source = new SyobocalSource(http, endpoints, message => this.log.system.warn(message));
     }
 
     public async sync(option: SyobocalTitleSyncOption = {}): Promise<SyobocalTitleSyncResult> {
@@ -72,8 +75,7 @@ export default class SyobocalTitleDictionary implements ISyobocalTitleDictionary
             if (cursor === null) full = true;
             if (full === true && option.full === true) await this.db.clear();
 
-            const xml = await this.fetch(cursor);
-            const rows = xmlItems(xml, 'TitleItem');
+            const rows = await this.fetch(cursor);
             const values = rows.map(row => this.toUpsert(row)).filter((x): x is SyobocalTitleUpsert => x !== null);
             await this.db.bulkUpsert(values);
             imported = values.length;
@@ -184,19 +186,12 @@ export default class SyobocalTitleDictionary implements ISyobocalTitleDictionary
         }
 
         try {
-            const params = new URLSearchParams({ Command: 'TitleLookup', TID: String(tid), Fields: 'TID,Comment' });
-            const baseUrl = await this.endpoints.resolve('syobocal');
-            const url = `${baseUrl}?${params.toString()}`;
-            const xml = (await this.http.get(url)).text;
-            // Cloudflare のレート制限などで XML 以外が返った場合は「コメント無し」と誤認しない
-            assertSyobocalResponse(xml, 'TitleLookupResponse');
-            const items = xmlItems(xml, 'TitleItem');
+            const items = await this.source.titles({ TID: String(tid), Fields: 'TID,Comment' });
             const comment = SyobocalTitleDictionary.textOrNull(items[0]?.Comment);
             if (comment === null) {
                 // 「コメントが本当に空」なのか「レスポンスを読めていない」のかを切り分けられるようにする
                 this.log.system.warn(
-                    `syobocal title dictionary: no comment for TID ${tid}` +
-                        ` (TitleItem ${items.length} 件, レスポンス ${xml.length} bytes, url=${url})`,
+                    `syobocal title dictionary: no comment for TID ${tid} (TitleItem ${items.length} 件)`,
                 );
             } else {
                 this.log.system.info(
@@ -215,21 +210,11 @@ export default class SyobocalTitleDictionary implements ISyobocalTitleDictionary
     /**
      * TitleLookup を叩く。cursor が指定されていればその日時以降の差分のみ取得する
      */
-    private async fetch(cursor: string | null): Promise<string> {
-        const params = new URLSearchParams({
-            Command: 'TitleLookup',
-            TID: '*',
-            Fields: SyobocalTitleDictionary.FIELDS,
-        });
-        if (cursor !== null) params.set('LastUpdate', `${cursor.replace(/[-: ]/gu, '').replace(/^(\d{8})/u, '$1_')}-`);
-        const baseUrl = await this.endpoints.resolve('syobocal');
-        const response = await this.http.get(`${baseUrl}?${params.toString()}`, {
-            timeoutMs: SyobocalTitleDictionary.FETCH_TIMEOUT_MS,
-        });
-        // XML 以外が返っていた場合に「0 件同期」で成功扱いにしないよう、ここで弾く
-        assertSyobocalResponse(response.text, 'TitleLookupResponse');
+    private async fetch(cursor: string | null): Promise<Array<Record<string, string>>> {
+        const params: Record<string, string> = { TID: '*', Fields: SyobocalTitleDictionary.FIELDS };
+        if (cursor !== null) params.LastUpdate = `${cursor.replace(/[-: ]/gu, '').replace(/^(\d{8})/u, '$1_')}-`;
 
-        return response.text;
+        return await this.source.titles(params, { timeoutMs: SyobocalTitleDictionary.FETCH_TIMEOUT_MS });
     }
 
     /**

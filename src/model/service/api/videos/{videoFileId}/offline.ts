@@ -2,6 +2,8 @@ import { Operation } from 'express-openapi';
 import IOfflineVideoApiModel from '../../../../api/video/IOfflineVideoApiModel';
 import container from '../../../../ModelContainer';
 import * as api from '../../../api';
+import { serveReferencedVideoFile } from '../../../RecordedFileReference';
+import { acquireRecordingReference } from '../../../RecordingReferenceScope';
 import { getOfflineStreamMagic } from '../../../../../util/OfflineStreamProtocol';
 import { pipeOfflineRecords, writeOfflineChunk } from '../../../../../util/OfflineResponseWriter';
 import { isOfflineFmp4ProfileSupported } from '../../../../../util/OfflineUxUtil';
@@ -41,14 +43,18 @@ export const get: Operation = async (req, res) => {
             return;
         }
         if (rawProfile === 'original-mpeg2' || (rawProfile === 'original-hevc' && rawFormat === undefined)) {
-            const original = await model.getOriginalFilePath(
-                api.parseRequestParamInt(req.params.videoFileId, 'videoFileId'),
+            const id = api.parseRequestParamInt(req.params.videoFileId, 'videoFileId');
+            await serveReferencedVideoFile(
+                req,
+                res,
+                async () => {
+                    const original = await model.getOriginalFilePath(id);
+                    return original === null ? null : { path: original.path, mime: 'video/mp2t' };
+                },
+                'OriginalMpegTsFileIsUndefined',
+                false,
+                () => acquireRecordingReference(id),
             );
-            if (original === null) {
-                api.responseError(res, { code: 404, message: 'OriginalMpegTsFileIsUndefined' });
-                return;
-            }
-            api.responseFile(req, res, original.path, 'video/mp2t', false);
             return;
         }
         const rawAudioTrack = req.query.audioTrack;
@@ -89,7 +95,7 @@ export const get: Operation = async (req, res) => {
             const message = api.getErrorMessage(err);
             if (message === 'VideoFileIsUndefined' || message === 'RecordedIsUndefined') {
                 api.responseError(res, { code: 404, message });
-            } else if (message === 'RecordingVideoCannotBeSavedOffline') {
+            } else if (message === 'RecordingVideoCannotBeSavedOffline' || message === 'RecordingFileReferenceBusy') {
                 api.responseError(res, { code: 409, message });
             } else if (
                 message === 'OriginalMpegTsFileIsUndefined' ||

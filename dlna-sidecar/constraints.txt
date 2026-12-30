@@ -29,7 +29,7 @@ pycparser==3.12
 pydantic-settings==2.16.3
 pydantic==2.14.4
 pydantic_core==2.50.5
-pydtcpip==1.0.3
+pydtcpip @ git+https://github.com/tototaku-k/pydtcpip_mirror.git@3358a3bed6e78a4d497b2df9fbd0190123648e7d
 Pygments==2.21.0
 pytest-asyncio==1.5.0
 pytest==9.2.0

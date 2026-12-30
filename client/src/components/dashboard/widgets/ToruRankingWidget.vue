@@ -20,8 +20,10 @@ import container from '@/model/ModelContainer';
 import IChannelModel from '@/model/channels/IChannelModel';
 import IToruApiModel from '@/model/api/toru/IToruApiModel';
 import IToruState from '@/model/state/toru/IToruState';
+import { IToruDisplaySettingStorageModel } from '@/model/storage/toru/IToruDisplaySettingStorageModel';
 import type { ToruRankingItem } from '@/model/api/toru/ToruTypes';
 import { ToruRankingSettings } from './widgetSettings';
+import { TORU_DISPLAY_SETTING_CHANGE_EVENT } from '@/util/ToruDisplayTypes';
 import { resolveRankingRange } from '@/util/RankingQueryUtil.mjs';
 import { resolveToruErrorLink, resolveToruSetupGuide } from '@/util/ToruSetupUtil.mjs';
 import { canOpenServerSettings } from '@/util/ServerSettingsAccessUtil';
@@ -41,10 +43,24 @@ class ToruRankingWidget extends Vue {
     public settingsLink: { linkText: string; linkTo: object } | null = null;
     private api = container.get<IToruApiModel>('IToruApiModel');
     private toruState = container.get<IToruState>('IToruState');
+    private toruDisplaySetting = container.get<IToruDisplaySettingStorageModel>('IToruDisplaySettingStorageModel');
     private channelModel = container.get<IChannelModel>('IChannelModel');
     /** 取得の世代。古い取得の応答で新しい表示を上書きしないために使う */
     private requestId = 0;
-    public created(): void { void this.fetchData(); }
+    public created(): void {
+        window.addEventListener(TORU_DISPLAY_SETTING_CHANGE_EVENT, this.onToruDisplaySettingChanged);
+        window.addEventListener('storage', this.onToruDisplaySettingStorageChange);
+        void this.fetchData();
+    }
+    public beforeUnmount(): void {
+        this.requestId += 1;
+        window.removeEventListener(TORU_DISPLAY_SETTING_CHANGE_EVENT, this.onToruDisplaySettingChanged);
+        window.removeEventListener('storage', this.onToruDisplaySettingStorageChange);
+    }
+    public onToruDisplaySettingChanged(): void { void this.fetchData(); }
+    public onToruDisplaySettingStorageChange(event: StorageEvent): void {
+        if (event.key === this.toruDisplaySetting.getStorageKey()) this.onToruDisplaySettingChanged();
+    }
     @Watch('settings', { deep: true }) public onSettingsChanged(): void { void this.fetchData(); }
 
     /**
@@ -73,7 +89,7 @@ class ToruRankingWidget extends Vue {
             const now = Date.now();
             const range = resolveRankingRange(this.settings.period === 'threeDays' ? '3days' : this.settings.period, now);
             const result = await withTimeout(
-                this.api.getRanking({ ...range, sort: this.settings.sort === 'toru' ? 'toruCount' : this.settings.sort, includeOnAir: true, reservation: 'reserved,unreserved,conflict,skipped,duplicate', groupBroadcasts: this.settings.aggregateBroadcasts, offset: 0, limit: this.settings.limit }),
+                this.api.getRanking({ ...range, sort: this.settings.sort === 'toru' ? 'toruCount' : this.settings.sort, includeOnAir: true, reservation: 'reserved,unreserved,conflict,skipped,duplicate', groupBroadcasts: this.settings.aggregateBroadcasts, toruDisplayMode: this.toruDisplaySetting.getSavedValue().countMode ?? 'national', offset: 0, limit: this.settings.limit }),
                 WIDGET_REQUEST_TIMEOUT_MS,
             );
             if (requestId !== this.requestId) return;

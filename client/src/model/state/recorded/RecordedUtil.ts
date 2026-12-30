@@ -1,6 +1,7 @@
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../../../api';
 import DateUtil from '../../../util/DateUtil';
+import { getChannelLogoSrc } from '../../../util/ChannelLogoUtil';
 import GenreUtil from '../../../util/GenreUtil';
 import ChannelNameUtil from '../../../util/ChannelNameUtil';
 import IChannelModel from '../../channels/IChannelModel';
@@ -10,6 +11,7 @@ import Util from '../../../util/Util';
 import { isFeatureEnabled } from '../../../util/FeatureFlags';
 import IRecordedUtil, { RecordedDisplayData } from './IRecordedUtil';
 import RecordingReasonUtil from '../../../util/RecordingReasonUtil';
+import { BROADCAST_WAVE_LABELS, getBroadcastWaveGroup } from '../../../components/dashboard/widgets/widgetScheduleFlags';
 
 @injectable()
 export default class RecordedUtil implements IRecordedUtil {
@@ -149,7 +151,13 @@ export default class RecordedUtil implements IRecordedUtil {
         // 放送局ロゴ
         const channel = this.channelModel.findChannel(item.channelId, isHalfWidth);
         if (channel !== null && channel.hasLogoData === true) {
-            result.display.logoSrc = `./api/channels/${channel.id.toString(10)}/logo`;
+            result.display.logoSrc = getChannelLogoSrc(channel.id);
+        }
+
+        // 放送波 (録画サムネイルのバッジ用)。放送局が分からないときは出さない
+        const wave = channel === null ? null : getBroadcastWaveGroup(channel);
+        if (wave !== null) {
+            result.display.broadcastWave = BROADCAST_WAVE_LABELS[wave];
         }
 
         if (item.isRecording !== true && typeof item.dropLogFile !== 'undefined') {

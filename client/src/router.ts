@@ -4,6 +4,7 @@ import container from './model/ModelContainer';
 import IScrollPositionState from './model/state/IScrollPositionState';
 import Affiliations from './views/Affiliations.vue';
 import Dashboard from './views/Dashboard.vue';
+import Edcb from './views/Edcb.vue';
 import Encode from './views/Encode.vue';
 import Guide from './views/Guide.vue';
 import GuideSizeSetting from './views/GuideSizeSetting.vue';
@@ -26,6 +27,7 @@ import Series from './views/Series.vue';
 import SeriesDetail from './views/SeriesDetail.vue';
 import SeriesMapping from './views/SeriesMapping.vue';
 import SeriesPending from './views/SeriesPending.vue';
+import SeriesSeason from './views/SeriesSeason.vue';
 import Logs from './views/Logs.vue';
 import Storages from './views/Storages.vue';
 import WatchHistory from './views/WatchHistory.vue';
@@ -38,6 +40,7 @@ import WatchExternalDlna from './views/WatchExternalDlna.vue';
 import OfflineVideos from './views/OfflineVideos.vue';
 import OfflineVideoDetail from './views/OfflineVideoDetail.vue';
 import OfflineVideoWatch from './views/OfflineVideoWatch.vue';
+import AiAssist from './views/AiAssist.vue';
 import { logApp } from './platform/AppLog';
 const scrollBehavior: RouterScrollBehavior = async (_to, _from, savedPosition) => {
     await container.get<IScrollPositionState>('IScrollPositionState').onDoneGetData();
@@ -59,6 +62,7 @@ const router = createRouter({
         { path: '/recorded', name: 'recorded', component: Recorded },
         { path: '/series', name: 'series', component: Series },
         { path: '/series/pending', name: 'series-pending', component: SeriesPending },
+        { path: '/series/season', name: 'series-season', component: SeriesSeason },
         { path: '/series/:id', name: 'series-detail', component: SeriesDetail },
         { path: '/recorded/:id/series-mapping', name: 'series-mapping', component: SeriesMapping },
         { path: '/recorded/upload', name: 'recorded-upload', component: RecordedUpload },
@@ -74,6 +78,7 @@ const router = createRouter({
         { path: '/offline-videos/:key/watch', name: 'offline-video-watch', component: OfflineVideoWatch },
         { path: '/encode', name: 'encode', component: Encode },
         { path: '/search', name: 'search', component: Search },
+        { path: '/ai-assist', name: 'ai-assist', component: AiAssist },
         { path: '/ranking', name: 'ranking', component: Ranking },
         { path: '/rule', name: 'rule', component: Rule },
         { path: '/settings', name: 'settings', component: Settings },
@@ -82,6 +87,7 @@ const router = createRouter({
         { path: '/storages', name: 'storages', component: Storages },
         { path: '/logs', name: 'logs', component: Logs },
         { path: '/transfers', name: 'transfers', component: Transfers },
+        { path: '/edcb', name: 'edcb', component: Edcb },
     ],
     scrollBehavior,
 });

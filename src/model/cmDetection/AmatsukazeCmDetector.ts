@@ -202,18 +202,20 @@ export default class AmatsukazeCmDetector {
             child.stdout?.on('data', append);
             child.stderr?.on('data', append);
             let timedOut = false;
+            let failure: Error | undefined;
             const timer = setTimeout(() => {
                 timedOut = true;
-                child.kill();
+                child.kill('SIGKILL');
             }, timeoutMs);
             child.on('error', err => {
-                clearTimeout(timer);
-                reject(err);
+                failure ??= err;
             });
             child.on('close', code => {
                 clearTimeout(timer);
                 if (timedOut) {
                     reject(new Error('AmatsukazeCmTimeout'));
+                } else if (failure !== undefined) {
+                    reject(failure);
                 } else if (code === 0) {
                     resolve(output);
                 } else {

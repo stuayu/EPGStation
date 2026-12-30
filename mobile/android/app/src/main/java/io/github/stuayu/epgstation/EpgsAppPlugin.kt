@@ -2,6 +2,7 @@ package io.github.stuayu.epgstation
 
 import android.content.Intent
 import android.os.Build
+import androidx.core.content.pm.PackageInfoCompat
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
@@ -29,10 +30,7 @@ class EpgsAppPlugin : Plugin() {
         call.resolve()
     }
 
-    /**
-     * 登録済みの接続先を返す (タイトルバーの切り替えに使う)。認証情報・Cookie は返さない。
-     * 読めないとき (復号に失敗など) は空にする。
-     */
+    /** 登録済みの接続先を返す (タイトルバーの切り替えに使う)。認証情報・Cookie は返さない。 読めないとき (復号に失敗など) は空にする。 */
     @PluginMethod
     fun getConnectionProfiles(call: PluginCall) {
         val result = JSObject()
@@ -102,7 +100,7 @@ class EpgsAppPlugin : Plugin() {
         val version =
             try {
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)
-                "${info.versionName} (${info.longVersionCode})"
+                "${info.versionName} (${PackageInfoCompat.getLongVersionCode(info)})"
             } catch (_: Exception) {
                 "-"
             }

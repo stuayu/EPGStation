@@ -112,7 +112,7 @@ test('全件更新は変化した放送局の放送中通知と範囲不明通�
     let current = [before];
     const client = {
         getServices: async () => [service],
-        getPrograms: async () => [after],
+        getPrograms: async () => [{ ...after, networkId: service.networkId, serviceId: service.serviceId, name: '番組' }],
     };
     const channelDB = {
         insert: async () => {},

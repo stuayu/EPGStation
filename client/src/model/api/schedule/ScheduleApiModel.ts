@@ -28,6 +28,25 @@ export default class ScheduleApiModel implements IScheduleApiModel {
     }
 
     /**
+     * 同時放送の局の候補を取得する (番組詳細ダイアログを開いたときに使う)
+     * @param programId: apid.ProgramId
+     * @param isHalfWidth: boolean 半角で取得するか
+     * @return Promise<apid.ProgramAlternativesResponse>
+     */
+    public async getProgramAlternatives(
+        programId: apid.ProgramId,
+        isHalfWidth: boolean,
+    ): Promise<apid.ProgramAlternativesResponse> {
+        const result = await this.repository.get(`/schedules/${programId.toString(10)}/alternatives`, {
+            params: {
+                isHalfWidth: isHalfWidth,
+            },
+        });
+
+        return result.data;
+    }
+
+    /**
      * 番組表データの取得
      * @param option: ScheduleOption
      * @return Promise<apid.Schedule[]>

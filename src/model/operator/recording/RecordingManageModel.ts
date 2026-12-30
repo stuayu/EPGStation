@@ -1,3 +1,9 @@
+import Reserve from '../../../db/entities/Reserve';
+import { recordingFileReferences } from '../storage/RecordingFileReferences';
+import { usesAutoEncodeOutbox, eligibleResult } from '../../service/encode/AutoEncodeHandoff';
+import { parseContinuationPlan, continuationOrdinal, MAX_CONTINUATION_ORDINAL } from './RecordingContinuationPlan';
+import { canResumeSegmentedReservation } from './SegmentedResumePolicy';
+import { inspectRecordingContinuation } from './RecordingContinuationInspection';
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../../api';
 import * as mapid from '../../../../node_modules/mirakurun/api';
@@ -19,6 +25,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { canResumeRecording, getAlignedRecordingSize } from './RecordingRecoveryPolicy';
 import { resolveRecordingTimingConfig } from './RecordingTimingConfig';
+import { assertStorageMount, resolveStorageDirectory } from '../storage/StorageMountGuard';
+import { resolveStorageFallbackConfig } from './RecordedDirCapacity';
 
 interface RecordingIndex {
     [key: number]: IRecorderModel;
@@ -37,6 +45,11 @@ class RecordingManageModel implements IRecordingManageModel {
     private recordingEvent: IRecordingEvent;
     private recordingIndex: RecordingIndex = {};
     private recordingFailureRetryCount: Map<number, number> = new Map();
+    // 起動時の曖昧な分割録画は同じ予約の通常新規録画にも流さない。
+    private continuationBlockedReserves = new Set<number>();
+    private blockedContinuations(): Set<number> {
+        return (this.continuationBlockedReserves ??= new Set<number>());
+    }
 
     constructor(
         @inject('ILoggerModel') logger: ILoggerModel,
@@ -75,8 +88,10 @@ class RecordingManageModel implements IRecordingManageModel {
             this.deleteRecording(reserve.id);
         });
 
-        this.recordingEvent.setRecordingFailed(async reserve => {
+        this.recordingEvent.setRecordingFailed(async (reserve, recorded) => {
             this.deleteRecording(reserve.id);
+            if (recorded?.endReason === 'storage-segmented') this.blockedContinuations().add(reserve.id);
+            if (this.blockedContinuations().has(reserve.id)) return;
             const retryCount = this.recordingFailureRetryCount.get(reserve.id) ?? 0;
             if (retryCount < RecordingManageModel.MAX_RECORDING_FAILURE_RETRY) {
                 this.recordingFailureRetryCount.set(reserve.id, retryCount + 1);
@@ -96,7 +111,8 @@ class RecordingManageModel implements IRecordingManageModel {
             }
         });
 
-        this.recordingEvent.setFinishRecording(reserve => {
+        this.recordingEvent.setFinishRecording((reserve, recorded) => {
+            if (recorded?.endReason === 'storage-segmented') this.blockedContinuations().add(reserve.id);
             this.deleteRecording(reserve.id);
             this.recordingFailureRetryCount.delete(reserve.id);
         });
@@ -137,11 +153,13 @@ class RecordingManageModel implements IRecordingManageModel {
             });
         }
 
+        let closingKnown = true;
         const activeSessions = await Promise.all(
             [RecordingSessionState.RECORDING, RecordingSessionState.RECONNECTING].map(state =>
                 this.recordingSessionDB
                     .findByState(state)
                     .catch(err => {
+                        closingKnown = false;
                         this.log.system.warn('recording session recovery lookup failed');
                         this.log.system.warn(err);
                         return [];
@@ -154,6 +172,7 @@ class RecordingManageModel implements IRecordingManageModel {
                 this.recordingSessionDB
                     .findByState(state)
                     .catch(err => {
+                        closingKnown = false;
                         this.log.system.warn('recording preparation recovery lookup failed');
                         this.log.system.warn(err);
                         return [];
@@ -189,12 +208,104 @@ class RecordingManageModel implements IRecordingManageModel {
                     this.log.system.warn(err);
                 });
         }
+        const recoverySessions = new Map<number, number>();
+        const deferredSessions = new Set<number>();
+        const closing = await this.recordingSessionDB.findByState(RecordingSessionState.FINALIZING).catch(err => {
+            closingKnown = false;
+            this.log.system.warn(`finalizing sessions unavailable; preserve unresolved recordings: ${String(err)}`);
+            return [];
+        });
+        for (const s of closing)
+            if (s.state === RecordingSessionState.FINALIZING && s.recordedId !== null)
+                recoverySessions.set(s.recordedId, s.id);
         const resumedRecordedIds = new Set<number>();
+        const continuationLookupFailed = new Set<number>();
         for (const session of activeSessions) {
-            const reserve = await this.reserveDB.findId(session.reserveId).catch(() => null);
-            const recorded =
-                session.recordedId === null ? null : await this.recordedDB.findId(session.recordedId).catch(() => null);
-            const videoFile = recorded?.videoFiles?.[0] ?? null;
+            if (session.recordedId !== null) recoverySessions.set(session.recordedId, session.id);
+            let reserve, recorded;
+            try {
+                reserve = await this.reserveDB.findId(session.reserveId);
+                recorded = session.recordedId === null ? null : await this.recordedDB.findId(session.recordedId);
+            } catch (err) {
+                if (session.recordedId !== null) continuationLookupFailed.add(session.recordedId);
+                this.log.system.warn(`recording evidence unavailable; preserve session ${session.id}`);
+                continue;
+            }
+            let segmented = recorded?.endReason === 'storage-segmented';
+            let continuation = null;
+            if (session.recordedId !== null) {
+                try {
+                    // DB索引があれば古い結果マーカーに依存せず旧TSを保護する。
+                    continuation = await this.recordedDB.findRecordingContinuation(session.recordedId);
+                    segmented = continuation !== null || segmented;
+                } catch (err) {
+                    continuationLookupFailed.add(session.recordedId);
+                    this.blockedContinuations().add(session.reserveId);
+                    this.log.system.warn(`continuation index unavailable: ${session.recordedId}: ${String(err)}`);
+                    continue;
+                }
+            }
+            if (segmented) {
+                this.blockedContinuations().add(session.reserveId);
+                if (
+                    continuation !== null &&
+                    recorded !== null &&
+                    reserve !== null &&
+                    canResumeSegmentedReservation(reserve, recorded, session, this.config)
+                ) {
+                    try {
+                        const previous = parseContinuationPlan(continuation.planJson);
+                        const video = recorded.videoFiles?.find(
+                            v => v.id === previous.videoFileId && v.type === 'ts' && v.isExternalFile === false,
+                        );
+                        if (
+                            video !== undefined &&
+                            previous.primaryDevice !== undefined &&
+                            previous.sessionId === session.id &&
+                            previous.reserveId === reserve.id &&
+                            previous.recordedId === recorded.id &&
+                            continuationOrdinal(previous) < MAX_CONTINUATION_ORDINAL &&
+                            ['opened', 'closed'].includes(continuation.state) &&
+                            ['present', 'unconfirmed'].includes(
+                                await inspectRecordingContinuation(
+                                    continuation,
+                                    this.config,
+                                    this.config.recording?.storageProbeTimeoutMs,
+                                ),
+                            )
+                        ) {
+                            const attempts = await this.recordingSessionDB.findAttemptsBySessionId(session.id);
+                            for (const attempt of attempts) {
+                                if (attempt.endedAt !== null) continue;
+                                await this.recordingSessionDB.updateAttempt(attempt.id, {
+                                    endedAt: Date.now(),
+                                    closeReason: 'process-restart',
+                                });
+                                attempt.endedAt = Date.now();
+                                attempt.closeReason = 'process-restart';
+                            }
+                            const recorder = await this.provider();
+                            recorded.endReason = 'storage-segmented';
+                            if (
+                                recorder.setResumeTimer(reserve, true, {
+                                    session,
+                                    attempts,
+                                    recorded,
+                                    videoFile: video,
+                                    previousContinuation: previous,
+                                })
+                            ) {
+                                this.recordingIndex[reserve.id] = recorder;
+                                resumedRecordedIds.add(recorded.id);
+                                continue;
+                            }
+                        }
+                    } catch (err) {
+                        this.log.system.warn(`segmented recording restart deferred: ${String(err)}`);
+                    }
+                }
+            }
+            const videoFile = segmented ? null : (recorded?.videoFiles?.[0] ?? null);
             const parentPath =
                 videoFile === null
                     ? null
@@ -209,7 +320,14 @@ class RecordingManageModel implements IRecordingManageModel {
             let fileMtimeMs: number | null = null;
             if (filePath !== null) {
                 try {
-                    const fileStat = await fs.promises.stat(filePath);
+                    const root =
+                        videoFile === null
+                            ? undefined
+                            : resolveStorageDirectory(this.config, videoFile.parentDirectoryName);
+                    if (root === undefined) throw new Error('RecordingStorageUnknown');
+                    await assertStorageMount(root, resolveStorageFallbackConfig(this.config.recording).probeTimeoutMs);
+                    const fileStat = await fs.promises.lstat(filePath);
+                    if (!fileStat.isFile()) throw new Error('RecordingFileNotRegular');
                     originalSize = fileStat.size;
                     fileMtimeMs = Number.isFinite(fileStat.mtimeMs) ? fileStat.mtimeMs : null;
                     alignedSize = getAlignedRecordingSize(originalSize);
@@ -227,6 +345,7 @@ class RecordingManageModel implements IRecordingManageModel {
             const resumable =
                 reserve !== null &&
                 recorded !== null &&
+                recorded.endReason !== 'storage-segmented' &&
                 videoFile !== null &&
                 canResumeRecording({
                     now: Date.now(),
@@ -243,7 +362,30 @@ class RecordingManageModel implements IRecordingManageModel {
                 videoFile !== null
             ) {
                 try {
-                    await fs.promises.truncate(filePath, alignedSize);
+                    const root = resolveStorageDirectory(this.config, videoFile.parentDirectoryName);
+                    if (root === undefined) throw new Error('RecordingStorageUnknown');
+                    await assertStorageMount(root, resolveStorageFallbackConfig(this.config.recording).probeTimeoutMs);
+                    const handle = await fs.promises.open(filePath, 'r+');
+                    try {
+                        await assertStorageMount(
+                            root,
+                            resolveStorageFallbackConfig(this.config.recording).probeTimeoutMs,
+                            handle,
+                        );
+                        const [opened, current] = await Promise.all([handle.stat(), fs.promises.lstat(filePath)]);
+                        if (
+                            !current.isFile() ||
+                            opened.dev !== current.dev ||
+                            opened.ino !== current.ino ||
+                            opened.size !== originalSize ||
+                            opened.mtimeMs !== fileMtimeMs
+                        ) {
+                            throw new Error('RecordingFileChangedBeforeRecovery');
+                        }
+                        await handle.truncate(alignedSize);
+                    } finally {
+                        await handle.close();
+                    }
                     const attempts = await this.recordingSessionDB.findAttemptsBySessionId(session.id);
                     const previousAttempt = attempts.sort((a, b) => a.attemptNo - b.attemptNo).at(-1);
                     if (previousAttempt !== undefined) {
@@ -276,11 +418,15 @@ class RecordingManageModel implements IRecordingManageModel {
                     this.log.system.warn(err);
                 }
             }
+            if (!segmented && reserve && recorded?.isRecording && this.usesOutbox(reserve)) {
+                deferredSessions.add(recorded.id);
+                continue; // retain the terminal session transition for the atomic finish below
+            }
             await this.recordingSessionDB
                 .updateSession(session.id, {
                     state: RecordingSessionState.FINISHED,
                     resultStatus: 'partial',
-                    endReason: 'process-restart',
+                    endReason: segmented ? 'storage-segmented' : 'process-restart',
                     actualEndAt: Date.now(),
                     updatedAt: Date.now(),
                 })
@@ -293,7 +439,7 @@ class RecordingManageModel implements IRecordingManageModel {
                     await this.recordedDB
                         .updateRecordingResult(session.recordedId, {
                             recordingStatus: 'partial',
-                            endReason: 'process-restart',
+                            endReason: segmented ? 'storage-segmented' : 'process-restart',
                         })
                         .catch(err => {
                             this.log.system.warn(`recording result recovery update failed: ${session.recordedId}`);
@@ -318,31 +464,46 @@ class RecordingManageModel implements IRecordingManageModel {
         );
 
         for (const r of records) {
-            if (resumedRecordedIds.has(r.id)) continue;
-            // 録画中から録画済みへ変更
+            if (resumedRecordedIds.has(r.id) || continuationLookupFailed.has(r.id)) continue;
+            if (!closingKnown && !recoverySessions.has(r.id)) {
+                if (r.reserveId !== null) this.blockedContinuations().add(r.reserveId);
+                continue;
+            }
+            let segmented: boolean;
             try {
+                segmented =
+                    (await this.recordedDB.findRecordingContinuation(r.id)) !== null ||
+                    r.endReason === 'storage-segmented';
+                if (segmented)
+                    await this.recordedDB.updateRecordingResult(r.id, {
+                        recordingStatus: 'partial',
+                        endReason: 'storage-segmented',
+                    });
+            } catch (err) {
+                this.log.system.warn(
+                    `preserve recording after continuation index lookup/update failure: ${r.id}: ${String(err)}`,
+                );
+                continue;
+            }
+            if (segmented) {
+                if (r.reserveId !== null) this.blockedContinuations().add(r.reserveId);
                 await this.recordedDB.removeRecording(r.id);
-            } catch (err: any) {
-                this.log.system.error(`failed to remove recording: ${r.id}`);
-                this.log.system.error(err);
                 continue;
             }
-
-            // reserveId がなかった
             if (r.reserveId === null) {
-                this.log.system.warn(`reserveId is null: ${r.reserveId}`);
+                this.log.system.warn(`reserveId is null: ${r.id}`);
+                await this.recordedDB.removeRecording(r.id);
                 continue;
             }
-
-            // 予約情報取得
-            const reserve = await this.reserveDB.findId(r.reserveId).catch(err => {
-                this.log.system.error(`get reserve error: ${r.reserveId}`);
-                this.log.system.error(err);
-            });
-
-            // 予約情報が取れなかった
-            if (typeof reserve === 'undefined' || reserve === null) {
-                this.log.system.warn(`reserveId is not found: ${r.reserveId}`);
+            let reserve;
+            try {
+                reserve = await this.reserveDB.findId(r.reserveId);
+            } catch (err) {
+                this.log.system.error(`reserve lookup failed; retain unfinished row ${r.id}`);
+                continue;
+            }
+            if (!reserve) {
+                this.log.system.warn(`reserveId is not found: ${r.reserveId}; hold unfinished row for review`);
                 continue;
             }
 
@@ -368,11 +529,42 @@ class RecordingManageModel implements IRecordingManageModel {
             // 終了処理
             const newRecorded = await this.recordedDB.findId(r.id);
             if (newRecorded !== null) {
+                // Lost completion provenance never authorizes automatic original deletion.
+                const status = deferredSessions.has(r.id) ? 'partial' : (newRecorded.recordingStatus ?? 'partial');
+                const reason = deferredSessions.has(r.id)
+                    ? 'process-restart'
+                    : (newRecorded.endReason ?? 'process-restart');
+                if (this.usesOutbox(reserve) && eligibleResult(status, reason)) {
+                    const sources =
+                        newRecorded.videoFiles?.filter(f => f.type === 'ts' && f.isExternalFile === false) ?? [];
+                    try {
+                        await this.recordedDB.finishWithAutoEncode({
+                            recordedId: r.id,
+                            sourceId: sources.length === 1 ? sources[0].id : null,
+                            sessionId: recoverySessions.get(r.id) ?? null,
+                            reserve,
+                            status,
+                            endReason: reason,
+                            defaultDirectory: this.config.recorded[0].name,
+                            recovered: true,
+                        });
+                    } catch (err) {
+                        this.log.system.error(`retain unfinished recording/outbox for review: ${r.id}: ${String(err)}`);
+                        continue;
+                    }
+                } else {
+                    await this.recordedDB.removeRecording(r.id);
+                }
+                newRecorded.isRecording = false;
+                if (this.usesOutbox(reserve) && eligibleResult(status, reason)) {
+                    newRecorded.recordingStatus = status;
+                    newRecorded.endReason = reason;
+                }
                 const wasPartialRecovery =
                     newRecorded.recordingStatus === 'partial' && newRecorded.endReason === 'process-restart';
                 this.recordingEvent.emitFinishRecording(
                     reserve,
-                    newRecorded,
+                    Object.assign(newRecorded, { directAutoEncode: !this.usesOutbox(reserve) }),
                     wasPartialRecovery === true && reserve.ruleId === null ? false : true,
                 );
             }
@@ -381,13 +573,28 @@ class RecordingManageModel implements IRecordingManageModel {
         this.log.system.info('finish recordings cleanup ');
     }
 
+    /** 参照台帳が使えないときは、main と同じく通知からエンコードを依頼する */
+    private usesOutbox(reserve: Reserve): boolean {
+        return recordingFileReferences.isAvailable() && usesAutoEncodeOutbox(reserve, this.config);
+    }
+
     /** 起動時に DB 上の有効予約を再走査してタイマーを張る */
     public async setupStartupTimers(): Promise<void> {
         const reserves = await this.reserveDB.findLists();
+        // 過去の終了済み分割録画も含め、次回起動で通常録画を重複作成しない。
+        try {
+            for (const id of await this.recordedDB.findContinuationReserveIds()) this.blockedContinuations().add(id);
+        } catch (err) {
+            this.log.system.error(
+                `startup continuation index lookup failed; automatic timer creation deferred: ${String(err)}`,
+            );
+            return;
+        }
         const now = Date.now();
         for (const reserve of reserves) {
             if (reserve.isSkip === true || reserve.isOverlap === true || reserve.endAt <= now) continue;
-            if (typeof this.recordingIndex[reserve.id] !== 'undefined') continue;
+            if (typeof this.recordingIndex[reserve.id] !== 'undefined' || this.blockedContinuations().has(reserve.id))
+                continue;
             const recorder = await this.provider();
             if (recorder.setTimer(reserve, true) === true) {
                 this.recordingIndex[reserve.id] = recorder;
@@ -406,7 +613,11 @@ class RecordingManageModel implements IRecordingManageModel {
         if (typeof diff.insert !== 'undefined') {
             for (const reserve of diff.insert) {
                 // 除外, 重複しているものはタイマーをセットしない
-                if (reserve.isSkip === true || reserve.isOverlap === true) {
+                if (
+                    reserve.isSkip === true ||
+                    reserve.isOverlap === true ||
+                    this.blockedContinuations().has(reserve.id)
+                ) {
                     continue;
                 }
 
@@ -425,7 +636,11 @@ class RecordingManageModel implements IRecordingManageModel {
             for (const reserve of diff.update) {
                 const recorder = this.recordingIndex[reserve.id];
                 if (typeof recorder === 'undefined') {
-                    if (reserve.isSkip === true || reserve.isOverlap === true) {
+                    if (
+                        reserve.isSkip === true ||
+                        reserve.isOverlap === true ||
+                        this.blockedContinuations().has(reserve.id)
+                    ) {
                         continue;
                     }
                     // recorder がなかった
@@ -451,6 +666,7 @@ class RecordingManageModel implements IRecordingManageModel {
         if (typeof diff.delete !== 'undefined') {
             for (const reserve of diff.delete) {
                 this.recordingFailureRetryCount.delete(reserve.id);
+                this.blockedContinuations().delete(reserve.id);
                 const recorder = this.recordingIndex[reserve.id];
                 if (typeof recorder !== 'undefined') {
                     this.log.system.debug(`delete recording: ${reserve.id}`);

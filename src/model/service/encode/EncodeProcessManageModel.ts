@@ -1,3 +1,4 @@
+import { NoEncodeSlotBeforeSpawn } from './NoEncodeSlotBeforeSpawn';
 import { ChildProcess, spawn } from 'child_process';
 import { inject, injectable } from 'inversify';
 import ProcessUtil from '../../../util/ProcessUtil';
@@ -21,6 +22,17 @@ class EncodeProcessManageModel implements IEncodeProcessManageModel {
     private childs: ChildProcessInfo[] = [];
     private nextProcessId = 0;
     private readonly childTermination = new Map<ChildProcessInfo, Promise<void>>();
+    private readonly externalSlots = new Set<symbol>();
+
+    public reserveExternalSlot(): (() => void) | null {
+        if (!Number.isSafeInteger(this.maxEncode) || this.childs.length + this.externalSlots.size >= this.maxEncode)
+            return null;
+        const slot = Symbol();
+        this.externalSlots.add(slot);
+        return (): void => {
+            this.externalSlots.delete(slot);
+        };
+    }
 
     constructor(@inject('ILoggerModel') logeer: ILoggerModel, @inject('IConfiguration') configure: IConfiguration) {
         this.log = logeer.getLogger();
@@ -49,10 +61,10 @@ class EncodeProcessManageModel implements IEncodeProcessManageModel {
      */
     public create(option: CreateProcessOption): Promise<ChildProcess> {
         return new Promise<ChildProcess>((resolve, reject) => {
-            if (this.childs.length >= this.maxEncode) {
+            if (this.childs.length + this.externalSlots.size >= this.maxEncode) {
                 // プロセス数が上限に達しており、kill によるプリエンプションは行わないため
                 // 枠が空くまでは生成できない
-                reject(new Error('EncodeProcessManageModelCreateError'));
+                reject(new NoEncodeSlotBeforeSpawn());
             } else {
                 // create process
                 try {

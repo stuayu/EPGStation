@@ -14,6 +14,54 @@ test('トル数 0 は未取得ではなく有効な値として扱う', async ()
     assert.equal(u.formatToruCount(0), '0');
 });
 
+test('番組詳細に全国計・集計局数・この局の値を表示し、旧応答では従来表示へ戻す', async () => {
+    const u = await import('../../client/src/util/ToruDisplayUtil.mjs');
+    assert.equal(u.formatToruNationalSummary(12345, 47, 321), '全国 12,345 トル (47局計)・この局 321');
+    assert.equal(u.formatToruNationalSummary(0, 1, 0), '全国 0 トル (1局計)・この局 0');
+    assert.equal(u.formatToruNationalSummary(100, undefined, 25), null);
+    assert.equal(u.formatToruNationalSummary(100, 4, null), null);
+});
+
+test('全国と地域の表示値を切り替え、地域統計がない旧応答は全国値へ戻す', async () => {
+    const u = await import('../../client/src/util/ToruDisplayUtil.mjs');
+    const item = {
+        count: 1200,
+        stationCount: 4,
+        localCount: 180,
+        highlightBase: 300,
+        ratio: 4,
+        popularityLevel: 'many',
+        localHighlightBase: 60,
+        localRatio: 3,
+        localPopularityLevel: 'normal',
+    };
+    assert.deepEqual(u.resolveToruDisplayValues(item, 'national'), {
+        count: 1200,
+        highlightBase: 300,
+        ratio: 4,
+        popularityLevel: 'many',
+    });
+    assert.deepEqual(u.resolveToruDisplayValues(item, 'local'), {
+        count: 180,
+        highlightBase: 60,
+        ratio: 3,
+        popularityLevel: 'normal',
+    });
+    assert.deepEqual(u.resolveToruDisplayValues({ ...item, localCount: undefined, localRatio: undefined }, 'local'), {
+        count: 1200,
+        highlightBase: 60,
+        ratio: 4,
+        popularityLevel: 'normal',
+    });
+});
+
+test('番組詳細は選択中の範囲を先に出して全国値も併記する', async () => {
+    const u = await import('../../client/src/util/ToruDisplayUtil.mjs');
+    assert.equal(u.formatToruCountSummary(12345, 47, 321, 'national'), '全国 12,345 トル (47局計)・この局 321');
+    assert.equal(u.formatToruCountSummary(12345, 47, 321, 'local'), 'この地域 321 トル・全国 12,345 トル');
+    assert.equal(u.formatToruCountSummary(12345, 47, null, 'local'), null);
+});
+
 test('人気度の段階はラベル・色クラス・アイコンを持つ (色だけに頼らない)', async () => {
     const u = await import('../../client/src/util/ToruDisplayUtil.mjs');
     assert.equal(u.getToruLevelLabel('festival'), 'お祭り');

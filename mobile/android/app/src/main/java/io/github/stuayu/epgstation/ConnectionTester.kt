@@ -18,8 +18,8 @@ sealed class ConnectionTestResult {
 }
 
 /**
- * 接続先の URL へ `GET /api/version` を送り、届くかを確かめる。保存前の入力でも使える。
- * 認証情報は、その入力があるときだけ付ける。リダイレクトは追わない (ログイン画面への転送を成功と取り違えないため)。
+ * 接続先の URL へ `GET /api/version` を送り、届くかを確かめる。保存前の入力でも使える。 認証情報は、その入力があるときだけ付ける。リダイレクトは追わない
+ * (ログイン画面への転送を成功と取り違えないため)。
  */
 object ConnectionTester {
     private val client: OkHttpClient =
@@ -69,16 +69,25 @@ object ConnectionTester {
                 when {
                     response.isSuccessful -> {
                         val body = response.body?.string().orEmpty()
-                        val version = Regex("\"version\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
+                        val version =
+                            Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
+                                .find(body)
+                                ?.groupValues
+                                ?.get(1)
                         if (version == null) {
-                            ConnectionTestResult.Failed("応答が EPGStation のものではありません (サブディレクトリを確認してください)")
+                            ConnectionTestResult.Failed(
+                                "応答が EPGStation のものではありません (サブディレクトリを確認してください)"
+                            )
                         } else {
                             ConnectionTestResult.Reachable(version)
                         }
                     }
                     response.code == 401 || response.code == 403 -> ConnectionTestResult.NeedsAuth
                     response.isRedirect -> ConnectionTestResult.NeedsAuth
-                    response.code == 404 -> ConnectionTestResult.Failed("サーバーには届きましたが、EPGStation が見つかりません (サブディレクトリを確認してください)")
+                    response.code == 404 ->
+                        ConnectionTestResult.Failed(
+                            "サーバーには届きましたが、EPGStation が見つかりません (サブディレクトリを確認してください)"
+                        )
                     else -> ConnectionTestResult.Failed("サーバーがエラーを返しました (HTTP ${response.code})")
                 }
             }

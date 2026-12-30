@@ -10,7 +10,7 @@ const {
 const TS_START = 1;
 const TS_END = 1;
 
-test('未設定なら EDCB 既定 (張り付き 2 分・マージン 5 秒ずつ)', () => {
+test('未設定なら EPGStation 既定 (張り付き 2 分・マージン 5 秒ずつ)', () => {
     const t = resolveRecordingTimingConfig(undefined, TS_START, TS_END);
     assert.equal(t.prepMs, DEFAULT_PREP_MS);
     assert.equal(DEFAULT_PREP_MS, 2 * 60 * 1000);

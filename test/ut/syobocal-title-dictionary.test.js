@@ -106,10 +106,13 @@ test('sync() uses the stored lastUpdate as an incremental cursor on the second r
     await dictionary.sync({ full: true });
     await dictionary.sync();
 
-    assert.equal(requested.length, 2);
+    // 本家は TID=* で詳細を返さないため、1 回の同期は一覧と詳細の 2 リクエスト
+    assert.equal(requested.length, 4);
+    const lists = requested.filter(url => url.includes('TID=*'));
+    assert.equal(lists.length, 2);
     // 'LastUpdate' は Fields にも含まれるため、カーソル指定は 'LastUpdate=' の有無で判定する
-    assert.equal(requested[0].includes('LastUpdate='), false);
-    assert.ok(requested[1].includes('LastUpdate=20260701_123456-'), requested[1]);
+    assert.equal(lists[0].includes('LastUpdate='), false);
+    assert.ok(lists[1].includes('LastUpdate=20260701_123456-'), lists[1]);
 });
 
 test('sync() reports the error instead of throwing when the fetch fails', async () => {

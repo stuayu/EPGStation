@@ -75,3 +75,47 @@ test('compatibilityKey が違う (別バックエンドの) 上流は共有し�
     assert.notEqual(a.stream, b.stream);
     a.release(); b.release(); again.release();
 });
+
+test('全サービス録画は同じ物理チャンネルで共有し、サービス単位とは共有しない', async () => {
+    const manager = new RecordingSourceLeaseManager();
+    const { PassThrough } = require('node:stream');
+    const opened = [];
+    const open = name => async () => {
+        opened.push(name);
+        return new PassThrough();
+    };
+    const compatibilityKey = 'priority:1:decode:true:backend:default';
+    const physicalChannel = { channelType: 'GR', channel: '27' };
+
+    const allServiceMain = await manager.acquire(
+        101,
+        open('all-service'),
+        compatibilityKey,
+        { reserveId: 1, priority: 1 },
+        null,
+        undefined,
+        physicalChannel,
+    );
+    const allServiceSub = await manager.acquire(
+        102,
+        open('unexpected second all-service upstream'),
+        compatibilityKey,
+        { reserveId: 2, priority: 1 },
+        null,
+        undefined,
+        physicalChannel,
+    );
+
+    // 物理チャンネル取得に対応しないバックエンドへ縮退した場合と同じく、
+    // physicalChannel を渡さないサービスストリームは別キーで保持する。
+    const mainServiceFallback = await manager.acquire(101, open('service-fallback-main'), compatibilityKey);
+    const subServiceFallback = await manager.acquire(102, open('service-fallback-sub'), compatibilityKey);
+
+    assert.deepEqual(opened, ['all-service', 'service-fallback-main', 'service-fallback-sub']);
+    assert.notEqual(allServiceMain.stream, allServiceSub.stream, '各予約には独立した枝を返す');
+    assert.notEqual(allServiceMain.stream, mainServiceFallback.stream, '全サービス上流と本編サービス上流は混ぜない');
+    assert.notEqual(mainServiceFallback.stream, subServiceFallback.stream, 'サービス単位の縮退は serviceId ごとに分ける');
+
+    allServiceMain.release(); allServiceSub.release();
+    mainServiceFallback.release(); subServiceFallback.release();
+});

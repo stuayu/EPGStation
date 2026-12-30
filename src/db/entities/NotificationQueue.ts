@@ -1,5 +1,5 @@
 import { BaseEntity, Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
-export type NotificationQueueStatus = 'pending' | 'sent' | 'failed';
+export type NotificationQueueStatus = 'pending' | 'pending-share-v1' | 'sent' | 'failed' | 'sending-share';
 /**
  * 通知の永続リトライキュー (§7.3)。即時配信に失敗した通知はここに積まれ、
  * 指数バックオフで最大 maxAttempts 回まで再試行される。Service プロセスの再起動をまたいでも

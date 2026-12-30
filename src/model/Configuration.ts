@@ -190,6 +190,9 @@ class Configuration implements IConfiguration {
      * @return IConfigFile
      */
     private formatConfig(newConfig: IConfigFile): IConfigFile {
+        if (newConfig.listenLoopbackOnly !== undefined && typeof newConfig.listenLoopbackOnly !== 'boolean') {
+            throw new Error('listenLoopbackOnly must be a YAML boolean');
+        }
         this.setTemplateValues(newConfig);
 
         // http or https の設定が存在するかチェック
@@ -404,11 +407,42 @@ namespace Configuration {
             commands: {},
         },
         featureFlags: {},
+        liveTimeshiftMinutes: 0,
+        aiAssist: {
+            naturalSearch: { enabled: false },
+            programSummary: { enabled: false },
+            recordedQuestion: { enabled: false },
+            maxCallsPerDay: 20,
+            maxInputChars: 12000,
+            maxCaptionChars: 10000,
+            allowNonAdmin: false,
+        },
+        heavyAnalysis: {
+            windowStart: '01:00',
+            windowEnd: '06:00',
+            recordingStartGuardMinutes: 15,
+            maxActiveRecordings: 0,
+            d1: { enabled: false, command: '', args: [] },
+            d2: { enabled: false, command: '', args: [], programGenres: [0, 2] },
+        },
+        analysisBackfill: {
+            enabled: false,
+            windowStart: '02:00',
+            windowEnd: '05:00',
+            maxPerNight: 20,
+        },
         torne: { enabled: true },
         gGuide: { enabled: false, intervalMinutes: 360, types: ['bsd'], cacheDir: 'data/gguide', userKeySeed: '' },
         cmDetection: { enabled: false, engine: 'silence', runOnImport: true },
         reservation: {
             scheduler: 'planner',
+            samePriorityOrder: 'earlier',
+            tunerHandoffMaxTailLossSec: 15,
+            tunerHandoffEpgTimeoutMs: 3000,
+            allowedHeadLossSec: 15,
+            onAirReserveWindowMinutes: 15,
+            broadcastStatusFallbackTtlSec: 300,
+            broadcastStatusFallbackTimeoutMs: 3000,
         },
         mirakurunPath: 'http+unix://%2Fvar%2Frun%2Fmirakurun.sock/',
         backends: [],
@@ -423,6 +457,12 @@ namespace Configuration {
             enabled: true,
             intervalSec: 60,
             maxChannels: 8,
+            fullRequestTimeoutMs: 600000,
+            silentDisconnectThreshold: 2,
+            periodicRefreshStartHour: 0,
+            periodicRefreshEndHour: 0,
+            periodicRefreshWeekdays: [0, 1, 2, 3, 4, 5, 6],
+            periodicQuietBeforeRecordingSec: 0,
         },
         epgRetentionTime: 0,
         conflictPriority: 1,
@@ -452,7 +492,20 @@ namespace Configuration {
             resultRetentionDays: 90,
             programStreamMode: 'service',
             reconnectEnabled: true,
+            reconnectInitialDelayMs: 500,
+            reconnectMaxDelayMs: 5000,
+            reconnectJitterPercent: 0,
+            reconnectFirstDataTimeoutMs: 10000,
+            reconnectStableMs: 30000,
+            reconnectGapLimit: 100,
+            streamSilenceTimeoutMs: 0,
+            writeBackpressureTimeoutMs: 0,
+            tunerBusyRetryIntervalMs: 2000,
             shareUpstreamStream: true,
+            undefinedDurationExtensionMinutes: 30,
+            undefinedDurationExtensionLeadSec: 60,
+            eventRelayCheckLeadSec: 20,
+            eventRelayTimeToleranceMinutes: 180,
         },
         observability: {
             otel: {

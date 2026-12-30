@@ -11,6 +11,7 @@ import IChannelModel from '../../channels/IChannelModel';
 import IToruState from '../toru/IToruState';
 import IServerConfigModel from '../../serverConfig/IServerConfigModel';
 import { ISettingStorageModel } from '../../storage/setting/ISettingStorageModel';
+import { IToruDisplaySettingStorageModel } from '../../storage/toru/IToruDisplaySettingStorageModel';
 import IGuideProgramDialogState from '../guide/IGuideProgramDialogState';
 import IGuideReserveUtil, { ReserveStateItemIndex } from '../guide/IGuideReserveUtil';
 import IReserveStateUtil, { ReserveStateData } from '../reserve/IReserveStateUtil';
@@ -57,6 +58,7 @@ export default class SearchState implements ISearchState {
     private reserveIndexUtil: IGuideReserveUtil;
     private programDialogState: IGuideProgramDialogState;
     private settingModel: ISettingStorageModel;
+    private toruDisplaySetting: IToruDisplaySettingStorageModel;
 
     private genreItems: GenreItem[] = [];
     private startTimeItems: SelectorItem[] = [];
@@ -89,6 +91,7 @@ export default class SearchState implements ISearchState {
         @inject('IGuideProgramDialogState') programDialogState: IGuideProgramDialogState,
         @inject('ISettingStorageModel') settingModel: ISettingStorageModel,
         @inject('IToruState') toruState: IToruState,
+        @inject('IToruDisplaySettingStorageModel') toruDisplaySetting: IToruDisplaySettingStorageModel,
     ) {
         this.toruState = toruState;
         this.channelModel = channelModel;
@@ -100,6 +103,7 @@ export default class SearchState implements ISearchState {
         this.reserveIndexUtil = reserveIndexUtil;
         this.programDialogState = programDialogState;
         this.settingModel = settingModel;
+        this.toruDisplaySetting = toruDisplaySetting;
 
         // set genres
         for (const genre in event.Genre) {
@@ -422,6 +426,7 @@ export default class SearchState implements ISearchState {
             startPeriod: null,
             endPeriod: null,
             isFree: false,
+            onAirOnly: false,
         };
 
         // 放送波の表示をサーバの設定と合わせる
@@ -661,6 +666,7 @@ export default class SearchState implements ISearchState {
         this.reserveOption = {
             enable: true,
             allowEndLack: true,
+            recordAllServices: false,
             startMarginSec: null,
             endMarginSec: null,
             priority: 3,
@@ -900,6 +906,7 @@ export default class SearchState implements ISearchState {
 
         this.reserveOption.enable = reserveOption.enable;
         this.reserveOption.allowEndLack = reserveOption.allowEndLack;
+        this.reserveOption.recordAllServices = reserveOption.recordAllServices === true;
         this.reserveOption.startMarginSec = reserveOption.startMarginSec ?? null;
         this.reserveOption.endMarginSec = reserveOption.endMarginSec ?? null;
         this.reserveOption.priority = reserveOption.priority ?? 3;
@@ -1641,15 +1648,19 @@ export default class SearchState implements ISearchState {
      * @return apid.ScheduleSearchOption
      */
     private createScheduleSearchOption(option: SearchOption): apid.ScheduleSearchOption {
-        // toruSort は api.yml 側の追加 (契約: toru-ui-contract.md) を待つ間もこの型で送れるようにする
-        const result: apid.ScheduleSearchOption & { toruSort?: 'popularity' | 'toruCount' } = {
+        const result: apid.ScheduleSearchOption & { toruSort?: 'popularity' | 'toruCount'; toruDisplayMode?: 'national' | 'local' } = {
             option: this.createRuleSearchOption(option),
             isHalfWidth: this.settingModel.getSavedValue().isHalfWidthDisplayed,
             limit: this.settingModel.getSavedValue().searchLength,
+            toruDisplayMode: this.toruDisplaySetting.getSavedValue().countMode ?? 'national',
         };
         // 並び替えはサーバ側で件数を切る前に行う (取得済みページだけを並べ替えない)
         if (this.toruSort !== 'none') {
             result.toruSort = this.toruSort === 'popularity' ? 'popularity' : 'toruCount';
+        }
+        // 放送中のみは検索の送信時だけ付ける (createRuleSearchOption には入れないため、ルールには保存されない)
+        if (option.onAirOnly === true) {
+            result.onAirOnly = true;
         }
         return result;
     }
@@ -2355,6 +2366,7 @@ export default class SearchState implements ISearchState {
         const reserveOption: apid.RuleReserveOption = {
             enable: option.enable,
             allowEndLack: option.conflictPolicy === 'ALLOW_END_LACK',
+            recordAllServices: option.recordAllServices,
             startMarginSec: option.startMarginSec,
             endMarginSec: option.endMarginSec,
             priority: option.priority,

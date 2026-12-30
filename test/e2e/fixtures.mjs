@@ -154,6 +154,10 @@ export const test = base.extend({
             const key = `${request.method()} ${url.pathname}`;
             if (/^GET \/api\/dlna\/devices\/\d+\/items\/\d+\/stream$/.test(key)) return route.abort();
             if (responses.has(key)) return route.fulfill(responses.get(key));
+            // 番組詳細を開くと呼ばれる同時放送の候補。指定がなければ候補なし
+            if (/^GET \/api\/schedules\/\d+\/alternatives$/.test(key)) return route.fulfill({ json: { items: [] } });
+            // 番組詳細を開くと呼ばれるサムネイル。指定がなければ画像なし
+            if (key === 'GET /api/program-thumbnail') return route.fulfill({ json: { image: null, page: null } });
             if (key === 'GET /api/dlna/devices/1/items') {
                 const items = url.searchParams.get('parentId') === '0' ? [folder] : [];
                 return route.fulfill({ json: { total: items.length, items } });
@@ -183,6 +187,9 @@ export async function expectNoPageOverflow(page) {
 
 export async function expectInViewport(locator) {
     await expect(locator).toBeVisible();
-    await locator.scrollIntoViewIfNeeded();
-    await expect(locator).toBeInViewport({ ratio: 0.99 });
+    // 表示直後に一覧が描き直されると、掴んだ要素が DOM から外れてスクロールが失敗する。取り直して繰り返す
+    await expect(async () => {
+        await locator.scrollIntoViewIfNeeded({ timeout: 1000 });
+        await expect(locator).toBeInViewport({ ratio: 0.99, timeout: 1000 });
+    }).toPass({ timeout: 10000 });
 }

@@ -16,13 +16,16 @@ export const DASHBOARD_WIDGET_TYPES = [
     'reserveConflicts',
     'onAirPrograms',
     'upcomingPrograms',
+    'newPrograms',
     'storage',
     'missingEpisodes',
     'followedSeries',
     'savedSearches',
     'quickAccess',
     'systemStatus',
+    'edcbActivity',
     'section',
+    'viewRanking',
 ] as const;
 export type DashboardWidgetType = (typeof DASHBOARD_WIDGET_TYPES)[number];
 export type WidgetSettings = Record<string, unknown>;

@@ -1,66 +1,34 @@
 import { injectable } from 'inversify';
-import * as path from 'path';
-import FileUtil from '../../../util/FileUtil';
+import * as path from 'node:path';
+import * as fs from 'node:fs';
 import IEncodeFileManageModel from './IEncodeFileManageModel';
 
 @injectable()
 export default class EncodeFileManageModel implements IEncodeFileManageModel {
-    private usedFileNameIndex: { [name: string]: boolean } = {}; // 使用済みファイル名
+    private readonly usedFileNameIndex = new Set<string>();
 
-    /**
-     * エンコードファイルの出力先を返す
-     * 出力先パスを usedFileNameIndex に登録して重複したファイルパスが使用されないようにする
-     * @param outputDirPath: string 出力先ディレクトリ
-     * @param inputFilePath: string 入力ファイルパス
-     * @param suffix: 拡張子
-     * @returns 出力先パス
-     */
+    /** 同じService内で、空きパスの確認より前に予約する。 */
     public async getFilePath(outputDirPath: string, inputFilePath: string, suffix: string): Promise<string> {
-        const basefileName = path.basename(inputFilePath, path.extname(inputFilePath));
-
-        let result: string | null = null;
-        let conflict = 0;
-        while (1) {
-            // ファイル名生成
-            let fileName = basefileName;
-            if (conflict > 0) {
-                fileName += `(${conflict.toString(10)})`;
-            }
-            fileName += suffix;
-
-            result = path.join(outputDirPath, fileName);
-
-            // 使用済みファイル名に一致するか
-            if (typeof this.usedFileNameIndex[result] !== 'undefined') {
-                conflict++;
-                continue;
-            }
-
-            // 同名ファイルがすでに存在するか
+        const base = path.basename(inputFilePath, path.extname(inputFilePath));
+        for (let conflict = 0; conflict < 10000; conflict++) {
+            const result = path.join(outputDirPath, base + (conflict === 0 ? '' : `(${conflict})`) + suffix);
+            const key = path.resolve(result);
+            if (this.usedFileNameIndex.has(key)) continue;
+            this.usedFileNameIndex.add(key);
             try {
-                await FileUtil.stat(result);
-                conflict++;
-            } catch (e: any) {
-                // 同名ファイルがすでに存在しなかった
-                break;
+                // dangling symlinkも既存エントリとみなす。アクセス異常は空きとみなさない。
+                await fs.promises.lstat(result);
+            } catch (err) {
+                if ((err as NodeJS.ErrnoException).code === 'ENOENT') return result;
+                this.usedFileNameIndex.delete(key);
+                throw err;
             }
+            this.usedFileNameIndex.delete(key);
         }
-
-        if (result === null) {
-            throw new Error('GetFilePathError');
-        }
-
-        // 使用済みファイル名として登録する
-        this.usedFileNameIndex[result] = true;
-
-        return result;
+        throw new Error('GetFilePathError');
     }
 
-    /**
-     * 指定されたファイルパスを使用済みリストから開放する
-     * @param filePath: ファイルパス
-     */
     public release(filePath: string): void {
-        delete this.usedFileNameIndex[filePath];
+        this.usedFileNameIndex.delete(path.resolve(filePath));
     }
 }

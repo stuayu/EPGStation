@@ -64,3 +64,35 @@ test('appSettingRequiresRestart reflects the schema declarations (currently none
     assert.equal(appSettingRequiresRestart('metadata'), false);
     assert.equal(appSettingRequiresRestart('unknown-key'), false);
 });
+
+test('new reservation and recording ranges are enforced by the API', () => {
+    for (const [section, field, min, max] of [
+        ['reservation', 'tunerHandoffMaxTailLossSec', 0, 60],
+        ['reservation', 'tunerHandoffEpgTimeoutMs', 100, 5000],
+        ['reservation', 'allowedHeadLossSec', 0, 60],
+        ['reservation', 'onAirReserveWindowMinutes', 10, 120],
+        ['recording', 'eventRelayTimeToleranceMinutes', 5, 360],
+        ['recording', 'undefinedDurationExtensionLeadSec', 5, 240],
+    ]) {
+        for (const value of [min, max, null]) assert.doesNotThrow(() =>
+            validateAppSettingValue('config', { [section]: { [field]: value } }));
+        for (const value of [min - 1, max + 1, '5', NaN]) assert.throws(() =>
+            validateAppSettingValue('config', { [section]: { [field]: value } }));
+    }
+    assert.throws(() => validateAppSettingValue('config', { reservation: { samePriorityOrder: 'bad' } }));
+    assert.doesNotThrow(() => validateAppSettingValue('config', { reservation: { samePriorityOrder: 'later' } }));
+});
+
+test('EPG取得制御の設定値と曜日配列を検証する',()=>{
+    const validate=value=>validateAppSettingValue('config',{epgPolling:value});
+    assert.doesNotThrow(()=>validate({periodicRefreshWeekdays:[0,1,6],periodicRefreshStartHour:22,periodicRefreshEndHour:3,requestTimeoutMs:1000}));
+    for(const value of [{periodicRefreshWeekdays:[7]},{periodicRefreshWeekdays:['1']},{periodicRefreshStartHour:24},{fullRefreshRetrySec:9},{requestTimeoutMs:999}])
+        assert.throws(()=>validate(value));
+});
+
+test('ストレージマーカー名と一時保存先切替設定を検証する',()=>{
+    const valid={recorded:[{name:'NAS',path:'/nas',mountMarker:'.epgstation-volume'}],recording:{storageTmpMountMarker:'.local',storageTmpRequireCapacity:true,storageTmpFallbackEnabled:false}};
+    assert.doesNotThrow(()=>validateAppSettingValue('config',valid));
+    for(const invalid of [{recorded:[{mountMarker:'../bad'}]},{recording:{storageTmpMountMarker:123}},{recording:{storageTmpFallbackEnabled:'true'}}])
+        assert.throws(()=>validateAppSettingValue('config',invalid));
+});

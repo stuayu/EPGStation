@@ -1,7 +1,7 @@
 <template>
     <div class="recording-widget px-2 pb-2">
-        <WidgetStatus v-if="status !== 'ready'" :state="status" :message="message"></WidgetStatus>
-        <template v-else>
+        <WidgetStatus v-if="status === 'error' || (status !== 'ready' && edcbRecordings.length === 0)" :state="status" :message="message"></WidgetStatus>
+        <template v-if="status === 'ready'">
             <div v-for="r in items" :key="r.recordedItem.id" class="recording-row mb-2">
                 <RecordedsmallCard
                     :item="r"
@@ -17,12 +17,20 @@
                 </div>
             </div>
         </template>
+        <div v-for="row in edcbRecordings.slice(0, Math.max(0, settings.limit - items.length))" :key="'edcb-' + row.tunerId" class="px-2 py-2" data-testid="dashboard-edcb-recording">
+            <v-chip size="x-small" color="primary" variant="tonal" class="me-1">EDCB</v-chip>
+            <span class="text-body-2 font-weight-medium">録画中</span>
+            <div v-if="row.tunerName" class="text-caption text-medium-emphasis">{{ row.tunerName }}</div>
+            <div v-if="row.assignedTitle" class="text-caption text-medium-emphasis">割当番組（参考）: {{ row.assignedTitle }}</div>
+        </div>
     </div>
 </template>
 
 <script lang="ts">
 import RecordedsmallCard from '@/components/recorded/RecordedSmallCard.vue';
 import WidgetStatus from '@/components/dashboard/widgets/WidgetStatus.vue';
+import type IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
+import { EDCB_DASHBOARD_REFRESH_MS, readEdcbRecordings, type DashboardEdcbRecording } from './dashboardEdcb';
 import container from '@/model/ModelContainer';
 import IRecordedApiModel from '@/model/api/recorded/IRecordedApiModel';
 import IRecordingApiModel from '@/model/api/recording/IRecordingApiModel';
@@ -64,13 +72,32 @@ class RecordingWidget extends Vue {
     private socketIoModel: ISocketIOModel = container.get<ISocketIOModel>('ISocketIOModel');
     private snackbarState: ISnackbarState = container.get<ISnackbarState>('ISnackbarState');
 
+    public edcbRecordings: DashboardEdcbRecording[] = [];
+    private edcbApi = container.get<IEdcbApiModel>('IEdcbApiModel');
+    private edcbReadGeneration = 0;
+    private edcbTimer?: ReturnType<typeof setInterval>;
+
+    private async fetchEdcb(): Promise<void> {
+        const generation = ++this.edcbReadGeneration;
+        try {
+            const rows = await readEdcbRecordings(this.edcbApi);
+            if (generation === this.edcbReadGeneration) this.edcbRecordings = rows;
+        } catch {
+            if (generation === this.edcbReadGeneration) this.edcbRecordings = [];
+        }
+    }
+
     public created(): void {
         this.socketIoModel.onUpdateState(this.onUpdateState);
         void this.fetchData();
+        void this.fetchEdcb();
+        this.edcbTimer = setInterval(() => { if (!document.hidden) void this.fetchEdcb(); }, EDCB_DASHBOARD_REFRESH_MS);
     }
 
     public beforeUnmount(): void {
         this.socketIoModel.offUpdateState(this.onUpdateState);
+        clearInterval(this.edcbTimer);
+        this.edcbReadGeneration++;
     }
 
     @Watch('settings', { deep: true })
@@ -81,6 +108,7 @@ class RecordingWidget extends Vue {
     public onUpdateState(): void {
         // ホーム側で一度だけ集約 API を取り直し、その応答を props で受け取る
         if (this.dashboardData === null) void this.fetchData();
+        void this.fetchEdcb();
     }
 
     @Watch('dashboardData', { deep: true })

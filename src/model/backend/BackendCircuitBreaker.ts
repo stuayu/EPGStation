@@ -18,6 +18,7 @@ export default class BackendCircuitBreaker {
     private consecutiveFailures = 0;
     private openedAt: number | null = null;
     private trialStartedAt: number | null = null;
+    private trialOwner: symbol | undefined;
 
     /**
      * 現在の状態を返す
@@ -48,11 +49,20 @@ export default class BackendCircuitBreaker {
      * 要求を開始したことを記録する。half-open のときだけ試験中になる
      * @param now: number epoch ms
      */
-    public beginAttempt(now: number): boolean {
+    public beginAttempt(now: number, owner?: symbol): boolean {
         if (!this.canAttempt(now)) return false;
         if (this.getState(now) === 'half-open') {
             this.trialStartedAt = now;
+            this.trialOwner = owner;
         }
+        return true;
+    }
+
+    /** 自分の試験権だけを解放する。成否や cooldown は変更しない。 */
+    public cancelAttempt(owner: symbol): boolean {
+        if (this.trialOwner !== owner) return false;
+        this.trialOwner = undefined;
+        this.trialStartedAt = null;
         return true;
     }
 
@@ -63,6 +73,7 @@ export default class BackendCircuitBreaker {
         this.consecutiveFailures = 0;
         this.openedAt = null;
         this.trialStartedAt = null;
+        this.trialOwner = undefined;
     }
 
     /**
@@ -73,6 +84,7 @@ export default class BackendCircuitBreaker {
         const state = this.getState(now);
         this.consecutiveFailures++;
         this.trialStartedAt = null;
+        this.trialOwner = undefined;
         if (state === 'half-open') {
             this.openedAt = now;
         } else if (state === 'closed' && this.consecutiveFailures >= BackendCircuitBreaker.FAILURE_THRESHOLD) {

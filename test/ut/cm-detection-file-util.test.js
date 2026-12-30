@@ -28,7 +28,8 @@ test('チャプター未作成の判定JSONや同じbase名の別動画は副フ
     const evidencePath = CmDetectionFileUtil.getEvidencePath(videoPath);
     fs.writeFileSync(evidencePath, JSON.stringify({ videoFileName: 'foo.ts', chapterWritten: false }));
     fs.writeFileSync(chapterPath, 'Amatsukaze chapter');
-    assert.deepEqual(CmDetectionFileUtil.getOwnedSidecarPaths(videoPath), []);
+    // 判定 JSON は消し、利用者のチャプターは残す
+    assert.deepEqual(CmDetectionFileUtil.getOwnedSidecarPaths(videoPath), [evidencePath]);
 
     fs.writeFileSync(evidencePath, JSON.stringify({ videoFileName: 'foo.ts', chapterWritten: true }));
     const siblingPath = path.join(directory, 'foo.mp4');
@@ -53,8 +54,11 @@ test('録画ファイル削除はEPGStation所有の副ファイルだけを消�
 
     const model = Object.create(RecordedManageModel.prototype);
     model.log = { system: { info() {}, warn() {}, error() {} } };
+    model.config = { recorded: [] };
+    model.configuration = { getConfig: () => model.config };
     model.videoFileDB = {
         findId: async () => ({ id: 1, recordedId: 9, isExternalFile: false }),
+        findAll: async () => [],
         deleteOnce: async () => {},
     };
     model.recordedDB = { findId: async () => ({ videoFiles: [{ id: 1 }] }) };

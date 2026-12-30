@@ -40,9 +40,10 @@ export default class ThumbnailExtractor {
         count: number,
         legacyPosition = 5,
         timeoutMs = DEFAULT_TIMEOUT_MS,
+        serviceId?: number,
     ): Promise<ThumbnailExtractedFrame[]> {
         const candidates = createThumbnailCandidates(duration, count, legacyPosition);
-        return await this.extractCandidates(ffmpeg, input, candidates, timeoutMs);
+        return await this.extractCandidates(ffmpeg, input, candidates, timeoutMs, serviceId);
     }
 
     /**
@@ -58,6 +59,7 @@ export default class ThumbnailExtractor {
         input: string,
         candidates: { timestamp: number }[],
         timeoutMs = DEFAULT_TIMEOUT_MS,
+        serviceId?: number,
     ): Promise<ThumbnailExtractedFrame[]> {
         const frames: ThumbnailExtractedFrame[] = [];
         const errors: unknown[] = [];
@@ -66,7 +68,7 @@ export default class ThumbnailExtractor {
             while (nextIndex < candidates.length) {
                 const candidate = candidates[nextIndex++];
                 try {
-                    frames.push(await this.extractAt(ffmpeg, input, candidate.timestamp, timeoutMs));
+                    frames.push(await this.extractAt(ffmpeg, input, candidate.timestamp, timeoutMs, serviceId));
                 } catch (err) {
                     errors.push(err);
                 }
@@ -86,6 +88,7 @@ export default class ThumbnailExtractor {
         input: string,
         timestamp: number,
         timeoutMs: number,
+        serviceId?: number,
     ): Promise<ThumbnailExtractedFrame> {
         const width = 320;
         const height = 180;
@@ -98,6 +101,7 @@ export default class ThumbnailExtractor {
             `${timestamp}`,
             '-i',
             input,
+            ...(typeof serviceId === 'number' ? ['-map', `0:p:${serviceId}:v:0`] : []),
             '-frames:v',
             '1',
             '-vf',
@@ -129,16 +133,23 @@ export default class ThumbnailExtractor {
                 }
                 resolve({ timestamp, data: data.subarray(0, bytes), width, height });
             };
+            let failure: Error | undefined;
             const timer = setTimeout(() => {
-                child.kill();
-                finish(new Error('ThumbnailExtractorTimeout'));
+                failure = new Error('ThumbnailExtractorTimeout');
+                child.kill('SIGKILL');
             }, timeoutMs);
             child.stdout?.on('data', chunk => chunks.push(Buffer.from(chunk)));
             child.stderr?.on('data', chunk => {
                 stderr += String(chunk);
             });
-            child.once('error', err => finish(err));
-            child.once('exit', code => {
+            child.on('error', err => {
+                failure ??= err;
+            });
+            child.once('close', code => {
+                if (failure !== undefined) {
+                    finish(failure);
+                    return;
+                }
                 if (code !== 0) {
                     finish(new Error(`ThumbnailExtractorExit:${code}:${stderr.slice(-500)}`));
                     return;

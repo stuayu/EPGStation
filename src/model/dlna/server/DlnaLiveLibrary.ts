@@ -36,6 +36,7 @@ export default class DlnaLiveLibrary extends DlnaLibrary {
                     id: Number(row.id),
                     name: row.name,
                     type: row.channelType,
+                    remoteControlKeyId: row.remoteControlKeyId,
                     region: region === null ? '全国' : region.id === 'other' ? '地域未設定' : region.name,
                 };
             })

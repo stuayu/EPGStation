@@ -101,7 +101,9 @@ public final class Gateway {
           AppLog.shared.add(.info, "gateway", "listener ready port=\(self.port)")
           completion(.success(self.port))
         case .failed(let error):
-          AppLog.shared.add(.error, "gateway", "listener failed \((error as NSError).domain)/\((error as NSError).code)")
+          AppLog.shared.add(
+            .error, "gateway",
+            "listener failed \((error as NSError).domain)/\((error as NSError).code)")
           guard !reported else { return }
           reported = true
           listener.cancel()

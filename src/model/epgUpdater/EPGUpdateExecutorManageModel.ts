@@ -1,3 +1,4 @@
+import { onChildClosed } from '../../util/ServiceLifetime';
 import * as child_process from 'child_process';
 import { inject, injectable } from 'inversify';
 import * as path from 'path';
@@ -11,7 +12,7 @@ import IEPGUpdateExecutorManageModel from './IEPGUpdateExecutorManageModel';
 export default class EPGUpdateExecutorManageModel implements IEPGUpdateExecutorManageModel {
     private log: ILogger;
     private epgUpdateEvent: IEPGUpdateEvent;
-    private isRestarting: boolean = false;
+    private active = false;
     private updateRunning: boolean = false;
 
     constructor(
@@ -26,11 +27,13 @@ export default class EPGUpdateExecutorManageModel implements IEPGUpdateExecutorM
      * EPGUpdateExecutor を実行する
      */
     public async execute(): Promise<void> {
+        if (this.active || isShuttingDown()) return;
         const executor = child_process.spawn(process.argv[0], [path.join(__dirname, 'EPGUpdateExecutor.js')], {
             stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
         });
 
         // Operator が自分で終了するとき (再起動・更新) にまとめて止められるようにする
+        this.active = true;
         registerChildProcess(executor);
 
         this.log.system.info(`start epg updater pid: ${executor.pid}`);
@@ -59,29 +62,17 @@ export default class EPGUpdateExecutorManageModel implements IEPGUpdateExecutorM
         /**
          * エラー処理
          */
-        executor.once('exit', () => {
-            this.updateRunning = false;
-            this.log.system.fatal('epg updater is abort');
-
-            this.restart(executor);
-        });
-        executor.once('disconnect', () => {
-            this.log.system.fatal('epg updater is disconnected');
-
-            executor.kill('SIGINT');
-            this.restart(executor);
-        });
-        executor.once('close', () => {
-            this.log.system.fatal('epg update is closed');
-
-            this.restart(executor);
-        });
-        executor.once('error', err => {
-            this.log.system.fatal('epg updater is error');
-            this.log.system.error(err);
-
-            this.restart(executor);
-        });
+        onChildClosed(
+            executor,
+            isShuttingDown,
+            () => {
+                this.updateRunning = false;
+                this.active = false;
+                this.log.system.warn('epg updater closed; restarting');
+                void this.execute();
+            },
+            err => this.log.system.error(err),
+        );
 
         // buffer が埋まらないようにする
         if (executor.stdout !== null) {
@@ -97,33 +88,5 @@ export default class EPGUpdateExecutorManageModel implements IEPGUpdateExecutorM
     /** EPG 更新処理が実行中か返す */
     public isBusy(): boolean {
         return this.updateRunning;
-    }
-
-    /**
-     * executor 再スタート
-     * @param executor child_process.ChildProcess
-     */
-    private restart(executor: child_process.ChildProcess): void {
-        if (this.isRestarting === true) {
-            return;
-        }
-
-        // Operator 自身の終了処理で止めた場合は落ちたわけではないので起こし直さない
-        if (isShuttingDown() === true) {
-            return;
-        }
-
-        this.isRestarting = true;
-        executor.removeAllListeners();
-        if (executor.stdout !== null) {
-            executor.stdout.removeAllListeners();
-        }
-        if (executor.stderr !== null) {
-            executor.stderr.removeAllListeners();
-        }
-
-        // restart
-        this.isRestarting = false;
-        this.execute();
     }
 }

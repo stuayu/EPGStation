@@ -33,6 +33,8 @@ export interface Fmp4PackagerOption {
     partsPerSegment?: number;
     // HLS の配信モード。診断ログでライブ / 録画済みを区別するために使う
     mode?: Fmp4PackagerMode;
+    // Explicit opt-in for a bounded continuation preflight. Legacy streaming keeps tolerant EOF.
+    strictFinalization?: boolean;
 }
 
 export type Fmp4PackagerMode = 'live' | 'recorded';

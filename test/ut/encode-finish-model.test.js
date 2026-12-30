@@ -17,6 +17,7 @@ function createFakes() {
     const analyzeAllCalls = [];
     const thumbnailReplaceRecordedCalls = [];
     const deleteVideoFileCalls = [];
+    const deleteEncodedOriginalCalls = [];
     const errorEncodeCalls = [];
 
     const socket = {
@@ -32,6 +33,9 @@ function createFakes() {
             },
             deleteVideoFile: async (...args) => {
                 deleteVideoFileCalls.push(args);
+            },
+            deleteEncodedOriginal: async (...args) => {
+                deleteEncodedOriginalCalls.push(args);
             },
             updateVideoFileSize: async () => {},
         },
@@ -74,6 +78,7 @@ function createFakes() {
         analyzeAllCalls,
         thumbnailReplaceRecordedCalls,
         deleteVideoFileCalls,
+        deleteEncodedOriginalCalls,
         errorEncodeCalls,
         socket,
         ipc,
@@ -118,6 +123,7 @@ test('出力のDB登録に失敗したら元録画を削除せずエラーを通
     await fakes.getFinishEncodeCallback()(baseInfo({ removeOriginal: true }));
 
     assert.deepEqual(fakes.deleteVideoFileCalls, []);
+    assert.deepEqual(fakes.deleteEncodedOriginalCalls, []);
     assert.equal(fakes.emitFinishEncodeCalls.length, 0);
     assert.equal(fakes.errorEncodeCalls.length, 1);
 });
@@ -133,6 +139,7 @@ test('エンコード出力の解析に失敗したら元録画を削除せず�
     await fakes.getFinishEncodeCallback()(baseInfo({ removeOriginal: true }));
 
     assert.deepEqual(fakes.deleteVideoFileCalls, []);
+    assert.deepEqual(fakes.deleteEncodedOriginalCalls, []);
     assert.equal(fakes.emitFinishEncodeCalls.length, 0);
     assert.equal(fakes.errorEncodeCalls.length, 1);
 });
@@ -148,6 +155,7 @@ test('元ファイルのサイズ更新に失敗したら削除せずエラー�
     await fakes.getFinishEncodeCallback()(baseInfo({ fullOutputPath: null, filePath: null, removeOriginal: true }));
 
     assert.deepEqual(fakes.deleteVideoFileCalls, []);
+    assert.deepEqual(fakes.deleteEncodedOriginalCalls, []);
     assert.equal(fakes.emitFinishEncodeCalls.length, 0);
     assert.equal(fakes.errorEncodeCalls.length, 1);
 });
@@ -157,12 +165,18 @@ test('サムネイル更新だけが失敗しても検証済み出力を保持�
     fakes.ipc.thumbnail.replaceRecorded = async () => {
         throw new Error('thumbnail service unavailable');
     };
+    fakes.videoFileAnalyzeModel.analyzeMetadata = async id => ({
+        videoFileId: id,
+        duration: 30,
+        size: 1000,
+        videoCodec: 'h264',
+    });
     const model = createModel(fakes);
     model.set();
 
     await fakes.getFinishEncodeCallback()(baseInfo({ removeOriginal: true }));
 
-    assert.deepEqual(fakes.deleteVideoFileCalls, [[10, true]]);
+    assert.deepEqual(fakes.deleteEncodedOriginalCalls, [[10, 100]]);
     assert.equal(fakes.emitFinishEncodeCalls.length, 1);
     assert.equal(fakes.emitFinishEncodeCalls[0].videoFileId, 100);
     assert.equal(fakes.errorEncodeCalls.length, 0);
@@ -176,6 +190,7 @@ test('出力を作らないエンコードでは removeOriginal が有効でも�
     await fakes.getFinishEncodeCallback()(baseInfo({ fullOutputPath: null, filePath: null, removeOriginal: true }));
 
     assert.deepEqual(fakes.deleteVideoFileCalls, []);
+    assert.deepEqual(fakes.deleteEncodedOriginalCalls, []);
     assert.equal(fakes.emitFinishEncodeCalls.length, 1);
     assert.equal(fakes.errorEncodeCalls.length, 0);
 });
@@ -189,6 +204,7 @@ test('返却された動画ファイル ID が元 ID と一致する場合は同
     await fakes.getFinishEncodeCallback()(baseInfo({ removeOriginal: true }));
 
     assert.deepEqual(fakes.deleteVideoFileCalls, []);
+    assert.deepEqual(fakes.deleteEncodedOriginalCalls, []);
     assert.equal(fakes.emitFinishEncodeCalls[0].videoFileId, 10);
 });
 
@@ -257,4 +273,58 @@ test('fullOutputPath が null (ファイルサイズ更新のみ) の場合は a
     assert.equal(fakes.addVideoFileCalls.length, 0);
     assert.equal(fakes.analyzeAllCalls.length, 0);
     assert.equal(fakes.thumbnailReplaceRecordedCalls.length, 0);
+});
+
+test('原本削除は出力登録・解析・サムネイル・参照解放の後だけ実施する',async()=>{
+    const f=createFakes(),order=[];
+    f.ipc.recorded.addVideoFile=async()=>{order.push('register');return 100;};
+    f.videoFileAnalyzeModel.analyzeAll=async()=>{order.push('analyze');};
+    f.ipc.thumbnail.replaceRecorded=async()=>{order.push('thumbnail');};
+    f.videoFileAnalyzeModel.analyzeMetadata=async id=>{order.push('verify:'+id);return {videoFileId:id,duration:30,size:1000,videoCodec:'h264'};};
+    f.ipc.recorded.deleteEncodedOriginal=async (id,output)=>{assert.equal(id,10);assert.equal(output,100);order.push('delete');};
+    const m=createModel(f);m.set();
+    await f.getFinishEncodeCallback()(baseInfo({removeOriginal:true,releaseReference:async()=>order.push('release')}));
+    assert.deepEqual(order,['register','analyze','thumbnail','verify:10','verify:100','release','delete']);
+});
+test('DB登録失敗・不正メタデータ・出力なし・リース解除失敗では元TSを保持する',async()=>{
+    for(const mode of ['register','metadata','no-output','release','same-id']){
+        const f=createFakes();let released=0;
+        f.ipc.recorded.deleteEncodedOriginal=async()=>assert.fail('must retain original: '+mode);
+        f.ipc.recorded.addVideoFile=async()=>{if(mode==='register')throw Error('DB offline');return mode==='same-id'?10:100;};
+        f.videoFileAnalyzeModel.analyzeMetadata=async id=>({videoFileId:id,duration:mode==='metadata'&&id===100?null:30,size:1000,videoCodec:'h264'});
+        const m=createModel(f);m.set();
+        await f.getFinishEncodeCallback()(baseInfo({removeOriginal:true,
+            ...(mode==='no-output'?{filePath:null,fullOutputPath:null}:{}),
+            releaseReference:async()=>{released++;if(mode==='release')throw Error('IPCTimeout');}}));
+        assert.equal(released,1);
+        assert.equal(f.emitFinishEncodeCalls.length,mode==='register'?0:1);
+    }
+});
+test('別の参照が存在して原本削除を拒否された場合でも完了通知を送る',async()=>{
+    const f=createFakes();
+    f.videoFileAnalyzeModel.analyzeMetadata=async id=>({videoFileId:id,duration:30,size:1000,videoCodec:'h264'});
+    f.ipc.recorded.deleteEncodedOriginal=async()=>{throw Error('RecordingFileReferenceBusy');};
+    const m=createModel(f);m.set();
+    await f.getFinishEncodeCallback()(baseInfo({removeOriginal:true}));
+    assert.equal(f.emitFinishEncodeCalls[0].videoFileId,100);
+});
+
+test('原本削除の判定は短縮・音声消失・映像消失・不明な期間を拒否する',()=>{
+    const {canRemoveOriginalAfterEncode}=require('../../dist/model/service/encode/EncodeFinishModel');
+    const source={duration:1800,size:100000000,videoCodec:'mpeg2video',audioCodec:'aac'};
+    const output={duration:1797,size:20000000,videoCodec:'hevc',audioCodec:'aac'};
+    assert.equal(canRemoveOriginalAfterEncode(source,output),true);
+    for(const candidate of [{...output,duration:1780},{...output,duration:null},{...output,size:0},{...output,audioCodec:null},{...output,videoCodec:null}])
+        assert.equal(canRemoveOriginalAfterEncode(source,candidate),false);
+    assert.equal(canRemoveOriginalAfterEncode({...source,duration:NaN},output),false);
+});
+
+test('削除応答の喪失は成功でも削除拒否でもなく未確認、hold移行後は削除命令を発行しない',async()=>{
+ for(const admitted of [true,false]){
+    const f=createFakes();let calls=0,ack;
+    f.videoFileAnalyzeModel.analyzeMetadata=async id=>({videoFileId:id,duration:30,size:1000,videoCodec:'h264'});
+    f.ipc.recorded.deleteEncodedOriginal=async()=>{calls++;throw Error('reply lost');};
+    const m=createModel(f);m.set();await f.getFinishEncodeCallback()(baseInfo({removeOriginal:true,canDeleteOriginal:()=>admitted,acknowledgeOutcome:v=>{ack=v;}}));
+    assert.equal(calls,admitted?1:0);assert.equal(ack,!admitted);
+ }
 });

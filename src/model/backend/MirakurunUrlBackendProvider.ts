@@ -8,6 +8,7 @@ import { createMirakurunClient } from '../MirakurunClientModel';
 import MirakurunBackendProvider from './MirakurunBackendProvider';
 import IBackendProvider, {
     BackendCapabilities,
+    BackendChannelStreamRequest,
     BackendKind,
     BackendProgramStreamRequest,
     BackendProgramsQuery,
@@ -68,6 +69,10 @@ export default class MirakurunUrlBackendProvider implements IBackendProvider {
      */
     public getProgramStream(req: BackendProgramStreamRequest): Promise<http.IncomingMessage | Readable> {
         return this.inner.getProgramStream(req);
+    }
+
+    public getChannelStream(req: BackendChannelStreamRequest): Promise<http.IncomingMessage | Readable> {
+        return this.inner.getChannelStream(req);
     }
 
     /**

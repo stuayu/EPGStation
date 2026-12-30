@@ -18,8 +18,9 @@ export interface IToruCountModel {
         programs: readonly ToruProgramIdentity[],
         now?: Date,
     ): Promise<boolean>;
-    rematch(programs: readonly ToruProgramIdentity[]): void;
+    rematch(programs: readonly ToruProgramIdentity[]): Promise<void>;
     snapshot(): ToruCacheSnapshot | null;
     restoreCache(serialized: string): boolean;
     serializeCache(): string | null;
+    serializeCacheChunks(): AsyncIterable<string>;
 }

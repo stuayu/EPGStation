@@ -2,6 +2,7 @@ openapi: 3.0.1
 info:
     version: '~'
     title: '~'
+    description: 認証無効時は、管理者専用 API の管理者判定で要求を拒否しない。機能トグルなど別の条件はそのまま適用する。インターネットへ公開する場合は前段の認証を必須にする。
     license:
         name: MIT
         url: https://github.com/l3tnun/EPGStation/blob/master/LICENSE
@@ -9,6 +10,165 @@ info:
 servers: []
 
 paths:
+    /download/share/{shareToken}:
+        parameters:
+            - { name: shareToken, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' } }
+        get:
+            summary: 共有トークンで録画ファイルをダウンロード
+            description: ログイン不要。共有トークン必須。単一Range対応。キャッシュ不可。
+            tags: [downloadShare]
+            parameters:
+                - { name: Range, in: header, schema: { type: string } }
+            responses:
+                '200': { description: 全ファイル, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+                '206': { description: 部分ファイル, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+                '404': { description: 無効・期限切れ・失効・対象なし }
+                '416': { description: 不正なRange }
+                '429': { description: 頻度・同時接続制限 }
+                '503': { description: 共有機能の処理失敗 }
+        head:
+            summary: 共有ファイルのヘッダーを取得
+            tags: [downloadShare]
+            parameters:
+                - { name: Range, in: header, schema: { type: string } }
+            responses:
+                '200': { description: 全ファイルのヘッダー }
+                '206': { description: 部分ファイルのヘッダー }
+                '404': { description: 共有不可 }
+                '416': { description: 不正なRange }
+                '429': { description: 頻度制限 }
+    /download/admin:
+        get:
+            summary: 管理者用共有リンク一覧
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。共有機能自体は auth.downloadShare.enabled で制御する。
+            tags: [downloadShare]
+            parameters:
+                - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 100 } }
+                - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+            responses:
+                '200': { description: 共有リンク一覧, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareList' } } } }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
+                '404': { description: 機能無効 }
+        post:
+            summary: 録画共有リンクを発行
+            description: 認証有効時は管理者限定、認証無効時は全リクエストを許可する。共有機能自体は auth.downloadShare.enabled で制御する。トークン入りのパスはこの応答でのみ返す。
+            tags: [downloadShare]
+            parameters:
+                - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/DownloadShareIssueOptions' }
+            responses:
+                '201': { description: 発行済み, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareIssued' } } } }
+                '400': { description: 不正な設定 }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
+                '404': { description: 対象なし・機能無効 }
+                '409': { description: 緊急停止中 }
+    /download/admin/audit:
+        get:
+            summary: 管理者用共有リンク監査ログ
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
+            tags: [downloadShare]
+            parameters:
+                - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 100 } }
+                - { name: offset, in: query, schema: { type: integer, minimum: 0, maximum: 100000, default: 0 } }
+                - { name: shareId, in: query, schema: { type: string, format: uuid } }
+            responses:
+                '200': { description: 直近の監査履歴, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareAuditList' } } } }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
+                '404': { description: 機能無効 }
+    /download/admin/stop:
+        post:
+            summary: 緊急停止し全リンクを失効
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
+            tags: [downloadShare]
+            parameters:
+                - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { type: object }
+            responses:
+                '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
+                '404': { description: 機能無効 }
+    /download/admin/resume:
+        post:
+            summary: 旧リンクを復活させず共有を再開
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
+            tags: [downloadShare]
+            parameters:
+                - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { type: object }
+            responses:
+                '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
+                '404': { description: 機能無効 }
+    /download/admin/revoke-all:
+        post:
+            summary: 全リンクを失効
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
+            tags: [downloadShare]
+            parameters:
+                - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { type: object }
+            responses:
+                '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
+                '404': { description: 機能無効 }
+    /download/admin/revoke/{shareId}:
+        post:
+            summary: 個別リンクを失効
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
+            tags: [downloadShare]
+            parameters:
+                - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
+                - { name: shareId, in: path, required: true, schema: { type: string, format: uuid } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { type: object }
+            responses:
+                '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
+                '404': { description: 機能無効 }
+    /download/admin/recorded/{recordedId}:
+        post:
+            summary: 録画単位の全リンクを失効
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
+            tags: [downloadShare]
+            parameters:
+                - { name: X-EPGStation-Share-Action, in: header, required: true, schema: { type: string, enum: ['1'] } }
+                - { name: recordedId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { type: object }
+            responses:
+                '200': { description: 操作結果, content: { application/json: { schema: { $ref: '#/components/schemas/DownloadShareActionResult' } } } }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
+                '404': { description: 機能無効 }
     /backends:
         get:
             summary: 受信バックエンドの登録と監視状態を取得
@@ -442,6 +602,254 @@ paths:
                 '401': { description: 認証またはパスワードが不正 }
                 '403': { description: 認証無効または管理者権限がない }
                 '404': { description: 存在しない }
+    /edcb/status:
+        get:
+            summary: EDCB 連携の実効状態を取得
+            description: 'EDCB 連携が設定されているか (edcb.url) と、予約の表示 (edcb.showReserves)・予約の取り込みの許可 (edcb.allowImport) の実効値を返す。設定は実行のたびに読み直す。edcb.url 未設定でも 200 で configured: false を返す'
+            tags: [edcb]
+            responses:
+                '200':
+                    description: EDCB 連携の実効状態
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbStatus' }
+    /edcb/reserves:
+        get:
+            summary: EDCB の予約取り込み計画を取得
+            description: EDCB の予約リストを取得して取り込み計画を返す。DB は変更しない。読み取り専用で EDCB へは GET だけを送る
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 取り込み計画
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbReserves' }
+                '502':
+                    description: EDCB との通信・応答パースに失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.url) または URL が http/https 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+    /edcb/reserves/import:
+        post:
+            summary: EDCB の予約を取り込む
+            description: 指定した EDCB 予約 ID を実行時に取得し直して計画を再計算し、importable のものだけを手動予約として登録する。1 件の失敗で残りを止めず、ID ごとに成否と理由を返す。edcb.allowImport が true でないときは何も書かずに 403 で拒否する
+            tags: [edcb]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/EdcbReserveImportOption' }
+            responses:
+                '200':
+                    description: ID ごとの取り込み結果
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbReserveImportResult' }
+                '403':
+                    description: edcb.allowImport が true でない (取り込みは明示的に許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    description: EDCB との通信・応答パースに失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.url) または URL が http/https 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+    /edcb/drops:
+        get:
+            summary: EDCB 録画情報のドロップ対応づけ予定を取得
+            description: EDCB の録画情報を登録済み動画ファイルのベースネームと突き合わせた対応づけ予定を返す。同じベースネームが片側に複数あるものは対象外。DB は変更しない
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 対応づけ予定
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbDrops' }
+                '502':
+                    description: EDCB との通信・応答パースに失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.url) または URL が http/https 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+    /edcb/drops/sync:
+        post:
+            summary: EDCB のドロップ情報をドロップログとして保存
+            description: 対応づけ予定を保存する。dropLogFileId が既にある録画は上書きせずスキップし、失敗したものは作ったファイルと行を戻す。録画 ID ごとに成否と理由を返す
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 録画 ID ごとの保存結果
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbDropSyncResult' }
+                '502':
+                    description: EDCB との通信・応答パースに失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.url) または URL が http/https 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+    /edcb/control/reserves:
+        get:
+            summary: EDCB の予約一覧を制御用形式で取得
+            description: 'EDCB (CtrlCmd) の予約一覧を取得して返す。channelId は EPGStation の局 (networkId/serviceId 一致)、programId は同じ局・同じイベント ID で開始時刻差 5 分以内の番組があるときだけ。読み取り専用。edcb.allowControl が false のときは EDCB へ一切接続せず 403 で拒否する'
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 予約一覧
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbControlReserves' }
+                '403':
+                    description: edcb.allowControl が false (予約制御を許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    description: EDCB との通信・応答に失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.ctrlUrl) または接続先が tcp:// 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+        post:
+            summary: EDCB に予約を追加
+            description: '指定した番組を EDCB (CtrlCmd) の予約として追加する。番組は EPGStation の DB から引き、EDCB のサービス一覧と番組表 (開始の前後 5 分) と突き合わせ、同じイベント ID かつ開始時刻差 5 分以内のイベントが必須。同じ局・同じイベントの予約が既にあれば 409。追加後に同じ局・同じイベントの予約 ID を返す (見つからなければ null)。追加・変更・削除は 1 本の直列キューで実行する。edcb.allowControl が false のときは EDCB へ一切接続せず 403 で拒否する'
+            tags: [edcb]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/EdcbControlReserveAddOption' }
+            responses:
+                '201':
+                    description: 追加した予約の ID (見つからなければ null)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/EdcbControlReserveAddResult' }
+                '400':
+                    description: 入力が不正 (優先度・マージンの範囲外、片側だけのマージン) または番組が終了済み
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '403':
+                    description: edcb.allowControl が false (予約制御を許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '404':
+                    description: 番組・局・EDCB 側の局・番組表イベントが見つからない
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '409':
+                    description: 同じ局・同じイベントの予約が既に存在する
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    description: EDCB との通信・応答に失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.ctrlUrl) または接続先が tcp:// 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+    /edcb/control/reserves/{reserveId}:
+        parameters:
+            - { name: reserveId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        put:
+            summary: EDCB の予約を変更
+            description: '指定した EDCB 予約を変更する。取得した予約オブジェクトをそのまま使い、指定された項目だけを置き換える (他のフィールドは一切変えない)。有効な recMode は 0〜4、無効は 0→9 / 1→5 / 2→6 / 3→7 / 4→8 の対応で、逆変換で元のモードに戻る。指定された enabled が現状と同じなら recMode は変えない。useDefaultMargin: true はマージンを既定設定に従う。追加・変更・削除は 1 本の直列キューで実行する。edcb.allowControl が false のときは EDCB へ一切接続せず 403 で拒否する'
+            tags: [edcb]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/EdcbControlReserveChgOption' }
+            responses:
+                '200':
+                    description: 変更しました
+                '400':
+                    description: 入力が不正 (優先度・マージンの範囲外、片側だけのマージン)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '403':
+                    description: edcb.allowControl が false (予約制御を許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '404':
+                    description: 指定した予約が見つからない
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '409':
+                    description: 予約の更新競合・書込結果不一致 (最新の予約を再取得)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    description: EDCB との通信・応答に失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.ctrlUrl) または接続先が tcp:// 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+        delete:
+            summary: EDCB の予約を削除
+            description: '指定した EDCB 予約を削除する。存在確認 (無ければ 404) してから削除する。追加・変更・削除は 1 本の直列キューで実行する。edcb.allowControl が false のときは EDCB へ一切接続せず 403 で拒否する'
+            tags: [edcb]
+            responses:
+                '200':
+                    description: 削除しました
+                '403':
+                    description: edcb.allowControl が false (予約制御を許可していない)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '404':
+                    description: 指定した予約が見つからない
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    description: EDCB との通信・応答に失敗
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '503':
+                    description: EDCB 未設定 (edcb.ctrlUrl) または接続先が tcp:// 以外
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
     /series/{seriesId}/episodes:
         get:
             summary: シリーズの話数別録画候補
@@ -483,6 +891,39 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/SeriesCollection'
                 '404': { description: 機能無効 / シリーズが存在しない }
+    /series/season:
+        get:
+            summary: 今期番組のカレンダー (曜日・時刻・局ごとのシリーズ)
+            description: 指定のクール (省略時は今期 = 放送月から求めたクール) のシリーズを、保存済みの放送回から曜日・時刻・局を決めて並べる。外部への問い合わせはしない。放送日は JST 05:00 区切りで、05:00 より前の放送は前日の 24〜28 時台として扱う。局が特定できない・放送予定が無いシリーズは unknownChannel に入る。
+            tags: [series]
+            parameters:
+                - name: seasonYear
+                  in: query
+                  schema: { type: integer, minimum: 1900, maximum: 3000 }
+                - name: seasonName
+                  in: query
+                  schema: { type: string, enum: [WINTER, SPRING, SUMMER, AUTUMN] }
+            responses:
+                '200':
+                    description: クールと曜日ごとのシリーズ
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SeasonCalendar'
+                '400': { description: seasonYear と seasonName は両方指定するか、両方省略する }
+                '404': { description: 機能無効 }
+    /series/new-programs:
+        get:
+            summary: 放送予定の新番組の候補
+            description: 番組表の番組名に新番組記号 [新] が付いたもの、または保存済みの初回放送 (しょぼいカレンダー) のものを、今から 7 日先までの範囲で作品ごとに 1 件にまとめて返す。外部への問い合わせはしない。ルールは作らない。
+            tags: [series]
+            responses:
+                '200':
+                    description: 新番組の候補
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/NewProgramList'
     /playback/sessions/{playbackSessionId}:
         get:
             summary: 再生セッションの状態と最新診断を取得
@@ -597,6 +1038,7 @@ paths:
     /dashboard/layouts/system:
         get:
             summary: システム標準レイアウトの下書き・履歴取得
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
             responses:
                 '200':
                     description: 管理者向けの公開値、下書き、公開履歴
@@ -607,6 +1049,7 @@ paths:
     /dashboard/layouts/system/draft:
         put:
             summary: システム標準レイアウトの下書き保存
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
             requestBody:
                 required: true
                 content:
@@ -623,6 +1066,7 @@ paths:
     /dashboard/layouts/system/publish:
         post:
             summary: システム標準レイアウト公開
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
             requestBody:
                 required: true
                 content:
@@ -639,6 +1083,7 @@ paths:
     /dashboard/layouts/system/rollback:
         post:
             summary: システム標準レイアウトを履歴から復元
+            description: 認証有効時は管理者専用。認証無効時は全リクエストを許可する。
             requestBody:
                 required: true
                 content:
@@ -790,6 +1235,35 @@ paths:
                 '400': { description: TS 以外 }
                 '404': { description: 動画が存在しない }
                 '409': { description: 機能無効または既存チャプターあり }
+    /videos/{videoFileId}/scenes:
+        get:
+            summary: 録画シーンタイル情報
+            description: 録画完了後に生成される10秒刻みのタイル情報を返す。生成前は null。
+            parameters:
+                - $ref: '#/components/parameters/PathVideoFileId'
+            responses:
+                '200':
+                    description: シーンサーチ情報または未生成の null
+                    content:
+                        application/json:
+                            schema:
+                                allOf:
+                                    - $ref: '#/components/schemas/VideoSceneSearch'
+                                nullable: true
+                '404': { description: 録画ファイルが存在しない }
+    /videos/{videoFileId}/scenes/tile:
+        get:
+            summary: 録画シーンタイル画像
+            description: 録画に紐づくWebPタイルを認証付きで返す。
+            parameters:
+                - $ref: '#/components/parameters/PathVideoFileId'
+            responses:
+                '200':
+                    description: WebPタイル画像
+                    content:
+                        image/webp:
+                            schema: { type: string, format: binary }
+                '404': { description: 録画またはタイルが存在しない }
     /videos/{videoFileId}/offline:
         get:
             summary: 録画番組オフライン保存ストリーム
@@ -845,6 +1319,129 @@ paths:
                 '404':
                     description: 直接配信可能な MPEG-TS が存在しない
 
+    /recorded/captions:
+        get:
+            summary: 録画字幕・文字起こし・テロップを検索
+            description: 3 文字以上は FTS5 trigram、3 文字未満は recordedId で候補を絞った後 LIKE で検索する
+            tags: [recorded]
+            parameters:
+                - { name: keyword, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 100 } }
+                - { name: recordedId, in: query, required: false, schema: { type: integer, minimum: 1 } }
+                - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }
+            responses:
+                '200':
+                    description: 字幕検索結果
+                    content:
+                        application/json:
+                            schema:
+                                type: array
+                                items: { $ref: '#/components/schemas/CaptionSearchResult' }
+                '400': { description: 検索条件が不正 }
+    /recorded/{recordedId}/heavy-analysis-benchmark:
+        post:
+            summary: Whisper / OCR の処理時間を試験
+            description: 認証有効時は管理者専用、認証無効時は全リクエストを許可する。試験は Operator の既存直列解析キューで行い、外部コマンドは config.yml の設定だけを使用する
+            tags: [recorded]
+            parameters:
+                - { name: recordedId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/HeavyAnalysisBenchmarkRequest' }
+            responses:
+                '202':
+                    description: 試験をキューへ追加
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/HeavyAnalysisBenchmarkStatus' }
+                '400': { description: 指定が不正、または録画時間を取得できない }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
+                '404': { description: 完了録画が見つからない }
+                '409': { description: 外部コマンドが config.yml に設定されていない }
+                default: { description: 試験を開始できない }
+    /heavy-analysis-benchmarks/{jobId}:
+        get:
+            summary: Whisper / OCR の試験状況を取得
+            description: 認証有効時は管理者専用、認証無効時は全リクエストを許可する。状況は Operator のメモリー上に保持され、再起動後は取得できない
+            tags: [recorded]
+            parameters:
+                - { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
+            responses:
+                '200':
+                    description: 試験状況
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/HeavyAnalysisBenchmarkStatus' }
+                '400': { description: ジョブ ID が不正 }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
+                '404': { description: 試験ジョブが見つからない }
+                default: { description: 状況を取得できない }
+    /ai-assist/preview:
+        post:
+            summary: AI 送信内容をプレビュー
+            description: 設定済み AI 接続先へは送信せず、実際に送るメッセージと送信先を返す。API キーや識別子は含めない。
+            tags: [aiAssist]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/AiAssistOption' }
+            responses:
+                '200':
+                    description: 外部送信前のプレビュー
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/AiAssistPreview' }
+                '400': { description: 入力・設定が不正、または入力上限超過 }
+                '401': { description: ログインが必要 }
+                '403': { description: 管理者権限が必要 }
+                '404': { description: 対象番組・録画・字幕索引が存在しない }
+    /ai-assist/run:
+        post:
+            summary: AI 補助を実行
+            description: 確認済みプレビューのハッシュを照合してから、設定した OpenAI 互換 API へ送信する。検索条件は検証済みの RuleSearchOption だけを返し、予約やルールは作成しない。
+            tags: [aiAssist]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/AiAssistPreviewOption' }
+            responses:
+                '200':
+                    description: AI 応答 (テキストまたは検証済み検索条件)
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/AiAssistRunResult' }
+                '400': { description: 入力・AI 応答が不正、または入力上限超過 }
+                '401': { description: ログインが必要 }
+                '403': { description: 管理者権限が必要 }
+                '404': { description: 対象番組・録画・字幕索引が存在しない }
+                '409': { description: プレビュー後に送信内容が変化 }
+                '429': { description: 1 日あたりの呼び出し上限 }
+                '502': { description: AI サービスへの接続または応答に失敗 }
+                '503': { description: 上限保存の競合 }
+    /ai-assist/search:
+        post:
+            summary: 検証済み AI 条件で番組を検索
+            description: 編集された RuleSearchOption を再検証し、通常の番組検索を実行する。予約やルールは作成しない。
+            tags: [aiAssist]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/AiAssistSearchOption' }
+            responses:
+                '200':
+                    description: 検証済み条件と検索結果
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/AiAssistSearchResult' }
+                '400': { description: 検索条件が不正 }
+                '401': { description: ログインが必要 }
+                '403': { description: AI 自然文検索が無効または権限がない }
     /recorded/{recordedId}/recording-sessions:
         get:
             summary: 録画セッションと接続試行を取得
@@ -859,6 +1456,55 @@ paths:
                                 $ref: '#/components/schemas/RecordingSessions'
                 '404':
                     description: 録画が存在しない
+
+    /recorded/{recordedId}/services/{serviceId}/split:
+        post:
+            summary: 全サービス録画からサービスを切り出す
+            description: 元 TS は維持し、指定サービスを新しい録画として保存する
+            tags: [recorded]
+            parameters:
+                - $ref: '#/components/parameters/PathRecordedId'
+                - { name: serviceId, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 65535 } }
+            responses:
+                '200': { description: 切り出した録画 ID }
+                '400': { description: サービス ID が不正 }
+                '404': { description: 録画または TS が存在しない }
+                '409': { description: 録画状態またはサービスが切り出し条件を満たさない }
+
+    /recorded/{recordedId}/services:
+        get:
+            summary: 全サービス録画に含まれるサービス一覧
+            description: 録画 ID に紐づく TS を読み取り専用で調べる
+            tags: [recorded]
+            parameters:
+                - $ref: '#/components/parameters/PathRecordedId'
+            responses:
+                '200':
+                    description: サービス一覧
+                    content: { application/json: { schema: { $ref: '#/components/schemas/RecordedServiceList' } } }
+                '404': { description: 録画または TS が存在しない }
+                '409': { description: 全サービス録画ではない }
+
+    /recorded/{recordedId}/services/default:
+        put:
+            summary: 全サービス録画の再生・エンコードに使うサービスを選択
+            tags: [recorded]
+            parameters:
+                - $ref: '#/components/parameters/PathRecordedId'
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [serviceId]
+                            properties:
+                                serviceId: { type: integer, minimum: 1, maximum: 65535 }
+            responses:
+                '200': { description: 既定サービスを更新しました }
+                '400': { description: サービス ID が不正 }
+                '404': { description: 録画または TS が存在しない }
+                '409': { description: 録画状態またはサービスが選択条件を満たさない }
 
     /recording-results:
         get:
@@ -912,13 +1558,14 @@ paths:
                 - { name: startAt, in: query, schema: { $ref: '#/components/schemas/UnixtimeMS' } }
                 - { name: endAt, in: query, schema: { $ref: '#/components/schemas/UnixtimeMS' } }
                 - { name: sort, in: query, schema: { type: string, enum: [popularity, toruCount, startAt], default: popularity } }
+                - { name: toruDisplayMode, in: query, description: 人気度とトル数の評価に使う集計範囲, schema: { type: string, enum: [national, local], default: national } }
                 - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
                 - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
                 - { name: isFree, in: query, schema: { type: boolean } }
                 - { name: includeOnAir, in: query, schema: { type: boolean, default: true } }
                 - { name: genre, in: query, schema: { type: integer, minimum: 0, maximum: 15 } }
                 - { name: reservation, in: query, description: カンマ区切りの予約状態カテゴリ, schema: { type: string } }
-                - { name: groupBroadcasts, in: query, description: 時刻・番組名・説明・詳細・ジャンルが一致する複数局の放送を最大トル数の放送で代表する, schema: { type: boolean, default: false } }
+                - { name: groupBroadcasts, in: query, description: 時刻・番組名・説明が一致する複数局の放送をまとめ、一番大規模な局 (関東広域のキー局を優先) を代表にする。トル数は最大値 (判定は全国のトル数合算と同じ), schema: { type: boolean, default: false } }
             responses:
                 '200': { description: 人気番組, content: { application/json: { schema: { $ref: '#/components/schemas/ToruRankingResponse' } } } }
                 '400': { description: 期間または予約フィルターが不正 }
@@ -951,6 +1598,32 @@ paths:
                 '429': { description: 15分間の頻度制限 }
                 '502': { description: Torne 更新失敗 }
                 '503': { description: 機能無効または認証情報不足 }
+    /schedules/toru-test:
+        post:
+            summary: トル数の認証情報で接続を試す (認証有効時は管理者のみ)
+            description: 認証有効時は管理者専用、認証無効時は全リクエストを許可する。入力中の値で Torne へ 1 回だけ接続を試す。値は保存しない。伏せ字・未送信の項目は保存済みの値を使う。
+            requestBody:
+                required: true
+                content: { application/json: { schema: { $ref: '#/components/schemas/ToruConnectionTestRequest' } } }
+            responses:
+                '200': { description: 試行の結果 (成功・認証失敗・通信失敗と理由の種類), content: { application/json: { schema: { $ref: '#/components/schemas/ToruConnectionTestResponse' } } } }
+                '400': { description: 認証情報が空 }
+                '401': { description: 認証有効時に未ログイン }
+                '403': { description: 認証有効時に管理者権限が不足 }
+                '404': { description: 機能が無効 }
+                '429': { description: 試行の間隔制限中 }
+                '500': { description: 試行を実行できない }
+
+    /schedules/{programId}/alternatives:
+        get:
+            summary: 同時放送・遅れネットの局候補を取得
+            description: ランキングと同じ同時放送に加え、同系列局・受信可能な NW 局の保存済み番組表から遅れネットを返す。保存済みシリーズと話数の一致を確実、番組名・説明・長さの一致を候補として分類する。対象番組の前後 8 日を局ごとに検索し、外部サービスへ問い合わせない。
+            parameters:
+                - $ref: '#/components/parameters/PathProgramId'
+                - $ref: '#/components/parameters/IsHalfWidth'
+            responses:
+                '200': { description: 同時放送・遅れネットの局候補, content: { application/json: { schema: { $ref: '#/components/schemas/ProgramAlternativesResponse' } } } }
+                '400': { description: 番組 ID が不正 }
 
     /program-thumbnail:
         get:
@@ -992,14 +1665,181 @@ paths:
                 '404':
                     description: 録画セッションが存在しない
 
+    /recording-results/{sessionId}/continuations/{segmentNo}:
+        parameters:
+            - name: sessionId
+              in: path
+              required: true
+              schema: { type: integer, minimum: 1 }
+            - name: segmentNo
+              in: path
+              required: true
+              schema: { type: integer, minimum: 1, maximum: 8 }
+            - $ref: '#/components/parameters/IsDownload'
+        get:
+            summary: 終了確認済み分割断片の個別TS読取
+            responses:
+                '200':
+                    description: TS
+                    content:
+                        video/mp2t: {}
+                        application/octet-stream: {}
+                '206':
+                    description: Partial content
+                    content:
+                        video/mp2t: {}
+                        application/octet-stream: {}
+                '404': { description: Not found }
+                '409': { description: Disabled or unconfirmed }
+                '416': { description: Range not satisfiable }
+                '503': { description: Busy }
+        head:
+            summary: 終了確認済み分割断片のサイズ照会
+            responses:
+                '200': { description: TS metadata }
+                '206': { description: Partial content metadata }
+                '404': { description: Not found }
+                '409': { description: Disabled or unconfirmed }
+                '416': { description: Range not satisfiable }
+                '503': { description: Busy }
+
 components:
     schemas:
+        DownloadShareAuditList:
+            type: object
+            required: [events]
+            properties:
+                events:
+                    type: array
+                    items: { $ref: '#/components/schemas/DownloadShareAuditItem' }
+        DownloadShareAuditItem:
+            type: object
+            required: [id, occurredAt, event, shareId, recordedId, actorId, ipGroup, reason, status, bytes]
+            properties:
+                id: { type: integer }
+                occurredAt: { type: integer, format: int64 }
+                event: { type: string }
+                shareId: { type: string, nullable: true }
+                recordedId: { type: integer, nullable: true }
+                actorId: { type: integer, nullable: true }
+                ipGroup: { type: string, nullable: true }
+                reason: { type: string, nullable: true }
+                status: { type: integer, nullable: true }
+                bytes: { type: integer, format: int64 }
+        DownloadShareIssueOptions:
+            type: object
+            additionalProperties: false
+            required: [videoFileId]
+            properties:
+                videoFileId: { type: integer, minimum: 1 }
+                ttlSeconds: { type: integer, minimum: 60, maximum: 2592000, default: 86400 }
+                maxUniqueIps: { type: integer, minimum: 1, maximum: 128, default: 5 }
+                maxRequestsPerMinute: { type: integer, minimum: 1, maximum: 1000, default: 120 }
+                maxTotalRequests: { type: integer, minimum: 1, maximum: 1000000, default: 1000 }
+                maxDownloadStarts: { type: integer, minimum: 1, maximum: 10000, default: 10 }
+                maxConcurrent: { type: integer, minimum: 1, maximum: 32, default: 4 }
+                maxTransferMultiplier: { type: integer, minimum: 1, maximum: 100, default: 5 }
+                maxMbps: { type: integer, minimum: 0, maximum: 10000, default: 0 }
+        DownloadShareIssued:
+            type: object
+            required: [id, path, expiresAt]
+            properties:
+                id: { type: string, format: uuid }
+                path: { type: string }
+                expiresAt: { type: integer, format: int64 }
+        DownloadShareActionResult:
+            type: object
+            required: [revoked, stopped]
+            properties:
+                revoked: { type: integer }
+                stopped: { type: boolean }
+        DownloadShareList:
+            type: object
+            required: [stopped, shares, traffic]
+            properties:
+                stopped: { type: boolean }
+                shares:
+                    type: array
+                    items: { $ref: '#/components/schemas/DownloadShareRecord' }
+                traffic: { $ref: '#/components/schemas/DownloadShareTrafficStatus' }
+        DownloadShareTrafficStatus:
+            type: object
+            required: [maxTotalMbps, effectiveTotalMbps, loadState, maxTotalConcurrent, transfers]
+            properties:
+                maxTotalMbps: { type: integer }
+                busyTotalMbps: { type: integer }
+                effectiveTotalMbps: { type: integer }
+                loadState: { type: string, enum: [disabled, idle, busy, unknown] }
+                loadScope: { type: string, enum: [cluster, service] }
+                occupiedSlots: { type: integer, minimum: 0, description: "DB-wide occupancy, including unconfirmed transfers" }
+                maxTotalConcurrent: { type: integer }
+                transfers:
+                    type: array
+                    items: { $ref: '#/components/schemas/DownloadShareTransferStatus' }
+        DownloadShareTransferStatus:
+            type: object
+            required: [sessionId, shareId, startedAt, rangeStart, rangeEnd, requestedBytes, sentBytes, bytesPerSecond, etaSeconds]
+            properties:
+                sessionId: { type: string }
+                shareId: { type: string }
+                startedAt: { type: integer, format: int64 }
+                rangeStart: { type: integer, format: int64 }
+                rangeEnd: { type: integer, format: int64 }
+                requestedBytes: { type: integer, format: int64 }
+                sentBytes: { type: integer, format: int64 }
+                bytesPerSecond: { type: integer, format: int64 }
+                etaSeconds: { type: integer, nullable: true }
+        DownloadShareRecord:
+            type: object
+            required: [id, videoFileId, recordedId, createdBy, createdAt, expiresAt, revokedAt, revokedReason, limits, uniqueIps, requestsInWindow, totalRequests, ipGroups, downloadStarts, sentBytes, reservedBytes, activeTransfers]
+            properties:
+                id: { type: string, format: uuid }
+                videoFileId: { type: integer }
+                recordedId: { type: integer }
+                createdBy: { type: integer }
+                createdAt: { type: integer, format: int64 }
+                expiresAt: { type: integer, format: int64 }
+                revokedAt: { type: integer, format: int64, nullable: true }
+                revokedReason: { type: string, nullable: true }
+                limits:
+                    type: object
+                    properties:
+                        expiresAt: { type: integer, format: int64 }
+                        ipWindowMs: { type: integer }
+                        maxUniqueIps: { type: integer }
+                        requestWindowMs: { type: integer }
+                        maxRequests: { type: integer }
+                        maxTotalRequests: { type: integer }
+                        maxDownloadStarts: { type: integer }
+                        maxConcurrent: { type: integer }
+                        maxBytes: { type: integer, format: int64 }
+                        maxMbps: { type: integer, minimum: 0, maximum: 10000 }
+                uniqueIps: { type: integer }
+                requestsInWindow: { type: integer }
+                totalRequests: { type: integer }
+                ipGroups:
+                    type: array
+                    items:
+                        type: object
+                        required: [ip, lastSeenAt]
+                        properties:
+                            ip: { type: string }
+                            lastSeenAt: { type: integer, format: int64 }
+                downloadStarts: { type: integer }
+                sentBytes: { type: integer, format: int64 }
+                reservedBytes: { type: integer, format: int64 }
+                activeTransfers: { type: integer }
         ToruCountItem:
             type: object
             required: [programId, count, highlightBase, ratio, popularityLevel, regionId, groupId, updatedAt, stale]
             properties:
                 programId: { $ref: '#/components/schemas/ProgramId' }
-                count: { type: integer, minimum: 0 }
+                count: { type: integer, minimum: 0, description: 全国計。地上波は同時ネット局の値を合算し、BS / CS は取得値を維持 }
+                stationCount: { type: integer, minimum: 0, description: 全国集計に含めた局数。後方互換のため省略可能 }
+                localCount: { type: integer, minimum: 0, description: この局のトル数。後方互換のため省略可能 }
+                localHighlightBase: { type: integer, nullable: true, description: この局の地域統計による基準値。旧 API 応答では省略可能 }
+                localRatio: { type: number, nullable: true, description: この局の地域統計による倍率。旧 API 応答では省略可能 }
+                localPopularityLevel: { type: string, nullable: true, enum: [normal, many, so-many, festival], description: この局の地域統計による人気度。旧 API 応答では省略可能 }
                 highlightBase: { type: integer, nullable: true }
                 ratio: { type: number, nullable: true }
                 popularityLevel: { type: string, nullable: true, enum: [normal, many, so-many, festival] }
@@ -1052,6 +1892,21 @@ components:
             properties:
                 image: { type: string, nullable: true }
                 page: { type: string, nullable: true }
+        ProgramAlternativesResponse:
+            type: object
+            required: [items]
+            properties:
+                items: { type: array, items: { $ref: '#/components/schemas/ProgramAlternativeItem' } }
+        ProgramAlternativeItem:
+            type: object
+            required: [channelId, program, relation, certainty, evidence, reservation]
+            properties:
+                channelId: { $ref: '#/components/schemas/ChannelId' }
+                program: { $ref: '#/components/schemas/ScheduleProgramItem' }
+                relation: { type: string, enum: [simulcast, delayed] }
+                certainty: { type: string, enum: [certain, candidate], nullable: true }
+                evidence: { type: string, nullable: true }
+                reservation: { $ref: '#/components/schemas/ToruReservationSummary' }
         ToruStatusResponse:
             type: object
             required: [enabled, setupState, updatedAt, stale, refreshing, regions, lastError]
@@ -1075,6 +1930,22 @@ components:
                 accepted: { type: boolean }
                 refreshing: { type: boolean }
                 retryAfterMs: { type: integer, nullable: true }
+        ToruConnectionTestRequest:
+            type: object
+            description: 未送信の項目と伏せ字は保存済みの値で補う。空文字は未入力として扱う
+            properties:
+                username: { type: string, maxLength: 500 }
+                password: { type: string, maxLength: 500 }
+                mobileIdAuth: { type: string, maxLength: 500 }
+                userId: { type: string, maxLength: 500 }
+                deviceId: { type: string, maxLength: 500 }
+                version: { type: string, maxLength: 500 }
+        ToruConnectionTestResponse:
+            type: object
+            required: [result, reason]
+            properties:
+                result: { type: string, enum: [success, auth_failed, network_failed] }
+                reason: { type: string, enum: [ok, credentials_rejected, timeout, connection_failed, http_error, invalid_response] }
         BackendInfo:
             type: object
             required: [id, name, kind, isDefault, priority, enabled, useForLive, useForRecording, channels, maxConcurrent, displayUrl, runtime]
@@ -1347,6 +2218,67 @@ components:
                 counts:
                     type: object
                     additionalProperties: { type: integer }
+        SeasonCalendarEntry:
+            type: object
+            required: [seriesId, title, weekday, timeLabel, channelId, channelName, recordedCount, missingEpisodeCount, hasImage]
+            properties:
+                seriesId: { type: integer }
+                title: { type: string }
+                weekday: { type: integer, nullable: true, minimum: 0, maximum: 6, description: '0 = 月曜 ... 6 = 日曜 (JST の放送日)' }
+                timeLabel: { type: string, nullable: true, description: '24 時間制の表示 (05:00〜28:59)。例 25:30' }
+                channelId: { type: integer, nullable: true }
+                channelName: { type: string, nullable: true }
+                recordedCount: { type: integer }
+                missingEpisodeCount: { type: integer }
+                hasImage: { type: boolean }
+        SeasonCalendar:
+            type: object
+            required: [season, days, unknownChannel]
+            properties:
+                season:
+                    type: object
+                    required: [seasonYear, seasonName]
+                    properties:
+                        seasonYear: { type: integer }
+                        seasonName: { type: string, enum: [WINTER, SPRING, SUMMER, AUTUMN] }
+                days:
+                    type: array
+                    description: 月曜から日曜までの 7 件
+                    items:
+                        type: object
+                        required: [weekday, entries]
+                        properties:
+                            weekday: { type: integer, minimum: 0, maximum: 6 }
+                            entries:
+                                type: array
+                                items: { $ref: '#/components/schemas/SeasonCalendarEntry' }
+                unknownChannel:
+                    type: array
+                    description: 放送局が特定できない・放送予定が無いシリーズ
+                    items: { $ref: '#/components/schemas/SeasonCalendarEntry' }
+        NewProgramCandidate:
+            type: object
+            required: [title, keyword, channelId, channelName, startAt, programId, seriesId, sources]
+            properties:
+                title: { type: string, description: '表示名 (番組名の正規化後)' }
+                keyword: { type: string, description: 'ルール作成の検索語 (title と同じ)' }
+                channelId: { type: integer, description: '代表の放送の放送局' }
+                channelName: { type: string, nullable: true, description: '局名が引けないときは null' }
+                startAt: { type: integer, description: '代表の放送開始時刻 (ms)' }
+                programId: { type: integer, nullable: true, description: '番組表の番組 ID (番組表由来のとき)' }
+                seriesId: { type: integer, nullable: true, description: '保存済みのシリーズ ID (初回放送由来のとき)' }
+                sources:
+                    type: array
+                    items: { type: string, enum: [marker, syobocal] }
+        NewProgramList:
+            type: object
+            required: [windowFrom, windowTo, items]
+            properties:
+                windowFrom: { type: integer }
+                windowTo: { type: integer }
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/NewProgramCandidate' }
         SeriesCollection:
             type: object
             required: [seriesId, title, totalEpisodes, truncated, summary, episodes]
@@ -1403,7 +2335,7 @@ components:
                 id: { type: string, minLength: 1, maxLength: 128 }
                 type:
                     type: string
-                    enum: [continueWatching, featuredPrograms, toruRanking, recording, recentRecordings, reserves, reserveConflicts, onAirPrograms, upcomingPrograms, storage, missingEpisodes, followedSeries, savedSearches, quickAccess, systemStatus, section]
+                    enum: [continueWatching, featuredPrograms, toruRanking, recording, recentRecordings, reserves, reserveConflicts, onAirPrograms, upcomingPrograms, storage, missingEpisodes, followedSeries, savedSearches, quickAccess, systemStatus, edcbActivity, section, newPrograms, viewRanking]
                 x: { type: integer, minimum: 0, maximum: 11 }
                 y: { type: integer, minimum: 0, maximum: 100 }
                 w: { type: integer, minimum: 1, maximum: 12 }
@@ -1875,6 +2807,20 @@ components:
                 - isEnableTSRecordedStream
                 - isEnableEncodedRecordedStream
             properties:
+                aiAssist:
+                    description: 有効化された AI 機能と接続先 origin のみ。URL path・モデル・キーは公開しない
+                    type: object
+                    required: [naturalSearch, programSummary, recordedQuestion]
+                    properties:
+                        naturalSearch: { type: boolean }
+                        programSummary: { type: boolean }
+                        recordedQuestion: { type: boolean }
+                        destinations:
+                            type: object
+                            properties:
+                                naturalSearch: { type: string }
+                                programSummary: { type: string }
+                                recordedQuestion: { type: string }
                 socketIOPort:
                     description: socket.io 通信で使用するポート
                     type: integer
@@ -2503,6 +3449,10 @@ components:
                     description: トル数キャッシュで全候補を並び替えてから limit を適用
                     type: string
                     enum: [popularity, toruCount]
+                toruDisplayMode:
+                    description: 人気度とトル数の評価に使う集計範囲。省略時は全国
+                    type: string
+                    enum: [national, local]
                 toruRegionId:
                     description: 地域を指定したトル数順検索
                     type: integer
@@ -2512,6 +3462,9 @@ components:
                     description: 放送グループ (地デジ 1、BS 2、CS 5)
                     type: integer
                     enum: [1, 2, 5]
+                onAirOnly:
+                    description: 放送中の番組だけを返すか。判定時刻は検索を実行した時刻。ルールの検索条件には保存されない
+                    type: boolean
 
         Rules:
             description: ルール情報
@@ -2869,6 +3822,9 @@ components:
                 allowEndLack:
                     description: 末尾切れを許可するか
                     type: boolean
+                recordAllServices:
+                    description: 物理チャンネルの全 TS を保存する。予約時は program 取得モードを使わない
+                    type: boolean
                 startMarginSec:
                     description: 開始マージン (秒)。null または未指定なら全体設定を使う
                     type: integer
@@ -2969,6 +3925,9 @@ components:
             properties:
                 allowEndLack:
                     description: 末尾切れを許すか
+                    type: boolean
+                recordAllServices:
+                    description: 物理チャンネルの全サービスを録画する
                     type: boolean
                 startMarginSec:
                     description: 開始マージン (秒)。null または未指定なら全体設定を使う
@@ -3112,6 +4071,8 @@ components:
                 isOverlap:
                     type: boolean
                 allowEndLack:
+                    type: boolean
+                recordAllServices:
                     type: boolean
                 startMarginSec:
                     description: 開始マージン (秒)。null または未指定なら全体設定を使う
@@ -3307,6 +4268,113 @@ components:
                     description: 重複予約数
                     type: integer
 
+        CaptionSearchResult:
+            description: 録画の字幕・文字起こし・OCR 全文検索結果
+            type: object
+            required: [recordedId, positionMs, text, source]
+            properties:
+                recordedId: { type: integer }
+                positionMs: { type: integer, format: int64 }
+                text: { type: string }
+                source: { type: string, enum: [subtitle, transcription, ocr] }
+
+        HeavyAnalysisBenchmarkRequest:
+            description: 実行するローカル解析器。コマンド自体は指定できず config.yml からのみ取得する
+            type: object
+            required: [kind]
+            properties:
+                kind: { type: string, enum: [d1, d2] }
+
+        HeavyAnalysisBenchmarkStatus:
+            description: 番組長に対するローカル試験結果
+            type: object
+            required: [jobId, kind, recordedId, status, programDurationMs, queuedAt]
+            properties:
+                jobId: { type: string, format: uuid }
+                kind: { type: string, enum: [d1, d2] }
+                recordedId: { type: integer }
+                status: { type: string, enum: [queued, running, completed, failed] }
+                programDurationMs: { type: integer, format: int64 }
+                queuedAt: { type: integer, format: int64 }
+                startedAt: { type: integer, format: int64 }
+                finishedAt: { type: integer, format: int64 }
+                elapsedMs: { type: integer, format: int64 }
+                passed: { type: boolean }
+                cpuUtilizationAveragePercent: { type: number, minimum: 0, maximum: 100, description: ホスト全体の CPU 使用率標本の平均 (%) }
+                cpuUtilizationMaxPercent: { type: number, minimum: 0, maximum: 100, description: ホスト全体の CPU 使用率標本の最大 (%) }
+                gpuUtilizationAvailable: { type: boolean, description: NVIDIA GPU 使用率を取得できたか。false の場合は GPU 使用率の値を省略 }
+                gpuUtilizationAveragePercent: { type: number, minimum: 0, maximum: 100, description: NVIDIA GPU 使用率標本の平均 (%)。複数 GPU は各標本の最大値 }
+                gpuUtilizationMaxPercent: { type: number, minimum: 0, maximum: 100, description: NVIDIA GPU 使用率標本の最大 (%) }
+
+        AiAssistOption:
+            description: AI 補助の送信内容を作る指定
+            type: object
+            required: [feature]
+            properties:
+                feature:
+                    type: string
+                    enum: [naturalSearch, programSummary, recordedQuestion]
+                prompt: { type: string, maxLength: 2000 }
+                programId: { type: integer, minimum: 1 }
+                recordedId: { type: integer, minimum: 1 }
+
+        AiAssistPreviewOption:
+            allOf:
+                - $ref: '#/components/schemas/AiAssistOption'
+                - type: object
+                  required: [previewHash]
+                  properties:
+                    previewHash: { type: string, pattern: '^[a-f0-9]{64}$' }
+
+        AiAssistPreview:
+            description: API キーを含まない、実際に送信するメッセージの確認用データ
+            type: object
+            required: [feature, destination, model, messages, previewHash, inputChars, maxInputChars, apiKeySent, sentFields, notSent]
+            properties:
+                feature: { type: string, enum: [naturalSearch, programSummary, recordedQuestion] }
+                destination: { type: string }
+                model: { type: string }
+                messages:
+                    type: array
+                    items:
+                        type: object
+                        required: [role, content]
+                        properties:
+                            role: { type: string, enum: [system, user] }
+                            content: { type: string }
+                previewHash: { type: string }
+                inputChars: { type: integer }
+                maxInputChars: { type: integer }
+                apiKeySent: { type: boolean }
+                sentFields: { type: array, items: { type: string } }
+                notSent: { type: array, items: { type: string } }
+
+        AiAssistRunResult:
+            type: object
+            required: [feature]
+            properties:
+                feature: { type: string, enum: [naturalSearch, programSummary, recordedQuestion] }
+                text: { type: string }
+                searchOption: { $ref: '#/components/schemas/RuleSearchOption' }
+                citationPositionsMs: { type: array, items: { type: integer, format: int64 } }
+                promptTokens: { type: integer }
+                completionTokens: { type: integer }
+
+        AiAssistSearchOption:
+            type: object
+            required: [option]
+            properties:
+                option: { $ref: '#/components/schemas/RuleSearchOption' }
+
+        AiAssistSearchResult:
+            type: object
+            required: [searchOption, results]
+            properties:
+                searchOption: { $ref: '#/components/schemas/RuleSearchOption' }
+                results:
+                    type: array
+                    items: { $ref: '#/components/schemas/ScheduleProgramItem' }
+
         Records:
             description: 録画情報
             type: object
@@ -3322,6 +4390,36 @@ components:
                     description: 録画総件数
                     type: integer
 
+        RecordedService:
+            type: object
+            required: [serviceId, name, kind, video, audioCount]
+            properties:
+                serviceId: { type: integer, minimum: 1, maximum: 65535 }
+                name: { type: string }
+                kind: { type: string, enum: [video, oneseg, audio] }
+                video:
+                    type: object
+                    nullable: true
+                    required: [codec, width, height]
+                    properties:
+                        codec: { type: string }
+                        width: { type: integer, minimum: 0 }
+                        height: { type: integer, minimum: 0 }
+                audioCount: { type: integer, minimum: 0 }
+                programName: { type: string, nullable: true }
+                programStartAt: { $ref: '#/components/schemas/UnixtimeMS' }
+        RecordedServiceList:
+            type: object
+            required: [services, defaultServiceId]
+            properties:
+                services:
+                    type: array
+                    items: { $ref: '#/components/schemas/RecordedService' }
+                defaultServiceId:
+                    type: integer
+                    nullable: true
+                    minimum: 1
+                    maximum: 65535
         RecordedItem:
             description: 録画番組情報
             type: object
@@ -3342,6 +4440,14 @@ components:
                     $ref: '#/components/schemas/ProgramId'
                 channelId:
                     $ref: '#/components/schemas/ChannelId'
+                recordAllServices:
+                    description: 全サービス TS を含む録画か
+                    type: boolean
+                recordedServiceId:
+                    description: 再生・エンコードに使う既定サービス
+                    type: integer
+                    minimum: 1
+                    maximum: 65535
                 channelName:
                     description: 録画時点の放送局名 (channel から放送局情報が失われた場合の表示用)
                     type: string
@@ -3413,7 +4519,7 @@ components:
                     type: string
                     enum: [completed, partial, failed, canceled]
                 toruCount:
-                    description: 録画開始時点で利用可能だったトル数。未取得は null、0 は取得済み
+                    description: 録画開始時点で利用可能だった全国トル数。変更前に保存した録画は当該局の値。未取得は null、0 は取得済み
                     type: integer
                     nullable: true
                 toruHighlightBase:
@@ -3539,6 +4645,60 @@ components:
                 attempts:
                     type: array
                     items: { $ref: '#/components/schemas/RecordingAttemptItem' }
+                continuation: { $ref: '#/components/schemas/RecordingContinuationItem' }
+                continuationReadEnabled:
+                    type: boolean
+                continuationPreviewEnabled:
+                    type: boolean
+                    description: Positively authenticated, explicitly enabled AV-only preview; no caption or program clock guarantee
+                continuationPrimaryCandidate:
+                    type: boolean
+                    description: Primary identity hint only; read API independently validates actual availability
+                continuationMergeEnabled:
+                    type: boolean
+                continuations:
+                    type: array
+                    description: Ordered independently preserved fragments, not a continuous playable file
+                    maxItems: 7
+                    items: { $ref: '#/components/schemas/RecordingContinuationItem' }
+
+        ContinuationMergeStatus:
+            type: object
+            required: [recordedId, sessionId, state, startedAt]
+            properties:
+                recordedId: { type: integer }
+                sessionId: { type: integer }
+                state: { type: string, enum: [running, completed, failed] }
+                startedAt: { type: integer }
+                endedAt: { type: integer }
+                videoFileId: { type: integer }
+                error: { type: string }
+
+        RecordingContinuationItem:
+            type: object
+            description: Persistent continuation index; not a current file availability check
+            required: [state, destinationName, folder, createdAt]
+            properties:
+                segmentNo:
+                    type: integer
+                    minimum: 2
+                    maximum: 8
+                state:
+                    type: string
+                    enum: [planned, opened, closed]
+                destinationName:
+                    type: string
+                folder:
+                    type: string
+                createdAt:
+                    type: integer
+                observedSize:
+                    type: integer
+                    minimum: 1
+                inspection:
+                    type: string
+                    description: Read-only point-in-time identity and size inspection, not content verification
+                    enum: [present, missing, changed, unconfirmed, unavailable]
 
         CreateNewRecordedOption:
             description: 新規追加する録画番組情報
@@ -3794,6 +4954,21 @@ components:
                     items:
                         $ref: '#/components/schemas/VideoChapter'
 
+        VideoSceneSearch:
+            description: 録画のシーンサーチ用タイル情報
+            type: object
+            required: [version, intervalSeconds, frameWidth, frameHeight, columns, rows, frameCount, timestamps, tileUrl]
+            properties:
+                version: { type: integer, enum: [1] }
+                intervalSeconds: { type: integer, enum: [10] }
+                frameWidth: { type: integer, enum: [320] }
+                frameHeight: { type: integer, enum: [180] }
+                columns: { type: integer, minimum: 1 }
+                rows: { type: integer, minimum: 1 }
+                frameCount: { type: integer, minimum: 1 }
+                timestamps: { type: array, items: { type: number, minimum: 0 } }
+                tileUrl: { type: string }
+
         VideoAudioTrack:
             description: 録画ファイルの音声トラック 1 件 (実 AAC がデュアルモノラルの場合だけ主音声・副音声へ展開される)
             type: object
@@ -4009,6 +5184,30 @@ components:
                 records:
                     type: array
                     items: { $ref: '#/components/schemas/WatchHistoryRecord' }
+                total:
+                    type: integer
+
+        WatchViewRankingItem:
+            description: 視聴完了回数のランキング 1 件 (録画単位。誰が見たかは含めない)
+            type: object
+            required: [rank, recordedId, viewCount, recorded]
+            properties:
+                rank: { type: integer, minimum: 1, description: '順位 (1 始まり)。同じ回数は同順位' }
+                recordedId: { $ref: '#/components/schemas/RecordedId' }
+                viewCount: { type: integer, minimum: 1, description: '視聴完了回数の合計' }
+                recorded:
+                    type: object
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/RecordedItem'
+        WatchViewRanking:
+            description: 視聴完了回数のランキング (録画中の録画と回数 0 の録画は含まない)
+            type: object
+            required: [records, total]
+            properties:
+                records:
+                    type: array
+                    items: { $ref: '#/components/schemas/WatchViewRankingItem' }
                 total:
                     type: integer
 
@@ -5089,6 +6288,18 @@ components:
                 - runningItems
                 - waitItems
             properties:
+                autoHandoff:
+                    type: object
+                    description: この設置先の自動エンコード依頼（録画単位、原本保全中）
+                    properties:
+                        pending: { type: integer }
+                        accepted: { type: integer }
+                        review: { type: integer }
+                        unknown: { type: boolean }
+                    required: [pending, accepted, review, unknown]
+                restoreHeld:
+                    type: boolean
+                    description: エンコードキューを復元できず保全した状態
                 runningItems:
                     type: array
                     items:
@@ -5246,6 +6457,8 @@ components:
                 playbackSessionId:
                     type: string
                     format: uuid
+                liveTimeshiftEnabled:
+                    type: boolean
 
         SourceCapabilities:
             description: 入力映像の特性
@@ -5355,6 +6568,61 @@ components:
                 total:
                     description: 総容量 (byte)
                     type: integer
+                status:
+                    type: string
+                    enum: [available, unavailable]
+                    description: 取得不能時は容量の数値を使用しない
+                unavailableReason:
+                    type: string
+                    enum: [mount, probe]
+                publicationPendingCount:
+                    type: integer
+                    minimum: 0
+                    description: 保存先移動保留件数 (一時保存先のみ、手動確認対象を含む)
+                publicationReceiptCount:
+                    type: integer
+                    minimum: 0
+                    description: コピー復旧の永続証跡件数 (原本の現存数ではない)
+                publicationReclaimReceipt:
+                    type: object
+                    description: 回収対象の確認用証跡（回収可能とは限らない）
+                    required: [id, recordedId, videoFileId, sha256, state, verifiedAt, size]
+                    properties:
+                        id:
+                            type: integer
+                            minimum: 1
+                        recordedId:
+                            type: integer
+                        videoFileId:
+                            type: integer
+                        sha256:
+                            type: string
+                            pattern: '^[0-9a-f]{64}$'
+                        state:
+                            type: string
+                            enum: [retained, reclaiming, reclaimed, review-retained, review-missing, republished]
+                        reviewedAt:
+                            type: integer
+                            description: 中断回収の明示確認時刻 (削除完了を意味しない)
+                        republishReceiptId:
+                            type: integer
+                            minimum: 1
+                            description: 旧復旧先を使用しない終端再公開の独立証跡ID
+                        verifiedAt:
+                            type: integer
+                        size:
+                            type: integer
+                            minimum: 1
+                        inspection:
+                            type: object
+                            required: [source, destination]
+                            properties:
+                                source:
+                                    type: string
+                                    enum: [matched, missing, changed, unavailable]
+                                destination:
+                                    type: string
+                                    enum: [matched, missing, changed, unavailable]
                 reservedEstimatedSize:
                     description: これから始まる予約で使う推定容量 (byte)
                     type: integer
@@ -5377,6 +6645,15 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/StorageItem'
+                retiredRecordingReferences:
+                    type: object
+                    required: [all, recordedIds]
+                    properties:
+                        all: { type: boolean }
+                        journalUnavailable: { type: boolean }
+                        recordedIds:
+                            type: array
+                            items: { type: integer, minimum: 1 }
 
         PowerCancelResponse:
             type: object
@@ -7167,6 +8444,10 @@ components:
                         - boolean
                         - select
                         - lines
+                minimum:
+                    type: number
+                maximum:
+                    type: number
                 itemType:
                     description: type が 'lines' のときの要素の型
                     type: string
@@ -7567,6 +8848,9 @@ components:
                     type: boolean
                 allowAnonymous:
                     description: 未ログインでも一般ユーザーと同じ操作を許可しているか
+                    type: boolean
+                downloadShareEnabled:
+                    description: 管理者が録画共有機能を利用できるか
                     type: boolean
 
         AuthCredentialOption:
@@ -8572,6 +9856,467 @@ components:
                 playbackPosition: { type: number, nullable: true, description: '位置が確定できたときだけ秒。確定できなければ null' }
                 matchedBy: { type: string, enum: [capture, program] }
 
+        EdcbStatus:
+            type: object
+            required: [configured, showReserves, allowImport, allowControl]
+            properties:
+                configured: { type: boolean, description: 'edcb.url が設定されているか' }
+                showReserves: { type: boolean, description: 'EDCB の予約を表示するか (edcb.showReserves。既定 false)' }
+                allowImport: { type: boolean, description: 'EDCB の予約の取り込みを許可するか (edcb.allowImport。既定 false)' }
+                allowControl: { type: boolean, description: 'EDCB の予約の操作 (追加・変更・削除) を許可するか (edcb.allowControl が false でなく (既定 true) edcb.ctrlUrl が非空)' }
+        EdcbReservePlanItem:
+            type: object
+            required: [reserveId, title, startAt, endAt, channelId, status]
+            properties:
+                reserveId: { type: integer, description: EDCB 側予約 ID }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                channelId: { allOf: [{ $ref: '#/components/schemas/ChannelId' }], nullable: true, description: '引けた EPGStation の局 ID。引けなければ null' }
+                status: { type: string, enum: [importable, duplicate, unknownChannel, ended, disabled] }
+        EdcbReserves:
+            type: object
+            required: [reserves]
+            properties:
+                reserves:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbReservePlanItem' }
+        EdcbReserveImportOption:
+            type: object
+            required: [ids]
+            properties:
+                ids:
+                    type: array
+                    description: 取り込む EDCB 側予約 ID。重複は 1 回だけ処理する
+                    items: { type: integer }
+        EdcbReserveImportResultItem:
+            type: object
+            required: [reserveId, imported]
+            properties:
+                reserveId: { type: integer, description: EDCB 側予約 ID }
+                imported: { type: boolean }
+                addedReserveId: { allOf: [{ $ref: '#/components/schemas/ReserveId' }], nullable: true, description: '取り込み時に作られた EPGStation 側予約 ID (成功時のみ)' }
+                reason: { type: string, nullable: true, description: '失敗・スキップの理由 (計画状態・NotFound・エラーメッセージ)' }
+        EdcbReserveImportResult:
+            type: object
+            required: [results]
+            properties:
+                results:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbReserveImportResultItem' }
+        EdcbDropPlanItem:
+            type: object
+            required: [recordedId, title, drops, scrambles, edcbRecInfoId, fileName]
+            properties:
+                recordedId: { $ref: '#/components/schemas/RecordedId' }
+                title: { type: string, description: EDCB 側の番組名 }
+                drops: { type: integer }
+                scrambles: { type: integer }
+                edcbRecInfoId: { type: integer, description: EDCB 側録画情報 ID }
+                fileName: { type: string, description: 対応づけに使ったファイルのベースネーム }
+        EdcbDrops:
+            type: object
+            required: [drops]
+            properties:
+                drops:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbDropPlanItem' }
+        EdcbDropSyncResultItem:
+            type: object
+            required: [recordedId, synced]
+            properties:
+                recordedId: { $ref: '#/components/schemas/RecordedId' }
+                synced: { type: boolean }
+                dropLogFileId: { allOf: [{ $ref: '#/components/schemas/DropLogFileId' }], nullable: true, description: '作成されたドロップログ ID (成功時のみ)' }
+                reason: { type: string, nullable: true, description: 'スキップ・失敗の理由' }
+        EdcbDropSyncResult:
+            type: object
+            required: [results]
+            properties:
+                results:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbDropSyncResultItem' }
+        EdcbControlReserveItem:
+            type: object
+            required: [reserveId, title, startAt, endAt, stationName, channelId, programId, enabled, priority, tuijyuu, pittari, startMarginSec, endMarginSec, comment, overlapMode, recMode, continueRec, partialRec, tunerId, suspendMode, reboot]
+            properties:
+                reserveId: { type: integer, description: EDCB 側予約 ID }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                stationName: { type: string, description: EDCB 側の局名 }
+                channelId: { allOf: [{ $ref: '#/components/schemas/ChannelId' }], nullable: true, description: '引けた EPGStation の局 ID (networkId/serviceId 一致)。引けなければ null' }
+                programId: { allOf: [{ $ref: '#/components/schemas/ProgramId' }], nullable: true, description: '同じ局・同じイベント ID で開始時刻差 5 分以内の番組 ID。無ければ null' }
+                enabled: { type: boolean, description: '予約が有効か (有効な recMode は 0〜4)' }
+                priority: { type: integer, minimum: 1, maximum: 5 }
+                tuijyuu: { type: boolean, description: 'イベントリレーの追従を行うか' }
+                pittari: { type: boolean, description: 'ぴったり録画を行うか' }
+                startMarginSec: { type: integer, minimum: -3600, maximum: 3600, nullable: true, description: '録画開始マージン (秒)。既定設定に従うとき null' }
+                endMarginSec: { type: integer, minimum: -3600, maximum: 3600, nullable: true, description: '録画終了マージン (秒)。既定設定に従うとき null' }
+                comment: { type: string }
+                overlapMode: { type: integer }
+                recMode: { type: integer, minimum: 0, maximum: 4, description: '録画モード (0 全サービス / 1 指定サービス / 2 全サービス (デコードなし) / 3 指定サービス (デコードなし) / 4 視聴)。有効・無効に関わらず元のモード' }
+                revision: { type: string, pattern: '^[a-f0-9]{64}$' }
+                serviceDataMode: { type: string, enum: [default, none, caption, data, both] }
+                continueRec: { type: boolean }
+                partialRec: { type: boolean }
+                tunerId: { type: integer, minimum: 0, description: '固定しているチューナーの ID (0 は自動)' }
+                suspendMode: { type: integer, minimum: 0, maximum: 4 }
+                reboot: { type: boolean }
+        EdcbControlReserves:
+            type: object
+            required: [reserves]
+            properties:
+                reserves:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbControlReserveItem' }
+        EdcbRecResultItem:
+            type: object
+            required: [id, title, startAt, endAt, stationName, fileName, drops, scrambles, recStatus, statusLabel, comment, level, protect]
+            properties:
+                id: { type: integer }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                stationName: { type: string }
+                fileName: { type: string }
+                drops: { type: integer }
+                scrambles: { type: integer }
+                recStatus: { type: integer }
+                statusLabel: { type: string }
+                comment: { type: string }
+                level: { type: string, enum: [info, warn, error] }
+                protect: { type: boolean }
+        EdcbEpgDiffEvent:
+            type: object
+            required: [eventId, title, startAt]
+            properties:
+                eventId: { type: integer }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+        EdcbEpgDiffService:
+            type: object
+            required: [channelId, name, edcbCount, epgstationCount, onlyEdcb, onlyEpgstation, onlyEdcbCount, onlyEpgstationCount]
+            properties:
+                channelId: { $ref: '#/components/schemas/ChannelId' }
+                name: { type: string }
+                edcbCount: { type: integer }
+                epgstationCount: { type: integer }
+                onlyEdcb:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbEpgDiffEvent' }
+                onlyEpgstation:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbEpgDiffEvent' }
+                onlyEdcbCount: { type: integer }
+                onlyEpgstationCount: { type: integer }
+        EdcbEpgDiff:
+            type: object
+            required: [checkedAt, hours, checkedChannels, skippedChannels, services]
+            properties:
+                checkedAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                hours: { type: integer }
+                checkedChannels: { type: integer }
+                skippedChannels: { type: integer }
+                services:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbEpgDiffService' }
+        EdcbRuleCopyPreview:
+            type: object
+            required: [ok, unsupported, keyword, notKeyword, serviceCount, genreCount, timeCount, priority, enabled]
+            properties:
+                ok: { type: boolean }
+                unsupported:
+                    type: array
+                    items: { type: string }
+                keyword: { type: string }
+                notKeyword: { type: string }
+                serviceCount: { type: integer }
+                genreCount: { type: integer }
+                timeCount: { type: integer }
+                priority: { type: integer }
+                enabled: { type: boolean }
+        EdcbRuleCopyOption:
+            type: object
+            required: [direction, id]
+            properties:
+                direction: { type: string, enum: [ruleToEdcb, edcbToRule] }
+                id: { type: integer, minimum: 0 }
+                disableSource: { type: boolean }
+        EdcbRuleCopyResult:
+            type: object
+            required: [copied, createdId, failure]
+            properties:
+                copied: { type: boolean }
+                createdId: { type: integer, nullable: true }
+                failure:
+                    type: string
+                    nullable: true
+                    enum: [CopyFailed, RolledBack, DuplicateRisk]
+                reason: { type: string }
+        EdcbTakeoverOption:
+            type: object
+            required: [direction, reserveId]
+            properties:
+                direction: { type: string, enum: [toEpgstation, toEdcb] }
+                reserveId: { type: integer, minimum: 1 }
+        EdcbTakeoverResult:
+            type: object
+            required: [takenOver, createdReserveId, failure]
+            properties:
+                takenOver: { type: boolean }
+                createdReserveId: { type: integer, nullable: true }
+                failure:
+                    type: string
+                    nullable: true
+                    enum: [ImportFailed, AddFailed, RolledBack, DuplicateRisk]
+                reason: { type: string }
+        EdcbAutoAddChgOption:
+            type: object
+            properties:
+                enabled: { type: boolean }
+                priority: { type: integer, minimum: 1, maximum: 5 }
+                keyword: { type: string, maxLength: 1000 }
+                notKeyword: { type: string, maxLength: 4000 }
+                note: { type: string, maxLength: 1000 }
+                regExp: { type: boolean }
+                titleOnly: { type: boolean }
+                caseSensitive: { type: boolean }
+                aimai: { type: boolean }
+                channelIds:
+                    type: array
+                    items: { $ref: '#/components/schemas/ChannelId' }
+                genres:
+                    type: array
+                    items: { $ref: '#/components/schemas/Genre' }
+        EdcbAutoAddPreviewOption:
+            allOf:
+                - $ref: '#/components/schemas/EdcbAutoAddChgOption'
+                - type: object
+                  required: [id]
+                  properties:
+                      id: { type: integer, minimum: 0 }
+        EdcbAutoAddMatchItem:
+            type: object
+            required: [eventId, title, startAt, endAt, stationName, channelId]
+            properties:
+                eventId: { type: integer }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                stationName: { type: string }
+                channelId: { allOf: [{ $ref: '#/components/schemas/ChannelId' }], nullable: true }
+        EdcbAutoAddMatches:
+            type: object
+            required: [total, items]
+            properties:
+                total: { type: integer }
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbAutoAddMatchItem' }
+        EdcbRecResultChgOption:
+            type: object
+            required: [protect]
+            properties:
+                protect: { type: boolean }
+        EdcbRecResults:
+            type: object
+            required: [total, errorCount, warnCount, allCount, results]
+            properties:
+                total: { type: integer }
+                errorCount: { type: integer }
+                warnCount: { type: integer }
+                allCount: { type: integer }
+                results:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbRecResultItem' }
+        EdcbRecResultDetail:
+            allOf:
+                - $ref: '#/components/schemas/EdcbRecResultItem'
+                - type: object
+                  required: [errInfo, programInfo]
+                  properties:
+                      errInfo: { type: string }
+                      programInfo: { type: string }
+        EdcbAutoAddItem:
+            type: object
+            required: [id, keyword, notKeyword, note, disabled, regExp, titleOnly, caseSensitive, aimai, serviceCount, contentCount, dateCount, addCount, priority, recEnabled, channelIds, unmappedServiceCount, genres, notContent, times, timesComplex, notDate, durationMinSec, durationMaxSec]
+            properties:
+                id: { type: integer }
+                keyword: { type: string }
+                notKeyword: { type: string }
+                note: { type: string }
+                disabled: { type: boolean }
+                regExp: { type: boolean }
+                titleOnly: { type: boolean }
+                caseSensitive: { type: boolean }
+                aimai: { type: boolean }
+                serviceCount: { type: integer }
+                contentCount: { type: integer }
+                dateCount: { type: integer }
+                addCount: { type: integer }
+                priority: { type: integer }
+                recEnabled: { type: boolean }
+                channelIds:
+                    type: array
+                    items: { $ref: '#/components/schemas/ChannelId' }
+                unmappedServiceCount: { type: integer }
+                genres:
+                    type: array
+                    items: { $ref: '#/components/schemas/Genre' }
+                notContent: { type: boolean }
+                times:
+                    type: array
+                    items: { $ref: '#/components/schemas/SearchTime' }
+                timesComplex: { type: boolean }
+                notDate: { type: boolean }
+                durationMinSec: { type: integer }
+                durationMaxSec: { type: integer }
+        EdcbManualAddItem:
+            type: object
+            required: [id, title, stationName, daysOfWeek, startSec, durationSec, priority, recEnabled]
+            properties:
+                id: { type: integer }
+                title: { type: string }
+                stationName: { type: string }
+                daysOfWeek:
+                    type: array
+                    items: { type: integer }
+                startSec: { type: integer }
+                durationSec: { type: integer }
+                priority: { type: integer }
+                recEnabled: { type: boolean }
+        EdcbAutoAdds:
+            type: object
+            required: [autoAdds, manualAdds]
+            properties:
+                autoAdds:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbAutoAddItem' }
+                manualAdds:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbManualAddItem' }
+        EdcbActivityEvent:
+            type: object
+            required: [count, kind, time, message, level, minor]
+            properties:
+                count: { type: integer }
+                kind: { type: string }
+                time: { $ref: '#/components/schemas/UnixtimeMS' }
+                message: { type: string }
+                level: { type: string, enum: [info, warn, error] }
+                minor: { type: boolean }
+        EdcbActivityTuner:
+            type: object
+            required: [tunerId, tunerName, recording, epgCap, drop, scramble, signalLevel, reserveId, title, stationName, startAt, endAt]
+            properties:
+                tunerId: { type: integer }
+                tunerName: { type: string, nullable: true }
+                recording: { type: boolean }
+                epgCap: { type: boolean }
+                drop: { type: integer }
+                scramble: { type: integer }
+                signalLevel: { type: number }
+                reserveId: { type: integer, nullable: true }
+                title: { type: string, nullable: true }
+                stationName: { type: string, nullable: true }
+                startAt: { type: integer, nullable: true }
+                endAt: { type: integer, nullable: true }
+        EdcbActivityRecent:
+            type: object
+            required: [errorCount, warnCount, items]
+            properties:
+                errorCount: { type: integer }
+                warnCount: { type: integer }
+                items:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbRecResultItem' }
+        EdcbTunerTimelineReserve:
+            type: object
+            required: [reserveId, title, startAt, endAt, stationName, enabled, overlapMode]
+            properties:
+                reserveId: { type: integer }
+                title: { type: string }
+                startAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                endAt: { $ref: '#/components/schemas/UnixtimeMS' }
+                stationName: { type: string }
+                enabled: { type: boolean }
+                overlapMode: { type: integer }
+        EdcbTunerTimelineTuner:
+            type: object
+            required: [tunerId, name, reserveCount, inUse, reserves]
+            properties:
+                tunerId: { type: integer }
+                name: { type: string }
+                reserveCount: { type: integer }
+                inUse: { type: boolean }
+                reserves:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbTunerTimelineReserve' }
+        EdcbTunerTimeline:
+            type: object
+            required: [now, hours, tuners]
+            properties:
+                now: { $ref: '#/components/schemas/UnixtimeMS' }
+                hours: { type: integer }
+                tuners:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbTunerTimelineTuner' }
+        EdcbActivity:
+            type: object
+            required: [watching, serverStatus, events, tuners, recent]
+            properties:
+                recent:
+                    nullable: true
+                    allOf:
+                        - $ref: '#/components/schemas/EdcbActivityRecent'
+                watching: { type: boolean }
+                serverStatus: { type: string, enum: [normal, recording, epgcap, unknown] }
+                events:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbActivityEvent' }
+                tuners:
+                    type: array
+                    items: { $ref: '#/components/schemas/EdcbActivityTuner' }
+        EdcbControlReserveAddOption:
+            type: object
+            required: [programId]
+            properties:
+                programId: { $ref: '#/components/schemas/ProgramId' }
+                priority: { type: integer, minimum: 1, maximum: 5, description: '優先度 (既定 2)' }
+                tuijyuu: { type: boolean, description: 'イベントリレーの追従 (既定 true)' }
+                pittari: { type: boolean, description: 'ぴったり録画 (既定 false)' }
+                startMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画開始マージン (秒)。終了マージンと両方指定か両方なし' }
+                endMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画終了マージン (秒)。開始マージンと両方指定か両方なし' }
+                recMode: { type: integer, minimum: 0, maximum: 4 }
+                serviceDataMode: { type: string, enum: [default, none, caption, data, both] }
+                continueRec: { type: boolean }
+                partialRec: { type: boolean }
+                tunerId: { type: integer, minimum: 0, maximum: 4294967295 }
+        EdcbControlReserveAddResult:
+            type: object
+            required: [reserveId]
+            properties:
+                reserveId: { type: integer, nullable: true, description: '追加後に引いた EDCB 側予約 ID。見つからなければ null' }
+        EdcbControlReserveChgOption:
+            type: object
+            properties:
+                enabled: { type: boolean, description: '予約の有効/無効。現状と同じなら何も変えない' }
+                priority: { type: integer, minimum: 1, maximum: 5 }
+                tuijyuu: { type: boolean }
+                pittari: { type: boolean }
+                startMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画開始マージン (秒)。終了マージンと両方指定か両方なし' }
+                endMarginSec: { type: integer, minimum: -3600, maximum: 3600, description: '録画終了マージン (秒)。開始マージンと両方指定か両方なし' }
+                useDefaultMargin: { type: boolean, description: 'true ならマージンを既定設定に従う (useMarginFlag=false)' }
+                recMode: { type: integer, minimum: 0, maximum: 4, description: '録画モード (0 全サービス / 1 指定サービス / 2 全サービス (デコードなし) / 3 指定サービス (デコードなし) / 4 視聴)。有効・無効の状態は変えない' }
+                expectedRevision: { type: string, pattern: '^[a-f0-9]{64}$' }
+                serviceDataMode: { type: string, enum: [default, none, caption, data, both], description: '変更にはexpectedRevision必須' }
+                continueRec: { type: boolean }
+                partialRec: { type: boolean }
+                tunerId: { type: integer, minimum: 0, description: 'チューナーを固定する ID (0 は自動)。EDCB が把握しているチューナーの ID だけ指定できる' }
+                suspendMode: { type: integer, minimum: 0, maximum: 4, description: '録画後の動作 (0 既定 / 1 スタンバイ / 2 休止 / 3 シャットダウン / 4 何もしない)' }
+                reboot: { type: boolean, description: '録画後に再起動するか' }
+
     parameters:
         PlaybackSessionId:
             description: 再生セッションの UUID v4
@@ -8738,6 +10483,22 @@ components:
             in: query
             schema:
                 $ref: '#/components/schemas/RecordedTagId'
+
+        QueryUnwatched:
+            description: 未視聴のみ (視聴履歴に完了がない録画)
+            name: unwatched
+            in: query
+            schema:
+                type: boolean
+
+        QueryWeekdays:
+            description: 曜日のビット (日=1, 月=2, 火=4, 水=8, 木=16, 金=32, 土=64) を足した値。開始時刻の日本時間で判定する
+            name: weekdays
+            in: query
+            schema:
+                type: integer
+                minimum: 1
+                maximum: 127
 
         requiredGR:
             description: GR

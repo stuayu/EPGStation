@@ -8,7 +8,8 @@
  * - **開始マージン (startMargin)**: 予約開始時刻の N 秒前から実際の録画開始を許可する。
  * - **終了マージン (endMargin)**: 予約終了時刻の N 秒後まで録画を続ける。
  *
- * 開始・終了マージンの既定は EDCB (EpgTimerSrv) の既定値に合わせて 5 秒ずつ。
+ * EPGStation の既定は開始・終了とも 5 秒。EDCB の EpgTimerSrvSetting 既定値は開始 5 秒 / 終了 2 秒で、
+ * EPGStation の終了既定 5 秒とは一致しない。張り付き既定 120 秒も EPGStation 独自の設定値。
  *
  * いずれも**負値は受け付けない** (0 未満は 0 に丸める)。
  */
@@ -24,13 +25,14 @@ export interface RecordingTimingConfig {
 
 /**
  * 既定の張り付き時間 (ms)。
- * EDCB の「録画開始何分前から起動するか」の既定 (2 分前) に合わせてある。
+ * EPGStation 独自の既定値 (2 分前)。EDCB の RecAppWakeTime 既定は 2 分だが別設定であり、
+ * 同じ動作・適用条件を意味するものではない。
  */
 export const DEFAULT_PREP_MS = 2 * 60 * 1000;
 
 /**
  * 既定の開始・終了マージン (ms)。
- * EDCB (EpgTimerSrv) の既定値 (開始 5 秒 / 終了 5 秒) に合わせてある。
+ * EPGStation の既定値 (開始 5 秒 / 終了 5 秒)。EDCB (EpgTimerSrvSetting) の既定値は開始 5 秒 / 終了 2 秒。
  */
 export const DEFAULT_START_MARGIN_MS = 5 * 1000;
 export const DEFAULT_END_MARGIN_MS = 5 * 1000;
@@ -67,9 +69,11 @@ const toMs = (value: unknown, fallbackSec: number): number => {
 /**
  * config から録画タイミング設定を組み立てる。
  *
- * 時刻指定予約の既存設定 (`timeSpecifiedStartMargin` / `timeSpecifiedEndMargin`) は
- * そのまま残し、新しい共通設定とは**大きい方**を採る。これにより新設定を入れない限り
- * 従来の挙動が変わらず、新設定は全予約共通の下限として働く。
+ * 予約個別のマージンがあれば共通設定・時刻指定用設定より優先する。
+ * 個別値が無い場合は `recording.startMarginSec` / `endMarginSec` と
+ * `timeSpecifiedStartMargin` / `timeSpecifiedEndMargin` の大きい方を使う。
+ * この解決関数は programId 予約にも使われるため、後者の時刻指定用設定が
+ * programId 予約にも適用される現行挙動を含む。挙動変更はこのコメント修正では行わない。
  *
  * @param recording: unknown config.recording 相当
  * @param timeSpecifiedStartMarginSec: number config.timeSpecifiedStartMargin

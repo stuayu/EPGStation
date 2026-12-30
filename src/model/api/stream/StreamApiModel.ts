@@ -16,7 +16,7 @@ import IStreamProfileManageModel, { StreamProfileKind } from '../../stream/IStre
 import { normalizeStreamPlayPosition } from '../../../util/StreamPlayPosition';
 import IApiUtil from '../IApiUtil';
 import IPlayList from '../IPlayList';
-import IStreamApiModel, { ExternalStreamOption, StreamResponse } from './IStreamApiModel';
+import IStreamApiModel, { ExternalStreamOption, LiveHLSStartInfo, StreamResponse } from './IStreamApiModel';
 import type { ExternalStreamSource, IExternalStreamSourceFactory } from '../../dlna/playback/IExternalStreamSource';
 import IConfiguration from '../../IConfiguration';
 import ISourceAnalyzer from '../../stream/capability/ISourceAnalyzer';
@@ -78,7 +78,9 @@ export default class StreamApiModel implements IStreamApiModel {
         @inject('ISourceAnalyzer') @optional() sourceAnalyzer?: ISourceAnalyzer,
         @inject('IVideoUtil') @optional() videoUtil?: IVideoUtil,
         @inject('IScheduleApiModel') @optional() private readonly scheduleApiModel?: IScheduleApiModel,
-        @inject('IExternalStreamSourceFactory') @optional() private readonly externalSourceFactory?: IExternalStreamSourceFactory,
+        @inject('IExternalStreamSourceFactory')
+        @optional()
+        private readonly externalSourceFactory?: IExternalStreamSourceFactory,
     ) {
         this.liveStreamProvider = liveStreamProvider;
         this.liveHLSStreamProvider = liveHLSStreamProvider;
@@ -288,7 +290,7 @@ export default class StreamApiModel implements IStreamApiModel {
      * @param option: apid.LiveStreamOption
      * @return Promise<apid.StreamId>
      */
-    public async startLiveHLSStream(option: apid.LiveStreamOption): Promise<apid.StreamId> {
+    public async startLiveHLSStream(option: apid.LiveStreamOption): Promise<LiveHLSStartInfo> {
         const resolved = this.resolveLiveProfile('hls', option);
         const audioStreamCount = await this.getLiveAudioStreamCount(option.channelId);
 
@@ -301,12 +303,14 @@ export default class StreamApiModel implements IStreamApiModel {
                 audioTrack: option.audioTrack,
                 audioStreamCount,
                 container: 'hls',
+                disableLiveTimeshift: option.disableLiveTimeshift,
             },
             resolved.displayMode,
         );
 
         // manager に登録
-        return await this.streamManageModel.start(stream, option.playbackSession);
+        const streamId = await this.streamManageModel.start(stream, option.playbackSession);
+        return { streamId: streamId, liveTimeshiftEnabled: stream.isLiveTimeshiftEnabled() };
     }
 
     /**

@@ -1,6 +1,8 @@
 <template>
     <v-card class="dashboard-widget-frame d-flex flex-column" variant="flat" :data-widget-type="widgetType">
-        <div v-if="showTitle === true" class="widget-title text-subtitle-1 px-4 pt-3 pb-2">{{ resolvedTitle }}</div>
+        <div v-if="showTitle === true" class="widget-title text-subtitle-1 px-4 pt-3 pb-2 d-flex align-center">
+            <span>{{ resolvedTitle }}</span><v-spacer></v-spacer><slot name="tools"></slot>
+        </div>
         <div class="widget-body flex-grow-1 overflow-auto">
             <slot></slot>
         </div>

@@ -101,12 +101,42 @@ class ConnectionCheckModel implements IConnectionCheckModel {
      * DB との接続を待つ
      */
     public async checkDB(): Promise<void> {
+        let attempts = 0;
         while (true) {
             try {
-                this.log.system.info('check db');
+                if (attempts++ === 0) this.log.system.info('check db');
                 await this.dbOperator.checkConnection();
                 break;
             } catch (err: any) {
+                // TypeORM has already connected when a migration statement fails.
+                // MySQL DDL may have committed despite missing migration history: no automatic replay.
+                const code = err?.driverError?.code ?? err?.code;
+                const configured =
+                    [
+                        'ER_ACCESS_DENIED_ERROR',
+                        'ER_DBACCESS_DENIED_ERROR',
+                        'ER_BAD_DB_ERROR',
+                        // PostgreSQL: パスワード誤り、認証拒否、データベースが無い
+                        '28P01',
+                        '28000',
+                        '3D000',
+                    ].includes(code) || err?.message === 'DBTypeError';
+                const sqliteBusy = code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED';
+                const healthCheckDisconnected =
+                    /^\s*select\s+1\s*;?\s*$/i.test(err?.query ?? '') &&
+                    ['ECONNRESET', 'ECONNREFUSED', 'PROTOCOL_CONNECTION_LOST', 'ETIMEDOUT'].includes(code);
+                if (configured || (err?.name === 'QueryFailedError' && !sqliteBusy && !healthCheckDisconnected)) {
+                    const reason = configured
+                        ? 'DatabaseConfigurationRequiresReview'
+                        : 'DatabaseInitializationRequiresReview';
+                    this.log.system.error(
+                        reason +
+                            ': 起動を停止します。DB設定・権限・移行履歴を確認し、途中のDDLを自動再試行しないでください。',
+                    );
+                    throw new Error(reason);
+                }
+                if (attempts === 1 || attempts % 30 === 0)
+                    this.log.system.warn('database not ready; waiting for connection');
                 await Util.sleep(1000);
             }
         }

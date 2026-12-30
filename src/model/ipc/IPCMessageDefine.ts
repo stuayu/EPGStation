@@ -38,6 +38,7 @@ export interface NotifyEitPresentMessage extends ParentMessage {
 export interface PowerActivityMessage extends ParentMessage {
     type: 'powerActivity';
     value: {
+        encodeRecordedIds?: number[];
         encodeRunningCount: number;
         encodeWaitingCount: number;
         liveStreamCount: number;
@@ -123,6 +124,7 @@ export interface ReplayMessage {
  */
 export enum ModelName {
     recorded = 'recorded',
+    recordingFileReference = 'recordingFileReference',
     recording = 'recording',
     recordedTag = 'recordedTag',
     reserveation = 'reserveation',
@@ -137,6 +139,7 @@ export enum ModelName {
     power = 'power',
     dlna = 'dlna',
     transfer = 'transfer',
+    heavyAnalysis = 'heavyAnalysis',
 }
 
 export enum PowerFunctions {
@@ -170,9 +173,14 @@ export enum RecordedFunctions {
     delete = 'delete',
     updateVideoFileSize = 'updateVideoFileSize',
     addVideoFile = 'addVideoFile',
+    splitRecordedService = 'splitRecordedService',
+    selectRecordedService = 'selectRecordedService',
+    startContinuationMerge = 'startContinuationMerge',
+    getContinuationMergeStatus = 'getContinuationMergeStatus',
     addUploadedVideoFile = 'addUploadedVideoFile',
     createNewRecorded = 'createNewRecorded',
     deleteVideoFile = 'deleteVideoFile',
+    deleteEncodedOriginal = 'deleteEncodedOriginal',
     changeProtect = 'changeProtect',
     getCleanupInfo = 'getCleanupInfo',
     videoFileCleanup = 'videoFileCleanup',
@@ -257,6 +265,11 @@ export enum SeriesFunctions {
     startQualityInspection = 'startQualityInspection',
     getQualityInspectionStatus = 'getQualityInspectionStatus',
     cancelQualityInspection = 'cancelQualityInspection',
+}
+
+export enum HeavyAnalysisFunctions {
+    startBenchmark = 'startBenchmark',
+    getBenchmarkStatus = 'getBenchmarkStatus',
 }
 
 /**

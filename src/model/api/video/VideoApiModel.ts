@@ -1,4 +1,5 @@
 import { fileTypeFromFile } from 'file-type';
+import * as fs from 'node:fs/promises';
 import { inject, injectable } from 'inversify';
 import * as path from 'path';
 import * as apid from '../../../../api';
@@ -199,6 +200,51 @@ export default class VideoApiModel implements IVideoApiModel {
         return await this.videoUtil.getChapters(filePath);
     }
 
+    /** Read the generated scene manifest for the recording that owns this video file. */
+    public async getSceneSearch(videoFileId: apid.VideoFileId): Promise<apid.VideoSceneSearch | null> {
+        const videoFile = await this.videoFileDB.findId(videoFileId);
+        if (videoFile === null) throw new Error('VideoFileIsUndefined');
+        const root = this.configuration.getConfig().thumbnailStorageRoot || this.configuration.getConfig().thumbnail;
+        const manifestPath = path.join(root, `${videoFile.recordedId}.tile.json`);
+        const tilePath = path.join(root, `${videoFile.recordedId}.tile.webp`);
+        try {
+            const [manifestText] = await Promise.all([fs.readFile(manifestPath, 'utf8'), fs.access(tilePath)]);
+            const manifest = JSON.parse(manifestText) as Partial<apid.VideoSceneSearch>;
+            if (
+                manifest.version !== 1 ||
+                manifest.intervalSeconds !== 10 ||
+                manifest.frameWidth !== 320 ||
+                manifest.frameHeight !== 180 ||
+                !Number.isSafeInteger(manifest.columns) ||
+                !Number.isSafeInteger(manifest.rows) ||
+                !Number.isSafeInteger(manifest.frameCount) ||
+                !Array.isArray(manifest.timestamps) ||
+                manifest.timestamps.length !== manifest.frameCount ||
+                manifest.timestamps.some(value => typeof value !== 'number' || !Number.isFinite(value) || value < 0)
+            )
+                return null;
+            return { ...manifest, tileUrl: `/api/videos/${videoFileId}/scenes/tile` } as apid.VideoSceneSearch;
+        } catch (err) {
+            if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+            throw err;
+        }
+    }
+
+    /** Resolve the recording-owned WebP only after resolving videoFileId through the database. */
+    public async getSceneTilePath(videoFileId: apid.VideoFileId): Promise<string | null> {
+        const videoFile = await this.videoFileDB.findId(videoFileId);
+        if (videoFile === null) throw new Error('VideoFileIsUndefined');
+        const root = this.configuration.getConfig().thumbnailStorageRoot || this.configuration.getConfig().thumbnail;
+        const tilePath = path.join(root, `${videoFile.recordedId}.tile.webp`);
+        try {
+            await fs.access(tilePath);
+            return tilePath;
+        } catch (err) {
+            if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+            throw err;
+        }
+    }
+
     /**
      * 指定した video file id のファイルの音声トラック一覧を返す
      * @param videoFileId: apid.VideoFileId
@@ -211,8 +257,11 @@ export default class VideoApiModel implements IVideoApiModel {
         }
         const filePath = await this.getExistingFilePath(videoFileId);
         const recorded = await this.recordedDB.findId(video.recordedId);
-
-        return await this.videoUtil.getAudioTracks(filePath, { isRecording: recorded?.isRecording === true });
+        const option = { isRecording: recorded?.isRecording === true } as { isRecording: boolean; serviceId?: number };
+        if (video.type === 'ts' && recorded?.recordAllServices === true) {
+            option.serviceId = recorded.recordedServiceId ?? undefined;
+        }
+        return await this.videoUtil.getAudioTracks(filePath, option);
     }
 
     /**

@@ -66,3 +66,11 @@ test('NW の完全一致を受け入れ、NW/GR 以外の既存互換性を保�
         'empty types fallback remains available when it is the only tuner',
     );
 });
+
+test('legacy tuner は同じ番号でも異なる放送種別を共存させない', () => {
+    const tuner = new Tuner({ index: 0, types: ['GR', 'BS'] });
+    assert.equal(tuner.add({ ...makeReserve('GR'), channel: '13' }), true);
+    assert.equal(tuner.add({ ...makeReserve('GR'), id: 2, channel: '13' }), true);
+    assert.equal(tuner.add({ ...makeReserve('NW21'), id: 3, channel: '13' }), false);
+    assert.equal(tuner.add({ ...makeReserve('BS'), id: 4, channel: '13' }), false);
+});

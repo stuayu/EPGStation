@@ -7,6 +7,7 @@ const RecordingResumeCoordinator = require('../../dist/model/operator/recording/
 const { resolveRecordingStatus, decideRecordingFinishPolicy } = require('../../dist/util/RecordingResult');
 
 const resumeInfo = parentDirectoryName => ({
+    recorded: { endReason: null },
     videoFile: { parentDirectoryName, filePath: path.join('folder', 'resume.ts'), size: 376 },
     attempts: [
         { closeReason: 'transport-lost', endedAt: 10, firstDataAt: 20 },
@@ -63,4 +64,10 @@ test('RECONNECTING が残っていても最新 attempt が受信済みなら同�
     const prepared = RecordingResumeCoordinator.prepare(info, { recordedTmp: '/recording/tmp', recorded: [] });
 
     assert.equal(prepared.gapCount, 1);
+});
+
+test('segmented recordings never resume by appending to the primary TS', () => {
+    const info = resumeInfo('tmp');
+    info.recorded.endReason = 'storage-segmented';
+    assert.equal(RecordingResumeCoordinator.prepare(info, { recordedTmp: '/recording/tmp', recorded: [] }), null);
 });

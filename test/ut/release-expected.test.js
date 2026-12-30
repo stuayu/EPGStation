@@ -15,7 +15,7 @@ test('期待値は対象 commit の tree から求め、作業ツリーの未コ
     assert.equal(expected.lockHashes['package-lock.json'], sha256(committedLock));
     assert.equal(expected.commit, sha);
     assert.match(expected.mirakurun, /^[a-f0-9]{40}$/);
-    assert.deepEqual({ os: expected.os, arch: expected.arch, nodeMajor: expected.nodeMajor }, { os: 'Linux', arch: 'X64', nodeMajor: 24 });
+    assert.deepEqual({ os: expected.os, arch: expected.arch, nodeMajor: expected.nodeMajor }, { os: 'Linux', arch: 'X64', nodeMajor: NODE_MAJOR });
 });
 test('未知の OS 名は期待値を作らない', () => {
     assert.throws(() => expectedManifest({ repoDir: repo, sha, label: 'freebsd' }), /Unknown build target/);

@@ -7,7 +7,7 @@ import { Component, Vue } from 'vue-facing-decorator';
 import container from '@/model/ModelContainer';
 import type ICaptureApiModel from '@/model/api/captures/ICaptureApiModel';
 import { CaptureServerSink } from '@/model/api/captures/CaptureServerSink';
-import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
+import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISettingStorageModel';
 import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import JikkyoCommentClient, { JikkyoComment } from '@/util/JikkyoCommentClient';
 import { getJikkyoLiveDelayMs, isJikkyoCommentMuted } from '@/util/JikkyoLiveCommentUtil';
@@ -17,9 +17,17 @@ import VirtualTimeline from '@/components/video/VirtualTimeline';
 import IStreamApiModel from '@/model/api/streams/IStreamApiModel';
 import IVideoApiModel from '@/model/api/video/IVideoApiModel';
 import IServerConfigModel from '@/model/serverConfig/IServerConfigModel';
-import { DataBroadcastingConnectParam } from '@/util/DataBroadcastingManager';
+import { DATA_BROADCASTING_VIDEO_PLACEMENT_EVENT, DataBroadcastingConnectParam } from '@/util/DataBroadcastingManager';
+import {
+    L_SHAPE_CROP_DIRECTION_LABELS,
+    LShapeCropDirection,
+    nextLShapeCropDirection,
+    nextLShapeCropRatio,
+    resolveLShapeCropTransform,
+} from '../../../../src/util/LShapeCropUtil';
 import { resolveDataBroadcastingTime } from '../../../../src/model/service/dataBroadcasting/DataBroadcastingTime';
 import DPlayerEnhancer from '@/util/DPlayerEnhancer';
+import { attachDPlayerSceneSearchControls } from '@/util/SceneSearchControls';
 import UaUtil from '@/util/UaUtil';
 import { isFeatureEnabled } from '@/util/FeatureFlags';
 import { compileCommentMuteSettings, CompiledCommentMuteSettings } from '@/util/CommentMuteUtil';
@@ -176,10 +184,16 @@ export default abstract class BaseVideo extends Vue {
     private statisticsPanelCloseKeydownHandler: ((event: KeyboardEvent) => void) | null = null;
     private cmSkipMenuItem: HTMLElement | null = null;
     private cmSkipMenuHandler: ((event: MouseEvent) => void) | null = null;
+    // L 字の切り取り (D5): 設定メニューの項目と、映像へ当てた要素 (外すときに戻す対象)
+    private lShapeCropMenuItems: HTMLElement[] = [];
+    private lShapeCropTarget: HTMLElement | null = null;
+    private lShapeCropMedia: HTMLElement | null = null;
+    private lShapeCropPlacementHandler: (() => void) | null = null;
     private dataBroadcastingButton: HTMLButtonElement | null = null;
     // 操作バーの再読み込みボタン (DPlayer ごとに 1 個。destroyPlayer で外す)
     private playerRestartButton: HTMLElement | null = null;
     private playerRestartClickHandler: (() => void) | null = null;
+    private sceneSearchControlsCleanup: (() => void) | null = null;
     protected audioContext: AudioContext | null = null;
     protected audioSource: MediaElementAudioSourceNode | null = null;
     protected audioSplitter: ChannelSplitterNode | null = null;
@@ -325,6 +339,7 @@ export default abstract class BaseVideo extends Vue {
         this.bindEvents();
         this.setupStatisticsMenu();
         this.setupCmSkipMenu();
+        this.setupLShapeCrop();
         this.setupExtraHotkeys();
         this.setupCmSkipUndo();
         this.updateCmHighlights();
@@ -337,6 +352,8 @@ export default abstract class BaseVideo extends Vue {
             this.virtualTimeline = new VirtualTimeline(this.dp, {
                 getDuration: () => this.getDuration(),
                 getCurrentTime: () => this.getCurrentTime(),
+                isPlaybackPaused: () => this.getVirtualTimelinePaused(),
+                canSeekInCurrentSource: (time: number) => this.canSeekInVirtualTimelineSource(time),
                 setCurrentTime: (time: number, resume: boolean) => this.setCurrentTime(time, resume),
                 onSeekStarted: () => {
                     this.beginRecordedJikkyoTransition();
@@ -986,6 +1003,138 @@ export default abstract class BaseVideo extends Vue {
         });
         panel.appendChild(item);
         this.cmSkipMenuItem = item;
+    }
+
+    /**
+     * L 字の切り取り (D5) の設定メニューと、映像への適用を用意する。
+     * 切り取りは映像の要素だけに transform を当てる。字幕・コメントの層には触らない。
+     * 既定は無効で、無効のときは映像の要素のスタイルを一切変えない (設定メニューの項目だけが増える)。
+     */
+    private setupLShapeCrop(): void {
+        this.destroyLShapeCrop();
+        const dp = this.dp as any;
+        const playerContainer = dp?.container as HTMLElement | undefined;
+        const panel = playerContainer?.querySelector('.dplayer-setting-origin-panel') as HTMLElement | null | undefined;
+        const media = dp?.template?.videoWrapAspect as HTMLElement | undefined;
+        if (playerContainer === undefined || panel === null || panel === undefined || media === undefined) return;
+
+        const update = (patch: Partial<Pick<ISettingValue, 'isEnableLShapeCrop' | 'lShapeCropRatio' | 'lShapeCropDirection'>>): void => {
+            const setting = container.get<ISettingStorageModel>('ISettingStorageModel');
+            setting.resetTmpValue();
+            Object.assign(setting.tmp, patch);
+            setting.save();
+            refresh();
+            this.applyLShapeCrop();
+        };
+        const menuItems: { label: (saved: ISettingValue) => string; next: (saved: ISettingValue) => Partial<ISettingValue> }[] = [
+            {
+                label: saved => `L 字クロップ: ${saved.isEnableLShapeCrop === true ? 'オン' : 'オフ'}`,
+                next: saved => ({ isEnableLShapeCrop: saved.isEnableLShapeCrop !== true }),
+            },
+            {
+                label: saved => `切り取り量: ${Math.round(saved.lShapeCropRatio * 100)}%`,
+                next: saved => ({ lShapeCropRatio: nextLShapeCropRatio(saved.lShapeCropRatio) }),
+            },
+            {
+                label: saved => `情報帯の位置: ${L_SHAPE_CROP_DIRECTION_LABELS[saved.lShapeCropDirection as LShapeCropDirection] ?? ''}`,
+                next: saved => ({ lShapeCropDirection: nextLShapeCropDirection(saved.lShapeCropDirection) }),
+            },
+        ];
+        const refresh = (): void => {
+            const saved = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue();
+            menuItems.forEach((menu, index) => {
+                const item = this.lShapeCropMenuItems[index];
+                const label = item?.querySelector<HTMLElement>('.dplayer-label');
+                if (label) label.textContent = menu.label(saved);
+            });
+        };
+
+        for (const menu of menuItems) {
+            const item = document.createElement('div');
+            item.className = 'dplayer-setting-item epgstation-lshape-crop-setting';
+            item.setAttribute('role', 'button');
+            item.setAttribute('tabindex', '0');
+            const label = document.createElement('span');
+            label.className = 'dplayer-label';
+            item.appendChild(label);
+            const activate = (event: Event): void => {
+                event.preventDefault();
+                event.stopPropagation();
+                update(menu.next(container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue()));
+            };
+            item.addEventListener('click', activate);
+            item.addEventListener('keydown', (event: KeyboardEvent) => {
+                if (event.key === 'Enter' || event.key === ' ') activate(event);
+            });
+            panel.appendChild(item);
+            this.lShapeCropMenuItems.push(item);
+        }
+        refresh();
+
+        // 映像枠が BML ブラウザへ移った・戻った時に、切り取りを当て直す (BML 中は切り取らない)
+        this.lShapeCropMedia = media;
+        this.lShapeCropPlacementHandler = (): void => this.applyLShapeCrop();
+        media.addEventListener(DATA_BROADCASTING_VIDEO_PLACEMENT_EVENT, this.lShapeCropPlacementHandler);
+        this.applyLShapeCrop();
+    }
+
+    /** 切り取りの設定メニュー・映像への適用・イベントを外す。映像の要素は元の値へ戻す。 */
+    private destroyLShapeCrop(): void {
+        this.clearLShapeCropStyle();
+        for (const item of this.lShapeCropMenuItems) item.remove();
+        this.lShapeCropMenuItems = [];
+        if (this.lShapeCropMedia !== null && this.lShapeCropPlacementHandler !== null) {
+            this.lShapeCropMedia.removeEventListener(DATA_BROADCASTING_VIDEO_PLACEMENT_EVENT, this.lShapeCropPlacementHandler);
+        }
+        this.lShapeCropMedia = null;
+        this.lShapeCropPlacementHandler = null;
+    }
+
+    /**
+     * 保存されている切り取り設定を映像へ当てる。
+     * 当てるのは、映像が DPlayer 内 (データ放送の BML ブラウザへ移っていない) にあり、切り取りが有効なときだけ。
+     * それ以外は、前に当てた変換を外すだけにする。
+     */
+    private applyLShapeCrop(): void {
+        const dp = this.dp as any;
+        const media = this.lShapeCropMedia;
+        const videoWrap = dp?.template?.videoWrap as HTMLElement | undefined;
+        const video = dp?.video as HTMLElement | undefined;
+        const setting = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue();
+        const transform = resolveLShapeCropTransform({
+            enabled: setting.isEnableLShapeCrop === true,
+            ratio: setting.lShapeCropRatio,
+            direction: setting.lShapeCropDirection,
+        });
+        const inDPlayer = media !== null && videoWrap !== undefined && media.parentElement === videoWrap;
+
+        // 映像を含む直下の要素 (video と、その Deinterlacer 等のラッパー)。字幕・コメントの canvas は対象外
+        let target: HTMLElement | null = null;
+        if (transform !== null && inDPlayer && media !== null && video !== undefined) {
+            let node: HTMLElement | null = video;
+            while (node !== null && node.parentElement !== media) node = node.parentElement;
+            target = node;
+        }
+
+        if (target === null || media === null) {
+            this.clearLShapeCropStyle();
+            return;
+        }
+        if (this.lShapeCropTarget !== null && this.lShapeCropTarget !== target) this.clearLShapeCropStyle();
+        target.style.transformOrigin = '0 0';
+        target.style.transform = transform ?? '';
+        media.style.overflow = 'hidden';
+        this.lShapeCropTarget = target;
+    }
+
+    /** 当てた切り取りの変換を外す (映像枠の overflow も元へ戻す) */
+    private clearLShapeCropStyle(): void {
+        if (this.lShapeCropTarget !== null) {
+            this.lShapeCropTarget.style.transform = '';
+            this.lShapeCropTarget.style.transformOrigin = '';
+            this.lShapeCropTarget = null;
+            if (this.lShapeCropMedia !== null) this.lShapeCropMedia.style.overflow = '';
+        }
     }
 
     /**
@@ -2543,6 +2692,7 @@ export default abstract class BaseVideo extends Vue {
      * DPlayer インスタンスを破棄する
      */
     protected destroyPlayer(preserveRecordedJikkyo: boolean = false): void {
+        this.destroySceneSearchControls();
         this.destroyPlayerRestartControl();
         this.isCommentMuteDisposed = true;
         window.removeEventListener('storage', this.onCommentMuteSettingsStorage);
@@ -2558,6 +2708,7 @@ export default abstract class BaseVideo extends Vue {
         this.qualityPanelOpenObserver?.disconnect();
         this.qualityPanelOpenObserver = null;
         this.destroyStatisticsMenu();
+        this.destroyLShapeCrop();
         this.destroyExtraHotkeys();
         if (this.screenshotButton !== null && this.screenshotClickHandler !== null) {
             this.screenshotButton.removeEventListener('click', this.screenshotClickHandler, true);
@@ -2593,6 +2744,23 @@ export default abstract class BaseVideo extends Vue {
 
         this.dp.destroy();
         this.dp = null;
+    }
+
+    /** Install recording-wide scene search UI on this player's seek bar. */
+    protected installSceneSearchControls(sceneSearch: apid.VideoSceneSearch | null): void {
+        this.destroySceneSearchControls();
+        if (sceneSearch === null || this.dp === null) return;
+        this.sceneSearchControlsCleanup = attachDPlayerSceneSearchControls(
+            this.dp as any,
+            sceneSearch,
+            () => this.getDuration(),
+            position => this.setCurrentTime(position, false),
+        );
+    }
+
+    private destroySceneSearchControls(): void {
+        this.sceneSearchControlsCleanup?.();
+        this.sceneSearchControlsCleanup = null;
     }
 
     /**
@@ -2712,6 +2880,11 @@ export default abstract class BaseVideo extends Vue {
         const isCurrentPlayer = (): boolean => this.dp === dp;
         // <video> の状態 (待機・停止・エラー・落としたフレーム) を、アプリ内ログへ残す
         attachMediaElementLog((dp as unknown as { video?: HTMLMediaElement }).video, 'media');
+
+        // 画質切替では DPlayer が <video> を作り直すため、L 字の切り取りを新しい要素へ当て直す
+        dp.on('quality_end', () => {
+            if (isCurrentPlayer()) this.applyLShapeCrop();
+        });
 
         // 時刻更新
         dp.on('timeupdate', () => {
@@ -2894,6 +3067,15 @@ export default abstract class BaseVideo extends Vue {
      */
     protected onLoadeddata(): void {
         this.$emit('loadeddata');
+    }
+
+    protected getVirtualTimelinePaused(): boolean {
+        return this.dp?.video.paused ?? true;
+    }
+
+    protected canSeekInVirtualTimelineSource(time: number): boolean {
+        const duration = this.dp?.video.duration ?? NaN;
+        return Number.isFinite(duration) && time >= 0 && time <= duration;
     }
 
     /**

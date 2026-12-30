@@ -403,3 +403,50 @@ test('全 source の滞留が上限を超えると最大の枝を区別した理
         LiveStreamSourceManageModel.MAX_TOTAL_BUFFER_BYTES = previous;
     }
 });
+
+for (const [name, sendFirst] of [['一度もデータが来ない', false], ['途中でデータが止まった', true]]) {
+    test(`${name}上流は、次の視聴を待たずに閉じて配信枝を終了する`, async t => {
+        t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: 100000 });
+        const upstreams = [];
+        const { manager } = makeManager(async () => {
+            const stream = new PassThrough();
+            upstreams.push(stream);
+            return stream;
+        });
+        const lease = await manager.acquire(801, 1);
+        let ended = false;
+        lease.stream.on('end', () => {
+            ended = true;
+        });
+        lease.stream.resume();
+        try {
+            if (sendFirst) upstreams[0].write(Buffer.from('ts'));
+            for (let i = 0; i < 9; i++) t.mock.timers.tick(1000);
+            assert.equal(upstreams[0].destroyed, false, '10秒未満の途切れでは閉じない');
+            t.mock.timers.tick(1000);
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(upstreams[0].destroyed, true);
+            assert.equal(ended, true);
+            assert.match(lease.getStats().disconnectReason, /stalled/);
+        } finally {
+            lease.release();
+        }
+    });
+}
+
+test('データが流れ続ける上流は監視で閉じない', async t => {
+    t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: 100000 });
+    const upstream = new PassThrough();
+    const { manager } = makeManager(async () => upstream);
+    const lease = await manager.acquire(802, 1);
+    lease.stream.resume();
+    try {
+        for (let i = 0; i < 30; i++) {
+            upstream.write(Buffer.from('ts'));
+            t.mock.timers.tick(1000);
+        }
+        assert.equal(upstream.destroyed, false);
+    } finally {
+        lease.release();
+    }
+});

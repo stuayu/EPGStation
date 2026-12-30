@@ -1,7 +1,7 @@
 <template>
     <v-main>
         <TitleBar
-            :title="typeof $route.query.channelId === 'undefined' ? guideState.getTitle(guideType) : guideState.getSingleStationTitle()"
+            :title="viewportTitle"
             :needsTitleClickEvent="true"
             v-on:click="onTitle"
         >
@@ -59,8 +59,11 @@ import TimeLine from '@/components/guide/TimeLine.vue';
 import TimeScale from '@/components/guide/TimeScale.vue';
 import OnAirSelectStream from '@/components/onair/OnAirSelectStream.vue';
 import TitleBar from '@/components/titleBar/TitleBar.vue';
+import DateUtil from '@/util/DateUtil';
+import { guideViewportDay } from '@/util/GuideViewportDay.mjs';
 import container from '@/model/ModelContainer';
 import ISocketIOModel, { ProgramUpdatePayload } from '@/model/socketio/ISocketIOModel';
+import IEdcbApiModel from '@/model/api/edcb/IEdcbApiModel';
 import IReminderApiModel from '@/model/api/reminder/IReminderApiModel';
 import IGuideState, { FetchGuideOption } from '@/model/state/guide/IGuideState';
 import IScrollPositionState from '@/model/state/IScrollPositionState';
@@ -68,13 +71,14 @@ import ISnackbarState from '@/model/state/snackbar/ISnackbarState';
 import { IGuideSizeSettingStorageModel } from '@/model/storage/guide/IGuideSizeSettingStorageModel';
 import IToruState from '@/model/state/toru/IToruState';
 import { IToruDisplaySettingStorageModel } from '@/model/storage/toru/IToruDisplaySettingStorageModel';
-import { ToruGuideDisplayMode } from '@/util/ToruDisplayTypes';
+import { ToruCountDisplayMode, ToruGuideDisplayMode } from '@/util/ToruDisplayTypes';
 import { ISettingStorageModel, ISettingValue } from '@/model/storage/setting/ISettingStorageModel';
 import GuideRouteUtil from '@/util/GuideRouteUtil';
 import UaUtil from '@/util/UaUtil';
 import { isOfflineStartup, isOfflineApiCacheUnavailable } from '@/util/OfflineStartup';
 import Util from '@/util/Util';
 import { shouldShowOfflineNoData } from '../../../src/util/OfflineUxUtil';
+import { shouldShowEdcbControl } from '@/util/EdcbViewUtil';
 import { debounce } from 'lodash';
 import { Component, Vue, Watch, toNative } from 'vue-facing-decorator';
 import type { RouteLocationNormalized as Route } from 'vue-router';
@@ -121,10 +125,14 @@ class Guide extends Vue {
     private toruState: IToruState = container.get<IToruState>('IToruState');
     private toruDisplaySetting: IToruDisplaySettingStorageModel = container.get<IToruDisplaySettingStorageModel>('IToruDisplaySettingStorageModel');
     private reminderApi: IReminderApiModel = container.get<IReminderApiModel>('IReminderApiModel');
+    private edcbApi: IEdcbApiModel = container.get<IEdcbApiModel>('IEdcbApiModel');
+    private edcbMarkTimer: ReturnType<typeof setInterval> | null = null;
+    private isEdcbMarkEnabled: boolean = false;
     // socket.io の通知はメソッドで受ける (クラスフィールドのコールバックだと this が Vue インスタンスにならず、画面へ反映されない)
     public onUpdateStatus(): void {
         this.guideState.updateReserves();
         void this.updateReminderIndicators();
+        void this.updateEdcbIndicators();
     }
 
     /**
@@ -176,6 +184,15 @@ class Guide extends Vue {
     public onUpdateToruDisplayMode(mode: string): void {
         const value = mode as ToruGuideDisplayMode;
         this.guideState.setToruDisplayMode(value);
+        const countMode = this.toruDisplaySetting.getSavedValue().countMode as ToruCountDisplayMode;
+        this.guideState.setToruCountDisplayMode(countMode === 'local' ? 'local' : 'national');
+    }
+
+    /** 別タブで集計範囲が変わったときも番組表を再描画する */
+    public onToruDisplaySettingStorageChange(event: StorageEvent): void {
+        if (event.key !== this.toruDisplaySetting.getStorageKey()) return;
+        const mode = this.toruDisplaySetting.getSavedValue().countMode;
+        this.guideState.setToruCountDisplayMode(mode === 'local' ? 'local' : 'national');
     }
 
     /**
@@ -196,6 +213,36 @@ class Guide extends Vue {
             await this.toruState.refreshAll();
             // 無効状態や照合不能を含め、現在のキャッシュを番組表へ部分反映する。
             this.applyToruCounts(this.guideState.getProgramIds());
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
+    /**
+     * EDCB で予約している番組の印を出し始める。EDCB の操作が許可されているときだけ。EDCB 側の予約の変化にも追従するよう
+     * 一定間隔で更新する (サーバー側は更新通知で入れ替えるキャッシュなので軽い)。失敗しても番組表は壊さない
+     */
+    private async startEdcbIndicators(): Promise<void> {
+        try {
+            if (shouldShowEdcbControl(await this.edcbApi.getStatus()) === false) return;
+        } catch (err) {
+            console.error(err);
+
+            return;
+        }
+        this.isEdcbMarkEnabled = true;
+        await this.updateEdcbIndicators();
+        this.edcbMarkTimer = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden === true) return;
+            void this.updateEdcbIndicators();
+        }, 60 * 1000);
+    }
+
+    private async updateEdcbIndicators(): Promise<void> {
+        if (this.isEdcbMarkEnabled === false) return; // 許可されていない (開始前を含む)
+        try {
+            const reserves = (await this.edcbApi.getControlReserves()).reserves;
+            this.guideState.setEdcbProgramIds(reserves.filter(item => item.enabled === true && item.programId !== null).map(item => item.programId as number));
         } catch (err) {
             console.error(err);
         }
@@ -231,6 +278,7 @@ class Guide extends Vue {
     private programBaseWidth: number = 140;
     private programBaseHeight: number = 180;
 
+    private viewportDay: number | null = null;
     private scrollAnimationFrame: number | null = null;
 
     private windowResizeCallback = debounce(() => {
@@ -241,6 +289,13 @@ class Guide extends Vue {
 
     private isiOS: boolean = false;
     public isLoadingMore: boolean = false;
+
+    get viewportTitle(): string {
+        const single = typeof this.$route.query.channelId !== 'undefined';
+        const title = single ? this.guideState.getSingleStationTitle() : this.guideState.getTitle(this.guideType, false);
+        const timestamp = this.viewportDay ?? this.guideState.getStartAt();
+        return timestamp > 0 ? title + DateUtil.format(DateUtil.getJaDate(new Date(timestamp)), ' MM/dd(w)') : title;
+    }
 
     get darkClassList(): any {
         return {
@@ -266,6 +321,7 @@ class Guide extends Vue {
         this.settingValue = this.setting.getSavedValue();
         this.isiOS = UaUtil.isiOS();
         void this.updateReminderIndicators();
+        void this.startEdcbIndicators();
 
         // リサイズイベント追加
         window.addEventListener('resize', this.windowResizeCallback, false);
@@ -278,7 +334,9 @@ class Guide extends Vue {
 
         // トル数: 表示モードと変更通知、復帰時の取り直し
         this.guideState.setToruDisplayMode(this.toruDisplaySetting.getSavedValue().guide);
+        this.guideState.setToruCountDisplayMode(this.toruDisplaySetting.getSavedValue().countMode ?? 'national');
         this.toruState.addChangeListener(this.onToruChanged);
+        window.addEventListener('storage', this.onToruDisplaySettingStorageChange);
         document.addEventListener('visibilitychange', this.onVisibilityChange, false);
 
         if (UaUtil.isiOS() === true) {
@@ -289,6 +347,10 @@ class Guide extends Vue {
     }
 
     public beforeUnmount(): void {
+        if (this.edcbMarkTimer !== null) {
+            clearInterval(this.edcbMarkTimer);
+            this.edcbMarkTimer = null;
+        }
         // リサイズイベント追加
         window.removeEventListener('resize', this.windowResizeCallback, false);
 
@@ -298,6 +360,7 @@ class Guide extends Vue {
         this.socketIoModel.offUpdateProgram(this.onUpdateProgramUpdated);
         this.socketIoModel.offConnect(this.onSocketConnect);
         this.toruState.removeChangeListener(this.onToruChanged);
+        window.removeEventListener('storage', this.onToruDisplaySettingStorageChange);
         document.removeEventListener('visibilitychange', this.onVisibilityChange, false);
 
         if (this.pendingRefreshTimer !== null) {
@@ -340,8 +403,8 @@ class Guide extends Vue {
             return;
         }
 
-        const scroller = (this.$refs.programs as InstanceType<typeof GuideScroller> | undefined)?.$el as HTMLElement | undefined;
-        if (typeof scroller === 'undefined') return;
+        const scroller = this.getScrollerElement();
+        if (scroller === null) return;
         const elapsedMinutes = (now - startAt) / 60 / 1000;
         const top = Math.max(0, (elapsedMinutes - 30) * (this.programBaseHeight / 60));
         scroller.scrollTo({ top, behavior: 'smooth' });
@@ -370,17 +433,13 @@ class Guide extends Vue {
         (this.$refs.channels as HTMLElement).scrollLeft = element.scrollLeft;
         (this.$refs.times as HTMLElement).scrollTop = element.scrollTop;
 
-        // スクロールバーサイズ
-        const scrollBarLeft = element.offsetWidth - element.clientWidth;
-        const scrollBarTop = element.offsetHeight - element.clientHeight;
-
-        // iOS 端末で scroll 値がマイナス or 要素より大きい場合に描画を更新するとブルブルすためスクロール値を見る
+        // 1 局だけなど横方向にスクロールできない場合も、scrollLeft = 0 は正常。
+        // iOS の弾性スクロールだけを除くため、推定した番組表の寸法ではなく実際のスクロール範囲を使う。
+        const maxScrollLeft = Math.max(0, element.scrollWidth - element.clientWidth);
+        const maxScrollTop = Math.max(0, element.scrollHeight - element.clientHeight);
         if (
             this.isiOS === false ||
-            (element.scrollLeft >= 0 &&
-                element.scrollTop >= 0 &&
-                element.scrollLeft <= this.programBaseWidth * this.guideState.getChannelsLength() - element.offsetWidth + scrollBarLeft &&
-                element.scrollTop <= this.programBaseHeight * this.guideState.getTimesLength() - element.offsetHeight + scrollBarTop)
+            (element.scrollLeft >= 0 && element.scrollLeft <= maxScrollLeft && element.scrollTop >= 0 && element.scrollTop <= maxScrollTop)
         ) {
             this.scheduleScrollUpdate();
         }
@@ -508,9 +567,9 @@ class Guide extends Vue {
 
         // 取り直しでスクロール位置が飛ばないように退避しておく
         const generation = this.guideRenderGeneration;
-        const scroller = this.$refs.programs as InstanceType<typeof GuideScroller> | undefined;
-        const left = scroller?.$el.scrollLeft ?? 0;
-        const top = scroller?.$el.scrollTop ?? 0;
+        const scroller = this.getScrollerElement();
+        const left = scroller?.scrollLeft ?? 0;
+        const top = scroller?.scrollTop ?? 0;
         try {
             const isCurrent = await this.guideState.fetchGuide(this.createFetchGuideOption());
             if (isCurrent !== true || generation !== this.guideRenderGeneration || !this.$refs.programs) return;
@@ -522,10 +581,11 @@ class Guide extends Vue {
             if (generation !== this.guideRenderGeneration) return;
             this.$nextTick(() => {
                 if (generation !== this.guideRenderGeneration) return;
-                const target = this.$refs.programs as InstanceType<typeof GuideScroller> | undefined;
-                if (typeof target === 'undefined') return;
-                target.$el.scrollLeft = left;
-                target.$el.scrollTop = top;
+                const target = this.getScrollerElement();
+                if (target === null) return;
+                target.scrollLeft = left;
+                target.scrollTop = top;
+                this.setDisplayRange();
             });
         } catch (err) {
             if (generation !== this.guideRenderGeneration) return;
@@ -544,6 +604,7 @@ class Guide extends Vue {
         }
         this.isLoading = true;
         this.guideState.clearDate();
+        this.viewportDay = null;
         this.$nextTick(async () => {
             if (generation !== this.guideRenderGeneration) return;
             this.setSizeSetting();
@@ -847,6 +908,8 @@ class Guide extends Vue {
             return;
         }
 
+        const day = guideViewportDay(this.guideState.getStartAt(), scroller.scrollTop, this.programBaseHeight, this.guideState.getTimesLength());
+        if (day !== this.viewportDay) this.viewportDay = day;
         this.guideState.setDisplayRange({
             baseWidth: this.programBaseWidth,
             baseHeight: this.programBaseHeight,
@@ -989,6 +1052,16 @@ $window-width: 600px
             &.has-reminder
                 .guide-reminder-icon
                     display: block
+            &.has-edcb
+                &::after
+                    content: ''
+                    position: absolute
+                    inset: 0
+                    z-index: 2
+                    border: 2px dashed var(--edcb-reserved-outline, #c00025)
+                    pointer-events: none
+                .guide-edcb-mark
+                    display: block
             position: absolute
             max-width: var(--channel-width)
             min-width: var(--channel-width)
@@ -1036,6 +1109,18 @@ $window-width: 600px
                 top: 2px
                 font-size: 14px
                 line-height: 1
+            .guide-edcb-mark
+                display: none
+                position: absolute
+                right: 2px
+                bottom: 2px
+                padding: 0 3px
+                border-radius: 3px
+                background: rgb(var(--v-theme-primary))
+                color: #fff
+                font-size: 10px
+                font-weight: bold
+                line-height: 14px
             > div
                 pointer-events: none
             &.following
@@ -1060,27 +1145,35 @@ $window-width: 600px
 
             .description
                 white-space: pre-wrap
-            /* トル数: 色・アイコン・数値で示す。セル全体の背景色は変えない */
+            /* トル数: 時刻の行の右端に薄く出し、多い番組だけ色と太字にする。セルの背景色は変えない */
             .toru
-                display: flex
-                align-items: center
-                gap: 2px
-                font-weight: bold
-                line-height: 1.1
+                float: right
+                padding: 0 3px
+                border-radius: 3px
+                font-size: 0.9em
+                font-weight: normal
+                line-height: 1.3
                 white-space: nowrap
-                overflow: hidden
+                font-variant-numeric: tabular-nums
+                opacity: 0.7
                 .toru-icon
-                    font-size: 1.1em
-                &.toru-level-many .toru-icon
-                    color: #1e88e5
-                &.toru-level-so-many .toru-icon
-                    color: #ef6c00
-                &.toru-level-festival .toru-icon
-                    color: #c62828
-            &.toru-popular
-                box-shadow: inset 4px 0 0 #ef6c00
+                    margin-right: 2px
+                .toru-unit
+                    font-size: 0.8em
+                /* ジャンルの背景色に埋もれないよう、多い番組は白地に濃い色で出す */
+                &.toru-level-many, &.toru-level-so-many, &.toru-level-festival
+                    background-color: rgba(255, 255, 255, 0.92)
+                    font-weight: bold
+                    opacity: 1
+                &.toru-level-many
+                    color: #9a5b10
+                &.toru-level-so-many
+                    color: #b83a22
+                &.toru-level-festival
+                    color: #c2184b
 
         &.is-dark
+            --edcb-reserved-outline: #ff666d
             .item
                 border: 1px solid #443737
                 color: #f3f3f3

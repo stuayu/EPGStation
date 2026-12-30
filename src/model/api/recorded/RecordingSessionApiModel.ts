@@ -1,4 +1,13 @@
-import { inject, injectable } from 'inversify';
+import { previewConfigured } from '../../service/playback/ContinuationPreviewConfig';
+import { inject, injectable, optional } from 'inversify';
+import IRecordedDB from '../../db/IRecordedDB';
+import IConfiguration from '../../IConfiguration';
+import { inspectRecordingContinuation } from '../../operator/recording/RecordingContinuationInspection';
+import {
+    parseContinuationPlan,
+    parseContinuationIdentity,
+    continuationOrdinal,
+} from '../../operator/recording/RecordingContinuationPlan';
 import * as apid from '../../../../api';
 import IRecordingSessionDB from '../../db/IRecordingSessionDB';
 import IRecordingSessionApiModel from './IRecordingSessionApiModel';
@@ -7,7 +16,11 @@ import StrUtil from '../../../util/StrUtil';
 
 @injectable()
 export default class RecordingSessionApiModel implements IRecordingSessionApiModel {
-    constructor(@inject('IRecordingSessionDB') private recordingSessionDB: IRecordingSessionDB) {}
+    constructor(
+        @inject('IRecordingSessionDB') private recordingSessionDB: IRecordingSessionDB,
+        @inject('IRecordedDB') @optional() private readonly recordedDB?: IRecordedDB,
+        @inject('IConfiguration') @optional() private readonly configuration?: IConfiguration,
+    ) {}
 
     /**
      * 録画 ID に紐づくセッションと接続試行を取得する
@@ -89,7 +102,69 @@ export default class RecordingSessionApiModel implements IRecordingSessionApiMod
         const session = await this.recordingSessionDB.findById(sessionId);
         if (session === null) return null;
         const attempts = await this.recordingSessionDB.findAttemptsBySessionId(sessionId);
+        let continuationPrimaryCandidate = false;
+        let continuation: apid.RecordingResultDetail['continuation'];
+        let continuations: apid.RecordingResultDetail['continuations'];
+        if (this.recordedDB !== undefined && session.recordedId !== null && session.recordedId !== undefined) {
+            try {
+                const rows = await this.recordedDB.findRecordingContinuations(session.recordedId, session.id);
+                const items: NonNullable<apid.RecordingResultDetail['continuations']> = [];
+                for (const row of rows) {
+                    const plan = parseContinuationPlan(row.planJson);
+                    if (
+                        plan.recordedId !== session.recordedId ||
+                        plan.sessionId !== session.id ||
+                        plan.reserveId !== session.reserveId ||
+                        row.segmentNo !== continuationOrdinal(plan) ||
+                        !['planned', 'opened', 'closed'].includes(row.state)
+                    )
+                        throw new Error('InvalidContinuationIndex');
+                    if (row.state !== 'planned') parseContinuationIdentity(row.identityJson ?? '');
+                    const size = Number(row.observedSize);
+                    if (row.state === 'closed' && (!Number.isSafeInteger(size) || size <= 0 || size % 188 !== 0))
+                        throw new Error('InvalidContinuationSize');
+                    if (row.segmentNo !== items.length + 2) throw new Error('InvalidContinuationOrdinal');
+                    const item: NonNullable<apid.RecordingResultDetail['continuation']> = {
+                        segmentNo: row.segmentNo,
+                        state: row.state,
+                        destinationName: plan.destinationName,
+                        folder: plan.folder,
+                        createdAt: plan.createdAt,
+                        observedSize: row.state === 'closed' ? size : undefined,
+                    };
+                    items.push(item);
+                }
+                // NASの照合は総時間を延ばさないため最新断片1件のみ。以前の断片は索引情報だけ返す。
+                const latest = items.at(-1);
+                if (latest && this.configuration !== undefined && session.state === 'FINISHED') {
+                    const config = this.configuration.getConfig();
+                    latest.inspection = await inspectRecordingContinuation(
+                        rows[rows.length - 1],
+                        config,
+                        config.recording?.storageProbeTimeoutMs,
+                    );
+                }
+                if (rows.length > 0) {
+                    const primaryPlan = parseContinuationPlan(rows[0].planJson);
+                    continuationPrimaryCandidate =
+                        primaryPlan.primaryDevice !== undefined && primaryPlan.primaryInode !== undefined;
+                }
+                continuations = items;
+                continuation = latest;
+            } catch {
+                /* index unavailable: do not guess from the recording result */
+            }
+        }
         return {
+            continuation,
+            continuations,
+            continuationPrimaryCandidate,
+            continuationReadEnabled:
+                process.platform !== 'win32' &&
+                this.configuration?.getConfig().recording?.storageContinuationReadEnabled === true,
+            continuationPreviewEnabled: previewConfigured(this.configuration?.getConfig()) ? true : undefined,
+            continuationMergeEnabled:
+                this.configuration?.getConfig().recording?.storageContinuationMergeEnabled === true,
             session: this.toResultSession(session),
             attempts: attempts.map(attempt => ({
                 id: attempt.id,

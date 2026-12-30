@@ -1,6 +1,7 @@
 /** ContentDirectory のオブジェクト ID の解釈結果 */
 export type DlnaObject =
     | { kind: 'root' }
+    | { kind: 'diag' }
     | { kind: 'live' }
     | { kind: 'recorded' }
     | { kind: 'recorded-regions' }
@@ -40,6 +41,7 @@ const parsePositiveInteger = (text: string): number | null => {
 export const parseDlnaObjectId = (objectId: string): DlnaObject | null => {
     if (objectId === '0') return { kind: 'root' };
     if (objectId === 'live') return { kind: 'live' };
+    if (objectId === 'diag') return { kind: 'diag' };
     if (objectId === 'recorded') return { kind: 'recorded' };
     if (objectId === 'recorded-regions') return { kind: 'recorded-regions' };
     const liveType = /^live-type-(gr|bs|cs|sky|other)$/.exec(objectId);
@@ -55,8 +57,9 @@ export const parseDlnaObjectId = (objectId: string): DlnaObject | null => {
     if (recordedItem !== null) {
         const channelId = parsePositiveInteger(recordedItem[2]);
         const videoFileId = parsePositiveInteger(recordedItem[3]);
-        return channelId === null || videoFileId === null ? null :
-            { kind: 'recorded-region-item', region: recordedItem[1], channelId, videoFileId };
+        return channelId === null || videoFileId === null
+            ? null
+            : { kind: 'recorded-region-item', region: recordedItem[1], channelId, videoFileId };
     }
     const recordedChannel = /^recorded-region-channel-([a-z_]{1,32})-([0-9]{1,16})$/.exec(objectId);
     if (recordedChannel !== null) {

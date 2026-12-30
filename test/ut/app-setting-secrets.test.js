@@ -68,6 +68,45 @@ test('system settings encrypt secrets, mask responses, and preserve masked updat
     assert.equal((await model.get()).metadata.annict.token, '********1234');
 });
 
+test('AI provider API keys in the config overlay are encrypted and masked in settings responses', async () => {
+    const configModel = {
+        getConfig: () => ({ featureFlags: { systemSettings: true } }),
+        getFileConfig: () => ({ aiAssist: { naturalSearch: { enabled: false } } }),
+        getRawFileConfig: () => ({}),
+        getOverlay: () => ({}),
+    };
+    const db = makeDB();
+    const crypto = new SecretCrypto(configuration);
+    const model = new AppSettingApiModel(
+        configModel,
+        db,
+        crypto,
+        makeHistoryDB(),
+        makeIpc(),
+        { apply: async () => {} },
+        { load: async () => {} },
+    );
+    await model.update({ config: { aiAssist: { naturalSearch: { enabled: true, apiKey: 'provider-key-secret' } } } });
+
+    assert.match(db.stored.config.aiAssist.naturalSearch.apiKey, /^enc:v2:/);
+    const encryptedKey = db.stored.config.aiAssist.naturalSearch.apiKey;
+    assert.equal(crypto.decrypt(encryptedKey), 'provider-key-secret');
+    const response = await model.get();
+    assert.equal(response.config.aiAssist.naturalSearch.apiKey, '********');
+    assert.equal(JSON.stringify(response).includes('provider-key-secret'), false);
+
+    await model.update({
+        config: {
+            aiAssist: {
+                naturalSearch: { enabled: true, apiKey: '********' },
+                maxCallsPerDay: 30,
+            },
+        },
+    });
+    assert.equal(db.stored.config.aiAssist.naturalSearch.apiKey, encryptedKey);
+    assert.equal(crypto.decrypt(db.stored.config.aiAssist.naturalSearch.apiKey), 'provider-key-secret');
+});
+
 test('system settings rejects access while feature is disabled', async () => {
     const model = new AppSettingApiModel(
         { getConfig: () => ({ featureFlags: { systemSettings: false } }) },

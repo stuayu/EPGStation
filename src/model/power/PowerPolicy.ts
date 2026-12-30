@@ -34,8 +34,28 @@ export interface PowerDecision {
  * @return 休止可否と復帰予定
  */
 export function decidePowerAction(config: PowerPolicyConfig, activity: PowerActivity, now: number): PowerDecision {
-    if (config.enabled !== true || config.afterRecording === 'none') {
+    if (config.enabled !== true || !['standby', 'hibernate', 'shutdown'].includes(config.afterRecording)) {
         return { shouldSuspend: false, reason: 'disabled', wakeAt: null };
+    }
+    const counts = [
+        activity.recordingCount,
+        activity.recordingPreparationCount,
+        activity.encodeRunningCount,
+        activity.encodeWaitingCount,
+        activity.liveStreamCount,
+        activity.recordedStreamCount,
+    ];
+    if (
+        !Number.isFinite(now) ||
+        !Number.isFinite(activity.idleSinceAt) ||
+        activity.idleSinceAt > now ||
+        !counts.every(value => Number.isSafeInteger(value) && value >= 0) ||
+        ![config.idleMinutes, config.minGapMinutes, config.wakeBeforeSec].every(
+            value => Number.isFinite(value) && value >= 0,
+        ) ||
+        (activity.nextReservationAt !== null && !Number.isFinite(activity.nextReservationAt))
+    ) {
+        return { shouldSuspend: false, reason: 'unknown-activity', wakeAt: null };
     }
     if (
         activity.recordingCount > 0 ||
@@ -53,7 +73,10 @@ export function decidePowerAction(config: PowerPolicyConfig, activity: PowerActi
     }
     const wakeAt =
         activity.nextReservationAt === null ? null : activity.nextReservationAt - config.wakeBeforeSec * 1000;
-    if (activity.nextReservationAt !== null && activity.nextReservationAt - now < config.minGapMinutes * 60_000) {
+    if (
+        activity.nextReservationAt !== null &&
+        activity.nextReservationAt - now < Math.max(config.minGapMinutes * 60_000, config.wakeBeforeSec * 1000 + 1000)
+    ) {
         return { shouldSuspend: false, reason: 'reservation-too-soon', wakeAt };
     }
     return { shouldSuspend: true, reason: 'idle', wakeAt };
@@ -69,7 +92,7 @@ export function buildPowerCommand(
     platform: NodeJS.Platform,
     action: PowerAction,
 ): { command: string; args: string[] } | null {
-    if (action === 'none') return null;
+    if (!['linux', 'win32'].includes(platform) || !['standby', 'hibernate', 'shutdown'].includes(action)) return null;
     if (platform === 'win32') {
         if (action === 'standby') return { command: 'rundll32.exe', args: ['powrprof.dll,SetSuspendState', '0,1,0'] };
         if (action === 'hibernate') return { command: 'shutdown.exe', args: ['/h'] };

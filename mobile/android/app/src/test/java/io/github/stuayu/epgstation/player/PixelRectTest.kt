@@ -38,12 +38,18 @@ class PixelRectTest {
     @Test
     fun fitKeepsAspectInWiderRect() {
         // 2000x924 の矩形に 16:9 を収める → 高さいっぱい、左右に余白
-        assertEquals(PixelRect(178, 0, 1643, 924), fitRectToAspect(PixelRect(0, 0, 2000, 924), 16.0 / 9.0))
+        assertEquals(
+            PixelRect(178, 0, 1643, 924),
+            fitRectToAspect(PixelRect(0, 0, 2000, 924), 16.0 / 9.0),
+        )
     }
 
     @Test
     fun fitKeepsAspectInTallerRect() {
-        assertEquals(PixelRect(10, 20 + 156, 640, 360), fitRectToAspect(PixelRect(10, 20, 640, 672), 16.0 / 9.0))
+        assertEquals(
+            PixelRect(10, 20 + 156, 640, 360),
+            fitRectToAspect(PixelRect(10, 20, 640, 672), 16.0 / 9.0),
+        )
     }
 
     @Test

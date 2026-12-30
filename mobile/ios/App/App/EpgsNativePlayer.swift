@@ -140,7 +140,8 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     }
     DispatchQueue.main.async { [weak self] in
       guard let self = self else { return }
-      AppLog.shared.add(.info, "player", "load path=\(path) position=\(position) autoplay=\(autoplay)")
+      AppLog.shared.add(
+        .info, "player", "load path=\(path) position=\(position) autoplay=\(autoplay)")
       let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: [cookie]])
       let host = self.attachHostView()
       self.session?.release()
@@ -181,8 +182,11 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
         call.reject("WebView is not available")
         return
       }
-      if self.lastRect.map({ $0.x != x || $0.y != y || $0.width != width || $0.height != height }) ?? true {
-        AppLog.shared.add(.debug, "player", "setRect x=\(Int(x)) y=\(Int(y)) w=\(Int(width)) h=\(Int(height))")
+      if self.lastRect.map({ $0.x != x || $0.y != y || $0.width != width || $0.height != height })
+        ?? true
+      {
+        AppLog.shared.add(
+          .debug, "player", "setRect x=\(Int(x)) y=\(Int(y)) w=\(Int(width)) h=\(Int(height))")
       }
       self.lastRect = (x, y, width, height)
       self.applyRect(to: host)
@@ -500,7 +504,8 @@ extension EpgsNativePlayer: AVPictureInPictureControllerDelegate {
     _ pictureInPictureController: AVPictureInPictureController,
     failedToStartPictureInPictureWithError error: Error
   ) {
-    AppLog.shared.add(.error, "pip", "failedToStart \((error as NSError).domain)/\((error as NSError).code)")
+    AppLog.shared.add(
+      .error, "pip", "failedToStart \((error as NSError).domain)/\((error as NSError).code)")
   }
 
   func pictureInPictureControllerWillStopPictureInPicture(

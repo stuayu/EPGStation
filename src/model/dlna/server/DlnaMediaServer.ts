@@ -5,6 +5,7 @@ import DlnaMediaStreamer from './DlnaMediaStreamer';
 import DlnaSoapController from './DlnaSoapController';
 import DlnaStreamLimiter from './DlnaStreamLimiter';
 import IDlnaLibrary from './IDlnaLibrary';
+import IDlnaDtcpSource from './IDlnaDtcpSource';
 import { DlnaNetworkInterfaceInfo, DlnaServedAddress, selectServedAddresses } from './DlnaNetworkAddress';
 import DlnaSsdpResponder, { DlnaScheduler, DlnaSsdpSocket } from './DlnaSsdpResponder';
 
@@ -17,6 +18,22 @@ export interface DlnaMediaServerSettings {
 
 export interface DlnaMediaServerDependencies {
     library: IDlnaLibrary;
+    /** DTCP-IP 保護配信 (任意。準備ができているときだけ録画に暗号化 res を足す) */
+    dtcpSource?: IDlnaDtcpSource;
+    /** 診断用: 要求の詳細をログへ出す */
+    trace?: boolean;
+    /** ライブの TS へ表 (番組情報・ロゴなど) を差し込むか。既定 true */
+    liveSi?: boolean;
+    /** DTCP-IP が使えるときにも、暗号化なしの res を一覧へ出すか。既定 false */
+    showUnencrypted?: boolean;
+    /** ライブの TS から覚えた表 (番組情報・ロゴなど) の保存先。省略時は保存しない */
+    siCachePath?: string;
+    /** 配信する SI を 1 サービスだけの TS の形に整えるか。既定 true */
+    liveSiNormalize?: boolean;
+    /** 配信する SI の形 (sit: Panasonic と同じ部分 TS、broadcast: 放送波の SI)。既定 sit */
+    liveSiFormat?: 'sit' | 'broadcast';
+    /** 機器記述へ DMS-1.50 / JLabs SERVER-1.0 の宣言を足す (REGZA の互換確認用)。既定 false */
+    compatDeclarations?: boolean;
     createHttpServer: () => http.Server;
     createSsdpSocket: () => DlnaSsdpSocket;
     listInterfaces: () => DlnaNetworkInterfaceInfo[];
@@ -74,10 +91,20 @@ export default class DlnaMediaServer {
             return 0;
         }
 
-        const soap = new DlnaSoapController(new DlnaContentDirectory(this.deps.library), this.deps.systemUpdateId);
+        const directory = new DlnaContentDirectory(
+            this.deps.library,
+            this.deps.dtcpSource,
+            this.deps.trace === true,
+            this.deps.showUnencrypted === true,
+        );
+        const soap = new DlnaSoapController(directory, this.deps.systemUpdateId, this.deps.dtcpSource);
         const streamer = new DlnaMediaStreamer({
             library: this.deps.library,
             limiter: this.sharedSlots,
+            liveSi: this.deps.liveSi,
+            siCachePath: this.deps.siCachePath,
+            liveSiNormalize: this.deps.liveSiNormalize,
+            liveSiFormat: this.deps.liveSiFormat,
         });
 
         this.streamer = streamer;
@@ -165,6 +192,9 @@ export default class DlnaMediaServer {
                         friendlyName: settings.friendlyName,
                         soap,
                         streamer,
+                        compatDeclarations: this.deps.compatDeclarations === true,
+                        trace:
+                            this.deps.trace === true ? (message: string) => this.deps.log('info', message) : undefined,
                     }),
                 );
                 this.deps.log('info', `DLNA MediaServer listening on ${address}:${actualPort}`);

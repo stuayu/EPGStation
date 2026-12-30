@@ -9,7 +9,10 @@ export default interface IScheduleApiModel {
         option: apid.RuleSearchOption,
         isHalfWidth: boolean,
         limit?: number,
-        toru?: Pick<apid.ScheduleSearchOption, 'toruSort' | 'toruRegionId' | 'toruGroupId'>,
+        toru?: Pick<
+            apid.ScheduleSearchOption,
+            'toruSort' | 'toruDisplayMode' | 'toruRegionId' | 'toruGroupId' | 'onAirOnly'
+        >,
     ): Promise<apid.ScheduleProgramItem[]>;
     getLiveAudioTracks(channelId: apid.ChannelId): Promise<apid.VideoAudioTrack[]>;
 }

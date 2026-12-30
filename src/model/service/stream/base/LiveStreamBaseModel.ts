@@ -33,6 +33,8 @@ import { LiveStreamInfo } from './IStreamBaseModel';
 import StreamBaseModel from './StreamBaseModel';
 import ILiveStreamSourceManageModel, { LiveStreamSourceLease } from '../manager/ILiveStreamSourceManageModel';
 import LiveTsHealthMonitor from '../health/LiveTsHealthMonitor';
+import DiskSpaceUtil from '../../../../util/DiskSpaceUtil';
+import LiveTimeshiftPolicy from '../util/LiveTimeshiftPolicy';
 
 @injectable()
 export default abstract class LiveStreamBaseModel
@@ -72,6 +74,8 @@ export default abstract class LiveStreamBaseModel
     private eitPresentStore: IEitPresentStore;
     // 複数音声トラック分解モードで実際に使われたロール (音声 1 本のみなら null のまま)
     private multiTrackRoles: Fmp4PackagerTrackRole[] | null = null;
+    private liveTimeshiftEnabled = false;
+    private liveTimeshiftCommand: string | null = null;
 
     constructor(
         @inject('IConfiguration') configure: IConfiguration,
@@ -107,12 +111,52 @@ export default abstract class LiveStreamBaseModel
      * fragmented MP4 を標準出力 (pipe:1) へ書き出すコマンドとみなす
      */
     private isMemoryHLS(): boolean {
+        const command = this.liveTimeshiftCommand ?? this.processOption?.cmd;
         return (
             this.getStreamType() === 'LiveHLS' &&
             this.processOption !== null &&
-            typeof this.processOption.cmd !== 'undefined' &&
-            this.processOption.cmd.includes('%streamFileDir%') === false
+            typeof command !== 'undefined' &&
+            command.includes('%streamFileDir%') === false
         );
+    }
+
+    /**
+     * 設定された場合だけ、既知の disk HLS コマンドを有限の巻き戻し窓へ切り替える。
+     * 空き容量が不足・取得不能なら既存コマンドを使い続ける。
+     */
+    private async prepareLiveTimeshift(): Promise<void> {
+        if (
+            this.processOption === null ||
+            typeof this.processOption.cmd === 'undefined' ||
+            this.processOption.audioOnly !== undefined ||
+            this.processOption.disableLiveTimeshift === true
+        ) {
+            return;
+        }
+        const minutes = LiveTimeshiftPolicy.resolveMinutes(this.config.liveTimeshiftMinutes);
+        if (minutes === 0) return;
+
+        const command = LiveTimeshiftPolicy.buildDiskCommand(this.processOption.cmd, minutes);
+        if (command === null) return;
+
+        try {
+            await this.checkStreamDir();
+            const availableBytes = await DiskSpaceUtil.getAvailable(this.config.streamFilePath);
+            if (LiveTimeshiftPolicy.hasEnoughFreeSpace(minutes, availableBytes) === false) {
+                this.log.stream.warn(
+                    `live HLS timeshift disabled: stream directory has less than ${
+                        LiveTimeshiftPolicy.MIN_FREE_BYTES / (1024 * 1024 * 1024)
+                    } GiB free or capacity is unavailable`,
+                );
+                return;
+            }
+            this.liveTimeshiftEnabled = true;
+            this.liveTimeshiftCommand = command;
+            this.log.stream.info(`live HLS timeshift enabled: ${minutes} minutes`);
+        } catch (err: unknown) {
+            this.log.stream.warn('live HLS timeshift disabled: stream directory capacity check failed');
+            this.log.stream.debug(err);
+        }
     }
 
     /**
@@ -154,7 +198,7 @@ export default abstract class LiveStreamBaseModel
         // 副音声の選び方が変わる (置換前の cmd で判定する。%TSREADEX% は下で消える)
         const commandTemplate =
             this.processOption.audioOnly === undefined
-                ? this.processOption.cmd
+                ? (this.liveTimeshiftCommand ?? this.processOption.cmd)
                 : buildAudioOnlyCommand({
                       input: 'live',
                       audioTrack: this.processOption.audioTrack,
@@ -171,7 +215,10 @@ export default abstract class LiveStreamBaseModel
         // 音声トラック指定・フィルタ (%DUALMONOMODE% / %AUDIOMAP% / %AUDIOFILTER%) を展開する
         cmd = AudioTrackUtil.replacePlaceholders(
             cmd,
-            this.processOption.audioTrack,
+            AudioTrackUtil.resolveForDiskHls(
+                this.processOption.audioTrack,
+                this.getStreamType() === 'LiveHLS' && this.isMemoryHLS() === false,
+            ),
             this.config.audioBoost,
             'ts',
             isNormalizedByTsreadex,
@@ -257,6 +304,9 @@ export default abstract class LiveStreamBaseModel
         if (this.processOption === null) {
             throw new Error('ProcessOptionIsNull');
         }
+
+        // 既定 0 の場合は容量確認も行わず、従来の in-memory LL-HLS 経路を維持する。
+        if (this.getStreamType() === 'LiveHLS') await this.prepareLiveTimeshift();
 
         // HLS stream ディレクトリ使用準備 (in-memory モードではディスクを一切使わない)
         if (this.getStreamType() === 'LiveHLS' && this.isMemoryHLS() === false) {
@@ -781,6 +831,11 @@ export default abstract class LiveStreamBaseModel
         }
 
         return info;
+    }
+
+    /** Timeshift 用のディスク HLS を実際に使ったかを開始 API へ返す。 */
+    public isLiveTimeshiftEnabled(): boolean {
+        return this.liveTimeshiftEnabled;
     }
 
     protected abstract getStreamType(): 'LiveStream' | 'LiveHLS';

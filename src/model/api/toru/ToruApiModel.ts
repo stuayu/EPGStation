@@ -10,6 +10,9 @@ import IScheduleApiModel from '../schedule/IScheduleApiModel';
 import { IToruCountModel } from '../../torne/IToruCountModel';
 import IToruCountManageModel from '../../torne/IToruCountManageModel';
 import IToruApiModel from './IToruApiModel';
+import { rankingBroadcastKey } from './RankingBroadcastKey';
+import { compareStationScale, StationScaleTarget } from '../../../util/StationScaleUtil';
+import { reservationSummary } from './ReservationSummary';
 
 @injectable()
 export default class ToruApiModel implements IToruApiModel {
@@ -55,7 +58,7 @@ export default class ToruApiModel implements IToruApiModel {
             );
             if (item === null) return [];
             return item &&
-                (regionId === undefined || item.regionId === regionId) &&
+                (regionId === undefined || count.regions.includes(regionId)) &&
                 (groupId === undefined || item.groupId === groupId)
                 ? [item]
                 : [];
@@ -193,7 +196,8 @@ export default class ToruApiModel implements IToruApiModel {
                 recordedByProgram.get(program.id) ?? [],
             ),
         }));
-        if (query.groupBroadcasts === true) rows = groupRankingBroadcasts(rows);
+        if (query.groupBroadcasts === true)
+            rows = groupRankingBroadcasts(rows, query.toruDisplayMode === 'local', channelsById);
         if (reservationFilter !== null)
             rows = rows.filter(row => {
                 const reservations = row.broadcasts?.map(broadcast => broadcast.reservation) ?? [row.reservation];
@@ -202,17 +206,28 @@ export default class ToruApiModel implements IToruApiModel {
                 );
             });
         const sort = query.sort === 'toruCount' || query.sort === 'startAt' ? query.sort : 'popularity';
+        const localMode = query.toruDisplayMode === 'local';
+        const countValue = (toru: apid.ToruCountItem | null): number =>
+            toru === null ? -1 : localMode ? (toru.localCount ?? toru.count) : toru.count;
+        const ratioValue = (toru: apid.ToruCountItem | null): number => {
+            if (toru === null) return -1;
+            return localMode
+                ? toru.localRatio !== undefined
+                    ? (toru.localRatio ?? -1)
+                    : (toru.ratio ?? -1)
+                : (toru.ratio ?? -1);
+        };
         rows.sort((a, b) => {
             if (sort === 'toruCount')
                 return (
-                    (b.toru?.count ?? -1) - (a.toru?.count ?? -1) ||
+                    countValue(b.toru) - countValue(a.toru) ||
                     a.program.startAt - b.program.startAt ||
                     a.program.id - b.program.id
                 );
             if (sort === 'startAt') return a.program.startAt - b.program.startAt || a.program.id - b.program.id;
             return (
-                (b.toru?.ratio ?? -1) - (a.toru?.ratio ?? -1) ||
-                (b.toru?.count ?? -1) - (a.toru?.count ?? -1) ||
+                ratioValue(b.toru) - ratioValue(a.toru) ||
+                countValue(b.toru) - countValue(a.toru) ||
                 a.program.startAt - b.program.startAt ||
                 a.program.id - b.program.id
             );
@@ -275,6 +290,11 @@ export default class ToruApiModel implements IToruApiModel {
         return {
             programId: program.id,
             count: count.count,
+            stationCount: count.stationCount,
+            localCount: count.localCount,
+            localHighlightBase: count.localHighlightBase ?? null,
+            localRatio: count.localRatio ?? null,
+            localPopularityLevel: count.localPopularityLevel ?? 'normal',
             highlightBase: count.highlightBase,
             ratio: count.ratio,
             popularityLevel: count.popularityLevel,
@@ -290,7 +310,9 @@ export default class ToruApiModel implements IToruApiModel {
             const cachePath = 'data/toru-cache.json';
             const stat = await fs.promises.stat(cachePath);
             if (stat.mtimeMs <= this.cacheMtime) return;
-            if (this.toru.restoreCache(await fs.promises.readFile(cachePath, 'utf8'))) this.cacheMtime = stat.mtimeMs;
+            this.toru.restoreCache(await fs.promises.readFile(cachePath, 'utf8'));
+            // Unsupported old schemas are also remembered until the file changes. Otherwise every request rereads it.
+            this.cacheMtime = stat.mtimeMs;
         } catch (_error) {
             /* cache unavailable */
         }
@@ -325,34 +347,6 @@ function groupForType(type?: string): 1 | 2 | 5 | null {
     if (type === 'CS') return 5;
     return null;
 }
-function reservationSummary(reserves: any[], recorded: any[]): apid.ToruReservationSummary {
-    const completedRecords = recorded.filter(row => !row.isRecording && row.recordingStatus === 'completed');
-    const hasUnconfirmedRecording = recorded.some(row => !row.isRecording && row.recordingStatus !== 'completed');
-    const status: apid.ToruReservationStatus = recorded.some(row => row.isRecording)
-        ? 'recording'
-        : reserves.some(row => row.isConflict)
-          ? 'conflict'
-          : reserves.some(row => row.isSkip)
-            ? 'skipped'
-            : reserves.some(row => row.isOverlap)
-              ? 'duplicate'
-              : completedRecords.length > 0
-                ? 'recorded'
-                : reserves.some(row => row.ruleId !== null)
-                  ? 'rule'
-                  : reserves.length > 0
-                    ? 'manual'
-                    : hasUnconfirmedRecording
-                      ? 'unknown'
-                      : 'unreserved';
-    return {
-        status,
-        reserveIds: reserves.map(row => row.id),
-        recordedIds: recorded.map(row => row.id),
-        ruleId: reserves.find(row => row.ruleId !== null)?.ruleId ?? undefined,
-    };
-}
-
 function reservationCategory(status: apid.ToruReservationStatus): string {
     if (status === 'manual' || status === 'rule' || status === 'recorded' || status === 'recording') return 'reserved';
     return status;
@@ -365,7 +359,14 @@ type RankingRow = {
     broadcasts?: RankingRow[];
 };
 
-function groupRankingBroadcasts(rows: RankingRow[]): RankingRow[] {
+function groupRankingBroadcasts(
+    rows: RankingRow[],
+    localMode: boolean,
+    channelsById: ReadonlyMap<number, StationScaleTarget>,
+): RankingRow[] {
+    const compareStation = (a: RankingRow, b: RankingRow): number =>
+        compareStationScale(channelsById.get(a.program.channelId), channelsById.get(b.program.channelId)) ||
+        a.program.channelId - b.program.channelId;
     const groups = new Map<string, RankingRow[]>();
     for (const row of rows) {
         const key = rankingBroadcastKey(row.program);
@@ -381,31 +382,20 @@ function groupRankingBroadcasts(rows: RankingRow[]): RankingRow[] {
             result.push(...group);
             continue;
         }
-        const ordered = [...group].sort(compareRankingCount);
-        const representative = ordered[0];
+        // 表示する局は一番大規模な局、順位に使うトル数は集約した局の中の最大値
+        const stations = [...group].sort(compareStation);
+        const mostRecorded = [...group].sort((a, b) => compareRankingCount(a, b, localMode))[0];
         result.push({
-            ...representative,
-            toru: representative.toru,
-            broadcasts: [...group].sort(
-                (a, b) => a.program.startAt - b.program.startAt || a.program.channelId - b.program.channelId,
-            ),
+            ...stations[0],
+            toru: mostRecorded.toru,
+            broadcasts: stations.sort((a, b) => a.program.startAt - b.program.startAt || compareStation(a, b)),
         });
     }
     return result;
 }
 
-function rankingBroadcastKey(program: Program): string {
-    const name = normalizeBroadcastText(program.name);
-    const description = normalizeBroadcastText(program.description ?? '');
-    const extended = normalizeBroadcastText(program.extended ?? '');
-    if (description === '' && extended === '') return JSON.stringify([program.id]);
-    return JSON.stringify([name, description, extended, program.genre1, program.startAt, program.endAt]);
-}
-
-function normalizeBroadcastText(value: string): string {
-    return value.normalize('NFKC').replace(/\s+/g, ' ').trim();
-}
-
-function compareRankingCount(a: RankingRow, b: RankingRow): number {
-    return (b.toru?.count ?? -1) - (a.toru?.count ?? -1) || a.program.channelId - b.program.channelId;
+function compareRankingCount(a: RankingRow, b: RankingRow, localMode: boolean): number {
+    const countA = localMode ? (a.toru?.localCount ?? a.toru?.count ?? -1) : (a.toru?.count ?? -1);
+    const countB = localMode ? (b.toru?.localCount ?? b.toru?.count ?? -1) : (b.toru?.count ?? -1);
+    return countB - countA || a.program.channelId - b.program.channelId;
 }

@@ -59,6 +59,7 @@
                                 ></v-select>
                             </div>
                             <div class="text-caption text-medium-emphasis mb-3">競合時の扱い: 許可した欠け方の範囲で競合を許容します。優先度で下位の予約を押し出す設定もできます。</div>
+                            <v-checkbox v-model="manualReserveState.reserveOption.recordAllServices" label="全サービスを録画する" hint="物理チャンネルの全 TS を保存します。program 取得モードとは併用できません。" persistent-hint density="compact" hide-details="auto"></v-checkbox>
                             <v-select class="finish-command-input" v-model="finishCommandName" :items="finishCommandItems" label="録画後コマンド" clearable></v-select>
                         </SearchOptionRow>
                     </v-expansion-panel-text>

@@ -82,27 +82,32 @@ class WidgetSettingsForm extends Vue {
         return WIDGET_SETTINGS_SCHEMA[this.kind];
     }
 
+    /** 保存値で省略された項目も、カード本体と同じ正規化済みの値を表示する。表示だけでは保存しない。 */
+    private get displayValues(): Record<string, unknown> {
+        return normalizeWidgetSettings(this.kind, this.modelValue) as unknown as Record<string, unknown>;
+    }
+
     public numberValue(key: string): number | null {
-        const value = (this.modelValue as unknown as Record<string, unknown>)[key];
+        const value = this.displayValues[key];
         return typeof value === 'number' ? value : null;
     }
 
     public textValue(key: string): string {
-        const value = (this.modelValue as unknown as Record<string, unknown>)[key];
+        const value = this.displayValues[key];
         return typeof value === 'string' ? value : '';
     }
 
     public booleanValue(key: string): boolean {
-        return (this.modelValue as unknown as Record<string, unknown>)[key] === true;
+        return this.displayValues[key] === true;
     }
 
     public selectValue(key: string): string | number | null {
-        const value = (this.modelValue as unknown as Record<string, unknown>)[key];
+        const value = this.displayValues[key];
         return typeof value === 'string' || typeof value === 'number' ? value : null;
     }
 
     public multiValue(key: string): (string | number)[] {
-        const value = (this.modelValue as unknown as Record<string, unknown>)[key];
+        const value = this.displayValues[key];
         return Array.isArray(value) ? (value as (string | number)[]) : [];
     }
 

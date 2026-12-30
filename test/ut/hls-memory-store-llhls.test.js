@@ -535,3 +535,22 @@ test('録画済みで取得位置が進まなくても、安全弁の上限を�
     assert.notEqual(store.getSegment(1, 50), null);
     assert.notEqual(store.getSegment(1, 449), null);
 });
+
+test('late join and unselected audio keep a bounded live window without changing the playlist', () => {
+    const store = new HLSMemoryStoreModel(logger);
+    for (const role of ['v', 'a1']) {
+        store.create(1, 'live', role);
+        store.setInit(1, Buffer.from('init'), role);
+        for (let i = 0; i < 48; i++) {
+            store.addSegment(1, Buffer.from([i]), 1, role);
+            if (role === 'v' && i >= 6) store.getSegment(1, i, role);
+        }
+        const kept = Array.from({length: 48}, (_, i) => store.getSegment(1, i, role) !== null);
+        assert.ok(kept.filter(Boolean).length <= 24);
+        assert.equal(kept[23], false);
+        assert.ok(kept.slice(-6).every(Boolean));
+        if (role === 'a1') assert.equal(kept[24], true);
+        assert.equal(store.getPlaylist(1, role).match(/#EXTINF:/g).length, 6);
+        assert.equal(store.isPlaylistRequestTooOld(1, 0, role), true);
+    }
+});

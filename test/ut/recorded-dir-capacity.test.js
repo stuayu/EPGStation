@@ -239,3 +239,32 @@ test('保存先シミュレーションの見積もり長に予約マージン�
     assert.equal(result.reservedEstimatedSize.A, 3_000_000);
     assert.equal(result.firstInsufficientReserve, null);
 });
+
+test('個別放送波のビットレートはNW系にも適用し、全体上書きを優先する',()=>{
+    const config=resolveStorageFallbackConfig({storageBitrateGRMbps:10,storageBitrateBSMbps:22});
+    assert.equal(estimateRecordingDataBytes(1000,'NW8',config),1250000);
+    assert.equal(estimateRecordingDataBytes(1000,'BS',config),2750000);
+    assert.equal(estimateRecordingDataBytes(1000,'CS',config),2500000);
+    assert.equal(estimateRecordingDataBytes(1000,'BS',resolveStorageFallbackConfig({storageBitrateBSMbps:22,storageFallbackBitrateMbps:8})),1000000);
+});
+test('同一filesystemの別ディレクトリでは容量を重複して見積もらない',()=>{
+    const result=simulateRecordedDirCapacity([
+        {id:1,startAt:0,endAt:5000,channelType:'GR'},
+        {id:2,startAt:5000,endAt:10000,channelType:'GR'},
+    ],[
+        {dir:dir('A'),freeBytes:8000000,filesystemKey:'device:1'},
+        {dir:dir('B'),freeBytes:8000000,filesystemKey:'device:1'},
+        {dir:dir('C'),freeBytes:7000000,filesystemKey:'device:2'},
+    ],noMargin({overrideBitrate:8000000}));
+    assert.deepEqual(result.reservedEstimatedSize,{A:5000000,B:0,C:5000000});
+});
+test('余裕領域は録画ごとに消費せず、保存先固有の残容量閾値も尊重する',()=>{
+    const cfg=noMargin({overrideBitrate:8000000,marginBytes:3000000});
+    const result=simulateRecordedDirCapacity([
+        {id:1,startAt:0,endAt:1000,channelType:'GR'},
+        {id:2,startAt:1000,endAt:2000,channelType:'GR'},
+    ],[{dir:{...dir('A'),limitThreshold:10},freeBytes:6000000},{dir:dir('B'),freeBytes:6000000}],cfg);
+    assert.equal(result.reservedEstimatedSize.A,0);
+    assert.equal(result.reservedEstimatedSize.B,2000000);
+    assert.equal(result.firstInsufficientReserve,null);
+});

@@ -604,3 +604,27 @@ test('planner は Gガイドの補完番組を未定尺予約の次番組とし�
     assert.equal(await run(null), 0);
     assert.equal(await run('gguide'), 1);
 });
+
+test('同種・同優先度の後登録優先は planner と legacy で一貫する', async () => {
+    for (const scheduler of ['planner', 'legacy']) {
+        for (const samePriorityOrder of ['earlier', 'later']) {
+            const model = makeModel({}, { config: { reservation: { scheduler, samePriorityOrder } } });
+            model.setTuners([{ index: 0, name: 'tuner', types: ['GR'] }]);
+            const input = [makeReserve({ id: 1, updateTime: 1, channel: '13', priority: 3 }),
+                makeReserve({ id: 2, updateTime: 2, channel: '14', priority: 3 })];
+            const result = await model.createReserves(input);
+            assert.equal(result.find(r => r.id === 1).isConflict, samePriorityOrder === 'later');
+            assert.equal(result.find(r => r.id === 2).isConflict, samePriorityOrder === 'earlier');
+        }
+    }
+});
+
+test('チューナー一覧を交換した場合、消失した放送波・重複IDを残さない', async () => {
+    const model = makeModel();
+    model.setTuners([{ index: 0, types: ['GR'] }]);
+    assert.equal((await model.getBroadcastStatus()).GR, true);
+    model.setTuners([{ index: 9, types: ['BS'] }, { index: 9, types: ['GR'] }, { index: -1, types: ['GR'] }]);
+    const status = await model.getBroadcastStatus();
+    assert.equal(status.GR, false);
+    assert.equal(status.BS, true);
+});

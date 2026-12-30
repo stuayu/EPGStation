@@ -148,6 +148,18 @@ namespace AudioTrackUtil {
     };
 
     /**
+     * ディスクへ書く HLS 向けの音声指定へ直す。
+     *
+     * ディスク HLS は映像と音声を 1 つの fMP4 にまとめて出すため、'all' で 2 本の音声を map すると
+     * hls.js が宣言する音声 1 本と合わず、Chrome が初期化セグメントを拒んで再生できない
+     * (ライブの巻き戻しで実機確認)。主音声 1 本にする。
+     */
+    export const resolveForDiskHls = (
+        audioTrack: apid.AudioTrackSpecifier | undefined,
+        isDiskHls: boolean,
+    ): apid.AudioTrackSpecifier | undefined => (isDiskHls === true && audioTrack === 'all' ? 'main' : audioTrack);
+
+    /**
      * 音声トラック指定と音声ブーストを 1 本の -af へまとめる
      * @param audioTrack?: apid.AudioTrackSpecifier
      * @param audioBoost?: unknown

@@ -127,7 +127,7 @@ class SystemStatusWidget extends Vue {
         return {
             key: item,
             title: 'エンコード',
-            detail: `実行中 ${encode.runningItems.length} 件 / 待ち ${encode.waitItems.length} 件`,
+            detail: encode.restoreHeld ? 'キュー復元保留（要確認）' : `実行中 ${encode.runningItems.length} 件 / 待ち ${encode.waitItems.length} 件`,
             icon: 'mdi-cog-play-outline',
             color: 'primary',
         };

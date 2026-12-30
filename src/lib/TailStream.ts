@@ -2,19 +2,11 @@
  * Copyright (c) 2014 Jimb Esser
  * Released under the MIT license
  * http://opensource.org/licenses/mit-license.php
+ *
+ * https://github.com/Jimbly/node-tail-stream を元にした録画追従reader。
  */
-
-/**
- * このソースは https://github.com/Jimbly/node-tail-stream
- * を改変し作成しています。
- */
-
-import * as assert from 'assert';
-import * as fs from 'fs';
-import { Readable, ReadableOptions } from 'stream';
-import ILogger from '../model/ILogger';
-import ILoggerModel from '../model/ILoggerModel';
-import container from '../model/ModelContainer';
+import * as fs from 'node:fs';
+import { Readable, ReadableOptions } from 'node:stream';
 
 export interface TailStreamOption extends ReadableOptions {
     start?: number;
@@ -27,227 +19,122 @@ export const shouldWaitForTailGrowth = (shouldKeepWaiting: boolean, idleMs: numb
 
 class TailStream extends Readable {
     private offset: number;
-    private isClosed: boolean = false;
-    private filePath: string;
-    private readInProgress: boolean = false;
-    private getFdInProgress: boolean = false;
-    private checkIdleTimer: NodeJS.Timeout | null = null;
-    private checkFileTimer: NodeJS.Timeout | null = null;
-    private readPending: number = 0;
-    private fd: number = 0;
+    private handle: fs.promises.FileHandle | null = null;
+    private pending: Promise<Buffer | null> | null = null;
+    private pollTimer: NodeJS.Timeout | null = null;
+    private wakePoll: (() => void) | null = null;
+    private cancelPermission: (() => void) | null = null;
     private idleStartedAt: number | null = null;
     private readonly keepWaiting: () => boolean | Promise<boolean>;
     private readonly maxIdleMs: number;
 
-    private log: ILogger;
-
-    constructor(filename: string, option: TailStreamOption) {
-        super(option);
-
-        this.filePath = filename;
-        this.offset = option.start || 0;
+    constructor(
+        private readonly filename: string,
+        option: TailStreamOption,
+    ) {
+        // closeは実FileHandle解放後に発行する。参照リースはこのcloseを待つ。
+        super({ ...option, autoDestroy: true, emitClose: true });
+        this.offset = option.start ?? 0;
         this.keepWaiting = option.shouldKeepWaiting ?? (() => false);
         this.maxIdleMs = option.maxIdleMs ?? 60000;
-
-        this.log = container.get<ILoggerModel>('ILoggerModel').getLogger();
-
-        this.getFd();
     }
 
-    private getFd(): void {
-        assert.ok(!this.fd);
-        assert.ok(!this.getFdInProgress);
-        this.getFdInProgress = true;
-
-        fs.open(this.filePath, 'r', (err, fd) => {
-            if (this.isClosed) {
-                return;
-            }
-            assert.ok(this.getFdInProgress);
-            this.getFdInProgress = false;
-            if (err) {
-                // file doesn't exist (yet), try later
-                if (this.readPending) {
-                    // and we're inside of a _read call already, start a watcher to be notified
-                    // when it exists
-                    setTimeout(() => {
-                        if (this.isClosed) {
-                            return;
-                        }
-                        this.getFd();
-                    }, 1000);
-                }
-            } else {
-                this.fd = fd;
-                if (this.readPending) {
-                    this.doRead();
-                }
-            }
+    private async waitForGrowth(): Promise<boolean> {
+        const start = this.idleStartedAt ?? (this.idleStartedAt = Date.now());
+        const remaining = this.maxIdleMs - (Date.now() - start);
+        if (this.destroyed || remaining <= 0) return false;
+        // DB状態問い合わせは読み取りfdを保持する理由にしない。destroy/上限で待機を解除する。
+        let deadline: NodeJS.Timeout | undefined;
+        const permission = new Promise<boolean>(resolve => {
+            this.cancelPermission = () => resolve(false);
+            deadline = setTimeout(() => resolve(false), remaining);
         });
-    }
-
-    private doRead(): void {
-        assert.ok(this.fd);
-        assert.ok(this.readPending);
-        assert.ok(!this.readInProgress);
-
-        this.readInProgress = true;
-        fs.fstat(this.fd, (err, stat) => {
-            if (this.isClosed) {
-                return;
-            }
-            assert.ok(this.readInProgress);
-
-            if (err) {
-                this.readInProgress = false;
-                // TODO: retry later, need to verify .fd is valid, check if .ino changed
-                this.debug('error statting', err);
-                this.emit('error', err);
-
-                return;
-            }
-
-            let start = this.offset;
-            const end = stat.size;
-
-            if (end < start) {
-                // file was truncated
-                start = 0;
-            }
-
-            assert.ok(this.readPending);
-            const size = Math.min(this.readPending, end - start);
-            if (size === 0) {
-                // no data, try again later
-                this.debug('no data to read');
-                this.readInProgress = false;
-                this.checkFile(); // ensure we're watching the file
-
-                return;
-            }
-
-            const buffer = new Buffer(size);
-
-            fs.read(this.fd, buffer, 0, size, start, (e, bytesRead, buff) => {
-                if (this.isClosed) {
-                    return;
-                }
-                assert.ok(this.readInProgress);
-                this.readInProgress = false;
-                if (e) {
-                    // Error, stop reading
-                    this.debug('error reading', e);
-
-                    return this.emit('error', e);
-                }
-
-                if (bytesRead === 0) {
-                    // no data, try again later
-                    this.debug('no data read');
-                    this.checkFile(); // ensure we're watching the file
-
-                    return;
-                }
-
-                this.debug('read ' + bytesRead + ' bytes');
-                this.readPending = 0;
-                this.offset = start + bytesRead;
-                // stream will call ._read again later (or immediately) to pump us for more data
-
-                // Make sure if we do not get a ._read call again later, we clean ourselves up
-                assert.ok(!this.checkIdleTimer);
-                this.checkIdleTimer = setTimeout(() => {
-                    this.checkIdle();
-                }, 1000);
-
-                // Must be very last, might recursively call into us!
-                this.push(buff);
-
-                return;
-            });
-        });
-    }
-
-    private checkFile(): void {
-        if (this.checkFileTimer !== null) {
-            return;
+        let allowed: boolean;
+        try {
+            allowed = await Promise.race([Promise.resolve().then(() => this.keepWaiting()), permission]);
+        } finally {
+            if (deadline !== undefined) clearTimeout(deadline);
+            this.cancelPermission = null;
         }
+        if (this.destroyed || !shouldWaitForTailGrowth(allowed, Date.now() - start, this.maxIdleMs)) return false;
+        await new Promise<void>(resolve => {
+            this.wakePoll = resolve;
+            this.pollTimer = setTimeout(
+                () => {
+                    this.pollTimer = null;
+                    this.wakePoll = null;
+                    resolve();
+                },
+                Math.min(1000, Math.max(1, this.maxIdleMs - (Date.now() - start))),
+            );
+        });
+        return !this.destroyed;
+    }
 
-        const stat = fs.statSync(this.filePath);
-        this.checkFileTimer = setTimeout(() => {
-            this.checkFileTimer = null;
-            void (async () => {
+    private async readNext(size: number): Promise<Buffer | null> {
+        while (!this.destroyed) {
+            if (this.handle === null) {
                 try {
-                    const newStat = fs.statSync(this.filePath);
-                    if (newStat.size !== stat.size) {
-                        this.idleStartedAt = null;
-                        this.doRead();
-                    } else if (
-                        shouldWaitForTailGrowth(
-                            await this.keepWaiting(),
-                            Date.now() - (this.idleStartedAt ?? (this.idleStartedAt = Date.now())),
-                            this.maxIdleMs,
-                        )
-                    )
-                        this.checkFile();
-                    else this.close();
-                } catch (error) {
-                    this.destroy(error instanceof Error ? error : new Error(String(error)));
+                    this.handle = await fs.promises.open(this.filename, 'r');
+                } catch (err) {
+                    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+                    if (!(await this.waitForGrowth())) throw err;
+                    continue;
                 }
-            })();
-        }, 1000);
-    }
-
-    private checkIdle(): void {
-        assert.ok(this.checkIdleTimer);
-        this.checkIdleTimer = null;
-        assert.ok(!this.readInProgress && !this.getFdInProgress);
-        // If we get here, we're not reading anything, and haven't been asked to,
-        // stop watching
-        this.debug('timeout expired, closing watcher');
-    }
-
-    public _read(size: number): void {
-        assert.ok(!this.isClosed);
-        assert.ok(!this.readPending);
-        assert.ok(size);
-
-        if (this.checkIdleTimer) {
-            clearTimeout(this.checkIdleTimer);
-            this.checkIdleTimer = null;
-        }
-
-        this.debug('read_pending = ' + size);
-        this.readPending = size;
-        if (!this.fd) {
-            if (this.getFdInProgress) {
-                this.debug('waiting on fd');
-                // Read will trigger read when getFd finishes
-            } else {
-                // last getFd must have failed, try again!
-                this.getFd();
             }
-
-            return;
+            if (this.destroyed) return null;
+            // パスの再statではなく開いたinodeを観測する。
+            const stat = await this.handle.stat();
+            if (!stat.isFile()) throw new Error('TailSourceNotRegularFile');
+            if (stat.size < this.offset) throw new Error('TailSourceTruncated');
+            const count = Math.min(size, stat.size - this.offset);
+            if (count > 0) {
+                const buffer = Buffer.allocUnsafe(count);
+                const { bytesRead } = await this.handle.read(buffer, 0, count, this.offset);
+                if (bytesRead > 0) {
+                    this.offset += bytesRead;
+                    this.idleStartedAt = null;
+                    return buffer.subarray(0, bytesRead);
+                }
+            }
+            if (!(await this.waitForGrowth())) return null;
         }
-        this.doRead();
+        return null;
     }
 
-    private close(): void {
-        this.isClosed = true;
-        this.push(null);
+    public override _read(size: number): void {
+        if (this.pending !== null || this.destroyed) return;
+        const pending = this.readNext(size);
+        this.pending = pending;
+        void pending.then(
+            chunk => {
+                if (this.pending === pending) this.pending = null;
+                if (!this.destroyed) this.push(chunk);
+            },
+            err => {
+                if (this.pending === pending) this.pending = null;
+                this.destroy(err instanceof Error ? err : new Error(String(err)));
+            },
+        );
     }
 
-    private debug(str: string, err?: Error): void {
-        if (err) {
-            this.log.stream.error(str);
-            this.log.stream.error(err);
-        } else {
-            // this.log.stream.debug(str);
-        }
+    public override _destroy(error: Error | null, callback: (error?: Error | null) => void): void {
+        if (this.pollTimer !== null) clearTimeout(this.pollTimer);
+        this.pollTimer = null;
+        this.wakePoll?.();
+        this.wakePoll = null;
+        this.cancelPermission?.();
+        // open/read中なら完了まで待つ。destroy後に返ってきたfdも必ず閉じる。
+        void (async () => {
+            await this.pending?.catch(() => undefined);
+            const handle = this.handle;
+            this.handle = null;
+            if (handle !== null) await handle.close();
+        })().then(
+            () => callback(error),
+            err => callback(error ?? (err instanceof Error ? err : new Error(String(err)))),
+        );
     }
 }
 
-export const createReadStream = (path: string, option: TailStreamOption): TailStream => {
-    return new TailStream(path, option);
-};
+export const createReadStream = (path: string, option: TailStreamOption): TailStream => new TailStream(path, option);

@@ -54,6 +54,16 @@ test('the database connection can never be overridden from the GUI', () => {
     assert.equal(merged.mysql.host, 'localhost');
 });
 
+test('heavy-analysis executable settings remain config.yml-only', () => {
+    assert.equal(CONFIG_OVERLAY_KEYS.has('heavyAnalysis'), false);
+    const merged = mergeConfigOverlay(
+        { ...baseConfig, heavyAnalysis: { d1: { command: 'safe', args: [] } } },
+        { heavyAnalysis: { d1: { command: 'untrusted', args: ['payload'] } } },
+    );
+    assert.equal(merged.heavyAnalysis.d1.command, 'safe');
+    assert.deepEqual(merged.heavyAnalysis.d1.args, []);
+});
+
 test('unknown and empty values are dropped from the overlay', () => {
     assert.deepEqual(sanitizeConfigOverlay({ unknownKey: 1, port: 8080 }), { port: 8080 });
     // null / undefined は「config.yml の値に戻す」の意味なので保存しない

@@ -2,6 +2,7 @@ import { inject, injectable } from 'inversify';
 import ThemeColorUtil from '../../../util/ThemeColorUtil';
 import UaUtil from '../../../util/UaUtil';
 import { DEFAULT_EXTERNAL_PLAYBACK_MPEG2, DEFAULT_EXTERNAL_PLAYBACK_OTHER } from '../../../util/DlnaPlaybackUtil';
+import { DEFAULT_L_SHAPE_CROP_DIRECTION, DEFAULT_L_SHAPE_CROP_RATIO } from '../../../../../src/util/LShapeCropUtil';
 import AbstractStorageBaseModel from '../AbstractStorageBaseModel';
 import IStorageOperationModel from '../IStorageOperationModel';
 import { ISettingStorageModel, ISettingValue } from './ISettingStorageModel';
@@ -38,6 +39,7 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
             isPreferredPlayingOnWeb: UaUtil.isAndroid() !== true && UaUtil.isiOS() !== true,
             isShowTableMode: false,
             isShowDropInfoInsteadOfDescription: false,
+            defaultRecorder: 'epgstation',
             deleteRecordedDefaultValue: false,
             shouldUseRecordedViewURLScheme: true,
             recordedViewURLScheme: null,
@@ -73,10 +75,16 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
             nextUpSeriesSortOrder: 'episodeAsc',
             isShowRecordedAsSeries: false,
             isShowFollowingIndicatorInGuide: true,
+            isShowChannelNumberInGuide: false,
+            channelLogoPreference: 'received',
+            isOnAirCompactView: false,
             useDictionaryEpisodeTitle: true,
             isEnableDataBroadcasting: false,
             isOpenWatchSidePanel: true,
             isWatchVideoCompact: false,
+            isEnableLShapeCrop: false,
+            lShapeCropRatio: DEFAULT_L_SHAPE_CROP_RATIO,
+            lShapeCropDirection: DEFAULT_L_SHAPE_CROP_DIRECTION,
             isUseDocumentPictureInPicture: false,
             isEnableKeyboardShortcut: true,
             watchSidePanelTab: 'program',
@@ -114,9 +122,14 @@ export default class SettingStorageModel extends AbstractStorageBaseModel<ISetti
         return {
             ...saved,
             ...(saved.isEnableKeyboardShortcut === undefined ? { isEnableKeyboardShortcut: true } : {}),
+            ...(saved.channelLogoPreference !== 'received' && saved.channelLogoPreference !== 'bundled' ? { channelLogoPreference: 'received' as const } : {}),
             // 外部録画の既定の再生方式も後から追加した項目。古い保存値に無いときは既定で補う
             ...(saved.externalDlnaPlaybackMpeg2 === undefined ? { externalDlnaPlaybackMpeg2: DEFAULT_EXTERNAL_PLAYBACK_MPEG2 } : {}),
             ...(saved.externalDlnaPlaybackOther === undefined ? { externalDlnaPlaybackOther: DEFAULT_EXTERNAL_PLAYBACK_OTHER } : {}),
+            // L 字の切り取りも後から追加した項目。古い保存値に無いときは既定 (OFF) で補う
+            ...(saved.isEnableLShapeCrop === undefined ? { isEnableLShapeCrop: false } : {}),
+            ...(saved.lShapeCropRatio === undefined ? { lShapeCropRatio: DEFAULT_L_SHAPE_CROP_RATIO } : {}),
+            ...(saved.lShapeCropDirection === undefined ? { lShapeCropDirection: DEFAULT_L_SHAPE_CROP_DIRECTION } : {}),
         };
     }
 

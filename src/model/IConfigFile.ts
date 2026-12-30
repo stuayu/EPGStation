@@ -24,7 +24,7 @@ export interface BackendConfigItem {
     priority?: number;
     // ライブ配信の候補にするか。省略時 true
     useForLive?: boolean;
-    // 録画の切り替えは未実装。省略時 false
+    // 追加バックエンドを録画取得の予備候補に含めるか。既定 Mirakurun は常に先頭。省略時 false
     useForRecording?: boolean;
     // 使う channelId (networkId * 100000 + serviceId) の許可リスト。省略時は全部
     channels?: number[];
@@ -40,6 +40,7 @@ export interface RecordedDirInfo {
     limitThreshold?: number; // 空き容量限界閾値 (MB)
     action?: 'remove' | 'none'; // 空き容量限界値を超えたときの動作
     limitCmd?: string; // 空き容量限界値を超えたときに実行するコマンド
+    mountMarker?: string; // 保存先のマウント確認用ファイル名 (任意)
 }
 
 /**
@@ -73,6 +74,36 @@ export interface PowerConfig {
         windows?: Partial<Record<'standby' | 'hibernate' | 'shutdown' | 'wake', string>>;
         linux?: Partial<Record<'standby' | 'hibernate' | 'shutdown' | 'wake', string>>;
     };
+}
+
+/** Local, opt-in post-recording analysis. Executable settings are config.yml-only. */
+export interface HeavyAnalysisTaskConfig {
+    enabled?: boolean;
+    command?: string;
+    args?: string[];
+}
+
+export interface HeavyAnalysisConfig {
+    /** Local wall-clock run window, start inclusive and end exclusive (HH:mm). */
+    windowStart?: string;
+    windowEnd?: string;
+    /** Defer while a reservation is due within this many minutes. */
+    recordingStartGuardMinutes?: number;
+    /** Maximum active recordings allowed; default 0 means none. */
+    maxActiveRecordings?: number;
+    d1?: HeavyAnalysisTaskConfig;
+    d2?: HeavyAnalysisTaskConfig & {
+        /** ARIB major genre codes eligible for OCR (news=0, information=2 by default). */
+        programGenres?: number[];
+    };
+}
+
+/** Nightly, low-priority backfill for recordings that lack subtitle or scene indexes. */
+export interface AnalysisBackfillConfig {
+    enabled?: boolean;
+    windowStart?: string;
+    windowEnd?: string;
+    maxPerNight?: number;
 }
 
 // 配信コンテナ種別 (LL-HLS は別フェーズで追加予定のためまだ含めない)
@@ -196,6 +227,9 @@ export type NotificationEventType =
     | 'program.starting' // 番組開始前リマインダー
     | 'series.newEpisode' // シリーズ新話追加
     | 'storage.lowSpace' // ディスク残量低下
+    | 'edcb.recordingFailed' // EDCB の録画結果に失敗 (チューナー不足・録画開始に失敗など) が増えた
+    | 'edcb.recordingWarning' // EDCB の録画結果に注意 (一部のみ録画・別フォルダへ保存など) が増えた
+    | 'downloadShare.autoRevoked'
     | 'power.suspending'; // 省電力移行前
 export interface NotificationTargetConfig {
     name: string;
@@ -308,7 +342,11 @@ export interface AmatsukazeConfig {
  * config ファイル形式
  */
 export default interface IConfigFile {
+    heavyAnalysis?: HeavyAnalysisConfig;
+    analysisBackfill?: AnalysisBackfillConfig;
     power?: PowerConfig;
+    // File-only, restart required. Covers ordinary HTTP/HTTPS and their Socket.IO listeners.
+    listenLoopbackOnly?: boolean;
     port?: number;
     socketioPort?: number;
     clientSocketioPort?: number;
@@ -319,6 +357,16 @@ export default interface IConfigFile {
     // 予約スケジューラ。既定は従来の割当方式
     reservation?: {
         scheduler?: 'legacy' | 'planner';
+        samePriorityOrder?: 'earlier' | 'later';
+        tunerHandoffMaxTailLossSec?: number;
+        tunerHandoffEpgTimeoutMs?: number;
+        allowedHeadLossSec?: number;
+        // EIT[p/f] 更新時の予約追従範囲 (分)。既定 15
+        onAirReserveWindowMinutes?: number;
+        // 放送波状態のチャンネル情報による補完キャッシュ (秒)。既定 300
+        broadcastStatusFallbackTtlSec?: number;
+        // 補完取得の応答待ち上限 (ms)。既定 3000
+        broadcastStatusFallbackTimeoutMs?: number;
     };
 
     // しょぼいカレンダー ChID ⇄ Mirakurun networkId/serviceId のマッピング表 (JSON) のパス。
@@ -391,9 +439,20 @@ export default interface IConfigFile {
 
     // event stream が利用できない場合のサービス単位 EPG polling
     epgPolling?: {
+        preserveUncovered?: boolean;
         enabled?: boolean;
         intervalSec?: number;
         maxChannels?: number;
+        requestTimeoutMs?: number;
+        fullRequestTimeoutMs?: number;
+        silentDisconnectThreshold?: number;
+        fullRefreshRetrySec?: number;
+        cycleBudgetMs?: number;
+        silentStreamPollingSec?: number;
+        periodicRefreshStartHour?: number;
+        periodicRefreshEndHour?: number;
+        periodicRefreshWeekdays?: number[];
+        periodicQuietBeforeRecordingSec?: number;
     };
 
     // 過去の番組表データを削除する間隔 (分)。省略時は epgUpdateIntervalTime と同じ
@@ -466,6 +525,34 @@ export default interface IConfigFile {
     // 取り込みフォルダーの設定から外れたときの扱い (既定 keep)。keep: 「設定から外れた」の印を付けて残す / delete: 猶予の後に登録だけを削除する
     importWatchOnDirRemoved?: 'keep' | 'delete';
 
+    // EDCB 連携 (読み取り専用。EDCB へは GET だけを送る)。
+    // 未設定なら EDCB API (/api/edcb/*) は 503 相当のエラーを返す
+    edcb?: {
+        // EDCB サーバのベース URL (例: http://192.168.0.10:5510)。http/https 以外は拒否する
+        url: string;
+        // EDCB の予約を画面に表示するか (既定 false)。表示はクライアントが
+        // GET /api/edcb/reserves の計画を使う
+        showReserves?: boolean;
+        // EDCB の予約を EPGStation に取り込むかを許可するか (既定 false)。
+        // false (未設定含む) では POST /api/edcb/reserves/import が 403 で拒否される
+        allowImport?: boolean;
+        // EDCB の TCP 接続先 (例: tcp://127.0.0.1:4510)。予約の制御 (追加・変更・削除)
+        // でのみ使う。EDCB 側 (EpgTimerSrv) で TCP/IP サーバを有効にする必要がある
+        ctrlUrl?: string;
+        // EDCB の予約の操作 (追加・変更・削除) を許可するか (既定 false)。
+        // true かつ ctrlUrl 設定時だけ /api/edcb/control/* が実行できる。
+        // false (未設定含む) では制御 API は EDCB へ一切接続せず 403 で拒否される
+        allowControl?: boolean;
+        // EDCB のドロップ情報を定期的に EPGStation の録画へ同期する間隔 (分)。
+        // 未設定・0 は無効 (既定)。1 以上で有効 (5〜1440 分に丸める)。手動の同期と同じ処理で、既にある
+        // ドロップ情報は上書きしない。EDCB へは読み取り (GET) しか送らない
+        dropSyncIntervalMin?: number;
+        // EDCB の録画結果に失敗・注意が増えたとき、設定済みの通知先 (notification.targets) へ通知するか (既定 true)。
+        // 通知先が無ければ何もしない。通知先の events に edcb.recordingFailed / edcb.recordingWarning を入れると種類を選べる。
+        // 起動時は過去の結果を通知せず、以降に増えたものだけを通知する
+        notifyRecResults?: boolean;
+    };
+
     // 録画開始のリトライ方針。
     // 前番組の延長 (放送時刻未定) で開始が遅れている場合と、チューナー異常とを分けて扱う
     recording?: {
@@ -473,6 +560,15 @@ export default interface IConfigFile {
         resultRetentionDays?: number;
         // 録画中の上流切断後に同じ録画へ再接続する (既定 true)
         reconnectEnabled?: boolean;
+        reconnectInitialDelayMs?: number;
+        reconnectMaxDelayMs?: number;
+        reconnectJitterPercent?: number;
+        reconnectFirstDataTimeoutMs?: number;
+        reconnectStableMs?: number;
+        reconnectGapLimit?: number;
+        streamSilenceTimeoutMs?: number;
+        streamQualityErrorPercent?: number;
+        writeBackpressureTimeoutMs?: number;
         // 同一チャンネルで続く録画が上流接続を共有する (既定 true)
         shareUpstreamStream?: boolean;
         // programId 予約のストリーム取得方式。既定 service。障害時の切り戻し用に program を残す
@@ -490,6 +586,10 @@ export default interface IConfigFile {
         // その後、長い間隔で再試行する回数と間隔 (既定 27 回 / 60000ms)
         errorRetryCount?: number;
         errorRetryIntervalMs?: number;
+        // 503 のマージン競合特例を開始後に許す時間と短周期再試行間隔 (ms)
+        connectTimeoutMs?: number;
+        tunerBusyGraceMs?: number;
+        tunerBusyRetryIntervalMs?: number;
         // 予約した番組が EIT[p/f] present になるまで録画を始めない (既定 true)。
         // false にすると従来どおりストリームの最初のデータで録画を開始する
         startGateEnabled?: boolean;
@@ -499,12 +599,57 @@ export default interface IConfigFile {
         startGateStartMarginMs?: number;
         // programId 予約で別 event_id が固着した場合の開始期限 (ms)。既定 300000
         hardStartGateTimeoutMs?: number;
+        // 終了時刻未定の計画延長幅 (分)。既定 30
+        undefinedDurationExtensionMinutes?: number;
+        // 計画終了の何秒前から延長を判定するか。既定 60
+        undefinedDurationExtensionLeadSec?: number;
+        // イベントリレーの確認を終了の何秒前に行うか。既定 20
+        eventRelayCheckLeadSec?: number;
+        // イベントリレーの元・先の時刻照合許容差 (分)。既定 180
+        eventRelayTimeToleranceMinutes?: number;
         // 予想録画サイズに対して空きが足りない場合、次の recorded へ振り替えるか。既定 true
         storageFallbackEnabled?: boolean;
+        storageContinuationEnabled?: boolean;
+        externalCommandTimeoutSec?: number;
+        storageContinuationRestartEnabled?: boolean;
+        storageContinuationProgramRestartEnabled?: boolean;
+        storageContinuationReadEnabled?: boolean;
+        storageContinuationPreviewEnabled?: boolean;
+        storageContinuationPreviewRouting?: 'single-service' | 'sticky';
+        storageContinuationMergeEnabled?: boolean;
+        storageContinuationMergeTimeoutSec?: number;
+        storageContinuationDirectory?: string;
+        storageAutoDeleteEnabled?: boolean;
+        storageCapacityLeaseEnabled?: boolean;
+        storageFlushOnClose?: boolean;
+        storageTmpMountMarker?: string;
+        storageTmpRequireCapacity?: boolean;
+        storageTmpFallbackEnabled?: boolean;
+        storagePublishRetryEnabled?: boolean;
+        storagePublishRetryDirectory?: string;
+        storagePublishRetryIntervalSec?: number;
+        // Explicit one-receipt alternate republish; default OFF, mutually exclusive with reclaim/review.
+        storageRepublishEnabled?: boolean;
+        storageRepublishReceiptId?: number;
+        storageRepublishSha256?: string;
+        storageRepublishDestinationDirectory?: string;
+        // 明示指定の1件のみ。0/未設定では回収しない。実行前にhashも一致させる。
+        storageReclaimReceiptId?: number;
+        storageReclaimSha256?: string;
+        storageReclaimEnabled?: boolean;
+        storageReclaimReviewMode?: 'none' | 'retained' | 'missing';
+        dropDetailLogLimit?: number;
         // 予想録画サイズに上乗せする余裕 (MB)。既定 3072
         storageFallbackMarginMB?: number;
         // 予想サイズ計算に使うビットレート (Mbps)。省略時は放送種別ごとの既定値
         storageFallbackBitrateMbps?: number;
+        storageProbeTimeoutMs?: number;
+        storageBitrateGRMbps?: number;
+        storageBitrateBSMbps?: number;
+        storageBitrateCSMbps?: number;
+        storageBitrateSKYMbps?: number;
+        storageBitrateBS4KMbps?: number;
+        storageBitrateCS4KMbps?: number;
         // 予約開始時刻の何秒前からチャンネルを開いて張り付くか。既定 120。負値不可
         prepRecSec?: number;
         // 予約開始時刻の何秒前から実際に録画を開始するか。既定 5。負値不可
@@ -600,6 +745,21 @@ export default interface IConfigFile {
         // 2 人目以降のサインアップ (SSO での新規ユーザー作成) を許可するか。既定 true。
         // 最初にサインアップしたユーザーは自動でシステム管理者になり、以降は一般権限になる
         allowSignUp?: boolean;
+        // 共有リンクは明示 opt-in。管理APIにはローカル管理者認証を必須とする。
+        downloadShare?: {
+            enabled?: boolean;
+            // CF-Connecting-IP を受理する専用プロキシの socket peer IP (完全一致)。
+            trustedProxyIps?: string[];
+            // 自動失効通知は明示 opt-in。URL・IP は通知に含めない。
+            notifyOnAutoRevoke?: boolean;
+            // 全共有リンクの合計帯域 (Mbps)。0 は無制限。
+            maxTotalMbps?: number;
+            // Optional recording/viewing/unknown-load cap. 1–10000 Mbps; omitted disables.
+            busyTotalMbps?: number;
+            loadCluster?: { epoch: string; member: string; members: string[] };
+            // Service 全体の同時転送数 (既定16)。
+            maxTotalConcurrent?: number;
+        };
         // 外部 ID プロバイダ (SSO)。ログイン前に必要なため DB ではなくこちらに書く
         providers?: {
             google?: OAuthProviderConfig;
@@ -709,6 +869,17 @@ export default interface IConfigFile {
         maxTokensLimit?: number;
     };
 
+    // 利用者の明示操作でのみ呼び出す AI 補助。機能ごとに接続先・モデル・有効化を分ける。
+    aiAssist?: {
+        naturalSearch?: AiAssistFeatureConfig;
+        programSummary?: AiAssistFeatureConfig;
+        recordedQuestion?: AiAssistFeatureConfig;
+        maxCallsPerDay?: number;
+        maxInputChars?: number;
+        maxCaptionChars?: number;
+        allowNonAdmin?: boolean;
+    };
+
     // 既存録画の自動メタデータ修復 (SERIES-04)。話数・サブタイトル・放送回が欠落した録画だけを、
     // 情報源 (放送予定・作品辞書) で後から補完する。LLM は使わない。featureFlags.seriesLibrary が有効な場合のみ動く
     seriesRepair?: {
@@ -778,6 +949,8 @@ export default interface IConfigFile {
     };
 
     streamFilePath: string;
+    /** ライブ HLS のディスク巻き戻し保持時間 (分)。0 は従来の in-memory LL-HLS。最大 30 分。 */
+    liveTimeshiftMinutes?: number;
     stream?: {
         live?: {
             ts?: {
@@ -859,5 +1032,38 @@ export default interface IConfigFile {
         friendlyName?: string;
         // 宅内側のローカル IPv4。省略時は安全な候補が一つの場合のみ起動。0.0.0.0 は不可。
         interface?: string | null;
+        // true で DLNA の要求 (経路・Host・UA・SOAP 本文・応答状態) を system.log に出す診断モード。既定 false
+        trace?: boolean;
+        // ライブの TS に、覚えた番組情報・局名・ロゴ・時刻の表を差し込む。既定 true (テレビの番組情報・ロゴ表示を早める)。false で映像をそのまま渡す
+        liveSi?: boolean;
+        // DTCP-IP が使えるときにも、暗号化なしの res を一覧へ出す。既定 false (保護付きだけ)。DTCP-IP が使えないときは、再生できるよう常に出す
+        // liveSi が有効なとき、配信する SDT・EIT を「1 サービスだけの TS」の形に整える (他のサービスを除き、現在の番組を実行中にする)。既定 true
+        liveSiNormalize?: boolean;
+        // liveSi が有効なとき、配信する SI の形。sit (既定) は Panasonic のレコーダーと同じ部分 TS (番組情報を SIT に入れ、NIT・SDT・EIT・時刻を除く)。
+        // broadcast は放送波の SI を整えて渡す (liveSiNormalize が効く)
+        liveSiFormat?: 'sit' | 'broadcast';
+        showUnencrypted?: boolean;
+        // 機器記述へ DMS-1.50 / JLabs SERVER-1.0 の宣言を足す (REGZA で番組情報などが出るかの互換確認用)。既定 false。規格の適合試験は行っていません
+        compatDeclarations?: boolean;
+        // DTCP-IP 保護配信 (Source)。許諾済みの認証情報を環境変数 DTCP_SOURCE_CERTIFICATE / DTCP_SOURCE_PRIVATE_KEY に
+        // 設定したときだけ動く (値は設定ファイルへ書かない)。未設定・失敗時は通常の DLNA 配信だけを続ける。dlna.pythonPath を使う
+        dtcpSource?: {
+            // true で保護配信を開始する。既定 false
+            enabled?: boolean;
+            // テレビへ広告する宅内 IPv4 (DLNA MediaServer の待受と同じアドレス)。必須
+            interface?: string;
+            // AKE (認証) の待受ポート。省略時は空きポート
+            akePort?: number;
+            // 暗号化ストリームの HTTP 待受ポート。省略時は空きポート
+            httpPort?: number;
+        };
     };
+}
+
+export interface AiAssistFeatureConfig {
+    enabled?: boolean;
+    url?: string;
+    model?: string;
+    apiKey?: string;
+    timeoutMs?: number;
 }

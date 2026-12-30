@@ -200,6 +200,7 @@ function authFixture(options = {}) {
                 enabled: options.enabled !== false,
                 allowSignUp: options.allowSignUp,
                 allowAnonymous: options.allowAnonymous,
+                downloadShare: options.downloadShare,
             },
         }),
     };
@@ -430,12 +431,13 @@ test('only playback GET and HEAD endpoints accept a media token in the query', (
     }
 });
 
-test('everything is inert while auth is disabled in config.yml', async () => {
-    const { model } = authFixture({ enabled: false });
+test('ログイン機能は認証無効時に停止し、共有機能の有効状態は画面へ返す', async () => {
+    const { model } = authFixture({ enabled: false, downloadShare: { enabled: true } });
     assert.equal(model.isEnabled(), false);
     const status = await model.getStatus(null);
     assert.equal(status.enabled, false);
     assert.equal(status.user, null);
+    assert.equal(status.downloadShareEnabled, true);
     await assert.rejects(() => model.login('admin', 'password123'), /AuthIsDisabled/);
     await assert.rejects(() => model.setup('admin', 'password123'), /AuthIsDisabled/);
 });

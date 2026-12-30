@@ -1,6 +1,9 @@
-import { BaseEntity, Column, Entity, PrimaryColumn } from 'typeorm';
+import { BaseEntity, Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
 @Entity()
+@Index('IDX_program_startAt', ['startAt'])
+@Index('IDX_program_endAt', ['endAt'])
+@Index('IDX_program_channelId_endAt', ['channelId', 'endAt'])
 export default class Program extends BaseEntity {
     @PrimaryColumn({
         type: 'bigint',

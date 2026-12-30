@@ -41,6 +41,12 @@ export const get: Operation = async (req, res) => {
         if (typeof req.query.tagId !== 'undefined') {
             option.tagId = parseInt(req.query.tagId as any, 10);
         }
+        if (typeof req.query.unwatched !== 'undefined') {
+            option.unwatched = req.query.unwatched as any as boolean;
+        }
+        if (typeof req.query.weekdays !== 'undefined') {
+            option.weekdays = parseInt(req.query.weekdays as any, 10);
+        }
 
         api.responseJSON(res, 200, await recordedApiModel.gets(option));
     } catch (err: unknown) {
@@ -89,6 +95,12 @@ get.apiDoc = {
         },
         {
             $ref: '#/components/parameters/QueryRecordedTagId',
+        },
+        {
+            $ref: '#/components/parameters/QueryUnwatched',
+        },
+        {
+            $ref: '#/components/parameters/QueryWeekdays',
         },
     ],
     responses: {

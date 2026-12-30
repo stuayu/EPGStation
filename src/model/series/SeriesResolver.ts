@@ -1,3 +1,4 @@
+import { hasOneExplicitEpisode, syobocalTitleProof } from './SyobocalEpisodeTitleProof';
 import { inject, injectable } from 'inversify';
 import RecordedSeriesLink from '../../db/entities/RecordedSeriesLink';
 import Series from '../../db/entities/Series';
@@ -908,7 +909,17 @@ export default class SeriesResolver implements ISeriesResolver {
         let episode = null;
         let isNewEpisode = false;
         if (parsed.episodeNumber !== null) {
-            const subTitle = await this.lookupEpisodeTitle(series, parsed.episodeNumber);
+            const subTitle = (await this.lookupEpisodeTitle(series, parsed.episodeNumber))?.trim() || null;
+            const source = parseSeriesInfo(recording.title);
+            const proof =
+                subTitle !== null &&
+                matchMethod === 'syobocal' &&
+                !source.isSpecial &&
+                hasOneExplicitEpisode(recording.title) &&
+                source.episodeNumber === parsed.episodeNumber &&
+                source.seasonNumber === parsed.seasonNumber
+                    ? syobocalTitleProof(series.syobocalTid, parsed.seasonNumber, parsed.episodeNumber)
+                    : null;
             episode = await this.db.findEpisode(series.id, parsed.seasonNumber, parsed.episodeNumber);
             if (!episode) {
                 episode = await this.db.createEpisode({
@@ -916,16 +927,16 @@ export default class SeriesResolver implements ISeriesResolver {
                     seasonNumber: parsed.seasonNumber,
                     episodeNumber: parsed.episodeNumber,
                     episodeLabel: parsed.episodeLabel,
-                    title: subTitle,
+                    title: proof === null ? subTitle : null,
                     airedAt: recording.startAt,
                     createdAt: now,
                     updatedAt: now,
                 });
                 isNewEpisode = true;
-            } else if (episode.title === null && subTitle !== null) {
-                // 辞書の同期前に作られたエピソードにも、後から引けたサブタイトルを埋める (手動の値は上書きしない)
-                await this.db.fillEpisodeMetadata(episode.id, { title: subTitle }, now).catch(() => {});
-                episode = { ...episode, title: subTitle };
+            }
+            if (episode.title === null && subTitle !== null) {
+                const value = proof === null ? { title: subTitle } : { title: subTitle, titleSyobocalKey: proof };
+                await this.db.fillEpisodeMetadata(episode.id, value, now).catch(() => {});
             }
         }
         let airType = parsed.airType;

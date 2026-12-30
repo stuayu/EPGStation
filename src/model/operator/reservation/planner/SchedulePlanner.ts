@@ -62,6 +62,8 @@ export interface SchedulePlannerInput {
     sessions?: SchedulePlannerSession[];
     timing: RecordingTimingConfig;
     previousPlan?: PlannedReservation[];
+    allowedTailLossMs?: number;
+    allowedHeadLossMs?: number;
 }
 
 const ALLOW_END_LACK_MS = 15 * 1000;
@@ -84,6 +86,8 @@ const overlapsInterval = (
  * @return PlannedReservation[]
  */
 export const planSchedule = (input: SchedulePlannerInput): PlannedReservation[] => {
+    const tailLimit = input.allowedTailLossMs ?? ALLOW_END_LACK_MS;
+    const headLimit = input.allowedHeadLossMs ?? ALLOW_END_LACK_MS;
     const tuners = input.tuners.map(tuner => ({
         ...tuner,
         types: tuner.types.length === 0 ? [...SchedulePlanner.CHANNEL_TYPES] : tuner.types,
@@ -127,9 +131,10 @@ export const planSchedule = (input: SchedulePlannerInput): PlannedReservation[] 
         const active = candidates.filter(reserve => overlapsInterval(reserve, start, end, input.timing));
         const groups = new Map<string, SchedulePlannerReservation[]>();
         for (const reserve of active) {
-            const group = groups.get(reserve.channel) ?? [];
+            const key = TunerCompatibilityUtil.physicalChannelKey(reserve);
+            const group = groups.get(key) ?? [];
             group.push(reserve);
-            groups.set(reserve.channel, group);
+            groups.set(key, group);
         }
         const ordered = [...groups.entries()]
             .map(([channel, reservations]) => ({
@@ -251,14 +256,11 @@ export const planSchedule = (input: SchedulePlannerInput): PlannedReservation[] 
         const bounds = lostBounds.get(reserve.id);
         const hasHeadLoss = bounds?.startAt === reserve.startAt;
         const hasTailLoss = bounds?.endAt === reserve.endAt;
-        const shortFullLoss = bounds !== undefined && bounds.endAt - bounds.startAt <= ALLOW_END_LACK_MS;
+        const shortFullLoss = bounds !== undefined && bounds.endAt - bounds.startAt <= tailLimit;
         const policy = reserve.conflictPolicy ?? (reserve.allowEndLack === true ? 'ALLOW_END_LACK' : 'STRICT');
         const allowTail =
-            policy === 'ALLOW_END_LACK' &&
-            hasTailLoss &&
-            (!hasHeadLoss || shortFullLoss) &&
-            lostMs <= ALLOW_END_LACK_MS;
-        const allowHead = policy === 'ALLOW_HEAD_LACK' && hasHeadLoss && !hasTailLoss && lostMs <= ALLOW_END_LACK_MS;
+            policy === 'ALLOW_END_LACK' && hasTailLoss && (!hasHeadLoss || shortFullLoss) && lostMs <= tailLimit;
+        const allowHead = policy === 'ALLOW_HEAD_LACK' && hasHeadLoss && !hasTailLoss && lostMs <= headLimit;
         const allowPartial = policy === 'ALLOW_PARTIAL' && lostMs < reserve.endAt - reserve.startAt;
         const acceptedLoss = lostMs > 0 && (allowTail || allowHead || allowPartial);
         const preempted =

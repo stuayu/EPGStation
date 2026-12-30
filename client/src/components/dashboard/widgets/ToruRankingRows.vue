@@ -53,12 +53,14 @@ import { ToruRankingItem } from '@/model/api/toru/ToruTypes';
 import IGuideProgramDialogState, { ProgramDialogOpenOption } from '@/model/state/guide/IGuideProgramDialogState';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
 import GenreUtil from '@/util/GenreUtil';
-import { toDialogReserve, formatToruCount } from '@/util/ToruDisplayUtil.mjs';
+import { getChannelLogoSrc } from '@/util/ChannelLogoUtil';
+import { toDialogReserve, formatToruCount, resolveToruDisplayValues } from '@/util/ToruDisplayUtil.mjs';
+import { IToruDisplaySettingStorageModel } from '@/model/storage/toru/IToruDisplaySettingStorageModel';
+import { TORU_DISPLAY_SETTING_CHANGE_EVENT, ToruCountDisplayMode } from '@/util/ToruDisplayTypes';
 import {
     dedupeRankingItems,
     formatRankingTimeText,
     isRankingProgramOnAir,
-    maxToruCount,
     resolveProgramProgressPercent,
     resolveRankingChannelLabel,
     resolveToruBarRatio,
@@ -105,9 +107,14 @@ class ToruRankingRows extends Vue {
 
     private channelModel: IChannelModel = container.get<IChannelModel>('IChannelModel');
     private setting: ISettingStorageModel = container.get<ISettingStorageModel>('ISettingStorageModel');
+    private toruDisplaySetting: IToruDisplaySettingStorageModel = container.get<IToruDisplaySettingStorageModel>('IToruDisplaySettingStorageModel');
     private dialog: IGuideProgramDialogState = container.get<IGuideProgramDialogState>('IGuideProgramDialogState');
+    public countMode: ToruCountDisplayMode = 'national';
 
     public created(): void {
+        this.syncCountMode();
+        window.addEventListener(TORU_DISPLAY_SETTING_CHANGE_EVENT, this.syncCountMode);
+        window.addEventListener('storage', this.onStorageChange);
         this.clockTimer = setInterval(() => {
             this.now = Date.now();
         }, 30_000);
@@ -115,41 +122,56 @@ class ToruRankingRows extends Vue {
 
     public beforeUnmount(): void {
         if (this.clockTimer !== null) clearInterval(this.clockTimer);
+        window.removeEventListener(TORU_DISPLAY_SETTING_CHANGE_EVENT, this.syncCountMode);
+        window.removeEventListener('storage', this.onStorageChange);
+    }
+
+    public syncCountMode(): void {
+        this.countMode = this.toruDisplaySetting.getSavedValue().countMode ?? 'national';
+    }
+
+    public onStorageChange(event: StorageEvent): void {
+        if (event.key === this.toruDisplaySetting.getStorageKey()) this.syncCountMode();
     }
 
     /** 表示行。30 秒ごとの時計更新を使い放送中と進捗を再描画する */
     get rows(): RankingRow[] {
         const items = dedupeRankingItems(this.items);
-        const max = this.sort === 'popularity' ? Math.max(0, ...items.map(item => item.toru?.ratio ?? 0)) : maxToruCount(items);
+        const displayValues = items.map(item => resolveToruDisplayValues(item.toru, this.countMode));
+        const max = this.sort === 'popularity'
+            ? Math.max(0, ...displayValues.map(item => item.ratio ?? 0))
+            : Math.max(0, ...displayValues.map(item => item.count ?? 0));
         const now = this.now;
         const isHalfWidth = this.setting.getSavedValue().isHalfWidthDisplayed;
         return items.map(item => {
+            const display = resolveToruDisplayValues(item.toru, this.countMode);
             const channel = this.channelModel.findChannel(item.program.channelId, isHalfWidth);
             const channelName = resolveRankingChannelLabel(item.program.channelId, channel?.name ?? null);
             const timeText = formatRankingTimeText(item.program, now);
             const countText = this.sort === 'popularity'
-                ? (typeof item.toru?.ratio === 'number' ? `人気度 ${item.toru.ratio.toFixed(1)} 倍` : '人気度未取得')
-                : (item.toru === null || item.toru === undefined ? '未取得' : `${formatToruCount(item.toru.count)} トル`);
+                ? (typeof display.ratio === 'number' ? `人気度 ${display.ratio.toFixed(1)} 倍` : '人気度未取得')
+                : (item.toru === null || item.toru === undefined ? '未取得' : `${formatToruCount(display.count)} トル`);
             const genre = item.program.genre1 === undefined || item.program.genre1 === null ? null : GenreUtil.getGenre(item.program.genre1);
             const isOnAir = isRankingProgramOnAir(item.program, now);
-            const logoSrc = channel?.hasLogoData === true && !this.failedLogoIds.includes(channel.id) ? `./api/channels/${channel.id}/logo` : null;
+            const logoSrc = channel?.hasLogoData === true && !this.failedLogoIds.includes(channel.id) ? getChannelLogoSrc(channel.id) : null;
             return {
                 item,
                 channelName,
                 timeText,
                 countText,
-                barRatio: this.sort === 'startAt' ? null : resolveToruBarRatio(this.sort === 'popularity' ? item.toru?.ratio ?? null : item.toru?.count ?? null, max),
+                barRatio: this.sort === 'startAt' ? null : resolveToruBarRatio(this.sort === 'popularity' ? display.ratio : display.count, max),
                 isOnAir,
                 progressPercent: resolveProgramProgressPercent(item.program, now),
                 genreText: genre,
                 logoSrc,
                 ariaLabel: `${item.program.name}、${channelName}、${timeText}、${countText}${isOnAir ? '、放送中' : ''}`,
                 broadcasts: (item.broadcasts ?? []).map(broadcast => {
+                    const broadcastDisplay = resolveToruDisplayValues(broadcast.toru, this.countMode);
                     const broadcastChannel = this.channelModel.findChannel(broadcast.program.channelId, isHalfWidth);
                     const broadcastName = resolveRankingChannelLabel(broadcast.program.channelId, broadcastChannel?.name ?? null);
                     const broadcastCount =
-                        typeof broadcast.toru?.count === 'number'
-                            ? `${formatToruCount(broadcast.toru.count)} トル`
+                        typeof broadcastDisplay.count === 'number'
+                            ? `${formatToruCount(broadcastDisplay.count)} トル`
                             : '未取得';
                     return {
                         item: broadcast,

@@ -13,8 +13,10 @@ export type EncoderModelProvider = () => Promise<IEncoderModel>;
 
 export interface IEncoderModel {
     setOption(encodeOption: EncodeOption): void;
-    setOnFinish(callback: (isError: boolean, outputFilePath: string | null) => void): void;
-    start(): Promise<void>;
+    setOnFinish(
+        callback: (isError: boolean, outputFilePath: string | null, releaseReference?: () => Promise<void>) => void,
+    ): void;
+    start(admitAtSpawn?: () => boolean): Promise<void>;
     cancel(): Promise<void>;
     getEncodeOption(): EncodeOption | null;
     getProgressInfo(): EncodeProgressInfo | null;

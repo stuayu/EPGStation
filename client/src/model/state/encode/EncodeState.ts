@@ -44,6 +44,8 @@ export default class EncodeState implements IEncodeState {
         }
 
         this.encodeInfo = {
+            autoHandoff: info.autoHandoff,
+            restoreHeld: info.restoreHeld === true,
             runningItems: [],
             waitItems: [],
         };

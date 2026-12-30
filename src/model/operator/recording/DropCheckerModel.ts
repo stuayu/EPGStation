@@ -1,11 +1,13 @@
 import * as aribts from 'aribts';
 import * as events from 'events';
 import * as fs from 'fs';
-import { inject, injectable } from 'inversify';
+import { inject, injectable, optional } from 'inversify';
+import IConfiguration from '../../IConfiguration';
 import * as path from 'path';
 import * as stream from 'stream';
 import DateUtil from '../../../util/DateUtil';
 import FileUtil from '../../../util/FileUtil';
+import TsServiceFilter from '../../../util/TsServiceFilter';
 import ILogger from '../../ILogger';
 import ILoggerModel from '../../ILoggerModel';
 import IDropCheckerModel from './IDropCheckerModel';
@@ -19,9 +21,16 @@ class DropCheckerModel implements IDropCheckerModel {
     private pidIndex: { [key: number]: string } = {};
     private time: Date | null = null;
     private hasError: boolean = false; // パケットチェック中にエラーを検知したか？
-    private isFinished: boolean = false; // 終了処理が終わっているか？
+    private isFinished: boolean = false;
+    private detailLimit = Infinity;
+    private detailCount = 0;
+    private suppressedCount = 0;
+    private detailLines: string[] = [];
+    private logTail: Promise<void> = Promise.resolve();
+    private logFailed = false;
 
     private transformStream: stream.Transform | null = null;
+    private serviceFilter: TsServiceFilter | null = null;
     private tsReadableConnector: aribts.TsReadableConnector | null = null;
     private tsPacketParser: aribts.TsPacketParser | null = null;
     private tsPacketAnalyzer: aribts.TsPacketAnalyzer | null = null;
@@ -30,7 +39,10 @@ class DropCheckerModel implements IDropCheckerModel {
     private tsSectionUpdater: aribts.TsSectionUpdater | null = null;
     private tsPacketSelector: aribts.TsPacketSelector | null = null;
 
-    constructor(@inject('ILoggerModel') logger: ILoggerModel) {
+    constructor(
+        @inject('ILoggerModel') logger: ILoggerModel,
+        @inject('IConfiguration') @optional() private readonly configuration?: IConfiguration,
+    ) {
         this.log = logger.getLogger();
     }
 
@@ -41,11 +53,21 @@ class DropCheckerModel implements IDropCheckerModel {
      * @param stream: stream.Readable drop をチェックするストリーム
      * @return Promise<void>
      */
-    public async start(logDirPath: string, srcFilePath: string, readableStream: stream.Readable): Promise<void> {
+    public async start(
+        logDirPath: string,
+        srcFilePath: string,
+        readableStream: stream.Readable,
+        serviceId?: number,
+    ): Promise<void> {
         this.dest = await this.getLogFilePath(logDirPath, srcFilePath);
 
-        // 空ファイル生成
-        await FileUtil.touchFile(this.dest);
+        // 新規作成のみ。既存ログを上書きしない。
+        await fs.promises.writeFile(this.dest, '', { flag: 'wx' });
+        const limit = this.configuration?.getConfig().recording?.dropDetailLogLimit;
+        this.detailLimit =
+            typeof limit === 'number' && Number.isFinite(limit) && limit >= 0 && limit <= 100000
+                ? Math.round(limit)
+                : Infinity;
 
         this.transformStream = new stream.Transform({
             transform: function (chunk: any, _encoding: string, done: () => void): void {
@@ -76,30 +98,30 @@ class DropCheckerModel implements IDropCheckerModel {
         });
 
         this.tsPacketAnalyzer.on('packetError', (pid, counter, expected) => {
-            this.appendFile(
-                `error: (pid: ${this.pidToString(pid)}, counter: ${counter || '-'}, expected: ${
-                    expected || '-'
+            this.queueDetail(
+                `error: (pid: ${this.pidToString(pid)}, counter: ${counter ?? '-'}, expected: ${
+                    expected ?? '-'
                 }, time: ${this.getTime()})\n`,
             );
             this.hasError = true;
         });
 
         this.tsPacketAnalyzer.on('packetDrop', (pid, counter, expected) => {
-            this.appendFile(
-                `drop (pid: ${this.pidToString(pid)}, counter: ${counter || '-'}, expected: ${
-                    expected || '-'
+            this.queueDetail(
+                `drop (pid: ${this.pidToString(pid)}, counter: ${counter ?? '-'}, expected: ${
+                    expected ?? '-'
                 }, time: ${this.getTime()})\n`,
             );
             this.hasError = true;
         });
 
         this.tsPacketAnalyzer.on('packetScrambling', pid => {
-            this.appendFile(`scrambling (pid: ${this.pidToString(pid)}, time: ${this.getTime()})\n`);
+            this.queueDetail(`scrambling (pid: ${this.pidToString(pid)}, time: ${this.getTime()})\n`);
             this.hasError = true;
         });
 
         this.tsPacketAnalyzer.on('finish', () => {
-            this.onFinish();
+            void this.onFinish().catch(err => this.log.system.error(err));
         });
 
         this.tsSectionAnalyzer.on('time', time => {
@@ -108,7 +130,18 @@ class DropCheckerModel implements IDropCheckerModel {
 
         this.tsSectionParser.on('pmt', this.tsPacketSelector.onPmt.bind(this.tsPacketSelector));
 
-        readableStream.pipe(this.transformStream);
+        let inputStream: stream.Readable = readableStream;
+        if (typeof serviceId === 'number') {
+            this.serviceFilter = new TsServiceFilter(serviceId, true);
+            this.serviceFilter.on('error', err => {
+                this.hasError = true;
+                this.log.system.error(`drop check service selection failed: ${srcFilePath}`);
+                this.log.system.error(err);
+                this.transformStream?.end();
+            });
+            inputStream = readableStream.pipe(this.serviceFilter);
+        }
+        inputStream.pipe(this.transformStream);
         this.transformStream.pipe(this.tsReadableConnector);
 
         this.tsReadableConnector.pipe(this.tsPacketParser as any);
@@ -122,7 +155,7 @@ class DropCheckerModel implements IDropCheckerModel {
         stream.finished(readableStream, {}, async err => {
             if (err) {
                 this.log.system.error(`drop log check stream error: ${srcFilePath}`);
-                this.stop();
+                void this.stop().catch(error => this.log.system.error(error));
             }
         });
     }
@@ -146,6 +179,13 @@ class DropCheckerModel implements IDropCheckerModel {
         this.result = result;
         this.listener.emit(DropCheckerModel.FINISH_EVENT);
 
+        this.flushDetails();
+        await this.logTail;
+        if (this.suppressedCount > 0) {
+            await this.appendFile(`detail log suppressed: ${this.suppressedCount} entries\n`).catch(err =>
+                this.log.system.error(err),
+            );
+        }
         if (this.hasError) {
             await this.appendFile('\n').catch(err => {
                 this.log.system.error(`append error: ${this.dest}`);
@@ -253,6 +293,31 @@ class DropCheckerModel implements IDropCheckerModel {
      * @param str
      * @return Promise<void>
      */
+    private queueDetail(line: string): void {
+        if (this.isFinished || this.logFailed || this.detailCount >= this.detailLimit) {
+            this.suppressedCount++;
+            return;
+        }
+        this.detailCount++;
+        this.detailLines.push(line);
+        if (this.detailLines.length >= 128) this.flushDetails();
+    }
+
+    private flushDetails(): void {
+        const text = this.detailLines.join('');
+        this.detailLines = [];
+        if (!text || this.logFailed) return;
+        this.logTail = this.logTail
+            .then(async () => {
+                if (!this.logFailed) await this.appendFile(text);
+            })
+            .catch(err => {
+                this.logFailed = true;
+                this.log.system.error(`drop detail log error: ${this.dest}`);
+                this.log.system.error(err);
+            });
+    }
+
     private async appendFile(str: string): Promise<void> {
         if (this.dest === null) {
             throw new Error('LogFilePathIsNull');
@@ -374,6 +439,12 @@ class DropCheckerModel implements IDropCheckerModel {
             this.transformStream.unpipe();
         }
 
+        if (this.serviceFilter !== null) {
+            this.serviceFilter.unpipe();
+            this.serviceFilter.destroy();
+            this.serviceFilter = null;
+        }
+
         if (this.tsReadableConnector !== null) {
             this.tsReadableConnector.removeAllListeners();
         }
@@ -425,14 +496,15 @@ class DropCheckerModel implements IDropCheckerModel {
             if (this.result !== null) {
                 resolve();
             } else {
-                this.listener.once(DropCheckerModel.FINISH_EVENT, () => {
+                const onFinish = (): void => {
+                    clearTimeout(timer);
                     resolve();
-                });
-
-                setTimeout(() => {
-                    this.listener.removeAllListeners();
+                };
+                const timer = setTimeout(() => {
+                    this.listener.removeListener(DropCheckerModel.FINISH_EVENT, onFinish);
                     reject(new Error('GetResultTimeout'));
                 }, 10 * 1000);
+                this.listener.once(DropCheckerModel.FINISH_EVENT, onFinish);
             }
         });
     }

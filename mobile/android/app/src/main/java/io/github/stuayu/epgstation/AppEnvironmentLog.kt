@@ -14,6 +14,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.webkit.WebView
+import androidx.core.content.pm.PackageInfoCompat
 
 /**
  * 端末・アプリの状態の変化 (メモリ・発熱・省電力・Doze・電池・音声経路・回線) をアプリ内ログへ残す。
@@ -141,7 +142,7 @@ object AppEnvironmentLog {
         val version =
             try {
                 val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
-                "${pkg.versionName}(${pkg.longVersionCode})"
+                "${pkg.versionName}(${PackageInfoCompat.getLongVersionCode(pkg)})"
             } catch (_: Exception) {
                 "-"
             }

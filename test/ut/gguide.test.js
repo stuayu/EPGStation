@@ -114,9 +114,18 @@ test('放送時間未定の録画は、補完番組の開始時刻を次番組�
         const updates = [];
         const recorder = Object.create(Recorder.prototype);
         recorder.log = { system: { info() {}, error() {} } };
-        recorder.reserve = { id: 1, channelId: 1, startAt: now - 600000, endAt: now + 7200000, plannedEndAt: null };
+        recorder.reserve = {
+            id: 1,
+            channelId: 1,
+            programId: 1,
+            isTimeUndefined: true,
+            startAt: now - 600000,
+            endAt: now + 7200000,
+            plannedEndAt: null,
+        };
+        recorder.configuration = { getConfig: () => ({}) };
         recorder.programDB = { findSchedule: async () => [{ startAt: now + 30000, source }] };
-        recorder.reserveDB = { updatePlannedEndAt: async (_id, endAt) => updates.push(endAt) };
+        recorder.reserveDB = { updatePlannedEndAt: async (_id, endAt) => updates.push(endAt) > 0 };
         await recorder.extendUndefinedDurationPlan();
         return updates.length;
     };

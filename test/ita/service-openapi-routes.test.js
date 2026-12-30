@@ -7,12 +7,14 @@ const express = require('express');
 const openapi = require('express-openapi');
 const yaml = require('js-yaml');
 const { test } = require('node:test');
+const DownloadShareHttp = require('../../dist/model/downloadShare/DownloadShareHttp').default;
 const SocketIOManageModel = require('../../dist/model/service/socketio/SocketIOManageModel').default;
 
 test('api.yml の全 API ルートを dist から初期化でき、定義済みの全メソッドが登録される', async () => {
     const apiDoc = yaml.load(fs.readFileSync(path.join(__dirname, '../../api.yml'), 'utf8'));
     apiDoc.servers = [{ url: '/api' }];
     const app = express();
+    new DownloadShareHttp('/api', {}, {}, {}, {}).mount(app);
 
     await openapi.initialize({
         apiDoc,

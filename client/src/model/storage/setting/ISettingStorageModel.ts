@@ -2,8 +2,14 @@ import IStorageBaseModel from '../IStorageBaseModel';
 import ThemeColorUtil from '@/util/ThemeColorUtil';
 import ProgramHashtagUtil from '@/util/ProgramHashtagUtil';
 import type { CommentMuteSettings } from '@/util/CommentMuteUtil';
+import type { LShapeCropDirection } from '../../../../../src/util/LShapeCropUtil';
+
+export type DefaultRecorder = 'epgstation' | 'edcb';
 
 export type GuideViewMode = 'sequential' | 'minimum' | 'all';
+
+// 局ロゴの優先 (受信したロゴ / 同梱ロゴ)
+export type ChannelLogoPreference = 'received' | 'bundled';
 
 // 地上波系の放送局のまとめ方 (地域別 / 系列別)
 export type ChannelGroupingType = 'region' | 'affiliation';
@@ -38,6 +44,8 @@ export interface ISettingValue {
     isShowTableMode: boolean;
     isPreferredPlayingOnWeb: boolean;
     isShowDropInfoInsteadOfDescription: boolean;
+    // 番組表などから予約するときの既定の録画先。'edcb' は EDCB の予約操作が許可されている (edcb.allowControl) ときだけ使われる
+    defaultRecorder: DefaultRecorder;
     deleteRecordedDefaultValue: boolean;
     shouldUseRecordedViewURLScheme: boolean;
     recordedViewURLScheme: string | null;
@@ -67,11 +75,23 @@ export interface ISettingValue {
     isShowRecordedAsSeries: boolean; // 録画済み一覧をシリーズ単位表示にするか (既定 OFF。互換性維持のため従来のフラット表示が既定)
     channelGroupingType: ChannelGroupingType; // 番組表・放映中で地上波系をまとめる軸 (既定 地域別)
     isShowFollowingIndicatorInGuide: boolean; // 番組表に「追いかけ中」インジケータを表示するか (featureFlags.seriesLibrary かつ programSeriesMapping が有効な場合のみ意味を持つ)
+    // 番組表の地上波の局ヘッダーに 3 桁番号 (例: 031) を出すか (既定 OFF)
+    isShowChannelNumberInGuide: boolean;
+    // 局ロゴの優先 (既定 'received': 受信したロゴ、受信できない局は同梱ロゴ)
+    channelLogoPreference: ChannelLogoPreference;
+    // 放映中画面をコンパクト表示 (1 列の一覧) にするか。端末ごと・既定 OFF (既定はカードのグリッド)
+    isOnAirCompactView: boolean;
     // シリーズ詳細のエピソード名を作品辞書 (しょぼいカレンダー) 由来の「第N話 サブタイトル」で表示するか。
     // false の場合は録画タイトルをそのまま表示する (既定 true)
     useDictionaryEpisodeTitle: boolean;
     // 視聴画面でデータ放送 (BML) レイヤーを表示するか (featureFlags.dataBroadcasting が有効な場合のみ意味を持つ、既定 OFF)
     isEnableDataBroadcasting: boolean;
+    // L 字放送の情報帯を切り落として映像だけを拡大するか (既定 OFF)。端末ごと (映像の見え方と機器に依存するため同期しない)
+    isEnableLShapeCrop: boolean;
+    // L 字の切り取り割合 (映像の幅・高さに対する比率。選択肢は src/util/LShapeCropUtil.ts)
+    lShapeCropRatio: number;
+    // L 字の切り取り向き (情報帯のある二辺)
+    lShapeCropDirection: LShapeCropDirection;
     // 視聴画面の右パネルを開いているか (既定 開いている)
     isOpenWatchSidePanel: boolean;
     // 視聴画面の右パネルで選択しているタブ

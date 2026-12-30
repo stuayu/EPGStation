@@ -1,9 +1,12 @@
 'use strict';
+require('reflect-metadata');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const test = require('node:test');
 const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const TsServiceFilter = require('../../dist/util/TsServiceFilter').default;
+const MirakurunBackendProvider = require('../../dist/model/backend/MirakurunBackendProvider').default;
 const { mpegCrc32 } = require('../../dist/util/TsServiceFilter');
 
 /** 188 バイトの TS パケットを作る (payload は 0xFF 埋め) */
@@ -86,8 +89,8 @@ const buildTs = () => {
     return Buffer.concat(parts);
 };
 
-const run = async (input, serviceId, chunkSize) => {
-    const filter = new TsServiceFilter(serviceId);
+const run = async (input, serviceId, chunkSize, preserveBroadcastSi = false) => {
+    const filter = new TsServiceFilter(serviceId, false, preserveBroadcastSi);
     const chunks = [];
     filter.on('data', chunk => chunks.push(chunk));
     const reader = Readable.from(
@@ -135,6 +138,18 @@ test('もう 1 つのサービス (ワンセグ側) も選べる', async () => {
     assert.deepEqual(
         [...pidsOf(out)].sort((a, b) => a - b),
         [0, 0x200, 0x211, 0x212],
+    );
+});
+
+test('番組情報・局情報・時刻を解析する用途だけ放送 SI PID を残せる', async () => {
+    const input = Buffer.concat([
+        buildTs(),
+        ...[0x10, 0x11, 0x14, 0x26, 0x27].map(pid => packet(pid, Buffer.from([pid & 0xff]))),
+    ]);
+    const { out } = await run(input, 1024, 188 * 7, true);
+    assert.deepEqual(
+        [...pidsOf(out)].sort((a, b) => a - b),
+        [0, 0x10, 0x11, 0x12, 0x14, 0x26, 0x27, 0x100, 0x111, 0x112],
     );
 });
 
@@ -256,3 +271,31 @@ test(
         }
     },
 );
+
+test('偽 Mirakurun の物理チャンネル TS に複数サービスがあっても本編サービスだけへ絞れる', async () => {
+    const physicalTs = buildTs();
+    const provider = new MirakurunBackendProvider(
+        { getClient: () => ({ getChannelStream: async () => Readable.from([physicalTs]) }) },
+        { getConfig: () => ({ tunerServerType: 'mirakurun' }) },
+    );
+    const stream = await provider.getChannelStream({
+        channelType: 'GR',
+        channel: '27',
+        priority: 3,
+        decode: true,
+        purpose: 'record',
+    });
+    const chunks = [];
+    const filter = new TsServiceFilter(1024);
+    await new Promise((resolve, reject) => {
+        stream.pipe(filter).on('data', chunk => chunks.push(chunk)).on('end', resolve).on('error', reject);
+    });
+    assert.deepEqual([...pidsOf(Buffer.concat(chunks))].sort((a, b) => a - b), [0, 0x100, 0x111, 0x112]);
+});
+
+test('厳格なサービス選択は指定サービスの PAT が無ければ全 TS を流さず失敗する', async () => {
+    await assert.rejects(
+        pipeline(Readable.from([buildTs()]), new TsServiceFilter(4096, true)),
+        /TsServiceFilterServiceNotFound:4096/,
+    );
+});

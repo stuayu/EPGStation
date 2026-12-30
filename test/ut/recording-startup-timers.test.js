@@ -22,6 +22,7 @@ test('起動時に未登録の有効予約すべてへタイマーを張り、�
     const model = Object.create(RecordingManageModel.prototype);
     model.log = log;
     model.recordingIndex = { 2: { resumed: true } };
+    model.recordedDB = { findContinuationReserveIds: async () => [] };
     model.reserveDB = {
         findLists: async () => reserves,
     };

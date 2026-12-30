@@ -36,3 +36,11 @@ data/seriesImage/*
 data/series-comment-repair/
 # Gガイドの取得キャッシュ
 data/gguide/
+
+# Local-only encode queue ledger, marker and possible SQLite recovery journal.
+/data/encodeQueue.json.v2.sqlite*
+
+# 録画参照の台帳と識別ファイル、Operator の起動ロック
+/data/recording-reference-journal.db*
+/data/operator-lock.db*
+/data/caption-index.sqlite*

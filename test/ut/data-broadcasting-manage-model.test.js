@@ -293,3 +293,36 @@ test('デコーダ生成に失敗したとき元ストリームを残さず枠�
     assert.equal(model.streams.size, 0);
     assert.equal(model.startingCount, 0);
 });
+
+test('録画データ放送はpath解決前に参照を取得し、開始途中のWS切断でも解放する',async t=>{
+    const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+    const container=require('../../dist/model/ModelContainer').default;
+    const dir=await fs.mkdtemp(path.join(os.tmpdir(),'epgs-bml-lease-'));
+    const file=path.join(dir,'record.ts');await fs.writeFile(file,Buffer.alloc(188));
+    let active=0;
+    container.bind('IIPCClient').toConstantValue({acquireRecordingFileReference:async()=>{active++;return async()=>{active--;};}});
+    t.after(async()=>{container.unbind('IIPCClient');await fs.rm(dir,{recursive:true,force:true});});
+    const {model}=setupModel({filePath:file});
+    const ws=makeFakeWs();let ready;
+    model.videoUtil.getFullFilePathFromId=async()=>{
+        assert.equal(active,1);return new Promise(r=>ready=r);
+    };
+    const starting=model.start(ws,{type:'epgStationRecorded',videoFileId:7});
+    while(!ready)await new Promise(r=>setImmediate(r));
+    ws.emit('close');ready(file);await starting;
+    for(let i=0;active&&i<100;i++)await new Promise(r=>setTimeout(r,5));
+    assert.equal(active,0);assert.equal(model.streams.size,0);
+});
+test('録画データ放送のdecode初期化失敗でも参照を解放する',async t=>{
+    const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+    const container=require('../../dist/model/ModelContainer').default;
+    const dir=await fs.mkdtemp(path.join(os.tmpdir(),'epgs-bml-decode-'));
+    const file=path.join(dir,'record.ts');await fs.writeFile(file,Buffer.alloc(188));
+    let active=0;
+    container.bind('IIPCClient').toConstantValue({acquireRecordingFileReference:async()=>{active++;return async()=>{active--;};}});
+    t.after(async()=>{container.unbind('IIPCClient');await fs.rm(dir,{recursive:true,force:true});});
+    const {model}=setupModel({filePath:file,decodeTS:()=>{throw Error('decode init failed');}});
+    const ws=makeFakeWs();await model.start(ws,{type:'epgStationRecorded',videoFileId:7});
+    for(let i=0;active&&i<100;i++)await new Promise(r=>setTimeout(r,5));
+    assert.equal(active,0);assert.equal(ws.closedWith.code,1011);
+});

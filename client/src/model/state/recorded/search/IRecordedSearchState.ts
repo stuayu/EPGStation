@@ -16,6 +16,10 @@ export interface TagTreeItem {
 export default interface IRecordedSearchState {
     keyword: string | undefined;
     hasOriginalFile: boolean;
+    // 未視聴のみ (視聴履歴に完了がない録画)
+    unwatched: boolean;
+    // 曜日のビット (日=1 ... 土=64)。0 は絞り込みなし
+    weekdays: number;
     ruleId: apid.RuleId | null | undefined;
     channelId: apid.ChannelId | undefined;
     genre: apid.ProgramGenreLv1 | undefined;

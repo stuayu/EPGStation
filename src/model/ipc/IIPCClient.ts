@@ -11,6 +11,8 @@ import * as apid from '../../../api';
 import { OperatorFinishEncodeInfo } from '../event/IOperatorEncodeEvent';
 import { ImportJobId, ImportJobStatus } from '../operator/recorded/IImportJobManageModel';
 import { ImportWatchStatus } from '../operator/recorded/IImportWatchManageModel';
+import type { HeavyAnalysisBenchmarkStatus } from '../recorded/analysis/HeavyAnalysisManageModel';
+import type { HeavyAnalysisKind } from '../recorded/analysis/HeavyAnalysisGate';
 import {
     AddVideoFileOption,
     ImportedExternalRecordedFileOption,
@@ -44,9 +46,14 @@ export interface IPCRecordedManageModel {
     delete(recordedId: apid.RecordedId): Promise<void>;
     updateVideoFileSize(videoFileId: apid.VideoFileId): Promise<void>;
     addVideoFile(option: AddVideoFileOption): Promise<apid.VideoFileId>;
+    splitRecordedService(recordedId: apid.RecordedId, serviceId: number): Promise<apid.RecordedId>;
+    selectRecordedService(recordedId: apid.RecordedId, serviceId: number): Promise<void>;
+    startContinuationMerge(recordedId: number, sessionId: number): Promise<apid.ContinuationMergeStatus>;
+    getContinuationMergeStatus(recordedId: number, sessionId: number): Promise<apid.ContinuationMergeStatus | null>;
     addUploadedVideoFile(option: UploadedVideoFileOption): Promise<apid.RecordedId>;
     createNewRecorded(option: apid.CreateNewRecordedOption): Promise<apid.RecordedId>;
     deleteVideoFile(videoFileId: apid.VideoFileId, isIgnoreProtection?: boolean): Promise<void>;
+    deleteEncodedOriginal(sourceVideoFileId: apid.VideoFileId, outputVideoFileId: apid.VideoFileId): Promise<void>;
     changeProtect(recordedId: apid.RecordedId, isProtect: boolean): Promise<void>;
     getCleanupInfo(): Promise<apid.RecordedCleanupInfo>;
     videoFileCleanup(): Promise<void>;
@@ -116,6 +123,11 @@ export interface IPCSeriesManageModel {
     cancelQualityInspection(): Promise<void>;
 }
 
+export interface IPCHeavyAnalysisManageModel {
+    startBenchmark(kind: HeavyAnalysisKind, recordedId: apid.RecordedId): Promise<HeavyAnalysisBenchmarkStatus>;
+    getBenchmarkStatus(jobId: string): Promise<HeavyAnalysisBenchmarkStatus | null>;
+}
+
 export interface IPCAppSettingManageModel {
     /**
      * システム設定が更新されたことを Operator プロセスへ通知する (§6.3, fire-and-forget)。
@@ -164,6 +176,8 @@ export interface IPCDlnaModel {
 }
 
 export default interface IIPCClient {
+    acquireRecordingFileReference(videoFileId?: number): Promise<() => Promise<void>>;
+    getRetiredRecordingReferences(): Promise<{ all: boolean; recordedIds: number[]; journalUnavailable?: boolean }>;
     reserveation: IPCReservationManageModel;
     recorded: IPCRecordedManageModel;
     recordedTag: IPCRecordedTagManageModel;
@@ -173,6 +187,7 @@ export default interface IIPCClient {
     cmDetection: IPCCmDetectionManageModel;
     encodeEvent: IPCOperatorEncodeEvent;
     series: IPCSeriesManageModel;
+    heavyAnalysis: IPCHeavyAnalysisManageModel;
     appSetting: IPCAppSettingManageModel;
     update: IPCUpdateManageModel;
     reminder: IPCProgramReminderManageModel;

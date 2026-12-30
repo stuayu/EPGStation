@@ -409,3 +409,40 @@ test('overwriteProgramInfo を指定した再解析は既存の番組情報を T
     // TS 側が null の項目は触らない (詳細は EIT[p/f] から取れなかった)
     assert.equal('extended' in programUpdates[0].values, false);
 });
+
+test('Operatorのメタデータ解析中は同録画の排他を拒否し、失敗後に解除する',async()=>{
+    const {recordingFileReferences:r}=require('../../dist/model/operator/storage/RecordingFileReferences');
+    const {model}=createModel();
+    let resolveProbe;
+    model.videoUtil.getDetailedInfo=async()=>new Promise(resolve=>resolveProbe=resolve);
+    const pending=model.analyzeMetadata(1);
+    while(!resolveProbe)await new Promise(r=>setImmediate(r));
+    assert.equal(r.tryExclusive(10),null);
+    const other=r.tryExclusive(11);assert.ok(other);other();
+    resolveProbe({duration:30,size:1000,bitRate:1000,startTime:0,videoCodec:'h264',audioCodec:'aac'});
+    await pending;
+    assert.equal(r.isBusy(),false);
+    model.videoUtil.getDetailedInfo=async()=>{throw Error('probe failed');};
+    await assert.rejects(model.analyzeMetadata(1),/probe failed/);
+    assert.equal(r.isBusy(),false);
+});
+test('Service解析はIPC取得成功前にDB/pathへ触れず、IPC失敗でローカルへfallbackしない',async t=>{
+    const container=require('../../dist/model/ModelContainer').default;
+    const {setVideoAnalysisServiceMode}=require('../../dist/model/video/VideoAnalysisReference');
+    const {model}=createModel();
+    const orig=model.videoFileDB.findId.bind(model.videoFileDB);
+    let active=0,reads=0,fail=true;
+    model.videoFileDB.findId=async id=>{reads++;assert.equal(active,1);return orig(id);};
+    container.bind('IIPCClient').toConstantValue({acquireRecordingFileReference:async id=>{
+        assert.equal(id,1);
+        if(fail)throw Error('IPC unavailable');
+        active++;
+        return async()=>{active--;};
+    }});
+    setVideoAnalysisServiceMode(true);
+    t.after(()=>{setVideoAnalysisServiceMode(false);container.unbind('IIPCClient');});
+    await assert.rejects(model.analyzeTsInfo(1),/IPC unavailable/);
+    assert.equal(reads,0);assert.equal(active,0);
+    fail=false;await model.analyzeTsInfo(1);
+    assert.ok(reads>0);assert.equal(active,0);
+});

@@ -33,6 +33,9 @@ export default class Reserve extends BaseEntity {
     })
     public ruleUpdateCnt: number | null = null; // Rule の updateCnt と比較するために使う
 
+    @Column({ default: false })
+    public recordAllServices: boolean = false; // 物理チャンネルの全サービスを録画
+
     @Column({
         default: false,
     })
@@ -94,6 +97,10 @@ export default class Reserve extends BaseEntity {
         default: false,
     })
     public isEventRelay: boolean = false; // イベントリレーによる予約か
+
+    // リレー元から継承した祖先の programId (JSON 配列)。旧予約では null。
+    @Column({ type: 'text', nullable: true })
+    public relayAncestorProgramIds: string | null = null;
 
     @Column({
         default: false,

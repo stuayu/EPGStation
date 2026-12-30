@@ -1,4 +1,5 @@
 import * as events from 'events';
+import { randomUUID } from 'node:crypto';
 import { inject, injectable } from 'inversify';
 import * as apid from '../../../api';
 import { OperatorFinishEncodeInfo } from '../event/IOperatorEncodeEvent';
@@ -28,6 +29,7 @@ import IIPCClient, {
     IPCSeriesManageModel,
     IPCUpdateManageModel,
     IPCThumbnailManageModel,
+    IPCHeavyAnalysisManageModel,
 } from './IIPCClient';
 import {
     AppSettingFunctions,
@@ -37,7 +39,6 @@ import {
     OperatorEncodeEventFunctions,
     ModelName,
     ParentMessage,
-    PushEncodeMessage,
     RecordedFunctions,
     RecordedTagFunctions,
     RecordingFunctions,
@@ -46,6 +47,7 @@ import {
     RuleFuntions,
     SendMessage,
     SeriesFunctions,
+    HeavyAnalysisFunctions,
     ThumbnailFunctions,
     CmDetectionFunctions,
 } from './IPCMessageDefine';
@@ -64,6 +66,7 @@ export default class IPCClient implements IIPCClient {
     public cmDetection!: import('./IIPCClient').IPCCmDetectionManageModel;
     public encodeEvent!: IPCOperatorEncodeEvent;
     public series!: IPCSeriesManageModel;
+    public heavyAnalysis!: IPCHeavyAnalysisManageModel;
     public appSetting!: IPCAppSettingManageModel;
     public update!: IPCUpdateManageModel;
     public reminder!: import('./IIPCClient').IPCProgramReminderManageModel;
@@ -98,6 +101,7 @@ export default class IPCClient implements IIPCClient {
         this.setCmDetection();
         this.setEncodeEvent();
         this.setSeries();
+        this.setHeavyAnalysis();
         this.setAppSetting();
         this.setUpdate();
         this.setReminder();
@@ -192,9 +196,13 @@ export default class IPCClient implements IIPCClient {
                     const store = container.get<IEitPresentStore>('IEitPresentStore');
                     store.update(value.channelId, value.event);
                 }
+            } else if ((<any>msg).type === 'pushEncodeDirect') {
+                void this.encodeManage
+                    .push((<any>msg).value)
+                    .catch(err => this.log.system.error(`auto encode request failed: ${String(err)}`));
             } else if ((<ParentMessage>msg).type === 'pushEncode') {
-                // エンコード依頼
-                this.encodeManage.push((<PushEncodeMessage>msg).value);
+                // Never execute an unkeyed request from an older Operator.
+                this.log.system.error('legacy auto-encode IPC refused: install matching Operator and Service');
             }
         });
     }
@@ -204,6 +212,41 @@ export default class IPCClient implements IIPCClient {
      * @param option: ClientMessageOption
      * @return MessageId
      */
+    public getRetiredRecordingReferences(): Promise<{
+        all: boolean;
+        recordedIds: number[];
+        journalUnavailable?: boolean;
+    }> {
+        return this.send({ model: ModelName.recordingFileReference, func: 'retiredStatus', args: {} });
+    }
+
+    public async acquireRecordingFileReference(videoFileId?: number): Promise<() => Promise<void>> {
+        const token = randomUUID();
+        const release = async (): Promise<void> => {
+            await this.send<void>({ model: ModelName.recordingFileReference, func: 'release', args: { token } });
+        };
+        try {
+            if (
+                !(await this.send<boolean>({
+                    model: ModelName.recordingFileReference,
+                    func: 'acquire',
+                    args: { token, videoFileId },
+                }))
+            )
+                throw new Error('RecordingFileReferenceBusy');
+        } catch (err) {
+            // タイムアウトしても親側で取得済みかもしれない。元の要求と同一IPCの順序で解放。
+            await release().catch(() => undefined);
+            throw err;
+        }
+        let released = false;
+        return async () => {
+            if (released) return;
+            await release();
+            released = true;
+        };
+    }
+
     private send<T>(option: ClientMessageOption, timeout: number = 5000): Promise<T> {
         const msg: SendMessage = {
             // 同一ミリ秒に複数のIPCを送るとIDが衝突するため、単調増加させる。
@@ -387,6 +430,33 @@ export default class IPCClient implements IIPCClient {
                     },
                 });
             },
+            splitRecordedService: (recordedId: apid.RecordedId, serviceId: number) =>
+                this.send<apid.RecordedId>(
+                    {
+                        model: ModelName.recorded,
+                        func: RecordedFunctions.splitRecordedService,
+                        args: { recordedId, serviceId },
+                    },
+                    10 * 60 * 1000,
+                ),
+            selectRecordedService: (recordedId: apid.RecordedId, serviceId: number) =>
+                this.send<void>({
+                    model: ModelName.recorded,
+                    func: RecordedFunctions.selectRecordedService,
+                    args: { recordedId, serviceId },
+                }),
+            startContinuationMerge: (recordedId, sessionId) =>
+                this.send<apid.ContinuationMergeStatus>({
+                    model: ModelName.recorded,
+                    func: RecordedFunctions.startContinuationMerge,
+                    args: { recordedId, sessionId },
+                }),
+            getContinuationMergeStatus: (recordedId, sessionId) =>
+                this.send<apid.ContinuationMergeStatus | null>({
+                    model: ModelName.recorded,
+                    func: RecordedFunctions.getContinuationMergeStatus,
+                    args: { recordedId, sessionId },
+                }),
             addUploadedVideoFile: (option: UploadedVideoFileOption) => {
                 return this.send(
                     {
@@ -416,6 +486,13 @@ export default class IPCClient implements IIPCClient {
                     args: {
                         videoFileId: videoFileId,
                     },
+                });
+            },
+            deleteEncodedOriginal: (sourceVideoFileId: apid.VideoFileId, outputVideoFileId: apid.VideoFileId) => {
+                return this.send<void>({
+                    model: ModelName.recorded,
+                    func: RecordedFunctions.deleteEncodedOriginal,
+                    args: { sourceVideoFileId, outputVideoFileId },
                 });
             },
             changeProtect: (recordedId: apid.RecordedId, isProtect: boolean) => {
@@ -835,6 +912,26 @@ export default class IPCClient implements IIPCClient {
                     0, // タイムアウトなし (変更件数が多いと数十秒かかるため)
                 );
             },
+        };
+    }
+
+    private setHeavyAnalysis(): void {
+        this.heavyAnalysis = {
+            startBenchmark: (kind, recordedId) =>
+                this.send(
+                    {
+                        model: ModelName.heavyAnalysis,
+                        func: HeavyAnalysisFunctions.startBenchmark,
+                        args: { kind, recordedId },
+                    },
+                    0,
+                ),
+            getBenchmarkStatus: jobId =>
+                this.send({
+                    model: ModelName.heavyAnalysis,
+                    func: HeavyAnalysisFunctions.getBenchmarkStatus,
+                    args: { jobId },
+                }),
         };
     }
 

@@ -8,6 +8,12 @@ export default class SystemSettingApiModel implements ISystemSettingApiModel {
     async get(): Promise<apid.AppSettingValue> {
         return (await this.repository.get('/settings/system')).data;
     }
+    async getDtcpSourceSettings(): Promise<apid.DtcpSourceSettings> {
+        return (await this.repository.get('/settings/system/dtcp-source')).data;
+    }
+    async saveDtcpSourceSettings(value: apid.DtcpSourceProfileSelection): Promise<apid.DtcpSourceSettings> {
+        return (await this.repository.put('/settings/system/dtcp-source', value)).data;
+    }
     async getEditableConfig(): Promise<apid.EditableConfig> {
         return (await this.repository.get('/settings/config')).data;
     }

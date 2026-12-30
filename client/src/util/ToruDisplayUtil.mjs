@@ -19,6 +19,17 @@ export const TORU_POPULARITY_LEVELS = Object.freeze(['normal', 'many', 'so-many'
  */
 export const TORU_GUIDE_DISPLAY_MODES = Object.freeze(['standard', 'popular', 'popular-unreserved', 'number', 'hidden']);
 
+/** 全国計・地域値から表示用の値を選ぶ。旧 API 応答では全国値にフォールバックする。 */
+export function resolveToruDisplayValues(item, mode = 'national') {
+    const local = mode === 'local';
+    return {
+        count: local && Number.isFinite(item?.localCount) && item.localCount >= 0 ? item.localCount : item?.count,
+        highlightBase: local && item?.localHighlightBase !== undefined ? item.localHighlightBase : (item?.highlightBase ?? null),
+        ratio: local && item?.localRatio !== undefined ? item.localRatio : (item?.ratio ?? null),
+        popularityLevel: local && item?.localPopularityLevel != null ? item.localPopularityLevel : (item?.popularityLevel ?? null),
+    };
+}
+
 /** 番組表でトル数を省略する放送時間 (分)。狭いセルは番組詳細で確認できる */
 export const TORU_GUIDE_MIN_DURATION_MIN = 15;
 
@@ -115,6 +126,26 @@ export function getToruLevelIcon(level) {
  */
 export function formatToruCount(count) {
     return Number.isFinite(count) ? Math.trunc(count).toLocaleString('ja-JP') : '-';
+}
+
+/**
+ * 番組詳細で全国計・集計局数・この局の値を表示する。旧 API 応答では詳細値が無い。
+ * @param {number|null|undefined} count 全国計
+ * @param {number|null|undefined} stationCount 集計局数
+ * @param {number|null|undefined} localCount この局の値
+ * @return {string|null}
+ */
+export function formatToruNationalSummary(count, stationCount, localCount) {
+    if (![count, stationCount, localCount].every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)) return null;
+    return `全国 ${formatToruCount(count)} トル (${formatToruCount(stationCount)}局計)・この局 ${formatToruCount(localCount)}`;
+}
+
+/** 番組詳細で地域別・全国の両方を表示する。 */
+export function formatToruCountSummary(count, stationCount, localCount, mode = 'national') {
+    if (![count, localCount].every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)) return null;
+    if (mode === 'local') return `この地域 ${formatToruCount(localCount)} トル・全国 ${formatToruCount(count)} トル`;
+    if (typeof stationCount !== 'number' || !Number.isFinite(stationCount) || stationCount < 0) return null;
+    return formatToruNationalSummary(count, stationCount, localCount);
 }
 
 /**

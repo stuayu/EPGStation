@@ -40,18 +40,20 @@ export default class StreamApiModel implements IStreamApiModel {
         mode: number,
         audioTrack?: apid.AudioTrackSpecifier,
         profile?: string,
-    ): Promise<apid.StreamId> {
+        disableLiveTimeshift?: boolean,
+    ): Promise<{ streamId: apid.StreamId; liveTimeshiftEnabled?: boolean }> {
         const result = await this.repository.get(`/streams/live/${channelId}/hls`, {
             params: {
                 mode: mode,
                 audioTrack: audioTrack,
                 profile: profile,
+                ...(disableLiveTimeshift === true ? { disableLiveTimeshift: true } : {}),
                 // 視聴画面が生きている間は同じ論理視聴の ID を付ける (画質切替でも ID は変えない)
                 playbackSessionId: currentPlaybackSessionId() ?? undefined,
             },
         });
 
-        return result.data.streamId;
+        return result.data;
     }
 
     /**
@@ -67,8 +69,10 @@ export default class StreamApiModel implements IStreamApiModel {
         mode: number,
         audioTrack?: apid.AudioTrackSpecifier,
         profile?: string,
+        timeoutMs?: number,
     ): Promise<apid.StreamId> {
         const result = await this.repository.get(`/streams/recorded/${videoFileId}/hls`, {
+            ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
             params: {
                 ss: normalizeStreamPlayPosition(ss),
                 mode: mode,
@@ -110,8 +114,8 @@ export default class StreamApiModel implements IStreamApiModel {
      * @param streamId: apid.StreamId
      * @return Promise<void>
      */
-    public async stop(streamId: apid.StreamId): Promise<void> {
-        await this.repository.delete(`/streams/${streamId}`);
+    public async stop(streamId: apid.StreamId, timeoutMs?: number): Promise<void> {
+        await this.repository.delete(`/streams/${streamId}`, timeoutMs === undefined ? undefined : { timeout: timeoutMs });
     }
 
     /**

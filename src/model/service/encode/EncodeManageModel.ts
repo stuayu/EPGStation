@@ -1,3 +1,5 @@
+import { NoEncodeSlotBeforeSpawn, EncodePreflightRejected } from './NoEncodeSlotBeforeSpawn';
+import { randomUUID } from 'node:crypto';
 import * as path from 'path';
 import * as events from 'events';
 import { inject, injectable } from 'inversify';
@@ -23,6 +25,30 @@ class EncodeManageModel implements IEncodeManageModel {
     private waitQueue: IEncoderModel[] = [];
     private runningQueue: IEncoderModel[] = [];
     private idCnt: number = 1;
+    private queueState: 'starting' | 'ready' | 'held' = 'starting';
+    private claims = new Map<number, string>();
+    private stopping = false;
+    public stopAdmission(): void {
+        this.stopping = true;
+    }
+    private onHold?: () => void;
+    public onQueueHold(fn: () => void): void {
+        this.onHold = fn;
+    }
+    private hold(reason: string): void {
+        if (this.queueState === 'held') return;
+        this.queueState = 'held';
+        this.log.encode.error(`EncodeQueueHeld: ${reason}; inspect offline, never assume descendants stopped`);
+        this.onHold?.();
+        this.encodeEvent.emitUpdateEncodeProgress?.();
+    }
+    private restoring: Promise<void> | undefined;
+    public isQueueHeld(): boolean {
+        return this.queueState === 'held';
+    }
+    private assertQueueReady(): void {
+        if (this.stopping || this.queueState !== 'ready') throw new Error('EncodeQueueUnavailable');
+    }
     // プロセス枠不足によるリトライ回数を encodeId 単位で保持する
     private processShortageRetryCntMap: Map<apid.EncodeId, number> = new Map();
 
@@ -50,67 +76,106 @@ class EncodeManageModel implements IEncodeManageModel {
      * 保存されているエンコードキューを復元する
      * Service プロセスの起動時に一度だけ呼び出す
      *
-     * 実行中だったエンコードはプロセスごと失われているため、待機中として積み直す
+     * 未着手のジョブを復元する。起動済みで中断したジョブは、子プロセスが残っている可能性があるため
+     * 再実行せずに外す (元ファイルは残る)。旧形式で未処理のジョブがある場合は保留する
      * @return Promise<void>
      */
     public async restore(): Promise<void> {
-        if (this.concurrentEncodeNum <= 0) {
-            return;
-        }
-
-        const stored = await this.queueStore.load();
-        if (stored === null || stored.items.length === 0) {
-            return;
-        }
-
-        for (const option of stored.items) {
-            const encoder = await this.encoderModelProvider();
-            encoder.setOption(option);
-            this.waitQueue.push(encoder);
-
-            // 払い出し済みの encodeId と衝突しないようにカウンタを進める
-            if (option.encodeId >= this.idCnt) {
-                this.idCnt = option.encodeId + 1;
-            }
-        }
-
-        if (stored.idCnt > this.idCnt) {
-            this.idCnt = stored.idCnt;
-        }
-
-        this.log.encode.info(`restore encode queue: ${this.waitQueue.length} items`);
-
-        /**
-         * クライアントへの通知は行わない
-         * restore() は socket.io の初期化前 (Web API 待ち受け開始前) に呼ばれるため、
-         * この時点で通知するとソケット未初期化のエラーになる
-         * (クライアントは接続時に改めてエンコード情報を取得する)
-         */
-        this.emitNeedsCheckQueue();
+        if (!this.restoring)
+            this.restoring = this.loadBeforePublishing().catch(err => {
+                // Ordinary GUI/recording remains available. Do not overwrite the original queue,
+                // report an apparently idle background, or partially replay valid-looking items.
+                this.hold('restore or unresolved claim');
+                this.log.encode.error(err instanceof Error ? err.name : 'restore error');
+            });
+        await this.restoring;
     }
 
-    /**
-     * 未完了のエンコード情報 (実行中 + 待機中) をファイルへ保存する
-     * 保存に失敗してもエンコード自体は継続させるため、エラーはログのみとする
-     */
-    private saveQueue(): void {
-        const items: EncodeOption[] = [];
-        for (const encoder of [...this.runningQueue, ...this.waitQueue]) {
-            const option = encoder.getEncodeOption();
-            if (option !== null) {
-                items.push(option);
-            }
+    private async loadBeforePublishing(): Promise<void> {
+        const stored = await this.queueStore.load();
+        if (stored === null) {
+            this.queueState = 'ready';
+            return;
         }
+        const validId = (n: number): boolean => Number.isSafeInteger(n) && n > 0 && n < Number.MAX_SAFE_INTEGER;
+        if (stored.format !== 2 || !stored.claims || typeof stored.claims !== 'object' || Array.isArray(stored.claims))
+            throw new Error('EncodeQueueRequiresOperatorReview');
+        if (!validId(stored.idCnt) || !Array.isArray(stored.items)) throw new Error('EncodeQueueFileIsBroken');
+        const ids = new Set<number>();
+        for (const item of stored.items) {
+            if (
+                !item ||
+                !validId(item.encodeId) ||
+                ids.has(item.encodeId) ||
+                !validId(item.recordedId) ||
+                !validId(item.sourceVideoFileId) ||
+                typeof item.mode !== 'string' ||
+                !item.mode ||
+                typeof item.parentDir !== 'string' ||
+                typeof item.removeOriginal !== 'boolean' ||
+                (item.directory !== undefined && typeof item.directory !== 'string')
+            )
+                throw new Error('EncodeQueueFileIsBroken');
+            ids.add(item.encodeId);
+        }
+        const claimed = Object.keys(stored.claims).map(Number);
+        if (!claimed.every(id => ids.has(id))) throw new Error('EncodeQueueFileIsBroken');
+        const interrupted = stored.items.filter(item => claimed.includes(item.encodeId));
+        const items = stored.items
+            .filter(item => !claimed.includes(item.encodeId))
+            .map(item =>
+                interrupted.some(other => other.sourceVideoFileId === item.sourceVideoFileId)
+                    ? { ...item, removeOriginal: false }
+                    : item,
+            );
+        if (items.length > 0 && this.concurrentEncodeNum <= 0) throw new Error('EncodeDisabledWithPendingJobs');
+        const staged: IEncoderModel[] = [];
+        let nextId = stored.idCnt;
+        for (const item of items) {
+            const encoder = await this.encoderModelProvider();
+            encoder.setOption(item);
+            staged.push(encoder);
+        }
+        for (const item of stored.items) nextId = Math.max(nextId, item.encodeId + 1);
+        this.waitQueue = staged;
+        this.idCnt = nextId;
+        this.queueState = 'ready';
+        if (interrupted.length) {
+            for (const item of interrupted) {
+                this.log.encode.error(
+                    `interrupted encode is not restarted; check its output and add it again if needed. ` +
+                        `encodeId: ${item.encodeId}, recordedId: ${item.recordedId}, mode: ${item.mode}`,
+                );
+            }
+            await this.saveQueue();
+        }
+        if (staged.length) {
+            this.log.encode.info(`restore encode queue: ${staged.length} items`);
+            this.emitNeedsCheckQueue();
+        }
+    }
 
-        this.queueStore
-            .save({
-                idCnt: this.idCnt,
-                items: items,
-            })
-            .catch(err => {
-                this.log.encode.error('save encode queue error');
-                this.log.encode.error(err);
-            });
+    // Called only inside the same execution lock as its in-memory transition.
+    // Never dispatch on a rejected or ambiguous commit. Recovery re-reads disk.
+    private async saveQueue(receipt?: { delivery: string; digest: string; ids: number[] }, arm = false): Promise<void> {
+        this.assertQueueReady();
+        const items = [...this.runningQueue, ...this.waitQueue].map(e => e.getEncodeOption());
+        try {
+            if (items.some(item => !item)) throw new Error('EncodeOptionMissing');
+            await this.queueStore.save(
+                {
+                    format: 2,
+                    idCnt: this.idCnt,
+                    items: items as EncodeOption[],
+                    claims: Object.fromEntries(this.claims),
+                },
+                receipt,
+                arm,
+            );
+        } catch (err) {
+            this.hold('durable write not confirmed');
+            throw err;
+        }
     }
 
     /**
@@ -119,6 +184,7 @@ class EncodeManageModel implements IEncodeManageModel {
      * @return apid.EncodeId
      */
     public async push(addOption: apid.AddEncodeProgramOption): Promise<apid.EncodeId> {
+        this.assertQueueReady();
         if (this.concurrentEncodeNum <= 0) {
             throw new Error('CncurrentEncodeNumIsZero');
         }
@@ -128,6 +194,7 @@ class EncodeManageModel implements IEncodeManageModel {
 
         let encodeId: apid.EncodeId;
         try {
+            this.assertQueueReady();
             encodeId = await this.pushWithExecution(addOption);
         } finally {
             this.executeManagementModel.unLockExecution(exeId);
@@ -144,12 +211,68 @@ class EncodeManageModel implements IEncodeManageModel {
 
         // queue に積む
         this.waitQueue.push(encoder);
-        this.saveQueue();
+        await this.saveQueue();
         this.emitNeedsCheckQueue();
 
         this.log.encode.info(`add new encode: ${option.encodeId}`);
 
         return option.encodeId;
+    }
+
+    public async arm(): Promise<void> {
+        const lock = await this.executeManagementModel.getExecution(EncodeManageModel.ADD_ENCODE_PRIPORITY);
+        try {
+            this.assertQueueReady();
+            if (!this.queueStore.armed) throw Error('AutoEncodeLedgerUnavailable');
+            if (!this.queueStore.armed()) await this.saveQueue(undefined, true);
+            if (!this.queueStore.armed()) throw Error('AutoEncodeLedgerUnavailable');
+        } finally {
+            this.executeManagementModel.unLockExecution(lock);
+        }
+    }
+    public canTakeNew(): boolean {
+        return (
+            !this.stopping &&
+            this.queueState === 'ready' &&
+            this.concurrentEncodeNum > 0 &&
+            this.waitQueue.length + this.runningQueue.length < 256
+        );
+    }
+    public identity(): string | null {
+        return this.queueStore.identity?.() ?? null;
+    }
+    public async receipt(delivery: string, digest: string): Promise<{ ids: number[]; active: boolean } | null> {
+        if (!this.queueStore.lookup) throw Error('AutoEncodeLedgerUnavailable');
+        return this.queueStore.lookup(delivery, digest);
+    }
+    public async admit(delivery: string, digest: string, jobs: apid.AddEncodeProgramOption[]): Promise<number[]> {
+        if (!/^[a-f0-9-]{36}$/.test(delivery) || !/^[a-f0-9]{64}$/.test(digest) || !jobs.length || jobs.length > 3)
+            throw Error('AutoEncodeInvalidDelivery');
+        const exeId = await this.executeManagementModel.getExecution(EncodeManageModel.ADD_ENCODE_PRIPORITY);
+        try {
+            const seen = await this.receipt(delivery, digest);
+            if (seen) return seen.ids;
+            this.assertQueueReady();
+            if (this.concurrentEncodeNum <= 0 || this.waitQueue.length + this.runningQueue.length + jobs.length > 256)
+                throw Error('AutoEncodeBackpressure');
+            const staged: IEncoderModel[] = [],
+                ids: number[] = [];
+            for (const job of jobs) {
+                const encoder = await this.encoderModelProvider(),
+                    option = this.createEncodeOption(job);
+                encoder.setOption(option);
+                staged.push(encoder);
+                ids.push(option.encodeId);
+            }
+            this.assertQueueReady();
+            this.waitQueue.push(...staged);
+            await this.saveQueue({ delivery, digest, ids });
+            this.emitNeedsCheckQueue();
+            for (const id of ids) this.encodeEvent.emitAddEncode(id);
+            return ids;
+        } finally {
+            this.executeManagementModel.unLockExecution(exeId);
+        }
     }
 
     /**
@@ -164,9 +287,8 @@ class EncodeManageModel implements IEncodeManageModel {
         encodeOption.encodeId = encodeId;
 
         // idCnt をインクリメント
-        if (this.idCnt === Number.MAX_SAFE_INTEGER) {
-            this.idCnt = 0;
-        }
+        if (!Number.isSafeInteger(this.idCnt) || this.idCnt >= Number.MAX_SAFE_INTEGER - 1)
+            throw new Error('EncodeIdExhausted');
         this.idCnt++;
 
         return encodeOption;
@@ -176,7 +298,8 @@ class EncodeManageModel implements IEncodeManageModel {
      * queue の状態をチェックする必要がある場合に呼ぶ
      */
     private emitNeedsCheckQueue(): void {
-        this.listener.emit(EncodeManageModel.NEEDS_CHECK_QUEUE_EVENT);
+        if (!this.stopping && this.queueState === 'ready')
+            this.listener.emit(EncodeManageModel.NEEDS_CHECK_QUEUE_EVENT);
     }
 
     /**
@@ -202,7 +325,12 @@ class EncodeManageModel implements IEncodeManageModel {
         }
 
         // runningQueue がロック中 or 同時エンコード最大数に達している or waitQueue が空の場合はスルー
-        if (this.runningQueue.length >= this.concurrentEncodeNum || this.waitQueue.length === 0) {
+        if (
+            this.stopping ||
+            this.queueState !== 'ready' ||
+            this.runningQueue.length >= this.concurrentEncodeNum ||
+            this.waitQueue.length === 0
+        ) {
             // 実行権開放
             this.executeManagementModel.unLockExecution(exeId);
 
@@ -230,6 +358,18 @@ class EncodeManageModel implements IEncodeManageModel {
 
         // runningQueue に積む
         this.runningQueue.push(encoder);
+        const claim = randomUUID();
+        this.claims.set(encodeOption.encodeId, claim);
+        try {
+            await this.saveQueue();
+        } catch {
+            this.executeManagementModel.unLockExecution(exeId);
+            return;
+        }
+        if (this.stopping) {
+            this.executeManagementModel.unLockExecution(exeId);
+            return;
+        }
 
         // エンコード終了時の処理をセット
         // プロセス枠不足によるリトライ時は同一の encoder インスタンスを使い回すため、
@@ -237,41 +377,49 @@ class EncodeManageModel implements IEncodeManageModel {
         // encoder.setOnFinish() は内部で EventEmitter.once を使っており、
         // 呼び出す度にリスナーが積み増されてしまうため、多重登録を避ける必要がある。
         if (this.processShortageRetryCntMap.has(encodeOption.encodeId) === false) {
-            encoder.setOnFinish((isError, outputFilePath) => {
-                this.onFinish(isError, outputFilePath, encodeOption);
+            encoder.setOnFinish((isError, outputFilePath, releaseReference) => {
+                this.onFinish(isError, outputFilePath, encodeOption, releaseReference);
             });
         }
 
         // エンコードプロセス開始
-        let needsFinalize = false;
         let isProcessShortageError = false;
         try {
-            await encoder.start();
+            await encoder.start(
+                () => !this.stopping && this.queueState === 'ready' && this.claims.get(encodeOption.encodeId) === claim,
+            );
         } catch (err: any) {
             this.log.encode.error(`create encode process error: ${encoder.getEncodeId()}`);
             this.log.encode.error(err);
 
-            if (typeof err?.message === 'string' && err.message === 'EncodeProcessManageModelCreateError') {
+            if (err instanceof NoEncodeSlotBeforeSpawn) {
                 // エンコードプロセスの枠不足が原因のエラー
                 // (kill 可能な低優先度のプロセスが見つからなかった場合)
                 // 設定ミスなどの恒久的なエラーではないため、破棄せずリトライする
                 isProcessShortageError = true;
             } else {
-                needsFinalize = true;
+                // 起動できなかったジョブは外し、後続のジョブを進める
+                if (!(err instanceof EncodePreflightRejected)) {
+                    this.log.encode.error(`encoder start failed: ${encodeOption.encodeId}`);
+                }
 
                 // エラー通知
                 this.encodeEvent.emitErrorEncode();
+                void this.finalize(encodeOption.encodeId).catch(() => this.hold('failed start could not retire'));
             }
         }
 
         // 実行権開放
+        if (isProcessShortageError) {
+            // Only the process manager's typed, pre-spawn admission rejection is retryable.
+            try {
+                await this.retryEncodeByProcessShortage(encoder, encodeOption);
+            } catch {
+                this.hold('retry transition unconfirmed');
+            }
+        }
         this.executeManagementModel.unLockExecution(exeId);
-
-        if (isProcessShortageError === true) {
-            this.retryEncodeByProcessShortage(encoder, encodeOption);
-        } else if (needsFinalize === true) {
-            this.finalize(encodeOption.encodeId);
-        } else {
+        if (!isProcessShortageError) {
             /**
              * checkQueue は 1 回の呼び出しで 1 件しか起動しないため、
              * 同時実行枠が複数空いている場合は続けてチェックを行わせる
@@ -289,7 +437,8 @@ class EncodeManageModel implements IEncodeManageModel {
      * @param encoder: IEncoderModel
      * @param encodeOption: EncodeOption
      */
-    private retryEncodeByProcessShortage(encoder: IEncoderModel, encodeOption: EncodeOption): void {
+    private async retryEncodeByProcessShortage(encoder: IEncoderModel, encodeOption: EncodeOption): Promise<void> {
+        this.claims.delete(encodeOption.encodeId);
         // runningQueue から取り除く
         this.runningQueue = this.runningQueue.filter(q => {
             return q.getEncodeId() !== encodeOption.encodeId;
@@ -309,8 +458,8 @@ class EncodeManageModel implements IEncodeManageModel {
             // エラー通知
             this.encodeEvent.emitErrorEncode();
 
-            this.finalize(encodeOption.encodeId);
-
+            await this.saveQueue();
+            process.nextTick(() => this.emitNeedsCheckQueue());
             return;
         }
 
@@ -324,6 +473,7 @@ class EncodeManageModel implements IEncodeManageModel {
 
         // waitQueue の先頭に戻す (他のジョブに順番を追い越されないようにするため unshift する)
         this.waitQueue.unshift(encoder);
+        await this.saveQueue();
 
         // 即時リトライするとプロセス枠が空くまでビジーループになるため、一定時間待ってから再チェックする
         setTimeout(() => {
@@ -337,10 +487,28 @@ class EncodeManageModel implements IEncodeManageModel {
      * @param outputFilePath: エンコードファイルパス
      * @param encodeOption: エンコードオプション
      */
-    private onFinish(isError: boolean, outputFilePath: string | null, encodeOption: EncodeOption): void {
+    private onFinish(
+        isError: boolean,
+        outputFilePath: string | null,
+        encodeOption: EncodeOption,
+        releaseReference?: () => Promise<void>,
+    ): void {
+        if (this.stopping || this.queueState === 'held') {
+            // Other jobs may still finish while the store is uncertain. Do not
+            // authorize original deletion or claim that finalization was durable.
+            void releaseReference?.().catch(err => this.log.encode.error(err));
+            // 終了したジョブを実行中として数え続けない (保存済みの claim は残る)
+            this.runningQueue = this.runningQueue.filter(q => q.getEncodeId() !== encodeOption.encodeId);
+            return;
+        }
         if (isError) {
-            // エラー通知
+            // 参照解放を確認できなくても、参照は台帳に残るため録画は削除されない。キューは進める。
             this.encodeEvent.emitErrorEncode();
+            void Promise.resolve()
+                .then(() => releaseReference?.())
+                .catch(err => this.log.encode.error(err))
+                .then(() => this.finalize(encodeOption.encodeId))
+                .catch(() => this.hold('failed encode could not retire'));
         } else {
             // 終了通知 DB に登録を依頼
             const fileName = outputFilePath === null ? null : path.basename(outputFilePath);
@@ -352,6 +520,7 @@ class EncodeManageModel implements IEncodeManageModel {
                 encodeOption.removeOriginal = false;
             }
 
+            let acknowledged = false;
             this.encodeEvent.emitFinishEncode({
                 recordedId: encodeOption.recordedId,
                 videoFileId: encodeOption.sourceVideoFileId,
@@ -365,11 +534,28 @@ class EncodeManageModel implements IEncodeManageModel {
                 fullOutputPath: outputFilePath,
                 mode: encodeOption.mode,
                 removeOriginal: encodeOption.removeOriginal,
+                releaseReference,
+                canDeleteOriginal: () =>
+                    !this.stopping &&
+                    this.queueState === 'ready' &&
+                    !this.hasSamVideoFileIdItem(encodeOption.sourceVideoFileId, encodeOption.encodeId),
+                acknowledgeOutcome: ok => {
+                    if (acknowledged) return;
+                    acknowledged = true;
+                    if (!ok) {
+                        // 再実行はしないため、保留しても回復しない。元ファイルは削除していない。
+                        this.log.encode.error(
+                            `encode output registration not confirmed; check the output. ` +
+                                `encodeId: ${encodeOption.encodeId}, recordedId: ${encodeOption.recordedId}`,
+                        );
+                    }
+                    void this.finalize(encodeOption.encodeId).catch(() =>
+                        this.hold('completion not durably confirmed'),
+                    );
+                },
             });
+            return; // keep the durable claim until the registered finish consumer has finished
         }
-
-        // 終了処理
-        this.finalize(encodeOption.encodeId);
     }
 
     /**
@@ -408,20 +594,24 @@ class EncodeManageModel implements IEncodeManageModel {
         // 実行権取得
         const exeId = await this.executeManagementModel.getExecution(EncodeManageModel.CLEAR_QUEUE_PRIPORITY);
 
-        // runningQueue から encodeId の要素を削除する
-        this.runningQueue = this.runningQueue.filter(q => {
-            return q.getEncodeId() !== encodeId;
-        });
+        try {
+            this.assertQueueReady();
+            this.claims.delete(encodeId);
+            // runningQueue から encodeId の要素を削除する
+            this.runningQueue = this.runningQueue.filter(q => {
+                return q.getEncodeId() !== encodeId;
+            });
 
-        // プロセス枠不足のリトライ回数情報をクリアする
-        this.processShortageRetryCntMap.delete(encodeId);
+            // プロセス枠不足のリトライ回数情報をクリアする
+            this.processShortageRetryCntMap.delete(encodeId);
 
-        // 完了した分を除いた queue を保存する
-        this.saveQueue();
+            // 完了した分を除いた queue を保存する
+            await this.saveQueue();
+        } finally {
+            this.executeManagementModel.unLockExecution(exeId);
+        }
 
-        // 実行権開放
-        this.executeManagementModel.unLockExecution(exeId);
-
+        this.encodeEvent.emitUpdateEncodeProgress?.();
         process.nextTick(() => {
             this.emitNeedsCheckQueue();
         });
@@ -432,10 +622,12 @@ class EncodeManageModel implements IEncodeManageModel {
      * @param encodeId: apid.EncodeId
      */
     public async cancel(encodeId: apid.EncodeId): Promise<void> {
+        this.assertQueueReady();
         // 実行権取得
         const exeId = await this.executeManagementModel.getExecution(EncodeManageModel.CANCEL_ENCODE_PRIPORITY);
 
         try {
+            this.assertQueueReady();
             await this.cancelWithExecution(encodeId);
         } finally {
             this.executeManagementModel.unLockExecution(exeId);
@@ -463,7 +655,7 @@ class EncodeManageModel implements IEncodeManageModel {
             this.processShortageRetryCntMap.delete(encodeId);
 
             // キャンセルした分を除いた queue を保存する
-            this.saveQueue();
+            await this.saveQueue();
 
             process.nextTick(() => {
                 this.emitNeedsCheckQueue();
@@ -527,6 +719,7 @@ class EncodeManageModel implements IEncodeManageModel {
      * @return Promise<void>
      */
     public async cancelEncodeByRecordedId(recordedId: apid.RecordedId): Promise<void> {
+        this.assertQueueReady();
         const encodeIds: apid.EncodeId[] = [];
 
         // recordedId に該当する encodedId を取り出す

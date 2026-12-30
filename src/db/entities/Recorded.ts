@@ -2,6 +2,7 @@ import {
     BaseEntity,
     Column,
     Entity,
+    Index,
     JoinColumn,
     JoinTable,
     ManyToMany,
@@ -16,6 +17,12 @@ import VideoFile from './VideoFile';
 import type { RecordingResultStatus } from '../../util/RecordingResult';
 
 @Entity()
+@Index('IDX_recorded_startAt', ['startAt'])
+@Index('IDX_recorded_channelId_startAt', ['channelId', 'startAt'])
+@Index('IDX_recorded_ruleId', ['ruleId'])
+@Index('IDX_recorded_programId', ['programId'])
+@Index('IDX_recorded_reserveId', ['reserveId'])
+@Index('IDX_recorded_isRecording', ['isRecording'])
 export default class Recorded extends BaseEntity {
     @Column({ type: 'integer', nullable: true })
     public startMarginSec: number | null = null;
@@ -62,6 +69,14 @@ export default class Recorded extends BaseEntity {
         type: 'bigint',
     })
     public channelId!: number;
+
+    /** 録画予約時点で物理チャンネルの全サービスを取得したか */
+    @Column({ default: false })
+    public recordAllServices: boolean = false;
+
+    /** 全サービス録画で既定再生・解析に使う予約サービス ID のスナップショット */
+    @Column({ type: 'integer', nullable: true })
+    public recordedServiceId: number | null = null;
 
     /**
      * 録画時点の放送局名

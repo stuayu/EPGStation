@@ -8,14 +8,14 @@ const Channel = require('../../dist/db/entities/GGuideChannel').default;
 const Mapping = require('../../dist/db/entities/GGuideProgram').default;
 const ProgramDB = require('../../dist/model/db/ProgramDB').default;
 const EPGUpdateManageModel = require('../../dist/model/epgUpdater/EPGUpdateManageModel').default;
-const { AddGGuide1795000000000 } = require('../../dist/db/migrations/sqlite/1795000000000-AddGGuide');
+const { AddGGuide1798800000000 } = require('../../dist/db/migrations/sqlite/1798800000000-AddGGuide');
 const { mergeGuide } = require('../../dist/model/gguide/GGuideMerge');
 const { parseChannels, parseListings } = require('../../dist/model/gguide/GGuideParser');
 
 test('SQLite Gガイド migration は既存行を保持し up/down/up、対応表を連動削除する', async t => {
     const db = await new DataSource({ type: 'better-sqlite3', database: ':memory:' }).initialize();
     t.after(() => db.destroy());
-    const migration = new AddGGuide1795000000000();
+    const migration = new AddGGuide1798800000000();
     await db.query('CREATE TABLE program (id bigint PRIMARY KEY NOT NULL)');
     await db.query('INSERT INTO program VALUES (1)');
     await migration.up(db);
@@ -62,7 +62,10 @@ test('全件更新を繰り返しても補完番組が残り、後着 EIT の差
         duration: 5400000,
         isFree: true,
     };
-    let programs = [];
+    // 空の番組取得は既存データを保持して失敗するため、補完番組と重ならない遠い EIT を 1 件置く
+    const far = { ...eit, id: 40010100001, eventId: 1, name: 'far', startAt: startAt + 864000000 };
+    const count = async () => (await db.manager.count(Program)) - (await db.manager.countBy(Program, { id: far.id }));
+    let programs = [far];
     const model = new EPGUpdateManageModel(
         logger,
         conf,
@@ -79,7 +82,7 @@ test('全件更新を繰り返しても補完番組が残り、後着 EIT の差
     assert.equal(await db.manager.count(Channel), 2);
     await model.updateAll();
     assert.equal((await db.manager.findOneByOrFail(Mapping, { programId: saved.id })).eid, row.eid);
-    assert.equal(await db.manager.count(Program), 1);
+    assert.equal(await count(), 1);
     const index = { 4: { 101: { id: service.id, ...service.channel } } };
     // 既に終了扱いで保持中の枠を、延長された補完番組で置換する。
     await db.manager.update(Program, saved.id, { endAt: Date.now() - 1000 });
@@ -93,21 +96,21 @@ test('全件更新を繰り返しても補完番組が残り、後着 EIT の差
     assert.equal((await db.manager.findOneByOrFail(Program, { id: saved.id })).endAt, snapshot.listings[0].endAt);
     await programDB.update(index, { insert: [eit], update: [], delete: [] });
     assert.equal(await db.manager.count(Mapping), 0);
-    assert.equal(await db.manager.count(Program), 1);
+    assert.equal(await count(), 1);
     await programDB.replaceGuide(index, mergeGuide(index, snapshot, new Set(), Date.now()));
-    assert.equal(await db.manager.count(Program), 1);
-    programs = [eit];
+    assert.equal(await count(), 1);
+    programs = [far, eit];
     await model.updateAll();
     assert.deepEqual(
-        (await db.manager.find(Program)).map(p => [p.name, p.source]),
+        (await db.manager.find(Program)).filter(p => p.id !== far.id).map(p => [p.name, p.source]),
         [['EIT', null]],
     );
     assert.equal(await db.manager.count(Mapping), 0);
 
     // 補完番組の直後に始まる EIT は重ならないため両方残る。
-    programs = [{ ...eit, startAt: startAt + 5400000 }];
+    programs = [far, { ...eit, startAt: startAt + 5400000 }];
     await model.updateAll();
-    assert.equal(await db.manager.count(Program), 2);
+    assert.equal(await count(), 2);
     await programDB.applyEitProgram(service.id, {
         eventId: 9,
         receivedAt: Date.now(),
@@ -117,7 +120,7 @@ test('全件更新を繰り返しても補完番組が残り、後着 EIT の差
     });
     assert.equal(await db.manager.count(Mapping), 0);
     await model.updateAll();
-    assert.equal(await db.manager.count(Program), 1);
+    assert.equal(await count(), 1);
     assert.equal((await db.manager.findOneByOrFail(Program, { id: eit.id })).startAt, startAt);
 });
 

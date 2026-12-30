@@ -35,10 +35,10 @@ function loadGuideState() {
         getReserveIndex: option => new Promise(resolve => reserveWaiters.push({ option, resolve })),
     };
     const dependencies = {
-        '@/util/aribGaiji': { appendArib: (element, value) => element.append(value) },
         '@/model/channels/ChannelModel': { __esModule: true, default: { isAudioVideoService: () => true } },
         '@/model/serverConfig/IServerConfigModel': {},
         '@/model/storage/guide/IGuideGenreSettingStorageModel': {},
+        '@/util/aribGaiji': { appendArib: (element, value) => element.append(value) },
         '@/util/AffiliationChannelSort': { sortByKeyStationAndPrefecture: schedules => schedules },
         '@/util/FeatureFlags': { isFeatureEnabled: () => false },
         '@/util/OfflineStartup': { isOfflineStartup: () => false },

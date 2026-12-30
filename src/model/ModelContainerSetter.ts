@@ -31,6 +31,18 @@ import DashboardApiModel from './api/dashboard/DashboardApiModel';
 import IDashboardApiModel from './api/dashboard/IDashboardApiModel';
 import DropLogApiModel from './api/dropLog/DropLogApiModel';
 import IDropLogApiModel from './api/dropLog/IDropLogApiModel';
+import EdcbApiModel from './api/edcb/EdcbApiModel';
+import EdcbClient from './api/edcb/EdcbClient';
+import EdcbControlModel from './api/edcb/EdcbControlModel';
+import EdcbRuleSyncModel from './api/edcb/EdcbRuleSyncModel';
+import IEdcbRuleSyncModel from './api/edcb/IEdcbRuleSyncModel';
+import EdcbTakeoverModel from './api/edcb/EdcbTakeoverModel';
+import IEdcbTakeoverModel from './api/edcb/IEdcbTakeoverModel';
+import EdcbCtrlCmdClientProvider from './api/edcb/EdcbCtrlCmdClientProvider';
+import IEdcbApiModel from './api/edcb/IEdcbApiModel';
+import IEdcbClient from './api/edcb/IEdcbClient';
+import IEdcbControlModel from './api/edcb/IEdcbControlModel';
+import IEdcbCtrlCmdClientProvider from './api/edcb/IEdcbCtrlCmdClientProvider';
 import EncodeApiModel from './api/encode/EncodeApiModel';
 import IEncodeApiModel from './api/encode/IEncodeApiModel';
 import IApiUtil from './api/IApiUtil';
@@ -39,6 +51,9 @@ import IPTVApiModel from './api/iptv/IPTVApiModel';
 import IRecordedItemUtil from './api/IRecordedItemUtil';
 import IRecordedApiModel from './api/recorded/IRecordedApiModel';
 import RecordedApiModel from './api/recorded/RecordedApiModel';
+import CaptionSearchApiModel from './api/recorded/CaptionSearchApiModel';
+import HeavyAnalysisBenchmarkApiModel from './api/recorded/HeavyAnalysisBenchmarkApiModel';
+import IHeavyAnalysisBenchmarkApiModel from './api/recorded/IHeavyAnalysisBenchmarkApiModel';
 import IRecordingSessionApiModel from './api/recorded/IRecordingSessionApiModel';
 import RecordingSessionApiModel from './api/recorded/RecordingSessionApiModel';
 import RecordedItemUtil from './api/RecordedItemUtil';
@@ -57,6 +72,10 @@ import ReserveApiModel from './api/reserve/ReserveApiModel';
 import IRuleApiModel from './api/rule/IRuleApiModel';
 import RuleApiModel from './api/rule/RuleApiModel';
 import ISeriesApiModel from './api/series/ISeriesApiModel';
+import ISeasonCalendarApiModel from './api/series/ISeasonCalendarApiModel';
+import INewProgramApiModel from './api/series/INewProgramApiModel';
+import NewProgramApiModel from './api/series/NewProgramApiModel';
+import SeasonCalendarApiModel from './api/series/SeasonCalendarApiModel';
 import ISeriesEpisodesApiModel from './api/series/ISeriesEpisodesApiModel';
 import IEpisodeWatchApiModel from './api/series/IEpisodeWatchApiModel';
 import EpisodeWatchApiModel from './api/series/EpisodeWatchApiModel';
@@ -103,7 +122,11 @@ import IToruCountManageModel from './torne/IToruCountManageModel';
 import ToruApiModel from './api/toru/ToruApiModel';
 import IToruApiModel from './api/toru/IToruApiModel';
 import { resolveTorneClientOptions } from './torne/TorneEnvironment';
+import ToruConnectionTestModel from './torne/ToruConnectionTestModel';
+import IToruConnectionTestModel from './torne/IToruConnectionTestModel';
 import IProgramSeriesApiModel from './api/schedule/IProgramSeriesApiModel';
+import IProgramAlternativesApiModel from './api/schedule/IProgramAlternativesApiModel';
+import ProgramAlternativesApiModel from './api/schedule/ProgramAlternativesApiModel';
 import ProgramSeriesApiModel from './api/schedule/ProgramSeriesApiModel';
 import ILogApiModel from './api/log/ILogApiModel';
 import LogApiModel from './api/log/LogApiModel';
@@ -128,6 +151,12 @@ import VideoUtil from './api/video/VideoUtil';
 import Configuration from './Configuration';
 import ConnectionCheckModel from './ConnectionCheckModel';
 import AppSettingDB from './db/AppSettingDB';
+import DownloadShareDB from './db/DownloadShareDB';
+import DownloadShareStore from './downloadShare/DownloadShareStore';
+import DownloadShareAuditLog from './downloadShare/DownloadShareAuditLog';
+import DownloadShareFile from './downloadShare/DownloadShareFile';
+import DownloadShareManager from './downloadShare/DownloadShareManager';
+import IDownloadShareDB from './db/IDownloadShareDB';
 import IAppSettingDB from './db/IAppSettingDB';
 import AppSettingHistoryDB from './db/AppSettingHistoryDB';
 import IAppSettingHistoryDB from './db/IAppSettingHistoryDB';
@@ -295,6 +324,12 @@ import ISeriesMetadataFiller from './series/ISeriesMetadataFiller';
 import SeriesMetadataFiller from './series/SeriesMetadataFiller';
 import ILlmTitleExtractor from './series/ILlmTitleExtractor';
 import LlmTitleExtractor from './series/LlmTitleExtractor';
+import IAiAssistProvider from './aiAssist/IAiAssistProvider';
+import OpenAiCompatibleChatClient from './aiAssist/OpenAiCompatibleChatClient';
+import IAiAssistService from './aiAssist/IAiAssistService';
+import AiAssistService from './aiAssist/AiAssistService';
+import IAiAssistCaptionSource from './aiAssist/IAiAssistCaptionSource';
+import AiAssistCaptionSource from './aiAssist/AiAssistCaptionSource';
 import IAnnictProvider from './metadata/annict/IAnnictProvider';
 import AnnictProvider from './metadata/annict/AnnictProvider';
 import IAnnictSyncQueueModel from './metadata/annict/IAnnictSyncQueueModel';
@@ -327,6 +362,8 @@ import SeriesCommentRepairJournal from './series/SeriesCommentRepairJournal';
 import ISeriesStartupPipeline from './operator/series/ISeriesStartupPipeline';
 import SeriesStartupPipeline from './operator/series/SeriesStartupPipeline';
 import IImportWatchManageModel from './operator/recorded/IImportWatchManageModel';
+import EdcbDropAutoSyncModel from './operator/edcb/EdcbDropAutoSyncModel';
+import IEdcbDropAutoSyncModel from './operator/edcb/IEdcbDropAutoSyncModel';
 import ImportWatchManageModel from './operator/recorded/ImportWatchManageModel';
 import IRecordedManageModel from './operator/recorded/IRecordedManageModel';
 import RecordedManageModel from './operator/recorded/RecordedManageModel';
@@ -365,8 +402,11 @@ import ISeriesTotalEpisodes from './series/ISeriesTotalEpisodes';
 import SeriesTotalEpisodes from './series/SeriesTotalEpisodes';
 import IStorageManageModel from './operator/storage/IStorageManageModel';
 import StorageManageModel from './operator/storage/StorageManageModel';
+import StoragePublishRetryModel from './operator/storage/StoragePublishRetryModel';
 import IThumbnailManageModel from './operator/thumbnail/IThumbnailManageModel';
 import ThumbnailManageModel from './operator/thumbnail/ThumbnailManageModel';
+import HeavyAnalysisManageModel from './recorded/analysis/HeavyAnalysisManageModel';
+import AnalysisBackfillManageModel from './recorded/analysis/AnalysisBackfillManageModel';
 import ICmDetectionManageModel from './operator/cmDetection/ICmDetectionManageModel';
 import CmDetectionManageModel from './operator/cmDetection/CmDetectionManageModel';
 import PromiseQueue from './PromiseQueue';
@@ -532,6 +572,11 @@ export const set = (container: Container): void => {
     container.bind<IDBOperator>('IDBOperator').to(DBOperator).inSingletonScope();
 
     container.bind<IAppSettingDB>('IAppSettingDB').to(AppSettingDB).inSingletonScope();
+    container.bind<IDownloadShareDB>('IDownloadShareDB').to(DownloadShareDB).inSingletonScope();
+    container.bind<DownloadShareStore>('DownloadShareStore').to(DownloadShareStore).inSingletonScope();
+    container.bind<DownloadShareAuditLog>('DownloadShareAuditLog').to(DownloadShareAuditLog).inSingletonScope();
+    container.bind<DownloadShareFile>('DownloadShareFile').to(DownloadShareFile).inSingletonScope();
+    container.bind<DownloadShareManager>('DownloadShareManager').to(DownloadShareManager).inSingletonScope();
     container.bind<IAppSettingHistoryDB>('IAppSettingHistoryDB').to(AppSettingHistoryDB).inSingletonScope();
     container.bind<INotificationQueueDB>('INotificationQueueDB').to(NotificationQueueDB).inSingletonScope();
     container.bind<IMetadataProviderCacheDB>('IMetadataProviderCacheDB').to(MetadataProviderCacheDB).inSingletonScope();
@@ -547,6 +592,9 @@ export const set = (container: Container): void => {
     container.bind<IWorkDictionary>('IWorkDictionary').to(WorkDictionary).inSingletonScope();
     container.bind<ISeriesMetadataFiller>('ISeriesMetadataFiller').to(SeriesMetadataFiller).inSingletonScope();
     container.bind<ILlmTitleExtractor>('ILlmTitleExtractor').to(LlmTitleExtractor).inSingletonScope();
+    container.bind<IAiAssistProvider>('IAiAssistProvider').to(OpenAiCompatibleChatClient).inSingletonScope();
+    container.bind<IAiAssistService>('IAiAssistService').to(AiAssistService).inSingletonScope();
+    container.bind<IAiAssistCaptionSource>('IAiAssistCaptionSource').to(AiAssistCaptionSource).inSingletonScope();
     container.bind<IAnnictProvider>('IAnnictProvider').to(AnnictProvider).inSingletonScope();
     container.bind<IAnnictSyncQueueModel>('IAnnictSyncQueueModel').to(AnnictSyncQueueModel).inSingletonScope();
     container
@@ -724,6 +772,7 @@ export const set = (container: Container): void => {
 
     container.bind<ISeriesStartupPipeline>('ISeriesStartupPipeline').to(SeriesStartupPipeline).inSingletonScope();
     container.bind<IImportWatchManageModel>('IImportWatchManageModel').to(ImportWatchManageModel).inSingletonScope();
+    container.bind<IEdcbDropAutoSyncModel>('IEdcbDropAutoSyncModel').to(EdcbDropAutoSyncModel).inSingletonScope();
 
     container.bind<IRecordingManageModel>('IRecordingManageModel').to(RecordingManageModel).inSingletonScope();
     container.bind<IPowerManageModel>('IPowerManageModel').to(PowerManageModel).inSingletonScope();
@@ -732,9 +781,21 @@ export const set = (container: Container): void => {
     container.bind<IRecordedTagManadeModel>('IRecordedTagManadeModel').to(RecordedTagManadeModel).inSingletonScope();
 
     container.bind<IThumbnailManageModel>('IThumbnailManageModel').to(ThumbnailManageModel).inSingletonScope();
+    container
+        .bind<HeavyAnalysisManageModel>('HeavyAnalysisManageModel')
+        .to(HeavyAnalysisManageModel)
+        .inSingletonScope();
+    container
+        .bind<AnalysisBackfillManageModel>('AnalysisBackfillManageModel')
+        .to(AnalysisBackfillManageModel)
+        .inSingletonScope();
     container.bind<ICmDetectionManageModel>('ICmDetectionManageModel').to(CmDetectionManageModel).inSingletonScope();
 
     container.bind<IStorageManageModel>('IStorageManageModel').to(StorageManageModel).inSingletonScope();
+    container
+        .bind<StoragePublishRetryModel>('StoragePublishRetryModel')
+        .to(StoragePublishRetryModel)
+        .inSingletonScope();
 
     container.bind<IEventSetter>('IEventSetter').to(EventSetter).inSingletonScope();
 
@@ -840,17 +901,29 @@ export const set = (container: Container): void => {
     container.bind<IGGuideModel>('IGGuideModel').to(GGuideModel).inSingletonScope();
     container.bind<IToruCountModel>('IToruCountModel').to(ToruCountModel).inSingletonScope();
     container.bind<IToruCountManageModel>('IToruCountManageModel').to(ToruCountManageModel).inSingletonScope();
+    container.bind<IToruConnectionTestModel>('IToruConnectionTestModel').to(ToruConnectionTestModel).inSingletonScope();
     container.bind<IToruApiModel>('IToruApiModel').to(ToruApiModel).inSingletonScope();
     container.bind<IProgramSeriesApiModel>('IProgramSeriesApiModel').to(ProgramSeriesApiModel).inSingletonScope();
+    container
+        .bind<IProgramAlternativesApiModel>('IProgramAlternativesApiModel')
+        .to(ProgramAlternativesApiModel)
+        .inSingletonScope();
 
     container.bind<IReserveApiModel>('IReserveApiModel').to(ReserveApiModel).inSingletonScope();
 
     container.bind<IRecordedApiModel>('IRecordedApiModel').to(RecordedApiModel).inSingletonScope();
+    container.bind<CaptionSearchApiModel>('CaptionSearchApiModel').to(CaptionSearchApiModel).inSingletonScope();
+    container
+        .bind<IHeavyAnalysisBenchmarkApiModel>('IHeavyAnalysisBenchmarkApiModel')
+        .to(HeavyAnalysisBenchmarkApiModel)
+        .inSingletonScope();
     container
         .bind<IRecordingSessionApiModel>('IRecordingSessionApiModel')
         .to(RecordingSessionApiModel)
         .inSingletonScope();
     container.bind<ISeriesApiModel>('ISeriesApiModel').to(SeriesApiModel).inSingletonScope();
+    container.bind<ISeasonCalendarApiModel>('ISeasonCalendarApiModel').to(SeasonCalendarApiModel).inSingletonScope();
+    container.bind<INewProgramApiModel>('INewProgramApiModel').to(NewProgramApiModel).inSingletonScope();
     container.bind<ISeriesEpisodesApiModel>('ISeriesEpisodesApiModel').to(SeriesEpisodesApiModel).inSingletonScope();
     container
         .bind<ISeriesCollectionApiModel>('ISeriesCollectionApiModel')
@@ -893,6 +966,16 @@ export const set = (container: Container): void => {
     container.bind<IThumbnailApiModel>('IThumbnailApiModel').to(ThumbnailApiModel).inSingletonScope();
 
     container.bind<IDropLogApiModel>('IDropLogApiModel').to(DropLogApiModel).inSingletonScope();
+
+    container.bind<IEdcbClient>('IEdcbClient').to(EdcbClient).inSingletonScope();
+    container.bind<IEdcbApiModel>('IEdcbApiModel').to(EdcbApiModel).inSingletonScope();
+    container
+        .bind<IEdcbCtrlCmdClientProvider>('IEdcbCtrlCmdClientProvider')
+        .to(EdcbCtrlCmdClientProvider)
+        .inSingletonScope();
+    container.bind<IEdcbControlModel>('IEdcbControlModel').to(EdcbControlModel).inSingletonScope();
+    container.bind<IEdcbTakeoverModel>('IEdcbTakeoverModel').to(EdcbTakeoverModel).inSingletonScope();
+    container.bind<IEdcbRuleSyncModel>('IEdcbRuleSyncModel').to(EdcbRuleSyncModel).inSingletonScope();
 
     container.bind<IVideoUtil>('IVideoUtil').to(VideoUtil).inSingletonScope();
 
