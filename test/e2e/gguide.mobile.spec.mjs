@@ -19,7 +19,7 @@ test('番組表からGガイド補完番組を開き、詳細と出典を表示�
         endAt: now + 4200000,
         name: '補完番組の表示テスト',
         source: 'gguide',
-        description: '番組概要',
+        extended: '番組の詳細本文 https://example.com/program',
         genre1: 1,
         isFree: false,
     };
@@ -51,7 +51,11 @@ test('番組表からGガイド補完番組を開き、詳細と出典を表示�
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('Gガイド', { exact: true })).toBeVisible();
     await expect(dialog.getByRole('button', { name: /予約|録画設定/ })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: '番組詳細', exact: true })).toBeVisible();
+    await expect(dialog.getByText('番組の詳細本文')).toHaveCount(0);
     await dialog.getByRole('button', { name: '番組詳細', exact: true }).click();
+    await expect(dialog.getByText('番組の詳細本文')).toBeVisible();
+    await expect(dialog.getByRole('link', { name: 'https://example.com/program' })).toHaveAttribute('href', 'https://example.com/program');
     await expect(dialog.getByText('放送の詳しい説明')).toBeVisible();
     await expect(dialog.getByText('出演者A')).toBeVisible();
     await expect(dialog.getByRole('link', { name: '番組表.Gガイド' })).toHaveAttribute(
