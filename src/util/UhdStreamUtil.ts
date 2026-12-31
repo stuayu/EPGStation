@@ -19,7 +19,7 @@ export const adaptCommandForUhd = (cmd: string, source: SourceCapabilities | und
     if (source?.sourceClass !== 'bs4k') return cmd;
 
     let result = cmd
-        .replace(/%TSREADEX%(?:(?!%INPUT%)[^|])*\|\s*/gu, '')
+        .replace(/"?%TSREADEX%"?(?:(?!%INPUT%)[^|])*\|\s*/gu, '')
         .replace(/\s--interlace\s+(?:tff|bff)\b/gu, '')
         .replace(/\s--vpp-deinterlace\s+\S+/gu, '')
         .replace(/\s--vpp-yadif(?:\s+(?!-)\S+)?/gu, '');

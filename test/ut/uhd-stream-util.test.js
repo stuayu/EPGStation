@@ -34,3 +34,8 @@ test('入力ファイルを読む tsreadex の段は残す', () => {
     const cmd = '%TSREADEX% -a 13 %INPUT% | %FFMPEG% -i pipe:0 -f mpegts pipe:1';
     assert.equal(adaptCommandForUhd(cmd, { sourceClass: 'bs4k' }), cmd);
 });
+
+test('引用符で囲んだ tsreadex を外しても引用符が残らない', () => {
+    const cmd = adaptCommandForUhd('"%TSREADEX%" -a 13 - | %FFMPEG% -i pipe:0 pipe:1', { sourceClass: 'bs4k' });
+    assert.equal(cmd, '%FFMPEG% -i pipe:0 pipe:1');
+});
