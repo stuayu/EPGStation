@@ -42,7 +42,15 @@ async function setup(t, handler) {
     t.after(() => server.stop());
     const cacheDir = await mkdtemp(join(tmpdir(), 'epg-guide-'));
     t.after(() => rm(cacheDir, { recursive: true, force: true }));
-    const config = { enabled: true, globeSTBAPIBaseURL: base, roviAPIBaseURL: base, cacheDir, userKeySeed: key };
+    const config = {
+        enabled: true,
+        globeSTBAPIBaseURL: base,
+        roviAPIBaseURL: base,
+        cacheDir,
+        userKeySeed: key,
+        // このファイルの疑似応答は BSD の局一覧なので、既定の複数種別取得を使わない。
+        types: ['bsd'],
+    };
     const db = {
         getConnection: async () => ({
             manager: { count: async () => 2, findOneBy: async () => ({ gcn: '1201', eid: '987654', type: 'bsd' }) },
