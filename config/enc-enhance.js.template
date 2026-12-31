@@ -1,5 +1,7 @@
 const spawn = require('child_process').spawn;
 const execFile = require('child_process').execFile;
+const shouldDeinterlace = require('../dist/util/DeinterlaceUtil').shouldDeinterlace;
+const toSourceCapabilities = require('../dist/util/SourceCapabilityUtil').toSourceCapabilities;
 const ffmpeg = process.env.FFMPEG;
 const ffprobe = process.env.FFPROBE;
 
@@ -38,7 +40,7 @@ const getVideoInfo = () => new Promise(resolve => {
             const result = err ? {} : JSON.parse(stdout);
             const stream = (result.streams || [])[0] || {};
             const frame = (result.frames || []).find(item => item.media_type === 'video' || item.stream_index === stream.index) || {};
-            resolve({ fieldOrder: stream.field_order || null, colorPrimaries: stream.color_primaries || null,
+            resolve({ fieldOrder: stream.field_order || null, codec: stream.codec_name, fps: toSourceCapabilities(stream).frameRate, colorPrimaries: stream.color_primaries || null,
                 colorTransfer: frame.color_transfer || stream.color_transfer || null });
         } catch (_) {
             resolve({ fieldOrder: null, colorTransfer: null, colorPrimaries: null });
@@ -54,7 +56,7 @@ const buildArgs = (codec, info, filterListing) => {
     const result = args.slice();
     Array.prototype.push.apply(result, ['-fix_sub_duration', '-i', input, '-map', '0:v', '-c:v', codec]);
     const filters = [];
-    if (info.fieldOrder !== 'progressive') filters.push('yadif');
+    if (shouldDeinterlace({ codec: info.codec, field_order: info.fieldOrder, fps: info.fps })) filters.push('yadif');
     const pq = info.colorTransfer === 'smpte2084';
     const bt2020 = (info.colorPrimaries || '').startsWith('bt2020');
     const compatibleTransfer =

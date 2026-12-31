@@ -340,7 +340,7 @@ export default abstract class LiveStreamBaseModel
             throw new Error('SetStreamError');
         }
 
-        this.healthMonitor = new LiveTsHealthMonitor(this.processOption.channelId % 100000);
+        this.healthMonitor = new LiveTsHealthMonitor(this.processOption.channelId % 100000, Date.now, true);
         const monitor = this.healthMonitor;
         const reportHealth = (
             resolved: boolean,

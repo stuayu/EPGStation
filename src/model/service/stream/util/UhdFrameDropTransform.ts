@@ -2,6 +2,7 @@ import { Transform, TransformCallback } from 'stream';
 
 const PACKET = 188;
 const HEVC_STREAM_TYPE = 0x24;
+const NAL_VPS = 32;
 const NAL_SPS = 33;
 /** 最初のスライスがこの数のパケットで見つからなければ、判定せずに通す */
 const MAX_PENDING = 64;
@@ -173,10 +174,13 @@ export default class UhdFrameDropTransform extends Transform {
      */
     private inspect(es: Buffer): boolean | null {
         let start = es.indexOf('000001', 0, 'hex');
+        let hasParameterSet = false;
         while (start >= 0 && start + 5 <= es.length) {
             const header = start + 3;
             const type = (es[header] >> 1) & 0x3f;
             if (type < 32) {
+                // VPS / SPS を運ぶ PES は落とさない (後続の復号に要る)。PPS は毎ピクチャに付くので対象外
+                if (hasParameterSet) return false;
                 const temporalId = (es[header + 1] & 0x07) - 1;
                 const isSubLayerNonRef = type <= 14 && type % 2 === 0;
                 // 階層が 1 つの放送は落とす間隔が揃わないので触らない
@@ -184,6 +188,7 @@ export default class UhdFrameDropTransform extends Transform {
                 return this.height >= MIN_HEIGHT && isLayered && isSubLayerNonRef && temporalId === this.maxTemporalId;
             }
             const next = es.indexOf('000001', header, 'hex');
+            if (type === NAL_VPS || type === NAL_SPS) hasParameterSet = true;
             if (type === NAL_SPS) {
                 if (next < 0) return null;
                 this.readSps(es.subarray(header + 2, next));

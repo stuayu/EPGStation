@@ -110,3 +110,43 @@ test('階層化されていない 8K は何も落とさない', async () => {
     const { out } = await run(input);
     assert.deepEqual(out, Buffer.concat(input));
 });
+
+test('最初のスライスより前に VPS または SPS がある PES は落とさない', async () => {
+    const vps = Buffer.from([0, 0, 1, 32 << 1, 1, 0x80]);
+    const inputs = [
+        [pat, pmt, packet(VIDEO, true, 0, pes(sps(7680, 4320), slice(21, 0))),
+            packet(VIDEO, true, 1, pes(vps, slice(2, 3))), packet(VIDEO, true, 2, pes(slice(1, 2)))],
+        [pat, pmt, packet(VIDEO, true, 0, pes(sps(7680, 4320), slice(21, 0))),
+            packet(VIDEO, true, 1, pes(sps(7680, 4320), slice(2, 3))), packet(VIDEO, true, 2, pes(slice(1, 2)))],
+    ];
+    for (const input of inputs) {
+        const { out } = await run(input);
+        assert.deepEqual(out, Buffer.concat(input));
+    }
+});
+
+test('PPS だけが先行する PES は従来どおり落とす', async () => {
+    const pps = Buffer.from([0, 0, 1, 34 << 1, 1, 0x80]);
+    const input = [
+        pat,
+        pmt,
+        packet(VIDEO, true, 0, pes(sps(7680, 4320), slice(21, 0))),
+        packet(VIDEO, true, 1, pes(pps, slice(2, 3))),
+        packet(VIDEO, true, 2, pes(slice(1, 2))),
+    ];
+    const { video } = await run(input);
+    assert.equal(video.length, 2);
+});
+
+test('多数のパケットにまたがる大きなピクチャも丸ごと落とす', async () => {
+    const input = [
+        pat,
+        pmt,
+        packet(VIDEO, true, 0, pes(sps(7680, 4320), slice(21, 0))),
+        packet(VIDEO, true, 1, pes(slice(2, 3))),
+    ];
+    for (let i = 2; i < 600; i++) input.push(packet(VIDEO, false, i & 0x0f, Buffer.alloc(184, 0x55)));
+    input.push(packet(VIDEO, true, 600 & 0x0f, pes(slice(1, 2))));
+    const { video } = await run(input);
+    assert.equal(video.length, 2);
+});

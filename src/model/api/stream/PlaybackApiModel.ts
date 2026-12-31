@@ -11,6 +11,7 @@ import IPlaybackPolicyResolver, { PlaybackPreference } from '../../stream/resolv
 import IStreamPresetRegistry, { StreamPresetScope } from '../../stream/preset/IStreamPresetRegistry';
 import { StreamPreset } from '../../stream/preset/IStreamPreset';
 import { BUILTIN_STREAM_PRESETS } from '../../../util/BuiltinStreamPresets';
+import { adaptCommandForUhd } from '../../../util/UhdStreamUtil';
 import {
     classifyOriginalHevcAudioLayout,
     isOriginalHevcSource,
@@ -148,6 +149,7 @@ export default class PlaybackApiModel implements IPlaybackApiModel {
                 container,
                 originalHevcAudioLayout,
                 audioStreamCount,
+                source,
             ),
             options: { hdr: ['auto', 'preserve', 'sdr'], correction: ['auto', 'off', 'bright'] },
         };
@@ -161,6 +163,7 @@ export default class PlaybackApiModel implements IPlaybackApiModel {
         container?: apid.PlaybackContainer,
         originalHevcAudioLayout?: OriginalHevcAudioLayout,
         audioStreamCount?: number,
+        source?: apid.SourceCapabilities,
     ): PlaybackOptions['profiles'] {
         // 古いテスト用 registry / 旧配備との互換。実 registry は必ず mode map を返す。
         const modeMap =
@@ -227,6 +230,7 @@ export default class PlaybackApiModel implements IPlaybackApiModel {
                             modePresetId,
                             originalHevcAudioLayout,
                             audioStreamCount,
+                            source,
                         ),
                     },
                 };
@@ -261,16 +265,18 @@ export default class PlaybackApiModel implements IPlaybackApiModel {
         modePresetId: string,
         originalHevcAudioLayout?: OriginalHevcAudioLayout,
         audioStreamCount?: number,
+        source?: apid.SourceCapabilities,
     ): PlaybackOptions['profiles'][number]['embeddedAudioSwitch'] {
         const containers = Object.keys(modes) as Array<keyof typeof modes>;
         if (containers.length === 0) {
             return undefined;
         }
 
-        const cmd =
+        const template =
             typeof this.presetRegistry.resolveProfileCmd === 'function'
                 ? this.presetRegistry.resolveProfileCmd(scope, modePresetId)
                 : undefined;
+        const cmd = typeof template === 'string' ? adaptCommandForUhd(template, source) : undefined;
         const hasTsreadexAudioMap = typeof cmd === 'string' && cmd.includes('%TSREADEX%') && cmd.includes('%AUDIOMAP%');
         const hasTsreadexAudioSelectMap =
             typeof cmd === 'string' && cmd.includes('%TSREADEX%') && cmd.includes('%AUDIOSELECTMAP%');

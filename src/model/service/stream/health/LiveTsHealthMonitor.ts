@@ -15,7 +15,9 @@ type Certainty = 'likely' | 'confirmed';
 export default class LiveTsHealthMonitor extends Transform {
     private static readonly DROP_THRESHOLD = 5;
     private readonly framer = new TsPacketFramer();
-    private readonly startedAt: number;
+    private startedAt: number;
+    private waitingForPipe: boolean;
+    private lastBackpressureAt: number | null = null;
     private readonly timer: NodeJS.Timeout;
     private readonly active = new Set<Code>();
     private readonly cc = new Int8Array(8192).fill(-1);
@@ -57,9 +59,17 @@ export default class LiveTsHealthMonitor extends Transform {
     constructor(
         private readonly serviceId: number,
         private readonly now: () => number = Date.now,
+        waitForPipe = false,
     ) {
         super();
         this.startedAt = now();
+        this.waitingForPipe = waitForPipe;
+        if (waitForPipe) {
+            this.once('pipe', () => {
+                this.startedAt = this.now();
+                this.waitingForPipe = false;
+            });
+        }
         this.timer = setInterval(() => this.checkHealth(), 250);
         this.timer.unref();
     }
@@ -99,8 +109,14 @@ export default class LiveTsHealthMonitor extends Transform {
 
     /** 時間経過による状態遷移を評価する。 */
     public checkHealth(): void {
+        if (this.waitingForPipe) return;
         const now = this.now();
-        const idle = now - (this.lastPacketAt ?? this.startedAt);
+        // 下流が詰まるとこの Transform は上流を読めない。受信停止とは区別し、
+        // 詰まりが解けた後も最後の監視時刻から改めて無データ時間を数える。
+        if (this.isPaused() || this.readableLength >= this.readableHighWaterMark || this.writableLength > 0) {
+            this.lastBackpressureAt = now;
+        }
+        const idle = now - Math.max(this.lastPacketAt ?? this.startedAt, this.lastBackpressureAt ?? this.startedAt);
         this.issue('SOURCE_STALLED', idle >= 3000, 'likely', 'TS の入力が停止しています');
         this.issue('SOURCE_NO_DATA', idle >= 10000, 'confirmed', 'TS の入力がありません');
         const sec = Math.floor(now / 1000);
