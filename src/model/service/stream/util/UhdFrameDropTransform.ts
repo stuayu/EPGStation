@@ -155,7 +155,13 @@ export default class UhdFrameDropTransform extends Transform {
         let i = 12 + (section.readUInt16BE(10) & 0x0fff);
         while (i + 5 <= end) {
             if (section[i] === HEVC_STREAM_TYPE) {
-                this.videoPid = section.readUInt16BE(i + 1) & 0x1fff;
+                const pid = section.readUInt16BE(i + 1) & 0x1fff;
+                if (pid !== this.videoPid) {
+                    this.decide(false);
+                    this.videoPid = pid;
+                    this.counter = -1;
+                    this.dropping = false;
+                }
                 return;
             }
             i += 5 + (section.readUInt16BE(i + 3) & 0x0fff);
@@ -173,7 +179,9 @@ export default class UhdFrameDropTransform extends Transform {
             if (type < 32) {
                 const temporalId = (es[header + 1] & 0x07) - 1;
                 const isSubLayerNonRef = type <= 14 && type % 2 === 0;
-                return this.height >= MIN_HEIGHT && isSubLayerNonRef && temporalId === this.maxTemporalId;
+                // 階層が 1 つの放送は落とす間隔が揃わないので触らない
+                const isLayered = this.maxTemporalId > 0;
+                return this.height >= MIN_HEIGHT && isLayered && isSubLayerNonRef && temporalId === this.maxTemporalId;
             }
             const next = es.indexOf('000001', header, 'hex');
             if (type === NAL_SPS) {

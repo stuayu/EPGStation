@@ -70,6 +70,7 @@ export default abstract class LiveStreamBaseModel
     private broadcastTimeExtractor: IBroadcastTimeExtractor | null = null;
     // 配信中の TS から EIT[p/f] を読み、放送中番組の判定に使う
     private eitPresentCollectTransform: EitPresentCollectTransform | null = null;
+    private isUhdTranscode: boolean = false;
     // 8K の変換が実時間に追いつくように、参照されないフレームを落とす
     private uhdFrameDropTransform: UhdFrameDropTransform | null = null;
     // 配信中の TS から BIT (放送局の系列情報) を収集する
@@ -212,7 +213,9 @@ export default abstract class LiveStreamBaseModel
                       audioStreamCount: this.processOption.audioStreamCount,
                   });
         // BS4K/8K は 2K 向けのコマンドのままだと音が出ないので、先に調整する
-        const commandTemplate = adaptCommandForUhd(baseTemplate, await this.analyzeSourceForCommand());
+        const source = await this.analyzeSourceForCommand();
+        const commandTemplate = adaptCommandForUhd(baseTemplate, source);
+        this.isUhdTranscode = isUhdTranscodeCommand(commandTemplate, source);
         const isNormalizedByTsreadex = commandTemplate.includes('%TSREADEX%');
         this.isNormalizedByTsreadex = isNormalizedByTsreadex;
         let cmd = commandTemplate
@@ -438,7 +441,7 @@ export default abstract class LiveStreamBaseModel
                 this.eitPresentCollectTransform = this.createEitPresentCollectTransform();
                 this.bitCollectTransform.pipe(this.eitPresentCollectTransform);
                 let tsSource: internal.Transform = this.eitPresentCollectTransform;
-                if (isUhdTranscodeCommand(poption.cmd, await this.analyzeSourceForCommand())) {
+                if (this.isUhdTranscode === true) {
                     this.uhdFrameDropTransform = new UhdFrameDropTransform();
                     tsSource = tsSource.pipe(this.uhdFrameDropTransform);
                 }

@@ -23,7 +23,7 @@ const pat = packet(0, true, 0, Buffer.from('0000b00d0001c100000001f00000000000',
 const pmt = packet(0x1000, true, 0, Buffer.from('0002b0120001c10000e100f00024e100f00000000000', 'hex'));
 
 // SPS を組み立てる (階層数と解像度だけ意味を持つ)
-const sps = (width, height) => {
+const sps = (width, height, maxSubLayers = 3) => {
     let bits = '';
     const put = (value, length) => (bits += value.toString(2).padStart(length, '0'));
     const ue = value => {
@@ -31,11 +31,13 @@ const sps = (width, height) => {
         bits += '0'.repeat(code.length - 1) + code;
     };
     put(0, 4);
-    put(3, 3); // 4 階層
+    put(maxSubLayers, 3); // 階層数 - 1
     put(1, 1);
     bits += '1'.repeat(96);
-    put(0, 6);
-    put(0, 10);
+    if (maxSubLayers > 0) {
+        put(0, maxSubLayers * 2);
+        put(0, (8 - maxSubLayers) * 2);
+    }
     ue(0);
     ue(1);
     ue(width);
@@ -96,4 +98,15 @@ test('4K は何も落とさない', async () => {
 
 test('4K/8K の記号を読める表記へ置き換える', () => {
     assert.equal(StrUtil.replaceEnclosedCharacters('\u{1f19f}第九\u{1f1a2}\u{1f1a7}'), '[8K]第九[22.2][HDR]');
+});
+
+test('階層化されていない 8K は何も落とさない', async () => {
+    const input = [
+        pat,
+        pmt,
+        packet(VIDEO, true, 0, pes(sps(7680, 4320, 0), slice(21, 0))),
+        packet(VIDEO, true, 1, pes(slice(0, 0))),
+    ];
+    const { out } = await run(input);
+    assert.deepEqual(out, Buffer.concat(input));
 });
