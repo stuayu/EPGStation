@@ -47,10 +47,13 @@ test('Release の action はリポジトリ内の gh CLI に統一する (softpr
     assert.doesNotMatch(text, /softprops/);
 });
 
-test('再ビルド時は AI 規約と UI の成功をリリース検証で要求する', () => {
+test('再ビルド時は AI 規約の成功と UI の判定をリリース検証で要求する', () => {
     const { verify } = jobs();
-    assert.match(verify, /needs: \[validate, build, test, governance, ui-test, sidecar\]/);
-    assert.match(verify, /needs\.governance\.result == 'success' && needs\.ui-test\.result == 'success'/);
+    assert.match(verify, /needs: \[validate, build, test, governance, ui-gate, sidecar\]/);
+    assert.match(verify, /needs\.governance\.result == 'success' && needs\.ui-gate\.result == 'success'/);
+    // UI テストの結果は ui-gate が判定する (macOS ランナー未割り当てだけを通す)
+    assert.match(jobs()['ui-gate'], /needs: \[validate, ui-test\]/);
+    assert.match(jobs()['ui-gate'], /scripts\/ci\/ui-gate\.js/);
 });
 
 test('再ビルド時は sidecar の成功を要求し、iOS の失敗では公開を止めない', () => {

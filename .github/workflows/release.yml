@@ -201,9 +201,30 @@ jobs:
       tag: ${{ needs.validate.outputs.tag }}
       digest-run-id: ${{ needs.validate.outputs.artifact_run_id }}
 
+  # UI テストは macOS ランナー (xcode-*) で動く。割り当てられず 1 ステップも動かなかったときだけ通す (CI Gate と同じ判定)。
+  # 実行されて失敗した場合や、途中で打ち切られた場合は通さない。
+  ui-gate:
+    needs: [validate, ui-test]
+    if: always() && needs.validate.result == 'success' && needs.validate.outputs.reusable != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      - name: Check UI test result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UI_RESULT: ${{ needs.ui-test.result }}
+        run: node scripts/ci/ui-gate.js
+
   verify:
-    needs: [validate, build, test, governance, ui-test, sidecar]
-    if: always() && needs.validate.result == 'success' && (needs.validate.outputs.reusable == 'true' || (needs.build.result == 'success' && needs.test.result == 'success' && needs.governance.result == 'success' && needs.ui-test.result == 'success' && needs.sidecar.result == 'success'))
+    needs: [validate, build, test, governance, ui-gate, sidecar]
+    if: always() && needs.validate.result == 'success' && (needs.validate.outputs.reusable == 'true' || (needs.build.result == 'success' && needs.test.result == 'success' && needs.governance.result == 'success' && needs.ui-gate.result == 'success' && needs.sidecar.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
