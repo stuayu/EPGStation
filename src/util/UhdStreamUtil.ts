@@ -19,7 +19,7 @@ export const adaptCommandForUhd = (cmd: string, source: SourceCapabilities | und
     if (source?.sourceClass !== 'bs4k') return cmd;
 
     let result = cmd
-        .replace(/%TSREADEX%(?:(?!%INPUT%)[^|])*\|\s*/gu, '')
+        .replace(/"?%TSREADEX%"?(?:(?!%INPUT%)[^|])*\|\s*/gu, '')
         .replace(/\s--interlace\s+(?:tff|bff)\b/gu, '')
         .replace(/\s--vpp-deinterlace\s+\S+/gu, '')
         .replace(/\s--vpp-yadif(?:\s+(?!-)\S+)?/gu, '');
@@ -46,3 +46,10 @@ export const adaptCommandForUhd = (cmd: string, source: SourceCapabilities | und
 
     return result;
 };
+
+/**
+ * 4K/8K の素材を rigaya 系で再エンコードするコマンドか。8K のフレーム間引きを挟むかの判定に使う
+ * (映像をそのまま出すコマンドでは間引かない)
+ */
+export const isUhdTranscodeCommand = (cmd: string, source: SourceCapabilities | undefined): boolean =>
+    source?.sourceClass === 'bs4k' && RIGAYA.test(cmd);
