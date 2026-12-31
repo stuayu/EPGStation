@@ -63,12 +63,12 @@ function matchesManifest(manifest, expected) {
     });
 }
 function gh(endpoint) {
-    return JSON.parse(execFileSync('gh', ['api', '--paginate', '--slurp', endpoint], { encoding: 'utf8' }));
+    return JSON.parse(execFileSync('gh', ['api', '--paginate', '--slurp', endpoint], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
 }
 function fetchAll(endpoint, key) { return gh(endpoint).flatMap(page => page[key] || []); }
 function findRun(repository, sha) {
     const base = `repos/${repository}/actions`;
-    const runs = fetchAll(`${base}/workflows/ci.yml/runs?event=push&branch=main&status=completed&per_page=100`, 'workflow_runs');
+    const runs = fetchAll(`${base}/workflows/ci.yml/runs?event=push&branch=main&status=completed&head_sha=${sha}&per_page=100`, 'workflow_runs');
     for (const run of runs) {
         if (run.head_sha !== sha) continue;
         const jobs = { jobs: fetchAll(`${base}/runs/${run.id}/jobs?per_page=100`, 'jobs') };
