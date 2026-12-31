@@ -7,6 +7,16 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## BS8K の配信がカクつく不具合と、4K/8K の記号が文字化けする不具合を直した
+
+背景: 8K の 59.94fps は Intel UHD 630 で約 32fps しかデコードできず、変換が放送に追いつかなかった。番組名の 8K・22.2 などの記号 (U+1F19B〜U+1F1AC) は iOS のフォントに字形が無い。
+
+何をしたか: 8K を rigaya 系で変換するときだけ、最上位の時間階層の非参照ピクチャを TS から落として 29.97fps にする (解像度は SPS で判定し、4K は変えない)。記号は `[8K]` のような表記へ置き換える。
+
+実装場所: `src/model/service/stream/util/UhdFrameDropTransform.ts`、`src/util/StrUtil.ts`、`client/src/util/aribGaiji.ts`。
+
+注意点: 8K の変換配信は 30fps になる。無変換の配信と録画の再生は対象外。保存済みの番組名は EPG の更新で置き換わる。
+
 ## BS4K/8K の配信で音が出ない不具合と、色が落ちる不具合を直した
 
 背景: 4K の放送は音声が AAC LATM で、tsreadex はこれを音声と認識せず無音の AAC に差し替えていた。rigaya 系のエンコーダーは色の指定が無いと BT.2020/HLG の情報を落とす。

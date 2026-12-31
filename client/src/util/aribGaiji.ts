@@ -40,6 +40,24 @@ const GAIJI_TO_BADGE: Readonly<Record<string, string>> = {
     '\u{1F14E}': 'PPV',
     '\u{3299}': '秘',
     '\u{1F200}': 'ほか',
+    '\u{1F19B}': '3D',
+    '\u{1F19C}': '2ndScr',
+    '\u{1F19D}': '2K',
+    '\u{1F19E}': '4K',
+    '\u{1F19F}': '8K',
+    '\u{1F1A0}': '5.1',
+    '\u{1F1A1}': '7.1',
+    '\u{1F1A2}': '22.2',
+    '\u{1F1A3}': '60P',
+    '\u{1F1A4}': '120P',
+    '\u{1F1A5}': 'd',
+    '\u{1F1A6}': 'HC',
+    '\u{1F1A7}': 'HDR',
+    '\u{1F1A8}': 'Hi-Res',
+    '\u{1F1A9}': 'Lossless',
+    '\u{1F1AA}': 'SHV',
+    '\u{1F1AB}': 'UHD',
+    '\u{1F1AC}': 'VOD',
 };
 
 const badgeClass = (text: string): string => {
@@ -62,7 +80,7 @@ export function splitArib(value: string): AribSegment[] {
     let i = 0;
     while (i < value.length) {
         const rest = value.slice(i);
-        const bracket = /^\[(HV|MV|SD|W|P|S|SS|N|B|PPV|手|字|双|デ|二|多|解|天|交|映|無|料|前|後|再|新|初|終|生|販|声|吹|鍵|秘|ほか|PV)\]/.exec(rest);
+        const bracket = /^\[(HV|MV|SD|W|P|S|SS|N|B|PPV|手|字|双|デ|二|多|解|天|交|映|無|料|前|後|再|新|初|終|生|販|声|吹|鍵|秘|ほか|PV|3D|2ndScr|2K|4K|8K|5\.1|7\.1|22\.2|60P|120P|d|HC|HDR|Hi-Res|Lossless|SHV|UHD|VOD)\]/.exec(rest);
         if (bracket !== null) {
             if (i > last) result.push({ text: value.slice(last, i), badge: null });
             result.push({ text: bracket[1], badge: badgeClass(bracket[1]) });
