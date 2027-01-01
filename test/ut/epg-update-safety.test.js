@@ -196,3 +196,28 @@ test('polling respects requested priority order and deduplicates channel IDs',as
     await model.updateProgramsByChannels([100002,100002,999,100001]);
     assert.deepEqual(seen,[2,1]);
 });
+
+test('全件更新の待ち時間は連続失敗で倍になり30分で頭打ちになる',()=>{
+    const {fullUpdateRetryDelayMs}=require('../../dist/model/epgUpdater/FullUpdateDecision');
+    for(const [failures,configured,expected] of [
+        [0,0,0],[1,0,60000],[2,0,120000],[6,0,1800000],[50,0,1800000],[1,300000,300000],
+    ]) assert.equal(fullUpdateRetryDelayMs(failures,configured),expected,`${failures},${configured}`);
+});
+test('再試行間隔が未指定でも連続失敗では待ち時間を延ばし、成功で戻す',async()=>{
+    const manager=new EventEmitter();let calls=0,fail=true;
+    manager.updateAll=async()=>{calls++;if(fail)throw Error('offline');};
+    const updater=new Updater(logger,config,manager,{});
+    await assert.rejects(updater.tryFullUpdate(),/offline/);
+    assert.equal(await updater.tryFullUpdate(),false);assert.equal(calls,1);
+    updater.lastFullAttemptAt-=60000;
+    await assert.rejects(updater.tryFullUpdate(),/offline/);assert.equal(calls,2);
+    updater.lastFullAttemptAt-=60000;
+    assert.equal(await updater.tryFullUpdate(),false);assert.equal(calls,2);
+    updater.lastFullAttemptAt-=60000;
+    fail=false;
+    assert.equal(await updater.tryFullUpdate(),true);assert.equal(calls,3);
+    fail=true;
+    await assert.rejects(updater.tryFullUpdate(),/offline/);
+    updater.lastFullAttemptAt-=60000;
+    await assert.rejects(updater.tryFullUpdate(),/offline/);assert.equal(calls,5);
+});

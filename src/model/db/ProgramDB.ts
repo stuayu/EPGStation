@@ -104,15 +104,7 @@ export default class ProgramDB implements IProgramDB {
         guide?: GuideBatch,
     ): Promise<void> {
         const updateTime = new Date().getTime();
-        const values: QueryDeepPartialEntity<Program>[] = [];
-
-        for (const program of programs) {
-            const value = this.createProgramValue(channelTypes, program, updateTime);
-
-            if (value !== null) {
-                values.push(value);
-            }
-        }
+        const values = this.createUniqueProgramValues(channelTypes, programs, updateTime);
         // EITの暫定延長ではなく実際の取得範囲を使う。
         const coverage = keepOption?.preserveUncovered === true ? this.snapshotCoverage(values) : null;
         await this.applyFreshEitOverrides(values);
@@ -215,6 +207,50 @@ export default class ProgramDB implements IProgramDB {
         if (hasError) {
             throw new Error('InsertError');
         }
+    }
+
+    /**
+     * 番組一覧を挿入する値へ変換し、同じ id は後に来たものだけを残す (update() と同じ後勝ち)。
+     * Mirakurun の番組 id は transportStreamId を含まないため、同じ networkId を別の事業者が使うと
+     * 重複し、そのまま挿入すると主キーの重複で全件更新全体が失敗する
+     */
+    private createUniqueProgramValues(
+        channelTypes: IChannelTypeIndex,
+        programs: mapid.Program[],
+        updateTime: number,
+    ): QueryDeepPartialEntity<Program>[] {
+        const unique = new Map<number, { value: QueryDeepPartialEntity<Program>; program: mapid.Program }>();
+        let duplicates = 0;
+        const examples: string[] = [];
+
+        for (const program of programs) {
+            const value = this.createProgramValue(channelTypes, program, updateTime);
+            if (value === null) continue;
+
+            const id = Number(value.id);
+            const previous = unique.get(id);
+            if (previous !== undefined) {
+                duplicates++;
+                if (examples.length < 3) {
+                    // transportStreamId は recisdb-proxy などが返すが mirakurun の型には無い
+                    const tsid = (source: mapid.Program) =>
+                        (source as mapid.Program & { transportStreamId?: number }).transportStreamId ?? '?';
+                    examples.push(
+                        `id=${id} networkId=${program.networkId} serviceId=${program.serviceId} ` +
+                            `transportStreamId=${tsid(previous.program)}/${tsid(program)}`,
+                    );
+                }
+            }
+            unique.set(id, { value, program });
+        }
+
+        if (duplicates > 0) {
+            this.log.system.warn(
+                `EPG snapshot contains ${duplicates} duplicate program id(s); keeping the last of each (e.g. ${examples.join(', ')})`,
+            );
+        }
+
+        return Array.from(unique.values(), entry => entry.value);
     }
 
     /** 定期取得時は補完番組だけを入れ替え、チューナーの再取得は行わない。 */

@@ -122,6 +122,8 @@ dbtype: sqlite
 #  maxChannels: 8
 #  # 以下の requestTimeoutMs / fullRefreshRetrySec / cycleBudgetMs / silentStreamPollingSec は
 #  # 未指定なら無効 (期限・抑制を設けない)。必要な場合だけ指定する。値は指定例
+#  # ただし全件更新の連続失敗は、fullRefreshRetrySec が未指定でも 1→2→4→8→16→30 分 (上限 30 分) 待つ。
+#  # 指定した場合は指定値とこの待ち時間の長いほうを使う
 #  requestTimeoutMs: 10000
 #  fullRequestTimeoutMs: 600000
 #  silentDisconnectThreshold: 2

@@ -7,6 +7,16 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## 番組 ID の重複で番組表の全件更新が失敗し続ける不具合を修正
+
+背景: Mirakurun の番組 ID は transportStreamId を含まないため、NID を再利用する CATV 事業者の番組が混ざると ID が重複する。全件更新は主キーの重複で全体を rollback し、再試行の抑制が既定で無効だったため、約 1 分おきに失敗を繰り返していた。
+
+何をしたか: 全件更新では同じ ID の番組を後勝ちで 1 件にまとめ、警告ログを 1 回出す (差分更新と同じ結果になる)。全件更新が連続して失敗したときは 1→2→4→8→16→30 分 (上限 30 分) 待ち、`epgPolling.fullRefreshRetrySec` を指定した場合は長いほうを使う。
+
+実装場所: `src/model/db/ProgramDB.ts`、`src/model/epgUpdater/EPGUpdater.ts`、`src/model/epgUpdater/FullUpdateDecision.ts`。
+
+注意点: 待っている間も event stream の差分更新は続く。長い障害の後は、全件更新の再開が最大 30 分遅れる。どちらの事業者の番組が正しいかは EPGStation では判別できないため、混在そのものは番組を返す側 (recisdb-proxy) で除く必要がある。
+
 ## 番組詳細を開いたときだけ本文を表示
 
 番組詳細ダイアログで、詳細本文が閉じた状態から見えていた不具合を修正。本文のみの番組でも詳細ボタンを表示し、展開後は既存の `ProgramText` で URL をリンク化する。

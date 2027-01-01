@@ -79,3 +79,25 @@ export const shouldRunStreamStartFullUpdate = (
     now: number,
     minimumIntervalMs: number,
 ): boolean => lastFullUpdatedTime === 0 || now - lastFullUpdatedTime >= minimumIntervalMs;
+
+export const FULL_UPDATE_BACKOFF_BASE_MS = 60 * 1000;
+export const FULL_UPDATE_BACKOFF_MAX_MS = 30 * 60 * 1000;
+
+/**
+ * 直前の全件更新の終了から次の試行までに空ける最短の時間。
+ * 失敗が続くほど延ばし、tick ごとの再試行で取得と rollback を繰り返さないようにする。
+ * @param consecutiveFailures: number 連続して失敗した回数
+ * @param configuredRetryMs: number 設定された再試行間隔 (未指定は 0)
+ * @return number ms
+ */
+export const fullUpdateRetryDelayMs = (consecutiveFailures: number, configuredRetryMs: number): number => {
+    const backoff =
+        consecutiveFailures <= 0
+            ? 0
+            : Math.min(
+                  FULL_UPDATE_BACKOFF_BASE_MS * 2 ** Math.min(consecutiveFailures - 1, 30),
+                  FULL_UPDATE_BACKOFF_MAX_MS,
+              );
+
+    return Math.max(configuredRetryMs, backoff);
+};

@@ -6,7 +6,7 @@ import ILoggerModel from '../ILoggerModel';
 import { isFeatureEnabled } from '../FeatureFlags';
 import IProgramSeriesApiModel from '../api/schedule/IProgramSeriesApiModel';
 import IEPGUpdateManageModel, { EPGUpdateEvent, TunerServerType } from './IEPGUpdateManageModel';
-import { decideFullUpdate, shouldRunStreamStartFullUpdate } from './FullUpdateDecision';
+import { decideFullUpdate, fullUpdateRetryDelayMs, shouldRunStreamStartFullUpdate } from './FullUpdateDecision';
 import IEPGUpdater from './IEPGUpdater';
 import { resolveEPGRealtimeConfig } from './EPGRealtimeConfig';
 import { resolveEpgPollingConfig, isPeriodicRefreshWindowOpen } from './EPGPollingConfig';
@@ -40,6 +40,7 @@ class EPGUpdater implements IEPGUpdater {
     // 最後に updateAll (Mirakurun からの全件取得) が成功した時刻
     private lastFullUpdatedTime: number = 0;
     private lastFullAttemptAt: number | null = null;
+    private consecutiveFullUpdateFailures = 0;
     private reconcilePending = false;
     private lastDeletedTime: number = 0;
     private retryCount: number = 0;
@@ -453,17 +454,24 @@ class EPGUpdater implements IEPGUpdater {
     private async tryFullUpdate(): Promise<boolean> {
         const now = Date.now();
         const retryMs = resolveEpgPollingConfig(this.configuration.getConfig()).fullRefreshRetryMs;
-        if (this.lastFullAttemptAt !== null && now - this.lastFullAttemptAt < retryMs) return false;
+        const wait = fullUpdateRetryDelayMs(this.consecutiveFullUpdateFailures, retryMs);
+        if (this.lastFullAttemptAt !== null && now - this.lastFullAttemptAt < wait) return false;
         const generation = this.streamGeneration;
         this.lastFullAttemptAt = now;
         try {
             await this.updateManage.updateAll();
+            this.consecutiveFullUpdateFailures = 0;
             this.applyFullUpdateResult(Date.now());
             if (generation === this.streamGeneration) this.reconcilePending = false;
             return true;
         } catch (err) {
             // 失敗時は終了時点から再試行間隔を数える。
             this.lastFullAttemptAt = Date.now();
+            this.consecutiveFullUpdateFailures++;
+            const nextWait = fullUpdateRetryDelayMs(this.consecutiveFullUpdateFailures, retryMs);
+            this.log.system.warn(
+                `full EPG update failed ${this.consecutiveFullUpdateFailures} time(s) in a row; next attempt in ${Math.round(nextWait / 1000)} s`,
+            );
             throw err;
         }
     }
