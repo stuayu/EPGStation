@@ -51,6 +51,10 @@ def is_home_address(host: str) -> bool:
     return ip.is_private or ip.is_link_local or ip.is_loopback
 
 
+# 192 バイトの TS (.m2ts) を送るときの形式。DIDL の CONTENTFORMAT と一致させる
+TTS_CONTENT_FORMAT = 'video/vnd.dlna.mpeg-tts'
+
+
 def dtcp_content_type(host: str, ake_port: int, content_format: str) -> str:
     """Content-Type / protocolInfo の第 3 フィールド (Supplement E 12.1)。"""
     return f'application/x-dtcp1;DTCP1HOST={host};DTCP1PORT={ake_port};CONTENTFORMAT={content_format}'
@@ -170,7 +174,7 @@ class DtcpSourceServer:
             self._sessions[peer[0]] = _Session(result.label, time.monotonic())
             self._save_state()
         except (DTCPError, asyncio.TimeoutError, ConnectionError, OSError) as ex:
-            _LOG.warning('DTCP AKE を完了できませんでした: %s %s', type(ex).__name__, str(ex)[:200])  # 鍵・証明書は含まない (メッセージは固定文言と制御フレームの種別だけ)
+            _LOG.warning('DTCP AKE を完了できませんでした: %s %s (from %s)', type(ex).__name__, str(ex)[:200], peer[0] if peer else '-')  # 鍵・証明書は含まない (メッセージは固定文言と制御フレームの種別だけ)
         finally:
             writer.close()
 
@@ -299,7 +303,7 @@ class DtcpSourceServer:
             self._last_nc = initial
             response = [
                 'HTTP/1.1 206 Partial Content' if status == b'206' else 'HTTP/1.1 200 OK',
-                f'Content-Type: {dtcp_content_type(self._host, self.ake_port, self._format)}',
+                f'Content-Type: {dtcp_content_type(self._host, self.ake_port, TTS_CONTENT_FORMAT)}',
                 f'Content-Length: {encoder.wire_length(length)}',
                 'transferMode.dlna.org: Streaming',
                 'Connection: close',
@@ -332,9 +336,11 @@ class DtcpSourceServer:
         initial = new_initial_nc(self._last_nc) if self._ur is None else new_initial_snc(self._last_nc)
         encoder = PcpEncoder(key, session.label, self._emi, nc=initial, ur=self._ur, packet_content=LIVE_PACKET_CONTENT)
         self._last_nc = initial
+        # .m2ts (192 バイト) なら DIDL と同じ TTS、素の TS (188 バイト) なら従来の形式
+        content_format = TTS_CONTENT_FORMAT if upstream_path.endswith('.m2ts') else self._format
         head = [
             'HTTP/1.1 200 OK',
-            f'Content-Type: {dtcp_content_type(self._host, self.ake_port, self._format)}',
+            f'Content-Type: {dtcp_content_type(self._host, self.ake_port, content_format)}',
             'transferMode.dlna.org: Streaming',
             'Cache-Control: no-store',
             'Connection: close',

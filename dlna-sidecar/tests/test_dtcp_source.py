@@ -6,7 +6,7 @@ import socket
 import io
 
 import pytest
-from pydtcpip.dtcp.ake import authenticate
+from pydtcpip.dtcp.ake import ControlFrame, authenticate
 from pydtcpip.dtcp.pcp import decrypt_packet, read_packets
 from pydtcpip.dtcp.srm import SRM
 from pydtcpip.errors import DTCPError
@@ -66,6 +66,68 @@ async def test_ake_gives_sink_the_exchange_key(world):
     assert sink_result.exchange_key.label == results['source'].label
     assert keys.lookup(sink_result.exchange_key.label) == sink_result.exchange_key.value
     assert rtt.contains(0x2222222222)  # RTT を通った Sink は登録される
+
+
+async def test_exchange_key_cipher_algorithm_and_label(world):
+    """EXCHANGE_KEY の AKE_info[1] 上位 4 ビットは cipher_algorithm (AES-128=0001)、ヘッダー label は初期 CHALLENGE の値のまま。"""
+    _, source, sink = world
+    keys, rtt = ExchangeKeyStore(), RttRegistry()
+    sent = bytearray()
+
+    class RecordingWriter:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def write(self, data):
+            sent.extend(data)
+            self._inner.write(data)
+
+        async def drain(self):
+            await self._inner.drain()
+
+        def close(self):
+            self._inner.close()
+
+        def get_extra_info(self, name, default=None):
+            return self._inner.get_extra_info(name, default)
+
+    results = {}
+
+    async def handle(reader, writer):
+        try:
+            results['source'] = await serve_ake(reader, RecordingWriter(writer), source, SRM(), keys, rtt)
+        except Exception as ex:  # noqa: BLE001 - テストで検査する
+            results['source_error'] = ex
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(handle, '127.0.0.1', 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        reader, writer = await asyncio.open_connection('127.0.0.1', port)
+        try:
+            await authenticate(reader, writer, sink, SRM(), is_move=False, transfer_id='t', host='127.0.0.1', port=port)
+        finally:
+            writer.close()
+        await asyncio.sleep(0.05)
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert 'source_error' not in results, results.get('source_error')
+    stream = asyncio.StreamReader()
+    stream.feed_data(bytes(sent))
+    stream.feed_eof()
+    frames = []
+    while True:
+        try:
+            frames.append(await ControlFrame.receive(stream))
+        except Exception:  # noqa: BLE001 - 全フレーム読み切ったら終了
+            break
+    exchange = [frame for frame in frames if frame.command == 0x03]
+    assert len(exchange) == 1
+    assert exchange[0].header[9] == 0  # 初期 CHALLENGE の AKE_label (pydtcpip の Sink は 0)
+    assert exchange[0].payload[0] == results['source'].label  # exchange_key_label
+    assert exchange[0].payload[1] == 0x10  # cipher_algorithm の上位 4 ビットが AES-128 (0001)
 
 
 async def test_registered_sink_skips_rtt_and_second_ake_reuses_single_kx(world):
@@ -325,7 +387,7 @@ async def test_live_source_is_encrypted_without_content_length(world):
     _, source, sink = world
     payload = bytes(i % 247 for i in range(1_000_000))
     upstream, port = await _live_upstream(payload)
-    server = DtcpSourceServer(source, resolve=lambda cid: LiveSource(f'http://127.0.0.1:{port}/live/1.ts') if cid == 'live-1' else None, advertise_host='127.0.0.1')
+    server = DtcpSourceServer(source, resolve=lambda cid: LiveSource(f'http://127.0.0.1:{port}/live/1.m2ts') if cid == 'livet-1' else None, advertise_host='127.0.0.1')
     await server.start('127.0.0.1')
     reader, writer = await asyncio.open_connection('127.0.0.1', server.ake_port)
     try:
@@ -334,9 +396,10 @@ async def test_live_source_is_encrypted_without_content_length(world):
         writer.close()
     await asyncio.sleep(0.05)
     try:
-        head, body = await _http(server.http_port, b'GET /dtcp/live-1 HTTP/1.1\r\nHost: x\r\n\r\n')
+        head, body = await _http(server.http_port, b'GET /dtcp/livet-1 HTTP/1.1\r\nHost: x\r\n\r\n')
         assert head.startswith('HTTP/1.1 200') and 'Content-Length' not in head
         assert 'application/x-dtcp1;DTCP1HOST=127.0.0.1' in head
+        assert 'CONTENTFORMAT=video/vnd.dlna.mpeg-tts' in head  # .m2ts は DIDL と同じ TTS と宣言する
         assert await _decrypt(body, auth.exchange_key.value) == payload
     finally:
         await server.stop()
@@ -414,6 +477,7 @@ async def test_media_source_proxies_ranges_of_the_converted_recording(world):
     try:
         head, body = await _http(server.http_port, b'GET /dtcp/7 HTTP/1.1\r\nHost: x\r\n\r\n')
         assert head.startswith('HTTP/1.1 200') and 'Content-Length' in head
+        assert 'CONTENTFORMAT=video/vnd.dlna.mpeg-tts' in head  # /media/{id}.m2ts は DIDL と同じ TTS と宣言する
         assert await _decrypt(body, auth.exchange_key.value) == payload
         head, body = await _http(server.http_port, b'GET /dtcp/7 HTTP/1.1\r\nRange.dtcp.com: bytes=1000-2999\r\n\r\n')
         assert head.startswith('HTTP/1.1 206') and f'Content-Range.dtcp.com: bytes 1000-2999/{len(payload)}' in head

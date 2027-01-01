@@ -78,7 +78,7 @@ def _request(command: int, payload: bytes = b'', *, label: int, exchange_key: in
 
 def _trace(direction: str, frame: ControlFrame) -> None:
     # 診断用: 制御フレームのヘッダー (種別・長さ・ctype・command など) とペイロード長だけ。鍵・証明書・nonce は出さない
-    _LOG.debug('AKE %s hdr=%s payload=%dB', direction, frame.header.hex(), len(frame.payload))
+    _LOG.info('AKE %s hdr=%s payload=%dB', direction, frame.header.hex(), len(frame.payload))
 
 
 async def _send(frame: ControlFrame, writer: asyncio.StreamWriter) -> None:
@@ -229,8 +229,14 @@ async def serve_ake(
         await _send(_reject(_request(EXCHANGE_KEY, label=label), STATUS_ANY_OTHER_ERROR), writer)
         raise DTCPError('Sink Counter が上限 (34 台) です') from None
     scrambled = bytes(a ^ b for a, b in zip(auth_key, exchange_key, strict=True))
-    await _send(_request(EXCHANGE_KEY, bytes((key_label, 0)) + scrambled, label=label), writer)
-    await _expect_accepted(reader, EXCHANGE_KEY)
+    # AKE_info[1] の上位 4 ビットは cipher_algorithm (8.3.4.3)。KX は AES-128 なので 0001
+    # (0x10)。0 のまま (M6) だと exchange_key フィールド (AES-128) と食い違い、厳密な Sink が 0x07 で拒否する。
+    # ヘッダーの label (AKE_label) は初期 CHALLENGE の値を全フレームで使い続ける
+    await _send(_request(EXCHANGE_KEY, bytes((key_label, 0x10)) + scrambled, label=label), writer)
+    response = await _recv(reader, allow_rejected=True)
+    if response.command != EXCHANGE_KEY or not response.is_accepted:
+        _LOG.warning('EXCHANGE_KEY の応答: hdr=%s payload=%dB', response.header.hex(), len(response.payload))
+        raise DTCPError(f'Sink が 0x{EXCHANGE_KEY:02x} を受理しませんでした')
 
     # SRM の更新: 新しい方が相手へ送る
     if sink_srm_version > srm.version:
