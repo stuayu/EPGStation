@@ -57,7 +57,6 @@
                         <v-btn variant="text" size="small" append-icon="mdi-open-in-new" :href="bangumiUrl" target="_blank" rel="noopener noreferrer">番組表.Gガイド</v-btn>
                     </div>
                     <ProgramText v-if="isExpanded && typeof dialogState.displayData.extended !== 'undefined'" class="my-2" :text="dialogState.displayData.extended" />
-                    <div v-else-if="typeof dialogState.displayData.extended !== 'undefined'" class="extended my-2"><template v-for="(segment, index) in extendedSegments" :key="index"><a v-if="segment.kind === 'link'" :href="segment.href" target="_blank" rel="noopener noreferrer">{{ segment.text }}</a><template v-else>{{ segment.text }}</template></template></div>
                     <div v-if="isExpanded && gGuideDetail?.longDesc" class="description my-2">{{ gGuideDetail.longDesc }}</div>
                     <div v-if="isExpanded && gGuideDetail?.talents?.length" class="d-flex flex-wrap ga-1 my-2" aria-label="出演者">
                         <span v-for="(talent, index) in gGuideDetail.talents" :key="index" class="m-chip m-spec">{{ talent }}</span>
@@ -266,7 +265,6 @@ import {
     isToruAvailable,
     resolveToruDisplayValues,
 } from '@/util/ToruDisplayUtil.mjs';
-import { linkifyText, LinkifySegment } from '@/util/LinkifyTextUtil';
 import StrUtil from '@/util/StrUtil';
 import { getChannelLogoSrc } from '@/util/ChannelLogoUtil';
 import DateUtil from '@/util/DateUtil';
@@ -542,11 +540,6 @@ class ProgramDialog extends Vue {
         const channelId = this.dialogState.getProgram()?.channelId;
         if (typeof channelId === 'undefined') return null;
         return this.logoSrcOf(this.channelModel.findChannel(channelId, true));
-    }
-
-    /** 番組詳細の本文を URL 付きの区間へ分ける。HTML は組み立てず、テンプレートの {{ }} でエスケープして描画する */
-    get extendedSegments(): LinkifySegment[] {
-        return linkifyText(this.dialogState.displayData?.extended ?? '');
     }
 
     /** この予約を EDCB へ引き継げるか (EDCB の操作が許可されていて、ルールではない手動予約) */
@@ -1174,7 +1167,7 @@ export default toNative(ProgramDialog);
 
 <style lang="sass">
 .v-card__text
-    .description, .extended
+    .description
         white-space: pre-wrap
 </style>
 

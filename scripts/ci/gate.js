@@ -120,4 +120,4 @@ async function main() {
     }
 }
 if (require.main === module) main();
-module.exports = { evaluateGate, expectedJobs, applyCapacityTolerance, neverStarted };
+module.exports = { evaluateGate, expectedJobs, applyCapacityTolerance, neverStarted, fetchRunJobs };

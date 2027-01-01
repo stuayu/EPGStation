@@ -1409,7 +1409,7 @@ event stream が接続できない、またはイベントなし切断が続く�
 | requestTimeoutMs | 未指定 (期限なし) | 1000〜120000ms |
 | fullRequestTimeoutMs | 600000 | 1000〜600000ms |
 | silentDisconnectThreshold | 2 | 1〜10回 |
-| fullRefreshRetrySec | 未指定 (抑制なし) | 10〜3600秒 |
+| fullRefreshRetrySec | 未指定 (連続失敗時は 1→2→4→8→16→30 分、上限 30 分待つ。指定時は指定値とこの待ち時間の長いほう) | 10〜3600秒 |
 | cycleBudgetMs | 未指定 (上限なし) | 1000〜120000ms (サービス番組取得の総待ち上限) |
 | silentStreamPollingSec | 0 | 0〜3600秒 (0で無効) |
 | periodicRefreshStartHour | 0 | 0〜23時 (JST) |

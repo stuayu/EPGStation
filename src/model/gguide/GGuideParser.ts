@@ -81,7 +81,8 @@ const parseClock = (value: unknown, path: string): number => {
     // 実 API は starttime / duration を深夜 0 時起点の秒数 (整数) で返す
     if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
     const text = value;
-    if (typeof text !== 'string' || !/^\d{1,6}$/.test(text)) throw new TypeError(`${path} must be HHmmss digits or seconds`);
+    if (typeof text !== 'string' || !/^\d{1,6}$/.test(text))
+        throw new TypeError(`${path} must be HHmmss digits or seconds`);
     const padded = text.padStart(6, '0');
     const hours = Number(padded.slice(0, 2));
     const minutes = Number(padded.slice(2, 4));

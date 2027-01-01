@@ -90,10 +90,10 @@ function makeConnection(store) {
     };
 }
 
-function makeDB() {
+function makeDB(warnings = []) {
     const store = new Map();
     const connection = makeConnection(store);
-    const system = { warn: () => {}, error: () => {}, debug: () => {}, info: () => {} };
+    const system = { warn: message => warnings.push(message), error: () => {}, debug: () => {}, info: () => {} };
     const logger = { getLogger: () => ({ system: system, access: system, stream: system, encode: system }) };
     const configuration = { getConfig: () => ({}) };
     const op = { getConnection: async () => connection };
@@ -182,3 +182,24 @@ test('keepOption 無しの全件更新は従来どおり全件削除してから
     assert.equal(store.size, 1);
     assert.equal(typeof store.get(finished.id), 'undefined');
 });
+
+for (const [label, keepOption] of [
+    ['keepOption 有り', { now: Date.now(), retentionThreshold: Date.now() - 24 * 60 * 60 * 1000 }],
+    ['keepOption 無し', undefined],
+]) {
+    test(`同じ id の番組が含まれても全件更新は後の番組を残して成功する (${label})`, async () => {
+        const warnings = [];
+        const { db, store } = makeDB(warnings);
+        const now = Date.now();
+        const first = { ...createProgram(1, now, 60 * 60 * 1000, '先の番組'), transportStreamId: 37 };
+        const second = { ...createProgram(1, now, 60 * 60 * 1000, '後の番組'), transportStreamId: 65033 };
+
+        await db.insert(CHANNEL_TYPES, [first, second], [], keepOption);
+
+        assert.equal(store.size, 1);
+        assert.equal(store.get(first.id).name, '後の番組');
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0], /1 duplicate program id\(s\)/);
+        assert.match(warnings[0], /transportStreamId=37\/65033/);
+    });
+}

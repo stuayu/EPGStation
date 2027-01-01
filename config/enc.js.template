@@ -1,5 +1,7 @@
 const spawn = require('child_process').spawn;
 const execFile = require('child_process').execFile;
+const shouldDeinterlace = require('../dist/util/DeinterlaceUtil').shouldDeinterlace;
+const toSourceCapabilities = require('../dist/util/SourceCapabilityUtil').toSourceCapabilities;
 const ffmpeg = process.env.FFMPEG;
 const ffprobe = process.env.FFPROBE;
 
@@ -201,7 +203,7 @@ const getInputInfo = () => new Promise(resolve => {
             const result = JSON.parse(stdout);
             const stream = result.streams[0] || {};
             const frame = (result.frames || []).find(item => item.media_type === 'video' || item.stream_index === stream.index) || {};
-            resolve({ fieldOrder: stream.field_order || null, colorPrimaries: stream.color_primaries || null,
+            resolve({ fieldOrder: stream.field_order || null, codec: stream.codec_name, fps: toSourceCapabilities(stream).frameRate, colorPrimaries: stream.color_primaries || null,
                 colorTransfer: frame.color_transfer || stream.color_transfer || null });
         } catch (_) {
             resolve({ fieldOrder: null, colorTransfer: null, colorPrimaries: null });
@@ -224,7 +226,8 @@ const buildFfmpegArgs = (selectedPreset, inputInfo, filterListing) => {
     if (serviceMapArgs.length > 0) Array.prototype.push.apply(result, serviceMapArgs);
 
     const filters = [];
-    if (inputInfo.fieldOrder !== 'progressive') filters.push('yadif');
+    const deinterlace = shouldDeinterlace({ codec: inputInfo.codec, field_order: inputInfo.fieldOrder, fps: inputInfo.fps });
+    if (deinterlace) filters.push('yadif');
     const pq = inputInfo.colorTransfer === 'smpte2084';
     const bt2020 = (inputInfo.colorPrimaries || '').startsWith('bt2020');
     const compatibleTransfer =
@@ -246,7 +249,7 @@ const buildFfmpegArgs = (selectedPreset, inputInfo, filterListing) => {
             }
         }
         filters.push('format=nv12', 'hwupload');
-        if (inputInfo.fieldOrder !== 'progressive') filters.push('deinterlace_vaapi');
+        if (deinterlace) filters.push('deinterlace_vaapi');
         if (needsResize && colorConversion === false && pq === false) filters.push(`scale_vaapi=-2:${maxHeight}`);
     } else {
         if (needsResize) filters.push(`scale=-2:${maxHeight}`);
@@ -297,7 +300,8 @@ const buildRigayaArgs = (preset, inputInfo) => {
         '--gop-len', '60',
     ];
     if (serviceId) Array.prototype.splice.apply(rigayaArgs, [1, 0, '--input-format', 'mpegts']);
-    if (inputInfo.fieldOrder !== 'progressive') Array.prototype.push.apply(rigayaArgs, ['--interlace', 'tff']);
+    const deinterlace = shouldDeinterlace({ codec: inputInfo.codec, field_order: inputInfo.fieldOrder, fps: inputInfo.fps });
+    if (deinterlace) Array.prototype.push.apply(rigayaArgs, ['--interlace', 'tff']);
 
     // 速度プリセット + レート制御 (ツールごとにオプション名・値が違うため PRESETS 側で持つ)
     Array.prototype.push.apply(rigayaArgs, preset.quality);
@@ -305,7 +309,7 @@ const buildRigayaArgs = (preset, inputInfo) => {
     // デインタレース
     // --vpp-deinterlace (ハードウェアデインタレーサ) は QSVEncC / NVEncC のみのオプションで、
     // かつ --interlace tff/bff の指定が前提。VCEEncC には無いため共通オプションの --vpp-yadif を使う
-    if (inputInfo.fieldOrder !== 'progressive') {
+    if (deinterlace) {
         if (preset.rigaya === 'vceencc') {
             rigayaArgs.push('--vpp-yadif');
         } else {

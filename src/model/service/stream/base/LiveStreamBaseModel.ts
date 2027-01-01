@@ -17,12 +17,15 @@ import BroadcastTimeExtractor from '../util/BroadcastTimeExtractor';
 import IBroadcastTimeExtractor from '../util/IBroadcastTimeExtractor';
 import IEitPresentStore from '../util/IEitPresentStore';
 import EitPresentCollectTransform from '../util/EitPresentCollectTransform';
+import UhdFrameDropTransform from '../util/UhdFrameDropTransform';
 import Fmp4Packager from '../llhls/Fmp4Packager';
 import IAribId3Extractor from '../llhls/IAribId3Extractor';
 import IFmp4Packager, { Fmp4PackagerTrackRole } from '../llhls/IFmp4Packager';
 import AudioTrackUtil from '../util/AudioTrackUtil';
 import ISourceAnalyzer from '../../../stream/capability/ISourceAnalyzer';
 import { buildAudioOnlyCommand } from '../../../stream/builder/AudioOnlyCommandBuilder';
+import { SourceCapabilities } from '../../../stream/capability/ISourceCapabilities';
+import { adaptCommandForUhd, isUhdTranscodeCommand } from '../../../../util/UhdStreamUtil';
 import { replaceDeinterlacePlaceholder, toDeinterlaceInput } from '../../../../util/DeinterlaceUtil';
 import { colorConversionFor, replaceToneMapPlaceholder, TONEMAP_PLACEHOLDER } from '../../../../util/HDRToneMapUtil';
 import IHardwareEncoderDetector from '../../../encoder/IHardwareEncoderDetector';
@@ -67,6 +70,9 @@ export default abstract class LiveStreamBaseModel
     private broadcastTimeExtractor: IBroadcastTimeExtractor | null = null;
     // 配信中の TS から EIT[p/f] を読み、放送中番組の判定に使う
     private eitPresentCollectTransform: EitPresentCollectTransform | null = null;
+    private isUhdTranscode: boolean = false;
+    // 8K の変換が実時間に追いつくように、参照されないフレームを落とす
+    private uhdFrameDropTransform: UhdFrameDropTransform | null = null;
     // 配信中の TS から BIT (放送局の系列情報) を収集する
     private affiliationCollector: IBroadcastAffiliationCollector;
     private bitCollectTransform: BitCollectTransform | null = null;
@@ -196,7 +202,7 @@ export default abstract class LiveStreamBaseModel
 
         // tsreadex を通す cmd はデュアルモノラルが 2 本の音声 ES へ分離済みなので、
         // 副音声の選び方が変わる (置換前の cmd で判定する。%TSREADEX% は下で消える)
-        const commandTemplate =
+        const baseTemplate =
             this.processOption.audioOnly === undefined
                 ? (this.liveTimeshiftCommand ?? this.processOption.cmd)
                 : buildAudioOnlyCommand({
@@ -206,6 +212,10 @@ export default abstract class LiveStreamBaseModel
                       audioBoost: this.config.audioBoost,
                       audioStreamCount: this.processOption.audioStreamCount,
                   });
+        // BS4K/8K は 2K 向けのコマンドのままだと音が出ないので、先に調整する
+        const source = await this.analyzeSourceForCommand();
+        const commandTemplate = adaptCommandForUhd(baseTemplate, source);
+        this.isUhdTranscode = isUhdTranscodeCommand(commandTemplate, source);
         const isNormalizedByTsreadex = commandTemplate.includes('%TSREADEX%');
         this.isNormalizedByTsreadex = isNormalizedByTsreadex;
         let cmd = commandTemplate
@@ -242,6 +252,17 @@ export default abstract class LiveStreamBaseModel
             // 配信側が stdout を pipe するため、プロセス管理側の既定 drain は使わない。
             drainStdout: false,
         };
+    }
+
+    /** 解析できない場合はコマンドを調整せずに続ける */
+    private async analyzeSourceForCommand(): Promise<SourceCapabilities | undefined> {
+        if (this.sourceAnalyzer === undefined || this.processOption === null) return undefined;
+        try {
+            return await this.sourceAnalyzer.analyzeLiveChannel(this.processOption.channelId);
+        } catch (err) {
+            this.log.stream.debug(err);
+            return undefined;
+        }
     }
 
     /**
@@ -319,7 +340,7 @@ export default abstract class LiveStreamBaseModel
             throw new Error('SetStreamError');
         }
 
-        this.healthMonitor = new LiveTsHealthMonitor(this.processOption.channelId % 100000);
+        this.healthMonitor = new LiveTsHealthMonitor(this.processOption.channelId % 100000, Date.now, true);
         const monitor = this.healthMonitor;
         const reportHealth = (
             resolved: boolean,
@@ -419,7 +440,11 @@ export default abstract class LiveStreamBaseModel
                 // pipe が繋がる前のデータを落とすため)
                 this.eitPresentCollectTransform = this.createEitPresentCollectTransform();
                 this.bitCollectTransform.pipe(this.eitPresentCollectTransform);
-                const tsSource = this.eitPresentCollectTransform;
+                let tsSource: internal.Transform = this.eitPresentCollectTransform;
+                if (this.isUhdTranscode === true) {
+                    this.uhdFrameDropTransform = new UhdFrameDropTransform();
+                    tsSource = tsSource.pipe(this.uhdFrameDropTransform);
+                }
 
                 // ARIB 字幕を ID3 timed metadata へ変換する (ローカル変換器)。
                 // HLS だけでなく mpegts 配信 (m2ts / m2tsll) でも必要:
@@ -701,6 +726,12 @@ export default abstract class LiveStreamBaseModel
             this.bitCollectTransform.unpipe();
             this.bitCollectTransform.destroy();
             this.bitCollectTransform = null;
+        }
+
+        if (this.uhdFrameDropTransform !== null) {
+            this.uhdFrameDropTransform.unpipe();
+            this.uhdFrameDropTransform.destroy();
+            this.uhdFrameDropTransform = null;
         }
 
         if (this.eitPresentCollectTransform !== null) {

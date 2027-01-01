@@ -53,8 +53,9 @@ test('SQLite: same-station truncated snapshots preserve gaps, tails, undefined e
         replaceChannelIds:[100001,100002],excludedChannelIds:[100002],preserveUncovered:true});
     const ids=(await repo.find()).map(row=>row.id).sort((a,b)=>a-b);
     assert.deepEqual(ids,[gap,tail,eit,history,first,second,unknown].map(row=>row.id).sort((a,b)=>a-b));
-    // Duplicate incoming ID makes insertion fail: every prior deletion rolls back.
-    await assert.rejects(db.insert(channels,[first,first],[],{now,retentionThreshold:now-24*hour,
+    // A failing insertion rolls back every prior deletion. (Duplicate incoming ids no longer fail.)
+    await source.query("CREATE TRIGGER reject_program BEFORE INSERT ON program WHEN NEW.eventId = 9 BEGIN SELECT RAISE(ABORT, 'test failure'); END");
+    await assert.rejects(db.insert(channels,[first,second],[],{now,retentionThreshold:now-24*hour,
         replaceChannelIds:[100001],preserveUncovered:true}),/InsertError/);
     assert.deepEqual((await repo.find()).map(row=>row.id).sort((a,b)=>a-b),ids);
 });

@@ -35,6 +35,49 @@ test('タイマーで無データを検出', () => {
     now = 3000; m.checkHealth(); assert.deepEqual(codes, ['SOURCE_STALLED']);
     now = 10000; m.checkHealth(); assert.ok(codes.includes('SOURCE_NO_DATA')); m.destroy();
 });
+test('下流の詰まり中は受信停止と判定せず、解消後の無データを検出する', async () => {
+    let now = 0; const m = new Monitor(1, () => now); const codes = [];
+    m.on('issue', e => codes.push(e.code));
+    m.write(Buffer.alloc(65536, 0x47));
+    now = 11000; m.checkHealth();
+    assert.equal(codes.includes('SOURCE_STALLED'), false);
+    assert.equal(codes.includes('SOURCE_NO_DATA'), false);
+    m.resume(); await new Promise(resolve => setImmediate(resolve));
+    now = 13999; m.checkHealth(); assert.equal(codes.includes('SOURCE_STALLED'), false);
+    now = 14000; m.checkHealth(); assert.equal(codes.includes('SOURCE_STALLED'), true);
+    now = 21000; m.checkHealth(); assert.equal(codes.includes('SOURCE_NO_DATA'), true);
+    m.destroy();
+});
+test('下流が書き込み待ちで監視内のバッファが空でも受信停止と判定しない', async () => {
+    const { Writable } = require('node:stream');
+    let now = 0; const m = new Monitor(1, () => now); const codes = [];
+    let releaseWrite;
+    const destination = new Writable({
+        highWaterMark: 1,
+        write(_chunk, _encoding, callback) { releaseWrite = callback; },
+    });
+    m.on('issue', e => codes.push(e.code));
+    m.pipe(destination); m.write(Buffer.from([0x47]));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(m.isPaused(), true);
+    assert.equal(m.readableLength, 0);
+    assert.equal(m.writableLength, 0);
+    now = 11000; m.checkHealth();
+    assert.equal(codes.includes('SOURCE_STALLED'), false);
+    assert.equal(codes.includes('SOURCE_NO_DATA'), false);
+    releaseWrite(); await new Promise(resolve => setImmediate(resolve));
+    now = 14000; m.checkHealth(); assert.equal(codes.includes('SOURCE_STALLED'), true);
+    m.destroy(); destination.destroy();
+});
+test('受信元の接続前にエンコーダの準備が長引いても受信停止を通知しない', () => {
+    let now = 0; const m = new Monitor(1, () => now, true); const codes = [];
+    m.on('issue', e => codes.push(e.code));
+    now = 20000; m.checkHealth(); assert.deepEqual(codes, []);
+    const { PassThrough } = require('node:stream');
+    const source = new PassThrough(); source.pipe(m); m.resume();
+    now = 23000; m.checkHealth(); assert.deepEqual(codes, ['SOURCE_STALLED']);
+    source.destroy(); m.destroy();
+});
 test('選局直後の CC、重複、adaptation-only、discontinuity を許容する', () => {
     let now = 0; const m = new Monitor(1, () => now); m.resume();
     m.write(Buffer.concat([packet(300, 0), packet(300, 4), packet(300, 5)]));

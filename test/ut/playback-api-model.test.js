@@ -232,13 +232,36 @@ test('config 由来プリセットを品質バケットの代表として通常�
 });
 
 // embeddedAudioSwitch: m2tsll は tsreadex または実音声 ES 2 本以上で true になる
+test('4K は除去後のコマンドで音声切替を判定し、2 ES の場合は同時配信できる', async () => {
+    const profiles = [{ id: 'p', name: 'p', output: { codec: 'h264', resolution: '1080p' } }];
+    for (const count of [1, 2]) {
+        const model = new PlaybackApiModel(
+            { analyzeLiveChannel: async () => source },
+            {
+                getPresets: () => profiles,
+                getModeMap: () => ({ m2ts: [], m2tsll: ['p'], mp4: [], webm: [], hls: ['p'] }),
+                resolveProfileCmd: () => '%TSREADEX% - | %FFMPEG% -i pipe:0 %AUDIOMAP% -f mpegts pipe:1',
+            },
+            { resolve: () => ({ presetId: 'p', label: 'p', reason: 'test', fallbackChain: [] }) },
+            { findId: async () => ({ type: 'ts' }) },
+            undefined,
+            undefined,
+            { getLiveAudioTracks: async () => Array.from({ length: count }, (_, i) => ({ track: String(i), streamIndex: i, isDualMono: count === 1 })) },
+        );
+        const result = await model.getLivePlaybackOptions(1, client);
+        const profile = result.profiles.find(p => p.id === 'p');
+        assert.equal(profile.embeddedAudioSwitch.m2tsll, count === 2);
+        assert.equal(profile.embeddedAudioSwitch.hls, count === 2);
+    }
+});
+
 test('m2tsll で tsreadex 経由 (TSREADEX + AUDIOMAP を含む cmd) は embeddedAudioSwitch.m2tsll が true になる', async () => {
     const m2tsllPresets = [
         { id: 'auto', name: '自動', builtin: true, output: { codec: 'copy', resolution: 'source' } },
         { id: 'm2tsll-1080', name: 'M2TS-LL 1080p', builtin: false, output: { codec: 'h264', resolution: '1080p', container: 'm2tsll' } },
     ];
     const model = new PlaybackApiModel(
-        { analyzeLiveChannel: async () => source },
+        { analyzeLiveChannel: async () => ({ ...source, sourceClass: 'legacy-broadcast' }) },
         {
             getPresets: () => m2tsllPresets,
             getModeMap: () => ({ m2ts: [], m2tsll: ['m2tsll-1080'], mp4: [], webm: [], hls: [] }),
@@ -262,7 +285,7 @@ test('m2tsll で AUDIOSELECTMAP を使う tsreadex cmd も embeddedAudioSwitch.m
         { id: 'm2tsll-720', name: 'M2TS-LL 720p', builtin: false, output: { codec: 'h264', resolution: '720p', container: 'm2tsll' } },
     ];
     const model = new PlaybackApiModel(
-        { analyzeLiveChannel: async () => source },
+        { analyzeLiveChannel: async () => ({ ...source, sourceClass: 'legacy-broadcast' }) },
         {
             getPresets: () => m2tsllPresets,
             getModeMap: () => ({ m2ts: [], m2tsll: ['m2tsll-720'], mp4: [], webm: [], hls: [] }),
@@ -411,7 +434,7 @@ test('hls は tsreadex 経由 (TSREADEX + AUDIOMAP) かつ in-memory (streamFile
         { id: 'hls-1080', name: 'HLS 1080p', builtin: false, output: { codec: 'h264', resolution: '1080p', container: 'hls' } },
     ];
     const model = new PlaybackApiModel(
-        { analyzeLiveChannel: async () => source },
+        { analyzeLiveChannel: async () => ({ ...source, sourceClass: 'legacy-broadcast' }) },
         {
             getPresets: () => hlsPresets,
             getModeMap: () => ({ m2ts: [], m2tsll: [], mp4: [], webm: [], hls: ['hls-1080'] }),

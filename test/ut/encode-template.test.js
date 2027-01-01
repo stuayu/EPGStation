@@ -10,7 +10,7 @@ const vm = require('node:vm');
 const template = fs.readFileSync(path.join(__dirname, '../../config/enc.js.template'), 'utf8');
 const enhanceTemplate = fs.readFileSync(path.join(__dirname, '../../config/enc-enhance.js.template'), 'utf8');
 
-const runTemplate = async ({ encoder = '', serviceId = '', fieldOrder = 'progressive', colorTransfer = 'unknown', streamTransfer = 'bt709', colorPrimaries = 'bt709', firstExitCode = 0, filters = ' .S zscale V->V\n .S tonemap V->V\n' } = {}) => {
+const runTemplate = async ({ encoder = '', serviceId = '', fieldOrder = 'progressive', codec = 'hevc', frameRate = '60000/1001', nominalFrameRate, colorTransfer = 'unknown', streamTransfer = 'bt709', colorPrimaries = 'bt709', firstExitCode = 0, filters = ' .S zscale V->V\n .S tonemap V->V\n' } = {}) => {
     const calls = [];
     const logs = [];
     const env = {
@@ -29,7 +29,7 @@ const runTemplate = async ({ encoder = '', serviceId = '', fieldOrder = 'progres
     const childProcess = {
         execFile(_bin, args, callback) {
             if (args[0] === '-hide_banner') callback(null, filters, '');
-            else callback(null, JSON.stringify({ streams: [{ field_order: fieldOrder, color_transfer: streamTransfer, color_primaries: colorPrimaries }], frames: [{ media_type: 'video', color_transfer: colorTransfer }] }), '');
+            else callback(null, JSON.stringify({ streams: [{ field_order: fieldOrder, codec_name: codec, avg_frame_rate: frameRate, r_frame_rate: nominalFrameRate, color_transfer: streamTransfer, color_primaries: colorPrimaries }], frames: [{ media_type: 'video', color_transfer: colorTransfer }] }), '');
         },
         spawn(bin, args) {
             calls.push({ bin, args });
@@ -47,6 +47,8 @@ const runTemplate = async ({ encoder = '', serviceId = '', fieldOrder = 'progres
         Promise,
         setImmediate,
         require(name) {
+            if (name === '../dist/util/DeinterlaceUtil') return require('../../dist/util/DeinterlaceUtil');
+            if (name === '../dist/util/SourceCapabilityUtil') return require('../../dist/util/SourceCapabilityUtil');
             assert.equal(name, 'child_process');
             return childProcess;
         },
@@ -64,7 +66,7 @@ test('enc.js.template は全サービス録画の stock encode だけ本編 prog
     assert.deepEqual(Array.from(maps.slice(0, 4)), ['-map', '0:p:1024:v:0', '-map', '0:p:1024:a:0']);
 });
 
-const runEnhanceTemplate = async ({ colorTransfer = 'bt709', streamTransfer = 'bt709', colorPrimaries = 'bt709', filters = ' .S zscale V->V\n .S tonemap V->V\n' } = {}) => {
+const runEnhanceTemplate = async ({ fieldOrder = 'progressive', codec = 'hevc', frameRate = '60000/1001', colorTransfer = 'bt709', streamTransfer = 'bt709', colorPrimaries = 'bt709', filters = ' .S zscale V->V\n .S tonemap V->V\n' } = {}) => {
     const calls = [];
     const logs = [];
     const fakeProcess = {
@@ -77,7 +79,7 @@ const runEnhanceTemplate = async ({ colorTransfer = 'bt709', streamTransfer = 'b
             if (bin === 'ffmpeg') return callback(null, filters, '');
             if (args.includes('-show_format')) return callback(null, JSON.stringify({ format: { duration: '10' } }), '');
             return callback(null, JSON.stringify({
-                streams: [{ index: 0, field_order: 'progressive', color_transfer: streamTransfer, color_primaries: colorPrimaries }],
+                streams: [{ index: 0, field_order: fieldOrder, codec_name: codec, avg_frame_rate: frameRate, color_transfer: streamTransfer, color_primaries: colorPrimaries }],
                 frames: [{ media_type: 'video', stream_index: 0, color_transfer: colorTransfer }],
             }), '');
         },
@@ -96,6 +98,8 @@ const runEnhanceTemplate = async ({ colorTransfer = 'bt709', streamTransfer = 'b
         Promise,
         setImmediate,
         require(name) {
+            if (name === '../dist/util/DeinterlaceUtil') return require('../../dist/util/DeinterlaceUtil');
+            if (name === '../dist/util/SourceCapabilityUtil') return require('../../dist/util/SourceCapabilityUtil');
             assert.equal(name, 'child_process');
             return childProcess;
         },
@@ -161,6 +165,22 @@ test('enc.js.template はインターレース素材の rigaya にだけデイ�
     assert.ok(calls[0].args.includes('--vpp-deinterlace'));
 });
 
+test('enc.js.template は field_order 不明の HEVC 59.94p へデインターレースを指定しない', async () => {
+    const software = await runTemplate({ fieldOrder: 'unknown' });
+    const rigaya = await runTemplate({ encoder: 'qsvencc_h264', fieldOrder: 'unknown' });
+    const args = software.calls[0].args;
+    const filter = args.includes('-vf') ? args[args.indexOf('-vf') + 1] : '';
+    assert.doesNotMatch(filter, /yadif/);
+    assert.equal(rigaya.calls[0].args.includes('--interlace'), false);
+    assert.equal(rigaya.calls[0].args.includes('--vpp-deinterlace'), false);
+    const fallback = await runTemplate({ fieldOrder: 'unknown', frameRate: '0/0', nominalFrameRate: '60000/1001' });
+    assert.doesNotMatch(fallback.calls[0].args[fallback.calls[0].args.indexOf('-vf') + 1], /yadif/);
+    const interlaced = await runTemplate({ fieldOrder: 'tt' });
+    assert.match(interlaced.calls[0].args[interlaced.calls[0].args.indexOf('-vf') + 1], /yadif/);
+    const unknownMpeg2 = await runTemplate({ fieldOrder: 'unknown', codec: 'mpeg2video', frameRate: '30000/1001' });
+    assert.match(unknownMpeg2.calls[0].args[unknownMpeg2.calls[0].args.indexOf('-vf') + 1], /yadif/);
+});
+
 test('enc.js.template の VideoToolbox は bitrateと8bit pixel formatを渡す', async () => {
     const { calls } = await runTemplate({ encoder: 'h264_videotoolbox' });
     const args = calls[0].args;
@@ -185,6 +205,15 @@ test('enc-enhance.js.template は BT.2020 SDR の frame transfer で変換し、
     const filter = args[args.indexOf('-vf') + 1];
     assert.match(filter, /colorspace=all=bt709:iall=bt2020:itrc=bt709/);
     assert.ok(args.includes('-color_primaries') && args.includes('bt709'));
+});
+
+test('enc-enhance.js.template は field_order 不明の HEVC 59.94p へデインターレースを指定しない', async () => {
+    const result = await runEnhanceTemplate({ fieldOrder: 'unknown' });
+    const args = result.calls[0].args;
+    const filter = args.includes('-vf') ? args[args.indexOf('-vf') + 1] : '';
+    assert.doesNotMatch(filter, /yadif/);
+    const interlaced = await runEnhanceTemplate({ fieldOrder: 'tt' });
+    assert.match(interlaced.calls[0].args[interlaced.calls[0].args.indexOf('-vf') + 1], /yadif/);
 });
 
 test('enc-enhance.js.template は frame HLG を SDR互換経路で処理し、PQ は zscale 不在時に互換経路へ落とす', async () => {

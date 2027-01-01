@@ -446,7 +446,7 @@ export const CONFIG_SCHEMA: readonly ConfigSchemaEntry[] = [
                 type: 'number',
                 minimum: 10,
                 maximum: 3600,
-                hint: '未指定は抑制なし',
+                hint: '未指定でも連続失敗時は1→2→4→8→16→30分待つ。指定時は長いほう',
             },
             {
                 path: 'epgPolling.cycleBudgetMs',
