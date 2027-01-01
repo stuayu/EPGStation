@@ -31,8 +31,9 @@ export default class HLSFileDeleterModel implements IHLSFileDeleterModel {
      * 全てのファイルを削除する
      */
     public async deleteAllFiles(): Promise<void> {
+        // 開始前に取り消した配信は対象が未設定で、削除するファイルもない
         if (this.option === null) {
-            throw new Error('HLSFileDeleterOptionIsNull');
+            return;
         }
 
         const { streamId, streamFilePath } = this.option;

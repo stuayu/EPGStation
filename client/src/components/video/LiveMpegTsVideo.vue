@@ -25,7 +25,7 @@ import * as apid from '../../../../api';
 import ProgramAudioTrackUtil from '../../../../src/util/ProgramAudioTrackUtil';
 import { shouldPreservePausedPlayback } from '../../../../src/util/PlaybackPauseIntentUtil';
 import { shouldAutoplayPlayback } from '../../../../src/util/PlaybackAutoplayUtil';
-import { decideAudioTrackSwitch } from '../../../../src/util/AudioTrackSwitchDecision';
+import { decideAudioTrackSwitch, getAudioTrackPosition, resolveStreamAudioTrackSpecifier } from '../../../../src/util/AudioTrackSwitchDecision';
 import { destroyDeferredDPlayerMediaBackend, takeDPlayerMediaBackendDestroy } from '../../../../src/util/MpegTsLifecycleUtil';
 
 @Component({})
@@ -466,7 +466,7 @@ class LiveMpegTsVideo extends BaseVideo {
      * @return string
      */
     private createStreamUrl(mode: number, audioTrack: apid.AudioTrackSpecifier): string {
-        const track = this.isEmbeddedAudioSwitchMode(mode) === true || LiveMpegTsVideo.isSecondaryAudioTrack(audioTrack) === false ? 'all' : audioTrack;
+        const track = resolveStreamAudioTrackSpecifier(audioTrack, this.isEmbeddedAudioSwitchMode(mode));
 
         const url = `${window.location.origin}${Util.getSubDirectory()}/api/streams/live/${this.channelId}/m2tsll?mode=${mode}&audioTrack=${encodeURIComponent(track)}`;
 
@@ -529,20 +529,11 @@ namespace LiveMpegTsVideo {
 
     /**
      * 音声トラック指定子が副音声 (mpegts.js の switchSecondaryAudio() 相当) を指すか判定する
-     * 'sub' / 音声 ES インデックス '1' を副音声とみなす ('main' / インデックス '0' / それ以外は主音声)
+     * 'sub' と 2 本目以降を副音声とみなす (配信では 2 本目に選んだ音声が入る)
      * @param track: apid.AudioTrackSpecifier
      * @return boolean
      */
-    export const isSecondaryAudioTrack = (track: apid.AudioTrackSpecifier): boolean => {
-        if (track === 'sub') {
-            return true;
-        }
-        if (track === 'main') {
-            return false;
-        }
-
-        return Number.parseInt(track, 10) === 1;
-    };
+    export const isSecondaryAudioTrack = (track: apid.AudioTrackSpecifier): boolean => getAudioTrackPosition(track) >= 1;
 
     // 番組情報から音声トラックを求められなかったときに出す 2 択 (二か国語放送のデュアルモノラル前提)
     export const FALLBACK_AUDIO_TRACKS: apid.VideoAudioTrack[] = [

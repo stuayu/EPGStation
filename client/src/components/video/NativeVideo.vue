@@ -174,7 +174,7 @@ import type { DataBroadcastingConnectParam } from '@/util/DataBroadcastingManage
 import { createAribb24Options } from '@/util/Aribb24Options';
 import { composeNativeCapture } from './native/NativeCapture';
 import { markRaw } from 'vue';
-import type { PluginListenerHandle } from '@capacitor/core';
+import NativeSubscriptions from './native/NativeSubscriptions';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 
 /** 現在読み込んでいる配信の種別。original の NO_DECODER だけ m2tsll へ切り替える判定に使う */
@@ -559,7 +559,7 @@ class NativeVideo extends Vue {
     private generation = 0;
     private rectTracker: NativeRectTracker | null = null;
     private statsTimerId: number | null = null;
-    private listenerHandles: PluginListenerHandle[] = [];
+    private subscriptions: NativeSubscriptions | null = null;
     private danmakuRenderer: NativeDanmakuRenderer | null = null;
     private commentClient: JikkyoCommentClient | null = null;
     private liveJikkyoErrorShown = false;
@@ -683,11 +683,8 @@ class NativeVideo extends Vue {
         this.rectTracker?.stop();
         this.rectTracker = null;
         this.clearTimers();
-        const handles = this.listenerHandles;
-        this.listenerHandles = [];
-        handles.forEach(handle => {
-            handle.remove().catch(err => console.error(err));
-        });
+        this.subscriptions?.dispose();
+        this.subscriptions = null;
         const streamId = this.streamId;
         this.streamId = null;
         void this.teardown(streamId);
@@ -961,23 +958,29 @@ class NativeVideo extends Vue {
 
     /** 購読を張ってから再生を始める (初期イベントを取りこぼさないため) */
     private async initialize(): Promise<void> {
+        if (this.destroyed || this.subscriptions !== null) return;
+        const group = markRaw(new NativeSubscriptions());
+        this.subscriptions = group;
+        this.errorMessage = '';
+        // remove が失敗した場合でも以前の購読からのイベントを反映しない。
+        const current = (): boolean => this.subscriptions === group && !this.destroyed;
         try {
-            const handles = await Promise.all([
-                onNativeState(this.onNativeState),
-                onNativeClock(this.onNativeClock),
-                onNativeTimedMetadata(this.onTimedMetadata),
-                onNativeError(this.onNativeError),
-                BackgroundAudio.addListener('audioOnlyStarted', this.onAudioOnlyStarted),
-                BackgroundAudio.addListener('resumeVideo', this.onResumeVideo),
-            ]);
-            if (this.destroyed === true) {
-                await Promise.all(handles.map(handle => handle.remove()));
-
-                return;
-            }
-            this.listenerHandles = handles.map(handle => markRaw(handle));
+            const ready = await group.open([
+                () => onNativeState(state => { if (current()) this.onNativeState(state); }),
+                () => onNativeClock(clock => { if (current()) this.onNativeClock(clock); }),
+                () => onNativeError(error => { if (current()) this.onNativeError(error); }),
+            ], [
+                ['字幕・データ放送', () => onNativeTimedMetadata(data => { if (current()) this.onTimedMetadata(data); })],
+                ['背景音声への切替', () => BackgroundAudio.addListener('audioOnlyStarted', () => { if (current()) this.onAudioOnlyStarted(); })],
+                ['背景音声からの復帰', () => BackgroundAudio.addListener('resumeVideo', event => { if (current()) this.onResumeVideo(event); })],
+            ], feature => this.snackbarState.open({ color: 'warning', text: feature + 'の通知を受信できません' }));
+            if (!ready || !current()) return;
         } catch (err) {
+            if (!current()) return;
+            this.subscriptions = null;
             console.error(err);
+            this.failWith('再生状態の通知を受信できません。再読み込みしてください');
+            return;
         }
         this.rectTracker?.schedule();
         // 初回の読み込みは従来どおり再生を始める
@@ -1144,6 +1147,7 @@ class NativeVideo extends Vue {
 
     /** 配信先の変更: 今の再生を止めてから読み直す */
     private async reloadSource(): Promise<void> {
+        if (!this.subscriptions?.ready) return;
         const generation = ++this.generation;
         // 読み直す前に利用者の再生意図を確定する。一時停止なら止めたまま、再生中・バッファリング中なら再生を続ける
         const autoplay = resolveNativeAutoplay({ initial: false, wantsPlayback: this.wantsPlayback, reason: 'quality-switch' });
@@ -1187,6 +1191,7 @@ class NativeVideo extends Vue {
      */
     public async retryPlayback(): Promise<void> {
         if (shouldAcceptRetry(this.reloadingGeneration !== null) === false) return;
+        if (!this.subscriptions?.ready) return this.initialize();
         // シーク中は確定済みのシーク位置を使い、古い論理時計で上書きしない
         if (!this.isLive) this.pendingPosition = resolveRetryPosition(this.seekingRecorded, this.pendingPosition, this.getPlaybackClock());
         await this.reloadSource();
@@ -1546,6 +1551,7 @@ class NativeVideo extends Vue {
     }
 
     private isStallWatchActive(): boolean {
+        if (!this.subscriptions?.ready) return false;
         if (this.wantsPlayback === false || this.audioOnly === true || this.seekingRecorded === true || this.recovering === true) return false;
         if (this.ended === true || this.errorMessage !== '') return false;
 

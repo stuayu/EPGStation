@@ -2,5 +2,6 @@ import * as apid from '../../../../../api';
 
 export default interface IChannelsApiModel {
     getChannels(): Promise<apid.ChannelItem[]>;
-    getLiveAudioTracks(channelId: apid.ChannelId): Promise<apid.VideoAudioTrack[]>;
+    getLiveAudioTrackInfo(channelId: apid.ChannelId, signal?: AbortSignal): Promise<apid.VideoAudioTracks>;
+    getLiveAudioTracks(channelId: apid.ChannelId, signal?: AbortSignal): Promise<apid.VideoAudioTrack[]>;
 }

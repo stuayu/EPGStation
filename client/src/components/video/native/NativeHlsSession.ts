@@ -1,3 +1,4 @@
+import { startHlsKeepAlive } from '../../../util/HlsKeepAlive';
 import type IStreamApiModel from '@/model/api/streams/IStreamApiModel';
 import { countHlsSegments } from '@/platform/nativePlayerSourceUtils';
 
@@ -5,7 +6,6 @@ import { countHlsSegments } from '@/platform/nativePlayerSourceUtils';
 const logApp = (level: 'debug' | 'info' | 'warn' | 'error', category: string, message: string): void => {
     (globalThis as { __epgsAppLog?: (l: string, c: string, m: string) => void }).__epgsAppLog?.(level, category, message);
 };
-
 
 /**
  * iOS のネイティブ HLS 配信 1 本ぶんの keep タイマーと準備待ちを扱う。
@@ -20,7 +20,7 @@ export default class NativeHlsSession {
     public static readonly READY_POLL_INTERVAL_MS = 300;
 
     private pendingWait: AbortController | null = null;
-    private keepTimerId: number | null = null;
+    private stopKeepAlive: (() => void) | null = null;
 
     /**
      * @param streamApi keep を呼ぶ配信 API
@@ -34,24 +34,14 @@ export default class NativeHlsSession {
     public startKeep(getStreamId: () => number | null): void {
         // 方式の切替で HLS を開き直したとき、前のタイマーが残って keep が二重に走らないようにする
         this.stopKeep();
-        let inFlight = false;
-        this.keepTimerId = window.setInterval(() => {
-            const id = getStreamId();
-            if (id === null || inFlight) return;
-            inFlight = true;
-            void this.streamApi.keep(id).catch(err => {
-                logApp('warn', 'keep', `keep stream=${id} failed: ${err instanceof Error ? err.message : String(err)}`);
-            }).finally(() => { inFlight = false; });
-        }, NativeHlsSession.KEEP_INTERVAL_MS);
+        this.stopKeepAlive = startHlsKeepAlive(this.streamApi, getStreamId, () => logApp('warn', 'keep', 'keep stream not found'), NativeHlsSession.KEEP_INTERVAL_MS);
     }
 
     /** keep タイマーを止める */
     public stopKeep(): void {
         this.pendingWait?.abort();
-        if (this.keepTimerId !== null) {
-            window.clearInterval(this.keepTimerId);
-            this.keepTimerId = null;
-        }
+        this.stopKeepAlive?.();
+        this.stopKeepAlive = null;
     }
 
     /**
@@ -68,9 +58,14 @@ export default class NativeHlsSession {
         const controller = new AbortController();
         this.pendingWait = controller;
         let timedOut = false;
-        const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, NativeHlsSession.READY_TIMEOUT_MS);
+        const timeout = setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+        }, NativeHlsSession.READY_TIMEOUT_MS);
         let cancel!: () => void;
-        const cancelled = new Promise<void>(resolve => { cancel = resolve; });
+        const cancelled = new Promise<void>(resolve => {
+            cancel = resolve;
+        });
         controller.signal.addEventListener('abort', cancel, { once: true });
         let wake: (() => void) | undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;

@@ -19,8 +19,9 @@ export default class StreamApiModel implements IStreamApiModel {
      * @param isHalfWidth: boolean 半角で取得するか
      * @return Promise<apid.StreamInfo>
      */
-    public async getStreamInfo(isHalfWidth: boolean): Promise<apid.StreamInfo> {
+    public async getStreamInfo(isHalfWidth: boolean, signal?: AbortSignal): Promise<apid.StreamInfo> {
         const result = await this.repository.get('/streams', {
+            signal,
             params: {
                 isHalfWidth: isHalfWidth,
             },
@@ -41,8 +42,10 @@ export default class StreamApiModel implements IStreamApiModel {
         audioTrack?: apid.AudioTrackSpecifier,
         profile?: string,
         disableLiveTimeshift?: boolean,
+        timeoutMs?: number,
     ): Promise<{ streamId: apid.StreamId; liveTimeshiftEnabled?: boolean }> {
         const result = await this.repository.get(`/streams/live/${channelId}/hls`, {
+            ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
             params: {
                 mode: mode,
                 audioTrack: audioTrack,
@@ -131,8 +134,8 @@ export default class StreamApiModel implements IStreamApiModel {
      * @param streamId: apid.StreamId
      * @return Promise<void>
      */
-    public async keep(streamId: apid.StreamId): Promise<void> {
-        await this.repository.put(`/streams/${streamId}/keep`);
+    public async keep(streamId: apid.StreamId, timeoutMs?: number, signal?: AbortSignal): Promise<void> {
+        await this.repository.put(`/streams/${streamId}/keep`, undefined, { timeout: timeoutMs, signal });
     }
 
     /**

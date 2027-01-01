@@ -98,6 +98,7 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
     private static readonly MAX_TOTAL_BUFFER_BYTES = 1024 * MIB;
     private static readonly MAX_PENDING_BYTES = 32 * MIB;
     private static readonly FIRST_DATA_TIMEOUT_MS = 10 * 1000;
+    private static readonly CONNECT_TIMEOUT_MS = 30000; // 上流が応答を返すまでの上限
     private static readonly SOURCE_STALLED_MS = 5 * 1000;
     /** 配信中の上流をこの時間データが来なければサーバ側から閉じる (一時的な受信の途切れでは閉じない長さ) */
     private static readonly SOURCE_ABANDON_MS = 10 * 1000;
@@ -299,21 +300,20 @@ export default class LiveStreamSourceManageModel implements ILiveStreamSourceMan
             },
             () => {},
         );
-        const stream =
-            firstDataTimeoutMs === null
-                ? await request
-                : await Promise.race([
-                      request,
-                      new Promise<never>((_, reject) => {
-                          timer = setTimeout(() => {
-                              timedOut = true;
-                              controller.abort();
-                              reject(new Error(`NoDataWithin${firstDataTimeoutMs}ms`));
-                          }, firstDataTimeoutMs);
-                      }),
-                  ]).finally(() => {
-                      if (timer !== undefined) clearTimeout(timer);
-                  });
+        // 切り替え先がない場合も、応答しないバックエンドを待ち続けない
+        const connectTimeoutMs = firstDataTimeoutMs ?? LiveStreamSourceManageModel.CONNECT_TIMEOUT_MS;
+        const stream = await Promise.race([
+            request,
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                    timedOut = true;
+                    controller.abort();
+                    reject(new Error(`NoDataWithin${connectTimeoutMs}ms`));
+                }, connectTimeoutMs);
+            }),
+        ]).finally(() => {
+            if (timer !== undefined) clearTimeout(timer);
+        });
         const source = this.createSource(channelId, provider.id, stream);
         try {
             if (firstDataTimeoutMs !== null) {

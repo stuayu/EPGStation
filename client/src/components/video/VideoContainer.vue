@@ -175,6 +175,7 @@
                     v-on:jikkyoComment="onJikkyoComment"
                     v-on:jikkyoError="onJikkyoError"
                     v-on:error="onVideoError"
+                    v-on:streamLost="onLiveStreamLost"
                     v-on:playbackTransition="onPlaybackTransition"
                     v-on:qualitySwitched="onQualitySwitched"
                     v-on:playbackContainerSwitch="onPlaybackContainerSwitch"
@@ -858,6 +859,7 @@ class VideoContainer extends Vue {
      * @param id: string プリセット識別子
      */
     public onQualitySwitched(id: string): void {
+        this.liveStreamLostWhilePaused = false;
         this.cancelLiveReconnect();
         this.suppressPlaybackStallDetection();
         this.playbackOptionsState.selectPreset(id);
@@ -1259,6 +1261,16 @@ class VideoContainer extends Vue {
 
     private isLiveWebPlayback(): boolean {
         return this.isWebPlayer() && (this.videoParam.type === 'LiveHLS' || this.videoParam.type === 'LiveMpegTs');
+    }
+
+    private liveStreamLostWhilePaused = false;
+
+    public onLiveStreamLost(): void {
+        if (this.liveUserPaused) {
+            this.liveStreamLostWhilePaused = true;
+            return;
+        }
+        this.requestLiveReconnect('hls-fatal');
     }
 
     private requestLiveReconnect(trigger: LiveStreamRecoveryTrigger, event?: apid.PlaybackDiagnosticEvent, underrunDurationMs = 0): void {
@@ -2425,6 +2437,10 @@ class VideoContainer extends Vue {
         this.liveUserPaused = false;
         this.liveSystemPaused = false;
         this.liveUnmarkedPauseAt = null;
+        if (this.liveStreamLostWhilePaused) {
+            this.liveStreamLostWhilePaused = false;
+            this.requestLiveReconnect('hls-fatal');
+        }
         if (this.isLoading === true) this.markWaiting(true);
         this.syncPlaybackState(true);
     }

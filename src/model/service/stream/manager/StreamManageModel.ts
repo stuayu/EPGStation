@@ -1,4 +1,5 @@
 import { inject, injectable } from 'inversify';
+import { randomInt } from 'crypto';
 import * as apid from '../../../../../api';
 import IExecutionManagementModel from '../../../IExecutionManagementModel';
 import ILogger from '../../../ILogger';
@@ -12,6 +13,17 @@ import IStreamManageModel, {
 } from './IStreamManageModel';
 import IPlaybackSessionManageModel from '../../playback/IPlaybackSessionManageModel';
 
+interface StreamLifecycle {
+    starting: boolean;
+    cancelled: boolean;
+    exited: boolean;
+    startDone: Promise<void>;
+    finishStart: () => void;
+    stopping?: Promise<void>;
+    cancel: () => void;
+    cancelSignal: Promise<void>;
+}
+
 @injectable()
 class StreamManageModel implements IStreamManageModel {
     private log: ILogger;
@@ -19,6 +31,16 @@ class StreamManageModel implements IStreamManageModel {
     private socketIO: ISocketIOManageModel;
     private sessions: { [streamId: number]: PlaybackStreamContext } = {};
     private streams: { [streamId: number]: IStreamBaseModel<any> } = {};
+    private lifecycles: { [streamId: number]: StreamLifecycle } = {};
+    // 開始時のチューナー・エンコーダ・空き容量確認は従来どおり直列化する。
+    private startQueue: Promise<void> = Promise.resolve();
+    private static readonly MAX_STREAM_ID = 0x7fffffff;
+    private static nextStreamId = randomInt(1, StreamManageModel.MAX_STREAM_ID + 1);
+    private static allocatedStreamIds = 0;
+    // 開始待ちの列と開始処理それぞれの期限。固まった1本が全配信の開始と終了処理を塞がないようにする。
+    private static startTimeoutMs = 60000;
+    // 停止に失敗した配信を残さないための自動再試行間隔
+    private static stopRetryDelaysMs = [1000, 5000, 15000];
 
     constructor(
         @inject('ILoggerModel') logger: ILoggerModel,
@@ -37,147 +59,226 @@ class StreamManageModel implements IStreamManageModel {
      * @return Promise<apid.StreamId>
      */
     public async start(stream: IStreamBaseModel<any>, session?: PlaybackStreamContext): Promise<apid.StreamId> {
-        // 実行権取得
         const exeId = await this.executeManagementModel.getExecution(StreamManageModel.START_STREAM_PRIORITY);
-        const finalize = () => {
-            this.executeManagementModel.unLockExecution(exeId);
-        };
-
-        // stream id 割当
-        const streamId = this.getEmptyStreamId();
-        this.streams[streamId] = stream;
-        if (session !== undefined) {
-            this.sessions[streamId] = session;
-            this.playbackSessions.attachStream(session.playbackSessionId, session.generation, streamId);
-            stream.setPlaybackSession?.(this.playbackSessions, session, streamId);
-            const liveChannelId = stream.getLiveChannelId?.() ?? null;
-            if (liveChannelId !== null) {
-                this.playbackSessions.attachChannel(session.playbackSessionId, session.generation, liveChannelId);
+        let streamId: number;
+        let lifecycle: StreamLifecycle;
+        try {
+            if (StreamManageModel.allocatedStreamIds >= StreamManageModel.MAX_STREAM_ID)
+                throw new Error('StreamIdExhausted');
+            streamId = StreamManageModel.nextStreamId;
+            StreamManageModel.nextStreamId = streamId === StreamManageModel.MAX_STREAM_ID ? 1 : streamId + 1;
+            StreamManageModel.allocatedStreamIds++;
+            let finishStart!: () => void;
+            const startDone = new Promise<void>(resolve => {
+                finishStart = resolve;
+            });
+            let cancel!: () => void;
+            const cancelSignal = new Promise<void>(resolve => {
+                cancel = resolve;
+            });
+            lifecycle = {
+                starting: true,
+                cancelled: false,
+                exited: false,
+                startDone,
+                finishStart,
+                cancel,
+                cancelSignal,
+            };
+            this.lifecycles[streamId] = lifecycle;
+            this.streams[streamId] = stream;
+            if (session !== undefined) {
+                this.sessions[streamId] = session;
+                this.playbackSessions.attachStream(session.playbackSessionId, session.generation, streamId);
+                stream.setPlaybackSession?.(this.playbackSessions, session, streamId);
+                const liveChannelId = stream.getLiveChannelId?.() ?? null;
+                if (liveChannelId !== null)
+                    this.playbackSessions.attachChannel(session.playbackSessionId, session.generation, liveChannelId);
             }
+        } finally {
+            this.executeManagementModel.unLockExecution(exeId);
         }
         this.log.stream.info(`start stream: ${streamId.toString(10)}`);
-
-        try {
-            await stream.start(streamId);
-        } catch (err: any) {
-            this.log.stream.error('start stream error');
-            this.log.stream.error(err);
-            finalize();
-            // 開始失敗は配信が始まっていないため STREAM_STOPPED は出さず、世代だけ閉じる
-            const session = this.sessions[streamId];
-            delete this.sessions[streamId];
-            await this.stop(streamId, false, 'manual', stream);
-            if (session !== undefined) this.playbackSessions.stop(session.playbackSessionId, session.generation);
-            throw err;
-        }
-
-        if (session !== undefined) {
-            this.playbackSessions.emit(session.playbackSessionId, session.generation, {
-                streamId,
-                origin: 'server',
-                severity: 'info',
-                certainty: 'confirmed',
-                errorCode: 'STREAM_STARTED',
-                message: '配信を開始しました',
-                recoverable: true,
-                retryable: false,
-                resolved: false,
-            });
-        }
-
-        // stream 停止時に停止させる
-        stream.setExitStream(async () => {
-            finalize();
-            // 引数なしの catch() は rejection を捕まえないため必ずハンドラを渡す
-            // (ここは呼び出し元が無いコールバックなので、握りつぶさないと unhandledRejection になる)
-            await this.stop(streamId, false, stream.getStopReason?.() ?? 'upstream-end', stream).catch(err => {
+        stream.setExitStream(() => {
+            if (lifecycle.starting) {
+                lifecycle.exited = true;
+                return;
+            }
+            if (lifecycle.stopping) return;
+            void this.stop(streamId, false, stream.getStopReason?.() ?? 'upstream-end', stream).catch(err => {
                 this.log.stream.error(`stop stream error: ${streamId}`);
                 this.log.stream.error(err);
             });
         });
-
-        finalize();
-        this.socketIO.notifyClient();
-
-        return streamId;
-    }
-
-    /**
-     * 空いている streamId を返す
-     * @return apid.StreamId
-     */
-    private getEmptyStreamId(): apid.StreamId {
-        let newStreamId = 0;
-        while (true) {
-            if (typeof this.streams[newStreamId] === 'undefined') {
-                return newStreamId;
+        const previous = this.startQueue;
+        let releaseStart!: () => void;
+        this.startQueue = new Promise<void>(resolve => {
+            releaseStart = resolve;
+        });
+        try {
+            // 順番待ちは停止要求で直ちに抜ける。開始処理中の停止は、確保した資源を回収するため決着を待つ。
+            await this.within(Promise.race([previous, lifecycle.cancelSignal]), 'StreamStartQueueTimeout');
+            if (lifecycle.cancelled || lifecycle.exited) throw new Error('StreamStartCancelled');
+            const starting = stream.start(streamId);
+            try {
+                await this.within(starting, 'StreamStartTimeout');
+            } catch (err: any) {
+                if (err?.message === 'StreamStartTimeout') {
+                    // 期限後に確保された資源も回収する
+                    void starting
+                        .catch(() => undefined)
+                        .then(() => stream.stop())
+                        .catch(lateError => this.log.stream.error(lateError));
+                }
+                throw err;
             }
-
-            newStreamId++;
+            if (lifecycle.cancelled || lifecycle.exited) throw new Error('StreamStartCancelled');
+            if (session !== undefined) {
+                this.playbackSessions.emit(session.playbackSessionId, session.generation, {
+                    streamId,
+                    origin: 'server',
+                    severity: 'info',
+                    certainty: 'confirmed',
+                    errorCode: 'STREAM_STARTED',
+                    message: '配信を開始しました',
+                    recoverable: true,
+                    retryable: false,
+                    resolved: false,
+                });
+            }
+            this.socketIO.notifyClient();
+            return streamId;
+        } catch (err: any) {
+            lifecycle.cancelled = true;
+            this.log.stream.error('start stream error');
+            this.log.stream.error(err);
+            // 開始エラーを主原因として返し、停止失敗も記録する。残存時は管理画面から再試行可能。
+            for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                    await this.cleanupStream(streamId, stream, false, 'manual');
+                    break;
+                } catch (cleanupError: any) {
+                    this.log.stream.error(`start cleanup error: ${streamId}`);
+                    this.log.stream.error(cleanupError);
+                }
+            }
+            if (this.streams[streamId] === stream) this.scheduleStopRetry(streamId, stream, 'manual', 0);
+            const context = this.sessions[streamId];
+            delete this.sessions[streamId];
+            if (context !== undefined) this.playbackSessions.stop(context.playbackSessionId, context.generation);
+            // 回収の成否に関わらず、一覧の表示を更新させる
+            this.socketIO.notifyClient();
+            throw err;
+        } finally {
+            lifecycle.starting = false;
+            lifecycle.finishStart();
+            // 順番を待たずに抜けた場合も、先行する開始を追い越させない
+            void previous.then(releaseStart);
         }
     }
 
-    /**
-     * ストリームを停止する
-     * @param streamId: apid.StreamId
-     * @param isForce?: boolean 強制的に停止させるか
-     * @return Promise<void>
-     */
     public async stop(
         streamId: apid.StreamId,
-        isForce: boolean = false,
+        _isForce: boolean = false,
         reason: StreamStopReason = 'manual',
         expected?: IStreamBaseModel<any>,
     ): Promise<void> {
-        // 実行権取得
-        const exeId = await this.executeManagementModel.getExecution(
-            isForce ? StreamManageModel.FOURCE_STOP_STREAM_PRIORITY : StreamManageModel.STOP_STREAM_PRIORITY,
-        );
-        const finalize = () => {
-            this.executeManagementModel.unLockExecution(exeId);
-        };
-
-        if (typeof this.streams[streamId] === 'undefined') {
-            finalize();
-
-            return;
-        }
-
         const current = this.streams[streamId];
-        if ((current.scopedControl || expected) && current !== expected) {
-            finalize();
-            throw new Error('StreamIsUndefined');
+        if (!current) return;
+        if ((current.scopedControl || expected) && current !== expected) throw new Error('StreamIsUndefined');
+        const lifecycle = this.lifecycles[streamId];
+        if (lifecycle.starting) {
+            lifecycle.cancelled = true;
+            lifecycle.cancel();
+            await lifecycle.startDone;
+            if (this.streams[streamId] !== current) return;
         }
-        // セッションは停止の開始時に取り外す (同時に来た2回目の stop で STREAM_STOPPED を二重に出さないため)
-        const session = this.sessions[streamId];
-        delete this.sessions[streamId];
-        await this.streams[streamId].stop().catch(err => {
-            this.log.stream.error(`stop stream error ${streamId}`);
-            if (session !== undefined) this.sessions[streamId] = session;
-            finalize();
+        if (lifecycle.stopping) return lifecycle.stopping;
+        // Promise を先に登録して stop() からの同期的な終了通知を抑止する。
+        const stopping = Promise.resolve().then(() => this.cleanupStream(streamId, current, true, reason));
+        lifecycle.stopping = stopping;
+        try {
+            await stopping;
+        } catch (err: any) {
+            this.log.stream.error(`stop stream error: ${streamId}`);
+            this.log.stream.error(err);
+            this.scheduleStopRetry(streamId, current, reason, 0);
             throw err;
-        });
-        delete this.streams[streamId];
-        if (session !== undefined) {
-            this.playbackSessions.emit(session.playbackSessionId, session.generation, {
-                streamId,
-                origin: 'server',
-                severity: 'info',
-                certainty: 'confirmed',
-                errorCode: 'STREAM_STOPPED',
-                message: '配信を停止しました',
-                detail: { reason },
-                recoverable: true,
-                retryable: false,
-                resolved: false,
-            });
-            this.playbackSessions.stop(session.playbackSessionId, session.generation);
+        } finally {
+            if (lifecycle.stopping === stopping) lifecycle.stopping = undefined;
         }
+    }
 
-        finalize();
-        this.socketIO.notifyClient();
+    private async within<T>(promise: Promise<T>, errorCode: string): Promise<T> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            return await Promise.race([
+                promise,
+                new Promise<never>((_, reject) => {
+                    timer = setTimeout(() => reject(new Error(errorCode)), StreamManageModel.startTimeoutMs);
+                }),
+            ]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
 
-        this.log.stream.info(`stop stream ${streamId} (${reason})`);
+    private scheduleStopRetry(
+        streamId: number,
+        stream: IStreamBaseModel<any>,
+        reason: StreamStopReason,
+        attempt: number,
+    ): void {
+        const delay = StreamManageModel.stopRetryDelaysMs[attempt];
+        if (delay === undefined) return;
+        setTimeout(() => {
+            const lifecycle = this.lifecycles[streamId];
+            if (this.streams[streamId] !== stream || lifecycle.stopping) return;
+            const stopping = this.cleanupStream(streamId, stream, true, reason);
+            lifecycle.stopping = stopping;
+            void stopping
+                .catch(err => {
+                    this.log.stream.error(`retry stop stream error: ${streamId}`);
+                    this.log.stream.error(err);
+                    this.scheduleStopRetry(streamId, stream, reason, attempt + 1);
+                })
+                .finally(() => {
+                    if (lifecycle.stopping === stopping) lifecycle.stopping = undefined;
+                });
+        }, delay).unref();
+    }
+
+    private async cleanupStream(
+        streamId: number,
+        stream: IStreamBaseModel<any>,
+        notify: boolean,
+        reason: StreamStopReason,
+    ): Promise<void> {
+        await stream.stop();
+        if (this.streams[streamId] !== stream) return;
+        delete this.streams[streamId];
+        delete this.lifecycles[streamId];
+        if (notify) {
+            const session = this.sessions[streamId];
+            delete this.sessions[streamId];
+            if (session !== undefined) {
+                this.playbackSessions.emit(session.playbackSessionId, session.generation, {
+                    streamId,
+                    origin: 'server',
+                    severity: 'info',
+                    certainty: 'confirmed',
+                    errorCode: 'STREAM_STOPPED',
+                    message: '配信を停止しました',
+                    detail: { reason },
+                    recoverable: true,
+                    retryable: false,
+                    resolved: false,
+                });
+                this.playbackSessions.stop(session.playbackSessionId, session.generation);
+            }
+            this.socketIO.notifyClient();
+            this.log.stream.info(`stop stream ${streamId} (${reason})`);
+        }
     }
 
     /**
@@ -198,7 +299,12 @@ class StreamManageModel implements IStreamManageModel {
      */
     public keep(streamId: apid.StreamId, expected?: IStreamBaseModel<any>): void {
         const current = this.streams[streamId];
-        if (!current || ((current.scopedControl || expected) && current !== expected)) {
+        if (
+            !current ||
+            this.lifecycles[streamId]?.stopping ||
+            this.lifecycles[streamId]?.cancelled ||
+            ((current.scopedControl || expected) && current !== expected)
+        ) {
             throw new Error('StreamIsUndefined');
         }
 

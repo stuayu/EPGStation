@@ -14,5 +14,6 @@ export default interface IScheduleApiModel {
             'toruSort' | 'toruDisplayMode' | 'toruRegionId' | 'toruGroupId' | 'onAirOnly'
         >,
     ): Promise<apid.ScheduleProgramItem[]>;
+    getLiveAudioTrackInfo(channelId: apid.ChannelId): Promise<apid.VideoAudioTracks>;
     getLiveAudioTracks(channelId: apid.ChannelId): Promise<apid.VideoAudioTrack[]>;
 }

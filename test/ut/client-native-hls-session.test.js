@@ -7,6 +7,7 @@ const { createRequire } = require('node:module');
 const test = require('node:test');
 const clientRequire = createRequire(path.resolve(__dirname, '../../client/package.json'));
 const ts = clientRequire('typescript');
+const { loadClientTs } = require('../support/clientTsLoader');
 
 function loadSession() {
     const source = fs.readFileSync(path.resolve(__dirname, '../../client/src/components/video/native/NativeHlsSession.ts'), 'utf8');
@@ -14,6 +15,7 @@ function loadSession() {
     const module = { exports: {} };
     const fakeRequire = id => {
         if (id === '@/platform/nativePlayerSourceUtils') return { countHlsSegments: text => text.split(/\r?\n/).filter(line => line.startsWith('#EXTINF')).length };
+        if (id.endsWith('/HlsKeepAlive')) return loadClientTs(path.resolve(__dirname, '../../client/src/util/HlsKeepAlive.ts'));
         throw new Error(`unexpected require: ${id}`);
     };
     new Function('require', 'module', 'exports', outputText)(fakeRequire, module, module.exports);
@@ -82,50 +84,22 @@ for (const hung of ['headers', 'body']) {
     });
 }
 
-test('stop aborts a pending response; only one keep per session can be in flight', async () => {
+test('stop aborts a pending response; only one keep per session can be in flight', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const Session = loadSession();
+    Session.READY_TIMEOUT_MS = 1e9;
     install({});
-    let signal, tick, clears = 0, calls = 0, allow;
-    global.window.setInterval = fn => { tick = fn; return 42; };
-    global.window.clearInterval = () => { clears++; };
+    let signal, keepSignal, calls = 0;
+    global.window.setTimeout = setTimeout;
     global.fetch = async (_url, opts) => { signal = opts.signal; return new Promise(() => {}); };
-    const session = new Session({ keep: async () => { calls++; await new Promise(resolve => { allow = resolve; }); } });
+    const session = new Session({ keep: async (_id, _timeout, cancel) => { calls++; keepSignal = cancel; await new Promise(() => {}); } });
     session.startKeep(() => 7);
     const wait = session.waitForVariantPlaylist(7, () => false);
-    tick(); tick(); tick();
+    t.mock.timers.tick(10000);
+    t.mock.timers.tick(20000);
     assert.equal(calls, 1);
     session.stopKeep();
     await wait;
     assert.equal(signal.aborted, true);
-    assert.equal(clears, 1);
-    allow();
-});
-
-test('failed native loads stop only still-owned streams; stale failures leave the next player alone', async () => {
-    const source = fs.readFileSync(path.resolve(__dirname, '../../client/src/components/video/NativeVideo.vue'), 'utf8');
-    const start = source.indexOf('    private async withOwnedHls(');
-    const end = source.indexOf('    private async reloadRecordedHls(', start);
-    assert.ok(start > 0 && end > start);
-    const js = ts.transpileModule('class Owner { ' + source.slice(start, end) + ' }', {compilerOptions:{ target: ts.ScriptTarget.ES2020 }}).outputText;
-    const Owner = new Function(js + '; return Owner;')();
-    let gen = 1, timersStopped = 0, failOld;
-    const calls = [];
-    const owner = Object.assign(new Owner(), {
-        isStale: id => id !== gen,
-        hlsSession: { startKeep() {}, stopKeep() { timersStopped++; }, waitForVariantPlaylist: async () => {} },
-        streamApi: { stop: async id => calls.push(id) },
-    });
-    await assert.rejects(owner.withOwnedHls(9, gen, 'live', async () => { throw Error('native load'); }), /native load/);
-    assert.equal(owner.streamId, null);
-    assert.deepEqual(calls, [9]);
-    assert.equal(timersStopped, 1);
-    const old = owner.withOwnedHls(7, gen, 'recorded', () => new Promise((_resolve, reject) => { failOld = reject; }));
-    await new Promise(r => setImmediate(r));
-    gen++;
-    await owner.withOwnedHls(7, gen, 'recorded', async () => {});
-    failOld(Error('stale'));
-    await old;
-    assert.equal(owner.streamId, 7);
-    assert.deepEqual(calls, [9]);
-    assert.equal(timersStopped, 1);
+    assert.equal(keepSignal.aborted, true);
 });

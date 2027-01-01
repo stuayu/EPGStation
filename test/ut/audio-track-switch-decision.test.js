@@ -5,6 +5,7 @@ const test = require('node:test');
 const {
     decideAudioTrackSwitch,
     decideOfflineAudioTrackSwitch,
+    resolveStreamAudioTrackSpecifier,
     needsAudioTrackReapplyAfterReconnect,
     resolveAppliedAudioTrack,
 } = require('../../dist/util/AudioTrackSwitchDecision');
@@ -55,4 +56,15 @@ test('レンディション 2 本以上 + 副音声のときだけ選び直し�
 test('レンディションの選び直しに失敗したら main へ戻し、成功すれば要求値を保つ', () => {
     assert.equal(resolveAppliedAudioTrack('sub', true), 'sub');
     assert.equal(resolveAppliedAudioTrack('sub', false), 'main');
+});
+
+test('3 本目以降の音声は番号を指定して作り直し、主音声として扱わない', () => {
+    assert.equal(decideAudioTrackSwitch('0', '2', true), 'reconnect');
+    assert.equal(decideAudioTrackSwitch('2', '1', true), 'reconnect');
+    assert.equal(decideAudioTrackSwitch('0', '1', true), 'embedded');
+    assert.equal(resolveStreamAudioTrackSpecifier('0', true), 'all');
+    assert.equal(resolveStreamAudioTrackSpecifier('1', true), 'all');
+    assert.equal(resolveStreamAudioTrackSpecifier('1', false), '1');
+    assert.equal(resolveStreamAudioTrackSpecifier('2', true), '2');
+    assert.equal(resolveStreamAudioTrackSpecifier('3', true), '3');
 });

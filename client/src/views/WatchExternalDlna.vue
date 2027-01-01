@@ -365,14 +365,11 @@ class WatchExternalDlna extends Vue {
     /**
      * 録画に含まれるサービスを調べて、再生するサービスの既定を決める。MPEG-TS 以外・調べられない・1 サービスだけのときは、指定しない。
      */
-    private async loadServices(target: ExternalDlnaTarget, resource: DlnaPlaybackResourceInfo): Promise<void> {
-        this.services = [];
-        this.serviceId = null;
-        if (getExternalDlnaWebPlaybackType(resource.mimeType) === 'normal') return;
+    private async loadServices(target: ExternalDlnaTarget, resource: DlnaPlaybackResourceInfo): Promise<{ services: ExternalService[]; serviceId: number | null }> {
+        if (getExternalDlnaWebPlaybackType(resource.mimeType) === 'normal') return { services: [], serviceId: null };
         const list = await this.dlnaApiModel.getServices(target.deviceId, target.itemId, resource.index);
-        if (list.services.length < 2) return;
-        this.services = list.services;
-        this.serviceId = list.defaultServiceId;
+        if (list.services.length < 2) return { services: [], serviceId: null };
+        return { services: list.services, serviceId: list.defaultServiceId };
     }
 
     /**
@@ -398,6 +395,8 @@ class WatchExternalDlna extends Vue {
     public async load(): Promise<void> {
         const seq = ++this.loadSeq;
         this.videoParam = null;
+        this.services = [];
+        this.serviceId = null;
         this.playback = null;
         this.errorText = null;
         const target = parseExternalDlnaQuery(this.$route.query as Record<string, unknown>);
@@ -431,7 +430,12 @@ class WatchExternalDlna extends Vue {
             this.startPositionText = '';
             this.startPositionError = null;
             // 全サービスの録画は、再生するサービスを先に決める (そのまま再生するとワンセグが優先されることがある)
-            await this.loadServices(target, selectedResource);
+            const selection = await this.loadServices(target, selectedResource);
+            if (seq !== this.loadSeq || this.target?.deviceId !== target.deviceId || this.target.itemId !== target.itemId || this.target.resource !== target.resource || !this.playback?.resources.some(resource => resource.index === selectedResource.index)) return;
+            this.services = selection.services;
+            this.serviceId = selection.serviceId;
+            // Flush the service watcher while videoParam is still null; build only once below.
+            await this.$nextTick();
             if (seq !== this.loadSeq) return;
             this.applyDefaultPlayback(selectedResource);
             this.buildVideo(target, selectedResource, 0);

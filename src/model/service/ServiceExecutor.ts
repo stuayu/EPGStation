@@ -1,3 +1,5 @@
+import FileUtil from '../../util/FileUtil';
+import { isHlsStreamFile } from './stream/util/HLSFileOwnership';
 import { drainAutoEncode, localAutoEncodeOwner } from './encode/AutoEncodeHandoff';
 import { encodePowerCounts, encodeTargetRecordedIds } from './encode/EncodePowerActivity';
 import IDBOperator from '../db/IDBOperator';
@@ -39,6 +41,16 @@ process.on('uncaughtException', err => {
 process.on('unhandledRejection', err => {
     log.system.fatal(`unhandledRejection: ${err}`);
 });
+
+const removeStaleHlsFiles = async (directory: string): Promise<void> => {
+    const entries = await FileUtil.readDir(directory).catch(err => {
+        if (err?.code === 'ENOENT') return [];
+        throw err;
+    });
+    for (const file of entries.filter(isHlsStreamFile)) {
+        await FileUtil.unlink(path.join(directory, file)).catch(err => log.system.warn(err));
+    }
+};
 
 /**
  * DLNA MediaServer を止める (byebye 告知と待受の close)。失敗しても終了処理は続ける
@@ -184,6 +196,11 @@ const unavailable = (): boolean => lifetime.stopping || (typeof process.send ===
             if (unavailable()) throw new Error('ServiceParentDisconnected');
             // Bind all configured ports first; don't replay jobs on a port collision.
             // Ordinary client connections stay fenced until the queue is restored.
+            // 異常終了で残った HLS ファイルは、ID を再利用しないため次の配信では消えない。
+            // 2重起動で動作中のファイルを消さないよう、ポートを確保してから掃除する。
+            await removeStaleHlsFiles(container.get<IConfiguration>('IConfiguration').getConfig().streamFilePath).catch(
+                err => log.system.warn(err),
+            );
             await encodeManageModel.restore();
             queueChecked = true;
             if (unavailable()) throw new Error('ServiceParentDisconnected');

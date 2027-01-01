@@ -243,9 +243,9 @@ test('同時に2回停止しても STREAM_STOPPED は1回だけ、停止理由�
         },
         setExitStream() {},
     };
-    await manager.start(stream, { playbackSessionId: 'session', generation: 1 });
+    const streamId = await manager.start(stream, { playbackSessionId: 'session', generation: 1 });
 
-    await Promise.all([manager.stop(0, false, 'client-close'), manager.stop(0, false, 'encoder-exit')]);
+    await Promise.all([manager.stop(streamId, false, 'client-close'), manager.stop(streamId, false, 'encoder-exit')]);
 
     const stopped = events.filter(event => event.errorCode === 'STREAM_STOPPED');
     assert.equal(stopped.length, 1);
@@ -366,7 +366,7 @@ test('エンコード中のライブ上流が正常 EOF になっても upstream
     const upstream = new PassThrough();
     const child = new EventEmitter();
     child.kill = () => true;
-    child.exitCode = 0;
+    child.exitCode = null;
     child.pid = 4321;
     child.stdin = new PassThrough();
     child.stdout = new PassThrough();
@@ -379,6 +379,7 @@ test('エンコード中のライブ上流が正常 EOF になっても upstream
     );
     model.setOption({ channelId: 100001, cmd: 'ffmpeg -i pipe:0 -f mpegts pipe:1' }, 0);
     await manager.start(model, { playbackSessionId: 'session', generation: 3 });
+    child.exitCode = 0;
     upstream.end();
     await waitFor(() => events.some(event => event.errorCode === 'STREAM_STOPPED'));
     assert.equal(events.find(event => event.errorCode === 'STREAM_STOPPED')?.detail.reason, 'upstream-end');
@@ -391,7 +392,7 @@ test('上流の end と close は一度だけ終了通知し、手動停止後�
         const manager = makeManager(events, []);
         const upstream = new PassThrough();
         const child = new EventEmitter();
-        Object.assign(child, { kill: () => true, exitCode: 0, pid: 4321,
+        Object.assign(child, { kill: () => true, exitCode: null, pid: 4321,
             stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
         const model = new LiveStreamModel(
             { getConfig: () => ({ streamingPriority: 0 }) }, { getLogger: () => log },
@@ -399,8 +400,9 @@ test('上流の end と close は一度だけ終了通知し、手動停止後�
             { acquire: async () => ({ stream: upstream, release() {}, getStats: () => ({ backendId: 'primary', disconnectReason: null }) }) },
         );
         model.setOption({ channelId: 100001, cmd: 'ffmpeg -i pipe:0 -f mpegts pipe:1' }, 0);
-        await manager.start(model, { playbackSessionId: 'session', generation: 1 });
-        return { manager, upstream, model, events };
+        const streamId = await manager.start(model, { playbackSessionId: 'session', generation: 1 });
+        child.exitCode = 0;
+        return { manager, upstream, model, events, streamId };
     };
     const first = await makeLive();
     let firstExits = 0;
@@ -414,7 +416,7 @@ test('上流の end と close は一度だけ終了通知し、手動停止後�
     assert.equal(first.events.find(event => event.errorCode === 'STREAM_STOPPED').detail.reason, 'upstream-end');
 
     const second = await makeLive();
-    await second.manager.stop(0, false, 'manual');
+    await second.manager.stop(second.streamId, false, 'manual');
     let lateExits = 0;
     second.model.emitExitStream = () => { lateExits++; };
     second.upstream.emit('close');

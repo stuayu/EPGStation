@@ -11,9 +11,9 @@ test('配信開始時に世代と streamId を結び、停止時にセッショ�
     const model = new StreamManageModel({ getLogger: () => log }, { getExecution: async () => 1, unLockExecution() {} }, { notifyClient() {} }, session);
     const stream = { setPlaybackSession(...args) { events.push(['context', ...args]); }, async start() {}, async stop() {}, setExitStream() {} };
     const context = { playbackSessionId: 'test', generation: 1 };
-    assert.equal(await model.start(stream, context), 0);
-    await model.stop(0);
-    assert.ok(events.some(e => e[0] === 'attach' && e[1] === 'test' && e[2] === 1 && e[3] === 0));
+    const streamId = await model.start(stream, context);
+    await model.stop(streamId);
+    assert.ok(events.some(e => e[0] === 'attach' && e[1] === 'test' && e[2] === 1 && e[3] === streamId));
     assert.ok(events.some(e => e[0] === 'emit' && e[3].errorCode === 'STREAM_STARTED'));
     assert.ok(events.some(e => e[0] === 'emit' && e[3].errorCode === 'STREAM_STOPPED'));
     assert.ok(events.some(e => e[0] === 'stop' && e[1] === 'test' && e[2] === 1));

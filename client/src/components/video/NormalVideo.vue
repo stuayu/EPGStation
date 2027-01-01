@@ -3,6 +3,7 @@
 </template>
 
 <script lang="ts">
+import { startHlsKeepAlive } from '@/util/HlsKeepAlive';
 import BaseVideo from '@/components/video/BaseVideo';
 import container from '@/model/ModelContainer';
 import IVideoApiModel from '@/model/api/video/IVideoApiModel';
@@ -78,8 +79,12 @@ class NormalVideo extends BaseVideo {
             }
             if (!this.fragmentSeekDispatched) {
                 this.fragmentSeekDispatched = true; // guard synchronous re-entry
-                try { this.setCurrentTime(target.offsetSec, false); }
-                catch { this.rejectFragmentSeek(); return; }
+                try {
+                    this.setCurrentTime(target.offsetSec, false);
+                } catch {
+                    this.rejectFragmentSeek();
+                    return;
+                }
             }
             if (!this.fragmentSeekPending) return; // another event already completed the seek
             if (!reachedMeasuredSeek(target.offsetSec, video.currentTime, video.seeking, video.paused, video.readyState)) return;
@@ -108,9 +113,19 @@ class NormalVideo extends BaseVideo {
     protected override onEnded(): void {
         super.onEnded();
         const video = this.dp?.video;
-        if (this.disposed || this.fragmentPlaybackToken === null || this.fragmentSeekPending || this.fragmentSeekRejected || !this.fragmentPlayed ||
-            !video?.ended || video.error !== null || !Number.isFinite(video.duration) || video.duration <= 0 ||
-            video.currentTime < video.duration - 0.25) return;
+        if (
+            this.disposed ||
+            this.fragmentPlaybackToken === null ||
+            this.fragmentSeekPending ||
+            this.fragmentSeekRejected ||
+            !this.fragmentPlayed ||
+            !video?.ended ||
+            video.error !== null ||
+            !Number.isFinite(video.duration) ||
+            video.duration <= 0 ||
+            video.currentTime < video.duration - 0.25
+        )
+            return;
         this.$emit('fragmentEnded', this.fragmentPlaybackToken);
     }
 
@@ -154,7 +169,7 @@ class NormalVideo extends BaseVideo {
     private streamApiModel: IStreamApiModel = container.get<IStreamApiModel>('IStreamApiModel');
     /** サーバーで圧縮した HLS の配信 id。画面を離れたときに止める */
     private hlsStreamId: apid.StreamId | null = null;
-    private hlsKeepTimerId: number | null = null;
+    private stopHlsKeep: (() => void) | null = null;
 
     private disposed = false;
 
@@ -235,14 +250,7 @@ class NormalVideo extends BaseVideo {
         const spec = this.externalHls;
         if (spec === null) return;
         try {
-            this.hlsStreamId = await this.streamApiModel.startExternalDlnaHLS(
-                spec.deviceId,
-                spec.itemId,
-                spec.resource,
-                spec.startSec,
-                spec.profileId,
-                spec.serviceId,
-            );
+            this.hlsStreamId = await this.streamApiModel.startExternalDlnaHLS(spec.deviceId, spec.itemId, spec.resource, spec.startSec, spec.profileId, spec.serviceId);
         } catch (err) {
             console.error(err);
             if (!this.disposed) this.snackbarState.open({ color: 'error', text: 'サーバーでの圧縮を開始できませんでした。機器の状態や配信の設定を確認してください' });
@@ -252,9 +260,12 @@ class NormalVideo extends BaseVideo {
             await this.stopExternalHls();
             return;
         }
-        this.hlsKeepTimerId = window.setInterval(() => {
-            if (this.hlsStreamId !== null) void this.streamApiModel.keep(this.hlsStreamId).catch(err => console.error(err));
-        }, NormalVideo.HLS_KEEP_INTERVAL_MS);
+        this.stopHlsKeep = startHlsKeepAlive(
+            this.streamApiModel,
+            () => this.hlsStreamId,
+            () => console.warn('external HLS stream not found'),
+            NormalVideo.HLS_KEEP_INTERVAL_MS,
+        );
 
         // m3u8 はエンコーダの最初の出力まで存在せず、hls.js は 404 を再取得しない。配信が有効になるまで待ってから渡す
         const streamId = this.hlsStreamId;
@@ -289,8 +300,8 @@ class NormalVideo extends BaseVideo {
 
     /** サーバーで圧縮した HLS の配信を止める */
     private async stopExternalHls(): Promise<void> {
-        if (this.hlsKeepTimerId !== null) window.clearInterval(this.hlsKeepTimerId);
-        this.hlsKeepTimerId = null;
+        this.stopHlsKeep?.();
+        this.stopHlsKeep = null;
         const streamId = this.hlsStreamId;
         this.hlsStreamId = null;
         if (streamId !== null) await this.streamApiModel.stop(streamId).catch(err => console.error(err));
@@ -345,8 +356,7 @@ class NormalVideo extends BaseVideo {
 
         const options: DPlayerType.Options = {
             container: this.containerElement,
-            autoplay: this.fragmentInitialSeek !== null ? false :
-                this.playbackType !== 'normal' ? shouldAutoplayPlayback(UaUtil.isSafari(), UaUtil.isiOS()) : true,
+            autoplay: this.fragmentInitialSeek !== null ? false : this.playbackType !== 'normal' ? shouldAutoplayPlayback(UaUtil.isSafari(), UaUtil.isiOS()) : true,
             live: false,
             hotkey: true,
             video: {
@@ -406,8 +416,7 @@ class NormalVideo extends BaseVideo {
                       },
                   }
                 : {}),
-            ...(this.playbackType === 'mpeg2toh264' && this.fragmentServiceId !== null
-                ? { subtitle: { type: 'aribb24' as const } } : {}),
+            ...(this.playbackType === 'mpeg2toh264' && this.fragmentServiceId !== null ? { subtitle: { type: 'aribb24' as const } } : {}),
             ...(this.playbackType === 'mpeg2toh264'
                 ? {
                       pluginOptions: {
@@ -435,21 +444,18 @@ class NormalVideo extends BaseVideo {
             if (plugin === undefined) this.onError(new Error('FragmentConverterUnavailable'));
             else {
                 const onError = (event: CustomEvent<{ error: Error }>): void => {
-                    if (!this.disposed && this.dp === player && player?.plugins.mpeg2toh264 === plugin)
-                        this.onError(event.detail.error);
+                    if (!this.disposed && this.dp === player && player?.plugins.mpeg2toh264 === plugin) this.onError(event.detail.error);
                 };
                 plugin.addEventListener('error', onError);
                 const video = player!.video;
                 const update = (): void => {
                     if (this.dp === player && player?.plugins.mpeg2toh264 === plugin) this.updateFragmentPosition();
                 };
-                for (const event of ['durationchange', 'loadedmetadata', 'loadeddata', 'canplay', 'timeupdate', 'seeked', 'pause'])
-                    video.addEventListener(event, update);
+                for (const event of ['durationchange', 'loadedmetadata', 'loadeddata', 'canplay', 'timeupdate', 'seeked', 'pause']) video.addEventListener(event, update);
                 plugin.addEventListener('statechange', update);
                 plugin.addEventListener('seekable', update);
                 this.fragmentMediaCleanup = () => {
-                    for (const event of ['durationchange', 'loadedmetadata', 'loadeddata', 'canplay', 'timeupdate', 'seeked', 'pause'])
-                        video.removeEventListener(event, update);
+                    for (const event of ['durationchange', 'loadedmetadata', 'loadeddata', 'canplay', 'timeupdate', 'seeked', 'pause']) video.removeEventListener(event, update);
                     plugin.removeEventListener('statechange', update);
                     plugin.removeEventListener('seekable', update);
                     plugin.removeEventListener('error', onError);
@@ -598,7 +604,6 @@ class NormalVideo extends BaseVideo {
             this.destroyNativeAudioTrackSwitch();
         }
     }
-
 }
 
 export default toNative(NormalVideo);

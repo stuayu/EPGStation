@@ -11,6 +11,12 @@ const { outputText } = ts.transpileModule(source, { compilerOptions: { module: t
 const loaded = { exports: {} };
 new Function('require', 'module', 'exports', outputText)(clientRequire, loaded, loaded.exports);
 const { shouldRecoverLiveStream, getLiveStreamRetryDelay } = loaded.exports;
+const keepSource = fs.readFileSync(path.resolve(__dirname, '../../client/src/util/HlsKeepAlive.ts'), 'utf8');
+const keepJs = ts.transpileModule(keepSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+const keepModule = { exports: {} };
+new Function('require', 'module', 'exports', keepJs)(clientRequire, keepModule, keepModule.exports);
+const requireLiveState = id => id.endsWith('/HlsKeepAlive') ? keepModule.exports : clientRequire(id);
+
 const base = { isLive: true, paused: false, leaving: false, changing: false, online: true, trigger: 'mpegts-complete' };
 
 test('再接続は視聴中のオンラインのライブだけで発動する', () => {
@@ -100,7 +106,7 @@ test('停止後に遅れて到着した HLS 開始応答は配信を停止し現
     const stateSource = fs.readFileSync(path.resolve(__dirname, '../../client/src/model/state/onair/LiveHLSVideoState.ts'), 'utf8');
     const js = ts.transpileModule(stateSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, experimentalDecorators: true } }).outputText;
     const stateModule = { exports: {} };
-    new Function('require', 'module', 'exports', js)(clientRequire, stateModule, stateModule.exports);
+    new Function('require', 'module', 'exports', js)(requireLiveState, stateModule, stateModule.exports);
     const stopped = [];
     let resolveStart;
     const state = new stateModule.exports.default({
@@ -121,7 +127,7 @@ test('旧 HLS 停止の応答待ち中に新規開始しても新しい配信を
     const stateSource = fs.readFileSync(path.resolve(__dirname, '../../client/src/model/state/onair/LiveHLSVideoState.ts'), 'utf8');
     const js = ts.transpileModule(stateSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, experimentalDecorators: true } }).outputText;
     const stateModule = { exports: {} };
-    new Function('require', 'module', 'exports', js)(clientRequire, stateModule, stateModule.exports);
+    new Function('require', 'module', 'exports', js)(requireLiveState, stateModule, stateModule.exports);
     let nextId = 40;
     let resolveStop;
     const stopped = [];

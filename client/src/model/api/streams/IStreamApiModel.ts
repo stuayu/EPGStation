@@ -17,13 +17,14 @@ export interface LiveHLSStartResult {
 }
 
 export default interface IStreamApiModel {
-    getStreamInfo(isHalfWidth: boolean): Promise<apid.StreamInfo>;
+    getStreamInfo(isHalfWidth: boolean, signal?: AbortSignal): Promise<apid.StreamInfo>;
     startLiveHLS(
         channelId: apid.ChannelId,
         mode: number,
         audioTrack?: apid.AudioTrackSpecifier,
         profile?: string,
         disableLiveTimeshift?: boolean,
+        timeoutMs?: number,
     ): Promise<LiveHLSStartResult>;
     startRecordedHLS(
         videoFileId: apid.VideoFileId,
@@ -45,7 +46,7 @@ export default interface IStreamApiModel {
     startExternalDlnaHLS(deviceId: number, itemId: number, resource: number, ss: number, profile: string, serviceId?: number | null): Promise<apid.StreamId>;
     stop(streamId: apid.StreamId, timeoutMs?: number): Promise<void>;
     stopAll(): Promise<void>;
-    keep(streamId: apid.StreamId): Promise<void>;
+    keep(streamId: apid.StreamId, timeoutMs?: number, signal?: AbortSignal): Promise<void>;
     getLivePlaybackOptions(channelId: apid.ChannelId, client: ClientCapabilities, requestedPresetId?: string, container?: apid.PlaybackContainer, preference?: PlaybackQueryPreference): Promise<apid.PlaybackOptions>;
     getRecordedPlaybackOptions(videoFileId: apid.VideoFileId, client: ClientCapabilities, requestedPresetId?: string, container?: apid.PlaybackContainer, preference?: PlaybackQueryPreference): Promise<apid.PlaybackOptions>;
 }
