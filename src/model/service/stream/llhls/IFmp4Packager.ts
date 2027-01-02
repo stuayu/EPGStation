@@ -29,9 +29,9 @@ export interface Fmp4PackagerSegment {
  * Fmp4Packager のコンストラクタオプション
  */
 export interface Fmp4PackagerOption {
-    // 1 セグメントを構成するパート数 (既定 3)
+    // 録画済みの 1 セグメントを構成するパート数 (既定 3)。ライブは累積時間で確定する
     partsPerSegment?: number;
-    // HLS の配信モード。診断ログでライブ / 録画済みを区別するために使う
+    // HLS の配信モード。セグメント確定条件と診断ログの区別に使う
     mode?: Fmp4PackagerMode;
     // Explicit opt-in for a bounded continuation preflight. Legacy streaming keeps tolerant EOF.
     strictFinalization?: boolean;

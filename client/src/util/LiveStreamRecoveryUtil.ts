@@ -3,6 +3,7 @@ export type LiveStreamRecoveryTrigger =
     | 'stream-stopped'
     | 'source-stalled'
     | 'mpegts-complete'
+    | 'stream-ended'
     | 'mpegts-fatal-network'
     | 'hls-fatal'
     | 'frame-stalled'
@@ -41,4 +42,14 @@ export const getLiveStreamRetryDelay = (attempt: number, random: number): number
     const jitter = Math.max(0, Math.min(1, random));
     if (base === 15_000) return Math.round(12_500 + 2_500 * jitter);
     return Math.min(15_000, Math.round(base * (1 + 0.2 * jitter)));
+};
+
+/** 短い枯渇を過去の正常な観測時間で水増しせず、連続した無進行だけを数える。 */
+export const updateLiveUnderrunSince = (
+    since: number | null,
+    observation: { at: number; currentTime: number; previousCurrentTime?: number; bufferedAhead: number | null; paused: boolean; readyState: number },
+): number | null => {
+    if (observation.paused || observation.readyState >= 3 || (observation.bufferedAhead ?? 0) > 1 ||
+        (observation.previousCurrentTime !== undefined && Math.abs(observation.currentTime - observation.previousCurrentTime) > 0.05)) return null;
+    return since ?? observation.at;
 };

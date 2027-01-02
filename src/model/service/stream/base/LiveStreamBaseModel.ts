@@ -25,7 +25,11 @@ import AudioTrackUtil from '../util/AudioTrackUtil';
 import ISourceAnalyzer from '../../../stream/capability/ISourceAnalyzer';
 import { buildAudioOnlyCommand } from '../../../stream/builder/AudioOnlyCommandBuilder';
 import { SourceCapabilities } from '../../../stream/capability/ISourceCapabilities';
-import { adaptCommandForUhd, isUhdTranscodeCommand } from '../../../../util/UhdStreamUtil';
+import {
+    adaptCommandForUhd,
+    isUhdTranscodeCommand,
+    raiseHevcLiveInputProbesize,
+} from '../../../../util/UhdStreamUtil';
 import { replaceDeinterlacePlaceholder, toDeinterlaceInput } from '../../../../util/DeinterlaceUtil';
 import { colorConversionFor, replaceToneMapPlaceholder, TONEMAP_PLACEHOLDER } from '../../../../util/HDRToneMapUtil';
 import IHardwareEncoderDetector from '../../../encoder/IHardwareEncoderDetector';
@@ -44,11 +48,6 @@ export default abstract class LiveStreamBaseModel
     extends StreamBaseModel<LiveStreamOption>
     implements ILiveStreamBaseModel
 {
-    // in-memory ライブ HLS の 1 セグメントを構成するパート数
-    // 1 パート = fMP4 フラグメント = GOP (EncodePresets の LIVE_HLS_GOP_FRAMES で 0.5 秒) なので、
-    // 2 パートで 1 秒セグメントになる (#EXT-X-TARGETDURATION は 1 秒が下限)
-    private static readonly LIVE_HLS_PARTS_PER_SEGMENT = 2;
-
     private stream: internal.Readable | null = null;
     private sourceEndHandler: (() => void) | null = null;
     private healthMonitor: LiveTsHealthMonitor | null = null;
@@ -240,6 +239,7 @@ export default abstract class LiveStreamBaseModel
                 .replace(/%streamFileDir%/g, this.config.streamFilePath)
                 .replace(/%streamNum%/g, streamId.toString(10));
         }
+        cmd = raiseHevcLiveInputProbesize(cmd, source);
 
         return {
             input: null,
@@ -550,7 +550,7 @@ export default abstract class LiveStreamBaseModel
      * init / パート / セグメントに分解し、HLSMemoryStoreModel へ蓄積する (ディスク書き込みなし)
      *
      * fMP4 のフラグメント境界 (= GOP 境界) が 1 パートになる。
-     * LIVE_HLS_PARTS_PER_SEGMENT 個のパートで 1 セグメントを構成し、
+     * 累積 1 秒以上のパートで 1 セグメントを構成し、
      * セグメント確定を待たずにパート (#EXT-X-PART) を配信することで遅延を詰める
      * @param streamId: apid.StreamId
      */
@@ -566,10 +566,7 @@ export default abstract class LiveStreamBaseModel
         // 音声トラックが 2 本以上の場合はこのエントリは未使用のまま stop() で破棄される)
         this.hlsMemoryStore.create(streamId, 'live');
 
-        const packager = new Fmp4Packager(
-            { partsPerSegment: LiveStreamBaseModel.LIVE_HLS_PARTS_PER_SEGMENT, mode: 'live' },
-            this.log,
-        );
+        const packager = new Fmp4Packager({ mode: 'live' }, this.log);
         this.fmp4Packager = packager;
 
         // 単一トラック (従来) モード。音声トラックが 1 本のときはこちらを使う
@@ -605,7 +602,11 @@ export default abstract class LiveStreamBaseModel
             this.markInitialHlsOutput();
             const hlsRole = this.toHLSRole(role);
             this.hlsMemoryStore.addSegment(streamId, segment.data, segment.duration, hlsRole);
-            if (this.isEnable() === false && this.hlsMemoryStore.isReady(streamId, 'v') === true) {
+            if (
+                this.isEnable() === false &&
+                this.multiTrackRoles !== null &&
+                this.multiTrackRoles.every(track => this.hlsMemoryStore.isReady(streamId, this.toHLSRole(track)))
+            ) {
                 this.markEnable(streamId);
             }
         });

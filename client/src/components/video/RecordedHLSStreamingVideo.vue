@@ -125,7 +125,7 @@ class RecordedHLSStreamingVideo extends BaseVideo {
         this.$nextTick(async () => {
             await this.videoState.clear();
             await this.updateVideoInfo();
-            await this.fetchVideoFileSizeForDataBroadcasting(this.videoFileId);
+            const fileSize = this.fetchVideoFileSizeForDataBroadcasting(this.videoFileId);
             if (this.lifetime.signal.aborted) return;
 
             // 画質切替用に視聴設定一覧を取得する
@@ -147,7 +147,7 @@ class RecordedHLSStreamingVideo extends BaseVideo {
             }
 
             // チャプター・音声トラックを先に取得しておく (DPlayer 生成時に必要)
-            await this.fetchChaptersAndAudioTracks();
+            await Promise.all([fileSize, this.fetchChaptersAndAudioTracks()]);
 
             if (this.lifetime.signal.aborted) return;
             // HLS stream 開始
@@ -181,25 +181,17 @@ class RecordedHLSStreamingVideo extends BaseVideo {
      * @return Promise<void>
      */
     private async fetchChaptersAndAudioTracks(): Promise<void> {
-        try {
-            this.setChapters(await this.videoApiModel.getChapters(this.videoFileId));
-        } catch (err) {
-            console.error(err);
-        }
-
-        try {
-            this.audioTracks = await this.videoApiModel.getAudioTracks(this.videoFileId);
-        } catch (err) {
-            console.error(err);
-            this.audioTracks = [];
-        }
-
-        try {
-            this.sceneSearch = await this.videoApiModel.getSceneSearch(this.videoFileId);
-        } catch (err) {
-            console.error(err);
-            this.sceneSearch = null;
-        }
+        await Promise.all([
+            this.videoApiModel.getChapters(this.videoFileId).then(chapters => this.setChapters(chapters)).catch(err => console.error(err)),
+            this.videoApiModel.getAudioTracks(this.videoFileId).then(audioTracks => { this.audioTracks = audioTracks; }).catch(err => {
+                console.error(err);
+                this.audioTracks = [];
+            }),
+            this.videoApiModel.getSceneSearch(this.videoFileId).then(sceneSearch => { this.sceneSearch = sceneSearch; }).catch(err => {
+                console.error(err);
+                this.sceneSearch = null;
+            }),
+        ]);
     }
 
     /**
@@ -519,7 +511,7 @@ class RecordedHLSStreamingVideo extends BaseVideo {
                         if (this.seekSubtitleVisible) this.showSubtitle();
                         const resume = this.seekResume;
                         this.seekPending = false;
-                        if (resume) await super.play();
+                        if (resume) await this.resumeAutomatically();
                         else super.pause();
                     } catch (error) {
                         // シークに置き換えられた場合、目標の音声はシーク側が引き継ぐ
@@ -739,7 +731,7 @@ class RecordedHLSStreamingVideo extends BaseVideo {
             this.seekPending = false;
             this.completeRecordedJikkyoSeek(time);
             this.onTimeupdate();
-            if (resumePlayback) await super.play();
+            if (resumePlayback) await this.resumeAutomatically();
             else super.pause();
         } catch (error) {
             if (!current()) return;

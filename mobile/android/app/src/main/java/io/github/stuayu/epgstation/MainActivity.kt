@@ -98,10 +98,14 @@ class MainActivity : BridgeActivity() {
         // PiP 中は映像を維持し、音声専用へは切り替えない (PiP を閉じたときの onStop だけ切り替える)
         if (PipPolicy.shouldSwitchToAudioOnStop(isInPictureInPictureMode)) {
             // 見えない映像の配信を保持し続けないよう、ネイティブの keep を止めてから音声専用へ切り替える
-            (bridge?.getPlugin("EpgsNativePlayer")?.instance
-                    as? io.github.stuayu.epgstation.player.EpgsNativePlayerPlugin)
-                ?.stopKeeper()
-            gateway?.let { BackgroundAudio.background(this, it) }
+            val nativePlayer =
+                bridge?.getPlugin("EpgsNativePlayer")?.instance
+                    as? io.github.stuayu.epgstation.player.EpgsNativePlayerPlugin
+            nativePlayer?.stopKeeper()
+            // 一時停止してホームへ戻ったときは鳴らさない
+            if (nativePlayer?.isPlaybackPaused() != true && !BackgroundAudio.webPlayerPaused) {
+                gateway?.let { BackgroundAudio.background(this, it) }
+            }
         }
     }
 

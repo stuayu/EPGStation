@@ -347,6 +347,41 @@ namespace ProcessUtil {
     };
 
     /**
+     * cmd.exe のパイプラインで実行できる形に、各段の実行ファイルの区切りを直す。
+     *
+     * パイプの段は `C:/tools/ffmpeg.exe` のような引用符なしのパスを `C:` というコマンドと解釈して
+     * 起動に失敗する (単独で実行する場合は通る)。引用符で囲まれた実行ファイルと引数は変えない。
+     * @param cmd: string
+     * @return string
+     */
+    export const normalizeCmdPipelineExecutables = (cmd: string): string => {
+        const chars = [...cmd];
+        let quoted = false;
+        let inExecutable = false;
+        let stageStart = true;
+
+        for (let i = 0; i < chars.length; i++) {
+            const char = chars[i];
+            if (stageStart === true && /\s/u.test(char) === false) {
+                stageStart = false;
+                inExecutable = char !== '"';
+            }
+            if (char === '"') {
+                quoted = !quoted;
+            } else if (quoted === false && char === '|') {
+                stageStart = true;
+                inExecutable = false;
+            } else if (quoted === false && /[\s<>&]/u.test(char) === true) {
+                inExecutable = false;
+            } else if (inExecutable === true && char === '/') {
+                chars[i] = '\\';
+            }
+        }
+
+        return chars.join('');
+    };
+
+    /**
      * プロセスが終了しているか
      * @param child ChildProcess
      * @return boolean 終了していれば true を返す

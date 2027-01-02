@@ -239,6 +239,12 @@ test('rigaya 系のライブ配信は音声をコピーして後段の ffmpeg �
     assert.match(cmd, /-c:a aac/u);
 });
 
+test('rigaya 系のライブ入力の自動生成値は起動を遅らせない probesize 2000000', () => {
+    const cmd = new LiveCommandBuilder().build(terrestrial1080i, { output: { codec: 'h264' } }, [encoder('qsvencc')]);
+
+    assert.match(cmd, /--input-analyze 1 --input-probesize 2000000 --input-format mpegts -i - -c h264 /u);
+});
+
 test('録画済みの生成コマンドも音声トラックのプレースホルダを持つ', () => {
     const cmd = new RecordedCommandBuilder().build(terrestrial1080i, { output: { codec: 'h264' } }, [
         encoder('ffmpeg'),

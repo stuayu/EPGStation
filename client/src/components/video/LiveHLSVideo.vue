@@ -5,7 +5,7 @@
 <script lang="ts">
 import BaseVideo from '@/components/video/BaseVideo';
 import { ISettingStorageModel } from '@/model/storage/setting/ISettingStorageModel';
-import { createAutoLiveBufferState, getHlsTimeshiftBufferConfig, transitionAutoLiveBufferState } from '@/util/LiveBufferProfileUtil';
+import { createAutoLiveBufferState, getHlsTimeshiftBufferConfig, getHlsSafeLiveLatencyConfig, HlsLivePlaylistDetails, transitionAutoLiveBufferState } from '@/util/LiveBufferProfileUtil';
 import { SelectablePlaybackContainer } from '../../../../src/util/PlaybackQualityOptionUtil';
 import container from '@/model/ModelContainer';
 import IChannelsApiModel from '@/model/api/channels/IChannelsApiModel';
@@ -89,6 +89,8 @@ class LiveHLSVideo extends BaseVideo {
     private audioTracksKnown = false;
     private audioTrackUpdateGeneration = 0;
     private audioInfoRetryTimer: ReturnType<typeof setTimeout> | undefined;
+    private hasLivePlayed = false;
+    private latencyPlugins = new WeakSet<object>();
     private autoBufferState = createAutoLiveBufferState(Date.now());
     private autoBufferTimer: ReturnType<typeof setInterval> | undefined;
     private liveStartGeneration = 0;
@@ -116,23 +118,62 @@ class LiveHLSVideo extends BaseVideo {
         }
     }
 
-    private getLiveBufferConfig() {
+    private getLiveBufferConfig(targetDuration = 3) {
         const profile = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile;
-        return getHlsTimeshiftBufferConfig(profile, this.autoBufferState.level, this.liveTimeshiftEnabled);
+        return getHlsTimeshiftBufferConfig(profile, this.autoBufferState.level, this.liveTimeshiftEnabled, targetDuration);
     }
 
     protected onWaiting(): void {
-        if (container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile === 'auto') {
-            this.autoBufferState = transitionAutoLiveBufferState(this.autoBufferState, 'waiting', Date.now());
+        if (this.hasLivePlayed && container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile === 'auto') {
+            this.updateAutoBuffer('waiting');
         }
         super.onWaiting();
+    }
+
+    protected onPlaying(): void {
+        this.hasLivePlayed = true;
+        super.onPlaying();
+    }
+
+    private updateAutoBuffer(event: 'waiting' | 'tick' | 'inactive'): void {
+        const previousLevel = this.autoBufferState.level;
+        this.autoBufferState = transitionAutoLiveBufferState(this.autoBufferState, event, Date.now());
+        if (previousLevel === this.autoBufferState.level) return;
+        if (container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile !== 'auto') return;
+        const config = this.getLiveBufferConfig();
+        const dp = this.dp as any;
+        if (dp === null) return;
+        dp.options.pluginOptions.hls = config;
+        const hls = dp.plugins?.hls;
+        if (hls) this.applyHlsLatency(hls);
+    }
+
+    private applyHlsLatency(
+        hls: any,
+        details: HlsLivePlaylistDetails = hls.latestLevelDetails ?? {},
+    ): void {
+        const config = getHlsSafeLiveLatencyConfig(this.getLiveBufferConfig(details.targetduration), details);
+        hls.config.liveMaxLatencyDuration = config.liveMaxLatencyDuration;
+        hls.config.initialLiveManifestSize = config.initialLiveManifestSize;
+        // 公開 setter は stallCount もリセットする。配信・プレイヤーを作り直さない。
+        if (hls.config.liveSyncDuration !== config.liveSyncDuration) hls.targetLatency = config.liveSyncDuration;
+    }
+
+    private bindHlsLatency(): void {
+        const dp = this.dp as any;
+        const hls = dp?.plugins?.hls;
+        if (!hls?.on || this.latencyPlugins.has(hls)) return;
+        this.latencyPlugins.add(hls);
+        hls.on('hlsLevelUpdated', (_event: string, data: { details?: HlsLivePlaylistDetails }) => {
+            if (this.dp === dp && dp.plugins?.hls === hls) this.applyHlsLatency(hls, data.details ?? {});
+        });
     }
 
     private startAutoBufferTimer(): void {
         this.autoBufferTimer = setInterval(() => {
             const video = this.dp?.video;
             const event = video && !video.paused && video.readyState >= 3 ? 'tick' : 'inactive';
-            this.autoBufferState = transitionAutoLiveBufferState(this.autoBufferState, event, Date.now());
+            this.updateAutoBuffer(event);
         }, 10000);
     }
 
@@ -150,6 +191,10 @@ class LiveHLSVideo extends BaseVideo {
         // 音声情報の応答を無期限に待たず、取得できなければ既定音声で開始する。
         const generation = ++this.audioTrackUpdateGeneration;
         const startGeneration = this.liveStartGeneration;
+        // 主音声は情報取得前でも all で安全に開始できる。番組音声情報を起動の直列待ちにしない。
+        const starting = Promise.resolve().then(async () => {
+            if (!this.lifetime.signal.aborted && startGeneration === this.liveStartGeneration) await this.retryLiveStart();
+        });
         const controller = new AbortController();
         const abort = () => controller.abort();
         this.lifetime.signal.addEventListener('abort', abort, { once: true });
@@ -162,6 +207,7 @@ class LiveHLSVideo extends BaseVideo {
             if (!this.lifetime.signal.aborted && generation === this.audioTrackUpdateGeneration) {
                 this.audioTracks = info.tracks;
                 this.audioTracksKnown = info.known !== false;
+                if (this.dp !== null) this.setupLiveAudioTrackSwitch();
             }
         } catch (err) {
             if (!controller.signal.aborted) console.error(err);
@@ -169,7 +215,7 @@ class LiveHLSVideo extends BaseVideo {
             clearTimeout(timeout);
             this.lifetime.signal.removeEventListener('abort', abort);
         }
-        if (!this.lifetime.signal.aborted && startGeneration === this.liveStartGeneration) await this.retryLiveStart();
+        await starting;
     }
 
     /** プレイヤー生成前の開始失敗も親の再試行ループへ通知する。 */
@@ -270,6 +316,7 @@ class LiveHLSVideo extends BaseVideo {
      * video 再生初期設定
      */
     protected initVideoSetting(autoStart = true): void {
+        this.hasLivePlayed = false;
         this.sourceStoppedForSwitch = false;
         if (this.containerElement === null) {
             return;
@@ -323,7 +370,7 @@ class LiveHLSVideo extends BaseVideo {
                 // hls.js 使用時 (Safari 以外) の低遅延・バッファチューニング
                 // サーバーは LL-HLS (#EXT-X-PART / ブロッキングプレイリスト要求) で配信する。
                 // パート長 = config.yml の cmd の -g (GOP) で決まる (既定 15 フレーム ≒ 0.5 秒) で、
-                // 2 パート = 1 セグメントになる
+                // パートを1秒以上まとめてセグメントを確定する
                 //
                 // lowLatencyMode を有効にすると hls.js は #EXT-X-PART を読んでパート単位で取得し、
                 // _HLS_msn / _HLS_part 付きのブロッキング要求でプレイリストを更新する。
@@ -338,6 +385,15 @@ class LiveHLSVideo extends BaseVideo {
         };
 
         this.createPlayer(options);
+        this.bindHlsLatency();
+        const backendPlayer = this.dp as any;
+        if (typeof backendPlayer?.initMSE === 'function') {
+            const initMSE = backendPlayer.initMSE.bind(backendPlayer);
+            backendPlayer.initMSE = (...args: any[]): void => {
+                initMSE(...args);
+                if (this.dp === backendPlayer) this.bindHlsLatency();
+            };
+        }
         this.attachLiveTimeshiftControls();
         this.setPlaybackProfiles(this.playbackProfiles, 'hls', undefined, undefined, undefined, this.currentMode);
         this.setupLiveAudioTrackSwitch();
@@ -367,6 +423,7 @@ class LiveHLSVideo extends BaseVideo {
             // 再生前に属性を設定する必要があるため initVideo をラップする
             const originalInitVideo = dp.initVideo.bind(dp);
             dp.initVideo = (video: HTMLVideoElement, type: string): void => {
+                this.hasLivePlayed = false;
                 this.setInlinePlaybackAttributes(video);
                 originalInitVideo(video, type);
             };
@@ -581,7 +638,10 @@ class LiveHLSVideo extends BaseVideo {
             this.currentAudioTrack = this.liveTimeshiftEnabled ? 'main' : track;
             this.pendingAudioTrack = null;
             // 旧プレイヤーへの最後の操作を引き継ぐ。
-            this.initVideoSetting(this.dp?.video.paused === false);
+            const resume = this.dp?.video.paused === false;
+            this.initVideoSetting(resume);
+            // Safari は autoplay を指定しないため、再生中だった場合は明示的に再開する
+            if (resume) void this.resumeAutomatically();
             void this.videoState.stopPreviousStream().catch(err => console.error(err));
         } catch (err) {
             if (streamId !== null) void this.videoState.stopStream(streamId).catch(cleanupErr => console.error(cleanupErr));
@@ -711,7 +771,7 @@ namespace LiveHLSVideo {
     export const AUDIO_INFO_TIMEOUT_MS = 3000;
     export const AUDIO_INFO_RETRY_MS = 5000;
     export const WAIT_ENABLED_LIMIT = 30; // ストリームが有効になるまで待つ最大秒数
-    export const WAIT_ENABLED_INTERVAL_MS = 200;
+    export const WAIT_ENABLED_INTERVAL_MS = 100;
 }
 
 namespace LiveHLSVideo {

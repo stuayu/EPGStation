@@ -137,7 +137,9 @@ class BackgroundAudioService : MediaSessionService() {
                             return
                         }
                     }
-                    BackgroundAudio.failed()
+                    BackgroundAudio.failed(positionSeconds())
+                    // 停止位置は記録済み。前面復帰で二重に足さない
+                    p.seekTo(0)
                     stopSelf()
                 }
             }
@@ -179,6 +181,9 @@ class BackgroundAudioService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     fun positionSeconds(): Double = (player?.currentPosition ?: 0L) / 1000.0
+
+    /** 利用者や出力先の切断で停止しているか。 */
+    fun isPaused(): Boolean = player?.playWhenReady == false
 
     override fun onDestroy() {
         AppLog.i("audio", "service onDestroy")

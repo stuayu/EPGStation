@@ -141,6 +141,14 @@ final class GatewayViewController: CAPBridgeViewController {
     scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
   }
 
+  /// セーフエリアの外側に見える WebView の背景色を、黒と端末の背景色で切り替える。
+  /// `contentInset: always` のため、この部分は Web 側の CSS では塗れない
+  func setLetterboxBlack(_ black: Bool) {
+    let color: UIColor = black ? .black : .systemBackground
+    webView?.backgroundColor = color
+    webView?.scrollView.backgroundColor = color
+  }
+
   init(gateway: Gateway, port: UInt16) {
     self.gateway = gateway
     origin = "http://127.0.0.1:\(port)"

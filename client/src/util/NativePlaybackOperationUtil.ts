@@ -105,3 +105,20 @@ export const resolveNativeCurrentQualityMode = (current: number | null, mode: nu
  */
 export const shouldEmitQualityChange = (next: number, current: number | null): boolean =>
     Number.isInteger(next) && next !== current;
+
+/**
+ * 端末の時計の報告を受けた後の録画の全長 (秒)。
+ * 変換 HLS の時計の長さは配信開始位置からの変換済み分でしかないため使わない。iOS も時計の長さは使わない。
+ * @return 元ファイルを直接再生している Android だけ時計の長さ、それ以外は現在の全長
+ */
+export const resolveNativeClockTotalDuration = (options: {
+    current: number;
+    clockDurationSec: number | null;
+    sourceKind: 'file' | 'hls' | null;
+    os: string | null;
+}): number => {
+    const { current, clockDurationSec, sourceKind, os } = options;
+    if (os === 'ios' || sourceKind === 'hls') return current;
+
+    return clockDurationSec !== null && clockDurationSec > 0 ? clockDurationSec : current;
+};

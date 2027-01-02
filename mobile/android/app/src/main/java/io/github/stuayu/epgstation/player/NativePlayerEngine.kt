@@ -94,7 +94,7 @@ class NativePlayerEngine(
 
             override fun onMetadata(metadata: Metadata) {
                 // HLS (fMP4) の emsg に入った ARIB 字幕 (ID3 PRIV) を JS へ渡す。JS 側が aribb24.js で描く
-                val timeSec = metadataWindowSec(metadata.presentationTimeUs)
+                val timeSec = metadataPositionSec(metadata.presentationTimeUs)
                 for (i in 0 until metadata.length()) {
                     val payload = TimedMetadataPayload.fromEntry(metadata.get(i)) ?: continue
                     emit(
@@ -279,13 +279,22 @@ class NativePlayerEngine(
         player?.pause()
     }
 
+    /** 利用者が停止した、または終端に達しているか。 */
+    fun isPausedByRequest(): Boolean {
+        val p = player ?: return false
+        return !p.playWhenReady || p.playbackState == Player.STATE_ENDED
+    }
+
     /**
      * 指定位置へシークする。
      *
      * @param positionSec 位置 (秒)
      */
     fun seek(positionSec: Double) {
-        player?.seekTo(PlayerClockMath.secToMs(positionSec))
+        val p = player ?: return
+        p.seekTo(
+            (PlayerClockMath.secToMs(positionSec) - windowOffsetUs(p) / 1000L).coerceAtLeast(0L)
+        )
     }
 
     /**
@@ -331,23 +340,32 @@ class NativePlayerEngine(
 
     /** 現在の再生時計を返す。 */
     /**
-     * metadata の表示時刻 (メディア時間、マイクロ秒) を、時計 ([clock] の positionSec) と同じ「ウィンドウ内の位置」の秒へ直す。
-     * 時刻が不明なとき、または現在のウィンドウが取れないときは、現在の再生位置を使う。
+     * metadata の表示時刻 (メディア時間、マイクロ秒) を、時計 ([clock] の positionSec) と同じ基準の秒へ直す。 時刻が不明なときは現在の再生位置を使う。
      */
-    private fun metadataWindowSec(presentationTimeUs: Long): Double {
+    private fun metadataPositionSec(presentationTimeUs: Long): Double {
         val p = player ?: return 0.0
-        if (presentationTimeUs == C.TIME_UNSET) return PlayerClockMath.toSeconds(p.currentPosition)
-        val timeline = p.currentTimeline
-        if (timeline.isEmpty) return presentationTimeUs / 1_000_000.0
-        val window = timeline.getWindow(p.currentMediaItemIndex, Timeline.Window())
+        if (presentationTimeUs == C.TIME_UNSET) return PlayerClockMath.toSeconds(positionMs(p))
 
-        return (presentationTimeUs - window.positionInFirstPeriodUs) / 1_000_000.0
+        return presentationTimeUs / 1_000_000.0
     }
+
+    /** 変換中の録画 HLS は古いセグメントが消えて窓の先頭が進むため、消えた分を足した位置を使う */
+    private fun windowOffsetUs(p: Player): Long {
+        val timeline = p.currentTimeline
+        if (timeline.isEmpty) return 0L
+
+        return timeline
+            .getWindow(p.currentMediaItemIndex, Timeline.Window())
+            .positionInFirstPeriodUs
+    }
+
+    private fun positionMs(p: Player): Long =
+        PlayerClockMath.periodPositionMs(p.currentPosition, windowOffsetUs(p))
 
     fun clock(): JSObject {
         val p = player ?: return emptyClock()
         return JSObject()
-            .put("positionSec", PlayerClockMath.toSeconds(p.currentPosition))
+            .put("positionSec", PlayerClockMath.toSeconds(positionMs(p)))
             .put("playing", p.isPlaying)
             .put("buffering", p.playbackState == Player.STATE_BUFFERING)
             .put("durationSec", orNull(PlayerClockMath.durationSec(p.duration)))
@@ -378,7 +396,7 @@ class NativePlayerEngine(
             options,
             videoWidth,
             videoHeight,
-            PlayerClockMath.toSeconds(p.currentPosition),
+            PlayerClockMath.toSeconds(positionMs(p)),
             onSuccess,
             onError,
         )

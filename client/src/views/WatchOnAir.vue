@@ -116,6 +116,7 @@ import { isWatchModeInRange, parseWatchRouteInteger } from '@/util/WatchRoutePar
 import backgroundAudioSession from '@/platform/BackgroundAudioSession';
 import { buildAudioPath } from '@/platform/backgroundAudioUtils';
 import { BACKGROUND_AUDIO_PLACEHOLDER_TEXT, nextVideoSuspended } from '@/platform/backgroundAudioVideoUtils';
+import { getSelectedAudioTrack, onAudioTrackSelected, publishAudioTrack, setResumePaused } from '@/components/video/native/NativeResumeIntent';
 import * as apid from '../../../api';
 
 interface WatchParam {
@@ -157,12 +158,16 @@ class WatchOnAir extends Vue {
     public videoReloadCount: number = 0;
     private stopResumeVideoListener: (() => void) | null = null;
     private stopAudioOnlyListener: (() => void) | null = null;
+    private stopAudioTrackListener: (() => void) | null = null;
+    // ルートが変わるたびに増やす。前の視聴の非同期結果を捨てるために使う
+    private routeGeneration = 0;
 
     /**
      * ネイティブが背景音声へ切り替えて映像ストリームを止めているか。
      * true の間は VideoContainer を破棄して、接続・プレイヤーを解放しておく
      */
     public isVideoSuspended: boolean = false;
+    private pausedBeforeBackground: boolean = false;
 
     /** 映像の代わりに出す案内文 */
     public backgroundAudioPlaceholderText: string = BACKGROUND_AUDIO_PLACEHOLDER_TEXT;
@@ -397,6 +402,7 @@ class WatchOnAir extends Vue {
         this.socketIoModel.onUpdateProgram(this.onUpdateProgram);
         this.stopAudioOnlyListener = backgroundAudioSession.onAudioOnlyStarted(this.onAudioOnlyStarted);
         this.stopResumeVideoListener = backgroundAudioSession.onResumeVideo(this.onResumeVideo);
+        this.stopAudioTrackListener = onAudioTrackSelected(() => this.registerBackgroundAudio());
     }
 
     /**
@@ -404,6 +410,7 @@ class WatchOnAir extends Vue {
      * VideoContainer を v-if で外して接続・プレイヤー・タイマーを解放し、データ放送も破棄する
      */
     public onAudioOnlyStarted(): void {
+        this.pausedBeforeBackground = (this.$refs.videoContainer as { isPausedByUser?: () => boolean } | undefined)?.isPausedByUser?.() === true;
         this.isVideoSuspended = nextVideoSuspended(this.isVideoSuspended, 'audioOnlyStarted');
         void this.teardownDataBroadcasting();
     }
@@ -412,7 +419,9 @@ class WatchOnAir extends Vue {
      * ネイティブアプリがバックグラウンド音声から前面へ戻ったとき、映像のストリームを作り直す。
      * 切替時にゲートウェイが映像接続を切っているため、VideoContainer ごと再生成して接続し直す
      */
-    public onResumeVideo(): void {
+    public onResumeVideo(event?: { positionSec?: number; paused?: boolean }): void {
+        setResumePaused(event?.paused === true || this.pausedBeforeBackground);
+        this.pausedBeforeBackground = false;
         this.isVideoSuspended = nextVideoSuspended(this.isVideoSuspended, 'resumeVideo');
         if (this.videoParam === null) {
             return;
@@ -429,13 +438,16 @@ class WatchOnAir extends Vue {
         }
         backgroundAudioSession.setContext({
             kind: 'live',
-            audioPath: buildAudioPath('live', this.watchParam.channel, 'main', 128),
+            audioPath: buildAudioPath('live', this.watchParam.channel, getSelectedAudioTrack(), 128),
             title: this.displayInfo === null ? this.channelName : this.displayInfo.name,
             subtitle: this.channelName,
         });
     }
 
     public beforeUnmount(): void {
+        this.routeGeneration++;
+        this.stopAudioTrackListener?.();
+        this.stopAudioTrackListener = null;
         void this.teardownDataBroadcasting();
         backgroundAudioSession.clear();
         this.stopResumeVideoListener?.();
@@ -548,6 +560,8 @@ class WatchOnAir extends Vue {
         // チャンネル切り替え等で video が作り直されるため、先にデータ放送を破棄しておく
         // (再セットアップは新しい video の canplay を待って onVideoCanplay で行う)
         void this.teardownDataBroadcasting();
+        const routeGeneration = ++this.routeGeneration;
+        publishAudioTrack(null);
 
         // 番組情報・コメントはチャンネル切り替えのたびに取り直す
         this.infoState.clear();
@@ -581,6 +595,8 @@ class WatchOnAir extends Vue {
             } else if (this.watchParam !== null) {
                 // ニコニコ実況の実況チャンネル ID (jk1 など) を解決する
                 const jikkyoChannelId = await this.findJikkyoChannelId(this.watchParam.channel);
+                // 待っている間に別の放送局へ移っていたら、古い局の実況 ID を入れない
+                if (routeGeneration !== this.routeGeneration || this.watchParam === null) return;
 
                 if (this.watchParam.type === 'hls') {
                     (this.videoParam as LiveHLSParam) = {
@@ -609,6 +625,7 @@ class WatchOnAir extends Vue {
                 } else {
                     (this.videoParam as NormalVideoParam) = {
                         type: 'Normal',
+                        isLive: true,
                         src: `./api/streams/live/${this.watchParam.channel}/${this.watchParam.type}?mode=${this.watchParam.mode}`,
                         jikkyoChannelId: jikkyoChannelId,
                     };

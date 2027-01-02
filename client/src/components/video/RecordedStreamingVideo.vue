@@ -151,16 +151,16 @@ class RecordedStreamingVideo extends BaseVideo {
         if (!isCurrent()) return;
         await this.updateVideoInfo();
         if (!isCurrent()) return;
-        await this.fetchVideoFileSizeForDataBroadcasting(this.videoFileId);
-        if (!isCurrent()) return;
-        await this.fetchChapters();
-        if (!isCurrent()) return;
-        await this.fetchSceneSearch();
-        if (!isCurrent()) return;
+        const startupMetadata = [
+            this.fetchVideoFileSizeForDataBroadcasting(this.videoFileId),
+            this.fetchChapters(),
+            this.fetchSceneSearch(),
+        ];
         if (this.streamingType === 'm2tsll' || this.streamingType === 'mp4' || this.streamingType === 'webm' || this.isOriginalHevc()) {
-            await this.fetchAudioTracks();
-            if (!isCurrent()) return;
+            startupMetadata.push(this.fetchAudioTracks());
         }
+        await Promise.all(startupMetadata);
+        if (!isCurrent()) return;
 
         // 画質切替用に視聴設定一覧を取得する
         const videoFileType = this.videoState.getVideoFileType(this.videoFileId);

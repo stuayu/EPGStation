@@ -66,6 +66,7 @@ class LiveMpegTsVideo extends BaseVideo {
     private audioTrackUpdateGeneration = 0;
     private autoBufferState = createAutoLiveBufferState(Date.now());
     private autoBufferTimer: ReturnType<typeof setInterval> | undefined;
+    private hasLivePlayed = false; // 起動中の読み込み待ちは停滞に数えない
 
     private getLiveBufferConfig() {
         const profile = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile;
@@ -73,10 +74,15 @@ class LiveMpegTsVideo extends BaseVideo {
     }
 
     protected onWaiting(): void {
-        if (container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile === 'auto') {
+        if (this.hasLivePlayed && container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile === 'auto') {
             this.autoBufferState = transitionAutoLiveBufferState(this.autoBufferState, 'waiting', Date.now());
         }
         super.onWaiting();
+    }
+
+    protected onPlaying(): void {
+        this.hasLivePlayed = true;
+        super.onPlaying();
     }
 
     private startAutoBufferTimer(): void {
@@ -185,6 +191,7 @@ class LiveMpegTsVideo extends BaseVideo {
      * video 再生初期設定
      */
     protected initVideoSetting(): void {
+        this.hasLivePlayed = false;
         if (this.containerElement === null) {
             return;
         }
@@ -296,6 +303,8 @@ class LiveMpegTsVideo extends BaseVideo {
         if (originalInitMSE === null) return;
 
         dp.initMSE = (video: HTMLVideoElement, type: string): void => {
+            // 作り直し直後の読み込み待ちは、自動バッファの停滞に数えない
+            this.hasLivePlayed = false;
             if (type === 'mpegts') dp.options.pluginOptions.mpegts.config = this.getLiveBufferConfig();
             // 3 回以上の連続切替では、現在の切替に不要になった旧側を先に回収する。
             // 旧保持を積み上げると streamProcessNum (既定4) を消費するため、保持は1本に制限する。

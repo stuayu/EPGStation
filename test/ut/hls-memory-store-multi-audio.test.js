@@ -120,6 +120,15 @@ test('複数音声トラックのレンディションは LL-HLS にしない (P
     }
 });
 
+test('ライブの複数音声レンディションもTARGETDURATIONを最近整数へ丸める', () => {
+    const store = new HLSMemoryStoreModel(logger);
+    store.create(48, 'live', 'v');
+    store.setInit(48, createAvcInit(0x64, 0x00, 0x28), 'v');
+    store.addSegment(48, Buffer.from('video'), 1.067, 'v');
+
+    assert.match(store.getPlaylist(48, 'v'), /#EXT-X-TARGETDURATION:1\n/);
+});
+
 test('単一トラック (role 無し) のライブ配信は従来どおり LL-HLS のまま', () => {
     const store = new HLSMemoryStoreModel(logger);
     store.create(7, 'live');

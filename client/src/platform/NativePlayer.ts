@@ -74,7 +74,7 @@ export interface NativePlayerPlugin {
     getControls(): Promise<{ audioTracks: number; pip: boolean }>;
     enterPip(): Promise<void>;
     /** 全画面の出入り (横向きへの回転とシステムバーの表示切替)。古いアプリには無い */
-    setFullscreen(options: { enabled: boolean }): Promise<void>;
+    setFullscreen(options: { enabled: boolean; backgroundOnly?: boolean }): Promise<void>;
     syncLive(): Promise<void>;
     getClock(): Promise<NativePlayerClock>;
     getStats(): Promise<NativePlayerStats>;
@@ -188,10 +188,11 @@ export function enterNativePip(): Promise<void> {
  * ネイティブの全画面の出入りを端末へ反映する (横向きへの回転・システムバーの表示切替)。
  * 古いアプリなど、ネイティブ側が対応しない場合は何もしない (CSS の全画面表示だけが効く)。
  * @param enabled true で全画面に入る
+ * @param backgroundOnly true で余白の色だけを切り替え、向きとバーは変えない (iOS のみ)
  */
-export async function setNativeFullscreen(enabled: boolean): Promise<void> {
+export async function setNativeFullscreen(enabled: boolean, backgroundOnly = false): Promise<void> {
     try {
-        await EpgsNativePlayer.setFullscreen({ enabled });
+        await EpgsNativePlayer.setFullscreen(backgroundOnly ? { enabled, backgroundOnly } : { enabled });
     } catch {
         // 未対応の版では端末の向きとバーはそのまま。画面いっぱいの表示は CSS 側で行う。
     }

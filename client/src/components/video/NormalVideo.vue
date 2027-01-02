@@ -28,6 +28,10 @@ class NormalVideo extends BaseVideo {
     @Prop({ required: true })
     public videoSrc!: string;
 
+    /** ライブの直接配信か */
+    @Prop({ default: false })
+    public isLive!: boolean;
+
     /** 分割保全のTSは対象サービスを明示する。通常の再生には影響しない。 */
     @Prop({ default: null })
     public fragmentServiceId!: number | null;
@@ -322,6 +326,10 @@ class NormalVideo extends BaseVideo {
     protected canReloadDirectPlayback(): boolean {
         // サーバーで圧縮した HLS は、配信ごと作り直す必要があるため、同じ video 要素の作り直しでは再読み込みしない
         return this.containerElement !== null && this.playbackType !== 'hls';
+    }
+
+    protected shouldRestoreDirectPosition(): boolean {
+        return this.isLive !== true;
     }
 
     /**

@@ -414,6 +414,43 @@ test('rigaya 経由の生成 cmd は --repeat-headers を必ず付ける', () =>
     }
 });
 
+test('rigaya のライブ入力は --input-probesize 2000000 を使い、録画ファイル入力は解析指定を付けない', () => {
+    // rigaya 系は probesize を読み切るまで出力を始めないため、地デジ向けの値を小さく保つ。
+    // HEVC 放送波の引き上げは実行時に行う (live-input-probesize.test.js)
+    const detector = {
+        getStreamEncoder: () => ({
+            kind: 'qsvencc',
+            command: 'C:\\QSVEncC\\QSVEncC64.exe',
+            codecs: ['h264', 'hevc'],
+            bitDepths: [8, 10],
+        }),
+    };
+    const model = new StreamProfileManageModel(
+        {
+            getConfig: () => ({
+                stream: {
+                    profiles: {
+                        live: [{ id: 'live-hls', name: '1080p', container: 'hls', video: { codec: 'hevc', height: 1080 } }],
+                        recorded: {
+                            encoded: [
+                                { id: 'rec-hls', name: '1080p', container: 'hls', video: { codec: 'hevc', height: 1080 } },
+                            ],
+                        },
+                    },
+                },
+            }),
+        },
+        detector,
+    );
+
+    const live = model.getLiveProfiles()[0].cmd;
+    assert.match(live, /--input-analyze 1 --input-probesize 2000000 --input-format mpegts -i -/u);
+
+    const recorded = model.getRecordedProfiles('encoded')[0].cmd;
+    assert.doesNotMatch(recorded, /--input-analyze|--input-probesize/u);
+    assert.match(recorded, /--seek %SS% -i %INPUT%/u);
+});
+
 test('rigaya の m2tsll 以外は AudioTrackUtil 展開後の映像 map を二重に出力しない', () => {
     const detector = {
         getStreamEncoder: () => ({

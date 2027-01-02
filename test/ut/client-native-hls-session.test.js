@@ -42,11 +42,61 @@ test('録画の HLS は映像と音声を 1 本にした stream{id}.m3u8 を待�
     assert.deepEqual(requested, ['./streamfiles/stream7.m3u8']);
 });
 
+test('複数音声の録画は master に EXTINF が無いため、映像の変種プレイリスト stream{id}v.m3u8 を待つ', async () => {
+    const Session = loadSession();
+    Session.READY_TIMEOUT_MS = 40;
+    const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,AUDIO="aud"\nstream7v.m3u8\n';
+    const requested = install({ './streamfiles/stream7.m3u8': master, './streamfiles/stream7v.m3u8': playlist(2) });
+    await new Session({ keep: async () => {} }).waitForVariantPlaylist(7, () => false, 'recorded');
+    assert.deepEqual(requested, ['./streamfiles/stream7.m3u8', './streamfiles/stream7v.m3u8']);
+});
+
 test('ライブの HLS は映像の変種プレイリスト stream{id}v.m3u8 を待つ', async () => {
     const Session = loadSession();
     const requested = install({ './streamfiles/stream7v.m3u8': playlist(2) });
     await new Session({ keep: async () => {} }).waitForVariantPlaylist(7, () => false);
     assert.deepEqual(requested, ['./streamfiles/stream7v.m3u8']);
+});
+
+test('単一音声ライブは v 付き URL が無くても stream{id}.m3u8 の完成セグメントで進む', async () => {
+    const Session = loadSession();
+    Session.READY_TIMEOUT_MS = 40;
+    const requested = install({ './streamfiles/stream7.m3u8': playlist(2) });
+    await new Session({ keep: async () => {} }).waitForVariantPlaylist(7, () => false, 'live');
+    assert.deepEqual(requested, ['./streamfiles/stream7v.m3u8', './streamfiles/stream7.m3u8']);
+});
+
+test('複数音声ライブの master playlist は EXTINF が無い間は待ち続ける', async () => {
+    const Session = loadSession();
+    Session.READY_POLL_INTERVAL_MS = 0;
+    install({});
+    const requested = [];
+    let variants = 0;
+    global.fetch = async url => {
+        requested.push(String(url));
+        if (String(url).endsWith('v.m3u8')) {
+            const ready = ++variants > 1;
+            return { ok: ready, text: async () => playlist(2) };
+        }
+        return { ok: true, text: async () => '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\nstream7v.m3u8\n' };
+    };
+    await new Session({ keep: async () => {} }).waitForVariantPlaylist(7, () => false, 'live');
+    assert.deepEqual(requested, ['./streamfiles/stream7v.m3u8', './streamfiles/stream7.m3u8', './streamfiles/stream7v.m3u8']);
+});
+
+test('ライブ・録画とも完成セグメントが 2 本揃うまで待つ (AVPlayer は 1 本では読み込めないことがある)', async () => {
+    const Session = loadSession();
+    Session.READY_POLL_INTERVAL_MS = 0;
+    install({});
+    for (const [streamId, kind] of [[7, 'live'], [8, 'recorded']]) {
+        let mediaRequests = 0;
+        global.fetch = async url => {
+            if (kind === 'live' && !String(url).endsWith('v.m3u8')) return { ok: false, text: async () => '' };
+            return { ok: true, text: async () => playlist(++mediaRequests === 1 ? 1 : 2) };
+        };
+        await new Session({ keep: async () => {} }).waitForVariantPlaylist(streamId, () => false, kind);
+        assert.equal(mediaRequests, 2, kind);
+    }
 });
 
 test('セグメントが 2 本に満たない間は待ち、揃ったら終える', async () => {

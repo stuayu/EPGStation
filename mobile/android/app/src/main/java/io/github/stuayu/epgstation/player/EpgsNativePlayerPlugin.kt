@@ -1,6 +1,10 @@
 package io.github.stuayu.epgstation.player
 
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.webkit.WebView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -311,17 +315,50 @@ class EpgsNativePlayerPlugin : Plugin() {
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
+            paintInsetsBackground(black = true)
         } else {
+            paintInsetsBackground(black = false)
             act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
-    /** プレイヤーを解放し、映像の描画先を WebView から外す。 */
+    /** 全画面へ入る前のウィンドウの背景。null なら退避していない。 */
+    private var savedInsetsBackground: SavedBackground? = null
+
+    private class SavedBackground(val drawable: Drawable?)
+
+    /** カメラの切り欠き分の余白 (ウィンドウの内容がその内側へ寄る) を、全画面の間だけ黒にする。 */
+    private fun paintInsetsBackground(black: Boolean) {
+        val window = activity?.window ?: return
+        if (black) {
+            if (savedInsetsBackground == null)
+                savedInsetsBackground = SavedBackground(window.decorView.background)
+            // setBackgroundColor は今の ColorDrawable の色を書き換えるため、退避した背景まで黒になる。別の物へ差し替える
+            window.decorView.background = ColorDrawable(Color.BLACK)
+        } else {
+            savedInsetsBackground?.let { window.decorView.background = it.drawable }
+            savedInsetsBackground = null
+        }
+    }
+
+    /**
+     * Capacitor の SystemBars は画面の回転などのたびにウィンドウの背景をテーマの色へ戻すため、全画面の間は塗り直す。 同じ通知を受ける SystemBars
+     * の処理より後になるように post する。
+     */
+    override fun handleOnConfigurationChanged(newConfig: Configuration) {
+        super.handleOnConfigurationChanged(newConfig)
+        bridge?.webView?.post {
+            if (savedInsetsBackground != null) paintInsetsBackground(black = true)
+        }
+    }
+
+    /** プレイヤーを解放し、映像の描画先を WebView から外す。`keepPresentation` が true (読み直し) のときは全画面と描画先を保つ。 */
     @PluginMethod
     fun release(call: PluginCall) {
+        val keepPresentation = call.getBoolean("keepPresentation") ?: false
         runOnMain(call) {
-            releaseAll()
+            releaseAll(keepPresentation)
             call.resolve()
         }
     }
@@ -341,14 +378,17 @@ class EpgsNativePlayerPlugin : Plugin() {
         keeper = null
     }
 
-    private fun releaseAll() {
+    /** 映像プレイヤーを利用者が停止しているか (背景音声を始めない判定)。main スレッドから呼ぶ。 */
+    fun isPlaybackPaused(): Boolean = engine?.isPausedByRequest() ?: false
+
+    private fun releaseAll(keepPresentation: Boolean = false) {
         // 全画面のまま離れても、向きの固定とバーの非表示を残さない
-        applyFullscreen(false)
+        if (!keepPresentation) applyFullscreen(false)
         keeper?.stop()
         keeper = null
         engine?.release()
         engine = null
-        surface?.detach()
+        if (!keepPresentation) surface?.detach()
     }
 
     private fun ensureSurface(): NativePlayerSurface {

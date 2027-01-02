@@ -37,4 +37,12 @@ class PlayerClockMathTest {
         assertFalse(PlayerClockMath.isValidRate(4.5))
         assertFalse(PlayerClockMath.isValidRate(Double.NaN))
     }
+
+    @Test
+    fun periodPositionAddsRemovedWindowStart() {
+        // 変換中の録画 HLS は古いセグメントが消えて窓の先頭が進む。消えた分を足して単調に進む位置にする
+        assertEquals(72_000L, PlayerClockMath.periodPositionMs(72_000L, 0L))
+        assertEquals(204_000L, PlayerClockMath.periodPositionMs(72_000L, 132_000_000L))
+        assertEquals(0L, PlayerClockMath.periodPositionMs(-5L, 0L))
+    }
 }

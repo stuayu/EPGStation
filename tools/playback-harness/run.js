@@ -24,6 +24,7 @@ const scenarios = [
     ['watch-history-flow', '視聴履歴の配信選択・レジューム・profile一致を測定'],
     ['container-switch', '再生中の M2TS-LL ⇔ オリジナル切替と位置継承を測定'],
     ['live-original', 'ライブ Original を60秒再生し15秒切れを検出'],
+    ['live-hls-buffer', 'loopback偽配信と ffmpeg 素材でライブ LL-HLS の起動・停止を測定'],
     ['live-failover', '偽 Mirakurun でライブ配信のバックエンド切替を測定'],
     ['recording-failover', '偽 Mirakurun で時刻指定録画の切断復旧を測定'],
     ['offline-hevc', 'HEVC Original を保存後、WebKitオフライン再生を測定'],
@@ -69,6 +70,7 @@ const usage = () => {
     console.log('  --file-label TEXT           UIで選ぶ録画ファイル名 (例: TS)');
     console.log('  --ss SEC                    subtitle の録画開始位置 (秒)');
     console.log('  --audio-probe-seconds SEC   audio-es-compare のデコード窓 (既定3秒)');
+    console.log('  live-hls-buffer は本番 URL を拒否し、127.0.0.1 のみで実行する');
     console.log('  --help                      シナリオ一覧と共通オプション');
     console.log('\nシナリオ:');
     for (const [name, description] of scenarios) console.log(`  ${name.padEnd(18)} ${description}`);
@@ -148,6 +150,7 @@ const defaults = options => ({
         parsed.scenario !== 'offline-records' &&
         parsed.scenario !== 'original-hevc' &&
         parsed.scenario !== 'audio-es-compare' &&
+        parsed.scenario !== 'live-hls-buffer' &&
         parsed.scenario !== 'native-player'
     )
         throw new Error('--base-url または EPGSTATION_BASE_URL が必要');

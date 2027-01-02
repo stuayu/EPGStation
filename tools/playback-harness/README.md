@@ -54,6 +54,7 @@ node tools/playback-harness/run.js --help
 - `watch-history-flow`: `--video-file-id` の履歴行を選び、視聴履歴ダイアログから配信再生する。履歴位置からのレジューム、再生進行、`profile` 一致を判定する。
 - `container-switch`: 再生中の DPlayer 画質メニューで M2TS-LL → オリジナル (MPEG-2) → M2TS-LL を切り替え、位置継承と再生進行を測定する。
 - `live-original`: ライブ Original を指定時間 (既定60秒)、4秒間隔で測定する。各 currentTime 増分と paused、15秒相当の連続停止を JSON へ出す。
+- `live-hls-buffer`: 実サーバへ接続せず、127.0.0.1 の HTTP スタブだけで `POST /api/streams` → LL-HLS playlist → ffmpeg `testsrc2` + 997Hz sine → `Fmp4Packager` → `HLSMemoryStoreModel` → Chromium/hls.js または WebKit native HLS を通す。GOP 8、30000/1001 fps、既定60秒 (最大180秒)。POST から最初の完成セグメント、実 `playing` イベント、最初の decoded frame、意味ある currentTime 進行を別々に測るため、playing 前の待ちは起動時間として出る。buffered、canvas 輝度/時間変化、playing 後の停止回数、hls.js error と pageerror も記録する。hls.js のバッファ設定は `client/src/util/LiveBufferProfileUtil.ts` を実行時 transpile し、PART-HOLD-BACK に対する実プレイヤーと同じ clamp を使う。RSS、external、store の segment/part 二重保持 byte 数も記録するが、これらは合否しきい値ではない。メモリ値は記載した合成素材条件の値で、8K素材の実測・予測とは区別する。`--base-url` または `EPGSTATION_BASE_URL` がある場合は拒否し、外部接続を防ぐ。
 - `offline-hevc`: HEVC 録画を録画詳細のオフライン保存 UI から Original (HEVC・無変換) で保存し、同一コンテキストをオフラインにして `/offline-videos` の再生を測定する。WebKit 前提。
 - `offline-audio-switch`: HEVC Original をオフライン保存し、保存 master の `#EXT-X-MEDIA` から生成された DPlayer 音声メニューで副音声へ切り替える。`video.audioTracks` (ネイティブ HLS) または音声項目の選択結果 (hls.js) と再生進行を測定する。`--profile-dir`、`--recorded-id`、`--video-file-id` が必要。
 - `capability-report`: `/settings` の `data-testid="client-capability-report"` から、現在のブラウザーが判定した `hevc` / `hevcMain10` / `hdr` / `mpeg2toh264` を JSON で採取する。
@@ -89,6 +90,8 @@ EPGSTATION_BASE_URL="$BASE" node tools/playback-harness/run.js emsg \
 
 node tools/playback-harness/run.js offline-records
 node tools/playback-harness/run.js offline-records --input-ts /path/to/recorded.ts
+NODE_PATH="$(npm root -g)" node tools/playback-harness/run.js live-hls-buffer --browser chromium --duration 60
+NODE_PATH="$(npm root -g)" node tools/playback-harness/run.js live-hls-buffer --browser webkit --duration 180
 node tools/playback-harness/run.js original-hevc --input-ts recorded/hevc_tsreplace.ts --seek-seconds 300
 node tools/playback-harness/run.js original-hevc --input-ts recorded/hevc_tsreplace.ts --seek-seconds 300 --without-subtitles
 node tools/playback-harness/run.js original-hevc --input-ts recorded/hevc_tsreplace.ts --seek-seconds 300 --offline

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const { loadClientTs } = require('../support/clientTsLoader');
 const { createRequire } = require('node:module');
 
 const clientRequire = createRequire(path.resolve(__dirname, '../../client/package.json'));
@@ -97,4 +98,15 @@ test('画質の選択は今と違う mode のときだけ親へ通知する', ()
     assert.equal(op.shouldEmitQualityChange(1, 1), false);
     assert.equal(op.shouldEmitQualityChange(2, null), true);
     assert.equal(op.shouldEmitQualityChange(1.5, 1), false);
+});
+
+test('録画の全長: 変換 HLS の時計の長さ (開始位置からの変換済み分) で全長を上書きしない', () => {
+    const { resolveNativeClockTotalDuration: resolve } = loadClientTs(
+        require('node:path').resolve(__dirname, '../../client/src/util/NativePlaybackOperationUtil.ts'),
+    );
+    // 600 秒から開始して 60 秒分だけ変換済みでも、全長は保つ
+    assert.equal(resolve({ current: 1800, clockDurationSec: 60, sourceKind: 'hls', os: 'android' }), 1800);
+    assert.equal(resolve({ current: 1800, clockDurationSec: 1801, sourceKind: 'file', os: 'android' }), 1801);
+    assert.equal(resolve({ current: 1800, clockDurationSec: 60, sourceKind: 'file', os: 'ios' }), 1800);
+    assert.equal(resolve({ current: 1800, clockDurationSec: null, sourceKind: 'file', os: 'android' }), 1800);
 });

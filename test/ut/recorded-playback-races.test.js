@@ -74,7 +74,7 @@ test('録画音声の再接続は完了時の最新の再生意図に従う', as
         let select;
         const replacement = Promise.withResolvers();
         const events = [];
-        const Base = class { async play() { events.push('play'); } pause() { events.push('pause'); } };
+        const Base = class { async resumeAutomatically() { events.push('play'); } pause() { events.push('pause'); } };
         const v = view('components/video/RecordedHLSStreamingVideo.vue', 'RecordedHLSStreamingVideo', 'setupAudioTrackSwitchForRecorded inStreamLane clampStartPosition', {
             decideAudioTrackSwitch: () => 'reconnect', waitForRecordedHlsReplacement: () => replacement.promise,
         }, Base);

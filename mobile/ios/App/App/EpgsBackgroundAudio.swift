@@ -10,6 +10,7 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
   let jsName = "EpgsBackgroundAudio"
   let pluginMethods: [CAPPluginMethod] = [
     CAPPluginMethod(name: "setPlaybackContext", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "setPlaybackPaused", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "updatePosition", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "clearPlaybackContext", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setOptions", returnType: CAPPluginReturnPromise),
@@ -33,8 +34,11 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
   private var observation: NSKeyValueObservation?
   private var timeout: DispatchWorkItem?
   private var audioOnly = false
+  private var webPlayerPaused = false
   private var startPosition = 0.0
   private var interruptedWhilePlaying = false
+  /// 背景音声のために audio session を有効にしたか (自分で始めた場合だけ無効にする)
+  private var activatedSession = false
   /// 背景移行後に背景音声へ切り替える予約 (PiP の開始を待つため)
   private var backgroundTransportWork: DispatchWorkItem?
   private var commandTokens: [(MPRemoteCommand, Any)] = []
@@ -119,9 +123,21 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
     }
   }
 
+  @objc func setPlaybackPaused(_ call: CAPPluginCall) {
+    guard let paused = call.getBool("paused") else {
+      call.reject("Invalid playback paused state")
+      return
+    }
+    DispatchQueue.main.async {
+      self.webPlayerPaused = paused
+      call.resolve()
+    }
+  }
+
   @objc func clearPlaybackContext(_ call: CAPPluginCall) {
     DispatchQueue.main.async {
       self.context = nil
+      self.webPlayerPaused = false
       self.stop()
       call.resolve()
     }
@@ -192,6 +208,11 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
 
   /// 背景音声の再生を始める (既に再生中・設定無効・context 無しのときは何もしない)
   private func startBackgroundTransport() {
+    // 一時停止してホームへ戻ったときは鳴らさない (audioOnly 中の再生操作は通す)
+    if !audioOnly && (EpgsNativePlayer.isPlaybackPaused || webPlayerPaused) {
+      AppLog.shared.add(.info, "audio", "startBackgroundTransport skipped: player paused")
+      return
+    }
     guard enabled, let context = context,
       player == nil,
       var components = URLComponents(string: origin + context.audioPath),
@@ -219,6 +240,7 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
     do {
       try AVAudioSession.sharedInstance().setCategory(.playback)
       try AVAudioSession.sharedInstance().setActive(true)
+      activatedSession = true
     } catch {
       AppLog.shared.add(
         .error, "audio",
@@ -270,11 +292,13 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
     let wasAudioOnly = audioOnly
     let position = startPosition + max(0, player?.currentTime().seconds.finiteOrZero ?? 0)
     let isRecorded = context?.kind == "recorded"
+    // 背景音声を停止していたら、映像も停止したまま戻す
+    let paused = player.map { $0.rate == 0 } ?? true
     stop()
     if wasAudioOnly {
-      notifyListeners(
-        "resumeVideo", data: isRecorded ? ["positionSec": position] : [:], retainUntilConsumed: true
-      )
+      var data: [String: Any] = ["paused": paused]
+      if isRecorded { data["positionSec"] = position }
+      notifyListeners("resumeVideo", data: data, retainUntilConsumed: true)
     }
   }
 
@@ -296,7 +320,10 @@ final class EpgsBackgroundAudio: CAPInstancePlugin, CAPBridgedPlugin {
     stopTransport()
     audioOnly = false
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    if activatedSession {
+      activatedSession = false
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
   }
 
   private func updateNowPlaying() {

@@ -19,6 +19,11 @@ class BackgroundAudioSession {
         BackgroundAudio.setPlaybackContext({ ...context, audioPath, positionSec: normalizePosition(context.positionSec ?? 0) }).catch(err => console.error(err));
     }
 
+    /** WebView プレイヤーの一時停止状態をネイティブへ渡す。 */
+    public setPlaybackPaused(paused: boolean): void {
+        BackgroundAudio.setPlaybackPaused({ paused }).catch(err => console.error(err));
+    }
+
     /** 録画の再生位置を (5 秒間隔で間引いて) 送る。 */
     public updatePosition(positionSec: number): void {
         const now = Date.now();

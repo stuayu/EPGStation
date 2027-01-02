@@ -60,8 +60,20 @@ class BackgroundAudioPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun setPlaybackPaused(call: PluginCall) {
+        val paused = call.getBoolean("paused")
+        if (paused == null) {
+            call.reject("Invalid playback paused state")
+            return
+        }
+        BackgroundAudio.webPlayerPaused = paused
+        call.resolve()
+    }
+
+    @PluginMethod
     fun clearPlaybackContext(call: PluginCall) {
         BackgroundAudio.context = null
+        BackgroundAudio.webPlayerPaused = false
         getActivity()?.let { PipController.refresh(it) }
         call.resolve()
     }
@@ -113,6 +125,7 @@ object BackgroundAudio {
     var context: AudioContext? = null
     var gateway: Gateway? = null
     var audioOnly = false
+    @Volatile var webPlayerPaused = false
     var service: BackgroundAudioService? = null
     private var pending = false
     private var generation = 0
@@ -165,10 +178,15 @@ object BackgroundAudio {
         plugin?.emit("audioOnlyStarted")
     }
 
-    fun failed() {
+    /**
+     * 音声の再生に失敗した。切り替え済み (映像を止めた後) なら状態を残し、前面で映像を戻せるようにする。
+     *
+     * @param positionSec 失敗までに再生した秒数
+     */
+    fun failed(positionSec: Double) {
         AppLog.w("audio", "audio-only failed")
         pending = false
-        audioOnly = false
+        if (audioOnly) startPosition += positionSec
     }
 
     fun foreground(activity: MainActivity) {
@@ -176,20 +194,23 @@ object BackgroundAudio {
         generation++
         val resume = audioOnly
         val position = startPosition + (service?.positionSeconds() ?: 0.0)
+        // 背景音声を停止していたら、映像も停止したまま戻す
+        val paused = service?.isPaused() ?: false
         pending = false
         audioOnly = false
         activity.stopService(Intent(activity, BackgroundAudioService::class.java))
-        if (resume)
-            plugin?.emit(
-                "resumeVideo",
-                if (recorded) JSObject().put("positionSec", position) else JSObject(),
-            )
+        if (resume) {
+            val data = JSObject().put("paused", paused)
+            if (recorded) data.put("positionSec", position)
+            plugin?.emit("resumeVideo", data)
+        }
     }
 
     fun release(activity: MainActivity) {
         generation++
         pending = false
         audioOnly = false
+        webPlayerPaused = false
         context = null
         gateway = null
         activity.stopService(Intent(activity, BackgroundAudioService::class.java))
