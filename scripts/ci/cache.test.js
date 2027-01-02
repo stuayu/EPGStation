@@ -66,7 +66,7 @@ test('Release の再利用経路は、skipped の job の先でも公開まで�
     for (const name of ['docker-publish', 'publish']) assert.match(job(name), /^    if: \$\{\{ !cancelled\(\) && /m, name);
     assert.match(job('verify'), /^    if: always\(\)/m);
     // 再ビルドの経路では、検査が成功するまで何も公開しない
-    assert.match(job('verify'), /needs\.build\.result == 'success' && needs\.test\.result == 'success'/);
+    assert.match(job('verify'), /needs\.build-gate\.result == 'success' && needs\.test\.result == 'success'/);
     for (const name of ['docker-publish', 'publish']) assert.match(job(name), /needs\.verify\.result == 'success'/);
 });
 test('iOS のビルドとスモークテストは同じ runner で順番に実行する', () => {

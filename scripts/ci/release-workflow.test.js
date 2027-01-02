@@ -38,7 +38,7 @@ test('公開 job は contents: write だけで、タグの公開は draft 検証
     const publish = jobs().publish;
     assert.match(publish, /contents: write/);
     assert.match(publish, /release-publish\.js publish/);
-    assert.match(publish, /needs: \[validate, verify, docker-publish, android, ios\]/);
+    assert.match(publish, /needs: \[validate, build-gate, verify, docker-publish, android, ios\]/);
     // アプリの配布物 (Android は debug 鍵署名の Release APK、iOS は未署名 IPA) を資産へ加える
     assert.match(publish, /EPGStation-android\.apk/);
     assert.match(publish, /EPGStation-ios-unsigned\.ipa/);
@@ -49,7 +49,7 @@ test('Release の action はリポジトリ内の gh CLI に統一する (softpr
 
 test('再ビルド時は AI 規約の成功と UI の判定をリリース検証で要求する', () => {
     const { verify } = jobs();
-    assert.match(verify, /needs: \[validate, build, test, governance, ui-gate, sidecar\]/);
+    assert.match(verify, /needs: \[validate, build-gate, test, governance, ui-gate, sidecar\]/);
     assert.match(verify, /needs\.governance\.result == 'success' && needs\.ui-gate\.result == 'success'/);
     // UI テストの結果は ui-gate が判定する (macOS ランナー未割り当てだけを通す)
     assert.match(jobs()['ui-gate'], /needs: \[validate, ui-test\]/);

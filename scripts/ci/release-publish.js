@@ -9,7 +9,7 @@ const { verifyArtifact } = require('./artifact-verify');
 const { BUILD_TARGETS } = require('./release-expected');
 
 /** 公開後に足してよい資産。macOS ランナーが取れず無しで公開した場合に、後の再実行で追加する。 */
-const OPTIONAL_ASSETS = ['EPGStation-ios-unsigned.ipa'];
+const OPTIONAL_ASSETS = ['EPGStation-ios-unsigned.ipa', 'EPGStation-macOS-latest.7z', 'Mirakurun-macOS-latest.7z'];
 
 /**
  * ファイルの SHA-256 (16 進) を返す。大きなアーカイブを読み込まないよう分割して読む。
@@ -186,9 +186,10 @@ function publish(repository, tag, dir, github = createGitHub(repository)) {
  * @param {string} outDir 出力先 (空であること)
  * @return {string[]} 集めた資産名
  */
-function prepareAssets(root, outDir) {
-    const want = Object.keys(BUILD_TARGETS).map(label => `release-${label}`).sort();
+function prepareAssets(root, outDir, { macosMissing = false } = {}) {
     const dirs = fs.readdirSync(root).filter(name => name.startsWith('release-')).sort();
+    // macOS の runner が割り当てられなかったときだけ、macOS 版が無いことを許す
+    const want = Object.keys(BUILD_TARGETS).filter(label => !(macosMissing && label === 'macOS-latest')).map(label => `release-${label}`).sort();
     if (JSON.stringify(dirs) !== JSON.stringify(want)) throw new Error(`Unexpected release artifact set: ${dirs.join(', ')}`);
     if (fs.existsSync(outDir) && fs.readdirSync(outDir).length) throw new Error('Output directory must be empty');
     fs.mkdirSync(outDir, { recursive: true });
@@ -210,7 +211,7 @@ function prepareAssets(root, outDir) {
 if (require.main === module) {
     const [command, ...args] = process.argv.slice(2);
     try {
-        if (command === 'prepare' && args.length === 2) console.log(JSON.stringify(prepareAssets(args[0], args[1])));
+        if (command === 'prepare' && args.length === 2) console.log(JSON.stringify(prepareAssets(args[0], args[1], { macosMissing: process.env.MACOS_MISSING === 'true' })));
         else if (command === 'publish' && args.length === 3) publish(args[0], args[1], args[2]);
         else throw new Error('Usage: release-publish.js prepare <root> <outDir> | publish <repository> <tag> <dir>');
     } catch (error) {
