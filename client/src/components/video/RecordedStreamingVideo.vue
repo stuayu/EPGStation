@@ -31,7 +31,7 @@ import {
 import { isInitialPlaybackBufferReady } from '../../../../src/util/PlaybackStartBuffer';
 import { resolveRecordedJikkyoPlaybackTime } from '../../../../src/util/RecordedJikkyoSync';
 import { normalizeStreamPlayPosition } from '../../../../src/util/StreamPlayPosition';
-import { decideAudioTrackSwitch } from '../../../../src/util/AudioTrackSwitchDecision';
+import { decideAudioTrackSwitch, getAudioTrackPosition, resolveStreamAudioTrackSpecifier } from '../../../../src/util/AudioTrackSwitchDecision';
 import { shouldAutoplayPlayback } from '../../../../src/util/PlaybackAutoplayUtil';
 import { isOriginalHevcPlayback } from '@/util/PlaybackProfileSelectUtil';
 import type { RecordedStreamingType } from '@/util/StreamingTypeUtil';
@@ -151,16 +151,16 @@ class RecordedStreamingVideo extends BaseVideo {
         if (!isCurrent()) return;
         await this.updateVideoInfo();
         if (!isCurrent()) return;
-        await this.fetchVideoFileSizeForDataBroadcasting(this.videoFileId);
-        if (!isCurrent()) return;
-        await this.fetchChapters();
-        if (!isCurrent()) return;
-        await this.fetchSceneSearch();
-        if (!isCurrent()) return;
+        const startupMetadata = [
+            this.fetchVideoFileSizeForDataBroadcasting(this.videoFileId),
+            this.fetchChapters(),
+            this.fetchSceneSearch(),
+        ];
         if (this.streamingType === 'm2tsll' || this.streamingType === 'mp4' || this.streamingType === 'webm' || this.isOriginalHevc()) {
-            await this.fetchAudioTracks();
-            if (!isCurrent()) return;
+            startupMetadata.push(this.fetchAudioTracks());
         }
+        await Promise.all(startupMetadata);
+        if (!isCurrent()) return;
 
         // 画質切替用に視聴設定一覧を取得する
         const videoFileType = this.videoState.getVideoFileType(this.videoFileId);
@@ -589,9 +589,8 @@ class RecordedStreamingVideo extends BaseVideo {
     }
 
     private resolveStreamAudioTrack(track: apid.AudioTrackSpecifier): apid.AudioTrackSpecifier {
-        return (this.streamingType === 'm2tsll' || this.isOriginalHevc()) &&
-            (this.isEmbeddedAudioSwitchMode(this.currentMode) || RecordedStreamingVideo.isSecondaryAudioTrack(track) === false)
-            ? 'all'
+        return this.streamingType === 'm2tsll' || this.isOriginalHevc()
+            ? resolveStreamAudioTrackSpecifier(track, this.isEmbeddedAudioSwitchMode(this.currentMode))
             : track;
     }
 
@@ -851,11 +850,7 @@ namespace RecordedStreamingVideo {
      * @param track: apid.AudioTrackSpecifier
      * @return boolean
      */
-    export const isSecondaryAudioTrack = (track: apid.AudioTrackSpecifier): boolean => {
-        if (track === 'sub') return true;
-        if (track === 'main') return false;
-        return Number.parseInt(track, 10) === 1;
-    };
+    export const isSecondaryAudioTrack = (track: apid.AudioTrackSpecifier): boolean => getAudioTrackPosition(track) >= 1;
 }
 
 export default toNative(RecordedStreamingVideo);

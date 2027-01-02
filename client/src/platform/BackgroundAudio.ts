@@ -13,6 +13,7 @@ export interface BackgroundAudioOptions { enabled: boolean; bitrate: BackgroundA
 export interface BackgroundAudioStats { videoBytes: number; audioBytes: number; otherBytes: number; audioOnly: boolean }
 export interface BackgroundAudioPlugin {
     setPlaybackContext(context: PlaybackContext): Promise<void>;
+    setPlaybackPaused(state: { paused: boolean }): Promise<void>;
     updatePosition(position: { positionSec: number }): Promise<void>;
     clearPlaybackContext(): Promise<void>;
     setOptions(options: BackgroundAudioOptions): Promise<void>;
@@ -23,6 +24,7 @@ export interface BackgroundAudioPlugin {
 
 const noop: BackgroundAudioPlugin = {
     async setPlaybackContext() {},
+    async setPlaybackPaused() {},
     async updatePosition() {},
     async clearPlaybackContext() {},
     async setOptions() {},

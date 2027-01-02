@@ -197,8 +197,9 @@ tsreplace の HEVC 録画では壊れた AAC ES 内に `0xFFF` の偽同期語�
 hls.js (`LiveHLSVideo`、Safari 以外):
 
 ```js
-liveSyncDurationCount: 2,        // ライブエッジ同期距離を短縮
-liveMaxLatencyDurationCount: 6,
+liveSyncDuration: 1.8,          // balanced: 公開メディア端からの秒数
+liveMaxLatencyDuration: 6,
+liveSyncOnStallIncrease: 0,      // auto 側で余裕を段階調整
 backBufferLength: 30,            // メモリ増加対策
 ```
 
@@ -229,7 +230,7 @@ EIT[p/f]・実況時刻・字幕が配信間で共有状態にならない。無
 
 映像の固まりは降格とは別に分類する (`PlaybackStallDetector.classifyPlaybackFreeze()`)。`buffer-underrun` は上記の従来判定。`buffered-freeze` は前方バッファが 1.5 秒以上あるのに 5 秒間 `currentTime` が進まない場合。`video-frozen` は `currentTime` が窓の半分以上進んでいるのに、取得できた表示フレーム数 (`requestVideoFrameCallback`) と復号フレーム数 (`getVideoPlaybackQuality`) のどちらも増えない場合で、映像トラックがあり計数器を 1 つ以上取得できることが条件。一時停止・シーク中・タブ非表示・readyState 2 未満・音声のみ再生は判定しない。検知は観測窓の 4〜5 秒後。復旧は `PlaybackFreezeRecoveryUtil` が決める。`buffered-freeze` の 1 回目は現在位置を 0.1 秒進める微小シーク、それ以外は `BaseVideo.reloadCurrentQuality()` で**現在の画質と方式のまま**作り直す (画質切替と同じ経路で URL を解決し直し、再生位置も切替と同じく引き継ぐ)。手動画質でも画質は変えない。作り直し後 10 秒は判定を止め、作り直した映像が canplay するまで次の復旧を始めない。60 秒以内の連続で 3 回復旧しても直らなければ自動復旧を止め、error snackbar で画質の選び直しを促す。画質を選び直すと一件のカウントはリセットされる。対象は録画・ライブの配信 (LiveHLS / LiveMpegTs / RecordedHLS / RecordedStreaming)。ネイティブプレイヤーは DPlayer を持たないため対象外。
 
-録画済み HLS の範囲外シークは、サーバーの ready 判定を 1 セグメントへ緩和し、クライアントの有効化確認を初回即時 + 200ms 間隔で行う。ライブ HLS の ready 判定はライブエッジ追従のため 2 セグメントのまま。
+録画済み HLS の範囲外シークは、サーバーの ready 判定を 1 セグメントへ緩和し、クライアントの有効化確認を初回即時 + 200ms 間隔で行う。ライブ HLS も init と最初の完成セグメントで有効化する（複数音声は全 rendition を確認）。ライブの有効化確認は初回即時 + 100 ms 間隔。
 
 ### Safari のライブ HLS は「ネイティブ再生 + aribb24 の in-band metadata 自動検出」
 
@@ -379,7 +380,7 @@ HLS の遅延を詰める場合はエンコードコマンドに GOP 固定を�
 
 録画済み in-memory HLS のエンコードは、クライアントの再生位置 (`lastServedSeq`) より最大約 150 秒先まで進められる (`RecordedStreamBaseModel.MAX_AHEAD_SEGMENT_NUM`)。保持するセグメントはこの再生位置を基準に、そこから遡って約 120 秒分 (`HLSMemoryStoreModel.RECORDED_KEEP_BEHIND_SEGMENT_NUM`) を切り捨てずに残す (Safari のネイティブ HLS が再生位置から約 50〜60 秒先まで取得・バッファする実測に、巻き戻し操作の余裕を足した値。再生位置が判明する前の起動直後だけ、件数ベースの保持数 (180 セグメント) を暫定基準にする)。以前は「最新から一定件数」だけを保持窓の基準にしていたため、エンコードが先行し続けると保持窓の先頭が再生位置を追い越し、数分再生すると `hls.js` / Safari のネイティブ HLS がライブエッジへ強制シークして再生位置が飛ぶ不具合があった。更新中プレイリストには `#EXT-X-START:TIME-OFFSET=0,PRECISE=YES` を付け、Safari / hls.js がライブ端へ移動せず録画先頭から再生するようにする。hls.js 経路も `startPosition: 0`、`maxBufferLength: 150`、`maxMaxBufferLength: 180` とし、先読み不足によるブツ切れを抑える。サーバーはブラウザが取得した最も新しい seq を先読み基準にし、古いセグメントの再取得では基準を後退させない。ライブ HLS の保持・先読み設定は変更しない。
 
-in-memory HLS はパッケージング開始から15秒たっても最初の init またはセグメントが来なければ、ストリームを破棄する既存動作を変えずに warn ログを出す。ライブで rigaya 系エンコーダを手書きする場合は `--input-analyze` / `--input-probesize`、ffmpeg は `-analyzeduration` / `-probesize` を小さくし、probe 中に出力が止まる設定を避ける。**セグメントが 1 本もできないまま破棄される事象は probe 設定だけが原因とは限らない** (実測: `--input-analyze 20 --input-probesize 50000000` を 1 秒 / 2MB へ縮めても解消せず、パイプ最上流の tsreadex まで CPU 0 秒 = TS が届いていない状態だった環境がある)。警告が出たら cmd を手で実行し、tsreadex / エンコーダ / ffmpeg のどこで止まっているかを切り分ける。
+in-memory HLS はパッケージング開始から15秒たっても最初の init またはセグメントが来なければ、ストリームを破棄する既存動作を変えずに warn ログを出す。ライブで rigaya 系エンコーダを手書きする場合は `--input-analyze 1` と `--input-probesize 2000000` (自動生成 cmd の値) とする。rigaya 系は probesize の byte 数を読み切るまで出力を始めない (実測: 地デジ約 16Mbps で 2000000 は初出力 約 2.5 秒、8000000 は 8〜10 秒、32000000 は 20〜28 秒)。BS8K (HEVC) は 2000000 だと音声の形式が確定せず avout が失敗することがある (実測: 6 回中 4 回失敗、8000000 は 4 回中 4 回成功) ため、放送波が HEVC のライブでは手書き cmd も含めて実行時に 8000000 以上へ引き上げる (`raiseHevcLiveInputProbesize`)。ffmpeg の `-analyzeduration` / `-probesize` は小さくし、probe 中に出力が止まる設定を避ける。**セグメントが 1 本もできないまま破棄される事象は probe 設定だけが原因とは限らない** (実測: `--input-analyze 20 --input-probesize 50000000` を 1 秒 / 2MB へ縮めても解消せず、パイプ最上流の tsreadex まで CPU 0 秒 = TS が届いていない状態だった環境がある)。警告が出たら cmd を手で実行し、tsreadex / エンコーダ / ffmpeg のどこで止まっているかを切り分ける。
 
 ## ライブ HLS のディスク巻き戻し
 
@@ -407,18 +408,19 @@ timeshift disk mode は従来の in-memory `Fmp4Packager` / LL-HLS path を通�
 - **録画済み HLS 配信 (`RecordedHLS`) も同じ判定・同じ `HLSMemoryStoreModel` / `Fmp4Packager` / `/streamfiles/*` エンドポイントを共用して in-memory 化に対応済み** (`stream.recorded.{ts,encoded}.hls` の `cmd` が `%streamFileDir%` を含まなければ in-memory)。判定・パイプライン組み立ては `RecordedStreamBaseModel.isMemoryHLS()` / `startMemoryHLSPackaging()` に実装している (`LiveStreamBaseModel` と同名・同構造)。**encoded TS の `original-hevc` は字幕 reader の probe を待つため、配信プロセス生成時に stdout を管理側で drain してはいけない**。`CreateProcessOption.drainStdout=false` とし、`Fmp4Packager` / offline record stream が先頭の `ftyp` / `moov` から直接読む。字幕 reader の `AribId3Extractor` 出力も drain し、reader の backpressure で Offline の EOF を止めない。管理側の既定値は通常エンコード用に維持する。
   - **`encodePresets` が生成する録画済み HLS プリセットは in-memory (fMP4) がデフォルト**。MPEG-TS セグメントの HLS では iOS / Safari が HEVC を再生できず、LL-HLS のパート分割も fMP4 フラグメント単位でしか実現できないため、`buildRecordedHlsCmd()` は `%streamFileDir%` を含まない fMP4 出力の cmd を生成する。ディスク方式で運用したい場合は `stream.profiles.recorded.*` を手書きすること。
   - 録画側はクライアントが再生位置 (`playPosition`) 付きでストリームセッションを作り直す方式 (シーク = ストリーム再生成) のため、ディスク方式の既存 cmd も `hls_list_size 0` + `delete_segments` のスライディングウィンドウであり、そもそも全編を保持する EVENT プレイリストではない。したがって in-memory 化してもシーク時の挙動 (再生位置からの作り直し) は変わらない。
-  - ストアは `create(streamId, 'recorded')` で作る。プレイヤー内での巻き戻しに応えるため、ライブ (掲載 6 / 保持 12 セグメント) より多い 180 セグメントを保持しすべてプレイリストへ載せる。
+  - ストアは `create(streamId, 'recorded')` で作る。プレイヤー内での巻き戻しに応えるため、ライブの時間基準の窓とは別に 180 セグメントを保持しすべてプレイリストへ載せる。
   - in-memory モードでも ARIB 字幕に対応する (ライブと同じ仕組み)。`ts` 録画は入力側の `AribSubtitleTimedMetadataTransform`、tsreplace 等の `encoded` MPEG-TS は別字幕readerを使い、`AribId3Extractor` が ID3 timed metadata を抜き取り、`Fmp4Packager` がパート先頭の version 1 `emsg` box として再多重化する。録画済み HLS は `#EXT-X-PART` を公開しないが、パートのバイト列はセグメントへ連結されるため `emsg` もセグメントへ残る。encoded MP4 / WebM は対象外。Offline `original-hevc` も同じ字幕付きpackagerを `OfflineFmp4RecordStream` へ渡す。`[AribId3Extractor]` の抽出件数、`[Fmp4Packager]` の保留 metadata 件数・付与バイト数・part 生成数をログで確認できる。
   - メモリ保持・破棄・タイムアウト・`keep()` によるセッション延長は `StreamBaseModel` / `StreamManageModel` を共通で通るため、ライブ HLS と同じ経路でクリーンアップされる (ストリーム停止時に `HLSMemoryStoreModel.delete()` が呼ばれ、ゴミは残らない)。
 
 ### 低遅延化
 
 - **パート長 = GOP 長**。fMP4 のフラグメント境界はキーフレーム (`frag_keyframe`) であり、1 フラグメント = 1 パートになるため、`-g` がそのままパート長になる。**遅延を詰めたいときはここを短くする**。QSV (`hevc_qsv`) 実運用で `-g 8` (≒0.27 秒、29.97fps) まで詰めても実測でエンコードが余裕を持って実時間に追いつくことを確認済み (後述の `-flags low_delay` 除去後)。より頻繁な I フレームは同一ビットレートでの実効画質をわずかに下げるトレードオフがある。
-- **セグメント長 = パート長 × `partsPerSegment`**。`#EXT-X-TARGETDURATION` は整数秒でしか書けず 1 秒が下限なので、既定は GOP 15 フレーム (≒0.5 秒) × 2 パート = 1 秒セグメントにしている (`LiveStreamBaseModel.LIVE_HLS_PARTS_PER_SEGMENT` / `RecordedStreamBaseModel.RECORDED_HLS_PARTS_PER_SEGMENT`)。
+- **ライブのセグメントはパートの累積時間が 1 秒以上になった時点で確定する**。単一トラックと複数音声分解の両方に適用し、GOP 8 / 29.97 fps では 4 パートで約 1.068 秒になる。GOP 単位のパート出力は継続する。正常 EOF の端数は 1 秒未満でも従来どおり最後に 1 回確定する。録画済みは従来の `partsPerSegment` 個で確定する。ライブの `TARGETDURATION` は [RFC 8216 §4.3.3.1](https://www.rfc-editor.org/rfc/rfc8216.html#section-4.3.3.1) の最近整数丸め（最小 1）に従い、この例では 1 秒になる。過去の最大値は保持し、窓から長いセグメントが外れても縮小しない。録画済みの切り上げは維持する。hls.js の目標遅延は秒指定なので GOP や TARGETDURATION の変化に引きずられない。
 - **ライブ HLS / M2TS-LL の自動生成 cmd は `-fflags nobuffer` を付けない**。ffmpeg 9.0.2 の実時間入力測定では、4K HEVC 10bit の HLS が nobuffer 有り 349/599 frame・初 byte 3.991 秒・初 moof 4.661 秒から、無しで 599/599・2.112 秒・2.664 秒へ改善。M2TS-LL も 349/599 frame・初 byte 4.364 秒から、無しで 599/599・0.560 秒へ改善した。1080i MPEG-2 は HLS が 240/300・1.693 秒 / 3.045 秒から 300/300・1.437 秒 / 1.613 秒 (byte / moof)、M2TS-LL が 288/300・0.937 秒から 300/300・0.542 秒になった。PTS 最大間隔は HLS 4K 16.684 ms / 1080i 33.367 ms、M2TS-LL 1080i 33.367 ms。4K M2TS-LL は599 frameを出したが、PTS間隔が1回だけ33.333 ms (通常16.684 msの約2倍) になった。HLS と 1080i の M2TS-LL に通常間隔の1.5倍を超える区間は無かった。ライブ HLS は Mirakurun 入力が実時間なので `-re` も付けず、二重律速を避ける。手書き cmd は利用者設定を尊重する。
 - **M2TS-LL の生成 cmd は tsreadex 経由だけ解析を 200000 へ短縮する**。`-analyzeduration 200000 -probesize 200000` を `-i` より前に置き、tsreadex が PAT/PMT を正規化済みの入力で probe 待ちを短くする。tsreadex 無しは `500000` のままにして放送波の構造を解析する。`-flags low_delay` は出力側へ置く。利用者が手書きした cmd は自動変更しない。
-- ライブのプレイリストウィンドウは 6 セグメント、メモリ保持は 12 セグメント、再生開始は 2 セグメント貯まった時点 (秒数はセグメント長に依存)。
-- クライアントの hls.js は `lowLatencyMode: true` / `liveSyncDurationCount: 3` / `maxLiveSyncPlaybackRate: 1` で運用する。`maxLiveSyncPlaybackRate: 1` は `LatencyController` による追いつき再生 (`playbackRate` の書き換え) だけを止めるための指定で、パート単位の取得とブロッキングプレイリスト要求は有効なまま残る。
+- ライブの公開窓は合計 12 秒以上かつ 6 本以上。保持は実際の公開窓に取得猶予 12 秒を加え、各 rendition の完成セグメントとパートの合計を 64 本・512 MiB で制限する。上限を超える異常な長 GOP / 高ビットレートでは時間保証より安全弁を優先する。init と作成中セグメントはこのバイト予算に含まれない。パッケージャの未完成セグメントには別に 1024 パート / 512 MiB の安全弁を設け、時間の進まない入力などで超過した場合は既存の halted 通知で配信を終了する。RSS 全体のハード上限ではなく、MP4 解析中の入力や一時的な連結コピーも別途必要になる。通常の 8 Mbps では 24 秒の本体＋パートで約 48 MB、40 Mbps では約 240 MB、80 Mbps では約 480 MB。分離音声は別 rendition で、同時配信数に応じて合算する。停止時に各 rendition を解放する。
+- 起動は init と 1 本目の完成セグメントを生成した時点から開始可能とする。複数音声のサーバー有効化は全 rendition を確認する。Web は番組音声情報の取得（上限 3 秒）と配信開始を並行化し、初回即時 + 100 ms 間隔で有効化を確認する（旧 200 ms）。Android / iOS は共通の `NativeHlsSession` でライブ・録画とも 2 本を確認してネイティブへの load を開始する。分離映像の `v.m3u8` が未準備なら通常の `.m3u8` も確認し、単一音声ライブを待ち続けない。複数音声の master は EXTINF が無いため準備済みとは扱わない（300 ms 間隔）。プレイヤー内の蓄積・デコード・Safari の利用者操作待ちは別途必要で、ready 自体が再生開始を保証するものではない。
+- クライアントの hls.js は `lowLatencyMode: true` / `liveSyncDuration: 1.8`（balanced）/ `maxLiveSyncPlaybackRate: 1` で運用する。`maxLiveSyncPlaybackRate: 1` は `LatencyController` による追いつき再生 (`playbackRate` の書き換え) だけを止めるための指定で、パート単位の取得とブロッキングプレイリスト要求は有効なまま残る。
 
 #### LL-HLS (EXT-X-PART)
 
@@ -667,7 +669,7 @@ TS 入力とライブは従来どおり `-dual_mono_mode sub` を使う。主音
 - in-memory モードの字幕は `emsg` box (`scheme_id_uri = https://aomedia.org/emsg/ID3`) で運ぶ。fMP4 には ARIB 字幕 ES / ID3 ES をそのまま多重化できないため、エンコード前の TS から ID3 timed metadata を抜き取り、パート先頭へ `emsg` として付け直す方式を採っている (`AribId3Extractor` → `Fmp4Packager.pushId3()`)。hls.js は `emsg` を ID3 として通知するため、クライアント側 (aribb24) の実装はディスク方式と共通。
 - encoded TS の字幕readerは主映像の実シーク開始位置を基準にする。実ファイル測定では字幕emsgと対応video sampleの差は中央値0.012〜0.016秒、最大0.622〜1.300秒 (ss=0/300/900、2ファイル) だった。セグメント先頭時刻との差ではなく対応sampleとの差を測ること。
 - 字幕を正しく扱うため、入力 TS は `tsreadex` を通すこと (ワンセグ/字幕の PID 整合やドロップ耐性のため推奨)。cmd の先頭に `%TSREADEX% ... |` を置く形を推奨する。tsreadex 無しの m2tsll も、字幕 ES を map して出力側で ID3 化するため利用できる。
-- メモリ保持はライブが直近 12 セグメントで、ストリーム停止時に即時解放される (`HLSMemoryStoreModel.LIVE_RETAIN_SEGMENT_NUM`)。録画済みは再生位置 (`lastServedSeq`) が判明するまでは直近 180 セグメントを暫定保持し (`RECORDED_RETAIN_SEGMENT_NUM`)、判明した後は再生位置から遡って約 120 秒分を保持する (`RECORDED_KEEP_BEHIND_SEGMENT_NUM`。詳細は上の「保持窓」節を参照)。どちらのモードも、まだクライアントが取得していないセグメントは保持上限だけを理由に削除しない (メモリ使用量の安全弁として `RECORDED_MAX_SEGMENT_NUM` (400 セグメント) を超えた場合だけは、未取得でも破棄する)。録画済みで保持範囲を超えて巻き戻す操作は、従来どおりクライアント側でストリームを作り直して対応する。
+- ライブのメモリ保持は公開窓＋取得猶予 12 秒を基準とし、未取得でも期限・安全弁を超えたデータを破棄する。録画済みは再生位置 (`lastServedSeq`) が判明するまでは直近 180 セグメントを暫定保持し (`RECORDED_RETAIN_SEGMENT_NUM`)、判明した後は再生位置から遡って約 120 秒分を保持する (`RECORDED_KEEP_BEHIND_SEGMENT_NUM`)。録画の未取得セグメントは 400 本の安全弁まで維持し、保持範囲外の巻き戻しはクライアント側のストリーム再生成で対応する。停止時は両モードとも解放する。
 - **録画済みはエンコードを再生位置の近くに留める**。録画ファイルのエンコードは実時間の数倍速で進むため、放置すると再生位置との差が際限なく開く。hls.js は録画済みのプレイリストも live 扱いで読む (エンコーダ動作中は `#EXT-X-ENDLIST` が無い) ため、再生位置が保持窓の外に出ると `StreamController.synchronizeToLiveEdge()` が `media.currentTime` をライブエッジ = エンコード最新位置へ書き換えてしまう (`liveMaxLatencyDurationCount` の既定は `Infinity` なので、発火するのは遅延しきい値ではなくこちらの条件)。`HLSMemoryStoreModel.getAheadSegmentNum()` がクライアントの取得済み seq からの先行量を返し、`RecordedStreamBaseModel` が 150 セグメント (`MAX_AHEAD_SEGMENT_NUM`) を超えたらエンコーダの標準出力の読み出しを止める。ブラウザが消費して先行量が 30 セグメント (`RESUME_AHEAD_SEGMENT_NUM`) まで減れば再開する。減らなくても、その時点の超過量に比例して計算した停止時間 (`pauseTime`。上限 `MAX_PACE_INTERVAL` = 5 秒) が経過すれば必ず再開する。パイプが詰まってエンコーダ自身が書き込みでブロックするため、追いつけば読み出しを再開するだけで戻る。先行分はシークに即応できる範囲でもあるので短くしすぎないこと。
 - **ただし完全に止めてはいけない (デッドロックになる)**。エンコードを止めるとプレイリストの更新も止まるが、LL-HLS のプレイヤー (特に iOS Safari のネイティブ HLS) は**ブロッキングプレイリスト要求 (`?_HLS_msn=<次の seq>`) の応答が変化してから次のセグメントを取得する**ため、更新が止まると新しいセグメントを取りに来なくなる。先行量の基準である `lastServedSeq` はクライアントが取得した最新 seq なので、取りに来なければ先行量も減らず、エンコードは永久に再開しない (画面は再生が止まったまま、サーバー側は `keep` が届き続けるので何のエラーも出ない)。そのため抑制中は先行量を定期確認し、30 セグメントまで減った時点で再開する。減らない場合も `pauseTime` の経過で必ず再開し、更新停止によるデッドロックを防ぐ。**再開判定のループ上限は固定の `MAX_PACE_INTERVAL` ではなく、その時点で計算した `pauseTime` を使う**。固定値にすると、超過量がわずかで `pauseTime` が短く計算された場合でも常に上限の 5 秒まで停止が引き延ばされてしまう (先行量は視聴の実時間経過でしか減らないため、短い `pauseTime` 内では `RESUME_AHEAD_SEGMENT_NUM` まで下がりきらず、ループが際限なく延長され続けていた)。**一定時間ごとの粗い ON/OFF (例: 1 秒止めて再開) にしてはいけない** — 停止中もエンコーダはパイプバッファへ書き込み続け、再開時に一気に流れ込むため、配信が「バーストと空白の繰り返し」になり再生がとびとびになる。
 - **PMT は 1 TS パケットに収まるとは限らない**。`AribSubtitleTimedMetadataTransform` は PMT に metadata の記述子と ES を書き足すため、元の PMT が大きい放送局 (NHK 等) では 184 byte を超えて分割される。`AribId3Extractor` は PSI セクションを `section_length` まで組み立ててから解釈する。ここを先頭パケットだけで済ませると **metadata の PID を検出できず字幕が 1 つも出ない**。
@@ -876,9 +878,24 @@ BML 表示で DPlayer の video / canvas 要素を移動するときは各要素
 
 開始失敗時の再試行間隔は 0.5 / 1 / 2 / 4 / 8 / 15 秒を基準にジッターを加える。応答待ちの切替は HLS 20 秒・M2TS-LL 12 秒で再生成し (正常な開始を打ち切らない長さ。失敗は通知で先に分かる)、準備中に届く切替前の配信のエラーでは試行を取り消さない。`SOURCE_STALLED` が 2.5 秒以内に解消しない場合も再接続する。音量・ミュート・字幕を復元する。HLS の開始要求は世代で無効化し、遅れて返った streamId を停止する。再接続中は診断表示を閉じても表示を維持し、フレーム進行まで成功扱いにしない。
 
+配信の延長 (keep) は `client/src/util/HlsKeepAlive.ts` を共通で使う。10 秒間隔、期限 2 秒、未完了の要求は重ねない。通信の失敗は 1 秒間隔で最大 20 回再送してから通常間隔へ戻し、404 は配信の消失として扱う (サーバーの失効は 15 秒)。サーバー側は開始の順番待ちと開始処理を各 60 秒で打ち切り、配信 ID を同じプロセス内で再利用しない。音声を再接続で切り替えるライブ HLS は、新しい配信の準備ができてから旧配信を止める。
+
 ### ライブのバッファプロファイル
 
-再生設定で端末ごとに低遅延・バランス・安定性・自動を選べる。既定のバランスは従来の mpegts.js / hls.js の設定を維持する。自動はバランスから開始し、再生中の waiting で安定性側へ進み、停滞なしの時間が 10 分経つごとに 1 段戻る。変更は画質切替や再接続で次のプレイヤーを生成する際に適用し、再生中に強制再生成しない。M2TS-LL の stashInitialSize は全プロファイルで 64 KiB。Safari のネイティブ HLS とオリジナル MPEG-2 はこれらライブラリの設定対象外であり、秒数は配信やネットワークに依存する目安である。
+再生設定で端末ごとに低遅延・バランス・安定性・自動を選べる。hls.js は `liveSyncDuration` / `liveMaxLatencyDuration` を秒指定し、Count 系と混在させない。
+
+| 設定 | 目標遅延 | 最大遅延（超えると追従） |
+| --- | --- | --- |
+| 低遅延 | 1 秒 | 4 秒 |
+| バランス | 1.8 秒 | 6 秒 |
+| 自動・第 2 段階 | 3 秒 | 9 秒 |
+| 安定性 / 自動・第 3 段階 | 6 秒 | 10 秒 |
+
+各目標は LL-HLS の `PART-HOLD-BACK` を下限とし、プレイリスト更新時に実測値へ合わせる（GOP が長ければ目標より遅延が増える）。最大遅延は同期距離＋1秒以上を維持する。自動はバランスから開始し、初回 playing 後の waiting で 1 段進む。停滞なしの再生が 10 分続くごとに 1 段戻る。hls.js の公開 `targetLatency` setter と最大遅延を既存プレイヤーへ適用し、ストリームを再生成しない。指定は追従点と許容幅であり、正常再生中に強制巻き戻しや一時停止でバッファを作るものではない。停滞で生じた余裕を保持し、次回のロード・追従にも適用する。`liveSyncOnStallIncrease: 0` で hls.js 自身の停滞加算との二重調整を防ぐ。
+
+ディスク巻き戻しは `lowLatencyMode: false` と最大遅延 1806 秒で 30 分窓の巻き戻しを維持する。自動生成の 3 秒セグメントでは従来の Count 指定を秒換算し、同期距離は低遅延 6 秒・バランス 9 秒・安定性 30 秒、自動 9 → 18 → 30 秒を維持する。手書き cmd はプレイリストの実 TARGETDURATION に応じて同じ倍率で再計算し、最大遅延も従来の 602 倍を維持する。M2TS-LL の既存設定と全プロファイル共通の 64 KiB stash は維持し、自動変更は次のプレイヤー生成時に適用する。Safari のネイティブ HLS と Android Media3 / iOS AVPlayer はこのライブラリ設定の対象外であり、共通プレイリストの時間窓・セグメント長・PART-HOLD-BACK を使い、独自の固定バッファ値は追加しない。秒数は公開済みメディアの端を基準とする目標であり、放送から画面までの遅延保証ではない。
+
+枯渇によるライブ再接続は連続 5 秒の無進行を確認する。過去 30 秒の正常再生を枯渇時間へ含めず、進行・バッファ回復・一時停止で連続時間をリセットする。起動時の停滞検出猶予 12 秒と、配信終了・致命的エラーの既存復旧経路は維持する。
 
 mpegts.js の安定性設定は追従を始める閾値と追従後の残量を広げるもので、指定した秒数のバッファを積極的に蓄積する保証はない。一時停止や再生可能なデータが不足している時間は、自動調整の回復時間に数えない。
 

@@ -177,6 +177,17 @@ final class NativePlayerSession {
     player.timeControlStatus == .playing
   }
 
+  /// 利用者が止めた、または終端に達している (背景音声を始めない)
+  var isPausedByRequest: Bool {
+    !wantsPlaying || reachedEnd
+  }
+
+  /// 通知を止めて一時停止する。読み直しの間、PiP を保つために解放を遅らせる場合に使う
+  func detach() {
+    onEvent = nil
+    pause()
+  }
+
   /// 現在の再生時計を返す。取れない値は NSNull
   func clock() -> [String: Any] {
     var durationValue: Any = NSNull()

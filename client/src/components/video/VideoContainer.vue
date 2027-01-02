@@ -15,6 +15,7 @@
                     v-bind:programName="programName"
                     v-model:videoSrc="videoParam.src"
                     v-bind:videoFileId="videoParam.videoFileId ?? null"
+                    v-bind:isLive="videoParam.type === 'Normal' && videoParam.isLive === true"
                     v-bind:playbackType="externalDlnaPlaybackType"
                     v-bind:externalHls="externalDlnaHls"
                     v-bind:externalMenu="externalPlaybackMenu"
@@ -34,6 +35,7 @@
                     v-on:error="onVideoError"
                     v-on:playbackTransition="onPlaybackTransition"
                     v-on:screenshotRequest="onScreenshotRequest"
+                    v-on:playbackBackendReady="onLiveBackendReady"
                 ></NormalVideo>
                 <OfflineHLSVideo
                     v-if="videoParam.type == 'OfflineHLS'"
@@ -175,6 +177,7 @@
                     v-on:jikkyoComment="onJikkyoComment"
                     v-on:jikkyoError="onJikkyoError"
                     v-on:error="onVideoError"
+                    v-on:streamLost="onLiveStreamLost"
                     v-on:playbackTransition="onPlaybackTransition"
                     v-on:qualitySwitched="onQualitySwitched"
                     v-on:playbackContainerSwitch="onPlaybackContainerSwitch"
@@ -317,6 +320,8 @@
 </template>
 
 <script lang="ts">
+import { consumeWebResumeIntent } from './native/NativeResumeIntent';
+import backgroundAudioSession from '@/platform/BackgroundAudioSession';
 import { logApp } from '@/platform/AppLog';
 import { isRequestedPlayPositionInRange } from '@/components/video/ResumePositionUtil';
 import LiveHLSVideo from '@/components/video/LiveHLSVideo.vue';
@@ -324,7 +329,7 @@ import NormalVideo from '@/components/video/NormalVideo.vue';
 import RecordedHLSStreamingVideo from '@/components/video/RecordedHLSStreamingVideo.vue';
 import RecordedStreamingVideo from '@/components/video/RecordedStreamingVideo.vue';
 import LiveMpegTsVideo from '@/components/video/LiveMpegTsVideo.vue';
-import { shouldRecoverLiveStream, getLiveStreamRetryDelay, LiveStreamRecoveryTrigger } from '@/util/LiveStreamRecoveryUtil';
+import { shouldRecoverLiveStream, getLiveStreamRetryDelay, updateLiveUnderrunSince, LiveStreamRecoveryTrigger } from '@/util/LiveStreamRecoveryUtil';
 import OfflineHLSVideo from '@/components/video/OfflineHLSVideo.vue';
 import OfflineMpeg2Video from '@/components/video/OfflineMpeg2Video.vue';
 import OfflineHevcVideo from '@/components/video/OfflineHevcVideo.vue';
@@ -351,7 +356,8 @@ import { buildPlaybackStatRows, PlaybackStatRow, PlaybackStatsInput, speedKbPerS
 import { buildClientHealthDetail, ClientHealthReporter, createClientHealthReporter } from '@/util/PlaybackClientHealthUtil';
 import { buildPlaybackDiagnosticCopyText, formatPlaybackDiagnosticLine } from '@/util/PlaybackDiagnosticCopyUtil';
 import { isNativeApp } from '@/platform/nativeApp';
-import { getNativeOs } from '@/platform/NativePlayer';
+import { getNativeOs, setNativeFullscreen } from '@/platform/NativePlayer';
+import { createWebPlayerFullscreenSync } from '@/platform/WebPlayerFullscreenSync';
 import MediaSessionController, { getBrowserMediaSession } from '@/util/media/MediaSessionController';
 import WakeLockController, { getBrowserWakeLock } from '@/util/media/WakeLockController';
 import DocumentPipController, { getBrowserDocumentPictureInPicture } from '@/util/media/DocumentPipController';
@@ -652,7 +658,15 @@ class VideoContainer extends Vue {
     public liveRetryActive = false;
     private liveRetrySwitchId: number | null = null;
     private liveRetryOldVideo: HTMLVideoElement | null = null;
+    private liveProgressVideo: HTMLVideoElement | null = null;
+    private liveProgressLast = 0;
+    private liveProgressSum = 0;
+    private liveDirectPlayed = false;
+    private liveDirectUnsupported = false;
+    private liveDirectMediaErrors = 0;
+    private liveDirectErrorVideo: HTMLVideoElement | null = null;
     private liveUserPaused = false;
+    private webPlayerPauseTimer: number | undefined;
     /** 画面ロックやバックグラウンド移行で OS / ブラウザが止めた (戻ったら配信を作り直す) */
     private liveSystemPaused = false;
     /** 操作の目印が無い一時停止の時刻。直後に画面が隠れたら OS による停止とみなす */
@@ -664,6 +678,7 @@ class VideoContainer extends Vue {
     // 応答の無い試行を諦めるまでの時間。失敗は通知で分かるので、正常な開始 (HLS は受信 + 2 セグメント) を打ち切らない長さにする
     private static readonly LIVE_HLS_ATTEMPT_LIMIT_MS = 20_000;
     private static readonly LIVE_MPEGTS_ATTEMPT_LIMIT_MS = 12_000;
+    private static readonly LIVE_DIRECT_MEDIA_ERROR_LIMIT = 3;
     private livePauseIntentUntil = 0;
     private liveUnderrunSince: number | null = null;
     private livePendingTrigger: { trigger: LiveStreamRecoveryTrigger; event?: apid.PlaybackDiagnosticEvent; underrunDurationMs: number } | null = null;
@@ -739,6 +754,8 @@ class VideoContainer extends Vue {
     private resumePositionGeneration = 0;
     private resumePositionInvalidated = false;
 
+    private syncNativeFullscreen = createWebPlayerFullscreenSync(getNativeOs(), (enabled, backgroundOnly) => void setNativeFullscreen(enabled, backgroundOnly));
+
     // DPlayer のフルスクリーン時にモバイル端末で画面回転をロックするための状態
     private isEnabledRotation: boolean = typeof window.screen.orientation !== 'undefined' && UaUtil.isMobile();
     private fullScreenListener(): void {
@@ -754,7 +771,9 @@ class VideoContainer extends Vue {
     }
 
     public created(): void {
+        this.resetWebPlayerPause();
         window.addEventListener('keydown', this.onSeekLockedKeyCapture, true);
+        window.addEventListener('keydown', this.onPlayKeyCapture, true);
         this.startPlaybackSession(false);
         this.markWaiting(true);
         // 再生対象は生成時に固定する。
@@ -858,6 +877,7 @@ class VideoContainer extends Vue {
      * @param id: string プリセット識別子
      */
     public onQualitySwitched(id: string): void {
+        this.liveStreamLostWhilePaused = false;
         this.cancelLiveReconnect();
         this.suppressPlaybackStallDetection();
         this.playbackOptionsState.selectPreset(id);
@@ -875,6 +895,7 @@ class VideoContainer extends Vue {
      * @param error: unknown
      */
     public onVideoError(error: unknown): void {
+        if (this.checkLiveDirectUnsupported()) return;
         if (this.liveRetryActive) { this.scheduleLiveReconnect(); return; }
         if (this.isLiveWebPlayback()) { this.requestLiveReconnect('hls-fatal'); return; }
         this.tryFallback(error);
@@ -1220,7 +1241,11 @@ class VideoContainer extends Vue {
     private observeDiagnosticProgress(): void {
         const video = this.getHtmlVideo();
         if (video === null) return;
-        if (video.readyState >= 3 && video.currentTime > 0) this.markWaiting(false);
+        // ライブ MSE は先頭が 0 秒より後だと、再生ボタン待ちでも readyState が 1 のままになる。
+        if (
+            (video.readyState >= 3 && video.currentTime > 0) ||
+            (video.paused && (video.readyState >= 2 || (video.buffered.length > 0 && video.buffered.start(0) >= video.currentTime)))
+        ) this.markWaiting(false);
         this.checkClientFreezeRecovered(video, Date.now());
     }
 
@@ -1258,7 +1283,22 @@ class VideoContainer extends Vue {
     }
 
     private isLiveWebPlayback(): boolean {
-        return this.isWebPlayer() && (this.videoParam.type === 'LiveHLS' || this.videoParam.type === 'LiveMpegTs');
+        return this.isWebPlayer() && (this.videoParam.type === 'LiveHLS' || this.videoParam.type === 'LiveMpegTs' || this.isLiveDirectPlayback());
+    }
+
+    /** video 要素が直接読むライブ配信 (mp4 / webm など) */
+    private isLiveDirectPlayback(): boolean {
+        return this.videoParam.type === 'Normal' && this.videoParam.isLive === true;
+    }
+
+    private liveStreamLostWhilePaused = false;
+
+    public onLiveStreamLost(): void {
+        if (this.liveUserPaused) {
+            this.liveStreamLostWhilePaused = true;
+            return;
+        }
+        this.requestLiveReconnect('hls-fatal');
     }
 
     private requestLiveReconnect(trigger: LiveStreamRecoveryTrigger, event?: apid.PlaybackDiagnosticEvent, underrunDurationMs = 0): void {
@@ -1266,7 +1306,7 @@ class VideoContainer extends Vue {
         (globalThis as { __epgsAppLog?: (l: string, c: string, m: string) => void }).__epgsAppLog?.('warn', 'live', `reconnect request trigger=${trigger} active=${this.liveRetryActive} attempt=${this.liveRetryAttempt}`);
         if (this.liveRetryActive) {
             // 新しい backend が失敗したら、試行終了後の指数間隔で次を予約する。
-            const pluginError = trigger === 'hls-fatal' || trigger === 'mpegts-complete' || trigger === 'mpegts-fatal-network';
+            const pluginError = trigger === 'hls-fatal' || trigger === 'mpegts-complete' || trigger === 'mpegts-fatal-network' || trigger === 'stream-ended';
             // 新しい映像へ切り替わるまでに届く plugin のエラーは、切替前の配信のもの。準備中の試行を取り消さない。
             if (pluginError && (this.liveRetryAttempt === 0 || this.getHtmlVideo() !== this.liveRetryOldVideo)) this.scheduleLiveReconnect();
             return;
@@ -1326,9 +1366,15 @@ class VideoContainer extends Vue {
         if (!rebuilt) this.liveRetryOldVideo = this.getHtmlVideo();
         this.liveDecodedVideo = null;
         this.liveDecodedBaseline = null;
+        this.liveProgressVideo = null;
         this.liveRetryAttempt++;
         let started = rebuilt;
         if (!rebuilt) try { started = player?.reloadCurrentQuality() === true; } catch (err) { console.error(err); }
+        if (!started && this.videoParam.type === 'Normal' && this.videoParam.isLive === true && player !== null) {
+            // 画質一覧を持たない直接配信は、同じ URL の video を作り直す
+            started = true;
+            void player.reloadDirectPlayback().catch(err => console.error(err));
+        }
         const startingHls = !started && this.videoParam.type === 'LiveHLS';
         if (startingHls) {
             const live = player as (typeof player & { invalidateLiveStart?: () => void; retryLiveStart?: () => Promise<void> });
@@ -1351,11 +1397,13 @@ class VideoContainer extends Vue {
         this.livePendingTrigger = null;
         this.liveDecodedVideo = null;
         this.liveDecodedBaseline = null;
+        this.liveProgressVideo = null;
         this.liveUnderrunSince = null;
     }
 
     public onLiveReconnectAvailable(): void {
         if (document.visibilityState === 'hidden') {
+            this.cancelWebPlayerPause();
             // ブラウザによっては、画面が隠れたと分かる前に pause が届く
             if (this.liveUnmarkedPauseAt !== null && Date.now() - this.liveUnmarkedPauseAt < VideoContainer.LIVE_SYSTEM_PAUSE_WINDOW_MS) {
                 this.liveUserPaused = false;
@@ -1380,8 +1428,93 @@ class VideoContainer extends Vue {
         } else if (this.liveRetryActive) this.scheduleLiveReconnect(true);
     }
 
+    /**
+     * アプリが背景から戻って映像を作り直したとき、背景へ移る前の再生状態を引き継ぐ。
+     * iOS の WebView は自動再生しないため、再生していた場合はここで再開する。
+     */
+    private applyResumeIntent(): void {
+        const intent = consumeWebResumeIntent();
+        const player = this.getVideo();
+        if (intent === null || player === null) return;
+        if (intent === 'pause') {
+            player.pause();
+            // 停止済みの video は pause イベントを出さないので、停止の状態をここで引き継ぐ
+            this.liveUserPaused = true;
+            this.scheduleWebPlayerPause();
+        } else void player.resumeAutomatically();
+    }
+
+    /** 背景音声への切替で映像を破棄する前に、利用者の停止を確認する。 */
+    public isPausedByUser(): boolean {
+        if (!this.liveUserPaused || this.getHtmlVideo()?.paused !== true) return false;
+
+        // 非表示の直前に OS が止めた pause は、利用者の操作ではない
+        return !(
+            document.visibilityState === 'hidden' &&
+            this.liveUnmarkedPauseAt !== null &&
+            Date.now() - this.liveUnmarkedPauseAt < VideoContainer.LIVE_SYSTEM_PAUSE_WINDOW_MS
+        );
+    }
+
     public onLiveBackendReady(plugins: any): void {
         this.bindLivePluginEvents(plugins);
+        // 作り直した映像は停止状態を引き継ぐことがある。DPlayer の切替処理が終わってから再開する
+        if (this.liveRetryActive) queueMicrotask(() => void this.resumeLivePlaybackAfterRebuild());
+    }
+
+    /**
+     * 再接続で作り直した映像を、利用者が止めていなければ再生する。
+     * 自動再生を拒否されたら作り直しを繰り返さず、再生ボタンの操作を待つ。
+     */
+    private async resumeLivePlaybackAfterRebuild(): Promise<void> {
+        if (!this.liveRetryActive || this.liveRetryAttempt === 0 || this.liveUserPaused || document.visibilityState === 'hidden') return;
+        const player = this.getVideo();
+        const video = this.getHtmlVideo();
+        if (player === null || video === null || video === this.liveRetryOldVideo) return;
+        if ((await player.resumeAutomatically()) === true || this.getVideo() !== player) return;
+        this.liveUserPaused = true;
+        this.cancelLiveReconnect();
+    }
+
+    /** 映像フレームが無い配信 (ラジオ等) は、再生位置が進み続けたことで再接続の成功とみなす。 */
+    private observeLiveRetryProgress(): void {
+        if (!this.liveRetryActive || this.liveRetryAttempt === 0) return;
+        const video = this.getHtmlVideo();
+        if (video === null || video === this.liveRetryOldVideo || video.paused) return;
+        if (this.liveProgressVideo !== video) {
+            this.liveProgressVideo = video;
+            this.liveProgressLast = video.currentTime;
+            this.liveProgressSum = 0;
+            return;
+        }
+        const advanced = video.currentTime - this.liveProgressLast;
+        this.liveProgressLast = video.currentTime;
+        // バッファ先頭への移動などの飛びは数えない
+        if (advanced > 0 && advanced <= 1.5) this.liveProgressSum += advanced;
+        if (this.liveProgressSum >= 2) this.cancelLiveReconnect();
+    }
+
+    /**
+     * 直接配信 (MP4 等) が一度も再生できないままデコード・形式のエラーを繰り返すときは、再接続を打ち切る。
+     * @return boolean 打ち切った (呼び出し元は何もしない)
+     */
+    private checkLiveDirectUnsupported(): boolean {
+        if (this.videoParam?.type !== 'Normal' || this.videoParam.isLive !== true) return false;
+        if (this.liveDirectUnsupported) return true;
+        if (this.liveDirectPlayed) return false;
+        const video = this.getHtmlVideo();
+        const code = video?.error?.code;
+        if (video === null || (code !== 3 && code !== 4) || video === this.liveDirectErrorVideo) return false;
+        this.liveDirectErrorVideo = video;
+        if (++this.liveDirectMediaErrors < VideoContainer.LIVE_DIRECT_MEDIA_ERROR_LIMIT) return false;
+        this.liveDirectUnsupported = true;
+        this.cancelLiveReconnect();
+        this.snackbarState.open({
+            color: 'error',
+            text: `この配信を再生できません (エラー ${code}: ${code === 3 ? '映像・音声をデコードできません' : '形式に対応していないか、配信を取得できません'})。画質を変えるか再読み込みしてください。`,
+            timeout: 10000,
+        });
+        return true;
     }
 
     private bindLivePluginEvents(readyPlugins?: any): void {
@@ -1507,8 +1640,18 @@ class VideoContainer extends Vue {
         e.preventDefault();
     }
 
+    /** DPlayer のホットキー (Space) は pause を直接呼ぶため、利用者の操作として印を付ける。再接続中の停止を打ち消させない。 */
+    public onPlayKeyCapture(event: KeyboardEvent): void {
+        if (event.code !== 'Space' && event.key !== ' ') return;
+        const target = event.target as HTMLElement | null;
+        if (target !== null && (target.isContentEditable === true || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+        this.livePauseIntentUntil = Date.now() + 1000;
+    }
+
     /** 操作バーの再読み込みボタン (BaseVideo が発火し、ルート要素で受ける) */
     public onPlayerRestartRequest(): void {
+        this.liveDirectMediaErrors = 0;
+        this.liveDirectUnsupported = false;
         void this.requestPlayerReload();
     }
 
@@ -1754,7 +1897,9 @@ class VideoContainer extends Vue {
     }
 
     public beforeUnmount(): void {
+        this.resetWebPlayerPause();
         window.removeEventListener('keydown', this.onSeekLockedKeyCapture, true);
+        window.removeEventListener('keydown', this.onPlayKeyCapture, true);
         this.disconnectControlsObservation();
         this.playerReloadGate.reset();
         this.$el.removeEventListener(BaseVideo.PLAYER_RESTART_EVENT, this.onPlayerRestartRequest);
@@ -1784,6 +1929,7 @@ class VideoContainer extends Vue {
         document.removeEventListener('mozfullscreenchange', this.fullScreenListener, false);
         document.removeEventListener('MSFullscreenChange', this.fullScreenListener, false);
         document.removeEventListener('fullscreenchange', this.fullScreenListener, false);
+        this.syncNativeFullscreen(false);
         window.removeEventListener('pagehide', this.pageHideListener, false);
         document.removeEventListener('visibilitychange', this.visibilityChangeListener, false);
     }
@@ -1792,6 +1938,8 @@ class VideoContainer extends Vue {
      * fullscreen の状態が変化したときに呼ばれる (モバイル端末での画面回転ロック用)
      */
     private async fullscreenChange(): Promise<void> {
+        this.syncNativeFullscreen(this.checkFullscreen());
+
         if (this.isEnabledRotation === false) {
             return;
         }
@@ -1855,6 +2003,10 @@ class VideoContainer extends Vue {
     // 再生可能
     public onCanplay(): void {
         this.bindLivePluginEvents();
+        this.applyResumeIntent();
+        // 自動再生しない WebView では、再生ボタンを待つ映像は pause イベントを出さない。
+        // 停止として伝えないと、退避で背景音声が始まり、復帰時に勝手に再生される
+        if (this.getHtmlVideo()?.paused === true) this.scheduleWebPlayerPause();
         this.isLoading = false;
         this.observeDiagnosticProgress();
         // 固まり復旧で作り直した映像が再生可能になった (次の復旧判定を許す)
@@ -1922,6 +2074,13 @@ class VideoContainer extends Vue {
     private readonly dataBroadcastingSeekThresholdSec = 3;
 
     public onTimeupdate(): void {
+        // 直接配信のライブは停滞監視が無いため、作り直した映像が進んだことをここで確かめる
+        if (this.liveRetryActive && this.liveRetryAttempt > 0 && this.videoParam.type === 'Normal' && this.videoParam.isLive === true) {
+            const video = this.getHtmlVideo();
+            if (video !== null && video !== this.liveRetryOldVideo && !video.paused && video.readyState >= 3) this.cancelLiveReconnect();
+        }
+        if (this.liveRetryActive) this.observeLiveRetryProgress();
+        if (this.videoParam?.type === 'Normal' && this.videoParam.isLive === true && (this.getHtmlVideo()?.currentTime ?? 0) > 0) this.liveDirectPlayed = true;
         this.observePlaybackStall('timeupdate');
         this.observeDiagnosticProgress();
         this.emitRemainingTime();
@@ -1936,7 +2095,34 @@ class VideoContainer extends Vue {
         }
     }
 
+    private cancelWebPlayerPause(): void {
+        if (this.webPlayerPauseTimer !== undefined) window.clearTimeout(this.webPlayerPauseTimer);
+        this.webPlayerPauseTimer = undefined;
+    }
+
+    private resetWebPlayerPause(): void {
+        this.cancelWebPlayerPause();
+        backgroundAudioSession.setPlaybackPaused(false);
+    }
+
+    private scheduleWebPlayerPause(): void {
+        this.cancelWebPlayerPause();
+        if (!isNativeApp() || !this.isWebPlayer() || document.visibilityState !== 'visible') return;
+        const video = this.getHtmlVideo();
+        if (video === null) return;
+        // 非表示の直前に OS が止めた場合は、背景音声を抑止しない。
+        this.webPlayerPauseTimer = window.setTimeout(() => {
+            this.webPlayerPauseTimer = undefined;
+            if (document.visibilityState !== 'visible' || this.getHtmlVideo() !== video || !video.paused) return;
+            // 通知済みの停止を、直後の非表示で OS による停止へ戻さない。
+            this.liveUnmarkedPauseAt = null;
+            backgroundAudioSession.setPlaybackPaused(true);
+        }, 500);
+    }
+
     public onPause(): void {
+        // 直接配信の終端は ended の前に pause が届く。利用者の一時停止にしない
+        if (this.videoParam?.type === 'Normal' && this.videoParam.isLive === true && this.getHtmlVideo()?.ended === true) return;
         // 切替中に DPlayer が旧 video を停止した場合と、利用者の一時停止を区別する。
         const marked = Date.now() < this.livePauseIntentUntil;
         if (!this.liveRetryActive || marked) {
@@ -1945,6 +2131,7 @@ class VideoContainer extends Vue {
             } else {
                 this.liveUserPaused = true;
                 this.liveUnmarkedPauseAt = marked ? null : Date.now();
+                this.scheduleWebPlayerPause();
                 this.cancelLiveReconnect();
             }
         }
@@ -2040,6 +2227,7 @@ class VideoContainer extends Vue {
 
     private suppressPlaybackStallDetection(durationMs: number = VideoContainer.PLAYBACK_STALL_TRANSITION_GRACE_MS): void {
         this.playbackStallSamples = [];
+        this.liveUnderrunSince = null;
         this.playbackThroughputSamples = [];
         this.lastStallCurrentTime = null;
         this.playbackFreezeHealthyState = null;
@@ -2048,6 +2236,7 @@ class VideoContainer extends Vue {
 
     private resetPlaybackStallDetection(graceMs: number): void {
         this.playbackStallSamples = [];
+        this.liveUnderrunSince = null;
         this.playbackThroughputSamples = [];
         this.lastStallCurrentTime = null;
         this.playbackFreezeHealthyState = null;
@@ -2172,6 +2361,7 @@ class VideoContainer extends Vue {
         } catch {
             // SourceBuffer の更新中に取得できない場合は不明として扱う。
         }
+        const previousSample = this.playbackStallSamples.at(-1);
         this.playbackStallSamples = appendPlaybackFreezeSample(this.playbackStallSamples, {
             at: now,
             currentTime,
@@ -2190,6 +2380,10 @@ class VideoContainer extends Vue {
             return;
         }
 
+        this.liveUnderrunSince = updateLiveUnderrunSince(this.liveUnderrunSince, {
+            at: now, currentTime, previousCurrentTime: previousSample?.currentTime,
+            bufferedAhead, paused: video.paused, readyState: video.readyState,
+        });
         const decision = classifyPlaybackFreeze(this.playbackStallSamples, now);
         if (event === 'poll') {
             const healthy = updatePlaybackFreezeHealthyPlayback(this.playbackFreezeHealthyState, {
@@ -2199,11 +2393,9 @@ class VideoContainer extends Vue {
             this.playbackFreezeHealthyState = healthy.state;
             if (healthy.reset) this.resetPlaybackFreezeRecovery();
         }
-        if (decision.kind !== 'buffer-underrun') this.liveUnderrunSince = null;
         if (decision.kind === 'buffer-underrun') {
-            if (this.liveUnderrunSince === null) this.liveUnderrunSince = this.playbackStallSamples[0]?.at ?? now;
             if (this.isLiveWebPlayback()) {
-                this.requestLiveReconnect('buffer-underrun', undefined, now - this.liveUnderrunSince);
+                this.requestLiveReconnect('buffer-underrun', undefined, now - (this.liveUnderrunSince ?? now));
                 return;
             }
             // 前方バッファ枯渇は従来どおり、おまかせ時だけ画質を1段降格する
@@ -2291,6 +2483,10 @@ class VideoContainer extends Vue {
     }
 
     public onEnded(): void {
+        if (this.isLiveDirectPlayback()) {
+            this.requestLiveReconnect('stream-ended');
+            return;
+        }
         void this.savePlaybackPosition();
         this.syncPlaybackState(false);
         this.$emit('ended');
@@ -2338,7 +2534,8 @@ class VideoContainer extends Vue {
     private savePlaybackPositionWithBeacon(): void {
         const id = this.getVideoFileId();
         const video = this.getVideo();
-        if (id === null || (video === null && this.resumeReady === false)) return;
+        // 再開位置の適用前 (currentTime≈0) に離脱しても、保存済みの視聴位置を上書きしない
+        if (id === null || this.resumeReady === false) return;
         const duration = this.nativePosition?.duration ?? video?.getDuration() ?? 0;
         if (Number.isFinite(duration) === false || duration <= 0) return;
         this.videoApi.savePlaybackPositionWithBeacon(id, {
@@ -2422,9 +2619,14 @@ class VideoContainer extends Vue {
      * 映像コンポーネントの play イベント。再生状態を OS 側と画面スリープ抑止へ伝える
      */
     public onPlayerPlay(): void {
+        this.resetWebPlayerPause();
         this.liveUserPaused = false;
         this.liveSystemPaused = false;
         this.liveUnmarkedPauseAt = null;
+        if (this.liveStreamLostWhilePaused) {
+            this.liveStreamLostWhilePaused = false;
+            this.requestLiveReconnect('hls-fatal');
+        }
         if (this.isLoading === true) this.markWaiting(true);
         this.syncPlaybackState(true);
     }

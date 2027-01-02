@@ -2,6 +2,25 @@ export type AudioTrackSwitchAction = 'noop' | 'embedded' | 'reconnect';
 
 export type OfflineAudioTrackSwitchAction = 'noop' | 'dual-mono' | 'reload';
 
+/** 音声トラック指定子が指す音声 ES の番号を返す ('main' は 0、'sub' は 1)。 */
+export const getAudioTrackPosition = (track: string): number => {
+    if (track === 'main') return 0;
+    if (track === 'sub') return 1;
+    const position = Number.parseInt(track, 10);
+    return Number.isNaN(position) ? 0 : position;
+};
+
+/**
+ * ストリーム開始へ渡す音声トラック指定子を返す。
+ *
+ * 'all' の配信が持つのは先頭 2 本だけなので、3 本目以降は番号を指定して開く
+ * (サーバーは「主音声 + 指定した音声」の 2 本で返す)。
+ */
+export const resolveStreamAudioTrackSpecifier = <T extends string>(track: T, embeddedAudioSwitch: boolean): T | 'all' => {
+    const position = getAudioTrackPosition(track);
+    return position === 0 || (position === 1 && embeddedAudioSwitch === true) ? 'all' : track;
+};
+
 /**
  * 音声トラック切替の経路を決める。
  * @param current 現在の音声トラック指定子
@@ -18,7 +37,9 @@ export const decideAudioTrackSwitch = (
         return 'noop';
     }
 
-    return embeddedAudioSwitch === true ? 'embedded' : 'reconnect';
+    // 配信内の切替は先頭 2 本の間だけ。3 本目以降が絡むと 2 本目の中身が変わるため作り直す
+    const inStream = getAudioTrackPosition(current) <= 1 && getAudioTrackPosition(next) <= 1;
+    return embeddedAudioSwitch === true && inStream ? 'embedded' : 'reconnect';
 };
 
 /** オフライン original-hevc の音声切替経路を決める。 */

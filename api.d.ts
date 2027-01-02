@@ -2118,6 +2118,8 @@ export interface VideoAudioTrack {
  * 録画ファイルの音声トラック一覧
  */
 export interface VideoAudioTracks {
+    /** ライブで音声情報を取得できたか。旧サーバーと録画では省略する。 */
+    known?: boolean;
     tracks: VideoAudioTrack[];
 }
 /**

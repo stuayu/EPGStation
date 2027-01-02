@@ -32,6 +32,9 @@ const FFMPEG_CODECS: Readonly<Record<Exclude<HardwareEncoderId, 'software'>, { h
     videotoolbox: { h264: 'h264_videotoolbox', hevc: 'hevc_videotoolbox' },
 };
 
+/** QSVEncC の --check-hw や ffmpeg の試しエンコードの制限時間。起動直後の高負荷で 3 秒では足りないことがある。 */
+const HARDWARE_PROBE_TIMEOUT_MS = 15000;
+
 const configuredValue = (config: IConfigFile): HardwareEncoderSetting => config.hardwareEncoder ?? 'auto';
 
 /** 録画後エンコード用の環境変数に渡す選択済みプリセット名を返す。 */
@@ -274,16 +277,18 @@ export default class HardwareEncoderDetector implements IHardwareEncoderDetector
                 continue;
             }
             const args = this.createHardwareProbeArgs(id, codec, encoder);
-            const result = await this.run(command, args);
+            const result = await this.runHardwareProbe(command, args, `${id} ${encoder}`);
             const output = `${result.stderr}\n${result.stdout}`.trim();
             const success = result.exitCode === 0;
             if (success) passed.push(codec);
             const reason = success
                 ? 'ok'
-                : (output
-                      .split(/\r?\n/u)
-                      .find(line => line.trim() !== '')
-                      ?.trim() ?? `exit=${result.exitCode}`);
+                : result.timedOut === true
+                  ? 'timeout'
+                  : (output
+                        .split(/\r?\n/u)
+                        .find(line => line.trim() !== '')
+                        ?.trim() ?? `exit=${result.exitCode}`);
             summary.push(`${encoder}=${success ? 'available' : `failed(${reason.slice(0, 140)})`}`);
         }
         this.detectionSummary = [this.detectionSummary, `${id}[${summary.join(';')}]`].filter(Boolean).join(' ');
@@ -345,7 +350,7 @@ export default class HardwareEncoderDetector implements IHardwareEncoderDetector
         const candidates = configured !== undefined ? [configured] : definition.names;
         const attempts: string[] = [];
         for (const candidate of candidates) {
-            const result = await this.run(candidate, ['--check-hw']);
+            const result = await this.runHardwareProbe(candidate, ['--check-hw'], `${id}-rigaya ${candidate}`);
             const output = `${result.stdout}\n${result.stderr}`.trim();
             if (result.exitCode === 0 && output !== '' && this.isFailureOutput(output) === false) {
                 this.detectionSummary = [this.detectionSummary, `${id}-rigaya=${candidate}:available`]
@@ -354,16 +359,41 @@ export default class HardwareEncoderDetector implements IHardwareEncoderDetector
                 return { id, provider: definition.provider, command: candidate, codecs: ['h264', 'hevc'] };
             }
             const reason =
-                output
-                    .split(/\r?\n/u)
-                    .find(line => line.trim() !== '')
-                    ?.trim() ?? `exit=${result.exitCode}`;
+                result.timedOut === true
+                    ? 'timeout'
+                    : (output
+                          .split(/\r?\n/u)
+                          .find(line => line.trim() !== '')
+                          ?.trim() ?? `exit=${result.exitCode}`);
             attempts.push(`${candidate}:${reason.slice(0, 80)}`);
         }
         this.detectionSummary = [this.detectionSummary, `${id}-rigaya=${attempts.join('|') || 'not-found'}`]
             .filter(Boolean)
             .join(' ');
         return null;
+    }
+
+    /**
+     * ハードウェアの確認用プロセスを実行する。制限時間切れの場合だけ 1 回再試行する。
+     * 起動できないプロセス (ENOENT 等) は待ちも再試行もせず、そのまま失敗として返す。
+     */
+    private async runHardwareProbe(
+        command: string,
+        args: readonly string[],
+        label: string,
+    ): Promise<HardwareEncoderProcessResult> {
+        const first = await this.run(command, args, HARDWARE_PROBE_TIMEOUT_MS);
+        if (first.timedOut !== true) return first;
+        this.log.system.warn(
+            `hardware encoder probe timed out after ${HARDWARE_PROBE_TIMEOUT_MS}ms: ${label}; retrying once`,
+        );
+        const second = await this.run(command, args, HARDWARE_PROBE_TIMEOUT_MS);
+        if (second.timedOut === true) {
+            this.log.system.warn(
+                `hardware encoder probe timed out again after ${HARDWARE_PROBE_TIMEOUT_MS}ms: ${label}`,
+            );
+        }
+        return second;
     }
 
     private async run(
@@ -374,7 +404,7 @@ export default class HardwareEncoderDetector implements IHardwareEncoderDetector
         try {
             return await this.executor.run(command, args, timeoutMs);
         } catch {
-            return { exitCode: null, stdout: '', stderr: '' };
+            return { exitCode: null, stdout: '', stderr: '', spawnFailed: true };
         }
     }
 

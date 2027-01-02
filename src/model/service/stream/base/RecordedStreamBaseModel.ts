@@ -415,7 +415,11 @@ export default abstract class RecordedStreamBaseModel
 
         // プロセスが即時終了していた場合
         if (ProcessUtil.isExited(this.streamProcess) === true) {
-            this.emitExitStream();
+            if (this.getStreamType() !== 'RecordedHLS' || this.isMemoryHLS() === true) {
+                this.onStreamProcessExit(this.streamProcess.exitCode);
+            } else if (this.streamProcess.exitCode !== 0) {
+                this.emitExitStream();
+            }
         }
     }
 

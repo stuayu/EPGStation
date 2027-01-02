@@ -506,8 +506,13 @@ stream:
             # mp4 (fMP4) へ remux するときに extradata を作れず 1 フレームも書けない
             # (HLS はセグメントが 1 本もできず、再生が始まらない)。
             # rigaya 系 (QSVEncC / NVEncC / VCEEncC) の cmd を手書きする場合は、
-            # --input-analyze / --input-probesize を小さくすること (目安: 1 秒 / 200000 byte)。
-            # probe が終わるまでエンコーダは 1 byte も出力しないため、長く取ると再生開始が遅れる。
+            # 自動生成 cmd は --input-analyze 1 --input-probesize 2000000 を使う。手書きする場合も同じ値にする。
+            # rigaya 系は --input-analyze 1 があっても probesize の byte 数を読み切るまで出力を始めない
+            # (実測: 地デジ約 16Mbps で 2000000 は初出力 約 2.5 秒、8000000 は 8〜10 秒、32000000 は 20〜28 秒)。
+            # BS8K (HEVC) は 2000000 だと音声の形式が確定せず avout が失敗することがある (実測: 6 回中 4 回失敗、
+            # 8000000 は 4 回中 4 回成功)。放送波が HEVC のライブでは、手書き cmd も含めて実行時に
+            # --input-probesize を 8000000 以上へ引き上げるので、cmd を BS 向けに大きくする必要はない。
+            # probe が終わるまでエンコーダは 1 byte も出力しないため、長く取りすぎると再生開始が遅れる。
             # HLS は最初のセグメントが揃うまで再生を始められず、待っている間にストリームが
             # 破棄されることがある (実測: --input-analyze 20 --input-probesize 50000000 の指定で
             # probe 中にエンコーダのメモリだけが増え続け、後段 ffmpeg へ 1 byte も渡っていなかった)。

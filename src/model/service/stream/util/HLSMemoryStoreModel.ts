@@ -38,6 +38,8 @@ interface HLSMemoryStreamEntry {
     ended: boolean;
     // LL-HLS で公開するパートの基準長。ストリーム中は変更しない
     partTarget: number | null;
+    // Live HLS TARGETDURATION may grow but must not shrink across playlist reloads.
+    liveTargetDuration: number | null;
     generation: number;
     boundaryInits: Map<number, Buffer>;
     pacedWake?: () => void;
@@ -69,13 +71,19 @@ interface HLSMemoryStreamEntry {
  */
 @injectable()
 export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
-    // プレイリストに載せるセグメント数 (ライブウィンドウ)
-    // セグメントは約 1 秒なので、6 本で約 6 秒分のウィンドウになる
-    private static readonly LIVE_PLAYLIST_WINDOW_NUM = 6;
-    // メモリ上に保持するセグメント数 (取得が遅れたプレイヤー向けにウィンドウより多めに残す)
-    private static readonly LIVE_RETAIN_SEGMENT_NUM = 12;
-    // 遅れて取得するプレイヤーの猶予を保ち、未選択音声や途中参加で先頭が未取得でも無制限に残さない。
-    private static readonly LIVE_MAX_SEGMENT_NUM = 24;
+    // ライブ playlist は 12 秒以上かつ 6 本以上を公開する。
+    // 約 0.534 秒の GOP セグメントでも短いライブ窓にならないよう時間を基準にする。
+    private static readonly LIVE_PLAYLIST_WINDOW_SEC = 12;
+    private static readonly LIVE_PLAYLIST_MIN_SEGMENT_NUM = 6;
+    // 保持は公開窓 + 遅れて取得するプレイヤーの猶予 12 秒 (最低 24 秒)。
+    private static readonly LIVE_RETAIN_GRACE_SEC = 12;
+    private static readonly LIVE_RETAIN_DURATION_SEC = 24;
+    // 異常な短セグメントでも件数上限を越えないための安全弁。
+    private static readonly LIVE_MAX_SEGMENT_NUM = 64;
+    // セグメント本体と GOP パートの Buffer を両方保持する。512 MiB なら 80 Mbit/s
+    // 入力を二重計上しても約 26.8 秒分を保持でき、24 秒の時間窓を満たせる。
+    // init と未確定 pending segment はこの上限に含めない。
+    private static readonly LIVE_MAX_BUFFER_BYTES = 512 * 1024 * 1024;
     // 録画済み配信で、再生位置 (lastServedSeq) がまだ判明していない間の保持セグメント数。
     // 判明した後は RECORDED_KEEP_BEHIND_SEGMENT_NUM を基準にするため、
     // この値はプレイリスト開始直後 (再生位置不明) の間だけ使われるフォールバック
@@ -94,9 +102,8 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
     private static readonly RECORDED_MAX_SEGMENT_NUM = 400;
     // マスタープレイリストの BANDWIDTH の既定値 (まだセグメントが無く実測できないとき)
     private static readonly DEFAULT_BANDWIDTH = 3000000;
-    // ライブはライブエッジへ張り付けないため 2 本必要。録画済みは先頭固定の通常 HLS なので
-    // 1 本目を取得可能になった時点で開始できる。
-    private static readonly READY_SEGMENT_NUM = 2;
+    // init と完成した 1 セグメントで開始できる。録画済みも同じ条件。
+    private static readonly READY_SEGMENT_NUM = 1;
     // #EXT-X-PART を載せるセグメント数 (プレイリスト末尾から数えて)
     // 仕様上 PART-HOLD-BACK より前のパートは不要なので、直近数セグメント分だけでよい
     private static readonly PART_WINDOW_SEGMENT_NUM = 3;
@@ -142,6 +149,7 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
             servedSeqs: new Set(),
             ended: false,
             partTarget: null,
+            liveTargetDuration: null,
             generation: 0,
             boundaryInits: new Map(),
         });
@@ -410,6 +418,7 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
         segment.data = data;
         segment.duration = duration;
         segment.complete = true;
+        if (entry.mode === 'live') this.getLiveTargetDuration(entry, duration);
         entry.segments.push(segment);
         entry.pending = null;
         entry.nextSeq += 1;
@@ -434,9 +443,11 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
 
     public isReady(streamId: apid.StreamId, role?: HLSMemoryTrackRole): boolean {
         const entry = this.entries.get(this.key(streamId, role));
-        const readySegmentNum = entry?.mode === 'recorded' ? 1 : HLSMemoryStoreModel.READY_SEGMENT_NUM;
-
-        return typeof entry !== 'undefined' && entry.init !== null && entry.segments.length >= readySegmentNum;
+        return (
+            typeof entry !== 'undefined' &&
+            entry.init !== null &&
+            entry.segments.length >= HLSMemoryStoreModel.READY_SEGMENT_NUM
+        );
     }
 
     public getPlaylist(streamId: apid.StreamId, role?: HLSMemoryTrackRole): string | null {
@@ -458,9 +469,9 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
             return this.getRecordedPlaylist(streamId, tag, entry);
         }
 
-        const windowSegments = entry.segments.slice(-this.getPlaylistWindowNum(entry));
+        const windowSegments = this.getLivePlaylistWindow(entry);
 
-        // TARGETDURATION はプレイリスト内の最大継続時間の切り上げ (最低 1)
+        // ライブ TARGETDURATION は EXTINF の最近整数丸めに基づく過去最大値 (最低 1)
         let maxDuration = 0;
         let hasPublishedPart = false;
         for (const seg of windowSegments) {
@@ -469,7 +480,7 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
             }
             if (this.getPublicParts(seg, entry.partTarget).length > 0) hasPublishedPart = true;
         }
-        const targetDuration = Math.max(1, Math.ceil(maxDuration));
+        const targetDuration = this.getLiveTargetDuration(entry, maxDuration);
         const partTarget = entry.partTarget;
         // パートがまだ 1 つも公開できない間は LL-HLS 属性を出さない。
         if (partTarget === null || hasPublishedPart === false) {
@@ -588,8 +599,7 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
      */
     private getRecordedPlaylist(streamId: apid.StreamId, tag: string, entry: HLSMemoryStreamEntry): string | null {
         // ライブ (複数音声トラック分解モード) はライブウィンドウ分だけ、録画済みは保持している全セグメントを載せる
-        const windowSegments =
-            entry.mode === 'recorded' ? entry.segments : entry.segments.slice(-this.getPlaylistWindowNum(entry));
+        const windowSegments = entry.mode === 'recorded' ? entry.segments : this.getLivePlaylistWindow(entry);
         if (windowSegments.length === 0) {
             return null;
         }
@@ -600,7 +610,10 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
                 maxDuration = seg.duration;
             }
         }
-        const targetDuration = entry.pacedTargetDuration ?? Math.max(1, Math.ceil(maxDuration));
+        const targetDuration =
+            entry.mode === 'live'
+                ? this.getLiveTargetDuration(entry, maxDuration)
+                : (entry.pacedTargetDuration ?? Math.max(1, Math.ceil(maxDuration)));
 
         const lines: string[] = [
             '#EXTM3U',
@@ -635,6 +648,13 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
         }
 
         return lines.join('\n') + '\n';
+    }
+
+    /** RFC 8216 uses nearest-integer EXTINF rounding; live target duration is a high-water mark. */
+    private getLiveTargetDuration(entry: HLSMemoryStreamEntry, maxDuration: number): number {
+        const roundedMaximum = Math.max(1, Math.round(maxDuration));
+        entry.liveTargetDuration = Math.max(entry.liveTargetDuration ?? 1, roundedMaximum);
+        return entry.liveTargetDuration;
     }
 
     public getMasterPlaylist(streamId: apid.StreamId, audioTracks: HLSMasterAudioTrack[]): string | null {
@@ -907,31 +927,42 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
         this.log.stream.info(`delete in-memory HLS store: ${key}`);
     }
 
-    /**
-     * 保持するセグメント数を返す (モードごとに異なる)。
-     * 録画済みで再生位置 (lastServedSeq) が判明している間は trimOldSegments() が
-     * RECORDED_KEEP_BEHIND_SEGMENT_NUM を優先して使うため、ここで返す値は
-     * ライブ、または録画済みで再生位置がまだ判明していない間のフォールバックとして使われる
-     * @param entry: HLSMemoryStreamEntry
-     * @return number
-     */
-    private getRetainSegmentNum(entry: HLSMemoryStreamEntry): number {
-        return entry.mode === 'recorded'
-            ? HLSMemoryStoreModel.RECORDED_RETAIN_SEGMENT_NUM
-            : HLSMemoryStoreModel.LIVE_RETAIN_SEGMENT_NUM;
+    private getLivePlaylistWindow(entry: HLSMemoryStreamEntry): HLSMemorySegment[] {
+        const window: HLSMemorySegment[] = [];
+        let duration = 0;
+        for (let index = entry.segments.length - 1; index >= 0; index--) {
+            const segment = entry.segments[index];
+            window.unshift(segment);
+            duration += segment.duration;
+            if (
+                duration >= HLSMemoryStoreModel.LIVE_PLAYLIST_WINDOW_SEC &&
+                window.length >= HLSMemoryStoreModel.LIVE_PLAYLIST_MIN_SEGMENT_NUM
+            )
+                break;
+        }
+        return window;
+    }
+
+    private getLiveBufferBytes(entry: HLSMemoryStreamEntry): number {
+        return entry.segments.reduce(
+            (sum, segment) =>
+                sum + (segment.data?.length ?? 0) + segment.parts.reduce((partSum, part) => partSum + part.data.length, 0),
+            0,
+        );
     }
 
     /**
      * 保持上限を超えた古いセグメントを破棄する
      *
-     * ライブは従来どおり件数 (LIVE_RETAIN_SEGMENT_NUM) を基準にする。
+     * ライブは公開窓 + 取得猶予 12 秒 (最低 24 秒) を時間基準に保持する。
+     * 64 セグメント / 512 MiB の上限を越えた場合は安全弁を優先して古いデータを破棄する。
      * 録画済みは再生位置 (lastServedSeq) が判明していれば、そこから
      * RECORDED_KEEP_BEHIND_SEGMENT_NUM だけ遡った位置を基準にする (プレイヤーの先読みバッファより
      * 手前を破棄すると保持窓の先頭が再生位置を追い越し、ライブエッジへ強制シークされるため)。
      * 再生位置が未判明の間 (再生開始直後) は件数 (RECORDED_RETAIN_SEGMENT_NUM) で守る。
      *
-     * どちらのモードでも、まだクライアントが取得していないセグメントは
-     * 各モードの安全弁 を超えない限り削除しない
+     * 録画済みの未取得セグメントは安全弁を超えない限り削除しない。
+     * ライブは未取得でも保持時間の期限で破棄する
      * @param entry: HLSMemoryStreamEntry
      */
     private trimOldSegments(entry: HLSMemoryStreamEntry): void {
@@ -945,7 +976,9 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
                 entry.mode === 'recorded'
                     ? HLSMemoryStoreModel.RECORDED_MAX_SEGMENT_NUM
                     : HLSMemoryStoreModel.LIVE_MAX_SEGMENT_NUM;
-            const isSafetyOverride = entry.segments.length > maximum;
+            const isSafetyOverride =
+                entry.segments.length > maximum ||
+                (entry.mode === 'live' && this.getLiveBufferBytes(entry) > HLSMemoryStoreModel.LIVE_MAX_BUFFER_BYTES);
 
             let shouldDiscard = isSafetyOverride;
             if (shouldDiscard === false) {
@@ -953,7 +986,24 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
                     shouldDiscard =
                         oldest.seq < entry.lastServedSeq - HLSMemoryStoreModel.RECORDED_KEEP_BEHIND_SEGMENT_NUM;
                 } else {
-                    shouldDiscard = entry.segments.length > this.getRetainSegmentNum(entry);
+                    if (entry.mode === 'live') {
+                        const retainedDuration = entry.segments.reduce((sum, segment) => sum + segment.duration, 0);
+                        const publicDuration = this.getLivePlaylistWindow(entry).reduce(
+                            (sum, segment) => sum + segment.duration,
+                            0,
+                        );
+                        const retentionTarget = Math.max(
+                            HLSMemoryStoreModel.LIVE_RETAIN_DURATION_SEC,
+                            publicDuration + HLSMemoryStoreModel.LIVE_RETAIN_GRACE_SEC,
+                        );
+                        const durationAfterDiscard = retainedDuration - oldest.duration;
+                        // 公開窓が12秒を越える長GOPでは、その公開時間にさらに12秒の猶予を足す。
+                        shouldDiscard =
+                            entry.segments.length > HLSMemoryStoreModel.LIVE_PLAYLIST_MIN_SEGMENT_NUM &&
+                            durationAfterDiscard >= retentionTarget;
+                    } else {
+                        shouldDiscard = entry.segments.length > HLSMemoryStoreModel.RECORDED_RETAIN_SEGMENT_NUM;
+                    }
                 }
             }
 
@@ -961,7 +1011,11 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
                 return;
             }
 
-            if (isSafetyOverride === false && entry.servedSeqs.has(oldest.seq) === false) {
+            if (
+                entry.mode === 'recorded' &&
+                isSafetyOverride === false &&
+                entry.servedSeqs.has(oldest.seq) === false
+            ) {
                 // プレイヤーがまだ取得していないセグメントは、保持上限だけを理由に削除しない
                 return;
             }
@@ -969,16 +1023,6 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
             entry.servedSeqs.delete(oldest.seq);
             entry.segments.shift();
         }
-    }
-
-    /**
-     * プレイリストに載せるセグメント数を返す
-     * 録画済みは巻き戻しに応えるため保持しているものをすべて載せる
-     * @param entry: HLSMemoryStreamEntry
-     * @return number
-     */
-    private getPlaylistWindowNum(entry: HLSMemoryStreamEntry): number {
-        return entry.mode === 'recorded' ? entry.segments.length : HLSMemoryStoreModel.LIVE_PLAYLIST_WINDOW_NUM;
     }
 
     /**

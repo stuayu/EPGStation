@@ -61,11 +61,12 @@ export function waitForRecordedHlsReplacement(
 
 /** Poll without overlapping checks. Timeout and abort also settle during an unresponsive request. */
 export function waitForRecordedHlsStream(
-    check: () => Promise<boolean>, signal: AbortSignal, timeoutMs = 60_000, intervalMs = 200,
+    check: (signal: AbortSignal) => Promise<boolean>, signal: AbortSignal, timeoutMs = 60_000, intervalMs = 200,
 ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
         if (signal.aborted) return reject(abortError());
         let done = false;
+        const controller = new AbortController();
         let timer: ReturnType<typeof setTimeout> | undefined;
         let limit: ReturnType<typeof setTimeout> | undefined;
         const finish = (error?: unknown): void => {
@@ -73,6 +74,7 @@ export function waitForRecordedHlsStream(
             done = true;
             clearTimeout(timer);
             clearTimeout(limit);
+            controller.abort();
             signal.removeEventListener('abort', abort);
             if (error === undefined) resolve();
             else reject(error);
@@ -80,7 +82,7 @@ export function waitForRecordedHlsStream(
         const abort = (): void => finish(abortError());
         const poll = async (): Promise<void> => {
             try {
-                const ready = await check();
+                const ready = await check(controller.signal);
                 if (done) return;
                 if (ready) finish();
                 else timer = setTimeout(() => void poll(), intervalMs);

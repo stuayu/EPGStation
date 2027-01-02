@@ -9,3 +9,8 @@ export function isHlsMediaSegment(fileName: string, streamId: number): boolean {
         belongsToHlsStream(fileName, streamId) && !/\.(?:m3u8|vtt)$/iu.test(fileName) && !/-init\.mp4$/iu.test(fileName)
     );
 }
+
+/** 配信が出力した HLS ファイル。保存先にある無関係なファイルは含めない。 */
+export function isHlsStreamFile(fileName: string): boolean {
+    return /^stream\d+(?:-[^/\\]*)?\.(?:m3u8|ts|m4s|mp4|vtt|tmp)(?:\.tmp)?$/iu.test(fileName);
+}

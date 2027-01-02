@@ -385,11 +385,16 @@ class StreamProfileManageModel implements IStreamProfileManageModel {
         // ストリーム先頭にしか出さず、後段 ffmpeg の `-c:v copy` で mp4 (fMP4) へ remux するときに
         // extradata を作れずヘッダを書けない (実測: 無しだと fMP4 出力が 0 byte、付けると 646 frames)。
         // 詳細は StreamArgsUtil.buildRigayaVideoArgs() のコメント参照
+        // パイプ入力は解析待ちを短くする。指定が無いとエンコーダと後段の ffmpeg がそれぞれ
+        // 既定の時間 (ffmpeg は 5 秒) だけ入力を読んでから出力を始める
+        // rigaya 系は --input-analyze 1 があっても probesize の byte 数を読み切るまで出力を始めないため小さくする。
+        // 放送波が HEVC のときは実行時に raiseHevcLiveInputProbesize() が引き上げる
+        const analyze = isFileInput ? '' : ' --input-analyze 1 --input-probesize 2000000';
         const encoderCmd =
-            `${bin} --avhw ${input} -c ${codec} --profile main --output-depth 8 ${quality} --repeat-headers ` +
+            `${bin} --avhw${analyze} ${input} -c ${codec} --profile main --output-depth 8 ${quality} --repeat-headers ` +
             `--vbr ${videoBitrate} --max-bitrate ${videoBitrate * 2} --gop-len 30${strictGop} --bframes 0 ` +
             `--output-res -2x${height}${sync} --audio-copy --output-format mpegts -o -`;
-        const ffmpegInput = `%FFMPEG% %DUALMONOMODE% -f mpegts -i pipe:0`;
+        const ffmpegInput = `%FFMPEG% %DUALMONOMODE% -f mpegts -analyzeduration 500000 -probesize 500000 -fflags nobuffer -i pipe:0`;
         const tag = codec === 'hevc' && (container === 'mp4' || container === 'hls') ? ' -tag:v hvc1' : '';
         const audioArgs =
             container === 'm2tsll'

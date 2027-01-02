@@ -1527,6 +1527,14 @@ export default abstract class BaseVideo extends Vue {
     }
 
     /**
+     * 直接再生の作り直しで再生位置と一時停止を引き継ぐか。ライブは新しい配信の先頭から再生する。
+     * @return boolean
+     */
+    protected shouldRestoreDirectPosition(): boolean {
+        return true;
+    }
+
+    /**
      * 画質一覧が無い直接再生を、再生位置・一時停止・音量・ミュート・再生速度を保って作り直す。
      * 再生位置は HTMLVideoElement のローカル時間 (currentTime) を使う。全体時間軸 (VirtualTimeline) は持たない映像だけが対象。
      * 完了 (loadedmetadata)・失敗・タイムアウトのいずれかで解決する。古い個体へは何もしない。
@@ -1537,12 +1545,18 @@ export default abstract class BaseVideo extends Vue {
         const before = current?.video as HTMLVideoElement | undefined;
         if (this.dp === null || before === undefined || this.canReloadDirectPlayback() === false) return Promise.resolve(false);
 
+        const restore = this.shouldRestoreDirectPosition();
+        // 前回の作り直しが失敗した映像は設定を引き継いでいないことがあるので、成功するまで最初の値を使う
+        const settings = this.pendingDirectSettings ?? { volume: before.volume, muted: before.muted, playbackRate: before.playbackRate };
+        this.pendingDirectSettings = settings;
         const snapshot = {
-            position: Number.isFinite(before.currentTime) && before.currentTime > 0 ? before.currentTime : 0,
-            paused: before.paused,
-            volume: before.volume,
-            muted: before.muted,
-            playbackRate: before.playbackRate,
+            position: restore && Number.isFinite(before.currentTime) && before.currentTime > 0 ? before.currentTime : 0,
+            paused: restore && before.paused,
+        };
+        const applySettings = (video: HTMLVideoElement): void => {
+            video.volume = settings.volume;
+            video.muted = settings.muted;
+            video.playbackRate = settings.playbackRate;
         };
 
         return new Promise<boolean>(resolve => {
@@ -1555,6 +1569,8 @@ export default abstract class BaseVideo extends Vue {
                 return;
             }
 
+            // 自動再生の可否はミュートで決まるため、読み込みを待たずに反映する
+            applySettings(next);
             let timer: number | undefined;
             const finish = (ok: boolean): void => {
                 if (timer !== undefined) window.clearTimeout(timer);
@@ -1568,9 +1584,8 @@ export default abstract class BaseVideo extends Vue {
                     finish(false);
                     return;
                 }
-                next.volume = snapshot.volume;
-                next.muted = snapshot.muted;
-                next.playbackRate = snapshot.playbackRate;
+                applySettings(next);
+                this.pendingDirectSettings = null;
                 if (snapshot.position > 0) next.currentTime = snapshot.position;
                 if (snapshot.paused === true) next.pause();
                 finish(true);
@@ -1583,6 +1598,30 @@ export default abstract class BaseVideo extends Vue {
     }
 
     private static readonly DIRECT_RELOAD_TIMEOUT_MS = 15_000;
+    private pendingDirectSettings: { volume: number; muted: boolean; playbackRate: number } | null = null;
+
+    /**
+     * 利用者の操作によらず再生を再開する。ブラウザーに拒否されたら再生ボタンの操作を案内する。
+     * DPlayer.play() は拒否を握りつぶすため、video.play() の結果を直接見る。
+     * @return Promise<boolean> 自動再生を拒否されたら false
+     */
+    public async resumeAutomatically(): Promise<boolean> {
+        const dp = this.dp as any;
+        if (dp === null) return true;
+        const video = dp.video as HTMLVideoElement;
+        try {
+            await video.play();
+        } catch (err) {
+            if (this.dp !== dp || dp.video !== video || (err as { name?: string } | null)?.name !== 'NotAllowedError') return true;
+            dp.pause(true);
+            dp.notice?.('自動再生がブロックされました。再生ボタンを押してください', 6000);
+
+            return false;
+        }
+        if (this.dp === dp && dp.video === video && video.paused === false) dp.play(true);
+
+        return true;
+    }
 
     /** 操作バーの再読み込みボタンを DPlayer の右アイコン先頭へ 1 つだけ置く (既存があれば再利用する) */
     private installPlayerRestartControl(): void {

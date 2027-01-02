@@ -1087,12 +1087,13 @@ class Fmp4Packager extends stream.Writable implements IFmp4Packager {
             isIndependent: state.currentSegmentParts.length === 0,
         };
 
+        if (!this.acceptLivePart(state.currentSegmentParts, part)) return;
         this.logGeneratedPart(role);
 
         state.currentSegmentParts.push(part);
         this.emit('trackPart', role, part);
 
-        if (state.currentSegmentParts.length >= this.partsPerSegment) {
+        if (this.shouldFinalizeSegment(state.currentSegmentParts)) {
             this.flushMultiTrackSegment(role, state);
         }
     }
@@ -1301,7 +1302,7 @@ class Fmp4Packager extends stream.Writable implements IFmp4Packager {
     }
 
     /**
-     * 確定した 1 パートを emit し、partsPerSegment 個貯まったらセグメントとして emit する
+     * 確定した 1 パートを即座に emit し、モードごとの時間・本数条件でセグメントを確定する
      */
     private emitPart(slot: Fmp4Packager.PartSlot): void {
         // ARIB 字幕 (ID3 timed metadata) はパート先頭の emsg box として多重化する。
@@ -1316,14 +1317,45 @@ class Fmp4Packager extends stream.Writable implements IFmp4Packager {
             isIndependent: this.currentSegmentParts.length === 0,
         };
 
+        if (!this.acceptLivePart(this.currentSegmentParts, part)) return;
         this.logGeneratedPart();
 
         this.currentSegmentParts.push(part);
         this.emit('part', part);
 
-        if (this.currentSegmentParts.length >= this.partsPerSegment) {
+        if (this.shouldFinalizeSegment(this.currentSegmentParts)) {
             this.flushSegment();
         }
+    }
+
+    /** 時間が進まない破損入力でも、未完成セグメントを無制限に蓄積しない。 */
+    private acceptLivePart(parts: Fmp4PackagerPart[], part: Fmp4PackagerPart): boolean {
+        if (this.halted) return false;
+        if (this.mode === 'recorded') return true;
+        const bytes = parts.reduce((sum, current) => sum + current.data.length, part.data.length);
+        if (
+            !Number.isFinite(part.duration) ||
+            part.duration < 0 ||
+            parts.length >= Fmp4Packager.MAX_LIVE_SEGMENT_PARTS ||
+            bytes > Fmp4Packager.MAX_BOX_SIZE
+        ) {
+            this.haltWithError('live fMP4 segment exceeded pending part limits or has invalid duration');
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * ライブは GOP の長さやフレーム間引きに左右されないよう、part の累積時間で閉じる。
+     * 録画済みは従来どおり partsPerSegment 個で閉じる。
+     */
+    private shouldFinalizeSegment(parts: Fmp4PackagerPart[]): boolean {
+        if (this.mode === 'recorded') {
+            return parts.length >= this.partsPerSegment;
+        }
+
+        return parts.reduce((duration, part) => duration + Math.max(0, part.duration), 0) >=
+            Fmp4Packager.MIN_LIVE_SEGMENT_DURATION_SECONDS;
     }
 
     /** encoded TS の相対字幕PTSを、最初に出力した映像partへ固定する */
@@ -1467,6 +1499,15 @@ class Fmp4Packager extends stream.Writable implements IFmp4Packager {
 
         this.halted = true;
         this.buffer = Buffer.alloc(0);
+        if (this.mode === 'live') {
+            this.currentSegmentParts = [];
+            this.slotQueue = [];
+            this.lastSlotByTrack.clear();
+            for (const state of this.mtTrackStates.values()) {
+                state.currentSegmentParts = [];
+                state.pendingSlot = null;
+            }
+        }
         this.log?.stream.error(`[Fmp4Packager] ${message}`);
         // Writable 標準の 'error' イベントは listener が無いと Node が例外を投げてプロセスを落とすため、
         // ストリーム全体を巻き込まないよう独自イベント名で通知するに留める
@@ -1483,6 +1524,8 @@ namespace Fmp4Packager {
 
     // 1 セグメントを構成するパート数の既定値
     export const DEFAULT_PARTS_PER_SEGMENT = 3;
+    export const MIN_LIVE_SEGMENT_DURATION_SECONDS = 1;
+    export const MAX_LIVE_SEGMENT_PARTS = 1024;
     // hls.js が ID3 として解釈する emsg の scheme_id_uri
     export const EMSG_SCHEME_ID_URI = 'https://aomedia.org/emsg/ID3';
     // MPEG-2 TS の PTS の周波数

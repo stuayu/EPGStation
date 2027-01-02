@@ -7,9 +7,14 @@ const test = require('node:test');
 const { createRequire } = require('node:module');
 const clientRequire = createRequire(path.resolve(__dirname, '../../client/package.json'));
 const ts = clientRequire('typescript');
+const helperSource = fs.readFileSync(path.resolve(__dirname, '../../client/src/util/HlsKeepAlive.ts'), 'utf8');
+const helperJs = ts.transpileModule(helperSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+const helperModule = { exports: {} };
+new Function('exports', 'module', helperJs)(helperModule.exports, helperModule);
+const { startHlsKeepAlive } = helperModule.exports;
 
 /** クライアントのクラスから、指定したメンバーだけを取り出して組み立てる */
-function extract(file, className, members, statics) {
+function extract(file, className, members, statics, deps = {}) {
     const source = fs.readFileSync(path.resolve(__dirname, '../../client/src', file), 'utf8');
     const tree = ts.createSourceFile('x.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
     const klass = tree.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === className);
@@ -17,7 +22,7 @@ function extract(file, className, members, statics) {
     const js = ts.transpileModule(`class ${className} { ${body.join('\n')} } ${statics} return ${className};`, {
         compilerOptions: { target: ts.ScriptTarget.ES2020 },
     }).outputText;
-    return new Function(js)();
+    return new Function(...Object.keys(deps), js)(...Object.values(deps));
 }
 
 test('終了済みの番組が返ったときは、放送中一覧をすぐ取り直さない', () => {
@@ -36,12 +41,13 @@ test('終了済みの番組が返ったときは、放送中一覧をすぐ取�
 });
 
 test('録画 HLS の keep が 404 なら配信の消失を一度だけ通知する', async t => {
-    t.mock.timers.enable({ apis: ['setInterval'] });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const State = extract(
         'model/state/recorded/streaming/RecordedHLSStreamingVideoState.ts',
         'RecordedHLSStreamingVideoState',
         ['start', 'setOnStreamLost'],
         'RecordedHLSStreamingVideoState.KEEP_INTERVAL = 10; RecordedHLSStreamingVideoState.REQUEST_TIMEOUT_MS = 1;',
+        { startHlsKeepAlive },
     );
     const view = new State();
     let status = 500;

@@ -651,3 +651,25 @@ test('先行量が下がらなくても、比例計算した停止時間 (pauseT
         await model.stop();
     });
 });
+
+test('起動前に正常終了した短い録画 HLS は管理下に残り末尾を取得できる', async () => {
+    await withStubbedFfprobe(async () => {
+        const streamFilePath = fs.mkdtempSync(path.join(os.tmpdir(), 'epg-recorded-short-'));
+        const { model, processManager, hlsMemoryStore } = makeModel({ streamFilePath });
+        const create = processManager.create;
+        processManager.create = async option => { const child = await create(option); child.exitCode = 0; return child; };
+        model.setOption({ videoFileId: 1, playPosition: 0, cmd: '%FFMPEG% -i pipe:0 -movflags empty_moov+default_base_moof+frag_keyframe -f mp4 pipe:1' }, 0);
+        const StreamManager = require('../../dist/model/service/stream/manager/StreamManageModel').default;
+        const Execution = require('../../dist/model/ExecutionManagementModel').default;
+        const manager = new StreamManager(logger, new Execution(logger), socketIO, {});
+        const id = await manager.start(model);
+        assert.equal(manager.getStreamInfos().length, 1);
+        hlsMemoryStore.setInit(id, Buffer.from('init'));
+        hlsMemoryStore.addSegment(id, Buffer.from('tail'), 1);
+        assert.match(hlsMemoryStore.getPlaylist(id), /#EXT-X-ENDLIST/);
+        assert.deepEqual(hlsMemoryStore.getSegment(id, 0), Buffer.from('tail'));
+        await manager.stop(id);
+        assert.equal(hlsMemoryStore.has(id), false);
+        fs.rmSync(streamFilePath, { recursive: true, force: true });
+    });
+});

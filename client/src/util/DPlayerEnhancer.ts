@@ -1,9 +1,6 @@
 import { DPlayerType } from 'dplayer';
 import * as apid from '../../../api';
-import {
-    getDPlayerAudioValue,
-    selectAudioTrackIndex,
-} from '../../../src/util/DPlayerAudioTrackUtil';
+import { getDPlayerAudioValue, selectAudioTrackIndex } from '../../../src/util/DPlayerAudioTrackUtil';
 import { isAudioTrackSwitcherVisible } from '../../../src/util/AudioTrackSwitcherUtil';
 
 /**
@@ -39,6 +36,8 @@ namespace DPlayerEnhancer {
         tracks: apid.VideoAudioTrack[];
         // 現在選択中のトラック指定子
         current: apid.AudioTrackSpecifier;
+        // 切替中の目標
+        pending?: apid.AudioTrackSpecifier;
         // 選択時に呼ばれる。切替に失敗した場合は例外を投げる
         onSelect: (track: apid.AudioTrackSpecifier) => Promise<void>;
     }
@@ -114,9 +113,7 @@ namespace DPlayerEnhancer {
      */
     export const ensureSpeedCurrent = (dp: any): void => {
         const templateItems = dp?.template?.speedItem;
-        const items: HTMLElement[] = Array.isArray(templateItems)
-            ? templateItems
-            : Array.from(dp?.container?.querySelectorAll('.dplayer-setting-speed-item') ?? []);
+        const items: HTMLElement[] = Array.isArray(templateItems) ? templateItems : Array.from(dp?.container?.querySelectorAll('.dplayer-setting-speed-item') ?? []);
         if (items.length === 0) {
             return;
         }
@@ -151,11 +148,7 @@ namespace DPlayerEnhancer {
                     const outputCanvases = [renderer.getViewCanvas?.(), renderer.getRawCanvas?.()].filter(
                         (canvas): canvas is HTMLCanvasElement => canvas !== null && typeof canvas !== 'undefined',
                     );
-                    if (
-                        video.videoWidth <= 0 ||
-                        video.videoHeight <= 0 ||
-                        outputCanvases.some(canvas => canvas.width <= 0 || canvas.height <= 0)
-                    ) {
+                    if (video.videoWidth <= 0 || video.videoHeight <= 0 || outputCanvases.some(canvas => canvas.width <= 0 || canvas.height <= 0)) {
                         return false;
                     }
 
@@ -266,27 +259,29 @@ namespace DPlayerEnhancer {
      * @param option: AudioTrackSwitchOption
      * @param track: apid.VideoAudioTrack
      */
-    const selectAudioTrack = async (
-        dp: any,
-        panel: HTMLElement,
-        option: AudioTrackSwitchOption,
-        track: apid.VideoAudioTrack,
-    ): Promise<void> => {
-        if (track.track === option.current) {
+    const selectAudioTrack = async (dp: any, panel: HTMLElement, option: AudioTrackSwitchOption, track: apid.VideoAudioTrack): Promise<void> => {
+        // 切替中は目標の音声と比べる (元の音声へ戻す操作を無視しない)
+        if (track.track === (option.pending ?? option.current)) {
             return;
         }
+        option.pending = track.track;
 
         dp?.notice?.(`音声を ${track.name} に切り替えています…`, -1);
 
         try {
             await option.onSelect(track.track);
         } catch (err) {
+            // 後の操作に置き換えられた切替は、失敗として表示しない
+            if (err instanceof Error && err.message.includes('Superseded')) return;
+            if (option.pending === track.track) option.pending = undefined;
             console.error(err);
             dp?.notice?.('音声の切り替えに失敗しました', 3000);
 
             return;
         }
 
+        if (option.pending !== track.track) return;
+        option.pending = undefined;
         option.current = track.track;
         syncAudioCurrentItems(panel, option);
         updateAudioValueLabel(dp, option.tracks, track.track);
@@ -316,10 +311,7 @@ namespace DPlayerEnhancer {
      * @param duration: number 動画全体の長さ (秒)。0 以下なら空配列を返す
      * @return DPlayerType.HighlightItem[]
      */
-    export const buildChapterHighlights = (
-        chapters: apid.VideoChapter[],
-        duration: number,
-    ): DPlayerType.HighlightItem[] => {
+    export const buildChapterHighlights = (chapters: apid.VideoChapter[], duration: number): DPlayerType.HighlightItem[] => {
         if (duration <= 0) {
             return [];
         }

@@ -1,4 +1,5 @@
 import * as apid from '../../../api';
+import { getAudioTrackPosition } from '../../../src/util/AudioTrackSwitchDecision';
 import { applyAudioTrackWithRetry } from '../../../src/util/AudioTrackApplyUtil';
 
 /**
@@ -24,20 +25,11 @@ namespace HlsAudioTrackUtil {
 
     /**
      * 音声トラック指定子が副音声 (レンディション index 1) を指すか判定する
-     * 'sub' / 音声 ES インデックス '1' を副音声とみなす ('main' / '0' / それ以外は主音声)
+     * 'sub' と 2 本目以降を副音声とみなす (配信では 2 本目に選んだ音声が入る)
      * @param track: apid.AudioTrackSpecifier
      * @return boolean
      */
-    export const isSecondaryAudioTrack = (track: apid.AudioTrackSpecifier): boolean => {
-        if (track === 'sub') {
-            return true;
-        }
-        if (track === 'main') {
-            return false;
-        }
-
-        return Number.parseInt(track, 10) === 1;
-    };
+    export const isSecondaryAudioTrack = (track: apid.AudioTrackSpecifier): boolean => getAudioTrackPosition(track) >= 1;
 
     /**
      * 音声トラック指定子をレンディションの index へ変換する

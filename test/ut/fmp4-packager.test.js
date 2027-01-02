@@ -291,7 +291,7 @@ function makeMultiTrackFragment(tracksSpec) {
 /**
  * 1 映像 (trackId=1) + audioCount 本の音声 (trackId=2,3,...) の moov + N フラグメントを作る
  */
-function makeMultiTrackStream(audioCount, fragmentCount = 2) {
+function makeMultiTrackStream(audioCount, fragmentCount = 2, secondsPerPart = 1) {
     const tracks = [{ trackId: 1, timescale: TIMESCALE, mediaType: 'vide' }];
     for (let i = 0; i < audioCount; i++) {
         tracks.push({ trackId: 2 + i, timescale: 48000, mediaType: 'soun' });
@@ -302,7 +302,7 @@ function makeMultiTrackStream(audioCount, fragmentCount = 2) {
     for (let f = 0; f < fragmentCount; f++) {
         const spec = tracks.map((t, i) => ({
             trackId: t.trackId,
-            tfdt: f * (t.mediaType === 'vide' ? TIMESCALE : 48000),
+            tfdt: f * secondsPerPart * (t.mediaType === 'vide' ? TIMESCALE : 48000),
             sampleSizes: [20 + i, 21 + i],
             fill: 0x10 * (i + 1) + f,
         }));
@@ -375,6 +375,42 @@ test('multiTrack のロールごとの mdat 合計バイト数が入力のサン
     }
 });
 
+test('ライブ単一トラックは合計 1 秒の part でセグメントを確定する', async () => {
+    const packager = new Fmp4Packager();
+    const segments = [];
+    packager.on('segment', segment => segments.push(segment));
+    packager.write(makeFtyp());
+    packager.write(makeMoov());
+    // GOP の part が各 0.5 秒。次の moof 到着で前の part の duration が確定する。
+    for (const tfdt of [0, 45000, 90000]) {
+        packager.write(makeMoof(tfdt));
+        packager.write(makeMdat());
+    }
+
+    assert.equal(segments.length, 1);
+    assert.equal(segments[0].duration, 1);
+    assert.equal(segments[0].parts.length, 2);
+    packager.destroy();
+});
+
+test('ライブ multiTrack は各ロールで累積 1 秒に達したらセグメントを確定する', async () => {
+    const { chunks } = makeMultiTrackStream(2, 3);
+    const packager = new Fmp4Packager();
+    const segments = [];
+    packager.on('trackSegment', (role, segment) => segments.push({ role, segment }));
+    for (const chunk of chunks) packager.write(chunk);
+
+    assert.deepEqual(
+        segments.map(item => item.role).sort(),
+        ['audio0', 'audio0', 'audio1', 'audio1', 'video', 'video'],
+    );
+    for (const item of segments) {
+        assert.equal(item.segment.duration, 1);
+        assert.equal(item.segment.parts.length, 1);
+    }
+    packager.destroy();
+});
+
 test('multiTrack でも emsg (ARIB 字幕) は video ロールのパートにのみ載る', async () => {
     const { chunks } = makeMultiTrackStream(2, 2);
     const packager = new Fmp4Packager({ partsPerSegment: 1 });
@@ -439,7 +475,7 @@ test('ftyp + moov を init セグメントとして通知する', async () => {
 });
 
 test('moof + mdat をパートにまとめ、tfdt の差分から継続時間を求める', async () => {
-    const { events } = await run([makeFtyp(), makeMoov(), ...makeParts(3, 2)]);
+    const { events } = await run([makeFtyp(), makeMoov(), ...makeParts(3, 2)], { mode: 'recorded' });
 
     assert.equal(events.part.length, 3);
     // 先頭 2 つは次のパートの tfdt との差 (2 秒) から確定する
@@ -455,7 +491,7 @@ test('moof + mdat をパートにまとめ、tfdt の差分から継続時間を
 });
 
 test('partsPerSegment ごとにセグメントを確定させる', async () => {
-    const { events } = await run([makeFtyp(), makeMoov(), ...makeParts(4)], { partsPerSegment: 2 });
+    const { events } = await run([makeFtyp(), makeMoov(), ...makeParts(4)], { partsPerSegment: 2, mode: 'recorded' });
 
     assert.equal(events.segment.length, 2);
     for (const segment of events.segment) {
@@ -466,14 +502,14 @@ test('partsPerSegment ごとにセグメントを確定させる', async () => {
 });
 
 test('端数のセグメントもストリーム終端で出力する', async () => {
-    const { events } = await run([makeFtyp(), makeMoov(), ...makeParts(3)], { partsPerSegment: 2 });
+    const { events } = await run([makeFtyp(), makeMoov(), ...makeParts(3)], { partsPerSegment: 2, mode: 'recorded' });
 
     assert.equal(events.segment.length, 2);
     assert.equal(events.segment[1].parts.length, 1);
 });
 
 test('partsPerSegment の指定が不正なら既定値を使う', async () => {
-    const { events } = await run([makeFtyp(), makeMoov(), ...makeParts(3)], { partsPerSegment: 0 });
+    const { events } = await run([makeFtyp(), makeMoov(), ...makeParts(3)], { partsPerSegment: 0, mode: 'recorded' });
 
     // 既定は 3 パートで 1 セグメント
     assert.equal(events.segment.length, 1);
@@ -590,7 +626,7 @@ test('分割して届いた box を組み立て直す', async () => {
         chunks.push(whole.subarray(i, i + 7));
     }
 
-    const { events } = await run(chunks, { partsPerSegment: 2 });
+    const { events } = await run(chunks, { partsPerSegment: 2, mode: 'recorded' });
 
     assert.equal(events.init.length, 1);
     assert.equal(events.part.length, 2);
@@ -647,4 +683,43 @@ test('moof を伴わない mdat は破棄する', async () => {
         logs.some(message => message.includes('mdat')),
         true,
     );
+});
+
+test('ライブで tfdt が進まない入力を打ち切り未完成セグメントを無制限に蓄積しない', async () => {
+    const { events } = await run([makeFtyp(), makeMoov(), ...makeParts(1030, 0)], { mode: 'live' });
+    assert.equal(events.halted.length, 1);
+    assert.ok(events.part.length <= 1024);
+    assert.equal(events.segment.length, 0);
+});
+
+test('複数音声ライブでも tfdt 無進行を打ち切り、録画の本数確定は維持する', async () => {
+    const { chunks } = makeMultiTrackStream(2, 1030, 0);
+    const live = await run(chunks, { mode: 'live' });
+    assert.equal(live.events.halted.length, 1);
+    assert.ok(live.events.trackPart.length <= 3 * 1024);
+    const recorded = await run([makeFtyp(), makeMoov(), ...makeParts(4, 0)], { mode: 'recorded', partsPerSegment: 2 });
+    assert.equal(recorded.events.halted.length, 0);
+    assert.equal(recorded.events.segment.length, 2);
+});
+
+
+test('ライブの未完成セグメントはバイト上限でも停止し巨大なゼロ時間パートを蓄積しない', () => {
+    const packager = new Fmp4Packager({ mode: 'live' });
+    const halted = [];
+    let parts = 0;
+    packager.on('halted', reason => halted.push(reason));
+    packager.on('part', () => parts++);
+    const data = Buffer.alloc(20 * 1024 * 1024);
+    for (let i = 0; i < 30; i++) packager.emitPart({ buf: data, duration: 0, tfdt: 0, timescale: TIMESCALE, trackId: 1 });
+    assert.equal(halted.length, 1);
+    assert.ok(parts * data.length <= 512 * 1024 * 1024);
+    assert.equal(packager.currentSegmentParts.length, 0);
+    packager.destroy();
+});
+
+test('ライブの正常EOFは1秒未満の末尾も従来どおり一度だけ確定する', async () => {
+    const { events } = await run([makeFtyp(), makeMoov(), ...makeParts(3, 0.267)], { mode: 'live' });
+    assert.equal(events.halted.length, 0);
+    assert.equal(events.segment.length, 1);
+    assert.ok(Math.abs(events.segment[0].duration - 0.801) < 1e-6);
 });

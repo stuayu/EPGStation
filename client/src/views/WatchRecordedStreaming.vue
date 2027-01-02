@@ -108,6 +108,7 @@ import type { RouteLocationNormalized as Route, NavigationGuardNext } from 'vue-
 import backgroundAudioSession from '@/platform/BackgroundAudioSession';
 import { buildAudioPath } from '@/platform/backgroundAudioUtils';
 import { BACKGROUND_AUDIO_PLACEHOLDER_TEXT, nextVideoSuspended } from '@/platform/backgroundAudioVideoUtils';
+import { getSelectedAudioTrack, onAudioTrackSelected, publishAudioTrack, setResumePaused } from '@/components/video/native/NativeResumeIntent';
 import * as apid from '../../../api';
 import { isRequestedPlayPositionInRange, parseRequestedPlayPosition } from '@/components/video/ResumePositionUtil';
 
@@ -138,12 +139,17 @@ class WatchRecordedStreaming extends Vue {
     public videoReloadCount: number = 0;
     private stopResumeVideoListener: (() => void) | null = null;
     private stopAudioOnlyListener: (() => void) | null = null;
+    private stopAudioTrackListener: (() => void) | null = null;
+    // ルートが変わるたびに増やす。前の視聴の非同期結果を捨てるために使う
+    private routeGeneration = 0;
+    private lastPlaybackPosition: number | null = null;
 
     /**
      * ネイティブが背景音声へ切り替えて映像ストリームを止めているか。
      * true の間は VideoContainer を破棄して、接続・プレイヤーを解放しておく
      */
     public isVideoSuspended: boolean = false;
+    private pausedBeforeBackground: boolean = false;
 
     /** 映像の代わりに出す案内文 */
     public backgroundAudioPlaceholderText: string = BACKGROUND_AUDIO_PLACEHOLDER_TEXT;
@@ -374,9 +380,13 @@ class WatchRecordedStreaming extends Vue {
     public created(): void {
         this.stopAudioOnlyListener = backgroundAudioSession.onAudioOnlyStarted(this.onAudioOnlyStarted);
         this.stopResumeVideoListener = backgroundAudioSession.onResumeVideo(this.onResumeVideo);
+        this.stopAudioTrackListener = onAudioTrackSelected(() => this.registerBackgroundAudio());
     }
 
     public beforeUnmount(): void {
+        this.routeGeneration++;
+        this.stopAudioTrackListener?.();
+        this.stopAudioTrackListener = null;
         void this.teardownDataBroadcasting();
         backgroundAudioSession.clear();
         this.stopResumeVideoListener?.();
@@ -390,6 +400,7 @@ class WatchRecordedStreaming extends Vue {
      * VideoContainer を v-if で外して接続・プレイヤー・タイマーを解放し、データ放送も破棄する
      */
     public onAudioOnlyStarted(): void {
+        this.pausedBeforeBackground = (this.$refs.videoContainer as { isPausedByUser?: () => boolean } | undefined)?.isPausedByUser?.() === true;
         this.isVideoSuspended = nextVideoSuspended(this.isVideoSuspended, 'audioOnlyStarted');
         void this.teardownDataBroadcasting();
     }
@@ -400,7 +411,9 @@ class WatchRecordedStreaming extends Vue {
      * VideoContainer を再生成して接続し直す
      * @param event: { positionSec?: number }
      */
-    public onResumeVideo(event: { positionSec?: number }): void {
+    public onResumeVideo(event: { positionSec?: number; paused?: boolean }): void {
+        setResumePaused(event?.paused === true || this.pausedBeforeBackground);
+        this.pausedBeforeBackground = false;
         this.isVideoSuspended = nextVideoSuspended(this.isVideoSuspended, 'resumeVideo');
         if (this.videoParam === null) {
             return;
@@ -416,6 +429,7 @@ class WatchRecordedStreaming extends Vue {
      * @param event: { position: number; duration: number }
      */
     public onPlaybackPosition(event: { position: number; duration: number }): void {
+        this.lastPlaybackPosition = event.position;
         backgroundAudioSession.updatePosition(event.position);
     }
 
@@ -428,8 +442,9 @@ class WatchRecordedStreaming extends Vue {
         }
         backgroundAudioSession.setContext({
             kind: 'recorded',
-            audioPath: buildAudioPath('recorded', this.videoParam.videoFileId, 'main', 128),
-            positionSec: this.videoParam.playPosition ?? 0,
+            audioPath: buildAudioPath('recorded', this.videoParam.videoFileId, getSelectedAudioTrack(), 128),
+            // 音声の切替で登録し直しても、開始位置へ戻さない
+            positionSec: this.lastPlaybackPosition ?? this.videoParam.playPosition ?? 0,
             title: this.displayInfo.name,
             subtitle: this.displayInfo.channelName,
         });
@@ -439,6 +454,9 @@ class WatchRecordedStreaming extends Vue {
     public onUrlChange(): void {
         // 動画が作り直されるため、先にデータ放送を破棄しておく (再セットアップは新しい video の canplay を待つ)
         void this.teardownDataBroadcasting();
+        const routeGeneration = ++this.routeGeneration;
+        publishAudioTrack(null);
+        this.lastPlaybackPosition = null;
 
         // 番組情報とコメントは動画の切り替えのたびに取り直す
         this.infoState.clear();
@@ -465,6 +483,7 @@ class WatchRecordedStreaming extends Vue {
                 this.showStreamingError('録画視聴パラメータが不正です。ページを再読み込みして、録画一覧から選び直してください。');
             } else {
                 const target = await this.validateRecordedTarget(recordedId, videoFileId);
+                if (routeGeneration !== this.routeGeneration) return;
                 if (target.valid === false) {
                     this.showStreamingError(
                         target.kind === 'recorded'
@@ -481,6 +500,7 @@ class WatchRecordedStreaming extends Vue {
                     // 範囲外・長さ不明の position は無視する (WatchRecorded と同じ規則)
                     const duration = requestedPosition === null ? 0 : await this.videoApiModel.getDuration(videoFileId).catch(() => 0);
                     const requestedPlayPosition = requestedPosition !== null && isRequestedPlayPositionInRange(requestedPosition, duration) ? requestedPosition : null;
+                    if (routeGeneration !== this.routeGeneration) return;
 
                     if (streamingType === 'hls') {
                         this.videoParam = {

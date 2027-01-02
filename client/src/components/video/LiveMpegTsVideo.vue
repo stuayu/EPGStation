@@ -25,7 +25,7 @@ import * as apid from '../../../../api';
 import ProgramAudioTrackUtil from '../../../../src/util/ProgramAudioTrackUtil';
 import { shouldPreservePausedPlayback } from '../../../../src/util/PlaybackPauseIntentUtil';
 import { shouldAutoplayPlayback } from '../../../../src/util/PlaybackAutoplayUtil';
-import { decideAudioTrackSwitch } from '../../../../src/util/AudioTrackSwitchDecision';
+import { decideAudioTrackSwitch, getAudioTrackPosition, resolveStreamAudioTrackSpecifier } from '../../../../src/util/AudioTrackSwitchDecision';
 import { destroyDeferredDPlayerMediaBackend, takeDPlayerMediaBackendDestroy } from '../../../../src/util/MpegTsLifecycleUtil';
 
 @Component({})
@@ -66,6 +66,7 @@ class LiveMpegTsVideo extends BaseVideo {
     private audioTrackUpdateGeneration = 0;
     private autoBufferState = createAutoLiveBufferState(Date.now());
     private autoBufferTimer: ReturnType<typeof setInterval> | undefined;
+    private hasLivePlayed = false; // 起動中の読み込み待ちは停滞に数えない
 
     private getLiveBufferConfig() {
         const profile = container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile;
@@ -73,10 +74,15 @@ class LiveMpegTsVideo extends BaseVideo {
     }
 
     protected onWaiting(): void {
-        if (container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile === 'auto') {
+        if (this.hasLivePlayed && container.get<ISettingStorageModel>('ISettingStorageModel').getSavedValue().liveBufferProfile === 'auto') {
             this.autoBufferState = transitionAutoLiveBufferState(this.autoBufferState, 'waiting', Date.now());
         }
         super.onWaiting();
+    }
+
+    protected onPlaying(): void {
+        this.hasLivePlayed = true;
+        super.onPlaying();
     }
 
     private startAutoBufferTimer(): void {
@@ -185,6 +191,7 @@ class LiveMpegTsVideo extends BaseVideo {
      * video 再生初期設定
      */
     protected initVideoSetting(): void {
+        this.hasLivePlayed = false;
         if (this.containerElement === null) {
             return;
         }
@@ -296,6 +303,8 @@ class LiveMpegTsVideo extends BaseVideo {
         if (originalInitMSE === null) return;
 
         dp.initMSE = (video: HTMLVideoElement, type: string): void => {
+            // 作り直し直後の読み込み待ちは、自動バッファの停滞に数えない
+            this.hasLivePlayed = false;
             if (type === 'mpegts') dp.options.pluginOptions.mpegts.config = this.getLiveBufferConfig();
             // 3 回以上の連続切替では、現在の切替に不要になった旧側を先に回収する。
             // 旧保持を積み上げると streamProcessNum (既定4) を消費するため、保持は1本に制限する。
@@ -466,7 +475,7 @@ class LiveMpegTsVideo extends BaseVideo {
      * @return string
      */
     private createStreamUrl(mode: number, audioTrack: apid.AudioTrackSpecifier): string {
-        const track = this.isEmbeddedAudioSwitchMode(mode) === true || LiveMpegTsVideo.isSecondaryAudioTrack(audioTrack) === false ? 'all' : audioTrack;
+        const track = resolveStreamAudioTrackSpecifier(audioTrack, this.isEmbeddedAudioSwitchMode(mode));
 
         const url = `${window.location.origin}${Util.getSubDirectory()}/api/streams/live/${this.channelId}/m2tsll?mode=${mode}&audioTrack=${encodeURIComponent(track)}`;
 
@@ -529,20 +538,11 @@ namespace LiveMpegTsVideo {
 
     /**
      * 音声トラック指定子が副音声 (mpegts.js の switchSecondaryAudio() 相当) を指すか判定する
-     * 'sub' / 音声 ES インデックス '1' を副音声とみなす ('main' / インデックス '0' / それ以外は主音声)
+     * 'sub' と 2 本目以降を副音声とみなす (配信では 2 本目に選んだ音声が入る)
      * @param track: apid.AudioTrackSpecifier
      * @return boolean
      */
-    export const isSecondaryAudioTrack = (track: apid.AudioTrackSpecifier): boolean => {
-        if (track === 'sub') {
-            return true;
-        }
-        if (track === 'main') {
-            return false;
-        }
-
-        return Number.parseInt(track, 10) === 1;
-    };
+    export const isSecondaryAudioTrack = (track: apid.AudioTrackSpecifier): boolean => getAudioTrackPosition(track) >= 1;
 
     // 番組情報から音声トラックを求められなかったときに出す 2 択 (二か国語放送のデュアルモノラル前提)
     export const FALLBACK_AUDIO_TRACKS: apid.VideoAudioTrack[] = [

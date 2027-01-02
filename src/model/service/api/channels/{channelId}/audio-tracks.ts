@@ -7,12 +7,10 @@ export const get: Operation = async (req, res) => {
     const scheduleApiModel = container.get<IScheduleApiModel>('IScheduleApiModel');
 
     try {
-        const tracks = await scheduleApiModel.getLiveAudioTracks(
+        const info = await scheduleApiModel.getLiveAudioTrackInfo(
             api.parseRequestParamInt(req.params.channelId, 'channelId'),
         );
-        api.responseJSON(res, 200, {
-            tracks: tracks,
-        });
+        api.responseJSON(res, 200, info);
     } catch (err: unknown) {
         api.responseServerError(res, api.getErrorMessage(err));
     }
@@ -22,7 +20,7 @@ get.apiDoc = {
     summary: 'ライブ視聴の音声トラック一覧',
     tags: ['channels'],
     description:
-        '指定した放送局で今放送中の番組の音声トラック一覧を取得する。二か国語放送 (デュアルモノラル) は主音声・副音声の 2 件へ展開される。切り替えるものが無い場合 (通常のステレオ放送・番組情報なし) は空配列を返す。返ってきた track の値をストリーム API の audioTrack へ渡す',
+        '指定した放送局で今放送中の番組の音声トラック一覧を取得する。二か国語放送 (デュアルモノラル) は主音声・副音声の 2 件へ展開される。切り替えるものが無い場合 (通常のステレオ放送・番組情報なし) は空配列を返す。known は音声情報を取得できたときだけ true。返ってきた track の値をストリーム API の audioTrack へ渡す',
     parameters: [
         {
             $ref: '#/components/parameters/PathChannelId',

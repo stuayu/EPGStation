@@ -168,6 +168,10 @@ class EncodeProcessManageModel implements IEncodeProcessManageModel {
             }
         }
 
+        if (useShell === true && process.platform === 'win32') {
+            shellCmd = ProcessUtil.normalizeCmdPipelineExecutables(shellCmd);
+        }
+
         // ここで初めて %INPUT% / %OUTPUT% が実引数へ置換される。
         // 配信側で置換前 cmd をログに出すと、実際の spawn と異なる文字列になり
         // 原因調査を誤らせるため、生成直前の実コマンドだけを記録する。

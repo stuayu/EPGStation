@@ -5,12 +5,13 @@ import IRecordedApiModel from '../../../api/recorded/IRecordedApiModel';
 import IVideoApiModel from '../../../api/video/IVideoApiModel';
 import IRecordedHLSStreamingVideoState from './IRecordedHLSStreamingVideoState';
 import RecordedStreamingVideoState from './RecordedStreamingVideoState';
+import { startHlsKeepAlive } from '../../../../util/HlsKeepAlive';
 
 @injectable()
 class RecordedHLSStreamingVideoState extends RecordedStreamingVideoState implements IRecordedHLSStreamingVideoState {
     private streamApiModel: IStreamApiModel;
     private streamId: apid.StreamId | null = null;
-    private keepTimerId: ReturnType<typeof setTimeout> | undefined;
+    private stopKeepAlive: (() => void) | undefined;
 
     private isStarting: boolean = false;
     private onStreamLost: (() => void) | null = null;
@@ -59,26 +60,10 @@ class RecordedHLSStreamingVideoState extends RecordedStreamingVideoState impleme
             throw err;
         }
 
-        // Keep the captured allocation only; a slow request must not pile up or keep its successor.
         const id = this.streamId;
-        let keepInFlight = false;
-        this.keepTimerId = setInterval(async () => {
-            if (id === null || id !== this.streamId || keepInFlight) return;
-            keepInFlight = true;
-            try {
-                await this.streamApiModel.keep(id);
-            } catch (error) {
-                console.error(error);
-                // 画面ロックなどで keep が途切れるとサーバは配信を止める。作り直し済みの古い id は無視する
-                if (id === this.streamId && (error as { response?: { status?: number } } | null)?.response?.status === 404) {
-                    clearInterval(this.keepTimerId);
-                    this.keepTimerId = undefined;
-                    this.onStreamLost?.();
-                }
-            } finally {
-                keepInFlight = false;
-            }
-        }, RecordedHLSStreamingVideoState.KEEP_INTERVAL * 1000);
+        this.stopKeepAlive = startHlsKeepAlive(this.streamApiModel, id, () => {
+            if (id === this.streamId) this.onStreamLost?.();
+        });
     }
 
     /**
@@ -86,10 +71,8 @@ class RecordedHLSStreamingVideoState extends RecordedStreamingVideoState impleme
      * @return Promise<void>
      */
     public async stop(): Promise<void> {
-        if (typeof this.keepTimerId !== 'undefined') {
-            clearInterval(this.keepTimerId);
-            this.keepTimerId = undefined;
-        }
+        this.stopKeepAlive?.();
+        this.stopKeepAlive = undefined;
 
         const id = this.streamId;
         this.streamId = null;
@@ -122,8 +105,8 @@ class RecordedHLSStreamingVideoState extends RecordedStreamingVideoState impleme
      * ストリームが有効になったか
      * @return Promise<boolean> true で有効
      */
-    public async isEnabled(): Promise<boolean> {
-        const info = await this.streamApiModel.getStreamInfo(true);
+    public async isEnabled(signal?: AbortSignal): Promise<boolean> {
+        const info = await this.streamApiModel.getStreamInfo(true, signal);
 
         for (const item of info.items) {
             if (item.streamId === this.streamId && item.isEnable === true) {

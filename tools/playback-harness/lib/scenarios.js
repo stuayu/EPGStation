@@ -24,6 +24,7 @@ const uiFlows = require('./ui-flows');
 const iosHevcAudio = require('./ios-hevc-audio');
 const failover = require('./failover');
 const nativePlayer = require('./native-player');
+const liveHlsBuffer = require('./live-hls-buffer');
 const {
     evaluatePlaybackStability,
     evaluatePlaybackFrames,
@@ -531,6 +532,7 @@ module.exports = {
     'watch-history-flow': uiFlows.watchHistoryFlow,
     'container-switch': uiFlows.containerSwitch,
     'live-original': uiFlows.liveOriginal,
+    'live-hls-buffer': liveHlsBuffer,
     'live-failover': failover.liveFailover,
     'recording-failover': failover.recordingFailover,
     'offline-hevc': uiFlows.offlineHevc,

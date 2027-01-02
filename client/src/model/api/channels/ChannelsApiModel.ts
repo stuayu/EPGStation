@@ -22,9 +22,13 @@ export default class ChannelsApiModel implements IChannelsApiModel {
      * @param channelId: apid.ChannelId
      * @return Promise<apid.VideoAudioTrack[]>
      */
-    public async getLiveAudioTracks(channelId: apid.ChannelId): Promise<apid.VideoAudioTrack[]> {
-        const result = await this.repository.get(`/channels/${channelId}/audio-tracks`);
+    public async getLiveAudioTracks(channelId: apid.ChannelId, signal?: AbortSignal): Promise<apid.VideoAudioTrack[]> {
+        return (await this.getLiveAudioTrackInfo(channelId, signal)).tracks;
+    }
 
-        return result.data.tracks;
+    public async getLiveAudioTrackInfo(channelId: apid.ChannelId, signal?: AbortSignal): Promise<apid.VideoAudioTracks> {
+        const result = await this.repository.get(`/channels/${channelId}/audio-tracks`, { signal });
+
+        return result.data;
     }
 }

@@ -119,6 +119,8 @@ import {
     captureNativeFrame,
     getNativeStats,
     loadNativePlayer,
+    getNativeClock,
+    onNativePlayerPictureInPicture,
     NativePlayerClock,
     NativePlayerStats,
     NativePlayerError,
@@ -152,6 +154,7 @@ import {
     resolveNativeCurrentQualityMode,
     resolveNativePlaybackDuration,
     resolveNativePlaybackPosition,
+    resolveNativeClockTotalDuration,
     resolveNativeShowPauseIcon,
     resolveNativeToggleAction,
     resolveWantsPlaybackAfterClock,
@@ -174,7 +177,10 @@ import type { DataBroadcastingConnectParam } from '@/util/DataBroadcastingManage
 import { createAribb24Options } from '@/util/Aribb24Options';
 import { composeNativeCapture } from './native/NativeCapture';
 import { markRaw } from 'vue';
-import type { PluginListenerHandle } from '@capacitor/core';
+import NativeSubscriptions from './native/NativeSubscriptions';
+import NativeLiveReconnect from './native/NativeLiveReconnect';
+import releaseNativePlayerForReload from './native/NativeReloadRelease';
+import { consumeResumePaused, publishAudioTrack, resolveIntentAtHidden } from './native/NativeResumeIntent';
 import { Component, Prop, Vue, Watch, toNative } from 'vue-facing-decorator';
 
 /** 現在読み込んでいる配信の種別。original の NO_DECODER だけ m2tsll へ切り替える判定に使う */
@@ -492,7 +498,9 @@ class NativeVideo extends Vue {
         if (this.audioTrack === index) return;
         const generation = this.generation;
         void selectNativeAudioTrack(index).then(() => {
-            if (!this.isStale(generation)) this.audioTrack = index;
+            if (this.isStale(generation)) return;
+            this.audioTrack = index;
+            publishAudioTrack(index);
         }).catch(error => console.error(error));
     }
 
@@ -559,7 +567,7 @@ class NativeVideo extends Vue {
     private generation = 0;
     private rectTracker: NativeRectTracker | null = null;
     private statsTimerId: number | null = null;
-    private listenerHandles: PluginListenerHandle[] = [];
+    private subscriptions: NativeSubscriptions | null = null;
     private danmakuRenderer: NativeDanmakuRenderer | null = null;
     private commentClient: JikkyoCommentClient | null = null;
     private liveJikkyoErrorShown = false;
@@ -601,11 +609,26 @@ class NativeVideo extends Vue {
     private lastClockPosition: number | null = null;
     // 利用者が一時停止していない (再生を求めている) か。clock の一時停止報告で false になる
     private wantsPlayback = true;
+    // clock の停止報告で wantsPlayback が false になった時刻 (利用者の操作で止めたときは null)
+    private pausedByClockAt: number | null = null;
+    // 非表示になった時点の状態。前面へ戻ったときに再生を戻すのに使う
+    private hiddenSnapshot: { at: number; wantsPlayback: boolean } | null = null;
+    private resumeTimerId: number | null = null;
+    // 直近に非表示の間を含めて PiP になったか (PiP 中はネイティブが再生を保つので、読み直さない)
+    private pipSinceVisible = false;
+    private pipListener: { remove: () => Promise<void> } | null = null;
+    // ライブの終了・エラーからの再接続
+    private liveReconnect: NativeLiveReconnect = markRaw(new NativeLiveReconnect());
+    private reconnectTimerId: number | null = null;
     // 読み直しの最中。読み直しの結果を待つ間は監視しない
     private recovering = false;
     // 配信先の読み直し (reloadSource) を進めている世代。進行中の再試行 (連打) を捨てるために使う
     private reloadingGeneration: number | null = null;
 
+    // 前面復帰の通知 (resumeVideo など) が先に届くのを待ってから、再生の状態を確かめる
+    private static readonly RESUME_CHECK_DELAY_MS = 500;
+    // サーバーの停止タイマーより短い非表示では、録画の配信は生きている
+    private static readonly RECORDED_RELOAD_AFTER_HIDDEN_MS = 10000;
     private static readonly STATS_INTERVAL_MS = 5000;
     private static readonly STALL_CHECK_INTERVAL_MS = 1000;
 
@@ -661,6 +684,8 @@ class NativeVideo extends Vue {
     public beforeUnmount(): void {
         this.destroyed = true;
         this.clearHideTimer();
+        this.clearReconnectTimer();
+        this.clearResumeTimer();
         window.dispatchEvent(new CustomEvent('jikkyo-connection-error', { detail: null }));
         this.stopStallWatch();
         this.stopComments();
@@ -683,11 +708,10 @@ class NativeVideo extends Vue {
         this.rectTracker?.stop();
         this.rectTracker = null;
         this.clearTimers();
-        const handles = this.listenerHandles;
-        this.listenerHandles = [];
-        handles.forEach(handle => {
-            handle.remove().catch(err => console.error(err));
-        });
+        this.subscriptions?.dispose();
+        this.subscriptions = null;
+        void this.pipListener?.remove();
+        this.pipListener = null;
         const streamId = this.streamId;
         this.streamId = null;
         void this.teardown(streamId);
@@ -770,7 +794,7 @@ class NativeVideo extends Vue {
      * @param deltaSec 進める秒数 (負なら戻る)
      */
     private async stepFrame(deltaSec: number): Promise<void> {
-        if (this.isLive || this.seekingRecorded || this.ready !== true) return;
+        if (this.isLive || this.seekingRecorded || this.ended || this.ready !== true) return;
         const step = resolveNativeFrameStep({ position: this.displayPosition, deltaSec, hlsOffset: this.getHlsOffset(), durationSec: this.totalDuration });
         if (step === null) return;
         this.lastCmSkipStart = null;
@@ -787,7 +811,8 @@ class NativeVideo extends Vue {
             this.kakologClient?.sync(resolveRecordedJikkyoPlaybackTime(step.target));
             this.$emit('playbackPosition', { position: step.target, duration: this.totalDuration });
         } catch (err) {
-            if (sequence === this.seekSequence && !this.isStale(generation)) this.failWith(err instanceof Error ? err.message : 'シークできません');
+            // コマ送りの失敗では再生を作り直さない
+            if (sequence === this.seekSequence && !this.isStale(generation)) this.failWith(err instanceof Error ? err.message : 'シークできません', { keepPlayback: true });
         }
     }
 
@@ -828,11 +853,21 @@ class NativeVideo extends Vue {
     private async seekRecorded(position: number): Promise<void> {
         if (this.isLive || !Number.isFinite(position)) return;
         const target = Math.max(0, this.totalDuration > 0 ? Math.min(position, this.totalDuration) : position);
+        // 失敗後はプレイヤーも配信も解放済みなので、指定位置から作り直す
+        if (this.errorMessage !== '') {
+            this.setClockRunning(false);
+            this.clockPosition = target;
+            this.pendingPosition = target;
+            this.displayPosition = target;
+            await this.retryPlayback();
+            return;
+        }
         this.stallWatchdog.reset(performance.now());
         this.$emit('playbackTransition');
         this.danmakuRenderer?.clear();
         this.displayPosition = target;
         this.pendingPosition = target;
+        this.ended = false;
         this.seekingRecorded = true;
         const sequence = ++this.seekSequence;
         logApp('info', 'native', `seekRecorded target=${target.toFixed(1)} seq=${sequence} kind=${this.recordedSourceKind}`);
@@ -860,6 +895,7 @@ class NativeVideo extends Vue {
         // バッファリング中も再生を求めていれば一時停止にする (isPlaying だけで決めると再生扱いになり止められない)
         const shouldPlay = resolveNativeToggleAction({ isPlaying: this.isPlaying, wantsPlayback: this.wantsPlayback }) === 'play';
         this.wantsPlayback = shouldPlay;
+        this.pausedByClockAt = null;
         if (shouldPlay === true) this.stallWatchdog.reset(performance.now());
         const action = shouldPlay === false ? pauseNativePlayer() : playNativePlayer();
         action.catch(err => console.error(err));
@@ -961,27 +997,37 @@ class NativeVideo extends Vue {
 
     /** 購読を張ってから再生を始める (初期イベントを取りこぼさないため) */
     private async initialize(): Promise<void> {
+        if (this.destroyed || this.subscriptions !== null) return;
+        const group = markRaw(new NativeSubscriptions());
+        this.subscriptions = group;
+        this.errorMessage = '';
+        // remove が失敗した場合でも以前の購読からのイベントを反映しない。
+        const current = (): boolean => this.subscriptions === group && !this.destroyed;
         try {
-            const handles = await Promise.all([
-                onNativeState(this.onNativeState),
-                onNativeClock(this.onNativeClock),
-                onNativeTimedMetadata(this.onTimedMetadata),
-                onNativeError(this.onNativeError),
-                BackgroundAudio.addListener('audioOnlyStarted', this.onAudioOnlyStarted),
-                BackgroundAudio.addListener('resumeVideo', this.onResumeVideo),
-            ]);
-            if (this.destroyed === true) {
-                await Promise.all(handles.map(handle => handle.remove()));
-
-                return;
-            }
-            this.listenerHandles = handles.map(handle => markRaw(handle));
+            const ready = await group.open([
+                () => onNativeState(state => { if (current()) this.onNativeState(state); }),
+                () => onNativeClock(clock => { if (current()) this.onNativeClock(clock); }),
+                () => onNativeError(error => { if (current()) this.onNativeError(error); }),
+            ], [
+                ['字幕・データ放送', () => onNativeTimedMetadata(data => { if (current()) this.onTimedMetadata(data); })],
+                ['背景音声への切替', () => BackgroundAudio.addListener('audioOnlyStarted', () => { if (current()) this.onAudioOnlyStarted(); })],
+                ['背景音声からの復帰', () => BackgroundAudio.addListener('resumeVideo', event => { if (current()) this.onResumeVideo(event); })],
+            ], feature => this.snackbarState.open({ color: 'warning', text: feature + 'の通知を受信できません' }));
+            if (!ready || !current()) return;
         } catch (err) {
+            if (!current()) return;
+            this.subscriptions = null;
             console.error(err);
+            this.failWith('再生状態の通知を受信できません。再読み込みしてください');
+            return;
         }
         this.rectTracker?.schedule();
-        // 初回の読み込みは従来どおり再生を始める
-        await this.startPlayback(true);
+        this.listenPictureInPicture(group);
+        // 初回は再生を始める。背景音声を停止したまま戻った場合だけ、停止したまま読み込む
+        const autoplay = resolveNativeAutoplay({ initial: !consumeResumePaused(), wantsPlayback: false, reason: 'quality-switch' });
+        this.wantsPlayback = autoplay;
+        publishAudioTrack(null);
+        await this.startPlayback(autoplay);
     }
 
     private isStale(generation: number): boolean {
@@ -1060,7 +1106,10 @@ class NativeVideo extends Vue {
         } catch (err) {
             if (this.isStale(generation) === true) return;
             console.error(err);
-            this.failWith(err instanceof Error ? err.message : '再生を開始できません');
+            const message = err instanceof Error ? err.message : '再生を開始できません';
+            // 再接続の途中の失敗は、残りの回数まで待ち直す
+            if (this.isLive && this.liveReconnect.attempts > 0) this.reconnectLive(message);
+            else this.failWith(message);
         }
     }
 
@@ -1144,10 +1193,14 @@ class NativeVideo extends Vue {
 
     /** 配信先の変更: 今の再生を止めてから読み直す */
     private async reloadSource(): Promise<void> {
+        if (!this.subscriptions?.ready) return;
         const generation = ++this.generation;
         // 読み直す前に利用者の再生意図を確定する。一時停止なら止めたまま、再生中・バッファリング中なら再生を続ける
         const autoplay = resolveNativeAutoplay({ initial: false, wantsPlayback: this.wantsPlayback, reason: 'quality-switch' });
         this.wantsPlayback = autoplay;
+        this.clearReconnectTimer();
+        this.liveReconnect.reset();
+        publishAudioTrack(null);
         this.reloadingGeneration = generation;
         try {
             this.stallWatchdog.reset(performance.now());
@@ -1187,15 +1240,16 @@ class NativeVideo extends Vue {
      */
     public async retryPlayback(): Promise<void> {
         if (shouldAcceptRetry(this.reloadingGeneration !== null) === false) return;
+        if (!this.subscriptions?.ready) return this.initialize();
         // シーク中は確定済みのシーク位置を使い、古い論理時計で上書きしない
         if (!this.isLive) this.pendingPosition = resolveRetryPosition(this.seekingRecorded, this.pendingPosition, this.getPlaybackClock());
         await this.reloadSource();
     }
 
-    /** 映像を解放し、iOS の HLS を止める。release を先に行う */
+    /** 映像を解放し、HLS を止める。release を先に行う。読み直し (clearAll=false) では全画面と PiP を保つ */
     private async teardown(streamId: number | null, clearAll = true): Promise<void> {
         logApp('info', 'native', `teardown stream=${String(streamId)} clearAll=${clearAll}`);
-        await releaseNativePlayer().catch(err => console.error(err));
+        await (clearAll ? releaseNativePlayer() : releaseNativePlayerForReload()).catch(err => console.error(err));
         if (streamId !== null) {
             await this.streamApi.stop(streamId).catch(err => console.error(err));
         }
@@ -1229,20 +1283,27 @@ class NativeVideo extends Vue {
             return;
         }
         if (state === 'ended') {
-            if (!this.isLive && this.loop && !this.seekingRecorded) {
+            if (this.isLive) {
+                // 放送が終わっていなくても、配信の作り直しや通信の切れ目で終了が届く
+                this.reconnectLive('配信が終了しました', true);
+                return;
+            }
+            if (this.loop && !this.seekingRecorded) {
                 this.wantsPlayback = true;
                 void this.seekRecorded(0).then(() => {
                     if (!this.destroyed && this.wantsPlayback) return playNativePlayer();
                 }).catch(error => console.error(error));
                 return;
             }
+            // シーク中に届いた前のプレイヤーの終了は、読み直し中の配信を止めない
+            if (this.seekingRecorded) return;
             this.ended = true;
             this.setClockRunning(false);
             this.$emit('loadeddata');
-            if (!this.isLive) {
-                if (this.totalDuration > 0) this.$emit('playbackPosition', { position: this.displayPosition, duration: this.totalDuration });
-                this.$emit('ended');
-            }
+            if (this.totalDuration > 0) this.$emit('playbackPosition', { position: this.displayPosition, duration: this.totalDuration });
+            // 最終フレームは残し、変換配信だけを止める。シークや再読み込みで作り直す
+            this.releaseStream();
+            this.$emit('ended');
             this.syncControlsVisibility();
         }
     }
@@ -1252,14 +1313,26 @@ class NativeVideo extends Vue {
         this.logClockTransition(clock);
         if (!this.audioOnly) this.awaitingResumeClock = false;
         this.lastClockPosition = clock.positionSec;
+        this.liveReconnect.observe(performance.now(), clock.playing === true && clock.buffering !== true);
         this.bmlHost?.emit('timeupdate');
         // 読み込み中の buffering 待ちは再生を求めている扱い。読み込み完了後の一時停止報告だけで停止と見なす
         // バッファリング中は意図を変えない (一時停止中に buffering が続いても再生希望に戻さない)
-        this.wantsPlayback = resolveWantsPlaybackAfterClock({ wantsPlayback: this.wantsPlayback, ready: this.ready, playing: clock.playing === true, buffering: clock.buffering === true });
+        // 非表示の間の停止は OS の自動停止なので、意図を変えない
+        if (document.visibilityState !== 'hidden') {
+            const wanted = this.wantsPlayback;
+            this.wantsPlayback = resolveWantsPlaybackAfterClock({ wantsPlayback: wanted, ready: this.ready, playing: clock.playing === true, buffering: clock.buffering === true });
+            if (wanted && !this.wantsPlayback) this.pausedByClockAt = performance.now();
+            else if (this.wantsPlayback) this.pausedByClockAt = null;
+        }
         this.clockPosition = clock.positionSec + this.getHlsOffset();
         if (!this.isLive && !this.seekingRecorded) {
             this.displayPosition = this.clockPosition;
-            if (getNativeOs() !== 'ios' && clock.durationSec !== null && clock.durationSec > 0) this.totalDuration = clock.durationSec;
+            this.totalDuration = resolveNativeClockTotalDuration({
+                current: this.totalDuration,
+                clockDurationSec: clock.durationSec,
+                sourceKind: this.recordedSourceKind,
+                os: getNativeOs(),
+            });
             if (this.totalDuration > 0) this.$emit('playbackPosition', { position: this.displayPosition, duration: this.totalDuration });
             if (clock.playing && !clock.buffering && !this.audioOnly) this.kakologClient?.tick();
         }
@@ -1295,6 +1368,8 @@ class NativeVideo extends Vue {
 
             return;
         }
+        // 終了・失敗で解放した後に届くエラーは反映しない
+        if (this.ended || this.errorMessage !== '') return;
         if (!this.isLive && error.code === 'NO_DECODER') { this.$emit('nativeFallback'); return; }
         // 映像デコーダが無い端末では original を諦めて m2tsll へ 1 回だけ切り替える
         if (error.code === 'NO_DECODER' && this.currentContainer === 'original' && this.noDecoderSeen === false) {
@@ -1303,17 +1378,85 @@ class NativeVideo extends Vue {
 
             return;
         }
-        this.failWith(`再生できません (${error.code}): ${error.message}`);
+        const message = `再生できません (${error.code}): ${error.message}`;
+        // デコーダが無いのは読み直しても直らない
+        if (this.isLive && error.code !== 'NO_DECODER') this.reconnectLive(message);
+        else this.failWith(message);
+    }
+
+    /**
+     * ライブを間隔を空けて読み直す。回数を使い切ったら理由を出して配信を解放する。
+     * @param message 断念したときに出す理由
+     * @param ended 終了が理由か (断念後はエラーではなく「配信が終了しました」にする)
+     */
+    private reconnectLive(message: string, ended = false): void {
+        if (this.reconnectTimerId !== null || this.audioOnly) return;
+        // 非表示の間は読み直さない (前面へ戻ったときに確かめる)
+        if (document.visibilityState === 'hidden') return;
+        const delay = this.liveReconnect.next();
+        if (delay === null) {
+            if (ended) {
+                this.ended = true;
+                this.setClockRunning(false);
+                this.discardPlayback();
+                this.$emit('loadeddata');
+                this.syncControlsVisibility();
+            } else {
+                this.failWith(message);
+            }
+
+            return;
+        }
+        logApp('warn', 'native', `live reconnect attempt=${this.liveReconnect.attempts} delay=${delay} reason=${message}`);
+        this.isBuffering = true;
+        this.setClockRunning(false);
+        this.syncControlsVisibility();
+        this.reconnectTimerId = window.setTimeout(() => {
+            this.reconnectTimerId = null;
+            if (!this.destroyed && !this.audioOnly) void this.recoverStall();
+        }, delay);
+    }
+
+    private clearReconnectTimer(): void {
+        if (this.reconnectTimerId !== null) window.clearTimeout(this.reconnectTimerId);
+        this.reconnectTimerId = null;
+    }
+
+    private clearResumeTimer(): void {
+        if (this.resumeTimerId !== null) window.clearTimeout(this.resumeTimerId);
+        this.resumeTimerId = null;
+    }
+
+    /** 映像は残し、配信と keep だけを止める */
+    private releaseStream(): void {
+        const streamId = this.streamId;
+        this.streamId = null;
+        this.hlsSession.stopKeep();
+        if (streamId !== null) void this.streamApi.stop(streamId).catch(err => console.error(err));
+    }
+
+    /** プレイヤーと配信を解放する (全画面は保つ)。再試行は作り直す */
+    private discardPlayback(): void {
+        const streamId = this.streamId;
+        this.streamId = null;
+        this.hlsSession.stopKeep();
+        void this.teardown(streamId, false);
     }
 
     private async restartForDecoder(): Promise<void> {
-        await releaseNativePlayer().catch(err => console.error(err));
+        await releaseNativePlayerForReload().catch(err => console.error(err));
         await this.startPlayback(resolveNativeAutoplay({ initial: false, wantsPlayback: this.wantsPlayback, reason: 'quality-switch' }));
     }
 
-    private failWith(message: string): void {
+    private failWith(message: string, options: { keepPlayback?: boolean } = {}): void {
         logApp('error', 'native', `failWith: ${message}`);
         this.errorMessage = message;
+        this.clearReconnectTimer();
+        if (options.keepPlayback !== true) {
+            // 進行中の読み込みを捨て、配信と keep を残さない
+            this.generation++;
+            this.discardPlayback();
+        }
         this.ready = false;
         this.setClockRunning(false);
         this.$emit('loadeddata');
@@ -1376,10 +1519,17 @@ class NativeVideo extends Vue {
         this.setClockRunning(false);
     }
 
-    private onResumeVideo(event: { positionSec?: number }): void {
+    private onResumeVideo(event: { positionSec?: number; paused?: boolean }): void {
         logApp('info', 'native', `resumeVideo positionSec=${String(event.positionSec ?? '-')} playerErrorWhileAudioOnly=${this.audioOnlyPlayerError}`);
         this.audioOnly = false;
         this.awaitingResumeClock = true;
+        this.hiddenSnapshot = null;
+        this.clearResumeTimer();
+        if (event.paused === true) {
+            this.wantsPlayback = false;
+            this.pausedByClockAt = null;
+            void pauseNativePlayer().catch(error => console.error(error));
+        }
         // 音声専用の間に映像の配信が切られ、プレイヤーがエラーになっていたら、前面に戻ったところで読み直す (Android)
         if (this.audioOnlyPlayerError === true) {
             this.audioOnlyPlayerError = false;
@@ -1536,18 +1686,69 @@ class NativeVideo extends Vue {
     }
 
     /** 停止を監視してよい状態か。一時停止・背景音声・画面非表示・シーク中・終了・エラーでは監視しない */
-    /** 画面が見えるようになった (背景・PiP から戻った)。止まっていた間を停止と数えないよう、停止の計測を仕切り直す */
+    /**
+     * 非表示になるときは再生の意図を保存する。見えるようになったら停止の計測を仕切り直し、
+     * 止まっていた再生を戻す。
+     */
     private onVisibilityChange(): void {
         logApp('info', 'native', `visibility=${document.visibilityState} wantsPlayback=${this.wantsPlayback} ready=${this.ready}`);
-        if (document.visibilityState === 'visible') {
-            this.stallWatchdog.arm(performance.now());
-            this.lastStallCheckAt = null;
+        this.clearResumeTimer();
+        if (document.visibilityState === 'hidden') {
+            this.hiddenSnapshot = { at: Date.now(), wantsPlayback: resolveIntentAtHidden(this.wantsPlayback, this.pausedByClockAt, performance.now()) };
+
+            return;
+        }
+        this.stallWatchdog.arm(performance.now());
+        this.lastStallCheckAt = null;
+        if (this.hiddenSnapshot !== null) {
+            this.resumeTimerId = window.setTimeout(() => {
+                this.resumeTimerId = null;
+                void this.resumeAfterHidden();
+            }, NativeVideo.RESUME_CHECK_DELAY_MS);
         }
     }
 
+    /** 背景音声を使わずに戻ったとき、OS が止めた映像と切れた配信を戻す */
+    private async resumeAfterHidden(): Promise<void> {
+        const snapshot = this.hiddenSnapshot;
+        const pip = this.pipSinceVisible;
+        this.hiddenSnapshot = null;
+        this.pipSinceVisible = false;
+        const blocked = (): boolean =>
+            this.destroyed || this.audioOnly || this.recovering || this.seekingRecorded || this.ended || this.errorMessage !== '' || this.reconnectTimerId !== null || this.reloadingGeneration !== null;
+        if (snapshot === null || pip || blocked() || !this.subscriptions?.ready) return;
+        const generation = this.generation;
+        const clock = await getNativeClock().catch(() => null);
+        if (this.isStale(generation) || blocked() || clock?.playing === true) return;
+        this.wantsPlayback = snapshot.wantsPlayback;
+        this.pausedByClockAt = null;
+        const longHidden = Date.now() - snapshot.at >= NativeVideo.RECORDED_RELOAD_AFTER_HIDDEN_MS;
+        if (this.isLive || (this.recordedSourceKind === 'hls' && longHidden)) {
+            await this.recoverStall();
+        } else if (snapshot.wantsPlayback) {
+            await playNativePlayer().catch(err => console.error(err));
+        }
+    }
+
+    /** PiP の通知 (iOS)。購読に失敗しても再生は続ける */
+    private listenPictureInPicture(group: NativeSubscriptions): void {
+        void onNativePlayerPictureInPicture(data => {
+            if (this.subscriptions !== group) return;
+            // 前面で閉じた PiP は忘れる。非表示の間に PiP になったことは前面復帰まで覚える
+            if ((data as { active?: boolean }).active === true) this.pipSinceVisible = true;
+            else if (document.visibilityState !== 'hidden') this.pipSinceVisible = false;
+        })
+            .then(handle => {
+                if (this.destroyed || this.subscriptions !== group) return handle.remove();
+                this.pipListener = handle;
+            })
+            .catch(err => console.error(err));
+    }
+
     private isStallWatchActive(): boolean {
+        if (!this.subscriptions?.ready) return false;
         if (this.wantsPlayback === false || this.audioOnly === true || this.seekingRecorded === true || this.recovering === true) return false;
-        if (this.ended === true || this.errorMessage !== '') return false;
+        if (this.ended === true || this.errorMessage !== '' || this.reconnectTimerId !== null) return false;
 
         return document.visibilityState !== 'hidden';
     }

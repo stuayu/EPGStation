@@ -53,6 +53,110 @@ test('プレイリストに LL-HLS のタグ (SERVER-CONTROL / PART-INF / PART /
     assert.match(playlist, /#EXTINF:1\.00000,\nstream1-2\.m4s/);
 });
 
+test('ライブの公開窓は 0.534 秒セグメントでも 12 秒以上を含み、最低 6 本を残す', () => {
+    const store = new HLSMemoryStoreModel(logger);
+    store.create(40, 'live');
+    store.setInit(40, Buffer.from('init'));
+    for (let i = 0; i < 40; i++) store.addSegment(40, Buffer.from([i]), 0.534);
+
+    const playlist = store.getPlaylist(40);
+    const durations = [...playlist.matchAll(/#EXTINF:([0-9.]+)/g)].map(match => Number(match[1]));
+    assert.ok(durations.length >= 6, `segments=${durations.length}`);
+    const windowDuration = durations.reduce((sum, duration) => sum + duration, 0);
+    assert.ok(windowDuration >= 12, `duration=${windowDuration}`);
+});
+
+test('ライブ保持は公開窓に取得猶予を足した時間を確保しつつ上限を守る', () => {
+    const store = new HLSMemoryStoreModel(logger);
+    store.create(41, 'live');
+    store.setInit(41, Buffer.from('init'));
+    for (let i = 0; i < 100; i++) store.addSegment(41, Buffer.alloc(1024, i), 0.534);
+
+    const kept = Array.from({ length: 100 }, (_, i) => store.getSegment(41, i) !== null);
+    const keptCount = kept.filter(Boolean).length;
+    assert.equal(keptCount, 46, `0.534 秒の公開窓 + 12 秒猶予を保持: kept=${keptCount}`);
+    assert.equal(kept[99], true);
+});
+
+test('極端に短いライブセグメントでも本数安全上限を越えない', () => {
+    const store = new HLSMemoryStoreModel(logger);
+    store.create(44, 'live');
+    store.setInit(44, Buffer.from('init'));
+    for (let i = 0; i < 100; i++) store.addSegment(44, Buffer.from([i]), 0.1);
+
+    const kept = Array.from({ length: 100 }, (_, i) => store.getSegment(44, i) !== null);
+    assert.ok(kept.filter(Boolean).length <= 64);
+    assert.equal(kept[99], true);
+});
+
+test('長いGOPでも公開窓6本を保持するときは24秒猶予を越えて保持する', () => {
+    const store = new HLSMemoryStoreModel(logger);
+    store.create(45, 'live');
+    store.setInit(45, Buffer.from('init'));
+    for (let i = 0; i < 10; i++) store.addSegment(45, Buffer.from([i]), 5);
+
+    const playlist = store.getPlaylist(45);
+    assert.equal((playlist.match(/#EXTINF:/g) ?? []).length, 6);
+    assert.equal(store.getSegment(45, 1) !== null, true);
+    assert.equal(store.getSegment(45, 0), null);
+});
+
+test('ライブ保持は本体とパートを合わせたバイト上限でも古いデータを解放する', () => {
+    const store = new HLSMemoryStoreModel(logger);
+    store.create(43, 'live');
+    store.setInit(43, Buffer.from('init'));
+    // 1個の20 MiB Bufferを共有してバイト予算を検証し、実メモリを膨らませない。
+    const part = Buffer.alloc(20 * 1024 * 1024);
+    for (let i = 0; i < 10; i++) {
+        store.addPart(43, part, 0.5, true);
+        store.addPart(43, part, 0.5, false);
+        store.addSegment(43, part, 1);
+    }
+
+    assert.equal(store.getSegment(43, 0), null);
+    assert.notEqual(store.getSegment(43, 9), null);
+    assert.equal(store.isPlaylistRequestTooOld(43, 0), true);
+});
+
+test('ライブは init と完成した 1 セグメントで再生開始可能になる', () => {
+    const store = new HLSMemoryStoreModel(logger);
+    store.create(42, 'live');
+    assert.equal(store.isReady(42), false);
+    store.setInit(42, Buffer.from('init'));
+    assert.equal(store.isReady(42), false);
+    store.addSegment(42, Buffer.from('complete'), 0.534);
+    assert.equal(store.isReady(42), true);
+});
+
+test('ライブのTARGETDURATIONは最大EXTINFを最近整数へ丸める', () => {
+    const store = new HLSMemoryStoreModel(logger);
+    store.create(46, 'live');
+    store.setInit(46, Buffer.from('init'));
+    store.addSegment(46, Buffer.from('one'), 1.067);
+    assert.match(store.getPlaylist(46), /#EXT-X-TARGETDURATION:1\n/);
+
+    store.addSegment(46, Buffer.from('two'), 1.5);
+    assert.match(store.getPlaylist(46), /#EXT-X-TARGETDURATION:2\n/);
+
+    const recorded = new HLSMemoryStoreModel(logger);
+    recorded.create(48, 'recorded');
+    recorded.setInit(48, Buffer.from('init'));
+    recorded.addSegment(48, Buffer.from('one'), 1.067);
+    assert.match(recorded.getPlaylist(48), /#EXT-X-TARGETDURATION:2\n/);
+});
+
+test('ライブのTARGETDURATIONは長いセグメントが公開窓から外れても小さくならない', () => {
+    const store = new HLSMemoryStoreModel(logger);
+    store.create(47, 'live');
+    store.setInit(47, Buffer.from('init'));
+    store.addSegment(47, Buffer.from('long'), 2.7);
+    for (let i = 0; i < 30; i++) store.addSegment(47, Buffer.from([i]), 1.067);
+
+    const playlist = store.getPlaylist(47);
+    assert.doesNotMatch(playlist, /stream47-0\.m4s/);
+    assert.match(playlist, /#EXT-X-TARGETDURATION:3\n/);
+});
+
 test('先頭の長い不揃いなパートは公開せず、2本目から PART-TARGET を固定する', () => {
     const store = new HLSMemoryStoreModel(logger);
     store.create(1, 'live');
@@ -194,10 +298,10 @@ test('破棄済みのパートを要求しても待たずに null を返す', as
     const store = new HLSMemoryStoreModel(logger);
     store.create(1, 'live');
     store.setInit(1, Buffer.from('init'));
-    // ライブは 12 セグメントまでしか保持しないため、先頭は破棄される
+    // 24 秒の保持時間を越えた先頭セグメントは取得済みなので破棄される
     store.addSegment(1, Buffer.from('seg0'), 1);
     store.getSegment(1, 0);
-    pushSegments(store, 1, 15);
+    pushSegments(store, 1, 30);
 
     assert.equal(await store.getPart(1, 0, 0), null);
 });
@@ -251,7 +355,7 @@ test('recorded モードはライブより多くのセグメントを保持し�
     const liveCount = (live.getPlaylist(1).match(/#EXTINF:/g) ?? []).length;
     const recordedCount = (recorded.getPlaylist(2).match(/#EXTINF:/g) ?? []).length;
 
-    assert.equal(liveCount, 6);
+    assert.equal(liveCount, 12);
     // 録画済みは巻き戻しに応えるため保持している 30 セグメントすべてを載せる
     assert.equal(recordedCount, 30);
 });
@@ -381,7 +485,7 @@ test('addPart を経由しない addSegment はセグメント全体を 1 パー
     assert.deepEqual(store.getSegment(1, 1), Buffer.from('seg1'));
 });
 
-test('recorded モードは1セグメントで再生開始可能になるが live は2セグメント必要', () => {
+test('録画・ライブとも init と完成セグメント1本で再生開始可能になる', () => {
     const store = new HLSMemoryStoreModel(logger);
     store.create(1, 'recorded');
     store.setInit(1, Buffer.from('init'));
@@ -391,7 +495,7 @@ test('recorded モードは1セグメントで再生開始可能になるが liv
     store.create(2, 'live');
     store.setInit(2, Buffer.from('init'));
     store.addSegment(2, Buffer.from('seg0'), 1);
-    assert.equal(store.isReady(2), false);
+    assert.equal(store.isReady(2), true);
     store.addSegment(2, Buffer.from('seg1'), 1);
     assert.equal(store.isReady(2), true);
 });
@@ -548,9 +652,8 @@ test('late join and unselected audio keep a bounded live window without changing
         const kept = Array.from({length: 48}, (_, i) => store.getSegment(1, i, role) !== null);
         assert.ok(kept.filter(Boolean).length <= 24);
         assert.equal(kept[23], false);
-        assert.ok(kept.slice(-6).every(Boolean));
-        if (role === 'a1') assert.equal(kept[24], true);
-        assert.equal(store.getPlaylist(1, role).match(/#EXTINF:/g).length, 6);
+        assert.ok(kept.slice(-24).every(Boolean));
+        assert.equal(store.getPlaylist(1, role).match(/#EXTINF:/g).length, 12);
         assert.equal(store.isPlaylistRequestTooOld(1, 0, role), true);
     }
 });

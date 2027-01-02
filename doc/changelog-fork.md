@@ -7,6 +7,141 @@ stuayu フォークで加えた変更を**新しい順**に記録したもの。
 > [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) を読むこと。このファイルは
 > **その機能がなぜそうなっているのかを調べるとき**に、目的の項目だけを探して読む。
 
+## アプリのネイティブ録画再生で、全長と再生位置がずれる不具合
+
+背景: 変換中の録画 HLS では、端末の時計の長さは配信開始位置からの変換済み分でしかありません。Android はこれで録画の全長を上書きし、10 秒送りで戻る、途中の録画が視聴済みになるおそれがありました。また古いセグメントが消えて再生窓の先頭が進むと、Android の再生位置が約 72 秒で止まったままになりました (エミュレータで 3 分半の停止を確認)。
+
+何をしたか: 変換 HLS では全長を番組の情報のまま保ちます。Android の時計・シーク・字幕の時刻は、窓から消えた分を足した位置にそろえます。修正後はエミュレータで約 190 秒連続して位置が実時間どおり進み、終端に達しました。
+
+実装場所: `NativePlaybackOperationUtil.ts`、`NativeVideo.vue`、`NativePlayerEngine.kt`、`PlayerClockMath.kt`。
+
+## アプリで Web プレイヤー (DPlayer) の全画面表示が画面いっぱいにならない不具合
+
+背景: Android の WebView は要素の全画面表示を端末へ反映しません (Capacitor が全画面要求を取り消します)。そのため全画面ボタンを押しても、映像は画面内で広がるだけで、ステータスバー・ナビゲーションバー・カメラ切り欠き部分の白い帯が残りました。iOS は全画面になりますが、全画面中に端末を回すと要素の全画面が外れ、映像の周り (セーフエリア) が白くなりました。
+
+何をしたか: Android は全画面の出入りに合わせて、横向き・システムバー非表示・余白を黒にします (画面の回転後に Capacitor が背景色を戻すため、塗り直します)。iOS は向きとバーを変えず、余白の色だけを黒にします。エミュレータ (API 36) と iOS Simulator で確認しました。実機は未確認です。
+
+実装場所: `WebPlayerFullscreenSync.ts`、`VideoContainer.vue`、`EpgsNativePlayerPlugin.kt`、`EpgsNativePlayer.swift`、`GatewayApp.swift`。アプリの更新が必要です。
+
+## Android アプリのネイティブプレイヤーで HLS が再生できない不具合
+
+背景: Android アプリの依存に `media3-exoplayer-hls` が無く、録画 (HLS) をネイティブプレイヤーで開くと `NativePlayer failed: IllegalStateException` になっていました (原因は `HlsMediaSource$Factory` の ClassNotFoundException。エミュレータで確認)。ライブは MPEG-TS を直接読むため再生できていました。
+
+何をしたか: `androidx.media3:media3-exoplayer-hls:1.7.1` を追加しました。
+
+実装場所: `mobile/android/app/build.gradle`。
+
+## アプリのネイティブ再生で、複数音声の録画が「HLS の準備がタイムアウトしました」になる不具合
+
+背景: 録画の HLS は音声が複数あると `stream{id}.m3u8` が master playlist (完成セグメントの記述なし) になります。アプリの準備待ちは録画ではこの 1 本しか見ないため、30 秒待って失敗していました (Android エミュレータで二か国語・解説放送の録画を再生して確認)。
+
+何をしたか: 録画でも完成セグメントが揃わなければ映像の変種 `stream{id}v.m3u8` を確認します。Android・iOS 共通の処理です。
+
+実装場所: `NativeHlsSession.ts`。回帰テスト: `test/ut/client-native-hls-session.test.js`。
+
+## アプリで背景から戻ると映像が停止したままになる不具合
+
+背景: アプリでバックグラウンド音声から前面へ戻ると映像を作り直すが、再生・停止の状態を引き継ぐのはネイティブプレイヤーだけだった。iOS の WebView は自動再生しないため、再生中に退避しても停止して戻った (iOS Simulator の M2TS-LL で再現)。
+
+何をしたか:
+
+- 作り直した WebView のプレイヤーへ、背景へ移る前の再生状態を 1 回だけ引き継ぐ (再生中なら再開、停止中なら停止)。
+- iOS・Android では、WebView のライブや録画を一時停止したままホームへ戻っても、背景音声を開始しない。OS が非表示の直前に止めた場合と区別するため、画面が表示されたまま一時停止が 500ms 続いた時点でネイティブへ通知する。番組情報が更新されても停止状態を保つ。
+- iOS の WebView で映像データが届いて再生ボタンの操作を待っているときに、配信開始待ちの診断が出る不具合を修正した。データが届いていない場合は従来どおり表示する。
+
+実装場所: `NativeResumeIntent.ts`、`VideoContainer.vue`、`WatchOnAir.vue`、`WatchRecordedStreaming.vue`、`BackgroundAudio.ts`、`BackgroundAudioSession.ts`、`EpgsBackgroundAudio.swift`、`BackgroundAudioPlugin.kt`、`MainActivity.kt`。
+
+注意点: 一時停止から 500ms 以内にホームへ戻ると、背景音声が始まる場合がある。確認: iOS Simulator と隔離した Windows サーバーの実放送で、録画 HLS・ライブ HLS・ライブ M2TS-LL・ネイティブ映像プレイヤー (ライブ) の退避と復帰を確認した。Android はコンパイル・単体テスト・lint と、エミュレータ (API 36、H.264) でのライブ HLS とネイティブ映像プレイヤーの退避と復帰を確認した。Android の HEVC 再生、Android・iOS の実機は未確認。
+
+再生ボタンの操作を待っている (一度も再生していない) 映像のまま退避した場合も、停止として扱い、背景音声を始めない。iOS の WebView はこの状態で pause イベントを出さないため、映像が再生可能になった時点で停止していれば、ネイティブ側へ停止を伝える。
+
+## Android / iOS アプリのネイティブ再生の、背景移行・再接続・解放の不具合を修正
+
+背景: 録画のシークや画質切替で全画面と PiP が解除され、一時停止してホームへ戻ると音声が鳴り、背景音声なしで戻るとライブが再開せず、終了・エラー後も配信が残っていました。
+
+変更: 読み直しの解放 (`release({ keepPresentation: true })`) は全画面と PiP を保ちます。ネイティブプレイヤーを一時停止していれば背景音声を始めず、背景音声を停止して戻れば映像も停止のままにします。前面復帰で再生が止まっていればライブ (録画の変換 HLS は 10 秒以上の非表示) を読み直します。ライブの終了・エラーは 1 / 3 / 10 秒後に 3 回まで再接続し、断念・失敗・録画の終端では配信と keep を解放します。背景音声は選択中の音声を使い、iOS は自分で有効にした audio session だけを無効にします。ネイティブ HLS の準備待ちは、ライブも録画も完成セグメント 2 本です (実機未確認のため。サーバーの READY 条件は変えていません)。視聴先の切替中に前の局の実況 ID が入る競合も直しました。
+
+実装場所: `NativeVideo.vue`、`native/`、`WatchOnAir.vue`、`WatchRecordedStreaming.vue`、`mobile/ios`、`mobile/android`。回帰テスト: `test/ut/client-native-lifecycle.test.js`、`client-native-hls-session.test.js`。
+
+注意点: iOS Simulator ではライブのネイティブ再生の退避・復帰を確認しました。Android はエミュレータ (H.264) でライブと録画のネイティブ再生、退避・復帰を確認しました。PiP 中の読み直し、Android の HEVC 再生、Android・iOS の実機は未確認です。Web プレイヤー (DPlayer) の一時停止への対応は、上の「アプリで背景から戻ると…」の項目を参照してください。
+
+## Web プレイヤーの再接続・再生再開まわりの不具合を修正
+
+背景: コード調査で、再開位置の適用前に離脱すると視聴位置が 0 で上書きされる、配信を作り直した後に停止したままになる (Safari の音声切替、復帰後の再接続)、自動再生を拒否されると再接続を繰り返す、映像の無い配信や再生できない MP4 ライブで再接続が終わらない、などが見つかりました。
+
+変更: 再開準備前は離脱時の位置を保存しません。作り直した映像は利用者が止めていなければ再生し、拒否されたら再接続をやめて再生ボタンを案内します (録画 HLS のシーク後も同じ)。再接続中の Space による停止は利用者の操作として扱います。M2TS-LL の作り直し直後の読み込み待ちは「自動」バッファの停滞に数えません。映像フレームが無くても再生位置が進めば再接続を終えます。MP4 ライブは作り直しの失敗をまたいで音量・ミュート・再生速度を保ち、一度も再生できないまま形式・デコードのエラーが 3 回続けば理由を表示して打ち切ります。
+
+実装場所: `client/src/components/video/` (`VideoContainer.vue`、`BaseVideo.ts` の `resumeAutomatically`、`LiveHLSVideo.vue`、`LiveMpegTsVideo.vue`、`RecordedHLSStreamingVideo.vue`)。回帰テスト: `test/ut/player-recovery-fixes.test.js`。注意点: 実機 (Safari / iOS) での確認は未実施です。
+
+## ハードウェアエンコーダ検出の制限時間を 15 秒にし、時間切れだけ 1 回再試行する
+
+背景: 起動直後の高負荷で QSVEncC の `--check-hw` が 3 秒を超えると QSV が「使えない」と固定され、再起動まで自動生成の配信が ffmpeg になり、BS8K は再生できなかった。変更: ハードウェア確認 (rigaya の `--check-hw`、ffmpeg の試し変換) の制限時間を 15000ms にし、時間切れのときだけ 1 回再試行する (起動できないプロセスは再試行しない)。時間切れは warn ログと検出要約の `timeout` で分かる。起動時の `detect()` 待ちは最悪で増える。
+実装場所: `src/model/encoder/HardwareEncoderDetector.ts`、`HardwareEncoderProcessExecutor.ts`、`IHardwareEncoderProcessExecutor.ts`。回帰テスト: `test/ut/hardware-encoder-detector.test.js`。
+
+## HEVC 放送波の rigaya ライブ入力だけ probe を広げ、M2TS / M2TS-LL の出力開始を早めた
+
+背景: rigaya 系 (QSVEncC 等) は `--input-analyze 1` があっても `--input-probesize` の byte 数を読み切るまで出力を始めない。地デジ約 16Mbps の実測では、初出力は 2000000 で約 2.5 秒、8000000 で 8〜10 秒、32000000 で 20〜28 秒だった。一方 BS8K (HEVC) は 2000000 だと音声の形式が確定せず、`avout: failed to write header` が 6 回中 4 回起きた (8000000 は 4 回中 4 回成功)。
+
+変更: 自動生成のライブ rigaya 入力は 2000000 のままとし、放送波が HEVC のときだけ、実行時にライブコマンドの `--input-probesize N` を max(N, 8000000) へ置き換える。手書き cmd と全ライブコンテナに適用する。録画ファイル入力、ffmpeg の `-probesize`、rigaya 以外は変えない。
+
+M2TS / M2TS-LL の自動生成コマンドには `--input-analyze 1` を付け、後段 ffmpeg の解析を 0.5 秒 (`-analyzeduration 500000 -probesize 500000`) にした。これにより出力開始は約 6〜7 秒から約 2.5 秒になった (Windows 実機サーバーの地デジでの実測値)。
+
+実装場所: `src/util/UhdStreamUtil.ts` (`raiseHevcLiveInputProbesize`)、`src/model/service/stream/base/LiveStreamBaseModel.ts`、`src/model/stream/builder/LiveCommandBuilder.ts`、`src/model/stream/StreamProfileManageModel.ts`。回帰テスト: `test/ut/live-input-probesize.test.js`、`test/ut/stream-command-builder.test.js`、`test/ut/stream-profile-manage.test.js`。
+
+注意点: 放送波が HEVC かはチャンネル種別 (BS4K / CS4K) で判別する。`--input-probesize` を指定していない手書き cmd には何も追加しない。
+
+## ライブ M2TS-LL の停滞への余裕と、MP4 ライブの回復を改善
+
+背景: M2TS-LL の「バランス」は前方バッファが 2 秒を超えると末尾の 0.5 秒手前へシークするため、受信が 0.5 秒遅れるだけで停止しました (実測の前方は平均 0.7〜1.3 秒、最小 0.1〜0.2 秒)。「自動」は起動中の読み込み待ちを停滞に数え、最初の接続から一段上がることがありました。MP4 ライブ (video 要素の直接再生) は録画と同じ扱いで、配信の終了やエラーから再接続せず、再読み込みは古い配信の再生位置へシークしていました。
+
+変更: 「バランス」と「自動」の初期段は残り 1.5 秒・上限 4 秒にします (低遅延は 0.5 / 1.5 秒、安定性と自動の上位段は据え置き)。遅延は最大で約 2 秒増える可能性があります。M2TS-LL の「自動」は一度再生が始まった後の waiting だけを数えます。MP4 / WebM のライブは、終了とエラーで指数間隔の再接続を行い、再生位置と一時停止を引き継がずに video を作り直します。
+
+実装場所: `LiveBufferProfileUtil.ts`、`LiveMpegTsVideo.vue`、`VideoContainer.vue`、`NormalVideo.vue`、`BaseVideo.ts`、`WatchOnAir.vue`。
+
+注意点: 端末の実機では未測定です。実放送の地上波 HEVC M2TS-LL (Windows サーバー + デスクトップ Chrome、各 55 秒を 10 回) では、2 回で約 7〜8 秒の停止と配信の作り直しが残りました。別の時間帯にサーバー出力と上流を 50 秒ずつ 8 回同時に比較した範囲では 1 秒を超える途切れは無く、原因は未確定です。BS8K の M2TS-LL は受信経路の途切れにより安定再生を確認できていません。受信が長く止まる場合の停止は残ります。MP4 ライブの途中の読み込み待ちはブラウザが管理し、クライアントからは調整できません。
+
+## ライブ HLS の起動待ちと短い GOP での保持窓を改善
+
+背景: GOP が約 0.267 秒の場合、従来の 2 パート確定・6 セグメント公開では窓が約 3.2 秒しかなく、hls.js の 3 秒後方追従に対する取得猶予がほとんどありませんでした。
+
+変更: ライブの完成セグメントは累積 1 秒以上、公開窓は 12 秒以上かつ 6 本以上、保持は公開窓にさらに 12 秒の取得猶予を加える時間基準にしました。異常入力向けに各 rendition の完成データを 64 本・512 MiB で制限します。パートの GOP 単位公開、録画済みとディスク巻き戻しのサーバー側の動作は維持します。ライブの TARGETDURATION は仕様の整数丸めに合わせ、約 1.068 秒セグメントで 2 秒へ増える待ちを避けます。時間の進まない入力による未完成データの蓄積にも安全弁を設けました。
+
+起動は init と最初の完成セグメントで有効化し、複数音声では全 rendition の準備を確認します。Web の音声情報取得は開始処理と並行化し、有効化ポーリングは 200 ms から 100 ms へ短縮しました。アプリのネイティブ HLS の準備待ちは、ライブも録画も完成セグメント 2 本です。単一音声ライブは通常プレイリストへフォールバックし、存在しない `v.m3u8` だけを待つ経路も修正しました。
+
+hls.js の目標遅延は低遅延 1 秒・バランス 1.8 秒・安定性 6 秒、自動は 1.8 → 3 → 6 秒です。各目標は PART-HOLD-BACK を安全下限にします。自動調整は既存プレイヤーへ反映し、開始時の waiting を停滞に数えません。枯渇からの再接続は、過去の正常再生を除いた連続 5 秒の無進行を根拠にします。
+
+実装場所: `HLSMemoryStoreModel.ts`、`Fmp4Packager.ts`、`LiveStreamBaseModel.ts`、`LiveHLSVideo.vue`、`LiveBufferProfileUtil.ts`、`LiveStreamRecoveryUtil.ts`、`NativeHlsSession.ts`。秒数は公開済みメディアの端からの目標であり、放送から画面までの遅延保証ではありません。Safari / AVPlayer / Media3 の蓄積は各プレイヤーに依存します。実機の BS8K / QSVEncC による起動・連続再生は別途検証が必要です。
+
+## Windows で rigaya 系の配信がすぐ終了する不具合を修正
+
+背景: cmd.exe はパイプの段にある引用符なしの `C:/...` を実行できない (単独の実行は通る)。`ffmpeg` のパスを `/` 区切りで設定し、`QSVEncC` などから `ffmpeg` へパイプするコマンドは `'C:' is not recognized` で起動直後に終了していた。
+
+何をしたか: Windows でシェル経由の起動をするとき、各段の先頭にある引用符なしの実行ファイルだけ区切りを `\` に直す。引用符で囲んだ実行ファイルと引数は変えない。
+
+実装場所: `ProcessUtil.normalizeCmdPipelineExecutables`、`EncodeProcessManageModel.ts`。
+
+注意点: 検証機 (i3-8100T / UHD 630) の BS8K は、この修正後も実時間に届かない (サーバーの出力は約 0.78 倍、ffmpeg の QSV では変換が追いつかず約 20 秒ごとに配信が作り直される)。
+
+## ライブ・録画の再生で配信が残る、止まる、音声がずれる不具合をまとめて修正
+
+背景: 画面を離れた後に配信が開始される、起動直後に終了した配信が残る、応答の無い要求で準備待ちや延長が止まる、番組や音声の切り替えで選択と実際の音がずれる、といった競合が再生経路にあった。
+
+何をしたか:
+
+- 配信の開始は順番待ちと開始処理にそれぞれ 60 秒の期限を設け、開始中・順番待ち中の停止を受け付ける。停止に失敗した配信は自動で再試行する。上流の応答待ちは切り替え先がない構成でも 30 秒で打ち切る。
+- 配信 ID を同じプロセス内で再利用しない (開始値は乱数の int32)。異常終了で残った HLS ファイルは、サービス起動時に待ち受けポートを確保した後で削除する。
+- HLS の延長要求 (keep) をライブ・録画・外部録画・アプリで共通化した。期限は 2 秒、重複させず、通信の失敗は 1 秒間隔で再送し、404 で配信の消失を通知する。
+- 画面を離れた後や取り消した後に届いた開始応答は、その配信だけを停止する。ライブの音声切り替えは、新しい配信の準備ができるまで旧配信を再生し続ける。録画の音声切り替えは一時停止を保ち、失敗したら元の音声へ戻す。
+- 音声トラック API に `known` を追加し、番組情報がまだ無い場合に主音声へ戻さないようにした。
+- 外部録画のサービス一覧は現在の録画の応答だけを反映する。アプリの購読は部分失敗や離脱の後に残らないようにした。
+- 音声が 3 本以上ある配信で、3 本目以降を選んでも主音声が鳴る不具合を直した。3 本目以降は番号を指定して配信を作り直し、「主音声 + 選んだ音声」の 2 本目を選ぶ (ライブ・録画、HLS・M2TS-LL で共通)。
+- 録画 HLS の音声切り替えで、レンディションの確認中に画面を離れるとエラーになる不具合を直した。確認中のシークは目標の音声を引き継ぐ。
+- 録画 HLS を終端で作り直すと中身が 0 秒の配信になり黒画面のままになる不具合を直した。開始位置を終端の 3 秒手前に抑える。
+
+実装場所: `StreamManageModel.ts`、`LiveStreamSourceManageModel.ts`、`ServiceExecutor.ts`、`client/src/util/HlsKeepAlive.ts`、`LiveHLSVideo.vue`、`RecordedHLSStreamingVideo.vue`、`native/NativeSubscriptions.ts`、`WatchExternalDlna.vue`。
+
+注意点: 実機、実放送、Windows の配信環境での確認は別途必要。画面ロックやバックグラウンドで延長が間引かれる影響は実測していない。
+
 ## 番組詳細の同時放送を 3 局以上で折りたたむ
 
 背景: 全国の局を受信する環境では同時放送が数十局になり、番組の内容と予約の操作が画面の外へ押し出されていた。

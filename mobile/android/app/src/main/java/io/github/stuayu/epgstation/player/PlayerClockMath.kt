@@ -20,6 +20,16 @@ object PlayerClockMath {
         return toSeconds(durationMs)
     }
 
+    /**
+     * 窓内の位置を、読み込み開始からの位置へ直す。
+     *
+     * @param windowPositionMs ExoPlayer の currentPosition (窓の先頭からの位置)
+     * @param windowOffsetUs Timeline.Window.positionInFirstPeriodUs (窓の先頭から消えた分)
+     */
+    fun periodPositionMs(windowPositionMs: Long, windowOffsetUs: Long): Long {
+        return (windowPositionMs + windowOffsetUs / 1000L).coerceAtLeast(0L)
+    }
+
     /** 先読み済みの位置から現在位置を引いた秒数。負になる場合は 0 とする。 */
     fun bufferedSec(bufferedPositionMs: Long, positionMs: Long): Double {
         return toSeconds(bufferedPositionMs - positionMs)

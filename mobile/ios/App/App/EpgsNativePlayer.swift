@@ -107,6 +107,11 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     current?.shouldSuppressBackgroundAudio ?? false
   }
 
+  /// 映像プレイヤーを利用者が停止しているか (背景音声を始めない判定)
+  static var isPlaybackPaused: Bool {
+    current?.session?.isPausedByRequest ?? false
+  }
+
   /// HLS の再生入口を読み込む。既存のプレイヤーは破棄する。
   /// HLS 以外のパスは `UNSUPPORTED_CONTAINER` で reject する。
   /// - Parameter call: `path` (ゲートウェイ相対), `positionSec?` (秒), `autoplay?` (既定 false)
@@ -319,8 +324,14 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
       call.reject("enabled is required")
       return
     }
+    // Web プレイヤーの全画面は要素の全画面表示に任せ、その外側 (セーフエリア) の色だけを黒にする
+    let backgroundOnly = call.getBool("backgroundOnly") ?? false
     DispatchQueue.main.async {
-      self.applyFullscreen(enabled)
+      if backgroundOnly {
+        (self.bridge?.viewController as? GatewayViewController)?.setLetterboxBlack(enabled)
+      } else {
+        self.applyFullscreen(enabled)
+      }
       call.resolve()
     }
   }
@@ -344,10 +355,16 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     }
   }
 
-  /// プレイヤーを解放し、映像の描画先を WebView から外す
+  /// プレイヤーを解放し、映像の描画先を WebView から外す。
+  /// `keepPresentation` が true (読み直し) のときは、全画面と PiP を保つ
   @objc func release(_ call: CAPPluginCall) {
+    let keepPresentation = call.getBool("keepPresentation") ?? false
     DispatchQueue.main.async {
-      self.releaseAll()
+      if keepPresentation {
+        self.releaseForReload()
+      } else {
+        self.releaseAll()
+      }
       call.resolve()
     }
   }
@@ -447,6 +464,21 @@ final class EpgsNativePlayer: CAPInstancePlugin, CAPBridgedPlugin {
     guard EpgsNativePlayer.isPictureInPictureActive != active else { return }
     EpgsNativePlayer.isPictureInPictureActive = active
     notifyListeners("pip", data: ["active": active])
+  }
+
+  /// 読み直し用の解放。描画先・PiP・全画面は次の `load` まで保つ
+  private func releaseForReload() {
+    AppLog.shared.add(.info, "player", "release for reload")
+    keeper?.stop()
+    keeper = nil
+    if EpgsNativePlayer.isPictureInPictureActive {
+      // item を外すと PiP が閉じるため、次の load で差し替えるまで止めておく
+      session?.detach()
+    } else {
+      session?.release()
+      session = nil
+      hostView?.playerLayer.player = nil
+    }
   }
 
   /// 映像とプレイヤーを解放し、描画先を superview から外す

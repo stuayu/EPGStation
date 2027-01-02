@@ -2,13 +2,15 @@ import { inject, injectable } from 'inversify';
 import * as apid from '../../../../../api';
 import IStreamApiModel from '../../api/streams/IStreamApiModel';
 import ILiveHLSVideoState from './ILiveHLSVideoState';
+import { startHlsKeepAlive } from '../../../util/HlsKeepAlive';
 
 @injectable()
 class LiveHLSVideoState implements ILiveHLSVideoState {
     private streamApiModel: IStreamApiModel;
     private streamId: apid.StreamId | null = null;
     private streamIds = new Set<apid.StreamId>();
-    private keepTimerId: ReturnType<typeof setTimeout> | undefined;
+    private keepStops = new Map<apid.StreamId, () => void>();
+    private onStreamLost: (() => void) | null = null;
     private startGeneration = 0;
     private liveTimeshiftByStreamId = new Map<apid.StreamId, boolean>();
 
@@ -25,7 +27,7 @@ class LiveHLSVideoState implements ILiveHLSVideoState {
      */
     public async start(channelId: apid.ChannelId, mode: number, audioTrack?: apid.AudioTrackSpecifier): Promise<apid.StreamId> {
         const generation = ++this.startGeneration;
-        const startInfo = await this.streamApiModel.startLiveHLS(channelId, mode, audioTrack);
+        const startInfo = await this.streamApiModel.startLiveHLS(channelId, mode, audioTrack, undefined, undefined, 60000);
         const streamId = startInfo.streamId;
         if (generation !== this.startGeneration) {
             await this.streamApiModel.stop(streamId).catch(err => console.error(err));
@@ -35,19 +37,19 @@ class LiveHLSVideoState implements ILiveHLSVideoState {
         this.liveTimeshiftByStreamId.set(streamId, startInfo.liveTimeshiftEnabled === true);
         this.streamIds.add(streamId);
 
-        // ストリームを保持し続ける
-        if (typeof this.keepTimerId !== 'undefined') clearInterval(this.keepTimerId);
-        this.keepTimerId = setInterval(async () => {
-            if (this.streamId === null) {
-                return;
+        // 表示中と準備中の両方を維持する。失効通知は現在の配信だけに適用する。
+        this.keepStops.set(streamId, startHlsKeepAlive(this.streamApiModel, streamId, () => {
+            this.keepStops.delete(streamId);
+            this.streamIds.delete(streamId);
+            this.liveTimeshiftByStreamId.delete(streamId);
+            if (this.streamId === streamId) {
+                this.streamId = [...this.streamIds].at(-1) ?? null;
+                this.onStreamLost?.();
             }
-
-            // ストリームを作り直した直後は古い streamId が 404 になる。
-            // keep はベストエフォートなので握り潰す (未処理の Promise 拒否にしない)
-            await this.streamApiModel.keep(this.streamId).catch(err => {
-                console.error(err);
-            });
-        }, LiveHLSVideoState.KEEP_INTERVAL * 1000);
+        }));
+        // 再試行が重なった場合は、最も古い表示中の配信と新候補だけを残す。
+        const ids = [...this.streamIds];
+        for (const obsolete of ids.slice(1, -1)) void this.stopStream(obsolete).catch(err => console.error(err));
         return streamId;
     }
 
@@ -57,10 +59,8 @@ class LiveHLSVideoState implements ILiveHLSVideoState {
      */
     public async stop(): Promise<void> {
         this.invalidatePendingStart();
-        if (typeof this.keepTimerId !== 'undefined') {
-            clearInterval(this.keepTimerId);
-            this.keepTimerId = undefined;
-        }
+        for (const stopKeep of this.keepStops.values()) stopKeep();
+        this.keepStops.clear();
 
         const streamIds = [...this.streamIds];
         this.streamIds.clear();
@@ -82,40 +82,33 @@ class LiveHLSVideoState implements ILiveHLSVideoState {
         this.startGeneration++;
     }
 
-    /** 切替に失敗した現在のストリームだけを停止し、切替前のストリームへ戻す。 */
-    public async stopCurrentStream(): Promise<void> {
-        const current = this.streamId;
-        if (current === null) return;
-
-        this.streamIds.delete(current);
-        this.liveTimeshiftByStreamId.delete(current);
-        this.streamId = [...this.streamIds].at(-1) ?? null;
-
-        let firstError: unknown = null;
-        try {
-            await this.streamApiModel.stop(current);
-        } catch (err) {
-            firstError = err;
-        }
-
-        if (firstError !== null) throw firstError;
+    public setOnStreamLost(callback: (() => void) | null): void {
+        this.onStreamLost = callback;
     }
 
-    /** 新しい配信の再生開始後に、切替前のライブ配信を停止する。 */
+    /** 所有している配信だけを、延長を止めてから回収する。 */
+    public async stopStream(streamId: apid.StreamId): Promise<void> {
+        if (!this.streamIds.delete(streamId)) return;
+        this.keepStops.get(streamId)?.();
+        this.keepStops.delete(streamId);
+        this.liveTimeshiftByStreamId.delete(streamId);
+        if (this.streamId === streamId) this.streamId = [...this.streamIds].at(-1) ?? null;
+        await this.streamApiModel.stop(streamId);
+    }
+
+    public async stopCurrentStream(): Promise<void> {
+        if (this.streamId !== null) await this.stopStream(this.streamId);
+    }
+
+    public async stopCandidateStream(): Promise<void> {
+        if (this.streamIds.size > 1 && this.streamId !== null) await this.stopStream(this.streamId);
+    }
+
     public async stopPreviousStream(): Promise<void> {
         const current = this.streamId;
-        let firstError: unknown = null;
-        for (const streamId of [...this.streamIds]) {
-            if (streamId === current) continue;
-            try {
-                await this.streamApiModel.stop(streamId);
-                this.streamIds.delete(streamId);
-                this.liveTimeshiftByStreamId.delete(streamId);
-            } catch (err) {
-                firstError ??= err;
-            }
-        }
-        if (firstError !== null) throw firstError;
+        const results = await Promise.allSettled([...this.streamIds].filter(id => id !== current).map(id => this.stopStream(id)));
+        const failure = results.find(result => result.status === 'rejected');
+        if (failure?.status === 'rejected') throw failure.reason;
     }
 
     /**
@@ -135,8 +128,8 @@ class LiveHLSVideoState implements ILiveHLSVideoState {
      * ストリームが有効になったか
      * @return Promise<boolean> true で有効
      */
-    public async isEnabled(): Promise<boolean> {
-        const info = await this.streamApiModel.getStreamInfo(true);
+    public async isEnabled(signal?: AbortSignal): Promise<boolean> {
+        const info = await this.streamApiModel.getStreamInfo(true, signal);
 
         for (const item of info.items) {
             if (item.streamId === this.streamId && item.isEnable === true) {
@@ -148,8 +141,5 @@ class LiveHLSVideoState implements ILiveHLSVideoState {
     }
 }
 
-namespace LiveHLSVideoState {
-    export const KEEP_INTERVAL = 10;
-}
 
 export default LiveHLSVideoState;

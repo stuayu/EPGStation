@@ -21,11 +21,7 @@ import { DPlayerType } from 'dplayer';
 import { Component, Prop, toNative } from 'vue-facing-decorator';
 import * as apid from '../../../../api';
 import { resolveRecordedJikkyoPlaybackTime } from '../../../../src/util/RecordedJikkyoSync';
-import {
-    decideAudioTrackSwitch,
-    needsAudioTrackReapplyAfterReconnect,
-    resolveAppliedAudioTrack,
-} from '../../../../src/util/AudioTrackSwitchDecision';
+import { decideAudioTrackSwitch, needsAudioTrackReapplyAfterReconnect, resolveAppliedAudioTrack, resolveStreamAudioTrackSpecifier } from '../../../../src/util/AudioTrackSwitchDecision';
 
 @Component({})
 class RecordedHLSStreamingVideo extends BaseVideo {
@@ -96,6 +92,7 @@ class RecordedHLSStreamingVideo extends BaseVideo {
     private audioTracks: apid.VideoAudioTrack[] = []; // 選択できる音声トラック
     private sceneSearch: apid.VideoSceneSearch | null = null;
     private currentAudioTrack: apid.AudioTrackSpecifier = 'main'; // 再生中の音声トラック
+    private pendingAudioTrack: apid.AudioTrackSpecifier | null = null; // 切り替え中の目標音声
 
     /**
      * 録画再生時のニコニコ実況過去ログ取得情報を返す
@@ -128,7 +125,7 @@ class RecordedHLSStreamingVideo extends BaseVideo {
         this.$nextTick(async () => {
             await this.videoState.clear();
             await this.updateVideoInfo();
-            await this.fetchVideoFileSizeForDataBroadcasting(this.videoFileId);
+            const fileSize = this.fetchVideoFileSizeForDataBroadcasting(this.videoFileId);
             if (this.lifetime.signal.aborted) return;
 
             // 画質切替用に視聴設定一覧を取得する
@@ -150,7 +147,7 @@ class RecordedHLSStreamingVideo extends BaseVideo {
             }
 
             // チャプター・音声トラックを先に取得しておく (DPlayer 生成時に必要)
-            await this.fetchChaptersAndAudioTracks();
+            await Promise.all([fileSize, this.fetchChaptersAndAudioTracks()]);
 
             if (this.lifetime.signal.aborted) return;
             // HLS stream 開始
@@ -158,12 +155,16 @@ class RecordedHLSStreamingVideo extends BaseVideo {
                 await this.inStreamLane(async () => {
                     if (this.lifetime.signal.aborted) return;
                     await this.videoState.start(
-                        this.videoFileId, this.basePlayPosition, this.currentMode,
-                        this.resolveStreamAudioTrack(this.currentAudioTrack), this.currentProfile,
+                        this.videoFileId,
+                        this.basePlayPosition,
+                        this.currentMode,
+                        this.resolveStreamAudioTrack(this.currentAudioTrack),
+                        this.currentProfile,
                     );
                     if (this.lifetime.signal.aborted) return;
-                    await this.waitForEnabled();
-                    if (!this.lifetime.signal.aborted) this.initVideoSetting();
+                    await this.prepareStream(() => {
+                        if (!this.lifetime.signal.aborted) this.initVideoSetting();
+                    });
                 });
             } catch (error) {
                 if (!this.lifetime.signal.aborted) {
@@ -180,25 +181,17 @@ class RecordedHLSStreamingVideo extends BaseVideo {
      * @return Promise<void>
      */
     private async fetchChaptersAndAudioTracks(): Promise<void> {
-        try {
-            this.setChapters(await this.videoApiModel.getChapters(this.videoFileId));
-        } catch (err) {
-            console.error(err);
-        }
-
-        try {
-            this.audioTracks = await this.videoApiModel.getAudioTracks(this.videoFileId);
-        } catch (err) {
-            console.error(err);
-            this.audioTracks = [];
-        }
-
-        try {
-            this.sceneSearch = await this.videoApiModel.getSceneSearch(this.videoFileId);
-        } catch (err) {
-            console.error(err);
-            this.sceneSearch = null;
-        }
+        await Promise.all([
+            this.videoApiModel.getChapters(this.videoFileId).then(chapters => this.setChapters(chapters)).catch(err => console.error(err)),
+            this.videoApiModel.getAudioTracks(this.videoFileId).then(audioTracks => { this.audioTracks = audioTracks; }).catch(err => {
+                console.error(err);
+                this.audioTracks = [];
+            }),
+            this.videoApiModel.getSceneSearch(this.videoFileId).then(sceneSearch => { this.sceneSearch = sceneSearch; }).catch(err => {
+                console.error(err);
+                this.sceneSearch = null;
+            }),
+        ]);
     }
 
     /**
@@ -207,7 +200,19 @@ class RecordedHLSStreamingVideo extends BaseVideo {
      */
     private waitForEnabled(signal: AbortSignal = this.lifetime.signal): Promise<void> {
         if (this.videoState.getStreamId() === null) return Promise.reject(new Error('StreamIdIsNull'));
-        return waitForRecordedHlsStream(() => this.videoState.isEnabled(), signal);
+        return waitForRecordedHlsStream(requestSignal => this.videoState.isEnabled(requestSignal), signal);
+    }
+
+    /** Stop extending a failed allocation immediately without delaying the error notification. */
+    private async prepareStream(ready: () => void = () => undefined): Promise<void> {
+        try {
+            await this.waitForEnabled();
+            if (this.lifetime.signal.aborted) throw new Error('RecordedHlsUnmounted');
+            ready();
+        } catch (error) {
+            void this.videoState.stop().catch(stopError => console.error(stopError));
+            throw error;
+        }
     }
 
     /** Only one stream mutation for this player can execute at a time. */
@@ -421,13 +426,14 @@ class RecordedHLSStreamingVideo extends BaseVideo {
     private async restartStream(mode: number, profile?: string): Promise<string> {
         return this.inStreamLane(async () => {
             if (this.lifetime.signal.aborted || this.seekPending) throw new Error('RecordedHlsSeekPending');
-            const playPosition = this.getCurrentTime();
+            const playPosition = this.clampStartPosition(this.getCurrentTime());
             await this.videoState.stop();
             if (this.lifetime.signal.aborted) throw new Error('RecordedHlsUnmounted');
-            await this.videoState.start(
-                this.videoFileId, playPosition, mode, this.resolveStreamAudioTrack(this.currentAudioTrack), profile,
-            );
-            await this.waitForEnabled();
+            const audioTrack = this.pendingAudioTrack ?? this.currentAudioTrack;
+            await this.videoState.start(this.videoFileId, playPosition, mode, this.resolveStreamAudioTrack(audioTrack), profile);
+            await this.prepareStream();
+            this.currentAudioTrack = audioTrack;
+            this.pendingAudioTrack = null;
             const streamId = this.videoState.getStreamId();
             if (streamId === null) throw new Error('StreamIdIsNull');
             this.basePlayPosition = playPosition;
@@ -449,40 +455,75 @@ class RecordedHLSStreamingVideo extends BaseVideo {
         this.setupAudioTrackSwitch({
             tracks: this.audioTracks,
             current: this.currentAudioTrack,
-            onSelect: async track => this.inStreamLane(async () => {
-                if (this.lifetime.signal.aborted || this.seekPending) throw new Error('RecordedHlsSeekPending');
-                const action = decideAudioTrackSwitch(
-                    this.currentAudioTrack,
-                    track,
-                    this.isEmbeddedAudioSwitchMode(this.currentMode),
-                );
-                if (action === 'noop') return;
+            onSelect: async track =>
+                this.inStreamLane(async () => {
+                    if (this.lifetime.signal.aborted || this.seekPending) throw new Error('RecordedHlsSeekPending');
+                    const action = decideAudioTrackSwitch(this.currentAudioTrack, track, this.isEmbeddedAudioSwitchMode(this.currentMode));
+                    if (action === 'noop') return;
 
-                if (action === 'embedded') {
-                    const switched = await HlsAudioTrackUtil.switchAudioTrack(this.dp as any, track);
-                    if (switched === true) {
-                        this.currentAudioTrack = track;
+                    if (action === 'embedded') {
+                        const switched = await HlsAudioTrackUtil.switchAudioTrack(this.dp as any, track);
+                        if (switched === true) {
+                            this.currentAudioTrack = track;
 
-                        return;
+                            return;
+                        }
+                        // レンディションの確認は数秒かかるため、その間の離脱とシークを確かめる
+                        if (this.lifetime.signal.aborted) throw new Error('RecordedHlsSeekSuperseded');
+                        if (this.seekPending) {
+                            // 後から積まれたシークに目標の音声を引き継ぐ
+                            this.pendingAudioTrack = track;
+                            throw new Error('RecordedHlsSeekSuperseded');
+                        }
+                        // レンディションが揃っていない場合は下の再接続方式へフォールバックする
                     }
-                    // レンディションが揃っていない場合は下の再接続方式へフォールバックする
-                }
 
-                const playPosition = this.getCurrentTime();
-                await this.videoState.stop();
-                if (this.lifetime.signal.aborted) throw new Error('RecordedHlsUnmounted');
-                await this.videoState.start(
-                    this.videoFileId,
-                    playPosition,
-                    this.currentMode,
-                    this.resolveStreamAudioTrack(track),
-                    this.currentProfile,
-                );
-                await this.waitForEnabled();
-                this.basePlayPosition = playPosition;
-                this.currentAudioTrack = track;
-                this.initVideoSetting();
-            }),
+                    const playPosition = this.clampStartPosition(this.getCurrentTime());
+                    const player = this.dp;
+                    if (player === null) throw new Error('RecordedHlsPlayerMissing');
+                    const generation = ++this.seekGeneration;
+                    this.sourceWait?.abort();
+                    const request = new AbortController();
+                    this.sourceWait = request;
+                    const current = (): boolean => !this.lifetime.signal.aborted && !request.signal.aborted && this.seekGeneration === generation;
+                    const previousTrack = this.currentAudioTrack;
+                    this.pendingAudioTrack = track;
+                    this.seekResume = !this.paused();
+                    this.seekPending = true;
+                    this.seekRate = player.video.playbackRate;
+                    this.seekSubtitleVisible = this.isShowingSubtitle();
+                    this.clearInitialCanplay?.();
+                    player.pause();
+                    this.setPendingPlayIntent(this.seekResume);
+                    try {
+                        await this.videoState.stop();
+                        if (!current()) throw new Error('RecordedHlsSeekSuperseded');
+                        await this.videoState.start(this.videoFileId, playPosition, this.currentMode, this.resolveStreamAudioTrack(track), this.currentProfile);
+                        if (!current()) throw new Error('RecordedHlsSeekSuperseded');
+                        await this.waitForEnabled(request.signal);
+                        if (!current()) throw new Error('RecordedHlsSeekSuperseded');
+                        this.basePlayPosition = playPosition;
+                        this.currentAudioTrack = track;
+                        this.pendingAudioTrack = null;
+                        await waitForRecordedHlsReplacement(player.video, () => this.initVideoSetting(false), request.signal);
+                        if (!current()) throw new Error('RecordedHlsSeekSuperseded');
+                        player.video.playbackRate = this.seekRate;
+                        if (this.seekSubtitleVisible) this.showSubtitle();
+                        const resume = this.seekResume;
+                        this.seekPending = false;
+                        if (resume) await this.resumeAutomatically();
+                        else super.pause();
+                    } catch (error) {
+                        // シークに置き換えられた場合、目標の音声はシーク側が引き継ぐ
+                        if (!current()) throw new Error('RecordedHlsSeekSuperseded');
+                        this.pendingAudioTrack = null;
+                        this.currentAudioTrack = previousTrack;
+                        this.seekPending = false;
+                        // 旧配信は停止済みなので、元の音声で同じ位置から作り直す
+                        this.replaceStream(playPosition, this.seekResume);
+                        throw error;
+                    }
+                }),
         });
     }
 
@@ -543,10 +584,7 @@ class RecordedHLSStreamingVideo extends BaseVideo {
      * @return apid.AudioTrackSpecifier
      */
     private resolveStreamAudioTrack(track: apid.AudioTrackSpecifier): apid.AudioTrackSpecifier {
-        return HlsAudioTrackUtil.isSecondaryAudioTrack(track) === false ||
-            this.isEmbeddedAudioSwitchMode(this.currentMode) === true
-            ? 'all'
-            : track;
+        return resolveStreamAudioTrackSpecifier(track, this.isEmbeddedAudioSwitchMode(this.currentMode));
     }
 
     /**
@@ -619,10 +657,22 @@ class RecordedHLSStreamingVideo extends BaseVideo {
         this.replaceStream(time, resume);
     }
 
+    /**
+     * 配信を開始する位置を終端の手前に抑える
+     * (終端ちょうどから開くと中身が 0 秒の配信になり、黒画面のまま再生できなくなる)
+     */
+    private clampStartPosition(position: number): number {
+        const endMargin = 3; // 配信開始位置と終端の間に残す秒数
+        const duration = this.getDuration();
+
+        return duration > 0 ? Math.min(position, Math.max(0, duration - endMargin)) : position;
+    }
+
     /** 指定位置からストリームを作り直す */
     private replaceStream(time: number, resume?: boolean): void {
         if (this.dp === null || this.lifetime.signal.aborted) return;
 
+        time = this.clampStartPosition(time);
         this.resetCmSkipStateForSeek(time);
         this.$emit('playbackTransition');
         this.beginRecordedJikkyoTransition();
@@ -655,17 +705,24 @@ class RecordedHLSStreamingVideo extends BaseVideo {
         if (player === null) return;
 
         this.disabledSubtitle();
+        const audioTrack = this.pendingAudioTrack ?? this.currentAudioTrack;
         try {
             await this.videoState.stop();
             if (!current()) return;
-            await this.videoState.start(
-                this.videoFileId, time, this.currentMode, this.resolveStreamAudioTrack(this.currentAudioTrack), this.currentProfile,
-            );
+            await this.videoState.start(this.videoFileId, time, this.currentMode, this.resolveStreamAudioTrack(audioTrack), this.currentProfile);
             if (!current()) return;
             await this.waitForEnabled(signal);
             if (!current() || this.dp !== player) return;
+            const switchedAudio = this.pendingAudioTrack !== null;
+            this.currentAudioTrack = audioTrack;
+            this.pendingAudioTrack = null;
             await waitForRecordedHlsReplacement(player.video, () => this.initVideoSetting(false), signal);
             if (!current() || this.dp !== player) return;
+            // 音声切替をシークが引き継いだ場合は、選択表示と通知を完了状態にする
+            if (switchedAudio) {
+                this.setupAudioTrackSwitchForRecorded();
+                (player as any).notice?.('音声を切り替えました', 2000);
+            }
             this.basePlayPosition = time;
             player.video.playbackRate = this.seekRate;
             if (this.seekSubtitleVisible) this.showSubtitle();
@@ -674,12 +731,15 @@ class RecordedHLSStreamingVideo extends BaseVideo {
             this.seekPending = false;
             this.completeRecordedJikkyoSeek(time);
             this.onTimeupdate();
-            if (resumePlayback) await super.play();
+            if (resumePlayback) await this.resumeAutomatically();
             else super.pause();
         } catch (error) {
             if (!current()) return;
-            await this.videoState.stop().catch(() => undefined);
-            if (!current()) return;
+            if (this.pendingAudioTrack !== null) {
+                this.pendingAudioTrack = null;
+                this.setupAudioTrackSwitchForRecorded();
+            }
+            void this.videoState.stop().catch(stopError => console.error(stopError));
             if (this.seekSubtitleVisible) this.showSubtitle();
             this.dummyPlayPosition = null;
             this.seekPending = false;

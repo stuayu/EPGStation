@@ -435,14 +435,22 @@ export default class ScheduleApiModel implements IScheduleApiModel {
      * @return Promise<apid.VideoAudioTrack[]>
      */
     public async getLiveAudioTracks(channelId: apid.ChannelId): Promise<apid.VideoAudioTrack[]> {
+        return (await this.getLiveAudioTrackInfo(channelId)).tracks;
+    }
+
+    /** 音声の切り替え先がない場合と、番組情報がまだない場合を区別する。 */
+    public async getLiveAudioTrackInfo(channelId: apid.ChannelId): Promise<apid.VideoAudioTracks> {
         // 放送波の EIT[p/f] を反映した「実際に流れている番組」を使いたいので放映中一覧を経由する
         const schedules = await this.getBroadcastingSchedule({ isHalfWidth: false });
         const program = schedules.find(schedule => schedule.channel.id === channelId)?.programs[0];
         if (typeof program === 'undefined') {
-            return [];
+            return { tracks: [], known: false };
         }
 
-        return ProgramAudioTrackUtil.getLiveAudioTracks(program.audios, program.audioComponentType);
+        return {
+            tracks: ProgramAudioTrackUtil.getLiveAudioTracks(program.audios, program.audioComponentType),
+            known: (program.audios?.length ?? 0) > 0 || typeof program.audioComponentType === 'number',
+        };
     }
 
     public async getBroadcastingSchedule(option: apid.BroadcastingScheduleOption): Promise<apid.Schedule[]> {

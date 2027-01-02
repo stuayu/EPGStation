@@ -53,3 +53,33 @@ export const adaptCommandForUhd = (cmd: string, source: SourceCapabilities | und
  */
 export const isUhdTranscodeCommand = (cmd: string, source: SourceCapabilities | undefined): boolean =>
     source?.sourceClass === 'bs4k' && RIGAYA.test(cmd);
+
+/** 放送波が HEVC のときに rigaya 系のライブ入力が最低限読む byte 数 */
+export const HEVC_LIVE_INPUT_PROBESIZE = 8000000;
+
+/**
+ * 放送波が HEVC (BS4K/8K) のライブ入力だけ、rigaya 系の --input-probesize を引き上げる。
+ *
+ * rigaya 系は probesize の byte 数を読み切るまで出力を始めないので、全体の値は小さくしておく。
+ * 一方 BS8K は 2MB だと音声の形式が確定せず avout がヘッダを書けないことがある。
+ * 手書き cmd にも効かせるため、コマンドを組み立てた後に置き換える。
+ * --input-probesize を持たない cmd と、数値以外 (単位付き) の指定は変えない
+ * @param cmd: string ライブ入力の配信コマンド
+ * @param source: SourceCapabilities | undefined
+ * @return string
+ */
+export const raiseHevcLiveInputProbesize = (cmd: string, source: SourceCapabilities | undefined): string => {
+    if (source?.codec !== 'hevc') return cmd;
+
+    return cmd
+        .split('|')
+        .map(stage => {
+            if (!RIGAYA.test(stage) && !/%(?:QSVENCC|NVENCC|VCEENCC)%/u.test(stage)) return stage;
+            return stage.replace(
+                /(--input-probesize\s+)(\d+)(?![\w.])/gu,
+                (_match, option: string, value: string) =>
+                    `${option}${Math.max(Number(value), HEVC_LIVE_INPUT_PROBESIZE).toString(10)}`,
+            );
+        })
+        .join('|');
+};
