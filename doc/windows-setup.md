@@ -116,7 +116,7 @@ Collector と同じ PC なら `observability.otel.endpoint: 'http://127.0.0.1:43
 
 ここでは Windows PowerShell を用いたセットアップを解説します
 
-1. **Node.js 24.x (npm 11.x), Git, FFmpeg/FFprobe, Mirakurun** がインストール済みであることを確認する
+1. **Node.js 24.x / 26.x (npm 11.x), Git, FFmpeg/FFprobe, Mirakurun** がインストール済みであることを確認する
 
     ```
     > node --version

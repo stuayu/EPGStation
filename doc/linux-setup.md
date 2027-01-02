@@ -29,7 +29,7 @@ service:
 
 Collector と同じホストなら `observability.otel.endpoint: 'http://127.0.0.1:4318'` を指定する。
 
-1. **Node.js 24.x (npm 11.x), Git, FFmpeg/FFprobe, Mirakurun** を用意する
+1. **Node.js 24.x / 26.x (npm 11.x), Git, FFmpeg/FFprobe, Mirakurun** を用意する
 
     ```bash
     $ node --version
@@ -40,7 +40,7 @@ Collector と同じホストなら `observability.otel.endpoint: 'http://127.0.0
     $ curl http://<MirakurunのIPアドレス>:40772/api/version
     ```
 
-    - EPGStation は Node.js 24.x / 26.x で動作する。Mirakurun と同じ PC で使う場合は 24.x を選ぶ
+    - EPGStation は Node.js 24.x / 26.x で動作する。フォーク版 Mirakurun と同じ PC で使う場合も 26.x で動かせる
     - FFmpeg/FFprobe は PATH に追加する。見つからない場合は `config.yml` の `ffmpeg` / `ffprobe` に絶対パスを書く
     - better-sqlite3 のビルド済みバイナリを取得できない場合は、Python 3.x と GCC も必要
 
