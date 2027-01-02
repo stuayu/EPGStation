@@ -1354,8 +1354,10 @@ class Fmp4Packager extends stream.Writable implements IFmp4Packager {
             return parts.length >= this.partsPerSegment;
         }
 
-        return parts.reduce((duration, part) => duration + Math.max(0, part.duration), 0) >=
-            Fmp4Packager.MIN_LIVE_SEGMENT_DURATION_SECONDS;
+        return (
+            parts.reduce((duration, part) => duration + Math.max(0, part.duration), 0) >=
+            Fmp4Packager.MIN_LIVE_SEGMENT_DURATION_SECONDS
+        );
     }
 
     /** encoded TS の相対字幕PTSを、最初に出力した映像partへ固定する */

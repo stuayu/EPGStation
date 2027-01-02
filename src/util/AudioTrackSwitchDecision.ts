@@ -16,7 +16,10 @@ export const getAudioTrackPosition = (track: string): number => {
  * 'all' の配信が持つのは先頭 2 本だけなので、3 本目以降は番号を指定して開く
  * (サーバーは「主音声 + 指定した音声」の 2 本で返す)。
  */
-export const resolveStreamAudioTrackSpecifier = <T extends string>(track: T, embeddedAudioSwitch: boolean): T | 'all' => {
+export const resolveStreamAudioTrackSpecifier = <T extends string>(
+    track: T,
+    embeddedAudioSwitch: boolean,
+): T | 'all' => {
     const position = getAudioTrackPosition(track);
     return position === 0 || (position === 1 && embeddedAudioSwitch === true) ? 'all' : track;
 };

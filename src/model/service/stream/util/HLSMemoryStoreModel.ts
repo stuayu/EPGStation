@@ -946,7 +946,9 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
     private getLiveBufferBytes(entry: HLSMemoryStreamEntry): number {
         return entry.segments.reduce(
             (sum, segment) =>
-                sum + (segment.data?.length ?? 0) + segment.parts.reduce((partSum, part) => partSum + part.data.length, 0),
+                sum +
+                (segment.data?.length ?? 0) +
+                segment.parts.reduce((partSum, part) => partSum + part.data.length, 0),
             0,
         );
     }
@@ -1011,11 +1013,7 @@ export default class HLSMemoryStoreModel implements IHLSMemoryStoreModel {
                 return;
             }
 
-            if (
-                entry.mode === 'recorded' &&
-                isSafetyOverride === false &&
-                entry.servedSeqs.has(oldest.seq) === false
-            ) {
+            if (entry.mode === 'recorded' && isSafetyOverride === false && entry.servedSeqs.has(oldest.seq) === false) {
                 // プレイヤーがまだ取得していないセグメントは、保持上限だけを理由に削除しない
                 return;
             }
