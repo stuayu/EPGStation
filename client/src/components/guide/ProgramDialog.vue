@@ -13,7 +13,7 @@
                         <section v-for="group in alternativeGroups" :key="group.key" class="alternative-group">
                             <div class="text-caption font-weight-bold sub-text">{{ group.title }}</div>
                             <button
-                                v-for="alternative in group.items"
+                                v-for="alternative in visibleAlternatives(group)"
                                 :key="alternative.program.id"
                                 type="button"
                                 class="alternative-item"
@@ -38,6 +38,10 @@
                                 </span>
                                 <span v-if="alternativeReserveText(alternative) !== ''" class="text-caption alternative-reserve">{{ alternativeReserveText(alternative) }}</span>
                             </button>
+                            <v-btn v-if="isCollapsibleGroup(group)" variant="text" size="small" block :aria-expanded="isGroupExpanded(group.key)"
+                                :prepend-icon="isGroupExpanded(group.key) ? 'mdi-chevron-up' : 'mdi-chevron-down'" @click="toggleGroup(group.key)">
+                                {{ isGroupExpanded(group.key) ? '局の一覧を閉じる' : `ほか ${group.items.length - visibleAlternatives(group).length} 局を表示` }}
+                            </v-btn>
                         </section>
                     </div>
                     <v-chip v-if="isGGuideProgram" size="x-small" color="primary" variant="tonal" class="mb-1">Gガイド</v-chip>
@@ -474,6 +478,27 @@ class ProgramDialog extends Vue {
             ...(certain.length > 0 ? [{ key: 'certain', title: '遅れネット・確実', items: certain }] : []),
             ...(candidate.length > 0 ? [{ key: 'candidate', title: '遅れネット・候補', items: candidate }] : []),
         ];
+    }
+
+    /** 展開している候補のまとまり (番組を切り替えたら空に戻す) */
+    public expandedGroupKeys: string[] = [];
+
+    /** 3 局以上のまとまりは、折りたたんで選択中の局だけを出す */
+    public isCollapsibleGroup(group: { items: ProgramDialogAlternative[] }): boolean {
+        return group.items.length >= 3;
+    }
+
+    public isGroupExpanded(key: string): boolean {
+        return this.expandedGroupKeys.includes(key);
+    }
+
+    public visibleAlternatives(group: { key: string; items: ProgramDialogAlternative[] }): ProgramDialogAlternative[] {
+        if (!this.isCollapsibleGroup(group) || this.isGroupExpanded(group.key)) return group.items;
+        return group.items.filter(item => this.isSelectedAlternative(item));
+    }
+
+    public toggleGroup(key: string): void {
+        this.expandedGroupKeys = this.isGroupExpanded(key) ? this.expandedGroupKeys.filter(k => k !== key) : [...this.expandedGroupKeys, key];
     }
 
     public isSelectedAlternative(alternative: ProgramDialogAlternative): boolean {
@@ -980,6 +1005,7 @@ class ProgramDialog extends Vue {
     private onProgramChanged(): void {
         const program = this.dialogState.getProgram();
         this.failedLogoChannelIds = [];
+        this.expandedGroupKeys = [];
         this.activeReminder = null;
         this.reminderMinutesBefore = 5;
         this.edcbAllowControl = false;
